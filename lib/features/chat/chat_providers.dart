@@ -22,6 +22,7 @@ import 'runtime/chat_tool_runtime.dart';
 import 'runtime/model_turn_runner.dart';
 
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../data/datasources/local/artifact_storage.dart';
@@ -95,11 +96,10 @@ Assistant? currentAssistant(Ref ref, ActiveConversationState active) {
   final conversationId = active.conversationId;
   final bound = conversationId == null
       ? null
-      : ref
-            .watch(conversationThreadProvider(conversationId))
-            .value
-            ?.conversation
-            .assistantId;
+      : ref.watch(
+          conversationThreadProvider(conversationId)
+              .select((value) => value.value?.conversation.assistantId),
+        );
   return resolveAssistant(
     assistants,
     draftAssistantId: active.draftAssistantId,

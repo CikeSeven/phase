@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:drift/drift.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -19,16 +21,56 @@ class ToolCallRepository {
   /// 用户确认的默认期限（design 第一部分 §5.3）。
   static const confirmationTimeout = Duration(seconds: 60);
 
+  /// 终态工具记录的受限 LRU 缓存：回看历史消息时免 SQLite 重查与高度闪跳。
+  static const _maxTerminalCache = 512;
+  static final _caches = Expando<LinkedHashMap<String, ToolCallRecord>>();
+
   final AppDatabase _db;
+
+  LinkedHashMap<String, ToolCallRecord> get _terminalCache =>
+      _caches[this] ??= LinkedHashMap<String, ToolCallRecord>();
+
+  static bool _isCacheableTerminal(ToolCallRecord record) =>
+      record.resultMessageId != null &&
+      switch (record.status) {
+        ToolCallStatus.succeeded ||
+        ToolCallStatus.failed ||
+        ToolCallStatus.rejected ||
+        ToolCallStatus.cancelled => true,
+        _ => false,
+      };
+
+  void _remember(ToolCallRecord record) {
+    if (!_isCacheableTerminal(record)) return;
+    final cache = _terminalCache;
+    cache.remove(record.id);
+    cache[record.id] = record;
+    while (cache.length > _maxTerminalCache) {
+      cache.remove(cache.keys.first);
+    }
+  }
+
+  /// 同步读取已缓存的终态记录；未命中或替身实现返回 null。
+  static ToolCallRecord? peekCached(ToolCallRepository repository, String id) {
+    final cache = _caches[repository];
+    if (cache == null) return null;
+    final cached = cache.remove(id);
+    if (cached == null) return null;
+    cache[id] = cached;
+    return cached;
+  }
 
   Future<ToolCallRecord> create(ToolCallRecord record) {
     return _guard('创建工具记录失败', () async {
       await _db.into(_db.toolCalls).insert(toolCallCompanion(record));
+      _remember(record);
       return record;
     });
   }
 
   Future<ToolCallRecord> getById(String id) {
+    final cached = peekCached(this, id);
+    if (cached != null) return Future.value(cached);
     return _guard('读取工具记录失败', () async {
       final row = await (_db.select(
         _db.toolCalls,
@@ -36,16 +78,33 @@ class ToolCallRepository {
       if (row == null) {
         throw const UnknownFailure('工具记录不存在');
       }
-      return toolCallFromRow(row);
+      final record = toolCallFromRow(row);
+      _remember(record);
+      return record;
     });
   }
 
   Stream<ToolCallRecord> watchById(String id) {
+    final cached = peekCached(this, id);
+    if (cached != null) return Stream.value(cached);
+    ToolCallRow? lastRow;
+    ToolCallRecord? lastRecord;
     return (_db.select(_db.toolCalls)..where((t) => t.id.equals(id)))
         .watchSingleOrNull()
-        .map((row) => row == null ? null : toolCallFromRow(row))
-        .where((record) => record != null)
-        .cast<ToolCallRecord>();
+        .where((row) => row != null)
+        .cast<ToolCallRow>()
+        .where((row) {
+          // Drift 的表级通知会在其他工具更新时触发重查；行内容未变则直接跳过。
+          if (lastRow == row) return false;
+          lastRow = row;
+          return true;
+        })
+        .map((row) {
+          final record = toolCallFromRow(row);
+          _remember(record);
+          lastRecord = record;
+          return lastRecord!;
+        });
   }
 
   Future<List<ToolCallRecord>> getByRun(String runId) {

@@ -44,7 +44,13 @@ class ToolCallCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final record = ref.watch(toolCallRecordProvider(toolCallId)).value;
+    // 优先同步命中仓储终态缓存，避免滚动回看时首帧空白导致列表高度跳动。
+    final repository = ref.watch(toolCallRepositoryProvider).value;
+    final cached = repository == null
+        ? null
+        : ToolCallRepository.peekCached(repository, toolCallId);
+    final record =
+        cached ?? ref.watch(toolCallRecordProvider(toolCallId)).value;
     if (record == null) return const SizedBox.shrink();
     if (record.toolName == 'submit_plan' &&
         record.status == ToolCallStatus.succeeded &&

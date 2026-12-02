@@ -51,6 +51,9 @@ class _Chip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final thumbCachePx = (48 * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(48, 192);
     return Material(
       color: colors.surfaceContainerHigh,
       borderRadius: AppRadius.smallAll,
@@ -63,6 +66,7 @@ class _Chip extends StatelessWidget {
               File(attachment.localPath),
               width: 48,
               height: 48,
+              cacheWidth: thumbCachePx,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => const SizedBox.square(
                 dimension: 48,
@@ -119,6 +123,9 @@ class MessageAttachments extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final thumbCachePx = (160 * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(160, 640);
     return Wrap(
       spacing: AppSpacing.s,
       runSpacing: AppSpacing.s,
@@ -137,6 +144,7 @@ class MessageAttachments extends StatelessWidget {
                   ),
                   child: Image.file(
                     File(attachment.localPath),
+                    cacheWidth: thumbCachePx,
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) =>
                         _fileFallback(context, attachment),

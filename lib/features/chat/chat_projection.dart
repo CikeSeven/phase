@@ -168,9 +168,31 @@ Map<String, String> _answerGroups(List<ChatMessage> messages) {
 }
 
 String? _startedTaskId(ChatMessage message) {
-  if (!message.parts.any((part) => part is ToolResultPart)) return null;
-  final text = message.text;
-  if (!text.contains('"background"')) return null;
+  var hasToolResult = false;
+  for (final part in message.parts) {
+    if (part is ToolResultPart) {
+      hasToolResult = true;
+      break;
+    }
+  }
+  if (!hasToolResult) return null;
+  String? singleText;
+  StringBuffer? buffer;
+  var hasBackground = false;
+  for (final part in message.parts) {
+    if (part is! TextPart || part.text.isEmpty) continue;
+    if (part.text.contains('"background"')) hasBackground = true;
+    if (singleText == null && buffer == null) {
+      singleText = part.text;
+    } else {
+      buffer ??= StringBuffer(singleText!);
+      buffer.write(part.text);
+    }
+  }
+  final text = buffer?.toString() ?? singleText;
+  if (text == null || (!hasBackground && !text.contains('"background"'))) {
+    return null;
+  }
   try {
     if (jsonDecode(text) case {
       'taskId': final String taskId,
@@ -316,4 +338,213 @@ List<MessagePart> _mergeAnswerParts(ChatMessage head, ChatMessage tail) {
     parts.add(const TextPart(text: '\n\n'));
   }
   return [...parts, ...tail.parts];
+}
+
+/// 增量投影缓存：
+/// 1. 同一线程在流式增量期间不重复扫描全历史，仅 O(1) 覆盖末尾流式消息；
+/// 2. 跨线程刷新时复用未变动的合并回答区 [ChatMessage] 实例，保持气泡身份稳定。
+class ChatProjectionCache {
+  ConversationThread? _lastThread;
+  bool _lastRunningThisConv = false;
+  List<ChatMessage> _baseMessages = const [];
+  ChatMessage? _tailPersisted;
+  ChatMessage? _tailMergeHead;
+  bool _tailMergedIntoLast = false;
+  bool _tailIsLastVisible = false;
+  final _mergedRunCache = <String, _CachedMergedRun>{};
+
+  List<ChatMessage> resolve(ConversationThread thread, ChatState state) {
+    final runningThisConv =
+        state.isGenerating &&
+        state.runningConversationId == thread.conversation.id;
+    if (!identical(thread, _lastThread) ||
+        runningThisConv != _lastRunningThisConv) {
+      _recomputeBase(thread, runningThisConv);
+    }
+
+    final streaming =
+        state.isGenerating &&
+        state.streamingParts.isNotEmpty &&
+        _tailPersisted != null &&
+        _tailPersisted!.id == state.streamingMessageId;
+    final retry = runningThisConv ? state.retry : null;
+
+    if (!streaming && retry == null) {
+      return _baseMessages;
+    }
+
+    final result = List<ChatMessage>.of(_baseMessages);
+    if (streaming && result.isNotEmpty && _tailIsLastVisible) {
+      final liveTail = _tailPersisted!.copyWith(
+        parts: state.streamingParts,
+        status: MessageStatus.streaming,
+      );
+      result[result.length - 1] = _tailMergedIntoLast && _tailMergeHead != null
+          ? _mergeAnswers(_tailMergeHead!, liveTail)
+          : liveTail;
+    }
+    if (retry != null) {
+      final anchor = thread.lastMessage;
+      result.add(
+        ChatRetryMessage(
+          conversationId: thread.conversation.id,
+          createdAt: anchor?.createdAt ?? thread.conversation.createdAt,
+          parentId: anchor?.id,
+          runId: anchor?.runId,
+          retry: retry,
+        ),
+      );
+    }
+    return result;
+  }
+
+  void _recomputeBase(ConversationThread thread, bool runningThisConv) {
+    _lastThread = thread;
+    _lastRunningThisConv = runningThisConv;
+    _tailPersisted = null;
+    _tailMergeHead = null;
+    _tailMergedIntoLast = false;
+    _tailIsLastVisible = false;
+
+    final branch = thread.branch;
+    final tail = branch.length - 1;
+    final hiddenRetryMessages = <String>{};
+    for (var index = 0; index < tail; index++) {
+      final notice = branch[index];
+      final next = branch[index + 1];
+      if (notice.role != ChatRole.system ||
+          notice.status != MessageStatus.failed ||
+          notice.runId == null ||
+          next.role != ChatRole.assistant ||
+          next.parentId != notice.id ||
+          next.runId != notice.runId) {
+        continue;
+      }
+      hiddenRetryMessages.add(notice.id);
+      if (index > 0) {
+        final failed = branch[index - 1];
+        if (failed.id == notice.parentId &&
+            failed.role == ChatRole.assistant &&
+            failed.status == MessageStatus.failed) {
+          hiddenRetryMessages.add(failed.id);
+        }
+      }
+    }
+
+    final visible = <ChatMessage>[];
+    for (var index = 0; index <= tail; index++) {
+      final message = branch[index];
+      if (hiddenRetryMessages.contains(message.id) ||
+          message.role == ChatRole.tool ||
+          (message.role == ChatRole.system && !message.hasVisibleContent)) {
+        continue;
+      }
+      if (index == tail &&
+          message.role == ChatRole.system &&
+          message.status == MessageStatus.failed &&
+          runningThisConv) {
+        continue;
+      }
+      final following = index < tail ? branch[index + 1] : null;
+      if (message.role == ChatRole.assistant &&
+          message.status == MessageStatus.failed &&
+          following?.role == ChatRole.system &&
+          following?.status == MessageStatus.failed &&
+          following?.parentId == message.id &&
+          (!message.hasVisibleContent ||
+              (runningThisConv && following?.id == thread.currentMessageId))) {
+        continue;
+      }
+      visible.add(message);
+      if (index == tail && message.role == ChatRole.assistant) {
+        _tailPersisted = message;
+        _tailIsLastVisible = true;
+      }
+    }
+
+    final groups = _answerGroups(branch);
+    final merged = <ChatMessage>[];
+    final nextCache = <String, _CachedMergedRun>{};
+
+    var i = 0;
+    while (i < visible.length) {
+      final first = visible[i];
+      if (first.role != ChatRole.assistant) {
+        merged.add(first);
+        i++;
+        continue;
+      }
+      final firstGroup = groups[first.id] ?? first.runId;
+      var end = i + 1;
+      while (end < visible.length &&
+          visible[end].role == ChatRole.assistant &&
+          (groups[visible[end].id] ?? visible[end].runId) == firstGroup) {
+        end++;
+      }
+      if (end - i == 1) {
+        merged.add(first);
+        i = end;
+        continue;
+      }
+
+      final members = visible.sublist(i, end);
+      final isTailGroup =
+          _tailIsLastVisible && identical(members.last, _tailPersisted);
+      final cached = _mergedRunCache[first.id];
+      if (cached != null && _sameMembers(cached.members, members)) {
+        merged.add(cached.merged);
+        nextCache[first.id] = cached;
+        if (isTailGroup) {
+          _tailMergedIntoLast = true;
+          _tailMergeHead = cached.headBeforeLast;
+        }
+        i = end;
+        continue;
+      }
+
+      var acc = members.first;
+      ChatMessage? beforeLast;
+      for (var k = 1; k < members.length; k++) {
+        if (k == members.length - 1) beforeLast = acc;
+        acc = _mergeAnswers(acc, members[k]);
+      }
+      final entry = _CachedMergedRun(
+        members: members,
+        merged: acc,
+        headBeforeLast: beforeLast,
+      );
+      merged.add(acc);
+      nextCache[first.id] = entry;
+      if (isTailGroup) {
+        _tailMergedIntoLast = true;
+        _tailMergeHead = beforeLast;
+      }
+      i = end;
+    }
+
+    _mergedRunCache
+      ..clear()
+      ..addAll(nextCache);
+    _baseMessages = merged;
+  }
+
+  static bool _sameMembers(List<ChatMessage> a, List<ChatMessage> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
+}
+
+class _CachedMergedRun {
+  const _CachedMergedRun({
+    required this.members,
+    required this.merged,
+    required this.headBeforeLast,
+  });
+
+  final List<ChatMessage> members;
+  final ChatMessage merged;
+  final ChatMessage? headBeforeLast;
 }

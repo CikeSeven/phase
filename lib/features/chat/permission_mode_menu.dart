@@ -128,8 +128,10 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
       ),
     };
     final reduced = AppMotion.reduce(context);
-    final media = MediaQuery.of(context);
-    final width = math.min(304.0 * 2 / 3, media.size.width - AppSpacing.xl);
+    final screenSize = MediaQuery.sizeOf(context);
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final paddingVertical = MediaQuery.paddingOf(context).vertical;
+    final width = math.min(304.0 * 2 / 3, screenSize.width - AppSpacing.xl);
     final label = permissions.hasError ? '重试权限模式' : mode?.label ?? '读取权限模式…';
     return AppMenuAnchor(
       controller: _menu,
@@ -153,9 +155,9 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
             width,
             math.max(
               48,
-              media.size.height -
-                  media.viewInsets.bottom -
-                  media.padding.vertical -
+              screenSize.height -
+                  viewInsetsBottom -
+                  paddingVertical -
                   AppSpacing.xl,
             ),
           ),

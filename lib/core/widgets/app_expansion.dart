@@ -65,6 +65,9 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
 
   @override
   Widget build(BuildContext context) {
+    if (!_contentMounted && !widget.expanded && _progress.value == 0) {
+      return const SizedBox.shrink();
+    }
     return AnimatedBuilder(
       animation: _progress,
       // 长文本和工具输出不随动画帧重建；首次展开才挂载，收起后保留状态。

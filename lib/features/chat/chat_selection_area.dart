@@ -87,18 +87,50 @@ class ChatSelectionArea extends StatefulWidget {
 
 class _ChatSelectionAreaState extends State<ChatSelectionArea> {
   final _selectionKey = GlobalKey<SelectionAreaState>();
-  final _focusNode = FocusNode(debugLabel: 'Chat message selection');
+  final _childKey = GlobalKey();
+  FocusNode? _focusNode;
   ChatSelectionController? _controller;
+  ValueNotifier<bool>? _scrollingNotifier;
+  bool _selectionMounted = false;
   bool _hasSelection = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final controller = ChatSelectionScope.maybeOf(context);
-    if (_controller == controller) return;
-    _controller?._deselect(this);
-    _controller = controller;
-    if (_hasSelection) _controller?._select(this);
+    if (_controller != controller) {
+      _controller?._deselect(this);
+      _controller = controller;
+      if (_hasSelection) _controller?._select(this);
+    }
+
+    if (!_selectionMounted) {
+      final scrolling = Scrollable.maybeOf(context)
+          ?.position
+          .isScrollingNotifier;
+      if (scrolling == null || !scrolling.value) {
+        _detachScrollListener();
+        _selectionMounted = true;
+      } else if (_scrollingNotifier != scrolling) {
+        _detachScrollListener();
+        _scrollingNotifier = scrolling;
+        scrolling.addListener(_onScrollingChanged);
+      }
+    }
+  }
+
+  void _onScrollingChanged() {
+    if (_scrollingNotifier?.value == false) {
+      _detachScrollListener();
+      if (mounted && !_selectionMounted) {
+        setState(() => _selectionMounted = true);
+      }
+    }
+  }
+
+  void _detachScrollListener() {
+    _scrollingNotifier?.removeListener(_onScrollingChanged);
+    _scrollingNotifier = null;
   }
 
   void _onSelectionChanged(SelectedContent? content) {
@@ -114,43 +146,69 @@ class _ChatSelectionAreaState extends State<ChatSelectionArea> {
     final region = _selectionKey.currentState?.selectableRegion;
     region?.hideToolbar();
     region?.clearSelection();
-    if (unfocus) _focusNode.unfocus();
+    if (unfocus) _focusNode?.unfocus();
   }
 
   @override
   void dispose() {
+    _detachScrollListener();
     _controller?._deselect(this);
-    _focusNode.dispose();
+    _focusNode?.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => SelectionArea(
-    key: _selectionKey,
-    focusNode: _focusNode,
-    onSelectionChanged: _onSelectionChanged,
-    child: _ChatSelectionGestures(child: widget.child),
-  );
+  Widget build(BuildContext context) {
+    final keyedChild = KeyedSubtree(key: _childKey, child: widget.child);
+    if (!_selectionMounted) return keyedChild;
+    final focusNode = _focusNode ??= FocusNode(
+      debugLabel: 'Chat message selection',
+    );
+    return SelectionArea(
+      key: _selectionKey,
+      focusNode: focusNode,
+      onSelectionChanged: _onSelectionChanged,
+      child: _ChatSelectionGestures(child: keyedChild),
+    );
+  }
 }
 
-class _ChatSelectionGestures extends StatelessWidget {
+class _ChatSelectionGestures extends StatefulWidget {
   const _ChatSelectionGestures({required this.child});
 
   final Widget child;
 
   @override
+  State<_ChatSelectionGestures> createState() => _ChatSelectionGesturesState();
+}
+
+class _ChatSelectionGesturesState extends State<_ChatSelectionGestures> {
+  RawGestureDetectorState? _patchedDetector;
+  DeviceGestureSettings? _patchedSettings;
+  Map<Type, GestureRecognizerFactory>? _patchedSourceGestures;
+
+  @override
   Widget build(BuildContext context) {
-    if (Theme.of(context).platform != TargetPlatform.android) return child;
-    final settings = MediaQuery.of(context).gestureSettings;
+    if (Theme.of(context).platform != TargetPlatform.android) {
+      return widget.child;
+    }
+    final settings = MediaQuery.gestureSettingsOf(context);
     // replaceGestureRecognizers 是 SDK 的布局期 API；此处只适配紧邻的
     // SelectionArea，不遍历或修改正文内的横滚、按钮和文本输入识别器。
     return LayoutBuilder(
       builder: (context, _) {
         final detector = context
             .findAncestorStateOfType<RawGestureDetectorState>()!;
-        final gestures = Map<Type, GestureRecognizerFactory>.of(
-          detector.widget.gestures,
-        );
+        final sourceGestures = detector.widget.gestures;
+        if (identical(detector, _patchedDetector) &&
+            _patchedSettings == settings &&
+            identical(sourceGestures, _patchedSourceGestures)) {
+          return widget.child;
+        }
+        _patchedDetector = detector;
+        _patchedSettings = settings;
+        _patchedSourceGestures = sourceGestures;
+        final gestures = Map<Type, GestureRecognizerFactory>.of(sourceGestures);
         if (gestures[TapAndHorizontalDragGestureRecognizer]
             case final GestureRecognizerFactory<
                   TapAndHorizontalDragGestureRecognizer
@@ -181,7 +239,7 @@ class _ChatSelectionGestures extends StatelessWidget {
               );
         }
         detector.replaceGestureRecognizers(gestures);
-        return child;
+        return widget.child;
       },
     );
   }

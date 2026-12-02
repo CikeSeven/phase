@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/error/failure.dart';
@@ -99,8 +100,12 @@ AsyncValue<PermissionSelection> conversationPermissions(Ref ref) {
   final active = ref.watch(activeConversationProvider);
   final id = active.conversationId;
   if (id == null) return AsyncData(active.draftPermissions);
-  return ref.watch(conversationThreadProvider(id)).whenData((thread) {
-    if (thread == null) throw const OperationFailure('会话已不存在');
-    return thread.conversation.permissions;
-  });
+  return ref.watch(
+    conversationThreadProvider(id).select(
+      (value) => value.whenData((thread) {
+        if (thread == null) throw const OperationFailure('会话已不存在');
+        return thread.conversation.permissions;
+      }),
+    ),
+  );
 }

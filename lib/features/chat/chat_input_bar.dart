@@ -24,7 +24,10 @@ import 'context/context_usage_indicator.dart';
 
 /// 文本与动作分层的输入栏；由页面 Scaffold 处理键盘位移。
 class ChatInputBar extends ConsumerStatefulWidget {
-  const ChatInputBar({super.key});
+  const ChatInputBar({this.onJobsExpansionActiveChanged, super.key});
+
+  /// 后台任务面板处于展开或过渡动画中时通知页面，暂停回传输入栏高度避免重排消息列表。
+  final ValueChanged<bool>? onJobsExpansionActiveChanged;
 
   @override
   ConsumerState<ChatInputBar> createState() => _ChatInputBarState();
@@ -40,6 +43,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
 
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
+  final _focused = ValueNotifier<bool>(false);
   final _contextUsageKey = GlobalKey();
   bool _canSend = false;
   bool _submitting = false;
@@ -52,7 +56,11 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     _focusNode.addListener(_onFocusChanged);
   }
 
-  void _onFocusChanged() => setState(() {});
+  void _onFocusChanged() {
+    if (_focused.value != _focusNode.hasFocus) {
+      _focused.value = _focusNode.hasFocus;
+    }
+  }
 
   void _onDraftChanged() {
     final canSend =
@@ -64,7 +72,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();
+    _focused.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -158,6 +168,89 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
           : null,
     );
 
+    final composerBody = LayoutBuilder(
+      builder: (context, constraints) {
+        final scaler = MediaQuery.textScalerOf(context);
+        // 大字窄屏将模式和圆环移到单独一行，不挤压发送与附件触区。
+        final stacked =
+            constraints.maxWidth <
+            scaler.scale(14) * 5 +
+                math.max(48, scaler.scale(ContextUsageIndicator.diameter) + 8) +
+                128 +
+                AppSpacing.s;
+        final actions = stacked
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(children: [attachment, const Spacer(), send]),
+                  Row(
+                    children: [
+                      Expanded(child: mode),
+                      const SizedBox(width: AppSpacing.s),
+                      usage,
+                    ],
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  attachment,
+                  Expanded(child: mode),
+                  const SizedBox(width: AppSpacing.s),
+                  usage,
+                  const SizedBox(width: AppSpacing.s),
+                  send,
+                ],
+              );
+        final actionHeight = needsConfiguration
+            ? (scaler.scale(14) * 1.25 + AppSpacing.xl).clamp(
+                AppControlStyle.mediumHeight,
+                double.infinity,
+              )
+            : AppControlStyle.mediumHeight;
+        final minimumHeight =
+            math.max(
+              AppControlStyle.touchTarget,
+              scaler.scale(16) * 1.5 + _textPadding.vertical,
+            ) +
+            actionHeight +
+            (stacked
+                ? math.max(48, scaler.scale(ContextUsageIndicator.diameter) + 8)
+                : 0);
+        return SingleChildScrollView(
+          // 极短可用高度时优先保留底部操作，输入内容仍可向上滚动。
+          reverse: true,
+          primary: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: constraints.maxHeight.clamp(
+                minimumHeight,
+                double.infinity,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_attachments.isNotEmpty)
+                  AttachmentChips(
+                    attachments: _attachments,
+                    onRemove: (attachment) => setState(() {
+                      _attachments = [
+                        for (final entry in _attachments)
+                          if (entry.id != attachment.id) entry,
+                      ];
+                      _onDraftChanged();
+                    }),
+                  ),
+                Flexible(child: field),
+                actions,
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
     return SafeArea(
       top: false,
       child: Padding(
@@ -171,99 +264,20 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ChatRunningJobsPanel(
-              conversationId: conversationId,
-              isInputFocused: _focusNode.hasFocus,
+            ValueListenableBuilder<bool>(
+              valueListenable: _focused,
+              builder: (context, isFocused, _) => ChatRunningJobsPanel(
+                conversationId: conversationId,
+                isInputFocused: isFocused,
+                onExpansionActiveChanged: widget.onJobsExpansionActiveChanged,
+              ),
             ),
-            ChatInputSurface(
-              focused: _focusNode.hasFocus,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final scaler = MediaQuery.textScalerOf(context);
-                  // 大字窄屏将模式和圆环移到单独一行，不挤压发送与附件触区。
-                  final stacked =
-                      constraints.maxWidth <
-                      scaler.scale(14) * 5 +
-                          math.max(
-                            48,
-                            scaler.scale(ContextUsageIndicator.diameter) + 8,
-                          ) +
-                          128 +
-                          AppSpacing.s;
-                  final actions = stacked
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(children: [attachment, const Spacer(), send]),
-                            Row(
-                              children: [
-                                Expanded(child: mode),
-                                const SizedBox(width: AppSpacing.s),
-                                usage,
-                              ],
-                            ),
-                          ],
-                        )
-                      : Row(
-                          children: [
-                            attachment,
-                            Expanded(child: mode),
-                            const SizedBox(width: AppSpacing.s),
-                            usage,
-                            const SizedBox(width: AppSpacing.s),
-                            send,
-                          ],
-                        );
-                  final actionHeight = needsConfiguration
-                      ? (scaler.scale(14) * 1.25 + AppSpacing.xl).clamp(
-                          AppControlStyle.mediumHeight,
-                          double.infinity,
-                        )
-                      : AppControlStyle.mediumHeight;
-                  final minimumHeight =
-                      math.max(
-                        AppControlStyle.touchTarget,
-                        scaler.scale(16) * 1.5 + _textPadding.vertical,
-                      ) +
-                      actionHeight +
-                      (stacked
-                          ? math.max(
-                              48,
-                              scaler.scale(ContextUsageIndicator.diameter) + 8,
-                            )
-                          : 0);
-                  return SingleChildScrollView(
-                    // 极短可用高度时优先保留底部操作，输入内容仍可向上滚动。
-                    reverse: true,
-                    primary: false,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: constraints.maxHeight.clamp(
-                          minimumHeight,
-                          double.infinity,
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_attachments.isNotEmpty)
-                            AttachmentChips(
-                              attachments: _attachments,
-                              onRemove: (attachment) => setState(() {
-                                _attachments = [
-                                  for (final entry in _attachments)
-                                    if (entry.id != attachment.id) entry,
-                                ];
-                                _onDraftChanged();
-                              }),
-                            ),
-                          Flexible(child: field),
-                          actions,
-                        ],
-                      ),
-                    ),
-                  );
-                },
+            RepaintBoundary(
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _focused,
+                child: composerBody,
+                builder: (context, isFocused, child) =>
+                    ChatInputSurface(focused: isFocused, child: child!),
               ),
             ),
           ],

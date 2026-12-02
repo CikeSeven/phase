@@ -512,6 +512,9 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_model_requests_summary ON model_requests (summary_job_id)',
     );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_model_requests_assistant_message ON model_requests (assistant_message_id)',
+    );
     // 删除人工核验机制时一并收口其挂起状态；在枚举解码前执行，保留消息和动作记录。
     await customStatement(
       "UPDATE tool_calls SET status = 'failed', error_code = 'interrupted', "

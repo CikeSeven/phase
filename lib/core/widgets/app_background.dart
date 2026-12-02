@@ -21,45 +21,47 @@ class AppBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ExcludeSemantics(
-          child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surface,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  stops: const [0, 0.52, 1],
-                  colors: [
-                    Color.alphaBlend(
-                      brand.teal.withValues(
-                        alpha: (dark ? 0.10 : 0.09) * strength,
-                      ),
-                      colors.surface,
-                    ),
-                    colors.surface,
-                    Color.alphaBlend(
-                      brand.lavender.withValues(
-                        alpha: (dark ? 0.12 : 0.10) * strength,
-                      ),
-                      colors.surface,
-                    ),
-                  ],
-                ),
-              ),
+        RepaintBoundary(
+          child: ExcludeSemantics(
+            child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
+                  color: colors.surface,
                   gradient: LinearGradient(
-                    begin: Alignment.topRight,
-                    end: Alignment.bottomLeft,
-                    stops: const [0, 0.6, 1],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    stops: const [0, 0.52, 1],
                     colors: [
-                      colors.primary.withValues(
-                        alpha: (dark ? 0.10 : 0.08) * strength,
+                      Color.alphaBlend(
+                        brand.teal.withValues(
+                          alpha: (dark ? 0.10 : 0.09) * strength,
+                        ),
+                        colors.surface,
                       ),
-                      clear,
-                      clear,
+                      colors.surface,
+                      Color.alphaBlend(
+                        brand.lavender.withValues(
+                          alpha: (dark ? 0.12 : 0.10) * strength,
+                        ),
+                        colors.surface,
+                      ),
                     ],
+                  ),
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      stops: const [0, 0.6, 1],
+                      colors: [
+                        colors.primary.withValues(
+                          alpha: (dark ? 0.10 : 0.08) * strength,
+                        ),
+                        clear,
+                        clear,
+                      ],
+                    ),
                   ),
                 ),
               ),

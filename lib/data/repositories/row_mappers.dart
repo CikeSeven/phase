@@ -1,7 +1,6 @@
 import '../models/memory_entry.dart';
 import '../models/permission_mode.dart';
 import '../models/tool_permission.dart';
-import 'model_request_repository.dart';
 
 import 'dart:convert';
 
@@ -19,6 +18,7 @@ import '../models/model_selection.dart';
 import '../models/openai_compat.dart';
 import '../models/profile_model.dart';
 import '../models/provider_profile.dart';
+import '../models/token_usage.dart';
 import '../models/tool_call_record.dart';
 import '../models/tool_source.dart';
 
@@ -44,20 +44,30 @@ Conversation conversationFromRow(ConversationRow row) => Conversation(
 );
 
 ChatMessage messageFromRow(MessageRow row, [ModelRequestRow? request]) =>
-    ChatMessage(
-      id: row.id,
-      conversationId: row.conversationId,
-      parentId: row.parentId,
-      runId: row.runId,
-      role: row.role,
-      status: row.status,
-      parts: decodeMessageParts(jsonDecode(row.partsJson)),
-      modelLabel: row.modelLabel,
+    messageFromRowWithUsage(
+      row,
       requestId: request?.id,
-      usage: request == null ? null : modelRequestFromRow(request).usage,
-      thinkingDurationMs: row.thinkingDurationMs,
-      createdAt: row.createdAt,
+      usageJson: request?.usageJson,
     );
+
+ChatMessage messageFromRowWithUsage(
+  MessageRow row, {
+  String? requestId,
+  String? usageJson,
+}) => ChatMessage(
+  id: row.id,
+  conversationId: row.conversationId,
+  parentId: row.parentId,
+  runId: row.runId,
+  role: row.role,
+  status: row.status,
+  parts: decodeMessageParts(jsonDecode(row.partsJson)),
+  modelLabel: row.modelLabel,
+  requestId: requestId,
+  usage: usageJson == null ? null : TokenUsage.fromJson(_decodeMap(usageJson)),
+  thinkingDurationMs: row.thinkingDurationMs,
+  createdAt: row.createdAt,
+);
 
 Assistant assistantFromRow(AssistantRow row) => Assistant(
   id: row.id,

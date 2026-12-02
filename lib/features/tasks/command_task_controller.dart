@@ -73,14 +73,15 @@ class _LiveTask {
   bool suppressCompletion = false;
   Future<void> saves = Future.value();
   String get owner => 'task-${task.id}';
-  CommandTaskData get data => CommandTaskData(
-    task.copyWith(
-      stdoutBytes: stdout.totalBytes,
-      stderrBytes: stderr.totalBytes,
-    ),
-    stdout.bytes,
-    stderr.bytes,
+
+  /// 仅更新输出字节计数的轻量快照，不复制 stdout/stderr 字节缓冲。
+  CommandTask get snapshot => task.copyWith(
+    stdoutBytes: stdout.totalBytes,
+    stderrBytes: stderr.totalBytes,
   );
+
+  CommandTaskData get data =>
+      CommandTaskData(snapshot, stdout.bytes, stderr.bytes);
 }
 
 @Riverpod(keepAlive: true)
@@ -155,20 +156,41 @@ class CommandTaskController extends _$CommandTaskController {
     int? completionRetryRevision,
   }) {
     if (!ref.mounted) return;
-    final tasks = [
-      for (final value in state.tasks)
-        if (value.id != removed && value.id != task?.id) value,
-      ?task,
-    ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final List<CommandTask> tasks;
+    if (removed == null && task != null) {
+      final existingIndex = state.tasks.indexWhere((v) => v.id == task.id);
+      if (existingIndex >= 0 &&
+          state.tasks[existingIndex].createdAt == task.createdAt) {
+        final copy = List<CommandTask>.of(state.tasks);
+        copy[existingIndex] = task;
+        tasks = List.unmodifiable(copy);
+      } else {
+        final copy = [
+          for (final value in state.tasks)
+            if (value.id != task.id) value,
+          task,
+        ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        tasks = List.unmodifiable(copy);
+      }
+    } else if (removed == null && task == null) {
+      tasks = state.tasks;
+    } else {
+      final copy = [
+        for (final value in state.tasks)
+          if (value.id != removed && value.id != task?.id) value,
+        ?task,
+      ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      tasks = List.unmodifiable(copy);
+    }
     state = CommandTaskState(
-      tasks: List.unmodifiable(tasks),
+      tasks: tasks,
       initialized: state.initialized,
       loading: loading ?? state.loading,
       error: clearError && _unsaved.isEmpty ? null : error ?? state.error,
       outputRevision: state.outputRevision + (outputChanged ? 1 : 0),
-      completionErrors: Map.unmodifiable(
-        completionErrors ?? state.completionErrors,
-      ),
+      completionErrors: completionErrors == null
+          ? state.completionErrors
+          : Map.unmodifiable(completionErrors),
       completionRetryRevision:
           completionRetryRevision ?? state.completionRetryRevision,
     );
@@ -356,7 +378,7 @@ class CommandTaskController extends _$CommandTaskController {
           startedAt: DateTime.now(),
         );
         await _save(live);
-        _publish(task: live.data.task);
+        _publish(task: live.snapshot);
       }
       if (live.stopRequested || cancellation.isCancelled || !ref.mounted) {
         await stop(task.id);
@@ -373,7 +395,7 @@ class CommandTaskController extends _$CommandTaskController {
       }
       committed = true;
       live.handedOff = true;
-      return live.data.task;
+      return live.snapshot;
     } catch (error) {
       live.stopRequested = true;
       live.suppressCompletion = true;
@@ -432,7 +454,7 @@ class CommandTaskController extends _$CommandTaskController {
         // Slow storage must not queue an unbounded number of output snapshots.
         if (!live.dirty || live.finishing || live.pendingSaves > 0) continue;
         live.dirty = false;
-        _publish(task: live.data.task, outputChanged: true);
+        _publish(task: live.snapshot, outputChanged: true);
         unawaited(
           _save(live).catchError((Object error) async {
             live.task = live.task.copyWith(error: '任务日志保存失败，已请求停止');
@@ -460,7 +482,7 @@ class CommandTaskController extends _$CommandTaskController {
         : event.exitCode == 0 && event.signal == null
         ? CommandTaskStatus.succeeded
         : CommandTaskStatus.failed;
-    live.task = live.data.task.copyWith(
+    live.task = live.snapshot.copyWith(
       status: status,
       exitCode: event.exitCode,
       signal: event.signal,
@@ -508,7 +530,7 @@ class CommandTaskController extends _$CommandTaskController {
 
   CommandTask task(String id, {String? conversationId}) {
     final value =
-        _active[id]?.data.task ??
+        _active[id]?.snapshot ??
         state.tasks.where((t) => t.id == id).firstOrNull;
     if (value == null ||
         (conversationId != null && value.conversationId != conversationId)) {
@@ -535,7 +557,7 @@ class CommandTaskController extends _$CommandTaskController {
     live.stopRequested = true;
     if (!live.finishing) {
       live.task = live.task.copyWith(status: CommandTaskStatus.stopping);
-      _publish(task: live.data.task);
+      _publish(task: live.snapshot);
       final saving = live.recorded ? _save(live) : Future<void>.value();
       try {
         await live.process?.cancel();
@@ -627,7 +649,7 @@ class CommandTaskController extends _$CommandTaskController {
         completionDelivery: TaskCompletionDelivery.suppressed,
       );
       await _save(live);
-      _publish(task: live.data.task);
+      _publish(task: live.snapshot);
     } else {
       final data = _unsaved[id] ?? await _repository!.get(id);
       if (data == null) throw const OperationFailure('任务记录已删除');
@@ -782,7 +804,7 @@ class CommandTaskController extends _$CommandTaskController {
     if (ref.mounted) {
       state = CommandTaskState(
         tasks: List.unmodifiable([
-          for (final value in tasks) _active[value.id]?.data.task ?? value,
+          for (final value in tasks) _active[value.id]?.snapshot ?? value,
         ]),
         initialized: true,
         outputRevision: state.outputRevision + 1,

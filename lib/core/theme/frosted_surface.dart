@@ -48,8 +48,7 @@ class FrostedSurface extends StatelessWidget {
     final colors = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     // 辅助服务读取控件也会开启无障碍导航，不等于用户要求减少动态效果。
-    final reducedEffects =
-        MediaQuery.maybeOf(context)?.disableAnimations == true;
+    final reducedEffects = MediaQuery.maybeDisableAnimationsOf(context) == true;
     final tint =
         color ??
         (dark ? colors.surfaceContainerLow : colors.surfaceContainerLowest)
@@ -72,14 +71,16 @@ class FrostedSurface extends StatelessWidget {
       child: Padding(padding: padding, child: child),
     );
 
+    final effectiveBlur = blur * progress;
     return ClipRRect(
       borderRadius: borderRadius,
-      child: blur == 0 || reducedEffects
+      child: effectiveBlur <= 0.01 || reducedEffects
           ? surface
-          : BackdropFilter(
+          : BackdropFilter.grouped(
               filter: ImageFilter.blur(
-                sigmaX: blur * progress,
-                sigmaY: blur * progress,
+                sigmaX: effectiveBlur,
+                sigmaY: effectiveBlur,
+                tileMode: TileMode.clamp,
               ),
               child: surface,
             ),

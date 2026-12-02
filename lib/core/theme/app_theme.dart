@@ -10,7 +10,7 @@ import 'brand_colors.dart';
 abstract final class AppTheme {
   static const seedColor = Color(0xFF3D5A98);
 
-  static ThemeData light() => _build(
+  static final ThemeData _light = _build(
     ColorScheme.fromSeed(seedColor: seedColor).copyWith(
       surface: const Color(0xFFF5F7FC),
       surfaceDim: const Color(0xFFDCE2EF),
@@ -28,7 +28,7 @@ abstract final class AppTheme {
     BrandColors.light,
   );
 
-  static ThemeData dark() => _build(
+  static final ThemeData _dark = _build(
     ColorScheme.fromSeed(
       seedColor: seedColor,
       brightness: Brightness.dark,
@@ -48,6 +48,10 @@ abstract final class AppTheme {
     ),
     BrandColors.dark,
   );
+
+  static ThemeData light() => _light;
+
+  static ThemeData dark() => _dark;
 
   static ThemeData _build(ColorScheme colors, BrandColors brandColors) {
     final dark = colors.brightness == Brightness.dark;

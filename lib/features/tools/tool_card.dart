@@ -86,9 +86,95 @@ class _ToolCardState extends State<ToolCard>
   bool _scrollToEndScheduled = false;
   ToolCallRecord? _displayRecord;
   ToolCallDisplay? _display;
+  int _diffAdded = 0;
+  int _diffRemoved = 0;
+
+  (String, String?, Brightness, int)? _callSpanKey;
+  TextSpan? _callSpan;
+  (String, String?, Brightness, int)? _outputSpanKey;
+  TextSpan? _outputSpan;
 
   @override
   bool get wantKeepAlive => _userToggled;
+
+  ToolCallDisplay? _ensureDisplay(ToolCallRecord record) {
+    if (!identical(record, _displayRecord)) {
+      final display = ToolCallDisplay.fromRecord(record);
+      _display = display;
+      _displayRecord = record;
+      var added = 0;
+      var removed = 0;
+      final diffLines = display.diff;
+      if (diffLines != null) {
+        for (final line in diffLines) {
+          if (line.kind == ToolDiffKind.added) {
+            added++;
+          } else if (line.kind == ToolDiffKind.removed) {
+            removed++;
+          }
+        }
+      }
+      _diffAdded = added;
+      _diffRemoved = removed;
+      _callSpan = null;
+      _callSpanKey = null;
+      _outputSpan = null;
+      _outputSpanKey = null;
+    }
+    return _display;
+  }
+
+  TextSpan _highlightedCallSpan(
+    BuildContext context,
+    ToolCallRecord record,
+    String callText,
+    TextStyle baseStyle,
+  ) {
+    final lang = _detectCallLanguage(record, callText);
+    final key = (
+      callText,
+      lang,
+      Theme.of(context).brightness,
+      baseStyle.color?.toARGB32() ?? 0,
+    );
+    if (_callSpan != null && _callSpanKey == key) return _callSpan!;
+    final parsed = ChatCodeHighlighter.parse(lang, callText);
+    final span = ChatCodeHighlighter.render(
+      context,
+      parsed,
+      callText,
+      baseStyle,
+    );
+    _callSpanKey = key;
+    _callSpan = span;
+    return span;
+  }
+
+  TextSpan _highlightedOutputSpan(
+    BuildContext context,
+    ToolCallRecord record,
+    String outText,
+    TextStyle baseStyle,
+  ) {
+    final lang = _detectOutputLanguage(record, outText);
+    final key = (
+      outText,
+      lang,
+      Theme.of(context).brightness,
+      baseStyle.color?.toARGB32() ?? 0,
+    );
+    if (_outputSpan != null && _outputSpanKey == key) return _outputSpan!;
+    final parsed = ChatCodeHighlighter.parse(lang, outText);
+    final span = ChatCodeHighlighter.render(
+      context,
+      parsed,
+      outText,
+      baseStyle,
+    );
+    _outputSpanKey = key;
+    _outputSpan = span;
+    return span;
+  }
 
   @override
   void didUpdateWidget(covariant ToolCard oldWidget) {
@@ -98,6 +184,12 @@ class _ToolCardState extends State<ToolCard>
       _userToggled = false;
       _display = null;
       _displayRecord = null;
+      _diffAdded = 0;
+      _diffRemoved = 0;
+      _callSpan = null;
+      _callSpanKey = null;
+      _outputSpan = null;
+      _outputSpanKey = null;
       updateKeepAlive();
     } else if (_expanded &&
         ToolPresentation.isInFlight(widget.record.status) &&
@@ -349,20 +441,13 @@ class _ToolCardState extends State<ToolCard>
       _ => ToolPresentation.statusColor(context, record.status),
     };
 
-    if (!identical(record, _displayRecord)) {
-      _display = ToolCallDisplay.fromRecord(record);
-      _displayRecord = record;
-    }
-    final display = _display;
+    final needsHeaderDisplay =
+        _expanded ||
+        record.toolName == 'write_file' ||
+        record.toolName == 'edit_file';
+    final headerDisplay = needsHeaderDisplay ? _ensureDisplay(record) : null;
     final detail = ToolCallDisplay.detail(record, appName: widget.appName);
     final command = (record.toolName == 'shell');
-
-    final artifacts = [
-      for (final artifact in widget.artifacts)
-        if (ToolCallDisplay.artifactLabel(record, artifact)
-            case final String label)
-          (artifact: artifact, label: label),
-    ];
 
     // 精致的状态药丸徽标
     final statusPill = Container(
@@ -405,18 +490,9 @@ class _ToolCardState extends State<ToolCard>
       ),
     );
 
-    final hasDiff = display?.diff != null;
-    final hasCall = display?.call != null && display!.call!.isNotEmpty;
-    final hasInput = hasDiff || hasCall;
-    final hasOutput = display?.output != null;
+    final diffLines = headerDisplay?.diff;
 
-    final diffLines = display?.diff;
-    final diffAdded =
-        diffLines?.where((l) => l.kind == ToolDiffKind.added).length ?? 0;
-    final diffRemoved =
-        diffLines?.where((l) => l.kind == ToolDiffKind.removed).length ?? 0;
-
-    final Widget? diffBadge = hasDiff && diffLines != null
+    final Widget? diffBadge = diffLines != null
         ? Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
             decoration: BoxDecoration(
@@ -432,7 +508,7 @@ class _ToolCardState extends State<ToolCard>
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Text(
-                  '+$diffAdded',
+                  '+$_diffAdded',
                   key: ValueKey('tool-diff-added-${record.id}'),
                   style: theme.textTheme.labelSmall?.copyWith(
                     fontWeight: FontWeight.w600,
@@ -444,7 +520,7 @@ class _ToolCardState extends State<ToolCard>
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  '−$diffRemoved',
+                  '−$_diffRemoved',
                   key: ValueKey('tool-diff-removed-${record.id}'),
                   style: theme.textTheme.labelSmall?.copyWith(
                     fontWeight: FontWeight.w600,
@@ -598,7 +674,19 @@ class _ToolCardState extends State<ToolCard>
               key: ValueKey('tool-expansion-${record.id}'),
               expanded: _expanded,
               builder: (context) {
+                final display = _ensureDisplay(record);
                 if (display == null) return const SizedBox.shrink();
+                final hasDiff = display.diff != null;
+                final hasCall =
+                    display.call != null && display.call!.isNotEmpty;
+                final hasInput = hasDiff || hasCall;
+                final hasOutput = display.output != null;
+                final artifacts = [
+                  for (final artifact in widget.artifacts)
+                    if (ToolCallDisplay.artifactLabel(record, artifact)
+                        case final String label)
+                      (artifact: artifact, label: label),
+                ];
 
                 return Column(
                   mainAxisSize: MainAxisSize.min,
@@ -777,20 +865,10 @@ class _ToolCardState extends State<ToolCard>
                                             : () {
                                                 final callText =
                                                     display.call ?? '';
-                                                final lang =
-                                                    _detectCallLanguage(
-                                                      record,
-                                                      callText,
-                                                    );
-                                                final parsed =
-                                                    ChatCodeHighlighter.parse(
-                                                      lang,
-                                                      callText,
-                                                    );
                                                 final baseStyle = theme
                                                     .textTheme
-                                                    .bodySmall
-                                                    ?.copyWith(
+                                                    .bodySmall!
+                                                    .copyWith(
                                                       fontFamily:
                                                           kGptMarkdownMonoFontFamily,
                                                       package:
@@ -802,11 +880,11 @@ class _ToolCardState extends State<ToolCard>
                                                       color: colors.onSurface,
                                                     );
                                                 final span =
-                                                    ChatCodeHighlighter.render(
+                                                    _highlightedCallSpan(
                                                       context,
-                                                      parsed,
+                                                      record,
                                                       callText,
-                                                      baseStyle!,
+                                                      baseStyle,
                                                     );
                                                 return HighlightedCodeText(
                                                   callText,
@@ -912,20 +990,10 @@ class _ToolCardState extends State<ToolCard>
                                               )
                                             : () {
                                                 final outText = display.output!;
-                                                final lang =
-                                                    _detectOutputLanguage(
-                                                      record,
-                                                      outText,
-                                                    );
-                                                final parsed =
-                                                    ChatCodeHighlighter.parse(
-                                                      lang,
-                                                      outText,
-                                                    );
                                                 final baseStyle = theme
                                                     .textTheme
-                                                    .bodySmall
-                                                    ?.copyWith(
+                                                    .bodySmall!
+                                                    .copyWith(
                                                       fontFamily:
                                                           kGptMarkdownMonoFontFamily,
                                                       package:
@@ -942,11 +1010,11 @@ class _ToolCardState extends State<ToolCard>
                                                           : colors.onSurface,
                                                     );
                                                 final span =
-                                                    ChatCodeHighlighter.render(
+                                                    _highlightedOutputSpan(
                                                       context,
-                                                      parsed,
+                                                      record,
                                                       outText,
-                                                      baseStyle!,
+                                                      baseStyle,
                                                     );
                                                 return HighlightedCodeText(
                                                   outText,

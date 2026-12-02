@@ -277,6 +277,9 @@ class _ActivityCardContentsState extends State<_ActivityCardContents>
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.hasSummary && widget.children.length == 1) {
+      return widget.children.first;
+    }
     final brand = context.brandColors;
     final colors = Theme.of(context).colorScheme;
     return AnimatedBuilder(

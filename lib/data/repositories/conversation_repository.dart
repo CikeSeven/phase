@@ -97,8 +97,62 @@ class ConversationRepository {
   }
 
   /// 会话内容；会话不存在时为 null，供界面区分"空会话"与"已删除"。
+  ///
+  /// 按消息行内容增量复用已解码的 [ChatMessage]，流式落库或新增单条消息时
+  /// 不重复执行全历史 JSON 解码，同时保留未变动消息的对象身份。
   Stream<ConversationThread?> watchThread(String conversationId) {
-    return _threadQuery(conversationId).watch().map(_threadFromRows);
+    ConversationRow? lastConversationRow;
+    Conversation? lastConversation;
+    final messageCache = <String, _CachedThreadMessage>{};
+
+    return _threadQuery(conversationId).watch().map((rows) {
+      if (rows.isEmpty) {
+        lastConversationRow = null;
+        lastConversation = null;
+        messageCache.clear();
+        return null;
+      }
+      final convRow = rows.first.readTable(_db.conversations);
+      final conversation =
+          lastConversation != null && lastConversationRow == convRow
+          ? lastConversation!
+          : (lastConversation = conversationFromRow(convRow));
+      lastConversationRow = convRow;
+
+      final liveIds = <String>{};
+      final messages = <ChatMessage>[];
+      for (final row in rows) {
+        final msgRow = row.readTableOrNull(_db.messages);
+        if (msgRow == null) continue;
+        liveIds.add(msgRow.id);
+        final requestId = row.read(_db.modelRequests.id);
+        final usageJson = row.read(_db.modelRequests.usageJson);
+        final cached = messageCache[msgRow.id];
+        if (cached != null &&
+            cached.row == msgRow &&
+            cached.requestId == requestId &&
+            cached.usageJson == usageJson) {
+          messages.add(cached.message);
+          continue;
+        }
+        final decoded = messageFromRowWithUsage(
+          msgRow,
+          requestId: requestId,
+          usageJson: usageJson,
+        );
+        messageCache[msgRow.id] = _CachedThreadMessage(
+          row: msgRow,
+          requestId: requestId,
+          usageJson: usageJson,
+          message: decoded,
+        );
+        messages.add(decoded);
+      }
+      if (messageCache.length > liveIds.length) {
+        messageCache.removeWhere((id, _) => !liveIds.contains(id));
+      }
+      return _buildThread(convRow, messages, conversation: conversation);
+    });
   }
 
   /// 发送前读取最新分支，不依赖界面订阅是否已收到更新。
@@ -894,6 +948,7 @@ class ConversationRepository {
 
   Selectable<TypedResult> _threadQuery(String conversationId) {
     // 联表订阅跟踪两张表；left join 保留尚无消息的会话。
+    // model_requests 仅取 id 与 usage_json，避免拉取与跨 isolate 传输大体积 context_json。
     return _db.select(_db.conversations).join([
         leftOuterJoin(
           _db.messages,
@@ -902,8 +957,10 @@ class ConversationRepository {
         leftOuterJoin(
           _db.modelRequests,
           _db.modelRequests.assistantMessageId.equalsExp(_db.messages.id),
+          useColumns: false,
         ),
       ])
+      ..addColumns([_db.modelRequests.id, _db.modelRequests.usageJson])
       ..where(_db.conversations.id.equals(conversationId))
       ..orderBy([OrderingTerm.asc(_db.messages.createdAt)]);
   }
@@ -913,30 +970,35 @@ class ConversationRepository {
     return _buildThread(rows.first.readTable(_db.conversations), [
       for (final row in rows)
         if (row.readTableOrNull(_db.messages) case final message?)
-          messageFromRow(message, row.readTableOrNull(_db.modelRequests)),
+          messageFromRowWithUsage(
+            message,
+            requestId: row.read(_db.modelRequests.id),
+            usageJson: row.read(_db.modelRequests.usageJson),
+          ),
     ]);
   }
 
   ConversationThread _buildThread(
     ConversationRow row,
-    List<ChatMessage> messages,
-  ) {
+    List<ChatMessage> messages, {
+    Conversation? conversation,
+  }) {
     final byId = {for (final message in messages) message.id: message};
 
-    final branch = <ChatMessage>[];
+    final reversedBranch = <ChatMessage>[];
     String? cursor = row.currentMessageId;
     final seen = <String>{};
     while (cursor != null && seen.add(cursor)) {
       final message = byId[cursor];
       if (message == null) break;
-      branch.insert(0, message);
+      reversedBranch.add(message);
       cursor = message.parentId;
     }
 
     return ConversationThread(
-      conversation: conversationFromRow(row),
+      conversation: conversation ?? conversationFromRow(row),
       messages: messages,
-      branch: branch,
+      branch: reversedBranch.reversed.toList(growable: false),
       currentMessageId: row.currentMessageId,
     );
   }
@@ -1001,4 +1063,18 @@ Future<ConversationRepository> conversationRepository(Ref ref) async {
     attachments: storage,
     workspaces: await ref.watch(workspaceRepositoryProvider.future),
   );
+}
+
+class _CachedThreadMessage {
+  const _CachedThreadMessage({
+    required this.row,
+    required this.requestId,
+    required this.usageJson,
+    required this.message,
+  });
+
+  final MessageRow row;
+  final String? requestId;
+  final String? usageJson;
+  final ChatMessage message;
 }
