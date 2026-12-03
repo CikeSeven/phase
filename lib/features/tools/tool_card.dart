@@ -8,6 +8,7 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/brand_colors.dart';
+import '../../../core/widgets/app_completion_mark.dart';
 import '../../../core/widgets/app_expansion.dart';
 import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
@@ -17,12 +18,13 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
 import '../chat/chat_code_highlighter.dart';
+import '../content/content_toolbox.dart';
+import '../web_search/web_tool_result_view.dart';
 import 'tool_call_display.dart';
 import 'tool_diff.dart';
 import 'tool_diff_view.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
-import '../web_search/web_tool_result_view.dart';
 
 /// 包装带高亮 TextSpan 的 Text 组件，同时保留 Text.data 满足测试与无障碍访问。
 class HighlightedCodeText extends Text {
@@ -55,6 +57,7 @@ class ToolCard extends StatefulWidget {
     this.appName,
     this.artifacts = const [],
     this.onOpenArtifact,
+    this.onOpenImage,
     this.grouped = false,
     super.key,
   });
@@ -69,6 +72,7 @@ class ToolCard extends StatefulWidget {
   final List<Attachment> artifacts;
 
   final void Function(Attachment attachment)? onOpenArtifact;
+  final void Function(Attachment attachment, Object heroTag)? onOpenImage;
 
   @override
   State<ToolCard> createState() => _ToolCardState();
@@ -81,6 +85,7 @@ class _ToolCardState extends State<ToolCard>
   final _outputController = ScrollController();
   bool _expanded = false;
   bool _userToggled = false;
+  bool _justCompleted = false;
   bool _followInput = true;
   bool _followOutput = true;
   bool _scrollToEndScheduled = false;
@@ -96,6 +101,47 @@ class _ToolCardState extends State<ToolCard>
 
   @override
   bool get wantKeepAlive => _userToggled;
+
+  List<({Attachment artifact, String label})> _resolveArtifacts(
+    ToolCallRecord record,
+  ) => [
+    for (final artifact in widget.artifacts)
+      if (ToolCallDisplay.artifactLabel(record, artifact)
+          case final String label)
+        (artifact: artifact, label: label),
+  ];
+
+  List<Widget> _buildImagePreviews(
+    ToolCallRecord record,
+    List<({Attachment artifact, String label})> artifacts, {
+    required bool generatedImage,
+    required bool showScreenshots,
+  }) {
+    if (!showScreenshots) return const <Widget>[];
+    return <Widget>[
+      for (final (:artifact, label: _) in artifacts)
+        if (artifact.isImage)
+          ToolScreenshotPreview(
+            key: ValueKey('tool-artifact-${artifact.id}'),
+            attachment: artifact,
+            semanticsLabel: generatedImage || record.toolName == 'read_file'
+                ? '查看图片'
+                : '查看截图',
+            onOpen: widget.onOpenArtifact == null
+                ? null
+                : () => widget.onOpenArtifact!(artifact),
+            onOpenImage: widget.onOpenImage == null
+                ? null
+                : (tag) => widget.onOpenImage!(artifact, tag),
+          ),
+      if (record.artifacts.isNotEmpty &&
+          !artifacts.any((entry) => entry.artifact.isImage))
+        Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.s),
+          child: Text(generatedImage ? '图片附件暂不可用' : '截图附件暂不可用'),
+        ),
+    ];
+  }
 
   ToolCallDisplay? _ensureDisplay(ToolCallRecord record) {
     if (!identical(record, _displayRecord)) {
@@ -179,6 +225,10 @@ class _ToolCardState extends State<ToolCard>
   @override
   void didUpdateWidget(covariant ToolCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _justCompleted =
+        widget.record.id == oldWidget.record.id &&
+        widget.record.status == ToolCallStatus.succeeded &&
+        oldWidget.record.status != ToolCallStatus.succeeded;
     if (oldWidget.record.id != widget.record.id) {
       _expanded = false;
       _userToggled = false;
@@ -441,14 +491,27 @@ class _ToolCardState extends State<ToolCard>
       _ => ToolPresentation.statusColor(context, record.status),
     };
 
+    final generatedImage = record.toolName == 'generate_image';
+    final generatedVideo = record.toolName == 'generate_video';
     final needsHeaderDisplay =
         _expanded ||
         record.toolName == 'write_file' ||
-        record.toolName == 'edit_file';
+        record.toolName == 'edit_file' ||
+        generatedImage;
     final headerDisplay = needsHeaderDisplay ? _ensureDisplay(record) : null;
     final detail = ToolCallDisplay.detail(record, appName: widget.appName);
     final command = (record.toolName == 'shell');
-
+    final mediaArtifacts = generatedImage || generatedVideo
+        ? _resolveArtifacts(record)
+        : const <({Attachment artifact, String label})>[];
+    final generatedImagePreviews = generatedImage
+        ? _buildImagePreviews(
+            record,
+            mediaArtifacts,
+            generatedImage: true,
+            showScreenshots: headerDisplay?.showScreenshots == true,
+          )
+        : const <Widget>[];
     // 精致的状态药丸徽标
     final statusPill = Container(
       padding: const EdgeInsets.symmetric(
@@ -470,6 +533,12 @@ class _ToolCardState extends State<ToolCard>
             AppLoadingIndicator.small(
               color: statusColor,
               semanticsLabel: ToolPresentation.statusLabel(record.status),
+            )
+          else if (record.status == ToolCallStatus.succeeded)
+            AppCompletionMark(
+              key: ValueKey(record.id),
+              color: statusColor,
+              animate: _justCompleted,
             )
           else
             Icon(
@@ -681,12 +750,17 @@ class _ToolCardState extends State<ToolCard>
                     display.call != null && display.call!.isNotEmpty;
                 final hasInput = hasDiff || hasCall;
                 final hasOutput = display.output != null;
-                final artifacts = [
-                  for (final artifact in widget.artifacts)
-                    if (ToolCallDisplay.artifactLabel(record, artifact)
-                        case final String label)
-                      (artifact: artifact, label: label),
-                ];
+                final artifacts = generatedImage || generatedVideo
+                    ? mediaArtifacts
+                    : _resolveArtifacts(record);
+                final imagePreviews = generatedImage
+                    ? const <Widget>[]
+                    : _buildImagePreviews(
+                        record,
+                        artifacts,
+                        generatedImage: false,
+                        showScreenshots: display.showScreenshots,
+                      );
 
                 return Column(
                   mainAxisSize: MainAxisSize.min,
@@ -1033,45 +1107,15 @@ class _ToolCardState extends State<ToolCard>
                             ),
                           ],
 
-                          // 截图附件预览
-                          if (display.showScreenshots) ...[
-                            for (final (:artifact, label: _) in artifacts)
-                              if (artifact.isImage)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    top: AppSpacing.s,
-                                  ),
-                                  child: ToolScreenshotPreview(
-                                    key: ValueKey(
-                                      'tool-artifact-${artifact.id}',
-                                    ),
-                                    attachment: artifact,
-                                    semanticsLabel:
-                                        record.toolName == 'read_file'
-                                        ? '查看图片'
-                                        : '查看截图',
-                                    onOpen: widget.onOpenArtifact == null
-                                        ? null
-                                        : () =>
-                                              widget.onOpenArtifact!(artifact),
-                                  ),
-                                ),
-                            if (record.artifacts.isNotEmpty &&
-                                !artifacts.any(
-                                  (entry) => entry.artifact.isImage,
-                                ))
-                              const Padding(
-                                padding: EdgeInsets.only(top: AppSpacing.s),
-                                child: Text('截图附件暂不可用'),
-                              ),
-                          ],
+                          if (!generatedImage) ...imagePreviews,
 
                           // 文件/非图片附件按钮组
-                          if (artifacts.any(
-                            (entry) =>
-                                !display.showScreenshots ||
-                                !entry.artifact.isImage,
-                          )) ...[
+                          if (!generatedVideo &&
+                              artifacts.any(
+                                (entry) =>
+                                    !display.showScreenshots ||
+                                    !entry.artifact.isImage,
+                              )) ...[
                             const SizedBox(height: AppSpacing.m),
                             Wrap(
                               spacing: AppSpacing.s,
@@ -1115,6 +1159,13 @@ class _ToolCardState extends State<ToolCard>
                               ],
                             ),
                           ],
+                          if (display.output case final String output
+                              when !inFlight &&
+                                  output.trim().isNotEmpty &&
+                                  display.copyText == null &&
+                                  !generatedImage &&
+                                  !generatedVideo)
+                            ContentToolbox(text: output),
                         ],
                       ),
                     ),
@@ -1122,6 +1173,39 @@ class _ToolCardState extends State<ToolCard>
                 );
               },
             ),
+            if (generatedImage && generatedImagePreviews.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.m,
+                  0,
+                  AppSpacing.m,
+                  AppSpacing.m,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...generatedImagePreviews,
+                    for (final (:artifact, label: _) in mediaArtifacts)
+                      if (artifact.isImage)
+                        ContentToolbox(attachment: artifact),
+                  ],
+                ),
+              ),
+            if (generatedVideo)
+              for (final (:artifact, :label) in mediaArtifacts)
+                ListTile(
+                  key: ValueKey('tool-artifact-${artifact.id}'),
+                  leading: const Icon(LucideIcons.video),
+                  title: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: ContentToolbox(attachment: artifact),
+                  onTap: widget.onOpenArtifact == null
+                      ? null
+                      : () => widget.onOpenArtifact!(artifact),
+                ),
           ],
         ),
       ),

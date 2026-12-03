@@ -698,7 +698,8 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
       style: _bodyStyle,
       components: _components,
       inlineComponents: _inlineComponents,
-      animation: streaming
+      animation:
+          streaming && MediaQuery.maybeDisableAnimationsOf(context) != true
           ? GptMarkdownAnimation.fade
           : GptMarkdownAnimation.none,
       charactersPerSecond: 1200,

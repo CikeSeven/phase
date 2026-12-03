@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/widgets/app_breathing_dots.dart';
 import '../../../core/widgets/app_icon_badge.dart';
-import '../../../core/widgets/app_snack_bar.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
+import '../content/content_toolbox.dart';
 import 'activity_card_group.dart';
 import 'attachment_chips.dart';
 import 'chat_markdown.dart';
@@ -19,15 +19,6 @@ import 'chat_selection_area.dart';
 import 'system_message_bubble.dart';
 import 'thinking_panel.dart';
 import 'tool_call_card.dart';
-
-final ButtonStyle _messageActionStyle = IconButton.styleFrom(
-  minimumSize: const Size(32, 48),
-  fixedSize: const Size(32, 48),
-  maximumSize: const Size(32, 48),
-  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-  padding: EdgeInsets.zero,
-  alignment: Alignment.center,
-);
 
 const _userBubbleBorderRadius = BorderRadius.only(
   topLeft: Radius.circular(AppRadius.large),
@@ -54,19 +45,8 @@ int messageTextLength(ChatMessage message) {
 }
 
 /// 复制整条消息正文并展示统一提示。
-Future<void> copyMessageText(BuildContext context, ChatMessage message) async {
-  String feedback;
-  try {
-    await Clipboard.setData(ClipboardData(text: message.text));
-    feedback = '已复制';
-  } on PlatformException {
-    feedback = '复制失败，请重试';
-  }
-  if (!context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(buildAppSnackBar(content: Text(feedback)));
-}
+Future<void> copyMessageText(BuildContext context, ChatMessage message) =>
+    copyContentText(context, message.text);
 
 /// 渲染分段：连续的同类内容、或单个工具调用。
 sealed class MessageContentSegment {
@@ -442,7 +422,6 @@ class MessageBubble extends StatelessWidget {
       color: textColor,
       height: 1.5,
     );
-
     if (_isUser) {
       final userText = hasText ? message.text : '';
       final messageAttachments = _resolveMessageAttachments();
@@ -586,9 +565,16 @@ class MessageBubble extends StatelessWidget {
                 Align(
                   key: const ValueKey('generation-cursor'),
                   alignment: Alignment.centerLeft,
-                  child: _GenerationCursor(
-                    style: textStyle?.copyWith(color: colors.onSurfaceVariant),
-                  ),
+                  child:
+                      message.parts.every(
+                        (p) => p is TextPart && p.text.isEmpty,
+                      )
+                      ? const AppBreathingDots(label: '正在思考')
+                      : _GenerationCursor(
+                          style: textStyle?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
                 ),
               if (!isRunning && !streaming)
                 _AssistantActionBar(
@@ -782,33 +768,15 @@ class _AssistantActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Transform.translate(
-      offset: const Offset(-4, 0),
-      child: Padding(
-        padding: const EdgeInsets.only(top: AppSpacing.xs),
-        child: Row(
-          children: [
-            IconButton(
-              key: const ValueKey('copy-message'),
-              tooltip: '复制全文',
-              style: _messageActionStyle,
-              onPressed: !hasText
-                  ? null
-                  : () => copyMessageText(context, message),
-              icon: const Icon(LucideIcons.copy, size: 20),
-            ),
-            if (canRegenerate) ...[
-              const SizedBox(width: AppSpacing.s),
-              IconButton(
-                key: const ValueKey('regenerate-message'),
-                tooltip: '重新生成',
-                style: _messageActionStyle,
-                onPressed: onRegenerate,
-                icon: const Icon(LucideIcons.rotateCw, size: 20),
-              ),
-            ],
-          ],
-        ),
+    final text = hasText ? message.text : '';
+    if (text.trim().isEmpty && !canRegenerate) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      child: ContentToolbox(
+        text: text,
+        onRegenerate: canRegenerate ? onRegenerate : null,
       ),
     );
   }
@@ -842,7 +810,6 @@ class _GenerationCursorState extends State<_GenerationCursor>
     super.didChangeDependencies();
     final reduceMotion =
         MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.accessibleNavigationOf(context) ||
         !TickerMode.valuesOf(context).enabled;
     if (reduceMotion) {
       _controller.stop();

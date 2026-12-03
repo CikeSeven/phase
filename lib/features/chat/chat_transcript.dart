@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/widgets/app_breathing_dots.dart';
 import '../../../core/widgets/content_expansion_notification.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
@@ -246,6 +247,19 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     }
   }
 
+  static const _waitingForReplyKey = ValueKey('transcript-waiting-for-reply');
+  static const _waitingForReplyEntry = _TranscriptEntry(
+    key: _waitingForReplyKey,
+    widget: Align(
+      key: _waitingForReplyKey,
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: EdgeInsets.all(AppSpacing.s),
+        child: AppBreathingDots(label: '正在思考'),
+      ),
+    ),
+  );
+
   /// 流式增量快路径：若仅末尾一条消息变化且仍占单个切片，O(1) 就地更新尾部。
   bool _tryFastUpdateTail(ChatTranscript oldWidget) {
     final oldMsgs = oldWidget.messages;
@@ -256,6 +270,7 @@ class _ChatTranscriptState extends State<ChatTranscript> {
         !identical(oldWidget.attachments, widget.attachments) ||
         oldWidget.isGenerating != widget.isGenerating ||
         oldWidget.onRegenerate != widget.onRegenerate ||
+        (widget.isGenerating && newMsgs.last.role == ChatRole.user) ||
         _entries.isEmpty) {
       return false;
     }
@@ -307,6 +322,9 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     final entries = <_TranscriptEntry>[];
     for (var index = 0; index < messages.length; index++) {
       entries.addAll(_entriesForMessage(index));
+    }
+    if (widget.isGenerating && messages.last.role == ChatRole.user) {
+      entries.add(_waitingForReplyEntry);
     }
     _entries = entries;
 

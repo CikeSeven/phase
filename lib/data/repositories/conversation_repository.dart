@@ -100,59 +100,65 @@ class ConversationRepository {
   ///
   /// 按消息行内容增量复用已解码的 [ChatMessage]，流式落库或新增单条消息时
   /// 不重复执行全历史 JSON 解码，同时保留未变动消息的对象身份。
-  Stream<ConversationThread?> watchThread(String conversationId) {
+  Stream<ConversationThread?> watchThread(String conversationId) async* {
     ConversationRow? lastConversationRow;
     Conversation? lastConversation;
     final messageCache = <String, _CachedThreadMessage>{};
 
-    return _threadQuery(conversationId).watch().map((rows) {
-      if (rows.isEmpty) {
-        lastConversationRow = null;
-        lastConversation = null;
-        messageCache.clear();
-        return null;
-      }
-      final convRow = rows.first.readTable(_db.conversations);
-      final conversation =
-          lastConversation != null && lastConversationRow == convRow
-          ? lastConversation!
-          : (lastConversation = conversationFromRow(convRow));
-      lastConversationRow = convRow;
-
-      final liveIds = <String>{};
-      final messages = <ChatMessage>[];
-      for (final row in rows) {
-        final msgRow = row.readTableOrNull(_db.messages);
-        if (msgRow == null) continue;
-        liveIds.add(msgRow.id);
-        final requestId = row.read(_db.modelRequests.id);
-        final usageJson = row.read(_db.modelRequests.usageJson);
-        final cached = messageCache[msgRow.id];
-        if (cached != null &&
-            cached.row == msgRow &&
-            cached.requestId == requestId &&
-            cached.usageJson == usageJson) {
-          messages.add(cached.message);
-          continue;
+    try {
+      yield* _threadQuery(conversationId).watch().map((rows) {
+        if (rows.isEmpty) {
+          lastConversationRow = null;
+          lastConversation = null;
+          messageCache.clear();
+          return null;
         }
-        final decoded = messageFromRowWithUsage(
-          msgRow,
-          requestId: requestId,
-          usageJson: usageJson,
-        );
-        messageCache[msgRow.id] = _CachedThreadMessage(
-          row: msgRow,
-          requestId: requestId,
-          usageJson: usageJson,
-          message: decoded,
-        );
-        messages.add(decoded);
-      }
-      if (messageCache.length > liveIds.length) {
-        messageCache.removeWhere((id, _) => !liveIds.contains(id));
-      }
-      return _buildThread(convRow, messages, conversation: conversation);
-    });
+        final convRow = rows.first.readTable(_db.conversations);
+        final conversation =
+            lastConversation != null && lastConversationRow == convRow
+            ? lastConversation!
+            : (lastConversation = conversationFromRow(convRow));
+        lastConversationRow = convRow;
+
+        final liveIds = <String>{};
+        final messages = <ChatMessage>[];
+        for (final row in rows) {
+          final msgRow = row.readTableOrNull(_db.messages);
+          if (msgRow == null) continue;
+          liveIds.add(msgRow.id);
+          final requestId = row.read(_db.modelRequests.id);
+          final usageJson = row.read(_db.modelRequests.usageJson);
+          final cached = messageCache[msgRow.id];
+          if (cached != null &&
+              cached.row == msgRow &&
+              cached.requestId == requestId &&
+              cached.usageJson == usageJson) {
+            messages.add(cached.message);
+            continue;
+          }
+          final decoded = messageFromRowWithUsage(
+            msgRow,
+            requestId: requestId,
+            usageJson: usageJson,
+          );
+          messageCache[msgRow.id] = _CachedThreadMessage(
+            row: msgRow,
+            requestId: requestId,
+            usageJson: usageJson,
+            message: decoded,
+          );
+          messages.add(decoded);
+        }
+        if (messageCache.length > liveIds.length) {
+          messageCache.removeWhere((id, _) => !liveIds.contains(id));
+        }
+        return _buildThread(convRow, messages, conversation: conversation);
+      });
+    } on Failure {
+      rethrow;
+    } on Exception catch (error) {
+      throw StorageFailure('读取会话失败', cause: error);
+    }
   }
 
   /// 发送前读取最新分支，不依赖界面订阅是否已收到更新。

@@ -11,11 +11,13 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/app_background.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
+import '../../../core/widgets/app_menu_glyph.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/app_top_bar.dart';
 import '../../../data/models/chat_message.dart';
@@ -36,6 +38,17 @@ import 'model_selection.dart';
 import 'sidebar_mode.dart';
 
 /// 聊天页的玻璃顶栏、阅读区、输入栏与会话侧栏。
+Widget _conversationTransition(Widget child, Animation<double> progress) =>
+    FadeTransition(
+      opacity: progress,
+      child: SlideTransition(
+        position: progress.drive(
+          Tween(begin: const Offset(.08, 0), end: Offset.zero),
+        ),
+        child: RepaintBoundary(child: child),
+      ),
+    );
+
 class ChatPage extends ConsumerStatefulWidget {
   const ChatPage({this.projectId, super.key});
 
@@ -223,11 +236,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     onPressed: widget.projectId == null
                         ? _openDrawer
                         : () => context.pop(),
-                    icon: Icon(
-                      widget.projectId == null
-                          ? LucideIcons.textAlignStart
-                          : LucideIcons.arrowLeft,
-                    ),
+                    icon: widget.projectId == null
+                        ? AppMenuGlyph(open: _drawerOpen)
+                        : const Icon(LucideIcons.arrowLeft),
                   ),
                   title: Tooltip(
                     message: '选择助手和模型',
@@ -314,7 +325,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       IconButton(
                         tooltip: '打开侧栏',
                         onPressed: _openDrawer,
-                        icon: const Icon(LucideIcons.textAlignStart, size: 20),
+                        icon: AppMenuGlyph(open: _drawerOpen, size: 20),
                       ),
                     if (workspaceId != null)
                       IconButton(
@@ -337,6 +348,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             drawer: _ChatContentGestureSettings(
               settings: contentGestureSettings,
               child: ConversationDrawer(
+                open: _drawerOpen,
                 width: math.min(screenWidth * 0.88, 400),
                 onNewConversation: widget.projectId == null
                     ? null
@@ -389,49 +401,63 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         child: Stack(
                           children: [
                             Positioned.fill(
-                              child:
-                                  project != null &&
-                                      (project.isLoading ||
-                                          project.hasError ||
-                                          project.value == null)
-                                  ? _DynamicEdgePadding(
-                                      baseTop: appBarExtent,
-                                      extraTop: _runBannerExtent,
-                                      bottom: _composerExtent,
-                                      child: project.isLoading
-                                          ? const Center(
-                                              child: AppLoadingIndicator(),
-                                            )
-                                          : AppEmptyState(
-                                              icon: LucideIcons.folder,
-                                              title: '无法读取项目',
-                                              message: project.error is Failure
-                                                  ? (project.error as Failure)
-                                                        .userMessage
-                                                  : '项目已不存在或暂时无法读取',
-                                              action: TextButton(
-                                                onPressed: () => ref.invalidate(
-                                                  projectProvider(projectId!),
+                              child: AnimatedSwitcher(
+                                duration: AppMotion.reduce(context)
+                                    ? Duration.zero
+                                    : AppMotion.pageOpen,
+                                reverseDuration: Duration.zero,
+                                switchInCurve: Curves.easeOutCubic,
+                                transitionBuilder: _conversationTransition,
+                                layoutBuilder: (current, _) =>
+                                    current ?? const SizedBox.shrink(),
+                                child:
+                                    project != null &&
+                                        (project.isLoading ||
+                                            project.hasError ||
+                                            project.value == null)
+                                    ? _DynamicEdgePadding(
+                                        baseTop: appBarExtent,
+                                        extraTop: _runBannerExtent,
+                                        bottom: _composerExtent,
+                                        child: project.isLoading
+                                            ? const Center(
+                                                child: AppLoadingIndicator(),
+                                              )
+                                            : AppEmptyState(
+                                                icon: LucideIcons.folder,
+                                                title: '无法读取项目',
+                                                message:
+                                                    project.error is Failure
+                                                    ? (project.error as Failure)
+                                                          .userMessage
+                                                    : '项目已不存在或暂时无法读取',
+                                                action: TextButton(
+                                                  onPressed: () =>
+                                                      ref.invalidate(
+                                                        projectProvider(
+                                                          projectId!,
+                                                        ),
+                                                      ),
+                                                  child: const Text('重试'),
                                                 ),
-                                                child: const Text('重试'),
                                               ),
-                                            ),
-                                    )
-                                  : conversationId == null
-                                  ? _DynamicEmptyState(
-                                      projectName: project?.value?.name,
-                                      baseTop: appBarExtent,
-                                      extraTop: _runBannerExtent,
-                                      bottom: _composerExtent,
-                                    )
-                                  : _ConversationMessages(
-                                      key: ValueKey(conversationId),
-                                      conversationId: conversationId,
-                                      projectName: project?.value?.name,
-                                      baseTopPadding: appBarExtent,
-                                      runBannerExtent: _runBannerExtent,
-                                      composerExtent: _composerExtent,
-                                    ),
+                                      )
+                                    : conversationId == null
+                                    ? _DynamicEmptyState(
+                                        projectName: project?.value?.name,
+                                        baseTop: appBarExtent,
+                                        extraTop: _runBannerExtent,
+                                        bottom: _composerExtent,
+                                      )
+                                    : _ConversationMessages(
+                                        key: ValueKey(conversationId),
+                                        conversationId: conversationId,
+                                        projectName: project?.value?.name,
+                                        baseTopPadding: appBarExtent,
+                                        runBannerExtent: _runBannerExtent,
+                                        composerExtent: _composerExtent,
+                                      ),
+                              ),
                             ),
                             Positioned(
                               left: 0,
