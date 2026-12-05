@@ -2,17 +2,17 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-
-import '../../../core/widgets/app_option_sheet.dart';
-
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/widgets/app_icon_badge.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
@@ -23,26 +23,13 @@ import '../tools/tool_presentation.dart';
 
 /// 确认面板的结果。
 enum ToolConfirmationOutcome {
-  /// 允许这一次动作。
   allowOnce,
-
-  /// 允许本轮连续运行中的应用操作。
   allowApplicationOperationsForRun,
-
-  /// 拒绝这一次动作。
   reject,
-
-  /// 停止整个任务：本次动作不执行，循环按取消收口。
   stopTask,
-
-  /// 到点仍未决定（或被关闭面板）：不批准这次动作。
   expired,
 }
 
-/// 弹出一次工具确认面板，返回用户决定。
-///
-/// 展示本次动作的核心内容及批准范围；本轮应用操作授权由执行器持有。
-/// 关闭面板按未决定处理。
 Future<ToolConfirmationOutcome> showToolConfirmationSheet(
   BuildContext context,
   ToolConfirmationRequest request,
@@ -50,12 +37,13 @@ Future<ToolConfirmationOutcome> showToolConfirmationSheet(
   FocusManager.instance.primaryFocus?.unfocus();
   final outcome = await showAppOptionSheet<ToolConfirmationOutcome>(
     context: context,
+    backgroundColor: Colors.transparent,
     builder: (context) => ToolConfirmationSheet(request: request),
   );
   return outcome ?? ToolConfirmationOutcome.expired;
 }
 
-/// 等待确认的动作面板。
+/// 巧月工具确认底板（Thread-Confirm）：Serif 18/26 工具名 + 茜晕倒计时胶囊 + 参数预览 + 虚线元数据 + 分段授权范围 + 茜色主确认按钮。
 class ToolConfirmationSheet extends StatefulWidget {
   const ToolConfirmationSheet({required this.request, super.key});
 
@@ -66,7 +54,6 @@ class ToolConfirmationSheet extends StatefulWidget {
 }
 
 class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
-  /// 剩余时间进入这个阈值后按紧急色调展示。
   static const _urgent = Duration(seconds: 10);
 
   late Duration _remaining;
@@ -119,14 +106,6 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
 
   static String? _resolveSubtitle(ToolConfirmationRequest request) {
     final record = request.record;
-    if (record.toolName == 'shell') {
-      final summary = request.summary.trim();
-      final firstLine = summary.split('\n').first.trim();
-      if (firstLine.isNotEmpty && firstLine != '执行命令') {
-        return firstLine;
-      }
-      return null;
-    }
     if (record.source?.kind == ToolSourceKind.mcp) {
       return 'MCP · ${record.source?.originalName ?? record.target ?? "远程工具"}';
     }
@@ -143,100 +122,65 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final record = widget.request.record;
     final subtitle = _resolveSubtitle(widget.request);
 
     return AppSheet(
-      footerMaxHeightFactor: 0.35,
+      footerMaxHeightFactor: 0.36,
       title: ToolPresentation.recordLabel(record),
-      titleWidget: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: colors.primaryContainer.withValues(alpha: 0.8),
-              borderRadius: AppRadius.smallAll,
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              ToolPresentation.icon(record.toolName),
-              size: 18,
-              color: colors.onPrimaryContainer,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.s),
-          Flexible(
-            child: Text(
-              ToolPresentation.recordLabel(record),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
       subtitle: subtitle,
       showClose: false,
-      titleTrailing: Align(
-        alignment: Alignment.centerRight,
-        child: _CountdownBadge(
-          remaining: _remaining,
-          urgent: _remaining <= _urgent,
-        ),
+      titleTrailing: _CountdownBadge(
+        remaining: _remaining,
+        urgent: _remaining <= _urgent,
       ),
       footer: _ConfirmationFooter(grantScope: _grantScope, onDecide: _decide),
       child: ListView(
         key: const ValueKey('tool-confirmation-body'),
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.page),
         children: [
           if (widget.request.permission?.reason case final reason?)
             if (reason.isNotEmpty &&
                 reason != '此操作需要本次确认' &&
                 reason != '应用操作需要批准本次或本轮范围') ...[
-              Container(
-                margin: const EdgeInsets.only(bottom: AppSpacing.s),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.m,
-                  vertical: AppSpacing.s,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.tertiaryContainer.withValues(alpha: 0.5),
-                  borderRadius: AppRadius.smallAll,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      LucideIcons.info,
-                      size: 15,
-                      color: colors.onTertiaryContainer,
-                    ),
-                    const SizedBox(width: AppSpacing.s),
-                    Expanded(
-                      child: Text(
-                        reason,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onTertiaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  reason,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 19 / 13,
+                    color: qy.ink2,
+                  ),
                 ),
               ),
             ],
           _buildToolBody(record),
-          if (widget.request.applicationOperationsForRun)
-            _ScopeSelector(
-              scope: _grantScope,
-              decided: _decided,
-              onChanged: (scope) => setState(() => _grantScope = scope),
+          if (widget.request.applicationOperationsForRun) ...[
+            const SizedBox(height: 14),
+            Text(
+              '授权范围',
+              style: TextStyle(
+                fontSize: 13,
+                height: 18 / 13,
+                fontWeight: FontWeight.w600,
+                color: qy.ink2,
+              ),
             ),
-          const SizedBox(height: AppSpacing.m),
+            const SizedBox(height: 6),
+            QiaoyueSegmentedControl<PermissionGrantScope>(
+              value: _grantScope,
+              options: const [
+                (value: PermissionGrantScope.once, label: '仅本次'),
+                (value: PermissionGrantScope.run, label: '本轮均允许'),
+              ],
+              onChanged: _decided
+                  ? null
+                  : (scope) => setState(() => _grantScope = scope),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.l),
         ],
       ),
     );
@@ -244,7 +188,7 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
 
   Widget _buildToolBody(ToolCallRecord record) {
     return switch (record.toolName) {
-      'shell' => _ShellCommandCard(
+      'shell' || 'android_shell' || 'root_device' => _ShellCommandCard(
         command: record.arguments['command'] as String? ?? '',
         cwd: record.arguments['cwd'] as String?,
         timeout: record.arguments['timeout'] as num?,
@@ -256,7 +200,6 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
   }
 }
 
-/// 倒计时胶囊标签。
 class _CountdownBadge extends StatelessWidget {
   const _CountdownBadge({required this.remaining, required this.urgent});
 
@@ -265,38 +208,29 @@ class _CountdownBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final theme = Theme.of(context);
-    final bg = urgent ? colors.errorContainer : colors.surfaceContainerHighest;
-    final fg = urgent ? colors.onErrorContainer : colors.onSurfaceVariant;
-
+    final qy = context.qy;
     return Container(
       key: const ValueKey('tool-confirmation-countdown'),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.s,
-        vertical: AppSpacing.xs,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: urgent ? qy.errBg : qy.halo,
+        borderRadius: AppRadius.controlAll,
       ),
-      decoration: BoxDecoration(color: bg, borderRadius: AppRadius.smallAll),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(LucideIcons.timer, size: 14, color: fg),
-          const SizedBox(width: AppSpacing.xs),
-          Text(
-            '剩余 ${remaining.inSeconds} 秒',
-            maxLines: 1,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: fg,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
+      child: Text(
+        '剩余 ${remaining.inSeconds} 秒',
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 12,
+          height: 16 / 12,
+          fontWeight: FontWeight.w600,
+          color: urgent ? qy.err : qy.accent,
+          fontFeatures: QiaoyueTypography.tabularFeatures,
+        ),
       ),
     );
   }
 }
 
-/// 终端命令展示卡片。
 class _ShellCommandCard extends StatelessWidget {
   const _ShellCommandCard({required this.command, this.cwd, this.timeout});
 
@@ -306,129 +240,135 @@ class _ShellCommandCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-
-    final terminalBg = isDark
-        ? colors.surfaceContainerHigh
-        : const Color(0xFF1E2433);
-    final terminalFg = isDark ? colors.onSurface : const Color(0xFFE2E8F0);
-    final metaFg = isDark ? colors.onSurfaceVariant : const Color(0xFF94A3B8);
-
-    return Container(
-      decoration: BoxDecoration(
-        color: terminalBg,
-        borderRadius: AppRadius.mediumAll,
-        border: Border.all(
-          color: colors.outlineVariant.withValues(alpha: isDark ? 0.35 : 0.2),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.m,
-              vertical: AppSpacing.xs,
-            ),
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerHighest.withValues(
-                alpha: isDark ? 0.4 : 0.15,
-              ),
-              border: Border(
-                bottom: BorderSide(
-                  color: colors.outlineVariant.withValues(
-                    alpha: isDark ? 0.25 : 0.15,
-                  ),
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(LucideIcons.terminal, size: 15, color: colors.primary),
-                const SizedBox(width: AppSpacing.s),
-                if (cwd != null && cwd!.isNotEmpty) ...[
-                  Icon(LucideIcons.folder, size: 13, color: metaFg),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: Text(
-                      cwd!,
-                      key: const ValueKey('tool-parameter-cwd'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontFamily: 'monospace',
-                        color: metaFg,
+    final qy = context.qy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: qy.term,
+            borderRadius: AppRadius.innerAll,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: r'$ ',
+                              style: QiaoyueTypography.mono(
+                                fontSize: 12.5,
+                                height: 19,
+                                fontWeight: FontWeight.w600,
+                                color: qy.termPrompt,
+                              ),
+                            ),
+                            TextSpan(
+                              text: command,
+                              style: QiaoyueTypography.mono(
+                                fontSize: 12.5,
+                                height: 19,
+                                color: qy.termInk,
+                              ),
+                            ),
+                          ],
+                        ),
+                        key: const ValueKey('tool-parameter-command'),
                       ),
                     ),
-                  ),
-                ] else
-                  const Spacer(),
-                IconButton(
-                  tooltip: '复制命令',
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(
-                    minWidth: 32,
-                    minHeight: 32,
-                  ),
-                  padding: EdgeInsets.zero,
-                  icon: Icon(LucideIcons.copy, size: 15, color: metaFg),
-                  onPressed: () => _copyText(context, command, '复制命令'),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(AppSpacing.m),
-            child: SelectableText(
-              command,
-              key: const ValueKey('tool-parameter-command'),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontFamily: 'monospace',
-                fontSize: 13.5,
-                height: 1.5,
-                color: terminalFg,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-
-          if (timeout != null)
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.m,
-                vertical: AppSpacing.xs,
-              ),
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(
-                    color: colors.outlineVariant.withValues(
-                      alpha: isDark ? 0.2 : 0.1,
+                    IconButton(
+                      tooltip: '复制命令',
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                      icon: Icon(LucideIcons.copy, size: 15, color: qy.termDim),
+                      onPressed: () => _copyText(context, command, '复制命令'),
                     ),
-                  ),
+                  ],
                 ),
               ),
-              child: Row(
-                children: [
-                  Icon(LucideIcons.clock, size: 13, color: metaFg),
-                  const SizedBox(width: AppSpacing.xs),
-                  Text(
-                    '超时：$timeout 秒',
-                    key: const ValueKey('tool-parameter-timeout'),
-                    style: theme.textTheme.labelSmall?.copyWith(color: metaFg),
-                  ),
-                ],
-              ),
+            ],
+          ),
+        ),
+        if ((cwd != null && cwd!.isNotEmpty) || timeout != null) ...[
+          const SizedBox(height: 10),
+          if (cwd != null && cwd!.isNotEmpty)
+            _MetaRow(
+              label: '工作目录',
+              value: cwd!,
+              valueKey: const ValueKey('tool-parameter-cwd'),
+              mono: true,
             ),
+          if (cwd != null && cwd!.isNotEmpty && timeout != null)
+            const QiaoyueDashedDivider(),
+          if (timeout != null)
+            _MetaRow(
+              label: '超时',
+              value: '$timeout 秒',
+              valueKey: const ValueKey('tool-parameter-timeout'),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+class _MetaRow extends StatelessWidget {
+  const _MetaRow({
+    required this.label,
+    required this.value,
+    this.valueKey,
+    this.mono = false,
+  });
+
+  final String label;
+  final String value;
+  final Key? valueKey;
+  final bool mono;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Text(label, style: TextStyle(fontSize: 13, color: qy.ink2)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              key: valueKey,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: mono
+                  ? QiaoyueTypography.mono(
+                      fontSize: 12.5,
+                      height: 18,
+                      color: qy.ink,
+                    )
+                  : TextStyle(
+                      fontSize: 13,
+                      color: qy.ink,
+                      fontFeatures: QiaoyueTypography.tabularFeatures,
+                    ),
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-/// 文件操作卡片（读、写、编辑）。
 class _FileOperationCard extends StatelessWidget {
   const _FileOperationCard({required this.record});
 
@@ -436,180 +376,113 @@ class _FileOperationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final args = record.arguments;
     final path = (args['path'] as String?) ?? (record.target ?? '');
     final content = args['content'] as String?;
     final edits = args['edits'] as List?;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.m,
-            vertical: AppSpacing.s,
-          ),
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerHigh.withValues(alpha: 0.7),
-            borderRadius: AppRadius.smallAll,
-            border: Border.all(
-              color: colors.outlineVariant.withValues(alpha: 0.4),
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                record.toolName == 'write_file'
-                    ? LucideIcons.filePlus
-                    : LucideIcons.filePen,
-                size: 16,
-                color: colors.primary,
-              ),
-              const SizedBox(width: AppSpacing.s),
-              Expanded(
-                child: SelectableText(
-                  path,
-                  key: const ValueKey('tool-parameter-path'),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: '复制路径',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: EdgeInsets.zero,
-                icon: const Icon(LucideIcons.copy, size: 15),
-                onPressed: () => _copyText(context, path, '复制路径'),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.s),
-        if (content != null) ...[
-          Container(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerHigh.withValues(alpha: 0.5),
-              borderRadius: AppRadius.smallAll,
-              border: Border.all(
-                color: colors.outlineVariant.withValues(alpha: 0.3),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.code,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+            child: Row(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.m,
-                    AppSpacing.xs,
-                    AppSpacing.s,
-                    AppSpacing.xs,
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        '写入内容（${content.length} 字符）',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        tooltip: '复制内容',
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 32,
-                        ),
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(LucideIcons.copy, size: 14),
-                        onPressed: () => _copyText(context, content, '复制内容'),
-                      ),
-                    ],
-                  ),
+                Icon(
+                  record.toolName == 'write_file'
+                      ? LucideIcons.filePlus
+                      : LucideIcons.filePen,
+                  size: 15,
+                  color: qy.ink2,
                 ),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 240),
-                  child: SingleChildScrollView(
-                    primary: false,
-                    padding: const EdgeInsets.all(AppSpacing.m),
-                    child: SelectableText(
-                      content,
-                      key: const ValueKey('tool-parameter-content'),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
-                        height: 1.45,
-                      ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SelectableText(
+                    path,
+                    key: const ValueKey('tool-parameter-path'),
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12.5,
+                      height: 18,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
                     ),
                   ),
+                ),
+                IconButton(
+                  tooltip: '复制路径',
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                  onPressed: () => _copyText(context, path, '复制路径'),
                 ),
               ],
             ),
           ),
-        ] else if (edits != null && edits.isNotEmpty) ...[
-          if (edits.every(
-            (e) =>
-                e is Map<String, dynamic> &&
-                e['oldText'] is String &&
-                e['newText'] is String,
-          )) ...[
-            Container(
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerHigh.withValues(alpha: 0.5),
-                borderRadius: AppRadius.smallAll,
-                border: Border.all(
-                  color: colors.outlineVariant.withValues(alpha: 0.3),
+          if (content != null) ...[
+            const QiaoyueDashedDivider(),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: SingleChildScrollView(
+                primary: false,
+                padding: const EdgeInsets.all(12),
+                child: SelectableText(
+                  content,
+                  key: const ValueKey('tool-parameter-content'),
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 18,
+                    color: qy.ink,
+                  ),
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.m,
-                      AppSpacing.xs,
-                      AppSpacing.s,
-                      AppSpacing.xs,
-                    ),
-                    child: Text(
-                      '文本替换（${edits.length} 处）',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 240),
-                    child: SingleChildScrollView(
-                      primary: false,
-                      child: ToolDiffView(
-                        lines: toolEditDiff(edits.cast<Map<String, dynamic>>()),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
-          ] else ...[
-            SelectableText(
-              const JsonEncoder.withIndent('  ').convert(edits),
-              key: const ValueKey('tool-parameter-edits'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontFamily: 'monospace',
+          ] else if (edits != null && edits.isNotEmpty) ...[
+            const QiaoyueDashedDivider(),
+            if (edits.every(
+              (e) =>
+                  e is Map<String, dynamic> &&
+                  e['oldText'] is String &&
+                  e['newText'] is String,
+            ))
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: ToolDiffView(
+                    lines: toolEditDiff(edits.cast<Map<String, dynamic>>()),
+                  ),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: SelectableText(
+                  const JsonEncoder.withIndent('  ').convert(edits),
+                  key: const ValueKey('tool-parameter-edits'),
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 18,
+                    color: qy.ink,
+                  ),
+                ),
               ),
-            ),
           ],
         ],
-      ],
+      ),
     );
   }
 }
 
-/// HTTP 请求卡片。
 class _HttpRequestCard extends StatelessWidget {
   const _HttpRequestCard({required this.record});
 
@@ -617,8 +490,7 @@ class _HttpRequestCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final args = record.arguments;
     final method = (args['method'] as String? ?? 'GET').toUpperCase();
     final url = args['url'] as String? ?? '';
@@ -629,59 +501,49 @@ class _HttpRequestCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.all(AppSpacing.s),
+          padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: colors.surfaceContainerHigh.withValues(alpha: 0.7),
-            borderRadius: AppRadius.smallAll,
-            border: Border.all(
-              color: colors.outlineVariant.withValues(alpha: 0.4),
-            ),
+            color: qy.code,
+            borderRadius: AppRadius.innerAll,
+            border: Border.all(color: qy.line),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AppBadge(
-                label: method,
-                tone: method == 'GET'
-                    ? AppTone.teal
-                    : method == 'POST'
-                    ? AppTone.primary
-                    : AppTone.lavender,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: qy.inkBtn,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  method,
+                  key: const ValueKey('tool-parameter-method'),
+                  style: QiaoyueTypography.mono(
+                    fontSize: 11,
+                    height: 15,
+                    fontWeight: FontWeight.w600,
+                    color: qy.onInkBtn,
+                  ),
+                ),
               ),
-              const SizedBox(width: AppSpacing.s),
+              const SizedBox(width: 8),
               Expanded(
                 child: SelectableText(
                   url,
                   key: const ValueKey('tool-parameter-url'),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w600,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12.5,
+                    height: 18,
+                    color: qy.ink,
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: '复制 URL',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: EdgeInsets.zero,
-                icon: const Icon(LucideIcons.copy, size: 15),
-                onPressed: () => _copyText(context, url, '复制 URL'),
               ),
             ],
           ),
         ),
-        Opacity(
-          opacity: 0,
-          child: SizedBox(
-            height: 0,
-            child: SelectableText(
-              method,
-              key: const ValueKey('tool-parameter-method'),
-            ),
-          ),
-        ),
         if (headers != null) ...[
-          const SizedBox(height: AppSpacing.s),
+          const SizedBox(height: 8),
           _CodeParameterBlock(
             label: '请求头',
             name: 'headers',
@@ -691,7 +553,7 @@ class _HttpRequestCard extends StatelessWidget {
           ),
         ],
         if (body != null && body.toString().isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.s),
+          const SizedBox(height: 8),
           _CodeParameterBlock(
             label: '请求正文',
             name: 'body',
@@ -705,7 +567,6 @@ class _HttpRequestCard extends StatelessWidget {
   }
 }
 
-/// 通用/兜底参数列表。
 class _GenericParameterList extends StatelessWidget {
   const _GenericParameterList({required this.record});
 
@@ -713,20 +574,17 @@ class _GenericParameterList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final details = ToolPresentation.parameterDetails(record)
         .where((d) => d.value != '（未提供）')
         .toList();
 
     if (details.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
-        child: Center(
-          child: Text(
-            '该操作无需额外参数',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          '该操作无需额外参数',
+          style: TextStyle(fontSize: 13, color: qy.ink2),
         ),
       );
     }
@@ -734,67 +592,30 @@ class _GenericParameterList extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final detail in details) ...[
+        for (final (i, detail) in details.indexed) ...[
           if (detail.multiline)
-            _CodeParameterBlock(
-              label: detail.label,
-              name: detail.name,
-              value: detail.value,
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+              child: _CodeParameterBlock(
+                label: detail.label,
+                name: detail.name,
+                value: detail.value,
+              ),
             )
-          else
-            _SingleLineParamBlock(detail: detail),
-          const SizedBox(height: AppSpacing.s),
+          else ...[
+            if (i > 0) const QiaoyueDashedDivider(),
+            _MetaRow(
+              label: detail.label,
+              value: detail.value,
+              valueKey: ValueKey('tool-parameter-${detail.name}'),
+            ),
+          ],
         ],
       ],
     );
   }
 }
 
-/// 单行参数块。
-class _SingleLineParamBlock extends StatelessWidget {
-  const _SingleLineParamBlock({required this.detail});
-
-  final ToolParameterDetail detail;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.m,
-        vertical: AppSpacing.s,
-      ),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh.withValues(alpha: 0.5),
-        borderRadius: AppRadius.smallAll,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${detail.label}：',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          Expanded(
-            child: SelectableText(
-              detail.value,
-              key: ValueKey('tool-parameter-${detail.name}'),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 代码或长正文参数展示块。
 class _CodeParameterBlock extends StatelessWidget {
   const _CodeParameterBlock({
     required this.label,
@@ -808,59 +629,54 @@ class _CodeParameterBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
+    final qy = context.qy;
     return Container(
       decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh.withValues(alpha: 0.5),
-        borderRadius: AppRadius.smallAll,
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.3)),
+        color: qy.code,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.m,
-              AppSpacing.xs,
-              AppSpacing.s,
-              AppSpacing.xs,
-            ),
+            padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
             child: Row(
               children: [
                 Text(
                   label,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink2,
                   ),
                 ),
                 const Spacer(),
                 IconButton(
                   tooltip: '复制$label',
-                  visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(
                     minWidth: 32,
                     minHeight: 32,
                   ),
-                  padding: EdgeInsets.zero,
-                  icon: const Icon(LucideIcons.copy, size: 14),
+                  icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
                   onPressed: () => _copyText(context, value, '复制$label'),
                 ),
               ],
             ),
           ),
+          const QiaoyueDashedDivider(),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 200),
+            constraints: const BoxConstraints(maxHeight: 180),
             child: SingleChildScrollView(
               primary: false,
-              padding: const EdgeInsets.all(AppSpacing.m),
+              padding: const EdgeInsets.all(12),
               child: SelectableText(
                 value,
                 key: ValueKey('tool-parameter-$name'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                  height: 1.45,
+                style: QiaoyueTypography.mono(
+                  fontSize: 12,
+                  height: 18,
+                  color: qy.ink,
                 ),
               ),
             ),
@@ -871,84 +687,6 @@ class _CodeParameterBlock extends StatelessWidget {
   }
 }
 
-/// 授权范围选择器（分段控件）。
-class _ScopeSelector extends StatelessWidget {
-  const _ScopeSelector({
-    required this.scope,
-    required this.decided,
-    required this.onChanged,
-  });
-
-  final PermissionGrantScope scope;
-  final bool decided;
-  final ValueChanged<PermissionGrantScope> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
-    return Container(
-      margin: const EdgeInsets.only(top: AppSpacing.m),
-      padding: const EdgeInsets.all(AppSpacing.s),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh.withValues(alpha: 0.5),
-        borderRadius: AppRadius.mediumAll,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(
-              left: AppSpacing.xs,
-              bottom: AppSpacing.xs,
-            ),
-            child: Row(
-              children: [
-                Icon(LucideIcons.shield, size: 14, color: colors.primary),
-                const SizedBox(width: AppSpacing.xs),
-                Text(
-                  '授权范围',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<PermissionGrantScope>(
-              segments: const [
-                ButtonSegment(
-                  value: PermissionGrantScope.once,
-                  label: Text('仅本次'),
-                  icon: Icon(LucideIcons.shieldAlert, size: 16),
-                ),
-                ButtonSegment(
-                  value: PermissionGrantScope.run,
-                  label: Text('本轮均允许'),
-                  icon: Icon(LucideIcons.shieldCheck, size: 16),
-                ),
-              ],
-              selected: {scope},
-              onSelectionChanged: decided
-                  ? null
-                  : (selected) {
-                      if (selected.isNotEmpty) {
-                        onChanged(selected.first);
-                      }
-                    },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 底部操作栏。
 class _ConfirmationFooter extends StatelessWidget {
   const _ConfirmationFooter({required this.grantScope, required this.onDecide});
 
@@ -957,16 +695,13 @@ class _ConfirmationFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
     final allowLabel = grantScope == PermissionGrantScope.run
-        ? '允许本轮操作应用'
+        ? '允许本轮操作'
         : '允许一次';
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= 330) {
+        if (constraints.maxWidth >= 340) {
           return Row(
             children: [
               OutlinedButton.icon(
@@ -974,37 +709,25 @@ class _ConfirmationFooter extends StatelessWidget {
                 onPressed: () => onDecide(ToolConfirmationOutcome.stopTask),
                 icon: const Icon(LucideIcons.circleStop, size: 15),
                 label: const Text('停止任务'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: colors.error,
-                  side: BorderSide(color: colors.error.withValues(alpha: 0.5)),
-                  minimumSize: const Size(48, 48),
-                ),
+                style: AppControlStyle.secondaryOutlined(context, danger: true),
               ),
               const Spacer(),
               OutlinedButton(
                 key: const ValueKey('tool-confirm-reject'),
                 onPressed: () => onDecide(ToolConfirmationOutcome.reject),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(68, 48),
-                ),
+                style: AppControlStyle.secondaryOutlined(context),
                 child: const Text('拒绝'),
               ),
               const SizedBox(width: AppSpacing.s),
-              FilledButton.icon(
+              FilledButton(
                 key: const ValueKey('tool-confirm-allow'),
                 onPressed: () => onDecide(
                   grantScope == PermissionGrantScope.run
                       ? ToolConfirmationOutcome.allowApplicationOperationsForRun
                       : ToolConfirmationOutcome.allowOnce,
                 ),
-                icon: Icon(
-                  grantScope == PermissionGrantScope.run
-                      ? LucideIcons.shieldCheck
-                      : LucideIcons.check,
-                  size: 16,
-                ),
-                label: Text(allowLabel),
-                style: FilledButton.styleFrom(minimumSize: const Size(88, 48)),
+                style: AppControlStyle.madderConfirm(context),
+                child: Text(allowLabel),
               ),
             ],
           );
@@ -1020,15 +743,13 @@ class _ConfirmationFooter extends StatelessWidget {
                   child: OutlinedButton(
                     key: const ValueKey('tool-confirm-reject'),
                     onPressed: () => onDecide(ToolConfirmationOutcome.reject),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                    ),
+                    style: AppControlStyle.secondaryOutlined(context),
                     child: const Text('拒绝'),
                   ),
                 ),
                 const SizedBox(width: AppSpacing.s),
                 Expanded(
-                  child: FilledButton.icon(
+                  child: FilledButton(
                     key: const ValueKey('tool-confirm-allow'),
                     onPressed: () => onDecide(
                       grantScope == PermissionGrantScope.run
@@ -1036,30 +757,22 @@ class _ConfirmationFooter extends StatelessWidget {
                                 .allowApplicationOperationsForRun
                           : ToolConfirmationOutcome.allowOnce,
                     ),
-                    icon: Icon(
-                      grantScope == PermissionGrantScope.run
-                          ? LucideIcons.shieldCheck
-                          : LucideIcons.check,
-                      size: 16,
-                    ),
-                    label: Text(allowLabel),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                    ),
+                    style: AppControlStyle.madderConfirm(context),
+                    child: Text(allowLabel),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: AppSpacing.xs),
+            const SizedBox(height: AppSpacing.s),
             OutlinedButton.icon(
               key: const ValueKey('tool-confirm-stop'),
               onPressed: () => onDecide(ToolConfirmationOutcome.stopTask),
               icon: const Icon(LucideIcons.circleStop, size: 15),
               label: const Text('停止任务'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: colors.error,
-                side: BorderSide(color: colors.error.withValues(alpha: 0.5)),
-                minimumSize: const Size(0, 44),
+              style: AppControlStyle.secondaryOutlined(
+                context,
+                compact: true,
+                danger: true,
               ),
             ),
           ],
@@ -1075,7 +788,7 @@ Future<void> _copyText(BuildContext context, String text, String label) async {
     await Clipboard.setData(ClipboardData(text: text));
     feedback = '已$label';
   } on PlatformException {
-    feedback = '复制失败，请重试';
+    feedback = '复制失败，重试';
   }
   if (!context.mounted) return;
   ScaffoldMessenger.maybeOf(context)

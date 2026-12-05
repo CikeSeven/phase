@@ -3,10 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../theme/app_control_style.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
+import '../theme/qiaoyue_colors.dart';
 import 'app_menu_anchor.dart';
 
 class AppDropdown<T extends Object> extends StatefulWidget {
@@ -23,8 +23,6 @@ class AppDropdown<T extends Object> extends StatefulWidget {
   final T value;
   final Map<T, String> options;
   final ValueChanged<T>? onChanged;
-
-  /// 并排字段可扩宽菜单，避免完整选项被字段宽度挤成竖排。
   final double menuMinWidth;
 
   @override
@@ -85,8 +83,7 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final reduced = AppMotion.reduce(context);
     final menuMinWidth = math.min(
       widget.menuMinWidth,
@@ -101,20 +98,27 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
         onClose: _closed,
         alignmentOffset: const Offset(0, AppSpacing.xs),
         style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(qy.surface),
+          shadowColor: WidgetStatePropertyAll(qy.shadow),
+          elevation: const WidgetStatePropertyAll(6),
           minimumSize: WidgetStatePropertyAll(
             Size(math.max(constraints.maxWidth, menuMinWidth), 0),
           ),
           maximumSize: WidgetStatePropertyAll(
             Size(math.max(constraints.maxWidth, menuMinWidth), double.infinity),
           ),
-          shape: const WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: AppRadius.largeAll),
+          padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: AppRadius.cardAll,
+              side: BorderSide(color: qy.line),
+            ),
           ),
         ),
         menuChildren: [
           for (final entry in widget.options.entries)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+              padding: const EdgeInsets.symmetric(vertical: 2),
               child: AppMenuItemButton(
                 onPressed: !_enabled
                     ? null
@@ -122,50 +126,40 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
                         if (mounted) widget.onChanged?.call(entry.key);
                       },
                 style: ButtonStyle(
-                  minimumSize: const WidgetStatePropertyAll(
-                    Size(
-                      AppControlStyle.touchTarget,
-                      AppControlStyle.mediumHeight,
-                    ),
-                  ),
+                  minimumSize: const WidgetStatePropertyAll(Size(48, 44)),
                   padding: const WidgetStatePropertyAll(
-                    EdgeInsets.symmetric(
-                      horizontal: AppSpacing.l,
-                      vertical: AppSpacing.m,
-                    ),
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
-                  shape: WidgetStateProperty.resolveWith(
-                    (states) => RoundedRectangleBorder(
-                      borderRadius:
-                          !states.contains(WidgetState.disabled) &&
-                              states.contains(WidgetState.pressed)
-                          ? AppRadius.smallAll
-                          : entry.key == widget.value
-                          ? AppRadius.largeAll
-                          : AppRadius.mediumAll,
-                    ),
+                  shape: const WidgetStatePropertyAll(
+                    RoundedRectangleBorder(borderRadius: AppRadius.innerAll),
                   ),
                   backgroundColor: WidgetStatePropertyAll(
-                    entry.key == widget.value
-                        ? colors.primaryContainer
-                        : Colors.transparent,
+                    entry.key == widget.value ? qy.sel : Colors.transparent,
                   ),
-                  foregroundColor: WidgetStatePropertyAll(
-                    entry.key == widget.value
-                        ? colors.onPrimaryContainer
-                        : colors.onSurface,
+                  foregroundColor: WidgetStatePropertyAll(qy.ink),
+                  iconColor: WidgetStatePropertyAll(qy.accent),
+                  textStyle: WidgetStatePropertyAll(
+                    TextStyle(
+                      fontSize: 14,
+                      height: 20 / 14,
+                      fontWeight: entry.key == widget.value
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                    ),
                   ),
-                  iconColor: WidgetStatePropertyAll(colors.onPrimaryContainer),
-                  textStyle: WidgetStatePropertyAll(theme.textTheme.bodyLarge),
                   animationDuration: reduced
                       ? Duration.zero
                       : AppMotion.effects,
                 ),
                 trailingIcon: SizedBox.square(
-                  dimension: 24,
+                  dimension: 18,
                   child: entry.key == widget.value
-                      ? const ExcludeSemantics(
-                          child: Icon(LucideIcons.circleCheck),
+                      ? ExcludeSemantics(
+                          child: Icon(
+                            LucideIcons.check,
+                            size: 16,
+                            color: qy.accent,
+                          ),
                         )
                       : null,
                 ),
@@ -183,7 +177,7 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
           label: widget.label,
           value: widget.options[widget.value],
           child: Material(
-            color: colors.surface.withValues(alpha: 0),
+            color: Colors.transparent,
             borderRadius: AppRadius.mediumAll,
             child: InkWell(
               focusNode: _focus,
@@ -198,22 +192,22 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
                   isFocused: controller.isOpen || _focus.hasFocus,
                   decoration: InputDecoration(
                     enabled: _enabled,
-                    fillColor: theme.brightness == Brightness.dark
-                        ? colors.surface
-                        : colors.surfaceContainer,
+                    fillColor: qy.surface,
                     labelText: widget.label,
                     suffixIcon: Icon(
                       controller.isOpen
                           ? LucideIcons.chevronUp
                           : LucideIcons.chevronDown,
+                      size: 18,
+                      color: qy.ink2,
                     ),
                   ),
                   child: Text(
                     widget.options[widget.value]!,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: _enabled
-                          ? colors.onSurface
-                          : colors.onSurface.withValues(alpha: 0.38),
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 22 / 15,
+                      color: _enabled ? qy.ink : qy.disFg,
                     ),
                   ),
                 ),

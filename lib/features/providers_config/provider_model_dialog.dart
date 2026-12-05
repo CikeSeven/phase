@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_icon_badge.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/profile_model.dart';
 import 'provider_ui.dart';
 
@@ -46,6 +48,7 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     return AppDialog(
       title: '添加模型',
       icon: LucideIcons.plus,
@@ -56,26 +59,32 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const QiaoyueFieldLabel('模型 ID', requiredField: true),
             TextFormField(
               key: const ValueKey('new-model-id'),
               controller: _idController,
               autofocus: true,
               autocorrect: false,
               enableSuggestions: false,
+              style: QiaoyueTypography.mono(
+                fontSize: 14,
+                height: 22,
+                color: qy.ink,
+              ),
               decoration: const InputDecoration(
-                labelText: '模型 ID',
                 hintText: '如：deepseek-reasoner',
               ),
               textInputAction: TextInputAction.done,
               onFieldSubmitted: (_) => _submit(),
               validator: (value) {
                 final id = value?.trim() ?? '';
-                if (id.isEmpty) return '请输入模型 ID';
+                if (id.isEmpty) return '填写模型 ID';
                 if (widget.containsId(id)) return '该模型 ID 已存在';
                 return null;
               },
             ),
             const SizedBox(height: AppSpacing.l),
+            const QiaoyueFieldLabel('模型能力'),
             Wrap(
               spacing: AppSpacing.s,
               runSpacing: AppSpacing.xs,

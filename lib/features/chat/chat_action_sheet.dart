@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/widgets/app_interactive_surface.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 
 class ChatSheetAction<T> {
   const ChatSheetAction({
@@ -48,8 +50,7 @@ class _ChatActionSheetState<T> extends State<ChatActionSheet<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: LayoutBuilder(
@@ -59,93 +60,113 @@ class _ChatActionSheetState<T> extends State<ChatActionSheet<T>> {
             top: false,
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(
-                AppSpacing.l,
+                AppSpacing.page,
                 0,
-                AppSpacing.l,
-                AppSpacing.l,
+                AppSpacing.page,
+                AppSpacing.xl,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: AppSpacing.xs,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: AppSpacing.s),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Semantics(
-                            header: true,
-                            child: Text(
-                              widget.title,
-                              style: theme.textTheme.titleLarge,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            widget.title,
+                            style: QiaoyueTypography.serif(
+                              fontSize: 18,
+                              height: 26,
+                              fontWeight: FontWeight.w600,
+                              color: qy.ink,
                             ),
                           ),
                         ),
-                        IconButton(
-                          tooltip: '关闭',
-                          onPressed: _select,
-                          icon: const Icon(LucideIcons.x),
-                        ),
-                      ],
-                    ),
+                      ),
+                      IconButton(
+                        tooltip: '关闭',
+                        onPressed: _select,
+                        icon: Icon(LucideIcons.x, size: 20, color: qy.ink2),
+                      ),
+                    ],
                   ),
-                  for (final action in widget.actions)
-                    AppInteractiveSurface(
-                      key: action.key,
-                      onTap: action.enabled
-                          ? () => _select(action.value)
-                          : null,
-                      child: Padding(
-                        padding: const EdgeInsets.all(AppSpacing.l),
-                        child: Row(
-                          children: [
-                            ExcludeSemantics(
-                              child: Icon(
-                                action.icon,
-                                size: 24,
-                                color: action.enabled
-                                    ? colors.onSurfaceVariant
-                                    : colors.onSurface.withValues(alpha: 0.38),
-                              ),
+                  const SizedBox(height: AppSpacing.s),
+                  QiaoyueGroupedCard(
+                    children: [
+                      for (final action in widget.actions)
+                        InkWell(
+                          key: action.key,
+                          onTap: action.enabled
+                              ? () => _select(action.value)
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
                             ),
-                            const SizedBox(width: AppSpacing.l),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    action.label,
-                                    style: theme.textTheme.bodyLarge?.copyWith(
+                            child: Row(
+                              children: [
+                                ExcludeSemantics(
+                                  child: Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
                                       color: action.enabled
-                                          ? colors.onSurface
-                                          : colors.onSurface.withValues(
-                                              alpha: 0.38,
-                                            ),
+                                          ? qy.user
+                                          : qy.disBg,
+                                      borderRadius: AppRadius.innerAll,
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      action.icon,
+                                      size: 18,
+                                      color: action.enabled ? qy.ink : qy.disFg,
                                     ),
                                   ),
-                                  if (action.description case final text?) ...[
-                                    const SizedBox(height: AppSpacing.xs),
-                                    Text(
-                                      text,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        action.label,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          height: 21 / 15,
+                                          fontWeight: FontWeight.w500,
+                                          color: action.enabled
+                                              ? qy.ink
+                                              : qy.disFg,
+                                        ),
+                                      ),
+                                      if (action.description
+                                          case final text?) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          text,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            height: 18 / 13,
                                             color: action.enabled
-                                                ? colors.onSurfaceVariant
-                                                : colors.onSurface.withValues(
-                                                    alpha: 0.38,
-                                                  ),
+                                                ? qy.ink2
+                                                : qy.disFg,
                                           ),
-                                    ),
-                                  ],
-                                ],
-                              ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                    ],
+                  ),
                 ],
               ),
             ),

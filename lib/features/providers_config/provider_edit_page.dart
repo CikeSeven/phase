@@ -1,22 +1,22 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-
-import '../../../core/widgets/app_option_sheet.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/utils/id.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
+import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../data/models/openai_compat.dart';
 import '../../../data/models/profile_model.dart';
@@ -29,7 +29,7 @@ import 'provider_model_dialog.dart';
 import 'provider_model_editor.dart';
 import 'provider_preset_sheet.dart';
 
-/// 新增配置确认后创建，已有配置的有效修改自动保存。
+/// 服务商配置编辑页：新增确认后创建，已有配置的有效修改自动保存并支持显式保存。
 class ProviderEditPage extends ConsumerStatefulWidget {
   const ProviderEditPage({super.key, this.profileId});
 
@@ -129,7 +129,6 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
         _presetId = profile.presetId;
         _protocol = profile.protocol;
         _compatOverrides = profile.compatOverrides;
-        // 列表外的默认模型也要可见可编辑，否则保存会把它丢掉。
         final models = List.of(profile.models);
         final fallback = profile.defaultModel;
         if (fallback != null &&
@@ -144,7 +143,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _loadError = error is Failure ? error.userMessage : '读取配置或安全存储失败，请重试。';
+        _loadError = error is Failure ? error.userMessage : '读取配置或安全存储失败。';
         _loading = false;
       });
     }
@@ -155,10 +154,9 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     _leaving = true;
     _autoSaveTimer?.cancel();
     _autoSaveTimer = null;
-    // 返回不阻断预测手势；已捕获的有效修改继续写入，失败由上层消息提示。
     _startAutoSave();
     if (_dirty && _pendingSave == null && !_saving && !_deletePending) {
-      _showSaveFailure(_saveError ?? '更改未保存，请修正表单中的错误。');
+      _showSaveFailure(_saveError ?? '更改未保存，需修正表单中的错误。');
     }
     _nameController.dispose();
     _baseUrlController.dispose();
@@ -168,40 +166,44 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final qy = context.qy;
+    final headerTitle = !_editing
+        ? '新增服务商'
+        : (_nameController.text.trim().isEmpty
+              ? '编辑服务商'
+              : _nameController.text.trim());
+    final headerSubtitle = _loading || _loadError != null
+        ? null
+        : _editing
+        ? (_deletePending
+              ? (_deleting ? '删除中…' : '删除未完成')
+              : _dirty
+              ? (_saveError != null ? '未保存' : '保存中…')
+              : '服务商 · 已保存')
+        : (_saving ? '保存中…' : '从预设或自定义开始');
+
     return AppScaffold(
-      title: widget.profileId == null ? '新增服务商' : '编辑服务商',
-      subtitle: _loading || _loadError != null
-          ? null
-          : _editing
-          ? (_deletePending
-                ? (_deleting ? '删除中…' : '删除未完成')
-                : _dirty
-                ? (_saveError != null ? '未保存' : '保存中…')
-                : '已保存')
-          : (_saving ? '保存中…' : null),
+      title: headerTitle,
+      subtitle: headerSubtitle,
       actions: [
-        if (!_loading && _loadError == null) ...[
+        if (!_loading && _loadError == null)
           IconButton(
             key: const ValueKey('save-provider'),
             tooltip: '保存',
             onPressed: _busy || _saving ? null : _save,
             icon: _saving
                 ? const AppLoadingIndicator.small(semanticsLabel: '正在保存配置')
-                : const Icon(LucideIcons.save),
+                : const Icon(LucideIcons.check),
           ),
-          if (_editing)
-            IconButton(
-              key: const ValueKey('delete-provider'),
-              tooltip: '删除服务商',
-              color: theme.colorScheme.error,
-              onPressed: _deleting || _modalOpen ? null : _delete,
-              icon: _deleting
-                  ? const AppLoadingIndicator.small(semanticsLabel: '正在删除服务商')
-                  : const Icon(LucideIcons.trash2),
-            ),
-        ],
       ],
+      bottomBar: !_loading && _loadError == null && !_editing
+          ? QiaoyueSaveBar(
+              dirtyCount: 1,
+              saving: _saving,
+              saveLabel: '创建服务商',
+              onSave: _busy || _saving ? null : _save,
+            )
+          : null,
       body: _loading
           ? const Center(child: AppLoadingIndicator(semanticsLabel: '正在读取配置'))
           : _loadError != null
@@ -209,10 +211,11 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
               icon: LucideIcons.cloudOff,
               title: '无法读取服务商配置',
               message: '$_loadError\n读取成功前不可编辑或保存。',
-              action: FilledButton.tonalIcon(
+              action: FilledButton.icon(
+                style: AppControlStyle.inkPrimary(context, compact: true),
                 onPressed: _load,
-                icon: const Icon(LucideIcons.rotateCw),
-                label: const Text('重新加载'),
+                icon: const Icon(LucideIcons.rotateCw, size: 16),
+                label: const Text('重试'),
               ),
             )
           : Form(
@@ -225,43 +228,32 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                   if (_saveError != null || _deleteError != null)
                     SliverToBoxAdapter(
                       child: Padding(
-                        padding: const EdgeInsets.all(AppSpacing.l),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _deleteError ?? _saveError!,
-                                style: TextStyle(
-                                  color: theme.colorScheme.error,
-                                ),
-                              ),
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                        child: QiaoyueStatusBanner(
+                          icon: LucideIcons.circleAlert,
+                          title: _deleteError ?? _saveError!,
+                          tone: QiaoyuePillTone.warning,
+                          action: TextButton(
+                            key: ValueKey(
+                              _deletePending
+                                  ? 'retry-delete-provider'
+                                  : 'retry-save-provider',
                             ),
-                            TextButton.icon(
-                              key: ValueKey(
-                                _deletePending
-                                    ? 'retry-delete-provider'
-                                    : 'retry-save-provider',
-                              ),
-                              style: _deletePending
-                                  ? TextButton.styleFrom(
-                                      foregroundColor: theme.colorScheme.error,
-                                    )
-                                  : null,
-                              onPressed: _deletePending
-                                  ? (_deleting ? null : _delete)
-                                  : (_busy ? null : _scheduleAutoSave),
-                              icon: const Icon(LucideIcons.rotateCw),
-                              label: const Text('重试'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: qy.err,
+                              minimumSize: const Size(48, 36),
                             ),
-                          ],
+                            onPressed: _deletePending
+                                ? (_deleting ? null : _delete)
+                                : (_busy ? null : _scheduleAutoSave),
+                            child: const Text('重试'),
+                          ),
                         ),
                       ),
                     ),
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.all(AppSpacing.l),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                       child: ProviderFormSections(
                         preset: _preset,
                         protocol: _protocol,
@@ -304,6 +296,39 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                     },
                     onRemove: _removeModel,
                   ),
+                  if (_editing)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 24, 16, 36),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const QiaoyueSectionHeader(
+                              title: '危险操作',
+                              danger: true,
+                            ),
+                            const SizedBox(height: 8),
+                            QiaoyueGroupedCard(
+                              children: [
+                                QiaoyueSettingsRow(
+                                  key: const ValueKey('delete-provider'),
+                                  icon: LucideIcons.trash2,
+                                  title: _deleting ? '正在删除…' : '删除服务商',
+                                  subtitle: '同时删除本机保存的 API Key',
+                                  danger: true,
+                                  showChevron: false,
+                                  onTap: _deleting || _modalOpen
+                                      ? null
+                                      : _delete,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    const SliverToBoxAdapter(child: SizedBox(height: 36)),
                 ],
               ),
             ),
@@ -332,8 +357,6 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     final preset = await _showEditorModal(
       () => showAppOptionSheet<ProviderPreset>(
         context: context,
-        backgroundColor: Theme.of(context).colorScheme.surface
-            .withValues(alpha: 0),
         builder: (_) => ProviderPresetSheet(selectedId: _presetId),
       ),
     );
@@ -388,7 +411,14 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
           description: _editing ? '从此配置中移除，不会删除远端模型。' : '保存后从此配置中移除，不会删除远端模型。',
           icon: LucideIcons.trash2,
           tone: AppTone.error,
-          content: Text(model.id),
+          content: Text(
+            model.id,
+            style: QiaoyueTypography.mono(
+              fontSize: 13.5,
+              height: 20,
+              color: context.qy.ink,
+            ),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
@@ -396,10 +426,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
             ),
             FilledButton(
               key: const ValueKey('confirm-remove-model'),
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-                foregroundColor: Theme.of(context).colorScheme.onError,
-              ),
+              style: AppControlStyle.dangerPrimary(context, compact: true),
               onPressed: () {
                 if (confirmed) return;
                 confirmed = true;
@@ -456,10 +483,6 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       setState(() {
         final merged = {for (final model in _models) model.id: model};
         for (final id in ids) {
-          // 新拉到的模型默认不启用，由用户勾选后进入聊天模型列表；
-          // 已有模型的勾选与能力标记不受影响。
-          // 新拉到的模型默认不启用（由用户勾选才进入聊天列表），
-          // 能力标记沿用原型的宽松默认，确实不支持的模型由用户关闭。
           merged.putIfAbsent(
             id,
             () => ProfileModel(
@@ -480,7 +503,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       if (!mounted || requestId != _testRequestId) return;
       setState(() {
         _testing = false;
-        _testError = error is Failure ? error.userMessage : '获取模型失败，请检查配置后重试。';
+        _testError = error is Failure ? error.userMessage : '连接失败，检查基础地址与凭证。';
       });
     }
   }
@@ -511,7 +534,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
         validateProviderBaseUrl(_baseUrlController.text) != null) {
       _pendingSave = null;
       _formKey.currentState?.validate();
-      setState(() => _saveError = '更改未保存，请修正表单中的错误。');
+      setState(() => _saveError = '更改未保存，需修正表单中的错误。');
       return;
     }
     _formKey.currentState?.validate();
@@ -538,7 +561,6 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
 
   Future<void> _drainAutoSave() async {
     try {
-      // 一次只写一份完整快照；写入中的新修改合并为下一份，旧完成不改回表单。
       while (!_deletePending && _autoSaveTimer == null) {
         final pending = _pendingSave;
         if (pending == null) break;
@@ -557,7 +579,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
           }
         } catch (error) {
           if (_deletePending || pending.revision != _revision) continue;
-          _saveError = error is Failure ? error.userMessage : '自动保存失败，请重试。';
+          _saveError = error is Failure ? error.userMessage : '保存失败。';
           if (_leaving || !mounted) _showSaveFailure(_saveError!);
         }
       }
@@ -596,10 +618,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
               ),
               FilledButton(
                 key: const ValueKey('confirm-delete-provider'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
-                ),
+                style: AppControlStyle.dangerPrimary(context, compact: true),
                 onPressed: () => Navigator.of(context).pop(true),
                 child: const Text('删除'),
               ),
@@ -620,13 +639,12 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     _autoSaveTimer?.cancel();
     _autoSaveTimer = null;
     try {
-      // 先收尾已派发的写入，再删除，避免迟到写入重新创建已删除配置。
       await _autoSaveFuture;
       await _repository!.deleteProfile(_profileId!);
       if (!mounted) return;
       _close();
     } catch (error) {
-      _deleteError = error is Failure ? error.userMessage : '删除服务商失败，请重试。';
+      _deleteError = error is Failure ? error.userMessage : '删除服务商失败。';
       if (!mounted) _showSaveFailure(_deleteError!);
     } finally {
       if (mounted) setState(() => _deleting = false);
@@ -650,7 +668,6 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     }
     FocusScope.of(context).unfocus();
     if (_editing) {
-      // 显式保存只加速同一写入队列，不与自动保存并发写入。
       _scheduleAutoSave();
       await _autoSaveFuture;
       if (!mounted || _deletePending || _dirty || _saveError != null) return;
@@ -680,7 +697,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         buildAppSnackBar(
-          content: Text(error is Failure ? error.userMessage : '保存失败，请重试。'),
+          content: Text(error is Failure ? error.userMessage : '保存失败。'),
         ),
       );
       setState(() => _saving = false);

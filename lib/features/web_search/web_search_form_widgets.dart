@@ -3,13 +3,15 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/theme/app_control_style.dart';
 import '../../core/theme/app_radius.dart';
-import '../../core/theme/app_spacing.dart';
+import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_badge.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/web_search_settings.dart';
 
-/// 针对数值参数优化的表单输入控件，提供范围校验、单位后缀与辅助说明。
+/// 针对数值参数优化的表单输入控件（巧月上方标签与等宽数字输入）。
 class WebNumberField extends StatelessWidget {
   const WebNumberField({
     required this.controller,
@@ -36,42 +38,52 @@ class WebNumberField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.l),
-      child: TextFormField(
-        controller: controller,
-        enabled: enabled,
-        keyboardType: TextInputType.number,
-        decoration: InputDecoration(
-          labelText: label,
-          helperText: helperText ?? '有效范围：$minimum–$maximum',
-          prefixIcon: prefixIcon != null ? Icon(prefixIcon, size: 20) : null,
-          suffixText: suffixText,
-          suffixStyle: theme.textTheme.bodyMedium?.copyWith(
-            color: colors.onSurfaceVariant,
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          QiaoyueFieldLabel(label),
+          TextFormField(
+            controller: controller,
+            enabled: enabled,
+            keyboardType: TextInputType.number,
+            style: QiaoyueTypography.mono(
+              fontSize: 14,
+              height: 22,
+              color: qy.ink,
+            ),
+            decoration: InputDecoration(
+              suffixText: suffixText,
+              suffixStyle: TextStyle(fontSize: 13, color: qy.ink2),
+            ),
+            onChanged: onChanged,
+            validator: (value) {
+              final number = int.tryParse(value?.trim() ?? '');
+              return number == null || number < minimum || number > maximum
+                  ? '填写 $minimum 至 $maximum 的整数'
+                  : null;
+            },
           ),
-        ),
-        onChanged: onChanged,
-        validator: (value) {
-          final number = int.tryParse(value?.trim() ?? '');
-          return number == null || number < minimum || number > maximum
-              ? '请输入 $minimum 至 $maximum 的整数'
-              : null;
-        },
+          const SizedBox(height: 6),
+          Text(
+            helperText ?? '有效范围：$minimum–$maximum',
+            style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// 网页搜索提供方的统一徽标，优先呈现专属品牌标识，单色与回退状态使用语义色调与 Lucide 图标。
+/// 网页搜索提供方的统一徽标（巧月 36×36 圆角 10 图标框）。
 class WebSearchProviderBadge extends StatelessWidget {
   const WebSearchProviderBadge({
     required this.kind,
     super.key,
-    this.size = 40,
-    this.iconSize = 20,
+    this.size = 36,
+    this.iconSize = 18,
   });
 
   final WebSearchProviderKind kind;
@@ -80,15 +92,17 @@ class WebSearchProviderBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     if (kind == WebSearchProviderKind.deepseek) {
       return ExcludeSemantics(
         child: Container(
           width: size,
           height: size,
           alignment: Alignment.center,
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: AppRadius.smallAll,
+            borderRadius: AppRadius.innerAll,
+            border: Border.all(color: qy.line),
           ),
           child: SvgPicture.asset(
             'assets/provider_logos/deepseek.svg',
@@ -111,11 +125,17 @@ class WebSearchProviderBadge extends StatelessWidget {
       WebSearchProviderKind.jina => LucideIcons.compass,
       WebSearchProviderKind.deepseek => LucideIcons.search,
     };
-    return AppIconBadge(
-      icon: icon,
-      tone: webSearchProviderTone(kind),
-      size: size,
-      iconSize: iconSize,
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: qy.user,
+          borderRadius: AppRadius.innerAll,
+        ),
+        child: Icon(icon, size: iconSize, color: qy.ink),
+      ),
     );
   }
 }
@@ -171,7 +191,6 @@ class _WebDraftBackGuardState extends State<WebDraftBackGuard> {
   bool _asking = false;
   Future<void> _back() async {
     if (_asking || _leaving) return;
-    // AppDropdown 使用路由内部历史；返回优先关闭菜单，不丢弃页面草稿。
     if (ModalRoute.of(context)?.willHandlePopInternally == true) {
       Navigator.of(context).pop();
       return;
@@ -186,6 +205,7 @@ class _WebDraftBackGuardState extends State<WebDraftBackGuard> {
         context: context,
         builder: (context) => AppDialog(
           title: '放弃未保存的更改？',
+          description: '离开后当前草稿不会保存。',
           icon: LucideIcons.undo2,
           tone: AppTone.error,
           content: const SizedBox.shrink(),
@@ -195,12 +215,9 @@ class _WebDraftBackGuardState extends State<WebDraftBackGuard> {
               child: const Text('继续编辑'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-                foregroundColor: Theme.of(context).colorScheme.onError,
-              ),
+              style: AppControlStyle.dangerPrimary(context, compact: true),
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('放弃更改'),
+              child: const Text('放弃'),
             ),
           ],
         ),

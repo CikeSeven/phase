@@ -5,121 +5,160 @@ import 'app_motion.dart';
 import 'app_radius.dart';
 import 'app_spacing.dart';
 import 'brand_colors.dart';
+import 'qiaoyue_colors.dart';
 
-/// 保留月色玻璃配色与材质的 Material 3 Expressive 主题。
+/// 巧月风格（素绢浅色 / 墨纸深色）应用主题。
 abstract final class AppTheme {
-  static const seedColor = Color(0xFF3D5A98);
+  static const seedColor = Color(0xFFB83A4B);
 
   static final ThemeData _light = _build(
-    ColorScheme.fromSeed(seedColor: seedColor).copyWith(
-      surface: const Color(0xFFF5F7FC),
-      surfaceDim: const Color(0xFFDCE2EF),
-      surfaceBright: const Color(0xFFFAFBFF),
-      surfaceContainerLowest: const Color(0xFFFFFFFF),
-      surfaceContainerLow: const Color(0xFFF0F3FA),
-      surfaceContainer: const Color(0xFFE9EEF7),
-      surfaceContainerHigh: const Color(0xFFE3E9F3),
-      surfaceContainerHighest: const Color(0xFFDBE3F0),
-      onSurface: const Color(0xFF182338),
-      onSurfaceVariant: const Color(0xFF475469),
-      outline: const Color(0xFF747F92),
-      outlineVariant: const Color(0xFFC4CEDF),
-    ),
+    QiaoyueColors.light,
     BrandColors.light,
+    Brightness.light,
   );
 
   static final ThemeData _dark = _build(
-    ColorScheme.fromSeed(
-      seedColor: seedColor,
-      brightness: Brightness.dark,
-    ).copyWith(
-      surface: const Color(0xFF0C1423),
-      surfaceDim: const Color(0xFF0C1423),
-      surfaceBright: const Color(0xFF2B3B54),
-      surfaceContainerLowest: const Color(0xFF080F1C),
-      surfaceContainerLow: const Color(0xFF101B2B),
-      surfaceContainer: const Color(0xFF152235),
-      surfaceContainerHigh: const Color(0xFF1A2940),
-      surfaceContainerHighest: const Color(0xFF21314A),
-      onSurface: const Color(0xFFE4EAF7),
-      onSurfaceVariant: const Color(0xFFBAC6DC),
-      outline: const Color(0xFF8795AD),
-      outlineVariant: const Color(0xFF35465F),
-    ),
+    QiaoyueColors.dark,
     BrandColors.dark,
+    Brightness.dark,
   );
 
   static ThemeData light() => _light;
 
   static ThemeData dark() => _dark;
 
-  static ThemeData _build(ColorScheme colors, BrandColors brandColors) {
-    final dark = colors.brightness == Brightness.dark;
+  static ThemeData _build(
+    QiaoyueColors qy,
+    BrandColors brandColors,
+    Brightness brightness,
+  ) {
+    final colors = ColorScheme(
+      brightness: brightness,
+      primary: qy.accent,
+      onPrimary: qy.onAccent,
+      primaryContainer: qy.halo,
+      onPrimaryContainer: qy.accent,
+      secondary: qy.ink,
+      onSecondary: qy.onInkBtn,
+      secondaryContainer: qy.track,
+      onSecondaryContainer: qy.ink,
+      tertiary: qy.ready,
+      onTertiary: qy.onInkBtn,
+      tertiaryContainer: qy.readyBg,
+      onTertiaryContainer: qy.ready,
+      error: qy.err,
+      onError: qy.onInkBtn,
+      errorContainer: qy.errBg,
+      onErrorContainer: qy.err,
+      surface: qy.bg,
+      onSurface: qy.ink,
+      surfaceDim: qy.track,
+      surfaceBright: qy.surface,
+      surfaceContainerLowest: qy.surface,
+      surfaceContainerLow: qy.surface,
+      surfaceContainer: qy.code,
+      surfaceContainerHigh: qy.track,
+      surfaceContainerHighest: qy.track,
+      onSurfaceVariant: qy.ink2,
+      outline: qy.outline,
+      outlineVariant: qy.line,
+      shadow: qy.shadow,
+      scrim: qy.scrim,
+      inverseSurface: qy.inkBtn,
+      onInverseSurface: qy.onInkBtn,
+      inversePrimary: qy.thread,
+      surfaceTint: Colors.transparent,
+    );
+
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: colors,
       materialTapTargetSize: MaterialTapTargetSize.padded,
       visualDensity: VisualDensity.standard,
     );
+
     final text = base.textTheme
         .copyWith(
-          headlineMedium: base.textTheme.headlineMedium?.copyWith(
+          displaySmall: QiaoyueTypography.serif(
+            fontSize: 30,
+            height: 40,
+            fontWeight: FontWeight.w700,
+            color: qy.ink,
+          ),
+          headlineMedium: QiaoyueTypography.serif(
             fontSize: 28,
-            fontWeight: FontWeight.w700,
-            height: 1.25,
+            height: 38,
+            fontWeight: FontWeight.w600,
+            color: qy.ink,
           ),
-          headlineSmall: base.textTheme.headlineSmall?.copyWith(
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            height: 1.3,
-          ),
-          titleLarge: base.textTheme.titleLarge?.copyWith(
+          headlineSmall: QiaoyueTypography.serif(
             fontSize: 22,
-            fontWeight: FontWeight.w700,
-            height: 1.25,
-          ),
-          titleMedium: base.textTheme.titleMedium?.copyWith(
-            fontSize: 16,
+            height: 30,
             fontWeight: FontWeight.w600,
-            height: 1.4,
+            color: qy.ink,
           ),
-          titleSmall: base.textTheme.titleSmall?.copyWith(
-            fontSize: 14,
+          titleLarge: QiaoyueTypography.serif(
+            fontSize: 18,
+            height: 26,
             fontWeight: FontWeight.w600,
-            height: 1.4,
+            color: qy.ink,
           ),
-          bodyLarge: base.textTheme.bodyLarge?.copyWith(
-            fontSize: 16,
-            height: 1.5,
+          titleMedium: TextStyle(
+            fontSize: 15,
+            height: 22 / 15,
+            fontWeight: FontWeight.w500,
+            color: qy.ink,
           ),
-          bodyMedium: base.textTheme.bodyMedium?.copyWith(
+          titleSmall: TextStyle(
+            fontSize: 13,
+            height: 18 / 13,
+            fontWeight: FontWeight.w600,
+            color: qy.ink2,
+          ),
+          bodyLarge: TextStyle(
+            fontSize: 15,
+            height: 24 / 15,
+            fontWeight: FontWeight.w400,
+            color: qy.ink,
+          ),
+          bodyMedium: TextStyle(
             fontSize: 14,
-            height: 1.5,
+            height: 21 / 14,
+            fontWeight: FontWeight.w400,
+            color: qy.ink,
           ),
-          bodySmall: base.textTheme.bodySmall?.copyWith(
+          bodySmall: TextStyle(
             fontSize: 12,
-            height: 1.45,
+            height: 18 / 12,
+            fontWeight: FontWeight.w400,
+            color: qy.ink2,
           ),
-          labelLarge: base.textTheme.labelLarge?.copyWith(
+          labelLarge: TextStyle(
             fontSize: 14,
+            height: 20 / 14,
             fontWeight: FontWeight.w600,
-            height: 1.25,
+            color: qy.ink,
           ),
-          labelMedium: base.textTheme.labelMedium?.copyWith(
+          labelMedium: TextStyle(
             fontSize: 12,
+            height: 18 / 12,
             fontWeight: FontWeight.w600,
-            height: 1.3,
+            color: qy.ink2,
           ),
-          labelSmall: base.textTheme.labelSmall?.copyWith(
+          labelSmall: TextStyle(
             fontSize: 11,
+            height: 16 / 11,
             fontWeight: FontWeight.w600,
-            height: 1.3,
+            color: qy.ink2,
           ),
         )
-        .apply(bodyColor: colors.onSurface, displayColor: colors.onSurface);
-    final outline = colors.outlineVariant.withValues(alpha: 0.68);
-    final transparent = colors.surface.withValues(alpha: 0);
-    const menuShape = RoundedRectangleBorder(borderRadius: AppRadius.largeAll);
+        .apply(bodyColor: qy.ink, displayColor: qy.ink);
+
+    final menuShape = RoundedRectangleBorder(
+      borderRadius: AppRadius.cardAll,
+      side: BorderSide(color: qy.line),
+    );
+
     OutlineInputBorder inputBorder(Color color, [double width = 1]) =>
         OutlineInputBorder(
           borderRadius: AppRadius.mediumAll,
@@ -127,13 +166,16 @@ abstract final class AppTheme {
         );
 
     return base.copyWith(
-      extensions: [brandColors],
+      extensions: [qy, brandColors],
       textTheme: text,
-      scaffoldBackgroundColor: colors.surface,
-      canvasColor: colors.surface,
-      dividerColor: outline,
-      dividerTheme: DividerThemeData(color: outline, thickness: 1, space: 1),
+      scaffoldBackgroundColor: qy.bg,
+      canvasColor: qy.bg,
+      dividerColor: qy.line,
+      dividerTheme: DividerThemeData(color: qy.line, thickness: 1, space: 1),
       splashFactory: InkRipple.splashFactory,
+      highlightColor: qy.code.withValues(alpha: 0.65),
+      splashColor: qy.track.withValues(alpha: 0.55),
+      hoverColor: qy.code.withValues(alpha: 0.50),
       pageTransitionsTheme: PageTransitionsTheme(
         builders: {
           for (final platform in TargetPlatform.values)
@@ -146,86 +188,97 @@ abstract final class AppTheme {
         titleSpacing: AppSpacing.l,
         elevation: 0,
         scrolledUnderElevation: 0,
-        backgroundColor: colors.surface.withValues(alpha: dark ? 0.92 : 0.86),
-        surfaceTintColor: transparent,
-        foregroundColor: colors.onSurface,
+        backgroundColor: qy.bg,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: qy.ink,
         titleTextStyle: text.titleLarge,
-        iconTheme: IconThemeData(color: colors.onSurfaceVariant, size: 24),
+        iconTheme: IconThemeData(color: qy.ink, size: 22),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: colors.surfaceContainerLowest.withValues(
-          alpha: dark ? 0.56 : 0.84,
-        ),
-        border: inputBorder(outline),
-        enabledBorder: inputBorder(outline),
-        focusedBorder: inputBorder(colors.primary, 2),
-        errorBorder: inputBorder(colors.error),
-        focusedErrorBorder: inputBorder(colors.error, 2),
-        labelStyle: text.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
-        hintStyle: text.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
-        helperStyle: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-        errorStyle: text.bodySmall?.copyWith(color: colors.error),
+        fillColor: qy.surface,
+        border: inputBorder(qy.line),
+        enabledBorder: inputBorder(qy.line),
+        disabledBorder: inputBorder(qy.line),
+        focusedBorder: inputBorder(qy.ink, 2),
+        errorBorder: inputBorder(qy.err, 1.5),
+        focusedErrorBorder: inputBorder(qy.err, 2),
+        labelStyle: text.bodyMedium?.copyWith(color: qy.ink2),
+        floatingLabelStyle: text.titleSmall?.copyWith(color: qy.ink),
+        hintStyle: text.bodyLarge?.copyWith(color: qy.ink2),
+        helperStyle: text.bodySmall?.copyWith(color: qy.ink2),
+        errorStyle: text.bodySmall?.copyWith(color: qy.err),
         errorMaxLines: 3,
-        contentPadding: const EdgeInsets.all(AppSpacing.l),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 12,
+        ),
       ),
       textSelectionTheme: TextSelectionThemeData(
-        cursorColor: colors.primary,
-        selectionColor: colors.primary.withValues(alpha: dark ? 0.28 : 0.18),
-        selectionHandleColor: colors.primary,
+        cursorColor: qy.accent,
+        selectionColor: qy.halo,
+        selectionHandleColor: qy.accent,
       ),
       dialogTheme: DialogThemeData(
         constraints: const BoxConstraints(maxWidth: 440),
         insetPadding: const EdgeInsets.all(AppSpacing.xl),
         shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.extraLargeAll,
-          side: BorderSide(color: outline),
+          borderRadius: AppRadius.sheetAll,
+          side: BorderSide(color: qy.line),
         ),
-        backgroundColor: colors.surfaceContainerLow,
-        surfaceTintColor: transparent,
-        elevation: 2,
-        titleTextStyle: text.titleLarge,
-        contentTextStyle: text.bodyMedium,
+        backgroundColor: qy.surface,
+        surfaceTintColor: Colors.transparent,
+        barrierColor: qy.scrim,
+        elevation: 0,
+        titleTextStyle: QiaoyueTypography.serif(
+          fontSize: 19,
+          height: 28,
+          fontWeight: FontWeight.w600,
+          color: qy.ink,
+        ),
+        contentTextStyle: text.bodyLarge?.copyWith(color: qy.ink2),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         constraints: const BoxConstraints(maxWidth: 720),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppRadius.extraLarge),
+            top: Radius.circular(AppRadius.sheet),
           ),
         ),
-        backgroundColor: colors.surfaceContainerLow,
-        surfaceTintColor: transparent,
+        backgroundColor: qy.surface,
+        modalBackgroundColor: qy.surface,
+        modalBarrierColor: qy.scrim,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        modalElevation: 2,
+        modalElevation: 0,
         showDragHandle: false,
-        dragHandleColor: colors.outlineVariant,
-        dragHandleSize: const Size(AppSpacing.xxl, AppSpacing.xs),
+        dragHandleColor: qy.outline,
+        dragHandleSize: const Size(32, 4),
         clipBehavior: Clip.antiAlias,
       ),
       cardTheme: CardThemeData(
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.largeAll,
-          side: BorderSide(color: outline),
+          borderRadius: AppRadius.cardAll,
+          side: BorderSide(color: qy.line),
         ),
-        color: colors.surfaceContainerLow.withValues(alpha: dark ? 0.88 : 0.80),
-        surfaceTintColor: transparent,
+        color: qy.surface,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
       ),
       listTileTheme: ListTileThemeData(
         titleTextStyle: text.titleMedium,
-        subtitleTextStyle: text.bodyMedium?.copyWith(
-          color: colors.onSurfaceVariant,
+        subtitleTextStyle: text.bodySmall?.copyWith(
+          fontSize: 13,
+          height: 18 / 13,
+          color: qy.ink2,
         ),
-        leadingAndTrailingTextStyle: text.bodySmall?.copyWith(
-          color: colors.onSurfaceVariant,
-        ),
-        iconColor: colors.onSurfaceVariant,
-        textColor: colors.onSurface,
+        leadingAndTrailingTextStyle: text.bodySmall?.copyWith(color: qy.ink2),
+        iconColor: qy.ink2,
+        textColor: qy.ink,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.l,
-          vertical: AppSpacing.xs,
+          vertical: AppSpacing.s,
         ),
         horizontalTitleGap: AppSpacing.m,
         minVerticalPadding: AppSpacing.s,
@@ -233,184 +286,184 @@ abstract final class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: AppControlStyle.medium.copyWith(
-          textStyle: WidgetStatePropertyAll(text.titleMedium),
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) return qy.disBg;
+            if (states.contains(WidgetState.pressed)) {
+              return qy.inkBtn.withValues(alpha: 0.88);
+            }
+            return qy.inkBtn;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.disabled) ? qy.disFg : qy.onInkBtn,
+          ),
+          textStyle: WidgetStatePropertyAll(
+            text.labelLarge?.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: AppControlStyle.medium.copyWith(
-          textStyle: WidgetStatePropertyAll(text.titleMedium),
-          elevation: const WidgetStatePropertyAll(1),
+          backgroundColor: WidgetStatePropertyAll(qy.surface),
+          foregroundColor: WidgetStatePropertyAll(qy.ink),
+          side: WidgetStatePropertyAll(BorderSide(color: qy.line)),
+          elevation: const WidgetStatePropertyAll(0),
+          textStyle: WidgetStatePropertyAll(text.labelLarge),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: AppControlStyle.medium.copyWith(
+        style: AppControlStyle.compact.copyWith(
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.disabled) ? qy.disFg : qy.ink,
+          ),
           side: WidgetStateProperty.resolveWith(
             (states) => BorderSide(
               color: states.contains(WidgetState.disabled)
-                  ? colors.onSurface.withValues(alpha: 0.12)
-                  : colors.outline,
+                  ? qy.line
+                  : qy.outline,
             ),
           ),
-          textStyle: WidgetStatePropertyAll(text.titleMedium),
+          textStyle: WidgetStatePropertyAll(text.labelLarge),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: AppControlStyle.compact.copyWith(
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.disabled) ? qy.disFg : qy.ink,
+          ),
           textStyle: WidgetStatePropertyAll(text.labelLarge),
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: AppControlStyle.compact.copyWith(
-          padding: const WidgetStatePropertyAll(EdgeInsets.all(AppSpacing.m)),
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.all(10)),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.disabled) ? qy.disFg : qy.ink,
+          ),
+          shape: const WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: AppRadius.controlAll),
+          ),
+          animationDuration: AppMotion.effects,
         ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: AppControlStyle.compact.copyWith(
           textStyle: WidgetStatePropertyAll(text.labelLarge),
-          side: const WidgetStatePropertyAll(BorderSide.none),
-          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          side: WidgetStatePropertyAll(BorderSide(color: qy.line)),
+          shape: const WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: AppRadius.controlAll),
+          ),
           backgroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.disabled)) {
-              return colors.onSurface.withValues(alpha: 0.12);
-            }
+            if (states.contains(WidgetState.disabled)) return qy.disBg;
             return states.contains(WidgetState.selected)
-                ? colors.primaryContainer
-                : colors.surfaceContainerLow.withValues(alpha: 0.72);
+                ? qy.surface
+                : qy.track;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.disabled)) {
-              return colors.onSurface.withValues(alpha: 0.38);
-            }
-            return states.contains(WidgetState.selected)
-                ? colors.onPrimaryContainer
-                : colors.onSurface;
+            if (states.contains(WidgetState.disabled)) return qy.disFg;
+            return states.contains(WidgetState.selected) ? qy.ink : qy.ink2;
           }),
         ),
       ),
       sliderTheme: SliderThemeData(
-        trackHeight: 16,
-        trackGap: 6,
-        trackShape: const GappedSliderTrackShape(),
-        thumbShape: const HandleThumbShape(),
-        thumbSize: WidgetStateProperty.resolveWith(
-          (states) => Size(
-            !states.contains(WidgetState.disabled) &&
-                    (states.contains(WidgetState.pressed) ||
-                        states.contains(WidgetState.focused))
-                ? 2
-                : 4,
-            44,
-          ),
-        ),
-        tickMarkShape: const RoundSliderTickMarkShape(tickMarkRadius: 2),
-        inactiveTrackColor: colors.secondaryContainer,
-        activeTickMarkColor: colors.onPrimary,
-        inactiveTickMarkColor: colors.onSecondaryContainer,
-        valueIndicatorShape: const RoundedRectSliderValueIndicatorShape(),
-        valueIndicatorColor: colors.inverseSurface,
-        valueIndicatorTextStyle: text.labelLarge?.copyWith(
-          color: colors.onInverseSurface,
-        ),
+        trackHeight: 4,
+        activeTrackColor: qy.accent,
+        inactiveTrackColor: qy.track,
+        thumbColor: qy.accent,
+        overlayColor: qy.haloAlpha,
+        activeTickMarkColor: qy.onAccent,
+        inactiveTickMarkColor: qy.outline,
+        valueIndicatorColor: qy.inkBtn,
+        valueIndicatorTextStyle: text.labelMedium?.copyWith(color: qy.onInkBtn),
       ),
       chipTheme: ChipThemeData(
-        shape: const RoundedRectangleBorder(borderRadius: AppRadius.smallAll),
-        side: BorderSide(color: outline),
-        backgroundColor: colors.surfaceContainerLow,
-        selectedColor: colors.primaryContainer,
-        secondarySelectedColor: colors.primaryContainer,
-        checkmarkColor: colors.onPrimaryContainer,
-        labelStyle: text.labelMedium?.copyWith(color: colors.onSurface),
-        secondaryLabelStyle: text.labelMedium?.copyWith(
-          color: colors.onPrimaryContainer,
-        ),
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.innerAll),
+        side: BorderSide(color: qy.outline),
+        backgroundColor: Colors.transparent,
+        selectedColor: qy.track,
+        secondarySelectedColor: qy.track,
+        checkmarkColor: qy.ink,
+        labelStyle: text.labelMedium?.copyWith(color: qy.ink3),
+        secondaryLabelStyle: text.labelMedium?.copyWith(color: qy.ink),
         labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.s),
-        padding: const EdgeInsets.all(AppSpacing.s),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       ),
       menuTheme: MenuThemeData(
         style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(
-            dark ? colors.surfaceContainerLowest : colors.surfaceContainerHigh,
-          ),
-          surfaceTintColor: WidgetStatePropertyAll(transparent),
+          backgroundColor: WidgetStatePropertyAll(qy.surface),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shadowColor: WidgetStatePropertyAll(qy.shadow),
           shape: WidgetStatePropertyAll(menuShape),
-          elevation: const WidgetStatePropertyAll(2),
-          padding: const WidgetStatePropertyAll(EdgeInsets.all(AppSpacing.s)),
+          elevation: const WidgetStatePropertyAll(6),
+          padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
         ),
       ),
       menuButtonTheme: MenuButtonThemeData(
         style: ButtonStyle(
-          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          minimumSize: const WidgetStatePropertyAll(Size(48, 44)),
           textStyle: WidgetStatePropertyAll(text.bodyMedium),
-          shape: WidgetStateProperty.resolveWith(
-            (states) => RoundedRectangleBorder(
-              borderRadius:
-                  !states.contains(WidgetState.disabled) &&
-                      states.contains(WidgetState.pressed)
-                  ? AppRadius.smallAll
-                  : states.contains(WidgetState.selected)
-                  ? AppRadius.largeAll
-                  : AppRadius.mediumAll,
-            ),
+          foregroundColor: WidgetStatePropertyAll(qy.ink),
+          shape: const WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: AppRadius.innerAll),
           ),
           animationDuration: AppMotion.effects,
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: colors.surfaceContainer,
-        surfaceTintColor: transparent,
+        color: qy.surface,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: qy.shadow,
         shape: menuShape,
-        elevation: 2,
+        elevation: 6,
         labelTextStyle: WidgetStatePropertyAll(text.bodyMedium),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.controlAll),
-        backgroundColor: colors.primaryContainer,
-        foregroundColor: colors.onPrimaryContainer,
-        elevation: 2,
-        highlightElevation: 3,
+        backgroundColor: qy.inkBtn,
+        foregroundColor: qy.onInkBtn,
+        elevation: 0,
+        highlightElevation: 0,
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.mediumAll,
-          side: BorderSide(
-            color: (dark ? colors.onSurface : colors.surfaceContainerLowest)
-                .withValues(alpha: dark ? 0.18 : 0.55),
-          ),
-        ),
-        backgroundColor: colors.primaryContainer.withValues(
-          alpha: dark ? 0.90 : 0.86,
-        ),
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.controlAll),
+        backgroundColor: qy.snackBg,
         contentTextStyle: text.bodyMedium?.copyWith(
-          color: colors.onSurface,
+          color: qy.snackFg,
           fontSize: 13,
           fontWeight: FontWeight.w500,
         ),
-        actionTextColor: colors.onSurface,
+        actionTextColor: qy.snackFg,
         showCloseIcon: true,
-        closeIconColor: colors.onSurface,
-        // 避免实体阴影叠在半透明底色后方，遮掉透出的阅读区。
+        closeIconColor: qy.snackFg,
         elevation: 0,
         insetPadding: const EdgeInsets.all(AppSpacing.l),
       ),
       drawerTheme: DrawerThemeData(
-        backgroundColor: colors.surfaceContainerLow.withValues(
-          alpha: dark ? 0.94 : 0.88,
-        ),
-        surfaceTintColor: transparent,
+        backgroundColor: qy.surface,
+        scrimColor: qy.scrim,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        width: 316,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.horizontal(
-            right: Radius.circular(AppRadius.extraLarge),
+            right: Radius.circular(AppRadius.sheet),
           ),
         ),
       ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: colors.inverseSurface,
-          borderRadius: AppRadius.smallAll,
+          color: qy.inkBtn,
+          borderRadius: AppRadius.tagAll,
         ),
-        textStyle: text.bodySmall?.copyWith(color: colors.onInverseSurface),
+        textStyle: text.bodySmall?.copyWith(color: qy.onInkBtn),
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.m,
           vertical: AppSpacing.s,

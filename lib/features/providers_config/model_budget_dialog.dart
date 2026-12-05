@@ -4,8 +4,10 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_dropdown.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/profile_model.dart';
@@ -90,7 +92,7 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = '模型目录读取失败，请重试';
+          _error = '模型目录读取失败';
         });
       }
       return;
@@ -124,7 +126,7 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = error is Failure ? error.userMessage : '模型限制保存失败，请重试';
+          _error = error is Failure ? error.userMessage : '模型限制保存失败';
         });
       }
       return;
@@ -143,8 +145,8 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
     final format = MaterialLocalizations.of(context).formatDecimal;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppSpacing.s,
       children: [
+        QiaoyueFieldLabel(label),
         AppDropdown<String>(
           label: label,
           value: choice,
@@ -165,25 +167,33 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
                   });
                 },
         ),
-        if (choice == _custom)
+        if (choice == _custom) ...[
+          const SizedBox(height: AppSpacing.s),
           TextField(
             controller: controller,
             enabled: !_saving,
             keyboardType: TextInputType.number,
+            style: QiaoyueTypography.mono(
+              fontSize: 14,
+              height: 22,
+              color: context.qy.ink,
+            ),
             onChanged: (_) {
               if (_error != null) setState(() => _error = null);
             },
             decoration: InputDecoration(
-              labelText: '自定义$label',
+              hintText: '输入自定义$label',
               suffixText: 'token',
             ),
           ),
+        ],
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final catalog = ref.watch(modelCatalogProvider).value;
     final entry = catalog?.lookup(widget.presetId, widget.model.id);
     final format = MaterialLocalizations.of(context).formatDecimal;
@@ -220,16 +230,10 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
               when _outputChoice == _auto)
             Text(
               '目录输出上限 ${format(limit)} token，用于上下文预留',
-              style: Theme.of(context).textTheme.bodySmall,
+              style: TextStyle(fontSize: 12, color: qy.ink2),
             ),
           if (_error case final error?)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                error,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
+            Semantics(liveRegion: true, child: QiaoyueFieldError(error)),
         ],
       ),
       actions: [

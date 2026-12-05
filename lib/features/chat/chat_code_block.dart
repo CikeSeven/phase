@@ -10,8 +10,9 @@ import 'package:re_highlight/re_highlight.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/brand_colors.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'chat_code_highlighter.dart';
 import 'chat_markdown_scroll_view.dart';
 
@@ -93,7 +94,6 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
   }
 
   void _parseCode() {
-    // 未闭合代码立即显示原文；不为流式淡入的每一帧重复分词。
     final code = widget.closed && widget.code.endsWith('\n')
         ? widget.code.substring(0, widget.code.length - 1)
         : widget.code;
@@ -114,32 +114,31 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final brand = context.brandColors;
+    final qy = context.qy;
     final reduced = AppMotion.reduce(context);
-
     final showLineNumbers = _lineCount > 1 && !_wrapLines;
 
     final copyIcon = Icon(
       _copied ? LucideIcons.check : LucideIcons.copy,
       key: ValueKey(_copied),
-      size: 18,
-      color: _copied ? brand.teal : colors.onSurfaceVariant,
+      size: 16,
+      color: _copied ? qy.ready : qy.ink2,
     );
 
     final codeStyle = TextStyle(
       fontFamily: kGptMarkdownMonoFontFamily,
       package: kGptMarkdownFontPackage,
-      fontSize: 14,
-      height: 1.5,
-      color: colors.onSurface,
+      fontFamilyFallback: QiaoyueTypography.monoFallback,
+      fontSize: 12.5,
+      height: 19 / 12.5,
+      color: qy.ink,
     );
 
     final themeKey = (
       theme.brightness,
-      colors.onSurface.toARGB32(),
-      colors.onSurfaceVariant.toARGB32(),
-      colors.error.toARGB32(),
+      qy.ink.toARGB32(),
+      qy.ink2.toARGB32(),
+      qy.err.toARGB32(),
     );
     if (_span == null || _spanThemeKey != themeKey) {
       _span = ChatCodeHighlighter.render(
@@ -152,111 +151,98 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
     }
 
     final lineNumberStyle = codeStyle.copyWith(
-      color: colors.onSurfaceVariant.withValues(alpha: 0.4),
+      color: qy.ink2.withValues(alpha: 0.55),
+      fontFeatures: QiaoyueTypography.tabularFeatures,
     );
 
-    // 代码块作为 WidgetSpan 已由外层统一缩放，内部不再次缩放文字。
     return RepaintBoundary(
       child: MediaQuery.withNoTextScaling(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
           child: Material(
-            color: colors.surfaceContainerLowest,
+            color: qy.code,
             shape: RoundedRectangleBorder(
-              borderRadius: AppRadius.controlAll,
-              side: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: 0.45),
-                width: 1,
-              ),
+              borderRadius: AppRadius.innerAll,
+              side: BorderSide(color: qy.line),
             ),
             clipBehavior: Clip.antiAlias,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                // 代码块头部栏
-                Container(
-                  color: colors.surfaceContainerHigh.withValues(alpha: 0.65),
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
                   child: Row(
                     children: [
-                      // 语言标识与状态点
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: colors.primary.withValues(alpha: 0.8),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.s),
                       Text(
                         _langDisplay,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: colors.onSurface,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 18 / 12,
+                          color: qy.ink2,
                           fontWeight: FontWeight.w600,
-                          letterSpacing: 0.2,
                         ),
                       ),
                       if (_lineCount > 1) ...[
-                        const SizedBox(width: AppSpacing.xs),
+                        const SizedBox(width: 6),
                         Text(
-                          '· $_lineCount 行',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant.withValues(
-                              alpha: 0.7,
-                            ),
+                          '$_lineCount 行',
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 18 / 12,
+                            color: qy.ink2,
+                            fontFeatures: QiaoyueTypography.tabularFeatures,
                           ),
                         ),
                       ],
                       const Spacer(),
-                      // 预览 HTML 动作
                       if (_isHtml)
                         IconButton(
                           tooltip: '预览 HTML',
                           visualDensity: VisualDensity.compact,
-                          onPressed: _previewOpen ? null : _preview,
-                          icon: Icon(
-                            LucideIcons.eye,
-                            size: 18,
-                            color: colors.onSurfaceVariant,
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
                           ),
+                          onPressed: _previewOpen ? null : _preview,
+                          icon: Icon(LucideIcons.eye, size: 16, color: qy.ink2),
                         ),
-                      // 换行模式切换
                       IconButton(
                         tooltip: _wrapLines ? '单行横滚' : '自动折行',
                         visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
                         onPressed: () =>
                             setState(() => _wrapLines = !_wrapLines),
                         icon: Icon(
                           _wrapLines
                               ? LucideIcons.alignLeft
                               : LucideIcons.wrapText,
-                          size: 18,
-                          color: _wrapLines
-                              ? colors.primary
-                              : colors.onSurfaceVariant,
+                          size: 16,
+                          color: _wrapLines ? qy.accent : qy.ink2,
                         ),
                       ),
-                      // 复制代码
                       Semantics(
                         liveRegion: _copied,
                         child: IconButton(
                           tooltip: _copied ? '代码已复制' : '复制代码',
                           visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
+                          ),
                           onPressed: _copy,
                           icon: ExcludeSemantics(
                             child: SizedBox.square(
-                              dimension: 18,
+                              dimension: 16,
                               child: reduced
                                   ? copyIcon
                                   : AnimatedSwitcher(
                                       duration: AppMotion.effects,
-                                      switchInCurve: Curves.easeOutCubic,
-                                      switchOutCurve: Curves.easeInCubic,
-                                      transitionBuilder: _copyIconTransition,
                                       child: copyIcon,
                                     ),
                             ),
@@ -266,16 +252,10 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
                     ],
                   ),
                 ),
-                // 分隔线
-                Divider(
-                  height: 1,
-                  thickness: 1,
-                  color: colors.outlineVariant.withValues(alpha: 0.35),
-                ),
-                // 代码正文与行号区
+                const QiaoyueDashedDivider(),
                 if (_wrapLines)
                   Padding(
-                    padding: const EdgeInsets.all(AppSpacing.l),
+                    padding: const EdgeInsets.all(12),
                     child: Text.rich(
                       _span!,
                       style: codeStyle,
@@ -285,14 +265,14 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
                   )
                 else
                   ChatMarkdownScrollView(
-                    padding: const EdgeInsets.all(AppSpacing.l),
+                    padding: const EdgeInsets.all(12),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (showLineNumbers)
                           Padding(
-                            padding: const EdgeInsets.only(right: AppSpacing.m),
+                            padding: const EdgeInsets.only(right: 12),
                             child: _joinedLineNumbers != null
                                 ? Text(
                                     _joinedLineNumbers!,
@@ -323,17 +303,6 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
       ),
     );
   }
-
-  static Widget _copyIconTransition(
-    Widget child,
-    Animation<double> animation,
-  ) => FadeTransition(
-    opacity: animation,
-    child: ScaleTransition(
-      scale: animation.drive(Tween<double>(begin: 0.8, end: 1)),
-      child: child,
-    ),
-  );
 
   Future<void> _preview() async {
     if (_previewOpen) return;

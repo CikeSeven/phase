@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
+import '../../core/theme/app_control_style.dart';
+import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_badge.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
 import 'root_command_driver.dart';
 
 class RootCommandDialog extends StatefulWidget {
@@ -70,7 +74,7 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final qy = context.qy;
     final result = _result;
     final status = switch (result?.status) {
       RootCommandStatus.cancelled => '已停止',
@@ -92,36 +96,65 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: AppSpacing.m,
           children: [
-            TextField(
-              controller: _command,
-              enabled: !_running,
-              minLines: 2,
-              maxLines: 6,
-              autocorrect: false,
-              enableSuggestions: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              keyboardType: TextInputType.multiline,
-              style: const TextStyle(fontFamily: 'monospace'),
-              decoration: const InputDecoration(
-                labelText: 'Android Shell 命令',
-                hintText: 'id',
-                alignLabelWithHint: true,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const QiaoyueFieldLabel('Android Shell 命令'),
+                TextField(
+                  controller: _command,
+                  enabled: !_running,
+                  minLines: 2,
+                  maxLines: 6,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  smartDashesType: SmartDashesType.disabled,
+                  smartQuotesType: SmartQuotesType.disabled,
+                  keyboardType: TextInputType.multiline,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 13.5,
+                    height: 20,
+                    color: qy.ink,
+                  ),
+                  decoration: const InputDecoration(hintText: 'id'),
+                ),
+              ],
             ),
             if (status != null)
-              Semantics(liveRegion: true, child: Text(status)),
-            if (_error case final error?)
               Semantics(
                 liveRegion: true,
-                child: Text(error, style: TextStyle(color: colors.error)),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: qy.ink2,
+                  ),
+                ),
               ),
+            if (_error case final error?)
+              Semantics(liveRegion: true, child: QiaoyueFieldError(error)),
             if (result != null) ...[
-              SelectableText(
-                result.output.isEmpty ? '无输出' : result.output,
-                style: const TextStyle(fontFamily: 'monospace'),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: qy.code,
+                  borderRadius: AppRadius.innerAll,
+                  border: Border.all(color: qy.line),
+                ),
+                child: SelectableText(
+                  result.output.isEmpty ? '无输出' : result.output,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12.5,
+                    height: 18,
+                    color: qy.ink,
+                  ),
+                ),
               ),
-              if (result.truncated) const Text('输出已截断（256 KiB）'),
+              if (result.truncated)
+                Text(
+                  '输出已截断（256 KiB）',
+                  style: TextStyle(fontSize: 12, color: qy.ink2),
+                ),
             ],
           ],
         ),
@@ -139,10 +172,7 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
           ValueListenableBuilder(
             valueListenable: _command,
             builder: (context, value, _) => FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-              ),
+              style: AppControlStyle.dangerPrimary(context, compact: true),
               onPressed: _running || value.text.trim().isEmpty
                   ? null
                   : _execute,

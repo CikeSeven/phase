@@ -1,22 +1,22 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:material_loading_indicator/loading_indicator.dart';
 
 import '../theme/app_motion.dart';
+import '../theme/qiaoyue_colors.dart';
 
-/// 未知进度使用 Expressive 形变指示；减少动画或离屏时保留静态形状。
+/// 巧月克制环形加载指示器：细描边环形，默认使用茜色。
 class AppLoadingIndicator extends StatelessWidget {
   const AppLoadingIndicator({
     super.key,
-    this.size = 48,
+    this.size = 28,
     this.color,
     this.semanticsLabel = '正在加载',
   }) : _inheritColor = false;
 
   const AppLoadingIndicator.small({
     super.key,
-    this.size = 24,
+    this.size = 18,
     this.color,
     this.semanticsLabel = '正在加载',
   }) : _inheritColor = true;
@@ -27,22 +27,27 @@ class AppLoadingIndicator extends StatelessWidget {
   final bool _inheritColor;
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: size,
-    child: RepaintBoundary(
-      child: TickerMode(
-        enabled: !AppMotion.reduce(context),
-        child: LoadingIndicator(
-          activeIndicatorColor:
-              color ??
-              (_inheritColor
-                  ? IconTheme.of(context).color
-                  : Theme.of(context).colorScheme.primary),
-          semanticsLabel: semanticsLabel,
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final reduced = AppMotion.reduce(context);
+    final active =
+        color ?? (_inheritColor ? IconTheme.of(context).color : qy.accent);
+    return SizedBox.square(
+      dimension: size,
+      child: RepaintBoundary(
+        child: TickerMode(
+          enabled: !reduced,
+          child: CircularProgressIndicator(
+            value: reduced ? 0.72 : null,
+            strokeWidth: size <= 20 ? 2.0 : 2.4,
+            color: active,
+            backgroundColor: qy.ringTrack,
+            semanticsLabel: semanticsLabel,
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// 固定反馈槽位；短操作不闪现图形，慢操作仍显示真实加载状态。
@@ -98,7 +103,7 @@ class _AppDelayedLoadingIndicatorState
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-    dimension: 24,
+    dimension: 20,
     child: _visible
         ? AppLoadingIndicator.small(semanticsLabel: widget.semanticsLabel)
         : widget.placeholder,

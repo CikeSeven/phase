@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/utils/external_web_link.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/web_search_result.dart';
 
-/// 来源结构直接来自已保存结果；重开会话不会重新搜索或从 Markdown 猜来源。
+/// 巧月网页搜索与网页抓取工具面板（严格对照 Tools-Web 规格）。
 class WebToolResultView extends StatelessWidget {
   const WebToolResultView({this.search, this.fetch, super.key});
+
   final WebSearchResult? search;
   final WebFetchResult? fetch;
 
@@ -17,106 +21,294 @@ class WebToolResultView extends StatelessWidget {
     return '${time.year}-${two(time.month)}-${two(time.day)} ${two(time.hour)}:${two(time.minute)}';
   }
 
+  static String _hostOf(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    return host.replaceFirst(RegExp(r'^www\.'), '');
+  }
+
+  static String _initialOf(String url, String? title) {
+    final host = _hostOf(url);
+    if (host.isNotEmpty) return host.substring(0, 1).toUpperCase();
+    if (title != null && title.trim().isNotEmpty) {
+      return title.trim().substring(0, 1).toUpperCase();
+    }
+    return 'W';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final result = search;
     final page = fetch;
-    final theme = Theme.of(context);
-    final secondary = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (result != null) ...[
-          Text(
-            '${result.sources.length} 个来源 · ${_time(result.retrievedAt)}',
-            style: secondary,
+          Container(
+            constraints: const BoxConstraints(minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: qy.code,
+              borderRadius: AppRadius.tagAll,
+            ),
+            child: Row(
+              children: [
+                Icon(LucideIcons.search, size: 14, color: qy.ink2),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${result.sources.length} 个来源 · ${_time(result.retrievedAt)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 18 / 12,
+                      color: qy.ink2,
+                      fontFeatures: QiaoyueTypography.tabularFeatures,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           if (result.sources.isEmpty && result.answers.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: AppSpacing.m),
-              child: Text('没有找到匹配来源'),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
+              child: Text(
+                '没有找到匹配来源',
+                style: TextStyle(fontSize: 13, color: qy.ink2),
+              ),
             ),
           if (result.sources.isEmpty && result.answers.isNotEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: AppSpacing.m),
-              child: Text('未返回可核实的来源'),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
+              child: Text(
+                '未返回可核实的来源',
+                style: TextStyle(fontSize: 13, color: qy.ink2),
+              ),
             ),
           for (final (index, source) in result.sources.indexed) ...[
-            if (index > 0) const Divider(height: AppSpacing.xl),
-            const SizedBox(height: AppSpacing.s),
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                alignment: AlignmentDirectional.centerStart,
-                padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
-                minimumSize: const Size(48, 48),
-              ),
-              onPressed: () => openExternalWebLink(context, source.url),
-              icon: const Icon(LucideIcons.externalLink, size: 18),
-              label: Text(
-                source.title?.isNotEmpty == true
-                    ? source.title!
-                    : Uri.tryParse(source.url)?.host ?? source.url,
-              ),
-            ),
-            Text(source.url, style: secondary),
-            if (source.publishedAt?.isNotEmpty == true)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.xs),
-                child: Text('来源日期：${source.publishedAt}', style: secondary),
-              ),
-            if (source.snippet?.isNotEmpty == true)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.s),
-                child: Text(
-                  source.snippet!,
-                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+            if (index > 0) const QiaoyueDashedDivider(),
+            InkWell(
+              onTap: () => openExternalWebLink(context, source.url),
+              borderRadius: AppRadius.tagAll,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            color: qy.track,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            _initialOf(source.url, source.title),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: qy.ink,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            source.title?.isNotEmpty == true
+                                ? source.title!
+                                : _hostOf(source.url),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              height: 20 / 14,
+                              fontWeight: FontWeight.w600,
+                              color: qy.ink,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          LucideIcons.externalLink,
+                          size: 13,
+                          color: qy.ink2,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 30),
+                      child: Text(
+                        [
+                          _hostOf(source.url).isNotEmpty
+                              ? _hostOf(source.url)
+                              : source.url,
+                          if (source.publishedAt?.isNotEmpty == true)
+                            source.publishedAt!,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 17 / 12,
+                          color: qy.ink2,
+                        ),
+                      ),
+                    ),
+                    if (source.snippet?.isNotEmpty == true) ...[
+                      const SizedBox(height: 4),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 30),
+                        child: Text(
+                          source.snippet!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 19 / 13,
+                            color: qy.ink3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
+            ),
           ],
           for (final answer in result.answers) ...[
-            const Divider(height: AppSpacing.xl),
-            Text(answer.query, style: theme.textTheme.labelLarge),
-            const SizedBox(height: AppSpacing.s),
-            Text(
-              answer.text,
-              style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+            const QiaoyueDashedDivider(),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    answer.query,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    answer.text,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 20 / 13,
+                      color: qy.ink3,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
           if (result.truncated)
             Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.m),
-              child: Text('结果已截断', style: secondary),
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '结果已截断',
+                style: TextStyle(fontSize: 12, color: qy.ink2),
+              ),
             ),
         ],
         if (page != null) ...[
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              alignment: AlignmentDirectional.centerStart,
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(48, 48),
+          Container(
+            decoration: BoxDecoration(
+              color: qy.surface,
+              borderRadius: AppRadius.innerAll,
+              border: Border.all(color: qy.line),
             ),
-            onPressed: () => openExternalWebLink(context, page.url),
-            icon: const Icon(LucideIcons.externalLink, size: 18),
-            label: Text(
-              page.title?.isNotEmpty == true ? page.title! : page.url,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                InkWell(
+                  onTap: () => openExternalWebLink(context, page.url),
+                  child: Container(
+                    color: qy.code,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.globe, size: 14, color: qy.ink2),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            page.url,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: QiaoyueTypography.mono(
+                              fontSize: 12,
+                              height: 18,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          LucideIcons.externalLink,
+                          size: 14,
+                          color: qy.ink2,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        page.title?.isNotEmpty == true ? page.title! : page.url,
+                        style: QiaoyueTypography.serif(
+                          fontSize: 16,
+                          height: 24,
+                          fontWeight: FontWeight.w600,
+                          color: qy.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'HTTP ${page.statusCode} · ${_time(page.retrievedAt)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 18 / 12,
+                          color: qy.ink2,
+                          fontFeatures: QiaoyueTypography.tabularFeatures,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        page.content.isEmpty ? '（空正文）' : page.content,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 20 / 13,
+                          color: qy.ink3,
+                        ),
+                      ),
+                      if (page.truncated) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          '网页正文已截断',
+                          style: TextStyle(fontSize: 12, color: qy.ink2),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
-          Text(
-            'HTTP ${page.statusCode} · ${_time(page.retrievedAt)}',
-            style: secondary,
-          ),
-          const SizedBox(height: AppSpacing.m),
-          Text(
-            page.content.isEmpty ? '（空正文）' : page.content,
-            style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
-          ),
-          if (page.truncated)
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.m),
-              child: Text('网页正文已截断', style: secondary),
-            ),
         ],
       ],
     );

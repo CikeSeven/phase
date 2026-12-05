@@ -1,10 +1,10 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import '../theme/app_motion.dart';
+import '../theme/qiaoyue_colors.dart';
 
+/// 巧月弹性开关（44×26 轨道，茜色激活态，回弹弹簧驱动）。
 class AppElasticSwitch extends StatefulWidget {
   const AppElasticSwitch({
     required this.value,
@@ -14,6 +14,7 @@ class AppElasticSwitch extends StatefulWidget {
     this.trackOutlineColor,
     super.key,
   });
+
   final bool value;
   final ValueChanged<bool>? onChanged;
   final WidgetStateProperty<Color?>? thumbColor, trackColor, trackOutlineColor;
@@ -28,11 +29,6 @@ class _AppElasticSwitchState extends State<AppElasticSwitch>
     vsync: this,
     value: widget.value ? 1 : 0,
   );
-  static final _spring = SpringDescription.withDampingRatio(
-    mass: 1,
-    stiffness: 430,
-    ratio: .78,
-  );
   bool _reduced = false;
 
   void _settle() {
@@ -42,7 +38,7 @@ class _AppElasticSwitchState extends State<AppElasticSwitch>
     } else {
       _position.animateWith(
         SpringSimulation(
-          _spring,
+          AppMotion.bounceSpring,
           _position.value,
           target,
           _position.velocity,
@@ -76,11 +72,12 @@ class _AppElasticSwitchState extends State<AppElasticSwitch>
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final qy = context.qy;
     final disabled = widget.onChanged == null;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final off = {if (disabled) WidgetState.disabled};
     final on = {...off, WidgetState.selected};
+
     Color tone(
       WidgetStateProperty<Color?>? property,
       Color a,
@@ -88,7 +85,7 @@ class _AppElasticSwitchState extends State<AppElasticSwitch>
       double t,
     ) =>
         Color.lerp(property?.resolve(off) ?? a, property?.resolve(on) ?? b, t)!;
-    final muted = colors.onSurface.withValues(alpha: .38);
+
     return Semantics(
       toggled: widget.value,
       enabled: !disabled,
@@ -99,14 +96,14 @@ class _AppElasticSwitchState extends State<AppElasticSwitch>
             ? null
             : (details) {
                 _position.value =
-                    (_position.value + details.delta.dx * (rtl ? -1 : 1) / 20)
+                    (_position.value + details.delta.dx * (rtl ? -1 : 1) / 18)
                         .clamp(0, 1);
               },
         onHorizontalDragCancel: disabled ? null : _settle,
         onHorizontalDragEnd: disabled
             ? null
             : (_) {
-                final next = _position.value >= .5;
+                final next = _position.value >= 0.5;
                 if (next != widget.value) widget.onChanged?.call(next);
                 _settle();
               },
@@ -114,54 +111,63 @@ class _AppElasticSwitchState extends State<AppElasticSwitch>
           customBorder: const StadiumBorder(),
           onTap: disabled ? null : () => widget.onChanged!(!widget.value),
           child: SizedBox(
-            width: 60,
-            height: 48,
+            width: 52,
+            height: 44,
             child: Center(
               child: AnimatedBuilder(
                 animation: _position,
                 builder: (_, _) {
                   final t = _position.value.clamp(0.0, 1.0);
-                  final diameter = 16 + 8 * t;
-                  final stretch = _reduced ? 0.0 : 7 * math.sin(math.pi * t);
-                  final center =
-                      16 + 20 * (rtl ? 1 - _position.value : _position.value);
+                  final pos = rtl ? 1 - _position.value : _position.value;
+                  const trackW = 44.0;
+                  const trackH = 26.0;
+                  const thumbD = 20.0;
+                  const pad = 3.0;
+                  final travel = trackW - thumbD - pad * 2;
+                  final left = (pad + travel * pos).clamp(
+                    pad - 1.5,
+                    pad + travel + 1.5,
+                  );
+
                   return Container(
-                    width: 52,
-                    height: 32,
+                    width: trackW,
+                    height: trackH,
                     decoration: ShapeDecoration(
                       color: tone(
                         widget.trackColor,
-                        colors.surfaceContainerHighest,
-                        disabled ? muted : colors.primary,
+                        disabled ? qy.disBg : qy.outline,
+                        disabled ? qy.disBg : qy.accent,
                         t,
                       ),
                       shape: StadiumBorder(
-                        side: BorderSide(
-                          width: 2,
-                          color: tone(
-                            widget.trackOutlineColor,
-                            disabled ? muted : colors.outline,
-                            Colors.transparent,
-                            t,
-                          ),
-                        ),
+                        side: widget.trackOutlineColor == null
+                            ? BorderSide.none
+                            : BorderSide(
+                                width: 1,
+                                color: tone(
+                                  widget.trackOutlineColor,
+                                  qy.outline,
+                                  Colors.transparent,
+                                  t,
+                                ),
+                              ),
                       ),
                     ),
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
                         Positioned(
-                          left: center - (diameter + stretch) / 2 - 2,
-                          top: (32 - diameter) / 2 - 2,
-                          width: diameter + stretch,
-                          height: diameter,
+                          left: left,
+                          top: (trackH - thumbD) / 2,
+                          width: thumbD,
+                          height: thumbD,
                           child: DecoratedBox(
                             decoration: ShapeDecoration(
-                              shape: const StadiumBorder(),
+                              shape: const CircleBorder(),
                               color: tone(
                                 widget.thumbColor,
-                                disabled ? muted : colors.outline,
-                                disabled ? colors.surface : colors.onPrimary,
+                                disabled ? qy.disFg : qy.surface,
+                                disabled ? qy.disFg : qy.onAccent,
                                 t,
                               ),
                             ),
@@ -190,11 +196,13 @@ class AppElasticSwitchTile extends StatelessWidget {
     this.contentPadding,
     super.key,
   });
+
   final Widget title;
   final Widget? subtitle, secondary;
   final EdgeInsetsGeometry? contentPadding;
   final bool value;
   final ValueChanged<bool>? onChanged;
+
   @override
   Widget build(BuildContext context) => MergeSemantics(
     child: ListTile(

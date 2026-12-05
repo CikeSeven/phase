@@ -1,14 +1,11 @@
 import 'package:flutter/material.dart';
-
-import '../../../core/widgets/app_option_sheet.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../core/theme/app_spacing.dart';
-import '../../../core/widgets/app_choice_chip.dart';
-import '../../../core/widgets/app_selection_surface.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/model_selection.dart';
 import '../../../data/models/profile_model.dart';
 import '../../../data/models/provider_profile.dart';
@@ -16,8 +13,6 @@ import '../../../data/models/reasoning_effort.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 
 /// 选择助手的默认模型（含服务商与推理等级）；返回 null 表示取消。
-///
-/// 结果里的 temperature/maxOutputTokens 沿用既有值，由调用方决定是否保留。
 Future<ModelSelection?> showAssistantModelSheet(
   BuildContext context, {
   required ModelSelection? current,
@@ -40,11 +35,17 @@ class _AssistantModelSheet extends ConsumerStatefulWidget {
 }
 
 class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
+  final _searchController = TextEditingController();
   var _query = '';
   late ReasoningEffort _effort =
       widget.current?.reasoningEffort ?? ReasoningEffort.off;
 
-  /// 每个服务的启用模型；空表示没有可选项。
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   List<({ProviderProfile profile, ProfileModel model})> _options(
     List<ProviderProfile> profiles,
   ) {
@@ -62,15 +63,13 @@ class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final profiles = ref.watch(providerProfilesProvider).value ?? const [];
     final options = _options(profiles);
 
     return AppSheet(
       title: '默认模型',
       subtitle: '会话未单独选择模型时使用它',
-      titleTrailing: widget.current == null
-          ? const Text('跟随当前选择')
-          : Text(widget.current!.modelId),
       footer: _EffortRow(
         effort: _effort,
         onChanged: (effort) => setState(() => _effort = effort),
@@ -78,58 +77,53 @@ class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.l,
-              0,
-              AppSpacing.l,
-              AppSpacing.m,
-            ),
-            child: TextField(
-              key: const ValueKey('assistant-model-search'),
-              onChanged: (value) => setState(() => _query = value),
-              decoration: const InputDecoration(
-                labelText: '搜索模型',
-                hintText: '模型名、展示名或服务商',
-                prefixIcon: Icon(LucideIcons.search),
-                isDense: true,
-              ),
-            ),
+          QiaoyueSearchBar(
+            key: const ValueKey('assistant-model-search'),
+            controller: _searchController,
+            hintText: '搜索模型名或服务商',
+            onChanged: (value) => setState(() => _query = value),
           ),
+          const SizedBox(height: 12),
           Expanded(
             child: options.isEmpty
-                ? const Center(
+                ? Center(
                     child: Padding(
-                      padding: EdgeInsets.all(AppSpacing.xl),
-                      child: Text('没有可选的模型，请先在服务商配置里启用模型'),
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        '没有可选的模型，先在「服务商与模型」中启用模型。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13.5, color: qy.ink2),
+                      ),
                     ),
                   )
-                : ListView.builder(
+                : ListView(
                     key: const ValueKey('assistant-model-options'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.l,
-                    ),
-                    itemCount: options.length,
-                    itemBuilder: (context, index) {
-                      final option = options[index];
-                      final selected =
-                          widget.current?.profileId == option.profile.id &&
-                          widget.current?.modelId == option.model.id;
-                      return _ModelOption(
-                        profile: option.profile,
-                        model: option.model,
-                        selected: selected,
-                        onTap: () => Navigator.of(context).pop(
-                          ModelSelection(
-                            profileId: option.profile.id,
-                            modelId: option.model.id,
-                            reasoningEffort: _effort,
-                            temperature: widget.current?.temperature,
-                            maxOutputTokens: widget.current?.maxOutputTokens,
-                          ),
-                        ),
-                      );
-                    },
+                    padding: const EdgeInsets.only(bottom: 12),
+                    children: [
+                      QiaoyueGroupedCard(
+                        children: [
+                          for (final option in options)
+                            _ModelOption(
+                              profile: option.profile,
+                              model: option.model,
+                              selected:
+                                  widget.current?.profileId ==
+                                      option.profile.id &&
+                                  widget.current?.modelId == option.model.id,
+                              onTap: () => Navigator.of(context).pop(
+                                ModelSelection(
+                                  profileId: option.profile.id,
+                                  modelId: option.model.id,
+                                  reasoningEffort: _effort,
+                                  temperature: widget.current?.temperature,
+                                  maxOutputTokens:
+                                      widget.current?.maxOutputTokens,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
           ),
         ],
@@ -153,54 +147,20 @@ class _ModelOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     return Semantics(
       button: true,
       selected: selected,
       label: '${profile.name} ${model.label}',
-      child: AppSelectionSurface(
-        selected: selected,
-        onTap: onTap,
+      child: QiaoyueSettingsRow(
         key: ValueKey('assistant-model-${profile.id}-${model.id}'),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.m,
-            vertical: AppSpacing.m,
-          ),
-          child: Row(
-            children: [
-              SizedBox.square(
-                dimension: 24,
-                child: selected
-                    ? Icon(LucideIcons.circleCheck, color: colors.primary)
-                    : null,
-              ),
-              const SizedBox(width: AppSpacing.m),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      model.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyLarge,
-                    ),
-                    Text(
-                      profile.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+        title: model.label,
+        subtitle: profile.name,
+        trailing: selected
+            ? Icon(LucideIcons.check, size: 18, color: qy.accent)
+            : null,
+        showChevron: false,
+        onTap: onTap,
       ),
     );
   }
@@ -214,28 +174,18 @@ class _EffortRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    const levels = [ReasoningEffort.off, ...ReasoningEffort.levels];
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('推理等级', style: theme.textTheme.labelLarge),
-        const SizedBox(height: AppSpacing.s),
-        Wrap(
-          spacing: AppSpacing.s,
-          runSpacing: AppSpacing.s,
-          children: [
-            for (final value in [
-              ReasoningEffort.off,
-              ...ReasoningEffort.levels,
-            ])
-              AppChoiceChip(
-                key: ValueKey('assistant-effort-${value.name}'),
-                label: value.label,
-                selected: value == effort,
-                onSelected: (_) => onChanged(value),
-              ),
+        const QiaoyueFieldLabel('推理等级'),
+        QiaoyueSegmentedControl<ReasoningEffort>(
+          value: effort,
+          options: [
+            for (final value in levels) (value: value, label: value.label),
           ],
+          onChanged: onChanged,
         ),
       ],
     );

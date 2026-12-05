@@ -1,28 +1,31 @@
-import '../../../data/models/memory_entry.dart';
-import '../../../core/widgets/app_dropdown.dart';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_radius.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
+import '../../../core/widgets/app_dropdown.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
+import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_selection.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../chat/chat_controller.dart';
-import 'assistant_model_sheet.dart';
 import '../mcp/assistant_mcp_section.dart';
 import '../skills/assistant_skills_section.dart';
+import 'assistant_model_sheet.dart';
 
-/// 助手新增 / 编辑：名称、系统提示词、默认模型与工具范围。
+/// 巧月助手新增 / 编辑页：上方标签表单、字数计数、底部浮动保存条与离开确认。
 class AssistantEditPage extends ConsumerStatefulWidget {
   const AssistantEditPage({super.key, this.assistantId});
 
@@ -38,6 +41,13 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
   final _nameController = TextEditingController();
   final _promptController = TextEditingController();
 
+  String _initialName = '';
+  String _initialPrompt = '';
+  ModelSelection? _initialModel;
+  Set<String> _initialMcpIds = const {};
+  Set<String> _initialSkillIds = const {};
+  MemoryScope _initialMemoryScope = MemoryScope.disabled;
+
   ModelSelection? _defaultModel;
   Set<String> _mcpServerIds = {};
   Set<String> _skillIds = {};
@@ -49,6 +59,19 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
 
   bool get _isNew => widget.assistantId == null;
   bool get _canDelete => !_isNew && widget.assistantId != defaultAssistantId;
+
+  int get _dirtyCount {
+    var count = 0;
+    if (_nameController.text != _initialName) count++;
+    if (_promptController.text != _initialPrompt) count++;
+    if (_defaultModel != _initialModel) count++;
+    if (!setEquals(_mcpServerIds, _initialMcpIds)) count++;
+    if (!setEquals(_skillIds, _initialSkillIds)) count++;
+    if (_memoryScope != _initialMemoryScope) count++;
+    return count;
+  }
+
+  bool get _hasChanges => _dirtyCount > 0;
 
   @override
   void initState() {
@@ -86,20 +109,54 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       }
       if (!mounted) return;
       setState(() {
-        _nameController.text = assistant.name;
-        _promptController.text = assistant.systemPrompt;
-        _defaultModel = assistant.defaultModelSelection;
-        _mcpServerIds = {...assistant.mcpServerIds};
-        _skillIds = {...assistant.skillIds};
-        _memoryScope = assistant.memoryScope;
+        _initialName = assistant.name;
+        _initialPrompt = assistant.systemPrompt;
+        _initialModel = assistant.defaultModelSelection;
+        _initialMcpIds = {...assistant.mcpServerIds};
+        _initialSkillIds = {...assistant.skillIds};
+        _initialMemoryScope = assistant.memoryScope;
+
+        _nameController.text = _initialName;
+        _promptController.text = _initialPrompt;
+        _defaultModel = _initialModel;
+        _mcpServerIds = {..._initialMcpIds};
+        _skillIds = {..._initialSkillIds};
+        _memoryScope = _initialMemoryScope;
+        _clearDefaultModel = false;
         _loading = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _loadError = error is Failure ? error.userMessage : '读取助手失败，请重试。';
+        _loadError = error is Failure ? error.userMessage : '读取助手失败。';
         _loading = false;
       });
+    }
+  }
+
+  void _discard() {
+    setState(() {
+      _nameController.text = _initialName;
+      _promptController.text = _initialPrompt;
+      _defaultModel = _initialModel;
+      _mcpServerIds = {..._initialMcpIds};
+      _skillIds = {..._initialSkillIds};
+      _memoryScope = _initialMemoryScope;
+      _clearDefaultModel = false;
+    });
+  }
+
+  Future<void> _confirmLeave() async {
+    final leave = await showQiaoyueConfirmDialog(
+      context: context,
+      title: '放弃未保存的更改？',
+      message: '已修改 $_dirtyCount 处内容，离开后不会保存。',
+      confirmLabel: '放弃',
+      cancelLabel: '继续编辑',
+      danger: true,
+    );
+    if (leave && mounted) {
+      context.pop();
     }
   }
 
@@ -152,7 +209,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         buildAppSnackBar(
-          content: Text(error is Failure ? error.userMessage : '保存助手失败，请重试。'),
+          content: Text(error is Failure ? error.userMessage : '保存助手失败。'),
         ),
       );
     }
@@ -165,11 +222,11 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AppDialog(
-        title: '删除助手',
-        description: '确定删除此助手吗？',
+        title: '删除助手？',
+        description: '用这个助手的会话将改为使用「相月」。',
         icon: LucideIcons.trash2,
         tone: AppTone.error,
-        content: const SizedBox.shrink(),
+        content: Text(_nameController.text.trim()),
         actions: [
           TextButton(
             key: const ValueKey('cancel-delete-assistant'),
@@ -178,10 +235,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
           ),
           FilledButton(
             key: const ValueKey('confirm-delete-assistant'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
+            style: AppControlStyle.dangerPrimary(context, compact: true),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('删除'),
           ),
@@ -199,7 +253,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         buildAppSnackBar(
-          content: Text(error is Failure ? error.userMessage : '删除助手失败，请重试。'),
+          content: Text(error is Failure ? error.userMessage : '删除助手失败。'),
         ),
       );
     }
@@ -207,170 +261,246 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return AppScaffold(
-      title: _isNew ? '新建助手' : '编辑助手',
-      actions: [
-        if (!_loading && _loadError == null) ...[
-          if (_canDelete)
+    final qy = context.qy;
+    final headerTitle = _isNew
+        ? '新建助手'
+        : (_nameController.text.trim().isEmpty
+              ? '编辑助手'
+              : _nameController.text.trim());
+
+    return PopScope(
+      canPop: _saving || !_hasChanges,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_saving && _hasChanges) {
+          _confirmLeave();
+        }
+      },
+      child: AppScaffold(
+        title: headerTitle,
+        subtitle: _isNew ? null : '助手',
+        actions: [
+          if (!_loading && _loadError == null)
             IconButton(
-              key: const ValueKey('delete-assistant'),
-              tooltip: '删除助手',
-              onPressed: _saving ? null : _confirmDelete,
-              color: theme.colorScheme.error,
-              icon: const Icon(LucideIcons.trash2),
+              key: const ValueKey('save-assistant'),
+              tooltip: _saving ? '正在保存助手' : '保存助手',
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const AppLoadingIndicator.small(semanticsLabel: '正在保存助手')
+                  : const Icon(LucideIcons.check),
             ),
-          IconButton(
-            key: const ValueKey('save-assistant'),
-            tooltip: _saving ? '正在保存助手' : '保存助手',
-            onPressed: _saving ? null : _save,
-            color: theme.colorScheme.primary,
-            icon: _saving
-                ? const AppLoadingIndicator.small(semanticsLabel: '正在保存助手')
-                : const Icon(LucideIcons.save),
-          ),
         ],
-      ],
-      body: _loading
-          ? const Center(child: AppLoadingIndicator(semanticsLabel: '正在读取助手'))
-          : _loadError != null
-          ? AppEmptyState(
-              icon: LucideIcons.circleAlert,
-              title: '无法读取助手',
-              message: '$_loadError\n读取成功前不可编辑或保存。',
-              action: FilledButton.tonal(
-                onPressed: _load,
-                child: const Text('重新加载'),
+        bottomBar: !_loading && _loadError == null && (_hasChanges || _isNew)
+            ? QiaoyueSaveBar(
+                dirtyCount: _dirtyCount == 0 ? 1 : _dirtyCount,
+                saving: _saving,
+                saveLabel: _isNew ? '创建' : '保存',
+                onDiscard: _isNew ? null : _discard,
+                onSave: _saving ? null : _save,
+              )
+            : null,
+        body: _loading
+            ? const Center(child: AppLoadingIndicator(semanticsLabel: '正在读取助手'))
+            : _loadError != null
+            ? AppEmptyState(
+                icon: LucideIcons.circleAlert,
+                title: '无法读取助手',
+                message: '$_loadError\n读取成功前不可编辑或保存。',
+                action: FilledButton.icon(
+                  style: AppControlStyle.inkPrimary(context, compact: true),
+                  onPressed: _load,
+                  icon: const Icon(LucideIcons.rotateCw, size: 16),
+                  label: const Text('重试'),
+                ),
+              )
+            : Form(
+                key: _formKey,
+                child: ListView(
+                  key: const ValueKey('assistant-edit-scroll'),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+                  children: [
+                    const QiaoyueFieldLabel('名称', requiredField: true),
+                    TextFormField(
+                      key: const ValueKey('assistant-name'),
+                      controller: _nameController,
+                      textInputAction: TextInputAction.next,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(hintText: '如「代码助手」'),
+                      validator: (value) {
+                        final name = value?.trim() ?? '';
+                        if (name.isEmpty) return '填写助手名称';
+                        if (name.length > 100) return '名称最多 100 个字符';
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    const QiaoyueFieldLabel('系统提示词'),
+                    TextFormField(
+                      key: const ValueKey('assistant-prompt'),
+                      controller: _promptController,
+                      minLines: 4,
+                      maxLines: 12,
+                      keyboardType: TextInputType.multiline,
+                      onChanged: (_) => setState(() {}),
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 22 / 14,
+                        color: qy.ink,
+                      ),
+                      decoration: const InputDecoration(
+                        hintText: '写给模型的角色与规则，随每次请求发送',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Text(
+                          '随每次请求发送给模型',
+                          style: TextStyle(fontSize: 12, color: qy.ink2),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${_promptController.text.length} 字',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: qy.ink2,
+                            fontFeatures: QiaoyueTypography.tabularFeatures,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    QiaoyueGroupedCard(
+                      children: [
+                        QiaoyueSettingsRow(
+                          icon: LucideIcons.cloud,
+                          title: '默认模型',
+                          subtitle: '会话没有单独选择时使用',
+                          showChevron: false,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                key: const ValueKey('pick-default-model'),
+                                onTap: _saving ? null : _pickDefaultModel,
+                                borderRadius: AppRadius.tagAll,
+                                child: Container(
+                                  height: 32,
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 160,
+                                  ),
+                                  padding: const EdgeInsets.fromLTRB(
+                                    10,
+                                    0,
+                                    6,
+                                    0,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: qy.code,
+                                    borderRadius: AppRadius.tagAll,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          _defaultModel == null
+                                              ? '跟随当前选择'
+                                              : _defaultModel!.modelId,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: qy.ink,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Icon(
+                                        LucideIcons.chevronsUpDown,
+                                        size: 14,
+                                        color: qy.ink2,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              if (_defaultModel != null) ...[
+                                const SizedBox(width: 4),
+                                InkWell(
+                                  key: const ValueKey('clear-default-model'),
+                                  onTap: _saving
+                                      ? null
+                                      : () => setState(() {
+                                          _defaultModel = null;
+                                          _clearDefaultModel = true;
+                                        }),
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(6),
+                                    child: Icon(
+                                      LucideIcons.x,
+                                      size: 15,
+                                      color: qy.ink2,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          onTap: _saving ? null : _pickDefaultModel,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    const QiaoyueFieldLabel('记忆读取与写入范围'),
+                    AppDropdown<MemoryScope>(
+                      label: '记忆读取与写入范围',
+                      value: _memoryScope,
+                      options: {
+                        for (final scope in MemoryScope.values)
+                          scope: scope.label,
+                      },
+                      onChanged: _saving
+                          ? null
+                          : (scope) => setState(() => _memoryScope = scope),
+                    ),
+                    const SizedBox(height: 20),
+                    AssistantSkillsSection(
+                      ids: _skillIds,
+                      onChanged: _saving
+                          ? null
+                          : (ids) => setState(() => _skillIds = ids),
+                    ),
+                    const SizedBox(height: 20),
+                    AssistantMcpSection(
+                      serverIds: _mcpServerIds,
+                      onChanged: _saving
+                          ? null
+                          : (ids) => setState(() => _mcpServerIds = ids),
+                    ),
+                    if (_canDelete) ...[
+                      const SizedBox(height: 24),
+                      const QiaoyueSectionHeader(title: '危险操作', danger: true),
+                      const SizedBox(height: 8),
+                      QiaoyueGroupedCard(
+                        children: [
+                          QiaoyueSettingsRow(
+                            key: const ValueKey('delete-assistant'),
+                            icon: LucideIcons.trash2,
+                            title: '删除助手',
+                            subtitle: '用这个助手的会话改为使用「相月」',
+                            danger: true,
+                            showChevron: false,
+                            onTap: _saving ? null : _confirmDelete,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            )
-          : Form(
-              key: _formKey,
-              child: ListView(
-                key: const ValueKey('assistant-edit-scroll'),
-                padding: const EdgeInsets.all(AppSpacing.l),
-                children: [
-                  TextFormField(
-                    key: const ValueKey('assistant-name'),
-                    controller: _nameController,
-                    textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      labelText: '名称',
-                      hintText: '如「代码助手」',
-                    ),
-                    validator: (value) {
-                      final name = value?.trim() ?? '';
-                      if (name.isEmpty) return '请填写助手名称';
-                      if (name.length > 100) return '名称最多 100 个字符';
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: AppSpacing.l),
-                  TextFormField(
-                    key: const ValueKey('assistant-prompt'),
-                    controller: _promptController,
-                    minLines: 4,
-                    maxLines: 12,
-                    keyboardType: TextInputType.multiline,
-                    decoration: const InputDecoration(
-                      labelText: '系统提示词',
-                      hintText: '写给模型的角色与规则，随每次请求发送',
-                      alignLabelWithHint: true,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.xl),
-                  Text('默认模型', style: theme.textTheme.labelLarge),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    '会话没有单独选择模型时使用它；留空则跟随最近使用的选择。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.s),
-                  _DefaultModelRow(
-                    selection: _defaultModel,
-                    onPick: _pickDefaultModel,
-                    onClear: _defaultModel == null
-                        ? null
-                        : () => setState(() {
-                            _defaultModel = null;
-                            _clearDefaultModel = true;
-                          }),
-                  ),
-                  const SizedBox(height: AppSpacing.xl),
-                  AppDropdown<MemoryScope>(
-                    label: '记忆读取与写入范围',
-                    value: _memoryScope,
-                    options: {
-                      for (final scope in MemoryScope.values)
-                        scope: scope.label,
-                    },
-                    onChanged: _saving
-                        ? null
-                        : (scope) => setState(() => _memoryScope = scope),
-                  ),
-                  const SizedBox(height: AppSpacing.xl),
-                  AssistantSkillsSection(
-                    ids: _skillIds,
-                    onChanged: _saving
-                        ? null
-                        : (ids) => setState(() => _skillIds = ids),
-                  ),
-                  const SizedBox(height: AppSpacing.xl),
-                  AssistantMcpSection(
-                    serverIds: _mcpServerIds,
-                    onChanged: _saving
-                        ? null
-                        : (ids) => setState(() => _mcpServerIds = ids),
-                  ),
-                ],
-              ),
-            ),
-    );
-  }
-}
-
-class _DefaultModelRow extends StatelessWidget {
-  const _DefaultModelRow({
-    required this.selection,
-    required this.onPick,
-    this.onClear,
-  });
-
-  final ModelSelection? selection;
-  final VoidCallback onPick;
-  final VoidCallback? onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        Expanded(
-          child: OutlinedButton.icon(
-            key: const ValueKey('pick-default-model'),
-            onPressed: onPick,
-            icon: const Icon(LucideIcons.brainCircuit, size: 18),
-            label: Text(
-              selection == null
-                  ? '跟随当前选择'
-                  : '${selection!.modelId} · ${selection!.reasoningEffort.label}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ),
-        if (onClear != null) ...[
-          const SizedBox(width: AppSpacing.s),
-          IconButton(
-            key: const ValueKey('clear-default-model'),
-            tooltip: '不使用默认模型',
-            onPressed: onClear,
-            icon: const Icon(LucideIcons.x),
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ],
-      ],
+      ),
     );
   }
 }

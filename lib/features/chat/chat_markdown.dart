@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/utils/external_web_link.dart';
 import 'chat_code_block.dart';
 import 'chat_markdown_alert.dart';
@@ -485,15 +488,16 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
   void _updateTheme() {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final color = widget.textColor ?? colors.onSurface;
+    final qy = context.qy;
+    final color = widget.textColor ?? qy.ink;
     final bodyBase = theme.textTheme.bodyLarge!;
     final key = (
       theme.brightness,
-      colors.primary.toARGB32(),
-      colors.onSurface.toARGB32(),
-      colors.onSurfaceVariant.toARGB32(),
-      colors.surfaceContainerLow.toARGB32(),
-      colors.outlineVariant.toARGB32(),
+      qy.accent.toARGB32(),
+      qy.ink.toARGB32(),
+      qy.ink2.toARGB32(),
+      qy.code.toARGB32(),
+      qy.line.toARGB32(),
       color.toARGB32(),
       bodyBase.fontFamily,
     );
@@ -509,92 +513,84 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     }
 
     if (_themeCache.length >= 16) _themeCache.clear();
-    final emphasis = color == colors.onSurface ? colors.primary : color;
-    final isDark = theme.brightness == Brightness.dark;
 
     final bodyStyle = bodyBase.copyWith(
       color: color,
-      fontSize: 15.5,
-      height: 1.6,
+      fontSize: 15,
+      height: 24 / 15,
+      fontWeight: FontWeight.w400,
     );
 
-    TextStyle heading(double size, {FontWeight weight = FontWeight.w700}) =>
-        bodyStyle.copyWith(
+    TextStyle serifHeading(double size, double lineHeight) =>
+        QiaoyueTypography.serif(
           fontSize: size,
-          height: 1.35,
+          height: lineHeight,
+          fontWeight: FontWeight.w600,
           color: color,
-          fontWeight: weight,
-          letterSpacing: -0.2,
         );
 
     final markdownTheme = GptMarkdownThemeData(
       brightness: theme.brightness,
-      h1: heading(22),
-      h2: heading(19),
-      h3: heading(17, weight: FontWeight.w600),
-      h4: heading(15.5, weight: FontWeight.w600),
-      h5: heading(14.5, weight: FontWeight.w600),
-      h6: heading(
-        13.5,
-        weight: FontWeight.w600,
-      ).copyWith(color: colors.onSurfaceVariant),
+      h1: serifHeading(19, 28),
+      h2: serifHeading(18, 26),
+      h3: serifHeading(17, 26),
+      h4: bodyStyle.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
+      h5: bodyStyle.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
+      h6: bodyStyle.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: qy.ink2,
+      ),
       autoAddDividerLineAfterH1: false,
-      linkColor: colors.primary,
-      linkHoverColor: colors.primary.withValues(alpha: 0.8),
-      // 行内代码配置：使用零水平 padding 避免 canvas 底色切入/压盖相邻字符；
-      // 使用品牌主题色与柔和底色胶囊，保持辨识度同时融入段落排版。
+      linkColor: qy.accent,
+      linkHoverColor: qy.accent.withValues(alpha: 0.8),
       inlineCode: InlineCodeStyle(
         fontFamily: kGptMarkdownMonoFontFamily,
         fontFamilyPackage: kGptMarkdownFontPackage,
-        fontFamilyFallback: const ['monospace', 'sans-serif'],
-        fontSizeFactor: 0.92,
-        fontWeight: FontWeight.w500,
-        color: emphasis,
-        backgroundColor: colors.primary.withValues(alpha: isDark ? 0.16 : 0.09),
+        fontFamilyFallback: QiaoyueTypography.monoFallback,
+        fontSizeFactor: 0.86,
+        fontWeight: FontWeight.w400,
+        color: qy.ink3,
+        backgroundColor: qy.code,
         borderWidth: 0,
         borderColor: Colors.transparent,
-        borderRadius: const Radius.circular(AppRadius.small),
+        borderRadius: const Radius.circular(6),
         padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 2),
       ),
       styleSheet: GptMarkdownStyleSheet(
         heading: const HeadingStyle(
-          padding: EdgeInsets.only(top: AppSpacing.l, bottom: AppSpacing.s),
+          padding: EdgeInsets.only(top: 14, bottom: 6),
           showDivider: false,
         ),
         link: LinkStyle(
-          color: colors.primary,
-          hoverColor: colors.primary.withValues(alpha: 0.8),
+          color: qy.accent,
+          hoverColor: qy.accent.withValues(alpha: 0.8),
           decoration: TextDecoration.underline,
-          decorationThickness: 1.2,
-          fontWeight: FontWeight.w600,
+          decorationThickness: 1.1,
+          fontWeight: FontWeight.w500,
         ),
         blockQuote: BlockQuoteStyle(
-          barWidth: 3.5,
-          barColor: colors.primary,
-          barRadius: const Radius.circular(AppRadius.small),
-          backgroundColor: Color.alphaBlend(
-            colors.primary.withValues(alpha: 0.05),
-            colors.surfaceContainerLow,
-          ),
-          padding: const EdgeInsets.all(AppSpacing.l),
+          barWidth: 2,
+          barColor: qy.thread,
+          barRadius: Radius.zero,
+          backgroundColor: Colors.transparent,
+          padding: const EdgeInsets.only(left: 12, top: 2, bottom: 2),
           margin: const EdgeInsets.symmetric(vertical: AppSpacing.s),
-          textStyle: bodyStyle.copyWith(
-            color: colors.onSurfaceVariant,
-            fontStyle: FontStyle.italic,
-          ),
+          textStyle: bodyStyle.copyWith(color: qy.ink2),
         ),
         list: ListStyle(
           indent: AppSpacing.xs,
           gapAfterMarker: AppSpacing.s,
           bulletSize: 5,
-          bulletColor: colors.onSurfaceVariant.withValues(alpha: 0.85),
+          bulletColor: qy.ink2,
           markerTextStyle: bodyStyle.copyWith(
-            color: colors.primary,
+            color: qy.ink2,
             fontWeight: FontWeight.w600,
+            fontFeatures: QiaoyueTypography.tabularFeatures,
           ),
         ),
         hr: HrStyle(
-          color: colors.outlineVariant.withValues(alpha: 0.45),
+          color: colors.outlineVariant,
           thickness: 1,
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.l),
         ),
@@ -1037,9 +1033,36 @@ class _ChatUnorderedList extends UnOrderedList {
         config: config,
       );
     }
+    final qy = context.qy;
+    final itemStyle = config.style ?? Theme.of(context).textTheme.bodyLarge!;
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-      child: super.build(context, text, config),
+      padding: const EdgeInsets.only(bottom: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, top: 9, right: 10),
+            child: ExcludeSemantics(
+              child: Transform.rotate(
+                angle: math.pi / 4,
+                child: Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: qy.ink2,
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: markdownTextHasInlineSyntax(rawItem)
+                ? MdWidget(context, rawItem, true, config: config)
+                : Text(rawItem, style: itemStyle),
+          ),
+        ],
+      ),
     );
   }
 }

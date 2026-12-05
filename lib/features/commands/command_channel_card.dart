@@ -1,14 +1,10 @@
 import 'package:flutter/material.dart';
-
-import '../../core/widgets/app_elastic_switch.dart';
-
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/widgets/app_icon_badge.dart';
-import '../../../core/widgets/app_interactive_surface.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
 import 'command_api.g.dart';
@@ -120,9 +116,11 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final qy = context.qy;
     final actions = commandChannelActions(widget.status?.state);
     final canOpen = !widget.locked && actions.isNotEmpty;
+    final canToggle =
+        widget.enabled || hasShizukuDevicePermission([?widget.status]);
 
     return AppMenuAnchor(
       controller: _menu,
@@ -130,16 +128,19 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
       onOpen: _menuOpened,
       onClose: _menuClosed,
       alignmentOffset: const Offset(0, AppSpacing.xs),
-      style: const MenuStyle(
-        minimumSize: WidgetStatePropertyAll(Size(200, 0)),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: AppRadius.largeAll),
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(qy.surface),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        side: WidgetStatePropertyAll(BorderSide(color: qy.line)),
+        minimumSize: const WidgetStatePropertyAll(Size(200, 0)),
+        shape: const WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: AppRadius.panelAll),
         ),
       ),
       menuChildren: [
         for (final action in actions)
           AppMenuItemButton(
-            leadingIcon: Icon(_actionIcon(action), size: 20),
+            leadingIcon: Icon(_actionIcon(action), size: 18, color: qy.ink),
             onPressed: widget.locked ? null : () => widget.onAction(action),
             child: Text(_actionLabel(action)),
           ),
@@ -147,147 +148,107 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
       builder: (context, controller, _) => Semantics(
         expanded: controller.isOpen,
         hint: canOpen ? '打开$_name操作' : null,
-        child: AppInteractiveSurface(
-          focusNode: _menuFocus,
-          color: colors.surfaceContainer,
-          onTap: canOpen
-              ? () => controller.isOpen ? controller.close() : controller.open()
-              : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.l,
-              vertical: AppSpacing.m,
-            ),
-            child: _content(context, hasActions: actions.isNotEmpty),
+        child: Material(
+          color: qy.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppRadius.panelAll,
+            side: BorderSide(color: qy.line),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _content(BuildContext context, {required bool hasActions}) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final titleStyle = theme.textTheme.titleMedium!;
-    final painter = TextPainter(
-      text: TextSpan(text: _name, style: titleStyle),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
-    final minWidth =
-        40 +
-        AppSpacing.m +
-        painter.width +
-        AppSpacing.s +
-        24 +
-        60 +
-        AppSpacing.s;
-    painter.dispose();
-
-    final toggle = _shizukuSwitch(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final stacked = constraints.maxWidth < minWidth;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: AppControlStyle.touchTarget,
-              ),
-              child: Row(
-                children: [
-                  AppIconBadge(
-                    icon: LucideIcons.server,
-                    size: 40,
-                    iconSize: 22,
-                  ),
-                  const SizedBox(width: AppSpacing.m),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(_name, style: titleStyle),
-                        const SizedBox(height: AppSpacing.xs),
-                        Text(
-                          widget.status?.message ?? '状态不可用',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            focusNode: _menuFocus,
+            onTap: canOpen
+                ? () =>
+                      controller.isOpen ? controller.close() : controller.open()
+                : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    ExcludeSemantics(
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: qy.user,
+                          borderRadius: AppRadius.innerAll,
                         ),
-                      ],
+                        alignment: Alignment.center,
+                        child: Icon(
+                          LucideIcons.smartphone,
+                          size: 18,
+                          color: qy.ink,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: AppSpacing.s),
-                  if (!stacked) ...[
-                    toggle,
-                    const SizedBox(width: AppSpacing.s),
-                  ],
-                  AppDelayedLoadingIndicator(
-                    loading: widget.loading,
-                    semanticsLabel: '正在配置 $_name',
-                    placeholder: hasActions
-                        ? ExcludeSemantics(
-                            child: Icon(
-                              LucideIcons.chevronRight,
-                              size: 20,
-                              color: colors.onSurfaceVariant,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _name,
+                            style: TextStyle(
+                              fontSize: 15,
+                              height: 22 / 15,
+                              fontWeight: FontWeight.w500,
+                              color: qy.ink,
                             ),
-                          )
-                        : null,
-                  ),
-                ],
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            widget.status?.message ?? '状态不可用',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 18 / 13,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      excludeFromSemantics: true,
+                      onTap: !canToggle ? () {} : null,
+                      child: Semantics(
+                        container: true,
+                        label: '启用 Shizuku 虚拟屏控制',
+                        child: AppElasticSwitch(
+                          value: widget.enabled,
+                          onChanged: widget.locked || !canToggle
+                              ? null
+                              : widget.onEnabled,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    AppDelayedLoadingIndicator(
+                      loading: widget.loading,
+                      semanticsLabel: '正在配置 $_name',
+                      placeholder: actions.isNotEmpty
+                          ? ExcludeSemantics(
+                              child: Icon(
+                                LucideIcons.chevronRight,
+                                size: 18,
+                                color: qy.ink2,
+                              ),
+                            )
+                          : null,
+                    ),
+                  ],
+                ),
               ),
             ),
-            if (stacked)
-              Align(alignment: AlignmentDirectional.centerEnd, child: toggle),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _shizukuSwitch(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final canToggle =
-        widget.enabled || hasShizukuDevicePermission([?widget.status]);
-    return SizedBox(
-      width: 60,
-      child: GestureDetector(
-        // 禁用开关的触区不应退回到卡片的菜单操作。
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: !canToggle ? () {} : null,
-        child: Semantics(
-          container: true,
-          label: '启用 Shizuku 虚拟屏控制',
-          child: AppElasticSwitch(
-            value: widget.enabled,
-            // 临时操作锁保持外观稳定；真正未授权时弱化并禁止开启。
-            thumbColor: WidgetStateProperty.resolveWith(
-              (states) => !canToggle
-                  ? colors.onSurface.withValues(alpha: 0.38)
-                  : states.contains(WidgetState.selected)
-                  ? colors.onPrimary
-                  : colors.outline,
-            ),
-            trackColor: WidgetStateProperty.resolveWith(
-              (states) => !canToggle
-                  ? colors.onSurface.withValues(alpha: 0.12)
-                  : states.contains(WidgetState.selected)
-                  ? colors.primary
-                  : colors.surfaceContainerHighest,
-            ),
-            trackOutlineColor: WidgetStateProperty.resolveWith(
-              (states) => !canToggle
-                  ? colors.onSurface.withValues(alpha: 0.12)
-                  : states.contains(WidgetState.selected)
-                  ? Colors.transparent
-                  : colors.outline,
-            ),
-            onChanged: widget.locked || !canToggle ? null : widget.onEnabled,
           ),
         ),
       ),

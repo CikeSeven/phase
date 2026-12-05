@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/widgets/app_icon_badge.dart';
-import '../../../core/widgets/app_list_tile.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 
-/// 设置分区入口，沿用列表色面与按压形变。
+/// 设置分区入口，统一遵循巧月设置行规范。
 class SettingsEntry extends StatelessWidget {
   const SettingsEntry({
     required this.icon,
@@ -12,6 +11,8 @@ class SettingsEntry extends StatelessWidget {
     super.key,
     this.subtitle,
     this.tone = AppTone.primary,
+    this.trailingText,
+    this.trailing,
     this.onTap,
   });
 
@@ -19,14 +20,18 @@ class SettingsEntry extends StatelessWidget {
   final String title;
   final String? subtitle;
   final AppTone tone;
+  final String? trailingText;
+  final Widget? trailing;
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => AppListTile(
-    title: Text(title),
-    subtitle: subtitle == null ? null : Text(subtitle!),
-    leading: AppIconBadge(icon: icon, tone: tone),
-    trailing: onTap == null ? null : const Icon(LucideIcons.chevronRight),
+  Widget build(BuildContext context) => QiaoyueSettingsRow(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    trailingText: trailingText,
+    trailing: trailing,
+    showChevron: onTap != null,
     onTap: onTap,
   );
 }

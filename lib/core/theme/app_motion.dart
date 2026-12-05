@@ -1,30 +1,81 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 
-/// Expressive 快速空间弹簧用于形状；颜色使用无回弹的短过渡。
+/// 巧月风格物理弹簧与时长令牌（DESIGN.md §7）。
 abstract final class AppMotion {
-  static const effects = Duration(milliseconds: 200);
-  static const menuOpen = Duration(milliseconds: 300);
-  static const menuClose = Duration(milliseconds: 210);
-  static const menuCurve = Cubic(0.2, 0.8, 0.2, 1);
-  static const menuReverseCurve = Cubic(0.30, 0, 0.64, 0.88);
-  static const pageOpen = Duration(milliseconds: 480);
-  static const pageClose = Duration(milliseconds: 360);
-  static const pageCurve = Cubic(.30, .12, .28, 1);
-  static const sheetOpen = Duration(milliseconds: 340);
-  static const sheetClose = Duration(milliseconds: 220);
+  static const effects = Duration(milliseconds: 180);
+  static const drawerOpen = Duration(milliseconds: 360);
+  static const drawerClose = Duration(milliseconds: 280);
+  static const sheetOpen = Duration(milliseconds: 380);
+  static const sheetClose = Duration(milliseconds: 280);
+  static const menuOpen = Duration(milliseconds: 260);
+  static const menuClose = Duration(milliseconds: 240);
   static const expansionOpen = Duration(milliseconds: 280);
-  static const expansionClose = Duration(milliseconds: 180);
+  static const expansionClose = Duration(milliseconds: 280);
+  static const pageOpen = Duration(milliseconds: 340);
+  static const pageClose = Duration(milliseconds: 280);
+  static const lineGrow = Duration(milliseconds: 190);
+  static const emptyThreadDraw = Duration(milliseconds: 620);
+  static const haloBreathe = Duration(milliseconds: 1500);
+  static const shimmer = Duration(milliseconds: 1600);
+  static const skeleton = Duration(milliseconds: 1300);
+
+  /// 标准弹簧（ζ=0.70, ω=28）：侧栏、底板、内容抬升。
+  static const standardSpring = SpringDescription(
+    mass: 1,
+    stiffness: 784,
+    damping: 39.2,
+  );
+
+  /// 回弹弹簧（ζ=0.50, ω=32）：节点出现、卡片、勾选、开关、菜单、SnackBar。
+  static const bounceSpring = SpringDescription(
+    mass: 1,
+    stiffness: 1024,
+    damping: 32,
+  );
+
+  /// 滑块弹簧（ζ=0.80, ω=30）：分段选择器滑块、单选切换。
+  static const snapSpring = SpringDescription(
+    mass: 1,
+    stiffness: 900,
+    damping: 48,
+  );
+
+  /// 临界阻尼（ζ=1.00, ω=34）：关闭浮层、展开收起高度。
+  static const criticalSpring = SpringDescription(
+    mass: 1,
+    stiffness: 1156,
+    damping: 68,
+  );
+
+  /// 兼容旧引用，统一指向滑块弹簧。
+  static const shapeSpring = snapSpring;
+
+  static final Curve standardCurve = QiaoyueSpringCurve(
+    standardSpring,
+    durationSeconds: 0.36,
+  );
+  static final Curve bounceCurve = QiaoyueSpringCurve(
+    bounceSpring,
+    durationSeconds: 0.42,
+  );
+  static final Curve snapCurve = QiaoyueSpringCurve(
+    snapSpring,
+    durationSeconds: 0.28,
+  );
+  static final Curve criticalCurve = QiaoyueSpringCurve(
+    criticalSpring,
+    durationSeconds: 0.28,
+  );
+
+  static const menuCurve = Cubic(0.22, 0.9, 0.28, 1);
+  static const menuReverseCurve = Cubic(0.32, 0, 0.68, 1);
+  static const pageCurve = Cubic(0.24, 0.86, 0.26, 1);
   static const expansionCurve = Curves.easeOutCubic;
   static const expansionSpacingCurve = Interval(
     0.4,
     1,
     curve: Curves.easeOutCubic,
-  );
-
-  static final shapeSpring = SpringDescription.withDampingRatio(
-    mass: 1,
-    stiffness: 800,
-    ratio: 0.6,
   );
 
   // Android 无障碍控件读取也会开启 accessibleNavigation，并不代表减少动画。
@@ -34,6 +85,23 @@ abstract final class AppMotion {
   static AnimationStyle sheetStyle(BuildContext context) => reduce(context)
       ? AnimationStyle.noAnimation
       : const AnimationStyle(duration: sheetOpen, reverseDuration: sheetClose);
+}
+
+/// 将 SpringDescription 映射为标准 Flutter Curve，供隐式与显式过渡复用。
+class QiaoyueSpringCurve extends Curve {
+  QiaoyueSpringCurve(this.spring, {this.durationSeconds = 0.36})
+    : _sim = SpringSimulation(spring, 0, 1, 0);
+
+  final SpringDescription spring;
+  final double durationSeconds;
+  final SpringSimulation _sim;
+
+  @override
+  double transformInternal(double t) {
+    final end = _sim.x(durationSeconds);
+    if (end == 0) return t;
+    return _sim.x(t * durationSeconds) / end;
+  }
 }
 
 class AppPageTransitionsBuilder extends PageTransitionsBuilder {

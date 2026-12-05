@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_motion.dart';
-import '../../../core/widgets/app_popup_transition.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/frosted_surface.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_popup_transition.dart';
 import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_request_record.dart';
@@ -19,7 +20,7 @@ import 'context_builder.dart';
 import 'context_meter.dart';
 import 'context_preview.dart';
 
-/// 上下文占用不是 API 累计消耗；缓存统计仅在展开时订阅。
+/// 巧月 22×22 上下文容量圆环（`ringTrack` 轨道 + `ink` 弧线，超限呈赭色）。
 class ContextUsageIndicator extends ConsumerStatefulWidget {
   const ContextUsageIndicator({
     required this.conversationId,
@@ -27,7 +28,7 @@ class ContextUsageIndicator extends ConsumerStatefulWidget {
     super.key,
   });
 
-  static const diameter = 40 * 2 / 3;
+  static const diameter = 22.0;
   final String? conversationId;
   final bool submitting;
 
@@ -103,7 +104,6 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
   void didUpdateWidget(ContextUsageIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.conversationId != widget.conversationId) {
-      // 首次发送从草稿接管新会话时，保留 0% 到首份请求计量就绪。
       final running = ref.read(chatControllerProvider);
       final adopting =
           oldWidget.conversationId == null &&
@@ -114,7 +114,6 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
         _displayed = null;
         _empty = widget.conversationId == null;
       }
-      // Overlay 不允许在构建期间修改。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _close();
       });
@@ -130,6 +129,7 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final id = widget.conversationId;
     final preview = id == null
         ? const AsyncData<ContextBuild?>(null)
@@ -141,7 +141,6 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
     final measured = preview.isLoading || preview.hasError
         ? null
         : preview.value?.measurement;
-    // 复用请求前后与工具结果回填后的计量，不逐 Token 重算；暂时无值时保留上次显示。
     if (!preparing && measured != null) {
       _displayed = measured;
       _empty = false;
@@ -153,13 +152,7 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
         ? null
         : measurement.estimatedInputTokens / measurement.windowTokens;
     final label = _percentage(ratio);
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final diameter = math.max(
-      ContextUsageIndicator.diameter,
-      MediaQuery.textScalerOf(context).scale(ContextUsageIndicator.diameter),
-    );
+
     return TextFieldTapRegion(
       child: OverlayPortal.overlayChildLayoutBuilder(
         controller: _overlay,
@@ -170,7 +163,7 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
             Offset.zero & info.childSize,
           );
           final width = math.min(
-            240.0,
+            244.0,
             info.overlaySize.width - media.padding.horizontal - AppSpacing.xl,
           );
           final bottom = math.min(
@@ -205,20 +198,18 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
                     child: Material(
                       key: const ValueKey('context-usage-popover'),
                       color: Colors.transparent,
-                      surfaceTintColor: Colors.transparent,
-                      elevation: 4,
-                      shadowColor: colors.shadow.withValues(alpha: 0.2),
-                      borderRadius: AppRadius.controlAll,
+                      elevation: 6,
+                      shadowColor: qy.shadow,
+                      borderRadius: AppRadius.cardAll,
                       clipBehavior: Clip.antiAlias,
                       child: FrostedSurface(
-                        borderRadius: AppRadius.controlAll,
-                        color: colors.surfaceContainerLow.withValues(
-                          alpha: dark ? 0.97 : 0.96,
-                        ),
+                        borderRadius: AppRadius.cardAll,
+                        color: qy.surface,
+                        borderColor: qy.line,
                         blur: 0,
                         child: SingleChildScrollView(
                           primary: false,
-                          padding: const EdgeInsets.all(AppSpacing.m),
+                          padding: const EdgeInsets.all(14),
                           child: _ContextUsageDetails(
                             conversationId: widget.conversationId,
                             measurement: measurement,
@@ -245,48 +236,29 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
               : '预计 $label，已占用约 ${measurement.estimatedInputTokens} token，'
                     '${_windowSourceLabel(measurement.windowSource)} ${measurement.windowTokens} token',
           expanded: _overlay.isShowing,
-          child: TextButton(
+          child: IconButton(
             key: const ValueKey('chat-context-usage'),
             onPressed: _toggle,
-            style: TextButton.styleFrom(
-              foregroundColor: colors.onSurfaceVariant,
-              minimumSize: const Size.square(48),
-              padding: const EdgeInsets.all(AppSpacing.xs),
+            style: IconButton.styleFrom(
+              minimumSize: const Size.square(44),
+              padding: EdgeInsets.zero,
             ),
-            child: ExcludeSemantics(
+            icon: ExcludeSemantics(
               child: SizedBox.square(
-                dimension: diameter,
+                dimension: ContextUsageIndicator.diameter,
                 child: TweenAnimationBuilder<double>(
                   key: ValueKey(id),
                   tween: Tween(begin: ratio ?? 0, end: ratio ?? 0),
                   duration: AppMotion.reduce(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 360),
+                      : const Duration(milliseconds: 320),
                   curve: Curves.easeOutCubic,
-                  builder: (context, value, _) => Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Positioned.fill(
-                        child: CircularProgressIndicator(
-                          value: value.clamp(0.0, 1.0),
-                          strokeWidth: 4.5,
-                          strokeAlign: 0,
-                          strokeCap: StrokeCap.round,
-                          color: ratio != null && ratio >= 1
-                              ? colors.error
-                              : colors.primary,
-                          backgroundColor: colors.outlineVariant,
-                        ),
-                      ),
-                      Text(
-                        _percentage(ratio == null ? null : value),
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          fontSize: 11 * 2 / 3,
-                          height: 1,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                    ],
+                  builder: (context, value, _) => CircularProgressIndicator(
+                    value: value.clamp(0.0, 1.0),
+                    strokeWidth: 2.5,
+                    strokeCap: StrokeCap.round,
+                    color: ratio != null && ratio >= 0.9 ? qy.err : qy.ink,
+                    backgroundColor: qy.ringTrack,
                   ),
                 ),
               ),
@@ -300,7 +272,7 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
 
 String _windowSourceLabel(ContextWindowSource source) => switch (source) {
   ContextWindowSource.user => '用户配置窗口',
-  ContextWindowSource.catalog => 'models.dev 目录窗口',
+  ContextWindowSource.catalog => '目录默认窗口',
   ContextWindowSource.localDefault => '本地默认窗口',
 };
 
@@ -325,7 +297,7 @@ class _ContextUsageDetails extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final qy = context.qy;
     final id = conversationId;
     final requests = id == null
         ? const AsyncData<List<ModelRequestRecord>>([])
@@ -357,34 +329,39 @@ class _ContextUsageDetails extends ConsumerWidget {
         : totals.cacheRequests.isEmpty
         ? '未提供'
         : cacheRateLabel(totals.cacheHitRate);
-    return DefaultTextStyle(
-      style: theme.textTheme.bodySmall!,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('上下文用量', style: theme.textTheme.titleSmall),
-          const SizedBox(height: AppSpacing.s),
-          _Metric(
-            label: '已占用上下文',
-            value: empty
-                ? '0 token'
-                : measurement == null
-                ? unavailable
-                : '≈${measurement!.estimatedInputTokens} token',
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '上下文用量',
+          style: QiaoyueTypography.serif(
+            fontSize: 15,
+            height: 22,
+            fontWeight: FontWeight.w600,
+            color: qy.ink,
           ),
-          _Metric(
-            label: '总上下文',
-            value: window == null ? unavailable : '$window token',
-          ),
-          Semantics(
-            label: totals == null
-                ? null
-                : '缓存用量覆盖 ${totals.cacheRequests.length}/${totals.requestCount} 次请求',
-            child: _Metric(label: '缓存命中率', value: cacheLabel),
-          ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 10),
+        _Metric(
+          label: '已占用上下文',
+          value: empty
+              ? '0 token'
+              : measurement == null
+              ? unavailable
+              : '≈ ${measurement!.estimatedInputTokens} token',
+        ),
+        _Metric(
+          label: '总上下文',
+          value: window == null ? unavailable : '$window token',
+        ),
+        Semantics(
+          label: totals == null
+              ? null
+              : '缓存用量覆盖 ${totals.cacheRequests.length}/${totals.requestCount} 次请求',
+          child: _Metric(label: '缓存命中率', value: cacheLabel),
+        ),
+      ],
     );
   }
 }
@@ -396,16 +373,29 @@ class _Metric extends StatelessWidget {
   final String value;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: AppSpacing.s),
-    child: SizedBox(
-      width: double.infinity,
-      child: Wrap(
-        spacing: AppSpacing.m,
-        runSpacing: AppSpacing.xs,
-        alignment: WrapAlignment.spaceBetween,
-        children: [Text(label), Text(value)],
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 12.5, color: qy.ink2),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: qy.ink,
+              fontFeatures: QiaoyueTypography.tabularFeatures,
+            ),
+          ),
+        ],
       ),
-    ),
-  );
+    );
+  }
 }

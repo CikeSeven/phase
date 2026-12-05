@@ -3,18 +3,17 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
-import '../theme/frosted_surface.dart';
+import '../theme/qiaoyue_colors.dart';
 
-/// 保留 SDK 的队列、计时与关闭语义；玻璃仅覆盖提示本身，不覆盖外部留白。
+/// 巧月风格墨底提示条；保留 SDK 队列、计时与关闭语义。
 SnackBar buildAppSnackBar({required Widget content, SnackBarAction? action}) {
   return SnackBar(
     backgroundColor: Colors.transparent,
     elevation: 0,
     padding: EdgeInsets.zero,
-    shape: const RoundedRectangleBorder(borderRadius: AppRadius.mediumAll),
+    shape: const RoundedRectangleBorder(borderRadius: AppRadius.controlAll),
     showCloseIcon: false,
     hitTestBehavior: HitTestBehavior.deferToChild,
-    // 动作放在同一块玻璃内，仍沿用 SDK 有动作时等待操作的行为。
     persist: action != null,
     content: _SnackBarSurface(content: content, action: action),
   );
@@ -29,18 +28,28 @@ class _SnackBarSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final snackBarTheme = SnackBarTheme.of(context);
-    final shape = snackBarTheme.shape;
+    final qy = context.qy;
     final action = this.action;
 
-    return FrostedSurface(
-      borderRadius: AppRadius.mediumAll,
-      blur: 28,
-      color: snackBarTheme.backgroundColor,
-      borderColor: shape is RoundedRectangleBorder ? shape.side.color : null,
-      padding: const EdgeInsets.fromLTRB(AppSpacing.m, 0, AppSpacing.xs, 0),
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.snackBg,
+        borderRadius: AppRadius.controlAll,
+        boxShadow: [
+          BoxShadow(
+            color: qy.shadow,
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(AppSpacing.l, 2, AppSpacing.xs, 2),
       child: DefaultTextStyle(
-        style: snackBarTheme.contentTextStyle ?? theme.textTheme.bodyMedium!,
+        style: theme.textTheme.bodyMedium!.copyWith(
+          color: qy.snackFg,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
         child: LayoutBuilder(
           builder: (context, constraints) {
             var stackAction = false;
@@ -66,17 +75,23 @@ class _SnackBarSurface extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: AppSpacing.s,
-                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
                         child: content,
                       ),
                     ),
-                    if (action != null && !stackAction) action,
+                    if (action != null && !stackAction)
+                      TextButtonTheme(
+                        data: TextButtonThemeData(
+                          style: TextButton.styleFrom(
+                            foregroundColor: qy.snackFg,
+                          ),
+                        ),
+                        child: action,
+                      ),
                     IconButton(
                       tooltip: '关闭提示',
-                      iconSize: 20,
-                      color: snackBarTheme.closeIconColor,
+                      iconSize: 18,
+                      color: qy.snackFg,
                       onPressed: () => ScaffoldMessenger.of(context)
                           .hideCurrentSnackBar(
                             reason: SnackBarClosedReason.dismiss,
@@ -88,7 +103,14 @@ class _SnackBarSurface extends StatelessWidget {
                 if (action != null && stackAction)
                   Align(
                     alignment: AlignmentDirectional.centerEnd,
-                    child: action,
+                    child: TextButtonTheme(
+                      data: TextButtonThemeData(
+                        style: TextButton.styleFrom(
+                          foregroundColor: qy.snackFg,
+                        ),
+                      ),
+                      child: action,
+                    ),
                   ),
               ],
             );

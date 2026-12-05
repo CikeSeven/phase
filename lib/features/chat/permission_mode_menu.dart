@@ -8,14 +8,13 @@ import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/brand_colors.dart';
-import '../../../core/theme/frosted_surface.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../data/models/permission_mode.dart';
 import 'chat_controller.dart';
 
-/// 输入栏的小型权限选择菜单；返回仅关闭当前菜单，不离开会话。
+/// 巧月输入栏权限模式浮层菜单（圆角 14 `surface` 描边单选菜单）。
 class PermissionModeMenu extends ConsumerStatefulWidget {
   const PermissionModeMenu({super.key, required this.submitting});
 
@@ -82,14 +81,21 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         buildAppSnackBar(
-          content: Text(error is Failure ? error.userMessage : '保存权限模式失败，请重试'),
+          content: Text(error is Failure ? error.userMessage : '保存权限模式失败，重试'),
         ),
       );
     }
   }
 
+  static String _descriptionFor(PermissionMode mode) => switch (mode) {
+    PermissionMode.plan => '仅规划与读取，不改动设备或文件',
+    PermissionMode.basic => '只读自动执行，改动与命令前询问',
+    PermissionMode.fullAccess => '直接执行本轮全部可用工具',
+  };
+
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final permissions = ref.watch(conversationPermissionsProvider);
     final state = ref.watch(
       chatControllerProvider.select(
@@ -106,32 +112,13 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
         !permissions.hasError;
     if (!enabled) _closeAfterBuild();
     final mode = permissions.value?.mode;
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final brand = context.brandColors;
-    final tones = {
-      PermissionMode.plan: (
-        accent: brand.teal,
-        container: brand.tealContainer,
-        onContainer: brand.onTealContainer,
-      ),
-      PermissionMode.basic: (
-        accent: colors.primary,
-        container: colors.primaryContainer,
-        onContainer: colors.onPrimaryContainer,
-      ),
-      PermissionMode.fullAccess: (
-        accent: brand.lavender,
-        container: brand.lavenderContainer,
-        onContainer: brand.onLavenderContainer,
-      ),
-    };
     final reduced = AppMotion.reduce(context);
     final screenSize = MediaQuery.sizeOf(context);
     final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
     final paddingVertical = MediaQuery.paddingOf(context).vertical;
-    final width = math.min(304.0 * 2 / 3, screenSize.width - AppSpacing.xl);
-    final label = permissions.hasError ? '重试权限模式' : mode?.label ?? '读取权限模式…';
+    final width = math.min(248.0, screenSize.width - AppSpacing.xl);
+    final label = permissions.hasError ? '重试权限模式' : mode?.label ?? '读取中…';
+
     return AppMenuAnchor(
       controller: _menu,
       childFocusNode: _focus,
@@ -139,15 +126,23 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
       onOpen: _opened,
       onClose: _closed,
       alignmentOffset: Offset(-width / 2, AppSpacing.xs),
-      surfaceBuilder: (context, animation, child) => FrostedSurface(
-        borderRadius: AppRadius.mediumAll,
-        color: colors.surfaceContainerLow,
-        blur: 0,
-        revealAnimation: animation,
-        child: child,
+      surfaceBuilder: (context, animation, child) => FadeTransition(
+        opacity: animation,
+        child: Material(
+          color: qy.surface,
+          shadowColor: qy.shadow,
+          elevation: 8,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppRadius.cardAll,
+            side: BorderSide(color: qy.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: child,
+        ),
       ),
       style: MenuStyle(
         alignment: AlignmentDirectional.bottomCenter,
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
         minimumSize: WidgetStatePropertyAll(Size(width, 0)),
         maximumSize: WidgetStatePropertyAll(
           Size(
@@ -165,7 +160,7 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
       menuChildren: [
         for (final option in PermissionMode.values)
           Padding(
-            padding: const EdgeInsets.all(AppSpacing.xs),
+            padding: const EdgeInsets.symmetric(vertical: 2),
             child: AppMenuItemButton(
               key: ValueKey('permission-mode-${option.name}'),
               onPressed: enabled
@@ -174,59 +169,60 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
               style: ButtonStyle(
                 minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
                 padding: const WidgetStatePropertyAll(
-                  EdgeInsets.symmetric(
-                    horizontal: AppSpacing.m,
-                    vertical: AppSpacing.s,
-                  ),
+                  EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 ),
                 backgroundColor: WidgetStatePropertyAll(
-                  tones[option]!.container.withValues(
-                    alpha: option == mode ? 0.72 : 0.12,
-                  ),
+                  option == mode ? qy.sel : Colors.transparent,
                 ),
-                foregroundColor: WidgetStateProperty.resolveWith(
-                  (states) => states.contains(WidgetState.disabled)
-                      ? colors.onSurface.withValues(alpha: 0.38)
-                      : tones[option]!.onContainer,
-                ),
-                iconColor: WidgetStateProperty.resolveWith(
-                  (states) => states.contains(WidgetState.disabled)
-                      ? colors.onSurface.withValues(alpha: 0.38)
-                      : tones[option]!.onContainer,
-                ),
-                overlayColor: WidgetStateProperty.resolveWith(
-                  (states) =>
-                      states.contains(WidgetState.pressed) ||
-                          states.contains(WidgetState.focused)
-                      ? tones[option]!.accent.withValues(alpha: 0.10)
-                      : states.contains(WidgetState.hovered)
-                      ? tones[option]!.accent.withValues(alpha: 0.08)
-                      : null,
-                ),
-                shape: WidgetStateProperty.resolveWith(
-                  (states) => RoundedRectangleBorder(
-                    borderRadius: states.contains(WidgetState.pressed)
-                        ? AppRadius.extraSmallAll
-                        : option == mode
-                        ? AppRadius.controlAll
-                        : AppRadius.smallAll,
-                  ),
+                foregroundColor: WidgetStatePropertyAll(qy.ink),
+                shape: const WidgetStatePropertyAll(
+                  RoundedRectangleBorder(borderRadius: AppRadius.innerAll),
                 ),
                 animationDuration: reduced ? Duration.zero : AppMotion.effects,
               ),
               trailingIcon: SizedBox.square(
-                dimension: 20,
+                dimension: 18,
                 child: option == mode
-                    ? const ExcludeSemantics(
-                        child: Icon(LucideIcons.circleCheck, size: 20),
+                    ? ExcludeSemantics(
+                        child: Icon(
+                          LucideIcons.check,
+                          size: 16,
+                          color: qy.accent,
+                        ),
                       )
                     : null,
               ),
               child: Semantics(
                 selected: option == mode,
                 child: SizedBox(
-                  width: math.max(48, width - 76),
-                  child: Text(option.label),
+                  width: math.max(48, width - 58),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        option.label,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 20 / 14,
+                          fontWeight: option == mode
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: qy.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        _descriptionFor(option),
+                        maxLines: 2,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 16 / 12,
+                          color: qy.ink2,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -241,11 +237,11 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
             key: const ValueKey('chat-agent-mode'),
             focusNode: _focus,
             style: TextButton.styleFrom(
-              foregroundColor: tones[mode]?.accent,
-              iconColor: tones[mode]?.accent,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.s,
-                vertical: AppSpacing.m,
+              foregroundColor: permissions.hasError ? qy.err : qy.ink2,
+              minimumSize: const Size(44, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              shape: const RoundedRectangleBorder(
+                borderRadius: AppRadius.innerAll,
               ),
             ),
             onPressed: enabled
@@ -266,15 +262,26 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (MediaQuery.textScalerOf(context).scale(14) * label.length +
-                        18 +
-                        AppSpacing.s * 3 <=
-                    constraints.maxWidth) ...[
-                  const Icon(LucideIcons.chevronUp, size: 18),
-                  const SizedBox(width: AppSpacing.s),
-                ],
                 Flexible(
-                  child: Text(label, maxLines: 2, textAlign: TextAlign.center),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 18 / 13,
+                      fontWeight: FontWeight.w500,
+                      color: permissions.hasError ? qy.err : qy.ink2,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  controller.isOpen
+                      ? LucideIcons.chevronDown
+                      : LucideIcons.chevronUp,
+                  size: 14,
+                  color: permissions.hasError ? qy.err : qy.ink2,
                 ),
               ],
             ),

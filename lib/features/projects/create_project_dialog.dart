@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
+import '../../core/theme/app_control_style.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_loading_indicator.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/project.dart';
 import '../../data/repositories/project_repository.dart';
 
@@ -53,7 +55,7 @@ class _CreateProjectDialogState extends ConsumerState<_CreateProjectDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = error is Failure ? error.userMessage : '创建项目失败，请重试';
+        _error = error is Failure ? error.userMessage : '创建项目失败';
       });
     }
   }
@@ -65,35 +67,41 @@ class _CreateProjectDialogState extends ConsumerState<_CreateProjectDialog> {
       title: '新建项目',
       description: '为任务或代码库创建专属工作区，统一管理会话、代码与资料。',
       icon: LucideIcons.folderPlus,
-      content: TextField(
-        key: const ValueKey('project-name-input'),
-        controller: _controller,
-        autofocus: true,
-        enabled: !_saving,
-        maxLength: 100,
-        textInputAction: TextInputAction.done,
-        decoration: InputDecoration(
-          labelText: '项目名称',
-          hintText: '例如：相月移动端开发',
-          counterText: '',
-          errorText: _error,
-          errorMaxLines: 4,
-        ),
-        onSubmitted: (_) => _create(),
-        onChanged: (_) {
-          if (_error != null) setState(() => _error = null);
-        },
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const QiaoyueFieldLabel('项目名称', requiredField: true),
+          TextField(
+            key: const ValueKey('project-name-input'),
+            controller: _controller,
+            autofocus: true,
+            enabled: !_saving,
+            maxLength: 100,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(
+              hintText: '例如：相月移动端开发',
+              counterText: '',
+            ),
+            onSubmitted: (_) => _create(),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+          if (_error != null) QiaoyueFieldError(_error!),
+        ],
       ),
       actions: [
-        TextButton(
+        OutlinedButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
         FilledButton.icon(
+          style: AppControlStyle.inkPrimary(context),
           onPressed: _saving ? null : _create,
           icon: _saving
               ? const AppLoadingIndicator.small()
-              : const Icon(LucideIcons.plus),
+              : const Icon(LucideIcons.plus, size: 16),
           label: Text(_saving ? '创建中…' : '创建'),
         ),
       ],

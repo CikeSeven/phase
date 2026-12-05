@@ -3,12 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_radius.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_bottom_bar.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
-import '../../core/widgets/settings_list_item.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'skill_controller.dart';
 
 class SkillImportPage extends ConsumerWidget {
@@ -16,6 +18,7 @@ class SkillImportPage extends ConsumerWidget {
   final String? replaceId;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final qy = context.qy;
     final provider = skillImportControllerProvider(replaceId);
     final state = ref.watch(provider);
     final controller = ref.read(provider.notifier);
@@ -32,97 +35,221 @@ class SkillImportPage extends ConsumerWidget {
       bottomBar: package == null
           ? null
           : AppBottomBar(
-              child: FilledButton.icon(
-                key: const ValueKey('install-skill'),
-                onPressed: state.busy
-                    ? null
-                    : () async {
-                        final installed = await controller.install();
-                        if (!context.mounted || installed == null) return;
-                        final error = ref.read(provider).error;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          buildAppSnackBar(
-                            content: Text(error ?? '已安装，请在助手中选择使用范围'),
-                          ),
-                        );
-                        context.pop();
-                      },
-                icon: state.busy
-                    ? const AppLoadingIndicator.small()
-                    : const Icon(LucideIcons.check),
-                label: Text(replaceId == null ? '安装' : '更新版本'),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  key: const ValueKey('install-skill'),
+                  style: AppControlStyle.inkPrimary(context),
+                  onPressed: state.busy
+                      ? null
+                      : () async {
+                          final installed = await controller.install();
+                          if (!context.mounted || installed == null) return;
+                          final error = ref.read(provider).error;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            buildAppSnackBar(
+                              content: Text(error ?? '已安装，可在助手中选择使用范围'),
+                            ),
+                          );
+                          context.pop();
+                        },
+                  icon: state.busy
+                      ? const AppLoadingIndicator.small()
+                      : const Icon(LucideIcons.check, size: 18),
+                  label: Text(replaceId == null ? '安装' : '更新版本'),
+                ),
               ),
             ),
-      body: SettingsListView(
-        padding: const EdgeInsets.all(AppSpacing.l),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
         children: [
-          Text(
-            '选择包含 SKILL.md 的目录或 ZIP。导入后保留独立副本，安装不会执行脚本。',
-            style: Theme.of(context).textTheme.bodyLarge,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              '选择包含 SKILL.md 的目录或 ZIP。导入后保留独立副本，安装不会执行脚本。',
+              style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink2),
+            ),
           ),
-          const SizedBox(height: AppSpacing.l),
-          Wrap(
-            spacing: AppSpacing.m,
-            runSpacing: AppSpacing.s,
+          const SizedBox(height: 14),
+          QiaoyueGroupedCard(
             children: [
-              FilledButton.tonalIcon(
+              QiaoyueSettingsRow(
                 key: const ValueKey('pick-skill-zip'),
-                onPressed: state.busy ? null : () => controller.pick(true),
-                icon: const Icon(LucideIcons.folderArchive),
-                label: const Text('选择 ZIP'),
+                icon: LucideIcons.folderArchive,
+                title: '选择 ZIP',
+                subtitle: '导入打包好的 .zip 文件',
+                onTap: state.busy ? null : () => controller.pick(true),
               ),
-              OutlinedButton.icon(
+              QiaoyueSettingsRow(
                 key: const ValueKey('pick-skill-directory'),
-                onPressed: state.busy ? null : () => controller.pick(false),
-                icon: const Icon(LucideIcons.folderOpen),
-                label: const Text('选择目录'),
+                icon: LucideIcons.folderOpen,
+                title: '选择目录',
+                subtitle: '导入包含 SKILL.md 的本地文件夹',
+                onTap: state.busy ? null : () => controller.pick(false),
               ),
             ],
           ),
           if (state.busy) ...[
-            const SizedBox(height: AppSpacing.l),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: AppLoadingIndicator.small(),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: qy.surface,
+                borderRadius: AppRadius.panelAll,
+                border: Border.all(color: qy.line),
+              ),
+              child: Row(
+                children: [
+                  const AppLoadingIndicator.small(),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      state.phase.isEmpty ? '正在读取…' : state.phase,
+                      style: TextStyle(fontSize: 13.5, color: qy.ink),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: controller.cancel,
+                    child: const Text('取消'),
+                  ),
+                ],
+              ),
             ),
-            Text(state.phase),
-            TextButton(onPressed: controller.cancel, child: const Text('取消导入')),
-          ] else if (state.phase.isNotEmpty && package == null)
-            Text(state.phase),
+          ] else if (state.phase.isNotEmpty && package == null) ...[
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                state.phase,
+                style: TextStyle(fontSize: 13, color: qy.ink2),
+              ),
+            ),
+          ],
           if (state.error != null) ...[
-            const SizedBox(height: AppSpacing.l),
-            Text(
-              state.error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            const SizedBox(height: 14),
+            QiaoyueStatusBanner(
+              icon: LucideIcons.circleAlert,
+              title: state.error!,
+              tone: QiaoyuePillTone.warning,
             ),
           ],
           if (package != null) ...[
-            const SizedBox(height: AppSpacing.xl),
-            Text(package.name, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: AppSpacing.s),
-            Text(package.description),
-            const SizedBox(height: AppSpacing.l),
-            Text(package.source),
-            Text(
-              '${package.resources.length} 个文件 · ${(package.resources.values.fold<int>(0, (n, r) => n + r.size) / 1024).toStringAsFixed(1)} KiB',
-            ),
-            Text('版本 ${package.revision.substring(0, 12)}'),
-            if (package.ignoredFields.isNotEmpty)
-              Text('未使用的元数据字段：${package.ignoredFields.join('、')}'),
-            if (previous != null) ...[
-              const SizedBox(height: AppSpacing.l),
-              const Text('更新用于新任务，正在运行的任务继续使用原版本。'),
-              Text(
-                '新增 ${package.resources.keys.where((k) => !previous.resources.containsKey(k)).length} · 修改 ${package.resources.entries.where((e) => previous.resources.containsKey(e.key) && previous.resources[e.key]!.digest != e.value.digest).length} · 删除 ${previous.resources.keys.where((k) => !package.resources.containsKey(k)).length} 个文件',
+            const SizedBox(height: 20),
+            const QiaoyueSectionHeader(title: '待安装预览'),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: qy.surface,
+                borderRadius: AppRadius.cardAll,
+                border: Border.all(color: qy.line),
               ),
-            ],
-            const SizedBox(height: AppSpacing.l),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('包内文件'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    package.name,
+                    style: QiaoyueTypography.serif(
+                      fontSize: 18,
+                      height: 26,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
+                    ),
+                  ),
+                  if (package.description.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      package.description,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 21 / 14,
+                        color: qy.ink2,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Text(
+                    package.source,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 18,
+                      color: qy.ink2,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '版本 ${package.revision.substring(0, 12)} · '
+                    '${package.resources.length} 个文件 · '
+                    '${(package.resources.values.fold<int>(0, (n, r) => n + r.size) / 1024).toStringAsFixed(1)} KiB',
+                    style: TextStyle(fontSize: 12.5, color: qy.ink2),
+                  ),
+                  if (package.ignoredFields.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '未使用的元数据字段：${package.ignoredFields.join('、')}',
+                      style: TextStyle(fontSize: 12, color: qy.ink2),
+                    ),
+                  ],
+                  if (previous != null) ...[
+                    const SizedBox(height: 10),
+                    const QiaoyueDashedDivider(),
+                    const SizedBox(height: 10),
+                    Text(
+                      '更新用于新任务，正在运行的任务继续使用原版本。',
+                      style: TextStyle(fontSize: 12.5, color: qy.ink2),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '新增 ${package.resources.keys.where((k) => !previous.resources.containsKey(k)).length} · '
+                      '修改 ${package.resources.entries.where((e) => previous.resources.containsKey(e.key) && previous.resources[e.key]!.digest != e.value.digest).length} · '
+                      '删除 ${previous.resources.keys.where((k) => !package.resources.containsKey(k)).length} 个文件',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: qy.ink,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            QiaoyueGroupedCard(
               children: [
-                for (final path in package.resources.keys.toList()..sort())
-                  ListTile(dense: true, title: Text(path)),
+                Theme(
+                  data: Theme.of(context)
+                      .copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                    childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                    title: Text(
+                      '包内文件（${package.resources.length}）',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        color: qy.ink,
+                      ),
+                    ),
+                    children: [
+                      for (final path
+                          in package.resources.keys.toList()..sort())
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              path,
+                              style: QiaoyueTypography.mono(
+                                fontSize: 12.5,
+                                height: 18,
+                                color: qy.ink3,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ],

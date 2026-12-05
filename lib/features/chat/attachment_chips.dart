@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/attachment.dart';
 import '../content/attachment_image_frame.dart';
 import '../content/attachment_image_preview.dart';
@@ -52,14 +53,16 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final thumbCachePx = (48 * MediaQuery.devicePixelRatioOf(context))
         .round()
         .clamp(48, 192);
     return Material(
-      color: colors.surfaceContainerHigh,
-      borderRadius: AppRadius.smallAll,
+      color: qy.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.innerAll,
+        side: BorderSide(color: qy.line),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -72,25 +75,30 @@ class _Chip extends StatelessWidget {
               height: 48,
               cacheWidth: thumbCachePx,
               fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const SizedBox.square(
+              errorBuilder: (_, _, _) => SizedBox.square(
                 dimension: 48,
-                child: Icon(LucideIcons.imageOff),
+                child: Icon(LucideIcons.imageOff, size: 18, color: qy.ink2),
               ),
             )
           else
-            const Padding(
-              padding: EdgeInsets.only(left: AppSpacing.s),
-              child: Icon(LucideIcons.fileText, size: 20),
+            Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: Icon(LucideIcons.fileText, size: 17, color: qy.ink),
             ),
           if (!attachment.isImage) ...[
-            const SizedBox(width: AppSpacing.xs),
+            const SizedBox(width: 6),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 120),
               child: Text(
                 attachment.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 17 / 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: qy.ink,
+                ),
               ),
             ),
             // 文档抽取失败：给出真实原因，而不是让内容悄悄缺失。
@@ -101,17 +109,17 @@ class _Chip extends StatelessWidget {
                 child: Icon(
                   LucideIcons.triangleAlert,
                   key: ValueKey('attachment-warning-${attachment.id}'),
-                  size: 16,
-                  color: colors.error,
+                  size: 15,
+                  color: qy.err,
                 ),
               ),
             ],
           ],
           IconButton(
             tooltip: '移除附件',
-            color: colors.error,
+            color: qy.err,
             onPressed: onRemove,
-            icon: const Icon(LucideIcons.x, size: 18),
+            icon: const Icon(LucideIcons.x, size: 16),
           ),
         ],
       ),
@@ -127,6 +135,7 @@ class MessageAttachments extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final thumbCachePx = (160 * MediaQuery.devicePixelRatioOf(context))
         .round()
         .clamp(160, 640);
@@ -141,8 +150,12 @@ class MessageAttachments extends StatelessWidget {
               attachment: attachment,
               onOpen: (tag) =>
                   showToolArtifact(context, attachment, heroTag: tag),
-              child: ClipRRect(
-                borderRadius: AppRadius.smallAll,
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: AppRadius.innerAll,
+                  border: Border.all(color: qy.line),
+                ),
+                clipBehavior: Clip.antiAlias,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(
                     maxWidth: 160,
@@ -175,27 +188,32 @@ class MessageAttachments extends StatelessWidget {
   }
 
   Widget _fileFallback(BuildContext context, Attachment attachment) {
-    final theme = Theme.of(context);
+    final qy = context.qy;
     return Material(
-      color: theme.colorScheme.surfaceContainerHigh,
-      borderRadius: AppRadius.smallAll,
+      color: qy.code,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.innerAll,
+        side: BorderSide(color: qy.line),
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.s,
-          vertical: AppSpacing.xs,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(LucideIcons.fileText, size: 18),
-            const SizedBox(width: AppSpacing.xs),
+            Icon(LucideIcons.fileText, size: 16, color: qy.ink),
+            const SizedBox(width: 6),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 160),
               child: Text(
                 attachment.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 17 / 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: qy.ink,
+                ),
               ),
             ),
           ],

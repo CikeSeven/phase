@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/frosted_surface.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 
 /// 只在用户朝最新消息滚动时浮现。
 class ChatReturnToBottomButton extends StatefulWidget {
@@ -36,13 +35,7 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
     curve: Curves.easeOutCubic,
     reverseCurve: Curves.easeInCubic,
   );
-  late final _space = CurvedAnimation(
-    parent: _reveal,
-    curve: Curves.easeOutBack,
-    reverseCurve: Curves.easeInCubic,
-  );
   bool _reduced = false;
-  bool _launching = false;
 
   @override
   void didChangeDependencies() {
@@ -55,7 +48,6 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
   void didUpdateWidget(covariant ChatReturnToBottomButton oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.visible == oldWidget.visible) return;
-    if (widget.visible) _launching = false;
     if (_reduced) {
       _reveal.value = widget.visible ? 1 : 0;
     } else if (widget.visible) {
@@ -68,34 +60,27 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
   @override
   void dispose() {
     _opacity.dispose();
-    _space.dispose();
     _reveal.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final highlight = dark ? colors.onSurface : colors.surfaceContainerLowest;
+    final qy = context.qy;
     return AnimatedBuilder(
       animation: _reveal,
       builder: (context, child) {
         if (_reveal.isDismissed) return const SizedBox.shrink();
-        final travel = _launching ? AppSpacing.xl : AppSpacing.m;
         return IgnorePointer(
           ignoring: !widget.visible,
           child: ExcludeFocus(
             excluding: !widget.visible,
             child: ExcludeSemantics(
               excluding: !widget.visible,
-              child: Transform.translate(
-                offset: Offset(0, travel * (1 - _space.value)),
-                transformHitTests: false,
-                child: Transform.scale(
-                  scale: 0.9 + 0.1 * _space.value,
-                  transformHitTests: false,
+              child: FadeTransition(
+                opacity: _opacity,
+                child: Transform.translate(
+                  offset: Offset(0, AppSpacing.m * (1 - _opacity.value)),
                   child: child,
                 ),
               ),
@@ -103,49 +88,34 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
           ),
         );
       },
-      child: FrostedSurface(
-        borderRadius: AppRadius.controlAll,
-        blur: 0,
-        color: dark
-            ? colors.surfaceContainerLow
-            : colors.surfaceContainerLowest,
-        borderColor: highlight.withValues(alpha: dark ? 0.20 : 0.72),
-        revealAnimation: _opacity,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              stops: const [0, 0.5, 1],
-              colors: [
-                highlight.withValues(alpha: dark ? 0.06 : 0.18),
-                highlight.withValues(alpha: dark ? 0.01 : 0.02),
-                colors.primary.withValues(alpha: 0.03),
-              ],
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: AppRadius.controlAll,
+          boxShadow: [
+            BoxShadow(
+              color: qy.shadow,
+              blurRadius: 12,
+              offset: const Offset(0, 4),
             ),
+          ],
+        ),
+        child: Material(
+          color: qy.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppRadius.controlAll,
+            side: BorderSide(color: qy.line),
           ),
+          clipBehavior: Clip.antiAlias,
           child: IconButton(
             key: const ValueKey('chat-scroll-to-bottom'),
             tooltip: '回到底部',
-            onPressed: () {
-              _launching = true;
-              widget.onPressed();
-            },
-            style:
-                IconButton.styleFrom(
-                  fixedSize: const Size(56, 48),
-                  foregroundColor: colors.onSurface,
-                  backgroundColor: Colors.transparent,
-                  padding: EdgeInsets.zero,
-                  visualDensity: VisualDensity.standard,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ).copyWith(
-                  shape: AppControlStyle.shape(compact: true, active: true),
-                  animationDuration: _reduced
-                      ? Duration.zero
-                      : AppMotion.effects,
-                ),
-            icon: const Icon(LucideIcons.arrowDown, size: 24),
+            onPressed: widget.onPressed,
+            style: IconButton.styleFrom(
+              fixedSize: const Size(44, 44),
+              foregroundColor: qy.ink,
+              padding: EdgeInsets.zero,
+            ),
+            icon: const Icon(LucideIcons.arrowDown, size: 20),
           ),
         ),
       ),

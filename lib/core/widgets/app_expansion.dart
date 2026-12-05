@@ -2,9 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_motion.dart';
-import '../theme/app_spacing.dart';
 
-/// 按完整内容尺寸布局，再裁剪展开高度，不逐帧挤压内部滚动视口。
+/// 巧月展开内容区：使用 280ms 临界阻尼展开收起，不逐帧挤压内部滚动视口。
 class AppExpansionBody extends StatefulWidget {
   const AppExpansionBody({
     required this.expanded,
@@ -46,13 +45,13 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
       _progress.animateTo(
         1,
         duration: AppMotion.expansionOpen,
-        curve: AppMotion.expansionCurve,
+        curve: AppMotion.criticalCurve,
       );
     } else {
       _progress.animateBack(
         0,
         duration: AppMotion.expansionClose,
-        curve: AppMotion.expansionCurve,
+        curve: AppMotion.criticalCurve,
       );
     }
   }
@@ -70,7 +69,6 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
     }
     return AnimatedBuilder(
       animation: _progress,
-      // 长文本和工具输出不随动画帧重建；首次展开才挂载，收起后保留状态。
       child: SizedBox(
         width: double.infinity,
         child: _contentMounted
@@ -92,16 +90,7 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
                   child: SizeTransition(
                     sizeFactor: _progress,
                     alignment: Alignment.topCenter,
-                    child: FadeTransition(
-                      opacity: _progress,
-                      child: Transform.translate(
-                        offset: Offset(
-                          0,
-                          -AppSpacing.xs * (1 - _progress.value),
-                        ),
-                        child: child,
-                      ),
-                    ),
+                    child: FadeTransition(opacity: _progress, child: child),
                   ),
                 ),
               ),
@@ -113,26 +102,26 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
   }
 }
 
-/// 与内容使用相同的时长和曲线，快速反向从当前角度继续。
+/// 巧月展开箭头：16dp chevronRight，展开旋转 90°（0 → 0.25 圈）。
 class AppExpansionArrow extends StatelessWidget {
   const AppExpansionArrow({
     required this.expanded,
     required this.color,
     super.key,
+    this.size = 16,
   });
 
   final bool expanded;
   final Color color;
+  final double size;
 
   @override
   Widget build(BuildContext context) => AnimatedRotation(
-    turns: expanded ? 0.5 : 0,
+    turns: expanded ? 0.25 : 0,
     duration: AppMotion.reduce(context)
         ? Duration.zero
-        : expanded
-        ? AppMotion.expansionOpen
-        : AppMotion.expansionClose,
-    curve: AppMotion.expansionCurve,
-    child: Icon(LucideIcons.chevronDown, size: 18, color: color),
+        : AppMotion.expansionOpen,
+    curve: AppMotion.criticalCurve,
+    child: Icon(LucideIcons.chevronRight, size: size, color: color),
   );
 }

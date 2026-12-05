@@ -3,15 +3,16 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_spacing.dart';
+import '../theme/qiaoyue_colors.dart';
 import 'app_background.dart';
+import 'app_bottom_bar.dart';
 import 'app_card_dialog.dart';
 import 'app_dialog.dart';
-import 'app_bottom_bar.dart';
 import 'app_top_bar.dart';
 
 export 'app_top_bar.dart';
 
-/// 普通页面壳；body 不额外添加留白，宽屏默认限宽 720dp。
+/// 巧月页面壳；画布纯色，宽屏限宽 720dp，默认无顶栏底线。
 ///
 /// bottomBar 可传操作内容或 AppBottomBar，安全区和键盘位移只处理一次。
 class AppScaffold extends StatelessWidget {
@@ -26,8 +27,9 @@ class AppScaffold extends StatelessWidget {
     this.leading,
     this.automaticallyImplyLeading = true,
     this.maxBodyWidth = 720,
-    this.showAppBarDivider = true,
+    this.showAppBarDivider = false,
     this.appBarBottom,
+    this.hideAppBarTitle = false,
   }) : assert(maxBodyWidth > 0);
 
   final String title;
@@ -41,6 +43,9 @@ class AppScaffold extends StatelessWidget {
   final double maxBodyWidth;
   final bool showAppBarDivider;
   final PreferredSizeWidget? appBarBottom;
+
+  /// 设置首页在正文顶部展示 Serif 30 大标题时隐藏顶栏标题。
+  final bool hideAppBarTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -62,22 +67,23 @@ class AppScaffold extends StatelessWidget {
       );
     }
     final theme = Theme.of(context);
+    final qy = context.qy;
     final media = MediaQuery.maybeOf(context);
     final scaler = media?.textScaler ?? TextScaler.noScaling;
     final titleStyle = theme.textTheme.titleLarge;
     final subtitleStyle = theme.textTheme.bodySmall;
     final titleHeight =
-        scaler.scale(titleStyle?.fontSize ?? 22) * (titleStyle?.height ?? 1.25);
-    final subtitleHeight = subtitle == null
+        scaler.scale(titleStyle?.fontSize ?? 18) * (titleStyle?.height ?? 1.44);
+    final subtitleHeight = subtitle == null || hideAppBarTitle
         ? 0.0
         : scaler.scale(subtitleStyle?.fontSize ?? 12) *
-                  (subtitleStyle?.height ?? 1.45) +
-              AppSpacing.xs;
+                  (subtitleStyle?.height ?? 1.5) +
+              2;
     final bar = bottomBar;
 
     return AppBackground(
       child: Scaffold(
-        backgroundColor: theme.colorScheme.surface.withValues(alpha: 0),
+        backgroundColor: Colors.transparent,
         appBar: AppTopBar(
           toolbarHeight: math.max(
             64,
@@ -88,29 +94,29 @@ class AppScaffold extends StatelessWidget {
           showDivider: showAppBarDivider,
           bottom: appBarBottom,
           actions: actions,
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: titleStyle,
-              ),
-              if (subtitle != null) ...[
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  subtitle!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: subtitleStyle?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+          title: hideAppBarTitle
+              ? const SizedBox.shrink()
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: subtitleStyle?.copyWith(color: qy.ink2),
+                      ),
+                    ],
+                  ],
                 ),
-              ],
-            ],
-          ),
         ),
         body: SafeArea(
           top: false,

@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/frosted_surface.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 
-/// 输入栏的轻阴影与高光区分悬浮层次。
+/// 巧月底部输入栏表面：`surface` 实色底 + `1dp line`（聚焦 `1.5dp ink`）描边 + 圆角 `16`。
 class ChatInputSurface extends StatelessWidget {
   const ChatInputSurface({
     required this.focused,
@@ -17,54 +17,21 @@ class ChatInputSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final highlight = dark ? colors.onSurface : colors.surfaceContainerLowest;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: AppRadius.largeAll,
-        boxShadow: [
-          BoxShadow(
-            color: colors.shadow.withValues(alpha: dark ? 0.18 : 0.06),
-            blurRadius: 20,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: FrostedSurface(
-        blur: 0,
-        color: dark
-            ? colors.surfaceContainerLow
-            : colors.surfaceContainerLowest,
-        borderColor: focused
-            ? colors.primary
-            : highlight.withValues(alpha: dark ? 0.16 : 0.64),
-        // 高光画在 Material 上，附件和动作按钮的 ink 反馈仍在其上方。
-        child: Ink(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              stops: const [0, 0.5, 1],
-              colors: [
-                highlight.withValues(alpha: dark ? 0.02 : 0.12),
-                highlight.withValues(alpha: dark ? 0.005 : 0.03),
-                colors.primary.withValues(alpha: dark ? 0.02 : 0.015),
-              ],
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.m,
-              0,
-              AppSpacing.m,
-              AppSpacing.xs,
-            ),
-            child: child,
-          ),
+    final qy = context.qy;
+    return Material(
+      color: qy.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.panelAll,
+        side: BorderSide(
+          color: focused ? qy.ink : qy.line,
+          width: focused ? 1.5 : 1,
         ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.m, 2, AppSpacing.m, 6),
+        child: child,
       ),
     );
   }

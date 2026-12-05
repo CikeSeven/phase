@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_spacing.dart';
+import '../theme/qiaoyue_colors.dart';
 
-/// 与页面边缘连续的顶栏，可用于业务自行持有的 Scaffold。
+/// 巧月顶栏：64dp 高、与画布同色、默认无底部分割线。
 class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   const AppTopBar({
     required this.title,
@@ -12,8 +13,8 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.actions = const [],
     this.automaticallyImplyLeading = true,
     this.toolbarHeight = 64,
-    this.showDivider = true,
-    this.titleSpacing = AppSpacing.l,
+    this.showDivider = false,
+    this.titleSpacing = AppSpacing.s,
     this.bottom,
   });
 
@@ -23,8 +24,6 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   final bool automaticallyImplyLeading;
   final double toolbarHeight;
   final bool showDivider;
-
-  /// 标题两侧留白；聊天页传更小的值，给模型名留出更多截断空间。
   final double titleSpacing;
   final PreferredSizeWidget? bottom;
 
@@ -34,9 +33,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final clear = colors.surface.withValues(alpha: 0);
+    final qy = context.qy;
     return AppBar(
       title: title,
       leading: leading ?? _impliedLeading(context),
@@ -47,23 +44,18 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
       bottom: bottom,
       titleSpacing: titleSpacing,
       centerTitle: false,
-      backgroundColor: clear,
-      surfaceTintColor: clear,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       shape: const RoundedRectangleBorder(),
       flexibleSpace: Padding(
-        // 底色只覆盖工具栏，底部进度区域沿用下方页面画布。
         padding: EdgeInsets.only(bottom: bottom?.preferredSize.height ?? 0),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: colors.surface,
+            color: qy.bg,
             border: showDivider
-                ? Border(
-                    bottom: BorderSide(
-                      color: colors.outlineVariant.withValues(alpha: 0.16),
-                    ),
-                  )
+                ? Border(bottom: BorderSide(color: qy.line))
                 : null,
           ),
           child: const SizedBox.expand(),
@@ -80,7 +72,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
       return IconButton(
         tooltip: localizations.openAppDrawerTooltip,
         onPressed: scaffold!.openDrawer,
-        icon: const Icon(LucideIcons.menu),
+        icon: QiaoyueDrawerMenuIcon(color: context.qy.ink),
       );
     }
     final route = ModalRoute.of(context);
@@ -91,7 +83,50 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
           ? localizations.closeButtonTooltip
           : localizations.backButtonTooltip,
       onPressed: () => Navigator.of(context).maybePop(),
-      icon: Icon(close ? LucideIcons.x : LucideIcons.arrowLeftDir),
+      icon: Icon(
+        close ? LucideIcons.x : LucideIcons.arrowLeft,
+        size: 22,
+        color: context.qy.ink,
+      ),
     );
   }
+}
+
+/// 巧月顶栏非对称三横菜单图标（M4 7h16 / M4 12h10 / M4 17h16）。
+class QiaoyueDrawerMenuIcon extends StatelessWidget {
+  const QiaoyueDrawerMenuIcon({super.key, this.size = 22, this.color});
+
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _DrawerMenuIconPainter(color ?? context.qy.ink),
+    );
+  }
+}
+
+class _DrawerMenuIconPainter extends CustomPainter {
+  const _DrawerMenuIconPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 24;
+    final sy = size.height / 24;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2 * sx
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(4 * sx, 7 * sy), Offset(20 * sx, 7 * sy), paint);
+    canvas.drawLine(Offset(4 * sx, 12 * sy), Offset(14 * sx, 12 * sy), paint);
+    canvas.drawLine(Offset(4 * sx, 17 * sy), Offset(20 * sx, 17 * sy), paint);
+  }
+
+  @override
+  bool shouldRepaint(_DrawerMenuIconPainter old) => old.color != color;
 }

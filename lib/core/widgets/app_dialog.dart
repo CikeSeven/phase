@@ -3,13 +3,13 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_motion.dart';
-import 'app_card_dialog.dart';
-import 'app_popup_transition.dart';
-
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/frosted_surface.dart';
+import '../theme/qiaoyue_colors.dart';
+import 'app_card_dialog.dart';
 import 'app_icon_badge.dart';
+import 'app_popup_transition.dart';
 
 Future<T?> showAppDialog<T>({
   required BuildContext context,
@@ -23,10 +23,7 @@ Future<T?> showAppDialog<T>({
       builder: builder,
       barrierDismissible: barrierDismissible,
       themes: InheritedTheme.capture(from: context, to: navigator.context),
-      barrierColor:
-          DialogTheme.of(context).barrierColor ??
-          Theme.of(context).dialogTheme.barrierColor ??
-          Colors.black54,
+      barrierColor: context.qy.scrim,
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
       reduced: AppMotion.reduce(context),
     ),
@@ -66,26 +63,42 @@ class _DialogSurfaceTransition extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final route = ModalRoute.of(context);
-    final color = Theme.of(context).colorScheme.surfaceContainerLow;
+    final qy = context.qy;
     if (route is AppCardDialogRoute) {
       return AppCardDialogHero(
         tag: route.tag,
-        color: color,
-        radius: AppRadius.extraLarge,
+        color: qy.surface,
+        radius: AppRadius.sheet,
         surfaceBuilder: (content) => Material(
-          color: color,
-          borderRadius: AppRadius.extraLargeAll,
+          color: qy.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppRadius.sheetAll,
+            side: BorderSide(color: qy.line),
+          ),
           clipBehavior: Clip.antiAlias,
           child: content,
         ),
         child: child,
       );
     }
-    final surface = FrostedSurface(
-      borderRadius: AppRadius.extraLargeAll,
-      color: color,
-      blur: 0,
-      child: child,
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: AppRadius.sheetAll,
+        boxShadow: [
+          BoxShadow(
+            color: qy.shadow,
+            blurRadius: 28,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: FrostedSurface(
+        borderRadius: AppRadius.sheetAll,
+        color: qy.surface,
+        borderColor: qy.line,
+        blur: 0,
+        child: child,
+      ),
     );
     return route is _AppDialogRoute
         ? AppPopupTransition(progress: route.animation!, child: surface)
@@ -93,10 +106,7 @@ class _DialogSurfaceTransition extends StatelessWidget {
   }
 }
 
-/// 可直接由 showDialog 返回的限宽弹窗。
-///
-/// 普通 content 由弹窗负责滚动；ListView 或含 Expanded 的列表布局应设置
-/// scrollableContent: true，以获得有界视口，不参与 intrinsic 测量。
+/// 巧月限宽对话框：圆角 20、`surface` 底色 + `line` 描边、Serif 19/28 标题。
 class AppDialog extends StatelessWidget {
   const AppDialog({
     required this.title,
@@ -121,8 +131,7 @@ class AppDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final media = MediaQuery.maybeOf(context);
     final scale = math.max(1.0, (media?.textScaler.scale(14) ?? 14) / 14);
     final header = Padding(
@@ -130,7 +139,7 @@ class AppDialog extends StatelessWidget {
         AppSpacing.xl,
         AppSpacing.xl,
         AppSpacing.xl,
-        AppSpacing.l,
+        AppSpacing.m,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -140,7 +149,7 @@ class AppDialog extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (icon != null) ...[
-                AppIconBadge(icon: icon!, tone: tone, size: 40, iconSize: 22),
+                AppIconBadge(icon: icon!, tone: tone, size: 36, iconSize: 18),
                 const SizedBox(width: AppSpacing.m),
               ],
               Expanded(
@@ -148,19 +157,24 @@ class AppDialog extends StatelessWidget {
                   header: true,
                   child: Text(
                     title,
-                    style: titleStyle ?? theme.textTheme.titleLarge,
+                    style:
+                        titleStyle ??
+                        QiaoyueTypography.serif(
+                          fontSize: 19,
+                          height: 28,
+                          fontWeight: FontWeight.w600,
+                          color: qy.ink,
+                        ),
                   ),
                 ),
               ),
             ],
           ),
           if (description != null) ...[
-            const SizedBox(height: AppSpacing.m),
+            const SizedBox(height: AppSpacing.s),
             Text(
               description!,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink2),
             ),
           ],
         ],
@@ -191,7 +205,7 @@ class AppDialog extends StatelessWidget {
     final fromCard = ModalRoute.of(context) is AppCardDialogRoute;
     return Dialog(
       shape: fromCard
-          ? const RoundedRectangleBorder(borderRadius: AppRadius.extraLargeAll)
+          ? const RoundedRectangleBorder(borderRadius: AppRadius.sheetAll)
           : null,
       constraints: const BoxConstraints(maxWidth: 440),
       insetPadding: fromCard
@@ -203,18 +217,13 @@ class AppDialog extends StatelessWidget {
       insetAnimationDuration: media?.disableAnimations == true
           ? Duration.zero
           : const Duration(milliseconds: 200),
-      backgroundColor: colors.surface.withValues(alpha: 0),
-      surfaceTintColor: colors.surfaceTint.withValues(alpha: 0),
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
-      // Flutter 的 Dialog 默认不避开键盘；底部固定的 actions 会被键盘
-      // 盖住，这里把 viewInsets 转成外边距让整个弹窗为键盘让位。
       child: _DialogSurfaceTransition(
         child: LayoutBuilder(
           builder: (context, constraints) {
             if (constraints.maxHeight < 360 * scale) {
-              // 内容超高时 actions 固定在底部，大字号下也无需滚动即可
-              // 确认或取消。自滚动的列表内容拿独立视口，不进外层滚动，
-              // 避免嵌套滚动让选项难以滚动到位。
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,

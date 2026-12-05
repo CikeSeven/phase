@@ -6,15 +6,14 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/error/provider_error.dart';
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_bottom_bar.dart';
 import '../../../core/widgets/app_empty_state.dart';
-import '../../../core/widgets/app_icon_badge.dart';
-import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_list_skeleton.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
-import '../../core/widgets/settings_list_item.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/datasources/remote/models_dev_client.dart';
 import '../../../data/models/model_catalog.dart';
@@ -24,7 +23,7 @@ import '../../../providers/presets/provider_preset.dart';
 import 'provider_logo.dart';
 import 'provider_ui.dart';
 
-/// 服务商配置总览（`/settings/providers`），仅展示本机配置中的真实数量。
+/// 服务商与模型总览（`/settings/providers`），遵循巧月分组列表规范。
 class ProvidersPage extends ConsumerStatefulWidget {
   const ProvidersPage({super.key});
 
@@ -46,7 +45,6 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
 
   void _addProvider() => context.push('/settings/providers/new');
 
-  /// 用户手动触发目录刷新；带 ETag 增量校验，结果经 SnackBar 反馈。
   Future<void> _refreshCatalog() async {
     if (_refreshingCatalog) return;
     setState(() => _refreshingCatalog = true);
@@ -73,7 +71,6 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
           );
         case ModelsDevFetched(:final catalog, :final etag):
           await cache.write(CachedModelCatalog(catalog: catalog, etag: etag));
-          // 已进入原子写的操作会完成；即使页面已退出，也要同步应用级读取状态。
           container.invalidate(modelCatalogProvider);
           if (!mounted) return;
           messenger.showSnackBar(
@@ -97,9 +94,7 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
       );
     } on Object {
       if (!mounted) return;
-      messenger.showSnackBar(
-        buildAppSnackBar(content: const Text('模型目录更新失败，请重试。')),
-      );
+      messenger.showSnackBar(buildAppSnackBar(content: const Text('模型目录更新失败')));
     } finally {
       _catalogCancellation = null;
       if (mounted) setState(() => _refreshingCatalog = false);
@@ -111,20 +106,8 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
     final profilesAsync = ref.watch(providerProfilesProvider);
     final catalog = ref.watch(modelCatalogProvider);
     return AppScaffold(
-      title: '服务商',
+      title: '服务商与模型',
       actions: [
-        IconButton(
-          key: const ValueKey('refresh-model-catalog'),
-          tooltip: '更新模型目录',
-          onPressed: _refreshingCatalog ? null : _refreshCatalog,
-          icon: _refreshingCatalog
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(LucideIcons.refreshCw),
-        ),
         IconButton(
           tooltip: '新增服务商',
           onPressed: _addProvider,
@@ -140,79 +123,54 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
               width: double.infinity,
               child: FilledButton.icon(
                 key: const ValueKey('add-provider'),
+                style: AppControlStyle.inkPrimary(context),
                 onPressed: _addProvider,
-                icon: const Icon(LucideIcons.plus),
+                icon: const Icon(LucideIcons.plus, size: 18),
                 label: const Text('新增服务商'),
               ),
             ),
           ),
         ),
       ),
-      body: AppListLoadTransition(
-        slideIn: true,
-        child: profilesAsync.when(
-          skipLoadingOnReload: true,
-          data: (profiles) => profiles.isEmpty
-              ? _buildStatus(
-                  icon: LucideIcons.network,
-                  title: '暂无服务商',
-                  action: _buildCatalogStatus(catalog),
-                )
-              : _buildProfiles(profiles, catalog),
-          loading: () => const AppListSkeleton(label: '正在读取服务商'),
-          error: (error, _) => AppEmptyState(
-            icon: LucideIcons.cloudOff,
-            title: '暂时无法读取服务商',
-            message: error is Failure ? error.userMessage : '加载本机配置失败，请重试。',
-            action: FilledButton.tonalIcon(
-              onPressed: () => ref.invalidate(providerProfilesProvider),
-              icon: const Icon(LucideIcons.rotateCw),
-              label: const Text('重新加载'),
-            ),
+      body: profilesAsync.when(
+        skipLoadingOnReload: true,
+        data: (profiles) => profiles.isEmpty
+            ? AppEmptyState(
+                title: '还没有服务商',
+                message: '添加服务商并填入 API Key 后，即可在聊天中选择模型。',
+                action: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _CatalogBar(
+                      catalog: catalog,
+                      refreshing: _refreshingCatalog,
+                      onRefresh: _refreshCatalog,
+                    ),
+                  ],
+                ),
+              )
+            : _buildProfiles(profiles, catalog),
+        loading: () => const AppListSkeleton(label: '正在读取服务商'),
+        error: (error, _) => AppEmptyState(
+          icon: LucideIcons.cloudOff,
+          title: '无法读取服务商',
+          message: error is Failure ? error.userMessage : '读取本机配置失败。',
+          action: FilledButton.icon(
+            style: AppControlStyle.inkPrimary(context, compact: true),
+            onPressed: () => ref.invalidate(providerProfilesProvider),
+            icon: const Icon(LucideIcons.rotateCw, size: 16),
+            label: const Text('重试'),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildStatus({required String title, Widget? action, IconData? icon}) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              AppIconBadge(icon: icon, tone: AppTone.teal),
-              const SizedBox(height: AppSpacing.l),
-            ],
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            if (action != null) ...[
-              const SizedBox(height: AppSpacing.l),
-              action,
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCatalogStatus(AsyncValue<ModelCatalog> catalog) => Text(
-    _catalogStatus(catalog),
-    key: const ValueKey('model-catalog-status'),
-    style: Theme.of(context).textTheme.bodySmall
-        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-  );
-
   Widget _buildProfiles(
     List<ProviderProfile> profiles,
     AsyncValue<ModelCatalog> catalog,
   ) {
-    final theme = Theme.of(context);
+    final qy = context.qy;
     final query = _searchController.text.trim().toLowerCase();
     final filtered = profiles.where((profile) {
       return [
@@ -221,11 +179,10 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
         presetById(profile.presetId).name,
         ProviderUi.protocolLabel(profile.protocol),
         ...profile.models.map((model) => model.id),
-        // 列表外的默认模型也要能搜到。
         ?profile.defaultModel,
       ].any((value) => value.toLowerCase().contains(query));
     }).toList();
-    // 模型数按 id 去重后统计，包含列表外的默认模型。
+
     final modelCount = profiles.fold<int>(
       0,
       (count, profile) =>
@@ -238,76 +195,74 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
               ? 1
               : 0),
     );
-    return CustomScrollView(
+
+    return ListView(
       key: const ValueKey('providers-scroll'),
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.l),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      children: [
+        QiaoyueSearchBar(
+          key: const ValueKey('provider-search'),
+          controller: _searchController,
+          hintText: '搜索服务商或模型',
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 12),
+        _CatalogBar(
+          catalog: catalog,
+          refreshing: _refreshingCatalog,
+          onRefresh: _refreshCatalog,
+        ),
+        const SizedBox(height: 20),
+        QiaoyueSectionHeader(
+          title: query.isEmpty
+              ? '已添加 · ${profiles.length}（$modelCount 个模型）'
+              : '搜索结果 · ${filtered.length}',
+          key: const ValueKey('provider-counts'),
+        ),
+        const SizedBox(height: 8),
+        if (filtered.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+            decoration: BoxDecoration(
+              color: qy.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: qy.line),
+            ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(
-                  key: const ValueKey('provider-search'),
-                  controller: _searchController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: '搜索服务商',
-                    hintText: '名称、协议、地址或模型',
-                    prefixIcon: const Icon(LucideIcons.search),
-                    suffixIcon: query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清除服务商搜索',
-                            onPressed: () => setState(_searchController.clear),
-                            icon: const Icon(LucideIcons.x),
-                          ),
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xl),
                 Text(
-                  query.isEmpty
-                      ? '${profiles.length} 个服务商 · $modelCount 个模型'
-                      : '搜索结果 · ${filtered.length} 个服务商',
-                  key: const ValueKey('provider-counts'),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                  '没有匹配的服务商',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
                   ),
                 ),
-                const SizedBox(height: AppSpacing.xs),
-                _buildCatalogStatus(catalog),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => setState(_searchController.clear),
+                  child: const Text('显示全部服务商'),
+                ),
               ],
             ),
+          )
+        else
+          QiaoyueGroupedCard(
+            children: [
+              for (final profile in filtered)
+                _ProfileRow(
+                  profile: profile,
+                  onTap: () =>
+                      context.push('/settings/providers/${profile.id}'),
+                ),
+            ],
           ),
-        ),
-        if (filtered.isEmpty)
-          SliverToBoxAdapter(
-            child: _buildStatus(
-              icon: LucideIcons.searchX,
-              title: '没有匹配的服务商',
-              action: TextButton(
-                onPressed: () => setState(_searchController.clear),
-                child: const Text('显示全部服务商'),
-              ),
-            ),
-          ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.l,
-            0,
-            AppSpacing.l,
-            AppSpacing.xl,
-          ),
-          sliver: SliverList.separated(
-            itemCount: filtered.length,
-            separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.s),
-            itemBuilder: (context, index) => SettingsListItem.wrap(
-              _ProfileRow(
-                profile: filtered[index],
-                onTap: () =>
-                    context.push('/settings/providers/${filtered[index].id}'),
-              ),
-            ),
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text(
+            'API Key 只存在本机安全存储，不会同步、导出或出现在日志里。',
+            style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
           ),
         ),
       ],
@@ -315,17 +270,78 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
   }
 }
 
+class _CatalogBar extends StatelessWidget {
+  const _CatalogBar({
+    required this.catalog,
+    required this.refreshing,
+    required this.onRefresh,
+  });
+
+  final AsyncValue<ModelCatalog> catalog;
+  final bool refreshing;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        children: [
+          Icon(LucideIcons.refreshCw, size: 15, color: qy.ink2),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _catalogStatus(catalog),
+              key: const ValueKey('model-catalog-status'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: qy.ink2),
+            ),
+          ),
+          const SizedBox(width: 8),
+          InkWell(
+            key: const ValueKey('refresh-model-catalog'),
+            onTap: refreshing ? null : onRefresh,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: refreshing
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.8,
+                        color: qy.ink,
+                      ),
+                    )
+                  : Text(
+                      '检查更新',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: qy.ink,
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 String _catalogStatus(AsyncValue<ModelCatalog> catalog) {
   final value = catalog.value;
   if (catalog.hasError || value?.modelCount == 0) {
-    return '模型目录：不可用，使用本地默认';
+    return '模型目录 · 本地默认';
   }
-  if (value == null) return '模型目录：读取中';
+  if (value == null) return '模型目录 · 读取中';
   final fetchedAt = value.fetchedAt?.toLocal();
-  if (fetchedAt == null) return '模型目录：内置快照';
+  if (fetchedAt == null) return '模型目录 · 内置快照';
   String two(int part) => part.toString().padLeft(2, '0');
-  return '模型目录：更新于 ${fetchedAt.year}-${two(fetchedAt.month)}-'
-      '${two(fetchedAt.day)} ${two(fetchedAt.hour)}:${two(fetchedAt.minute)}';
+  return '模型目录 · 更新于 ${fetchedAt.month} 月 ${fetchedAt.day} 日 '
+      '${two(fetchedAt.hour)}:${two(fetchedAt.minute)}';
 }
 
 class _ProfileRow extends StatelessWidget {
@@ -336,8 +352,7 @@ class _ProfileRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final count =
+    final totalCount =
         profile.models.map((model) => model.id).toSet().length +
         (profile.defaultModel != null &&
                 profile.models.every(
@@ -345,68 +360,25 @@ class _ProfileRow extends StatelessWidget {
                 )
             ? 1
             : 0);
-    final secondaryStyle = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    return Semantics(
-      button: true,
-      child: AppInteractiveSurface(
-        color: theme.colorScheme.surfaceContainerHigh,
-        key: ValueKey('provider-${profile.id}'),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.m,
-            vertical: AppSpacing.l,
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ProviderLogo(presetId: profile.presetId, logoSize: 26),
-              const SizedBox(width: AppSpacing.m),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      profile.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Wrap(
-                      spacing: AppSpacing.s,
-                      runSpacing: AppSpacing.xs,
-                      children: [
-                        Text(
-                          ProviderUi.protocolLabel(profile.protocol),
-                          style: secondaryStyle,
-                        ),
-                        Text('$count 个模型', style: secondaryStyle),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      profile.baseUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: secondaryStyle,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppSpacing.s),
-              ExcludeSemantics(
-                child: Icon(
-                  LucideIcons.chevronRight,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    final enabledCount = profile.models.where((m) => m.enabled).length;
+    final protocol = ProviderUi.protocolLabel(profile.protocol);
+    final subtitle = profile.requiresKey
+        ? '$protocol · 启用 $enabledCount / $totalCount 个模型'
+        : '$protocol · 无需 API Key · $totalCount 个模型';
+
+    return QiaoyueSettingsRow(
+      key: ValueKey('provider-${profile.id}'),
+      leading: ProviderLogo(presetId: profile.presetId, size: 36, logoSize: 20),
+      title: profile.name,
+      subtitle: subtitle,
+      trailing: totalCount == 0 || enabledCount == 0
+          ? const QiaoyueStatusPill(
+              label: '已停用',
+              tone: QiaoyuePillTone.neutral,
+              showDot: false,
+            )
+          : const QiaoyueStatusPill(label: '已就绪', tone: QiaoyuePillTone.ready),
+      onTap: onTap,
     );
   }
 }
