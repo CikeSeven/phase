@@ -88,7 +88,7 @@ void main() {
                 .data
                 .values
                 .single,
-            14,
+            db.schemaVersion,
           );
           expect(
             (await db.customSelect('PRAGMA quick_check').getSingle())

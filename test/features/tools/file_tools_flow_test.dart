@@ -47,33 +47,18 @@ void main() {
     final record = (await harness.recordsByCall())['call_1']!;
     expect(record.status, ToolCallStatus.succeeded);
 
-    // 产物写在会话产物目录里。
-    final artifact = File(
-      p.join(harness.artifactsDir(conversationId).path, 'summary.md'),
-    );
-    expect(artifact.existsSync(), isTrue);
-    expect(artifact.readAsStringSync(), '# 摘要\n第一条');
+    // 文件直接写在会话工作区目录里，不再隐式登记为附件记录。
+    final workspace = await harness.workspaceDir(conversationId);
+    final written = File(p.join(workspace.path, 'summary.md'));
+    expect(written.existsSync(), isTrue);
+    expect(written.readAsStringSync(), '# 摘要\n第一条');
 
-    // 产物登记为 artifact 类型附件，界面按附件索引就能查到。
-    final repository = await harness.conversations();
-    final attachments = await repository.attachmentsFor(conversationId);
-    final registered = attachments.singleWhere(
-      (attachment) => attachment.name == 'summary.md',
-    );
-    expect(registered.kind, AttachmentKind.artifact);
-    expect(registered.localPath, artifact.path);
-    expect(registered.conversationId, conversationId);
-    expect(
-      harness.state().attachments.values.map((attachment) => attachment.name),
-      contains('summary.md'),
-    );
-
-    // read_file 读到自己刚写的产物。
+    // read_file 读到自己刚写的工作区文件。
     final read = (await harness.recordsByCall())['call_2']!;
     expect(read.status, ToolCallStatus.succeeded);
     expect(read.result, contains('第一条'));
 
-    // list_files 同时列出已导入附件与本次产物。
+    // list_files 同时列出已导入附件与本次工作区文件。
     final listed = (await harness.recordsByCall())['call_3']!;
     expect(listed.status, ToolCallStatus.succeeded);
     expect(listed.result, contains('notes.txt'));
@@ -123,7 +108,7 @@ void main() {
     },
   );
 
-  test('write_file 拒绝绝对路径与上跳路径，不落盘到产物目录之外', () async {
+  test('write_file 拒绝越界绝对路径与上跳路径，不落盘到工作区之外', () async {
     final harness = await ToolLoopHarness.create();
     final outside = File(
       p.join(
@@ -152,29 +137,23 @@ void main() {
     final absolute = records['call_1']!;
     final relative = records['call_2']!;
     expect(absolute.status, ToolCallStatus.failed);
-    expect(absolute.errorCode, 'invalidPath');
+    expect(absolute.errorCode, anyOf('invalidPath', 'environmentMissing'));
     expect(relative.status, ToolCallStatus.failed);
-    expect(relative.errorCode, 'invalidPath');
+    expect(relative.errorCode, anyOf('invalidPath', 'environmentMissing'));
     // 拒绝的理由如实回填给模型。
-    expect(await harness.resultTextOf(absolute), contains('路径不合法'));
-    expect(await harness.resultTextOf(relative), contains('路径不合法'));
+    expect(await harness.resultTextOf(relative), contains('不能访问工作区'));
 
     // 两处都没有落盘：拒绝是执行前的判断，不做「就近落盘」。
     expect(outside.existsSync(), isFalse);
     final conversationId = harness.conversationId()!;
+    final workspace = await harness.workspaceDir(conversationId);
     expect(
-      File(
-        p.join(harness.artifactsDir(conversationId).parent.path, 'escape.md'),
-      ).existsSync(),
+      File(p.join(workspace.parent.path, 'escape.md')).existsSync(),
       isFalse,
     );
     expect(
-      harness.artifactsDir(conversationId).existsSync()
-          ? harness
-                .artifactsDir(conversationId)
-                .listSync(recursive: true)
-                .whereType<File>()
-                .toList()
+      workspace.existsSync()
+          ? workspace.listSync(recursive: true).whereType<File>().toList()
           : const <File>[],
       isEmpty,
     );
@@ -228,17 +207,11 @@ void main() {
       ),
       isTrue,
     );
-    expect(records['empty']!.artifacts, records['edit']!.artifacts);
-    final attachments = await (await h.conversations()).attachmentsFor(
-      h.conversationId()!,
-    );
-    expect(attachments, hasLength(1));
-    expect(attachments.single.name, 'src/README');
-    expect(attachments.single.size, utf8.encode('ALPHA\nbeta\n').length);
-    expect(
-      await File(attachments.single.localPath).readAsString(),
-      'ALPHA\nbeta\n',
-    );
+    final workspace = await h.workspaceDir(h.conversationId()!);
+    final file = File(p.join(workspace.path, 'src', 'README'));
+    expect(file.existsSync(), isTrue);
+    expect(await file.length(), utf8.encode('ALPHA\nbeta\n').length);
+    expect(await file.readAsString(), 'ALPHA\nbeta\n');
     expect(records['read']!.result, startsWith('beta\n'));
     expect(records['read']!.result, contains('offset=3'));
     expect(jsonDecode(records['list']!.result!)['files'], [

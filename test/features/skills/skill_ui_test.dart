@@ -234,11 +234,11 @@ void main() {
       router.pop();
       await tester.pumpAndSettle();
       await _pumpIo(tester);
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('skill-global-enabled')),
-        -200,
-      );
-      await tester.tap(find.byKey(const ValueKey('skill-global-enabled')));
+      final enabledRow = find.byKey(const ValueKey('skill-global-enabled'));
+      await tester.scrollUntilVisible(enabledRow, -200);
+      await tester.ensureVisible(enabledRow);
+      await tester.pumpAndSettle();
+      await tester.tap(enabledRow);
       await tester.pumpAndSettle();
       expect((await repository.get(skill.id))!.enabled, isFalse);
       expect(tester.takeException(), isNull);
@@ -310,8 +310,9 @@ void main() {
       );
       await _pumpIo(tester);
       await tester.pumpAndSettle();
+      final skillRow = find.byKey(ValueKey('skill-enable-$skillId'));
       await tester.scrollUntilVisible(
-        find.byKey(ValueKey('skill-enable-$skillId')),
+        skillRow,
         200,
         scrollable: find
             .descendant(
@@ -320,7 +321,9 @@ void main() {
             )
             .first,
       );
-      await tester.tap(find.byKey(ValueKey('skill-enable-$skillId')));
+      await tester.ensureVisible(skillRow);
+      await tester.pumpAndSettle();
+      await tester.tap(skillRow);
       await tester.pumpAndSettle();
       expect((await assistants.getById(assistant.id))!.skillIds, isEmpty);
       if (save) {

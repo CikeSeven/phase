@@ -1,16 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/symbols.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_control_style.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_selection_surface.dart';
 
 void main() {
   for (final theme in [AppTheme.light(), AppTheme.dark()]) {
-    testWidgets('${theme.brightness} 按钮按压形变但触区不动，释放才执行', (tester) async {
+    testWidgets('${theme.brightness} 按钮保持固定圆角与稳定触区，释放才执行', (tester) async {
       var calls = 0;
       await _pumpHost(
         tester,
@@ -23,7 +24,11 @@ void main() {
       final button = find.byType(FilledButton);
       final rect = tester.getRect(button);
       expect(rect.height, AppControlStyle.mediumHeight);
-      expect(_material(tester, button).shape, isA<StadiumBorder>());
+      expect(
+        (_material(tester, button).shape! as RoundedRectangleBorder)
+            .borderRadius,
+        AppRadius.controlAll,
+      );
       final press = await tester.startGesture(rect.center);
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(AppMotion.effects);
@@ -37,7 +42,11 @@ void main() {
       await press.up();
       await tester.pumpAndSettle();
       expect(calls, 1);
-      expect(_material(tester, button).shape, isA<StadiumBorder>());
+      expect(
+        (_material(tester, button).shape! as RoundedRectangleBorder)
+            .borderRadius,
+        AppRadius.controlAll,
+      );
 
       await _pumpHost(
         tester,
@@ -47,7 +56,11 @@ void main() {
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(calls, 1);
-      expect(_material(tester, button).shape, isA<StadiumBorder>());
+      expect(
+        (_material(tester, button).shape! as RoundedRectangleBorder)
+            .borderRadius,
+        AppRadius.controlAll,
+      );
       expect(tester.takeException(), isNull);
     });
 
@@ -80,8 +93,8 @@ void main() {
         tester.getSize(find.byType(FilledButton)).width,
         lessThanOrEqualTo(280),
       );
-      expect(theme.sliderTheme.thumbShape, isA<HandleThumbShape>());
-      expect(theme.sliderTheme.trackShape, isA<GappedSliderTrackShape>());
+      expect(theme.sliderTheme.trackHeight, 4);
+      expect(theme.sliderTheme.activeTrackColor, theme.qy.accent);
       final track = tester.getRect(find.byType(Slider));
       await tester.tapAt(Offset(track.right - 25, track.center.dy));
       await tester.pumpAndSettle();
@@ -90,7 +103,7 @@ void main() {
     });
   }
 
-  testWidgets('图标按钮保留选中语义与键盘激活，选中形状不同于普通态', (tester) async {
+  testWidgets('图标按钮保留选中语义、克制圆角与键盘激活', (tester) async {
     var calls = 0;
     await _pumpHost(
       tester,
@@ -98,11 +111,11 @@ void main() {
         isSelected: true,
         tooltip: '选中项',
         onPressed: () => calls++,
-        icon: const Icon(Symbols.check),
+        icon: const Icon(LucideIcons.check),
       ),
     );
     final button = find.byType(IconButton);
-    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
+    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44));
     expect(
       (_material(tester, button).shape! as RoundedRectangleBorder).borderRadius,
       AppRadius.controlAll,
@@ -115,7 +128,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('选择面弹簧响应快速改选、取消按压，布局稳定且卸载释放动画', (tester) async {
+  testWidgets('选择面响应快速改选、取消按压，保持克制圆角与色彩切换且卸载释放动画', (tester) async {
     var selected = false;
     late StateSetter update;
     await _pumpHost(
@@ -136,16 +149,21 @@ void main() {
     );
     final surface = find.byType(AppSelectionSurface);
     final rect = tester.getRect(surface);
-    expect(_material(tester, surface).borderRadius, AppRadius.mediumAll);
+    BorderRadius? surfaceRadius() =>
+        (_material(tester, surface).shape as RoundedRectangleBorder?)
+            ?.borderRadius
+            .resolve(TextDirection.ltr);
+    expect(surfaceRadius(), AppRadius.mediumAll);
+    expect(_material(tester, surface).color, Colors.transparent);
     final press = await tester.startGesture(rect.center);
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 50));
     expect(selected, isFalse);
-    expect(_material(tester, surface).borderRadius, isNot(AppRadius.mediumAll));
+    expect(surfaceRadius(), AppRadius.mediumAll);
     await press.cancel();
     await tester.pumpAndSettle();
     expect(selected, isFalse);
-    expect(_material(tester, surface).borderRadius, AppRadius.mediumAll);
+    expect(surfaceRadius(), AppRadius.mediumAll);
 
     update(() => selected = true);
     await tester.pump();
@@ -156,7 +174,8 @@ void main() {
     update(() => selected = true);
     await tester.pumpAndSettle();
     expect(tester.getRect(surface), rect);
-    expect(_material(tester, surface).borderRadius, AppRadius.largeAll);
+    expect(surfaceRadius(), AppRadius.mediumAll);
+    expect(_material(tester, surface).color, QiaoyueColors.light.sel);
     final semantics = tester.ensureSemantics();
     expect(
       tester.getSemantics(find.text('选择模型')),
@@ -182,7 +201,7 @@ void main() {
   });
 
   for (final accessible in [false, true]) {
-    testWidgets('减少动画（accessibleNavigation: $accessible）立即改变形状并保留主题', (
+    testWidgets('减少动画（accessibleNavigation: $accessible）立即切换选中底色并保留主题', (
       tester,
     ) async {
       var selected = false;
@@ -216,8 +235,8 @@ void main() {
       update(() => selected = true);
       await tester.pump();
       expect(
-        tester.widget<Material>(surfaceMaterial).borderRadius,
-        AppRadius.largeAll,
+        tester.widget<Material>(surfaceMaterial).color,
+        QiaoyueColors.light.sel,
       );
       expect(tester.takeException(), isNull);
     });
@@ -260,18 +279,18 @@ void main() {
     );
     await tester.enterText(find.byType(TextField), '尚未提交的草稿');
     final surface = find.byType(AppSelectionSurface);
-    final originalState = tester.state(surface);
+    final originalElement = tester.element(surface);
     await tester.tap(find.text('更改选择'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 40));
     updateMedia(() => reduced = true);
     await tester.pump();
-    expect(_material(tester, surface).borderRadius, AppRadius.largeAll);
-    expect(tester.state(surface), same(originalState));
+    expect(_material(tester, surface).color, QiaoyueColors.light.sel);
+    expect(tester.element(surface), same(originalElement));
     expect(find.text('尚未提交的草稿'), findsOneWidget);
     updateMedia(() => reduced = false);
     await tester.pumpAndSettle();
-    expect(tester.state(surface), same(originalState));
+    expect(tester.element(surface), same(originalElement));
     expect(find.text('尚未提交的草稿'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

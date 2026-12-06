@@ -266,7 +266,15 @@ void main() {
         'failed-thinking',
       );
       expect(attempts.first.text, isNot(contains('private-fixture-error')));
-      expect(attempts.first.parentId, attempts.last.parentId);
+      final notices = thread.messages
+          .where(
+            (m) =>
+                m.role == ChatRole.system && m.status == MessageStatus.failed,
+          )
+          .toList();
+      expect(notices, hasLength(1));
+      expect(notices.single.parentId, attempts.first.id);
+      expect(attempts.last.parentId, notices.single.id);
       expect(thread.branch.last.text, 'success');
       expect(visibleMessages(thread, h.state()).last.text, 'success');
       expect(thread.branch.last.parts.whereType<ReasoningPart>(), isEmpty);
@@ -368,11 +376,14 @@ void main() {
     h.controller().stop();
     await sending.timeout(const Duration(seconds: 1));
     expect(gateway.requests, hasLength(1));
-    expect((await h.branch()).last.text, contains('partial'));
+    final assistantAttempts = (await h.branch()).where(
+      (m) => m.role == ChatRole.assistant,
+    );
+    expect(assistantAttempts.last.text, contains('partial'));
     expect((await h.latestRun()).status, RunStatus.stopped);
   });
 
-  test('预算耗尽仅尝试三次，每次独立保存，不残留 streaming', () async {
+  test('预算耗尽仅尝试六次（首试+5次重试），每次独立保存，不残留 streaming', () async {
     final gateway = _Gateway(
       (_, attempt) async => ResponseBody.fromString(
         '${_text(ApiProtocol.openaiCompletions, 'partial-$attempt')}${_error(ApiProtocol.openaiCompletions)}',
@@ -384,17 +395,20 @@ void main() {
     final thread = (await (await h.conversations()).getThread(
       h.conversationId()!,
     ))!;
-    expect(gateway.requests, hasLength(3));
-    expect(
-      thread.messages.where((m) => m.status == MessageStatus.failed),
-      hasLength(3),
-    );
+    expect(gateway.requests, hasLength(6));
+    final failedAssistants = thread.messages
+        .where(
+          (m) =>
+              m.role == ChatRole.assistant && m.status == MessageStatus.failed,
+        )
+        .toList();
+    expect(failedAssistants, hasLength(6));
     expect(
       thread.messages.where((m) => m.status == MessageStatus.streaming),
       isEmpty,
     );
-    expect(thread.branch.last.text, contains('partial-3'));
-    expect(thread.branch.last.text, isNot(contains('partial-1')));
+    expect(failedAssistants.last.text, contains('partial-6'));
+    expect(failedAssistants.last.text, isNot(contains('partial-1')));
     expect((await h.latestRun()).finishReason, RunFinishReason.modelError);
     expect(h.state().retry, isNull);
   });
@@ -471,21 +485,22 @@ void main() {
     expect((await h.branch()).last.thinkingDurationMs, isNull);
   });
 
-  test('手动重新生成保留历史工具结果，而不是退回原始用户输入', () async {
+  test('手动重新生成回到原始用户输入，不继承旧工具历史且不重放已执行动作', () async {
     final tool = RecordingTool(name: 'write_file');
     final h = await ToolLoopHarness.create(registry: ToolRegistry([tool]));
     h.provider.turns.addAll([
       toolTurn(callId: 'write', toolName: 'write_file', arguments: '{}'),
       Stream.error(const ProviderError(ProviderErrorCategory.auth, 'fixture')),
-      textTurn('已根据已有工具结果继续回答'),
+      textTurn('重新生成的新回答'),
     ]);
     await h.controller().send('test');
     await h.controller().regenerate();
     final results = h.provider.requests.last.messages
         .expand((m) => m.parts)
         .whereType<ResolvedToolResult>();
-    expect(results.single.callId, 'write');
+    expect(results, isEmpty);
     expect(tool.executions, hasLength(1));
+    expect((await h.branch()).last.text, '重新生成的新回答');
     expect((await h.latestRun()).status, RunStatus.completed);
   });
 }

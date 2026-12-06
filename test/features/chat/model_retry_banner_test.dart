@@ -1,24 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
-import 'package:phase/features/chat/chat_controller.dart';
-import 'package:phase/features/chat/chat_run_banner.dart';
+import 'package:phase/features/chat/chat_retry_message.dart';
+import 'package:phase/features/chat/chat_retry_message_bubble.dart';
 import 'package:phase/features/chat/model_retry.dart';
-
-class _RetryChat extends ChatController {
-  @override
-  ChatState build() => const ChatState(
-    isGenerating: true,
-    retry: ModelRetryState(
-      attempt: 1,
-      maxRetries: 2,
-      delay: Duration(seconds: 2),
-    ),
-  );
-
-  void settle() => state = const ChatState();
-}
+import 'package:phase/features/chat/model_retry_status.dart';
 
 void main() {
   for (final dark in [false, true]) {
@@ -26,32 +12,60 @@ void main() {
       tester.view.physicalSize = const Size(320, 640);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final controller = _RetryChat();
-      final container = ProviderContainer(
-        overrides: [chatControllerProvider.overrideWith(() => controller)],
+      late StateSetter update;
+      var retry = ModelRetryState(
+        attempt: 1,
+        maxRetries: 2,
+        delay: const Duration(seconds: 2),
+        retryAt: DateTime.now().add(const Duration(seconds: 2)),
+        message: '服务商暂时不可用，请稍后再试',
       );
-      addTearDown(container.dispose);
+      var active = true;
       await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            theme: dark ? AppTheme.dark() : AppTheme.light(),
-            home: const MediaQuery(
-              data: MediaQueryData(
-                size: Size(320, 640),
-                textScaler: TextScaler.linear(2),
+        MaterialApp(
+          theme: dark ? AppTheme.dark() : AppTheme.light(),
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 640),
+              textScaler: TextScaler.linear(2),
+            ),
+            child: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) {
+                  update = setState;
+                  if (!active) return const SizedBox.shrink();
+                  return ChatRetryMessageBubble(
+                    message: ChatRetryMessage(
+                      conversationId: 'c1',
+                      retry: retry,
+                      createdAt: DateTime(2026),
+                    ),
+                  );
+                },
               ),
-              child: Scaffold(body: ChatRunBanner()),
             ),
           ),
         ),
       );
-      expect(find.byKey(const ValueKey('model-retry-status')), findsOneWidget);
-      expect(find.text('自动重试 1/2 · 等待 2 秒'), findsOneWidget);
+      expect(find.byType(ModelRetryStatus), findsOneWidget);
+      expect(find.text('服务商暂时不可用，请稍后再试'), findsOneWidget);
+      expect(find.textContaining('自动重试 1/2'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      controller.settle();
+      update(() {
+        retry = const ModelRetryState(
+          attempt: 1,
+          maxRetries: 2,
+          delay: Duration(seconds: 2),
+          phase: ModelRetryPhase.requesting,
+          message: '服务商暂时不可用，请稍后再试',
+        );
+      });
       await tester.pump();
-      expect(find.byKey(const ValueKey('model-retry-status')), findsNothing);
+      expect(find.text('正在重试 1/2'), findsOneWidget);
+      update(() => active = false);
+      await tester.pump();
+      expect(find.byType(ModelRetryStatus), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   }
 }

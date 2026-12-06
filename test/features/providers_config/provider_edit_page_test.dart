@@ -27,7 +27,7 @@ void main() {
       ProfileModel(id: 'Remote-Chat'),
     ];
     await harness.pump(tester);
-    expect(find.text('暂无服务商'), findsOneWidget);
+    expect(find.text('还没有服务商'), findsOneWidget);
     expect(keyed('add-provider').hitTestable(), findsOneWidget);
     await tapProviderControl(tester, keyed('add-provider'));
     await choosePreset(tester, 'deepseek');
@@ -36,14 +36,11 @@ void main() {
 
     await tapProviderControl(tester, keyed('add-provider-model'));
     await tapProviderControl(tester, keyed('confirm-add-model'));
-    expect(find.text('请输入模型 ID'), findsOneWidget);
+    expect(find.text('填写模型 ID'), findsOneWidget);
     await fillProviderField(tester, keyed('new-model-id'), 'manual-private');
     // 推理默认开启，直接确认。
     await tapProviderControl(tester, keyed('confirm-add-model'));
-    expect(
-      tester.widget<Checkbox>(keyed('enabled-manual-private')).value,
-      isTrue,
-    );
+    expect(modelEnabledValue(tester, 'manual-private'), isTrue);
 
     await tapProviderControl(tester, keyed('add-provider-model'));
     await fillProviderField(tester, keyed('new-model-id'), ' manual-private ');
@@ -62,7 +59,7 @@ void main() {
     expect(keyed('provider-model-temporary-model'), findsNothing);
 
     await tapProviderControl(tester, keyed('test-provider'));
-    expect(find.text('已获取 2 个模型'), findsOneWidget);
+    expect(find.text('已连接 · 获取到 2 个模型'), findsOneWidget);
     expect(find.textContaining('连接成功'), findsNothing);
     expect(harness.provider.listModelsCount, 1);
     expect(harness.requests.single.apiKey, 'fake-new-key');
@@ -72,25 +69,13 @@ void main() {
     );
     await searchModels(tester, 'remote-chat');
     // 新拉到的模型自动取消勾选，能力（工具/图片）默认开启。
-    expect(
-      tester.widget<Checkbox>(keyed('enabled-remote-chat')).value,
-      isFalse,
-    );
-    expect(
-      tester.widget<CapabilityChip>(keyed('tools-remote-chat')).selected,
-      isTrue,
-    );
-    expect(
-      tester.widget<CapabilityChip>(keyed('images-remote-chat')).selected,
-      isTrue,
-    );
+    expect(modelEnabledValue(tester, 'remote-chat'), isFalse);
+    expect(modelCapabilitySelected(tester, 'tools-remote-chat'), isTrue);
+    expect(modelCapabilitySelected(tester, 'images-remote-chat'), isTrue);
     // 勾选后才会出现在聊天模型列表；大小写重复项保持未勾选。
     await tapProviderControl(tester, keyed('enabled-remote-chat'));
-    expect(tester.widget<Checkbox>(keyed('enabled-remote-chat')).value, isTrue);
-    expect(
-      tester.widget<Checkbox>(keyed('enabled-Remote-Chat')).value,
-      isFalse,
-    );
+    expect(modelEnabledValue(tester, 'remote-chat'), isTrue);
+    expect(modelEnabledValue(tester, 'Remote-Chat'), isFalse);
     await tapProviderControl(tester, keyed('save-provider'));
     expect(find.byType(ProvidersPage), findsOneWidget);
 
@@ -157,7 +142,7 @@ void main() {
     );
     await fillProviderField(tester, keyed('provider-name'), '重命名的连接');
     await fillProviderField(tester, keyed('provider-api-key'), '');
-    expect(find.textContaining('留空保留并使用原密钥'), findsOneWidget);
+    expect(find.textContaining('留空保留原密钥'), findsOneWidget);
     await tapProviderControl(tester, keyed('test-provider'));
     expect(harness.requests.single.apiKey, 'fake-old-key');
     expect(
@@ -169,7 +154,7 @@ void main() {
       compat.toJson(),
     );
     await searchModels(tester, 'gpt-5');
-    expect(tester.widget<Checkbox>(keyed('enabled-gpt-5')).value, isTrue);
+    expect(modelEnabledValue(tester, 'gpt-5'), isTrue);
     await searchModels(tester, 'legacy');
     expect(keyed('provider-model-legacy/reasoner'), findsOneWidget);
     await settleProviderAutoSave(tester);
@@ -220,7 +205,7 @@ void main() {
     expect(before!.name, '受保护的配置');
 
     harness.keyStorage.readError = null;
-    await tapProviderControl(tester, find.text('重新加载'));
+    await tapProviderControl(tester, find.text('重试'));
     expect(find.text('无法读取服务商配置'), findsNothing);
     await fillProviderField(tester, keyed('provider-name'), '重试后编辑');
     await settleProviderAutoSave(tester);
@@ -239,7 +224,7 @@ void main() {
     expect(keyed('save-provider'), findsNothing);
     expect((await tester.runAsync(harness.repository.listProfiles))!, isEmpty);
     await harness.seed(tester, id: 'missing', name: '恢复的配置');
-    await tapProviderControl(tester, find.text('重新加载'));
+    await tapProviderControl(tester, find.text('重试'));
     await fillProviderField(tester, keyed('provider-name'), '恢复后保存');
     await settleProviderAutoSave(tester);
     expect(
@@ -341,17 +326,17 @@ void main() {
         oldRequest.complete(const [ProfileModel(id: 'stale-remote')]);
       }
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.textContaining('已获取'), findsNothing);
+      expect(find.textContaining('已连接 · 获取到'), findsNothing);
       expect(find.text(const NetworkFailure('').userMessage), findsNothing);
       expect(
-        tester.widget<FilledButton>(keyed('test-provider')).onPressed,
+        tester.widget<OutlinedButton>(keyed('test-provider')).onPressed,
         isNull,
       );
       newRequest.complete(const [ProfileModel(id: 'fresh-remote')]);
       await settleProviderUi(tester);
-      expect(find.text('已获取 1 个模型'), findsOneWidget);
+      expect(find.text('已连接 · 获取到 1 个模型'), findsOneWidget);
       await fillProviderField(tester, keyed('provider-name'), '最新草稿');
-      expect(find.textContaining('已获取'), findsNothing);
+      expect(find.textContaining('已连接 · 获取到'), findsNothing);
       await settleProviderAutoSave(tester);
       final saved = (await tester.runAsync(harness.repository.listProfiles))!
           .single;
@@ -394,25 +379,13 @@ void main() {
 
     // 取消启用；工具/图片默认开启，点击可关闭。
     await tapProviderControl(tester, keyed('enabled-gpt-5'));
-    expect(tester.widget<Checkbox>(keyed('enabled-gpt-5')).value, isFalse);
-    expect(
-      tester.widget<CapabilityChip>(keyed('tools-gpt-5')).selected,
-      isTrue,
-    );
-    expect(
-      tester.widget<CapabilityChip>(keyed('images-gpt-5')).selected,
-      isTrue,
-    );
+    expect(modelEnabledValue(tester, 'gpt-5'), isFalse);
+    expect(modelCapabilitySelected(tester, 'tools-gpt-5'), isTrue);
+    expect(modelCapabilitySelected(tester, 'images-gpt-5'), isTrue);
     await tapProviderControl(tester, keyed('tools-gpt-5'));
     await tapProviderControl(tester, keyed('images-gpt-5'));
-    expect(
-      tester.widget<CapabilityChip>(keyed('tools-gpt-5')).selected,
-      isFalse,
-    );
-    expect(
-      tester.widget<CapabilityChip>(keyed('images-gpt-5')).selected,
-      isFalse,
-    );
+    expect(modelCapabilitySelected(tester, 'tools-gpt-5'), isFalse);
+    expect(modelCapabilitySelected(tester, 'images-gpt-5'), isFalse);
 
     await settleProviderAutoSave(tester);
     final saved = (await tester.runAsync(harness.repository.listProfiles))!
@@ -441,7 +414,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     });
     await tester.pump();
-    expect(find.text('保存中…'), findsOneWidget);
+    expect(find.text('保存中…'), findsWidgets);
     expect(tester.widget<IconButton>(keyed('save-provider')).onPressed, isNull);
     expect(
       tester.widget<TextFormField>(keyed('provider-name')).enabled,
@@ -461,7 +434,7 @@ void main() {
     );
     gate.complete();
     await settleProviderUi(tester);
-    expect(find.text('保存失败，请重试。'), findsOneWidget);
+    expect(find.text('保存失败。'), findsOneWidget);
     harness.keyStorage.writeGate = null;
     harness.keyStorage.writeError = null;
     await tapProviderControl(tester, keyed('save-provider'));

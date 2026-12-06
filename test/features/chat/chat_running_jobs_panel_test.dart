@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/models/command_task.dart';
 import 'package:phase/data/models/workspace.dart';
 import 'package:phase/features/chat/chat_running_jobs_panel.dart';
@@ -81,7 +82,7 @@ void main() {
         home: const Scaffold(
           body: Padding(
             padding: EdgeInsets.all(16),
-            child: ChatRunningJobsPanel(),
+            child: ChatRunningJobsPanel(conversationId: 'conv-1'),
           ),
         ),
       ),
@@ -188,12 +189,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('running-jobs-compact-multi')));
     await tester.pumpAndSettle();
 
-    // 展开后看到全部任务列表与收起标题，带有分割线，无全部停止按钮
+    // 展开后看到全部任务列表与收起标题，带有虚线分割线，无全部停止按钮
     expect(find.text('后台任务 (2)'), findsOneWidget);
     expect(find.text('npm run dev'), findsOneWidget);
     expect(find.text('docker compose up'), findsOneWidget);
     expect(find.text('全部停止'), findsNothing);
-    expect(find.byType(Divider), findsWidgets);
+    expect(find.byType(QiaoyueDashedDivider), findsWidgets);
     expect(
       find.byKey(const ValueKey('running-jobs-collapse-button')),
       findsOneWidget,

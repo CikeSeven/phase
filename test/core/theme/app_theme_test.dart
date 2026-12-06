@@ -2,9 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/core/theme/app_page_transitions.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/brand_colors.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 
 void main() {
   for (final (name, theme) in [
@@ -12,21 +14,17 @@ void main() {
     ('dark', AppTheme.dark()),
   ]) {
     group(name, () {
-      test('Expressive 不改变月色玻璃的配色与正文尺度', () {
-        final original = ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3D5A98),
-          brightness: theme.brightness,
-        );
-        expect(theme.colorScheme.primary, original.primary);
-        expect(theme.colorScheme.primaryContainer, original.primaryContainer);
-        expect(theme.colorScheme.secondary, original.secondary);
-        expect(theme.colorScheme.tertiary, original.tertiary);
-        expect(
-          theme.colorScheme.surface,
-          theme.brightness == Brightness.dark
-              ? const Color(0xFF0C1423)
-              : const Color(0xFFF5F7FC),
-        );
+      test('巧月配色令牌、ColorScheme 映射与正文尺度一致', () {
+        final qy = theme.brightness == Brightness.dark
+            ? QiaoyueColors.dark
+            : QiaoyueColors.light;
+        expect(theme.extension<QiaoyueColors>(), qy);
+        expect(theme.colorScheme.primary, qy.accent);
+        expect(theme.colorScheme.onPrimary, qy.onAccent);
+        expect(theme.colorScheme.primaryContainer, qy.halo);
+        expect(theme.colorScheme.secondary, qy.ink);
+        expect(theme.colorScheme.tertiary, qy.ready);
+        expect(theme.colorScheme.surface, qy.bg);
         expect(
           theme.extension<BrandColors>(),
           theme.brightness == Brightness.dark
@@ -66,7 +64,7 @@ void main() {
         }
       });
 
-      test('合成玻璃、语义衬色与背景色域后正文和说明仍清晰', () {
+      test('画布与卡片表面组合后正文和说明仍清晰', () {
         final colors = theme.colorScheme;
         final brand = theme.extension<BrandColors>()!;
         final dark = theme.brightness == Brightness.dark;
@@ -107,31 +105,37 @@ void main() {
         }
       });
 
-      test('文字、触区与 Android 预测返回构成稳定主题合同', () {
-        expect(theme.textTheme.bodyLarge?.fontSize, 16);
-        expect(theme.textTheme.bodyLarge?.height, 1.5);
+      test('文字、触区、圆角与页面转场构成稳定主题合同', () {
+        expect(theme.textTheme.bodyLarge?.fontSize, 15);
+        expect(theme.textTheme.bodyLarge?.height, closeTo(24 / 15, 0.001));
         expect(theme.listTileTheme.tileColor, isNull);
         expect(theme.listTileTheme.selectedTileColor, isNull);
         for (final style in [
           theme.filledButtonTheme.style,
           theme.elevatedButtonTheme.style,
+        ]) {
+          final minimum = style!.minimumSize!.resolve({})!;
+          expect(minimum.height, greaterThanOrEqualTo(48));
+          expect(minimum.width, greaterThanOrEqualTo(48));
+        }
+        for (final style in [
           theme.outlinedButtonTheme.style,
           theme.textButtonTheme.style,
           theme.iconButtonTheme.style,
           theme.segmentedButtonTheme.style,
         ]) {
           final minimum = style!.minimumSize!.resolve({})!;
-          expect(minimum.height, greaterThanOrEqualTo(48));
-          expect(minimum.width, greaterThanOrEqualTo(48));
+          expect(minimum.height, greaterThanOrEqualTo(44));
+          expect(minimum.width, greaterThanOrEqualTo(44));
         }
         final input =
             theme.inputDecorationTheme.enabledBorder! as OutlineInputBorder;
         expect(input.borderRadius, AppRadius.mediumAll);
-        expect(AppRadius.extraLarge, 32);
+        expect(AppRadius.extraLarge, 20);
         expect(theme.appBarTheme.shape, isNull);
         expect(
           theme.pageTransitionsTheme.builders[TargetPlatform.android],
-          isA<PredictiveBackPageTransitionsBuilder>(),
+          isA<AppPageTransitionsBuilder>(),
         );
       });
     });

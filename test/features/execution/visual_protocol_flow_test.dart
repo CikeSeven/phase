@@ -280,8 +280,14 @@ void main() {
             },
           ]);
           expect(messages.last, results);
+          // Anthropic 将运行时上下文作为 user 消息编码；排除后应仅含原始提问与工具结果两条。
           expect(
-            messages.where((item) => item['role'] == 'user'),
+            messages.where(
+              (item) =>
+                  item['role'] == 'user' &&
+                  !jsonEncode(item['content'])
+                      .contains('<phase_runtime_context'),
+            ),
             hasLength(2),
           );
         case ApiProtocol.googleGenerativeAi:

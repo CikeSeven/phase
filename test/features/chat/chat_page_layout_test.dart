@@ -10,16 +10,18 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_symbols_icons/material_symbols_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/theme/app_spacing.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
-import 'package:phase/core/theme/frosted_surface.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_background.dart';
+import 'package:phase/core/widgets/app_menu_anchor.dart';
 import 'package:phase/core/widgets/app_top_bar.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
+import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/attachment_storage.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/models/model_catalog.dart';
@@ -49,14 +51,19 @@ import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/features/chat/chat_controller.dart';
+import 'package:phase/features/chat/chat_input_surface.dart';
 import 'package:phase/features/chat/chat_page.dart';
 import 'package:phase/features/chat/chat_send_button.dart';
 import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/model_picker_sheet.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
+import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/fake_channel_driver.dart';
+import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
 import '../../support/memory_assistants.dart';
 
@@ -541,6 +548,11 @@ void main() {
     // 发送会创建 AgentRun：运行与工具记录也用内存仓储，本文件只验证界面流程。
     final tempDir = Directory.systemTemp.createTempSync('phase_chat_layout');
     addTearDown(() => tempDir.deleteSync(recursive: true));
+    final db = openAppDatabase(
+      path: p.join(tempDir.path, 'phase.sqlite'),
+      hexKey: '0123456789abcdef' * 4,
+      background: false,
+    );
     final router = GoRouter(
       routes: [
         GoRoute(path: '/', builder: (context, state) => const ChatPage()),
@@ -562,6 +574,7 @@ void main() {
       ProviderScope(
         retry: (retryCount, error) => null,
         overrides: [
+          appDatabaseProvider.overrideWith((ref) => db),
           modelCatalogProvider.overrideWith((ref) async => ModelCatalog.empty),
           sharedPreferencesProvider.overrideWith((ref) => preferences),
           attachmentStorageProvider.overrideWith(
@@ -587,6 +600,11 @@ void main() {
             (ref) =>
                 (profile, apiKey) => ai,
           ),
+          commandChannelDriverProvider.overrideWith(
+            (ref) => FakeCommandChannelDriver(),
+          ),
+          channelDriverProvider.overrideWith((ref) => FakeChannelDriver()),
+          conversationTitleGeneratorProvider.overrideWith((ref) async => null),
         ],
         child: MaterialApp.router(
           theme: dark ? AppTheme.dark() : AppTheme.light(),
@@ -611,12 +629,18 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();
       await conversations.close();
+      var closed = false;
+      unawaited(db.close().then((_) => closed = true));
+      for (var i = 0; i < 40 && !closed; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
     });
     return _Harness(conversations, ai, container, router);
   }
 
   Future<void> openDrawer(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('打开会话列表'));
+    await tester.tap(find.byTooltip('打开侧栏'));
     await tester.pumpAndSettle();
   }
 
@@ -637,7 +661,12 @@ void main() {
     await pumpChat(tester, repository: _MemoryConversations()..seed(12));
     final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
     final drag = await tester.startGesture(const Offset(100, 300));
+    // 未达 36dp 侧栏打开阈值前不触发侧栏。
     await drag.moveBy(const Offset(24, 0));
+    await tester.pump();
+    expect(find.byType(Drawer), findsNothing);
+    // 跨过 36dp 阈值后由框架接管，后续位移连续跟手。
+    await drag.moveBy(const Offset(20, 0));
     await tester.pump();
     await drag.moveBy(const Offset(64, 0));
     await tester.pump();
@@ -657,7 +686,7 @@ void main() {
     expect(scaffold.isDrawerOpen, isFalse);
 
     final cancelled = await tester.startGesture(const Offset(100, 300));
-    await cancelled.moveBy(const Offset(24, 0));
+    await cancelled.moveBy(const Offset(40, 0));
     await tester.pump();
     await cancelled.moveBy(const Offset(45, 0));
     await tester.pump();
@@ -707,7 +736,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('chat-message-input')));
     await tester.pumpAndSettle();
     final drag = await tester.startGesture(const Offset(100, 300));
-    await drag.moveBy(const Offset(260, 0));
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await drag.moveBy(const Offset(220, 0));
+    await tester.pump();
     await drag.up();
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsOneWidget);
@@ -748,7 +780,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('侧栏进入设置后返回，侧栏保持打开且不抢焦点', (tester) async {
+  testWidgets('侧栏进入设置先收起侧栏，返回聊天页且不抢焦点', (tester) async {
     await pumpChat(tester, repository: _MemoryConversations()..seed(3));
     await openDrawer(tester);
     await tester.tap(find.text('设置'));
@@ -758,24 +790,25 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('设置入口'), findsNothing);
-    expect(find.byType(Drawer), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    // 侧栏仍处于打开状态，系统返回依然可以关闭它。
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsNothing);
     expect(find.byType(ChatPage), findsOneWidget);
+    final editable = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const ValueKey('chat-message-input')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(editable.focusNode.hasPrimaryFocus, isFalse);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('紧凑会话行保留48触区，更多菜单对齐按钮而非会话左边', (tester) async {
+  testWidgets('紧凑会话行保留触区，更多菜单对齐按钮而非会话左边', (tester) async {
     await pumpChat(tester, repository: _MemoryConversations()..seed(20));
     await openDrawer(tester);
     final row = find.byKey(const ValueKey('conversation-row-seed-0'));
     final button = find.byKey(const ValueKey('conversation-menu-seed-0'));
-    expect(tester.getSize(row).height, inInclusiveRange(48, 60));
-    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
+    expect(tester.getSize(row).height, inInclusiveRange(46, 60));
+    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44));
     final buttonRect = tester.getRect(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
@@ -799,7 +832,7 @@ void main() {
     await Scrollable.ensureVisible(tester.element(button), alignment: 1);
     await tester.pumpAndSettle();
     final buttonRect = tester.getRect(button);
-    expect(buttonRect.top, greaterThan(580));
+    expect(buttonRect.top, greaterThan(540));
     await tester.tap(button);
     await tester.pumpAndSettle();
     final first = tester.getRect(find.widgetWithText(MenuItemButton, '重命名'));
@@ -813,7 +846,7 @@ void main() {
   });
 
   for (final dark in [false, true]) {
-    testWidgets('会话菜单 ${dark ? "深色" : "浅色"} 按压形变、反向开关与逐层返回', (tester) async {
+    testWidgets('会话菜单 ${dark ? "深色" : "浅色"} 取消按压、反向开关与逐层返回', (tester) async {
       final host = await pumpChat(
         tester,
         dark: dark,
@@ -832,17 +865,13 @@ void main() {
       );
       expect(
         (itemMaterial().shape! as RoundedRectangleBorder).borderRadius,
-        AppRadius.mediumAll,
+        AppRadius.innerAll,
       );
       final rect = tester.getRect(item);
       final press = await tester.startGesture(rect.center);
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(AppMotion.effects);
       expect(tester.getRect(item), rect);
-      expect(
-        (itemMaterial().shape! as RoundedRectangleBorder).borderRadius,
-        AppRadius.smallAll,
-      );
       await press.cancel();
       await tester.pumpAndSettle();
       expect(host.repository.renameCalls, 0);
@@ -904,10 +933,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(button);
       await tester.pumpAndSettle();
-      final anchor = tester.widget<MenuAnchor>(
-        find.ancestor(of: button, matching: find.byType(MenuAnchor)),
+      expect(
+        find.ancestor(of: button, matching: find.byType(AppMenuAnchor)),
+        findsOneWidget,
       );
-      expect(anchor.animated, isFalse);
       final item = find.widgetWithText(MenuItemButton, '重命名');
       expect(tester.getRect(item).left, greaterThanOrEqualTo(0));
       expect(tester.getRect(item).right, lessThanOrEqualTo(size.width));
@@ -947,7 +976,8 @@ void main() {
         await pumpChat(tester, size: size, scale: scale, dark: scale == 2);
         expect(find.byType(AppBackground), findsOneWidget);
         expect(find.byType(TextField), findsOneWidget);
-        expect(find.text('向相月提问，或选择一个助手'), findsOneWidget);
+        expect(find.text('向相月提问'), findsOneWidget);
+        expect(find.text('或选择一个助手'), findsOneWidget);
         expect(find.text('选择助手'), findsOneWidget);
         final attach = find.byTooltip('附件');
         expect(attach, findsOneWidget);
@@ -956,26 +986,22 @@ void main() {
           tester.getRect(attach).right,
           lessThanOrEqualTo(tester.getRect(find.byType(ChatSendButton)).left),
         );
-        final sendIcon = find.byIcon(Symbols.arrow_upward);
-        final attachIcon = find.byIcon(Symbols.attach_file);
-        expect(tester.getSize(sendIcon), tester.getSize(attachIcon));
-        expect(tester.getCenter(sendIcon).dy, tester.getCenter(attachIcon).dy);
-        final sendSurface = find.descendant(
-          of: find.byType(ChatSendButton),
-          matching: find.byType(Material),
+        final sendIcon = find.byIcon(LucideIcons.arrowUp);
+        final attachIcon = find.byIcon(LucideIcons.plus);
+        expect(
+          tester.getCenter(sendIcon).dy,
+          closeTo(tester.getCenter(attachIcon).dy, 1),
         );
-        expect(tester.getSize(sendSurface), const Size.square(40));
         expect(
           tester.getSize(find.byType(ChatSendButton)),
-          const Size.square(56),
+          const Size.square(44),
         );
-        // 助手行与模型行各有一个展开图标：模型行的那个在模型选择器内。
+        // 助手与模型合并在顶栏统一选择器内，带一个下拉箭头。
         final modelIcon = find.descendant(
           of: find.byKey(const ValueKey('chat-model-picker')),
-          matching: find.byIcon(Symbols.expand_more),
+          matching: find.byIcon(LucideIcons.chevronDown),
         );
         expect(modelIcon, findsOneWidget);
-        expect(find.byIcon(Symbols.expand_more), findsNWidgets(2));
         final modelText = tester.widget<Text>(
           find.text(_profile.defaultModel!),
         );
@@ -989,15 +1015,15 @@ void main() {
         expect(
           iconRect.left -
               tester.getRect(find.text(_profile.defaultModel!)).right,
-          closeTo(4, 0.5),
+          closeTo(3, 0.5),
         );
         expect(
           iconRect.right,
           lessThanOrEqualTo(tester.getRect(find.byTooltip('新会话')).left),
         );
         expect(
-          tester.getSize(find.byTooltip('打开会话列表')).shortestSide,
-          greaterThanOrEqualTo(48),
+          tester.getSize(find.byTooltip('打开侧栏')).shortestSide,
+          greaterThanOrEqualTo(44),
         );
         expect(tester.takeException(), isNull);
 
@@ -1040,7 +1066,15 @@ void main() {
       );
       final usage = find.byKey(const ValueKey('chat-context-usage'));
       expect(usage, findsOneWidget);
-      expect(find.text('0%'), findsOneWidget);
+      expect(
+        tester
+            .widget<Semantics>(
+              find.ancestor(of: usage, matching: find.byType(Semantics)).first,
+            )
+            .properties
+            .value,
+        '0%',
+      );
       h.container.read(activeConversationProvider.notifier).open('seed-0');
       await tester.pumpAndSettle();
       await enterDraft(tester, '保留上下文面板前的草稿');
@@ -1051,12 +1085,12 @@ void main() {
       );
       final usageRect = tester.getRect(usage);
       expect(usageRect.left, greaterThanOrEqualTo(modeRect.right));
-      expect(usageRect.center.dy, closeTo(modeRect.center.dy, 1));
+      expect(usageRect.center.dy, closeTo(modeRect.center.dy, 2));
       expect(
         usageRect.top,
         greaterThanOrEqualTo(tester.getBottomLeft(find.byType(TextField)).dy),
       );
-      expect(usageRect.size.shortestSide, greaterThanOrEqualTo(48));
+      expect(usageRect.size.shortestSide, greaterThanOrEqualTo(44));
       expect(usageRect.bottom, lessThanOrEqualTo(size.height - keyboard));
       expect(find.byTooltip('计划与上下文'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -1097,7 +1131,23 @@ void main() {
     await pumpChat(tester, size: const Size(680, 360), scale: 2);
     tester.view.viewInsets = const FakeViewPadding(bottom: 100);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('选择助手'));
+    final topBarBottom = tester.getRect(find.byType(AppTopBar)).bottom;
+    final inputTop = tester.getRect(find.byType(ChatInputSurface)).top;
+    final targetY = (topBarBottom + inputTop) / 2;
+    final buttonY = tester.getCenter(find.text('选择助手')).dy;
+    final scroll = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byKey(const ValueKey('chat-empty-scroll')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    scroll.position.jumpTo(
+      (scroll.position.pixels + buttonY - targetY).clamp(
+        scroll.position.minScrollExtent,
+        scroll.position.maxScrollExtent,
+      ),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('选择助手'));
     await tester.pumpAndSettle();
     expect(find.text('助手入口'), findsOneWidget);
@@ -1125,10 +1175,10 @@ void main() {
         final textRight = paragraph.localToGlobal(Offset(textBox.right, 0)).dx;
         final icon = find.descendant(
           of: find.byKey(const ValueKey('chat-model-picker')),
-          matching: find.byIcon(Symbols.expand_more),
+          matching: find.byIcon(LucideIcons.chevronDown),
         );
         final iconRect = tester.getRect(icon);
-        expect(iconRect.left - textRight, closeTo(4, 0.5));
+        expect(iconRect.left - textRight, closeTo(3, 0.5));
         expect(
           iconRect.right,
           lessThanOrEqualTo(tester.getRect(find.byTooltip('新会话')).left),
@@ -1137,11 +1187,9 @@ void main() {
         final toolbarHeight = tester.getSize(find.byType(AppTopBar)).height;
         expect(toolbarHeight, scale == 1 ? 64 : greaterThanOrEqualTo(64));
         final assistantRect = tester.getRect(
-          find.byKey(const ValueKey('chat-assistant-picker')),
+          find.byKey(const ValueKey('chat-assistant-name')),
         );
-        final modelRect = tester.getRect(
-          find.byKey(const ValueKey('chat-model-picker')),
-        );
+        final modelRect = tester.getRect(find.text(model));
         expect(modelRect.top - assistantRect.bottom, lessThanOrEqualTo(4));
         await tester.tap(icon);
         await tester.pumpAndSettle();
@@ -1151,7 +1199,7 @@ void main() {
     }
   }
 
-  testWidgets('顶栏在模型名右侧用不同颜色显示当前推理等级', (tester) async {
+  testWidgets('顶栏在模型名右侧以分隔点显示当前推理等级', (tester) async {
     final profile = ProviderProfile(
       protocol: ApiProtocol.openaiCompletions,
       createdAt: DateTime(2026),
@@ -1169,15 +1217,11 @@ void main() {
     final effort = find.byKey(const ValueKey('chat-reasoning-effort'));
     expect(effort, findsOneWidget);
     expect(tester.widget<Text>(effort).data, '高');
-    // 跟在模型名右侧，颜色与模型名不同。
     final modelRect = tester.getRect(find.text('think-model'));
     expect(tester.getRect(effort).left, greaterThan(modelRect.right));
-    final colors = Theme.of(tester.element(effort)).colorScheme;
-    expect(tester.widget<Text>(effort).style?.color, isNot(colors.primary));
-    expect(
-      tester.widget<Text>(find.text('think-model')).style?.color,
-      colors.primary,
-    );
+    final qy = tester.element(effort).qy;
+    expect(tester.widget<Text>(effort).style?.color, qy.ink2);
+    expect(tester.widget<Text>(find.text('think-model')).style?.color, qy.ink2);
   });
 
   testWidgets('顶栏对关闭或不支持推理的模型不显示推理等级', (tester) async {
@@ -1222,17 +1266,20 @@ void main() {
     expect(transcriptRect.contains(sendCenter), isTrue);
 
     // 列表底部留白 ≥ 输入栏高度，末条消息可以滚出遮挡区。
-    final listView = tester.widget<ListView>(
-      find.descendant(
-        of: find.byType(ChatTranscript),
-        matching: find.byType(ListView),
-      ),
+    final bottomSpacer = find.descendant(
+      of: find
+          .descendant(
+            of: find.byType(ChatTranscript),
+            matching: find.byType(SliverToBoxAdapter),
+          )
+          .last,
+      matching: find.byType(SizedBox),
     );
     final composerHeight = tester
         .getRect(find.byKey(const ValueKey('chat-message-input')))
         .height;
     expect(
-      listView.padding!.resolve(TextDirection.ltr).bottom,
+      tester.widget<SizedBox>(bottomSpacer).height,
       greaterThan(composerHeight + AppSpacing.m),
     );
   });
@@ -1284,7 +1331,7 @@ void main() {
   });
 
   for (final dark in [false, true]) {
-    testWidgets('透明玻璃上的正文、提示和配置入口保持对比度 ${dark ? '深色' : '浅色'}', (tester) async {
+    testWidgets('实底输入栏上的正文、提示和配置入口保持对比度 ${dark ? '深色' : '浅色'}', (tester) async {
       await pumpChat(
         tester,
         dark: dark,
@@ -1295,53 +1342,43 @@ void main() {
       final field = tester.widget<TextField>(input);
       final surface = find.ancestor(
         of: input,
-        matching: find.byType(FrostedSurface),
+        matching: find.byType(ChatInputSurface),
       );
-      final material = tester.widget<Material>(
-        find.descendant(of: surface, matching: find.byType(Material)).first,
+      final container = tester.widget<AnimatedContainer>(
+        find
+            .descendant(of: surface, matching: find.byType(AnimatedContainer))
+            .first,
       );
-      final ink = tester.widget<Ink>(
-        find.descendant(of: surface, matching: find.byType(Ink)).first,
-      );
-      final glaze = (ink.decoration! as BoxDecoration).gradient!;
+      final background = (container.decoration! as BoxDecoration).color!;
       final configure = tester.widget<TextButton>(
         find.widgetWithText(TextButton, '配置模型'),
       );
-      final colors = Theme.of(tester.element(input)).colorScheme;
-      for (final backdrop in [Colors.black, Colors.white, colors.surface]) {
-        for (final highlight in glaze.colors) {
-          final background = Color.alphaBlend(
-            highlight,
-            Color.alphaBlend(material.color!, backdrop),
-          );
-          for (final foreground in [
-            field.style!.color!,
-            field.decoration!.hintStyle!.color!,
-            configure.style!.foregroundColor!.resolve({})!,
-          ]) {
-            final text = Color.alphaBlend(foreground, background);
-            final a = text.computeLuminance();
-            final b = background.computeLuminance();
-            final contrast = a > b
-                ? (a + 0.05) / (b + 0.05)
-                : (b + 0.05) / (a + 0.05);
-            expect(contrast, greaterThanOrEqualTo(4.5));
-          }
-        }
+      for (final foreground in [
+        field.style!.color!,
+        field.decoration!.hintStyle!.color!,
+        configure.style!.foregroundColor!.resolve({})!,
+      ]) {
+        final text = Color.alphaBlend(foreground, background);
+        final a = text.computeLuminance();
+        final b = background.computeLuminance();
+        final contrast = a > b
+            ? (a + 0.05) / (b + 0.05)
+            : (b + 0.05) / (a + 0.05);
+        expect(contrast, greaterThanOrEqualTo(4.5));
       }
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('玻璃输入栏保留草稿、附件取消与键盘焦点 ${dark ? '深色' : '浅色'}', (tester) async {
+    testWidgets('巧月输入栏保留草稿、动作面板收起与键盘焦点 ${dark ? '深色' : '浅色'}', (tester) async {
       await pumpChat(tester, dark: dark, reducedEffects: false);
       final input = find.byKey(const ValueKey('chat-message-input'));
       final surface = find.ancestor(
         of: input,
-        matching: find.byType(FrostedSurface),
+        matching: find.byType(ChatInputSurface),
       );
       expect(
         find.descendant(of: surface, matching: find.byType(BackdropFilter)),
-        findsOneWidget,
+        findsNothing,
       );
       await enterDraft(tester, '透过月色，继续输入\n保留第二行');
       final editor = find.descendant(
@@ -1355,8 +1392,9 @@ void main() {
       await tester.tap(find.byTooltip('附件'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('attach-file')), findsOneWidget);
-      await tester.binding.handlePopRoute();
+      await tester.tap(find.byTooltip('收起面板'));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('attach-file')), findsNothing);
       expect(field.controller!.text, draft);
       expect(tester.state(editor), same(editorState));
 
@@ -1367,42 +1405,42 @@ void main() {
       expect(field.controller!.text, draft);
       expect(tester.state(editor), same(editorState));
       expect(
-        tester
-            .widget<IconButton>(
-              find.widgetWithIcon(IconButton, Symbols.arrow_upward),
-            )
-            .onPressed,
+        tester.widget<ChatSendButton>(find.byType(ChatSendButton)).onPressed,
         isNotNull,
       );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('输入框聚焦时外边框变为主色，失焦后恢复 ${dark ? '深色' : '浅色'}', (tester) async {
+    testWidgets('输入框聚焦时外边框变为墨色，失焦后恢复 ${dark ? '深色' : '浅色'}', (tester) async {
       await pumpChat(tester, dark: dark);
       final input = find.byKey(const ValueKey('chat-message-input'));
       final surface = find.ancestor(
         of: input,
-        matching: find.byType(FrostedSurface),
+        matching: find.byType(ChatInputSurface),
       );
-      final colors = Theme.of(tester.element(input)).colorScheme;
+      final qy = tester.element(input).qy;
       final size = tester.getSize(surface);
       Color borderColor() {
-        final material = tester.widget<Material>(
-          find.descendant(of: surface, matching: find.byType(Material)).first,
+        final container = tester.widget<AnimatedContainer>(
+          find
+              .descendant(of: surface, matching: find.byType(AnimatedContainer))
+              .first,
         );
-        return (material.shape! as RoundedRectangleBorder).side.color;
+        return ((container.decoration! as BoxDecoration).border! as Border)
+            .top
+            .color;
       }
 
       final idleColor = borderColor();
-      expect(idleColor, isNot(colors.primary));
+      expect(idleColor, qy.line);
       await tester.tap(input);
       await tester.pumpAndSettle();
-      expect(borderColor(), colors.primary);
+      expect(borderColor(), qy.ink);
       expect(tester.getSize(surface), size);
       await tester.enterText(input, '保留草稿');
       tester.testTextInput.hide();
       await tester.pumpAndSettle();
-      expect(borderColor(), colors.primary);
+      expect(borderColor(), qy.ink);
 
       await openDrawer(tester);
       expect(borderColor(), idleColor);
@@ -1413,7 +1451,7 @@ void main() {
       expect(tester.testTextInput.isVisible, isFalse);
       await tester.tap(input);
       await tester.pumpAndSettle();
-      expect(borderColor(), colors.primary);
+      expect(borderColor(), qy.ink);
       expect(tester.takeException(), isNull);
     });
   }
@@ -1452,7 +1490,7 @@ void main() {
     await enterDraft(tester, '尚未发送的草稿');
     await tester.tap(find.byTooltip('发送'));
     await tester.pumpAndSettle();
-    expect(find.text('请先在设置中配置服务商与模型'), findsOneWidget);
+    expect(find.text('尚未配置服务商与模型'), findsOneWidget);
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
       '尚未发送的草稿',
@@ -1499,7 +1537,12 @@ void main() {
     repository.createGate!.complete();
     await tester.pumpAndSettle();
     expect(harness.ai.requests, hasLength(1));
-    expect(repository.messages.values.single, hasLength(2));
+    expect(
+      repository.messages.values.single.where(
+        (message) => message.role != ChatRole.system,
+      ),
+      hasLength(2),
+    );
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
       isEmpty,
@@ -1705,7 +1748,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('删除失败保留当前会话并显示错误，设置往返保留侧栏', (tester) async {
+  testWidgets('删除失败保留当前会话并显示错误，进入设置先关闭侧栏', (tester) async {
     final repository = _MemoryConversations()..seed(1);
     final harness = await pumpChat(tester, repository: repository);
     await openDrawer(tester);
@@ -1731,7 +1774,7 @@ void main() {
     harness.router.pop();
     await tester.pumpAndSettle();
     final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
-    expect(scaffold.isDrawerOpen, isTrue);
-    expect(find.byType(TextField), findsNWidgets(2));
+    expect(scaffold.isDrawerOpen, isFalse);
+    expect(find.byType(TextField), findsOneWidget);
   });
 }

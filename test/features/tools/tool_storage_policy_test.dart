@@ -49,11 +49,14 @@ void main() {
       );
       expect(copied.assistantMessageId, isNot(original.assistantMessageId));
       expect(copied.resultMessageId, isNot(original.resultMessageId));
-      expect(copied.artifacts.single, isNot(original.artifacts.single));
-      final originalFile = (await repository.attachmentsFor(sourceId)).single;
-      final copiedFile = (await repository.attachmentsFor(copy.id)).single;
-      expect(copiedFile.localPath, isNot(originalFile.localPath));
-      expect(File(copiedFile.localPath).readAsStringSync(), 'saved');
+      final originalFile = File(
+        '${(await h.workspaceDir(sourceId)).path}/summary.md',
+      );
+      final copiedFile = File(
+        '${(await h.workspaceDir(copy.id)).path}/summary.md',
+      );
+      expect(copiedFile.path, isNot(originalFile.path));
+      expect(copiedFile.readAsStringSync(), 'saved');
       await repository.deleteConversation(deleteOriginal ? sourceId : copy.id);
       final surviving = deleteOriginal ? copied : original;
       expect(
@@ -61,9 +64,12 @@ void main() {
         contains(surviving.id),
       );
       expect(
-        File(deleteOriginal ? copiedFile.localPath : originalFile.localPath)
-            .readAsStringSync(),
+        (deleteOriginal ? copiedFile : originalFile).readAsStringSync(),
         'saved',
+      );
+      expect(
+        (deleteOriginal ? originalFile : copiedFile).existsSync(),
+        isFalse,
       );
     });
   }

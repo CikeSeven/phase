@@ -55,14 +55,14 @@ void main() {
     await tapProviderControl(tester, keyed('test-provider'));
     expect(find.text(const AuthFailure('').userMessage), findsOneWidget);
     expect(
-      tester.widget<FilledButton>(keyed('test-provider')).onPressed,
+      tester.widget<OutlinedButton>(keyed('test-provider')).onPressed,
       isNotNull,
     );
     harness.provider.listModelsHandler = () async => const [];
     await tapProviderControl(tester, keyed('test-provider'));
-    expect(find.text('已获取 0 个模型'), findsOneWidget);
+    expect(find.text('已连接 · 获取到 0 个模型'), findsOneWidget);
     await searchModels(tester, 'manual');
-    expect(tester.widget<Checkbox>(keyed('enabled-manual')).value, isTrue);
+    expect(modelEnabledValue(tester, 'manual'), isTrue);
     await settleProviderAutoSave(tester);
     final saved = (await tester.runAsync(harness.repository.listProfiles))!
         .single;

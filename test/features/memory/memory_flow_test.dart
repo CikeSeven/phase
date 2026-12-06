@@ -183,6 +183,7 @@ void main() {
       );
     }
 
+    h.onConfirmation = (_) async => ToolDecision.approved;
     h.provider.turns.addAll([narrowedScope(), textTurn('范围不足')]);
     await h.controller().send('保存记忆');
     expect(await MemoryRepository(h.database).watch().first, isEmpty);

@@ -10,6 +10,7 @@ import 'package:image/image.dart' as img;
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/features/chat/thinking_panel.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/features/tools/tool_card.dart';
@@ -215,9 +216,7 @@ void main() {
               ),
             );
             expect(added.color.g, greaterThan(added.color.r));
-            final foreground = Theme.of(tester.element(find.byType(ToolCard)))
-                .colorScheme
-                .onSurface;
+            final foreground = tester.element(find.byType(ToolCard)).qy.addInk;
             final luminances = [
               added.color.computeLuminance(),
               foreground.computeLuminance(),
@@ -276,8 +275,8 @@ void main() {
             await tester.ensureVisible(copy);
             await tester.pumpAndSettle();
             expect(copy.hitTestable(), findsOneWidget);
-            expect(tester.getSize(copy).width, greaterThanOrEqualTo(48));
-            expect(tester.getSize(copy).height, greaterThanOrEqualTo(48));
+            expect(tester.getSize(copy).width, greaterThanOrEqualTo(44));
+            expect(tester.getSize(copy).height, greaterThanOrEqualTo(44));
           }
           await tester.ensureVisible(toggle);
           await tester.pumpAndSettle();

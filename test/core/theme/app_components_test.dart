@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/brand_colors.dart';
@@ -60,7 +61,7 @@ void main() {
           find.descendant(of: finder, matching: find.byType(Container)),
         );
         expect((container.decoration! as BoxDecoration).border, isNull);
-        expect(tester.getSize(finder), const Size.square(48));
+        expect(tester.getSize(finder), const Size.square(36));
       }
       expect(tester.takeException(), isNull);
     });
@@ -230,23 +231,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('顶栏分隔线默认保留，页面可显式关闭', (tester) async {
+  testWidgets('顶栏分隔线默认关闭，页面可显式开启', (tester) async {
     const defaultBar = AppTopBar(title: Text('默认'));
     const defaultScaffold = AppScaffold(title: '默认', body: SizedBox.shrink());
-    expect(defaultBar.showDivider, isTrue);
-    expect(defaultScaffold.showAppBarDivider, isTrue);
+    expect(defaultBar.showDivider, isFalse);
+    expect(defaultScaffold.showAppBarDivider, isFalse);
 
     await _pumpPage(
       tester,
       size: const Size(360, 640),
       home: const AppScaffold(
-        title: '无分隔线',
-        showAppBarDivider: false,
+        title: '有分隔线',
+        showAppBarDivider: true,
         body: SizedBox.shrink(),
       ),
     );
     final bar = tester.widget<AppTopBar>(find.byType(AppTopBar));
-    expect(bar.showDivider, isFalse);
+    expect(bar.showDivider, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -273,8 +274,8 @@ void main() {
     );
     await tester.tap(find.text('打开第二页'));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Symbols.arrow_back), findsOneWidget);
-    await tester.tap(find.byIcon(Symbols.arrow_back));
+    expect(find.byIcon(LucideIcons.arrowLeft), findsOneWidget);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
     await tester.pumpAndSettle();
     expect(find.text('主页'), findsOneWidget);
     expect(find.text('可返回的内容'), findsNothing);

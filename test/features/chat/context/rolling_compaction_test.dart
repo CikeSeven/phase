@@ -123,7 +123,7 @@ void main() {
       factory: (_, _) => provider,
     );
     provider.prepareFile = () async {
-      final directory = h.artifactsDir(h.conversationId()!);
+      final directory = await h.workspaceDir(h.conversationId()!);
       await directory.create(recursive: true);
       await File('${directory.path}/source.txt')
           .writeAsString('reference content\n' * 250);

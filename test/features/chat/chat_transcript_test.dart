@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/symbols.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/features/chat/chat_transcript.dart';
@@ -118,9 +119,19 @@ void main() {
   }
 
   ScrollPosition position(WidgetTester tester, {String id = 'first'}) => tester
-      .widget<ListView>(find.byKey(ValueKey('transcript-$id')))
+      .widget<CustomScrollView>(find.byKey(ValueKey('transcript-$id')))
       .controller!
       .position;
+
+  /// 回看后轻朝最新消息方向滚动以浮现巧月「回到底部」按钮。
+  Future<void> nudgeTowardLatest(
+    WidgetTester tester, {
+    String id = 'first',
+    double dy = -80,
+  }) async {
+    await tester.drag(find.byKey(ValueKey('transcript-$id')), Offset(0, dy));
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('首次进入长会话定位真实末端，并惰性创建消息', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
@@ -165,9 +176,10 @@ void main() {
 
     await tester.drag(
       find.byKey(const ValueKey('transcript-first')),
-      const Offset(0, 430),
+      const Offset(0, 600),
     );
     await tester.pumpAndSettle();
+    await nudgeTowardLatest(tester);
     final readingOffset = position(tester).pixels;
     expect(position(tester).extentAfter, greaterThan(96));
     expect(find.byTooltip('回到底部'), findsOneWidget);
@@ -273,7 +285,7 @@ void main() {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    // 思考内容远高于 160dp 的限高，内层一定有可滚范围。
+    // 思考内容远高于 180dp 的限高，内层一定有可滚范围。
     final longReasoning = List.generate(
       120,
       (index) => '推演第 $index 行',
@@ -395,6 +407,7 @@ void main() {
         const Offset(0, 1800),
       );
       await tester.pumpAndSettle();
+      await nudgeTowardLatest(tester, dy: -120);
       expect(find.byTooltip('回到底部'), findsOneWidget);
       final updated = reply.withParts(
         text: '完整正文答案',
@@ -458,8 +471,8 @@ void main() {
         lessThan(viewport.bottom),
       );
       expect(position(tester).pixels, closeTo(oldOffset, 0.5));
-      // 思考内容限高 160：展开 300 行也只增加一个限高视口的滚动范围。
-      expect(position(tester).extentAfter, greaterThanOrEqualTo(160));
+      // 思考内容限高 180：展开 300 行也只增加一个限高视口的滚动范围。
+      expect(position(tester).extentAfter, greaterThanOrEqualTo(180));
       expect(position(tester).extentAfter, lessThan(400));
       expect(
         tester
@@ -470,9 +483,8 @@ void main() {
               ),
             )
             .height,
-        lessThanOrEqualTo(160),
+        lessThanOrEqualTo(180),
       );
-      expect(find.byTooltip('回到底部'), findsOneWidget);
 
       await pumpTranscript(tester, [
         ...history,
@@ -486,6 +498,10 @@ void main() {
       expect(position(tester).outOfRange, isFalse);
       await tester.tap(header);
       await tester.pumpAndSettle();
+      // 从标题上方朝最新消息方向轻滑，唤出回到底部按钮并一键归底。
+      await tester.dragFrom(const Offset(160, 80), const Offset(0, -40));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('回到底部'), findsOneWidget);
       await tester.tap(find.byTooltip('回到底部'));
       await tester.pumpAndSettle();
       expect(position(tester).extentAfter, lessThan(1));
@@ -523,6 +539,7 @@ void main() {
       const Offset(0, 500),
     );
     await tester.pumpAndSettle();
+    await nudgeTowardLatest(tester);
     expect(find.byTooltip('回到底部'), findsOneWidget);
 
     await pumpTranscript(
@@ -549,8 +566,9 @@ void main() {
         addTearDown(tester.view.reset);
         await pumpTranscript(tester, _history(), scale: 2, dark: dark);
         final transcript = find.byKey(const ValueKey('transcript-first'));
-        await tester.drag(transcript, const Offset(0, 450));
+        await tester.drag(transcript, const Offset(0, 600));
         await tester.pumpAndSettle();
+        await nudgeTowardLatest(tester, dy: -60);
 
         final button = find.byKey(const ValueKey('chat-scroll-to-bottom'));
         expect(find.text('回到底部'), findsNothing);
@@ -559,7 +577,7 @@ void main() {
           find.descendant(of: button, matching: find.byType(Text)),
           findsNothing,
         );
-        expect(find.byIcon(Symbols.arrow_downward), findsOneWidget);
+        expect(find.byIcon(LucideIcons.arrowDown), findsOneWidget);
         expect(tester.getSize(button), const Size.square(48));
         final viewport = tester.getRect(transcript);
         final bounds = tester.getRect(button);
@@ -577,9 +595,13 @@ void main() {
             hasFocusAction: true,
           ),
         );
-        final style = tester.widget<IconButton>(button).style!;
-        final background = style.backgroundColor!.resolve({})!;
-        final foreground = style.foregroundColor!.resolve({})!;
+        final qy = tester.element(button).qy;
+        final background = qy.surface;
+        final foreground = tester
+            .widget<IconButton>(button)
+            .style!
+            .foregroundColor!
+            .resolve({})!;
         final luminances = [
           background.computeLuminance(),
           Color.alphaBlend(foreground, background).computeLuminance(),

@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
-import 'package:phase/core/widgets/app_loading_indicator.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
@@ -40,19 +41,23 @@ void main() {
   Widget buildHarness({required Widget child, bool dark = false}) {
     return MaterialApp(
       theme: dark ? AppTheme.dark() : AppTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
+      ),
       home: Scaffold(
         body: ListView(padding: const EdgeInsets.all(16), children: [child]),
       ),
     );
   }
 
-  testWidgets('状态药丸徽标在各生命周期状态下的正确呈现', (tester) async {
-    for (final (status, expectedLabel, hasLoading) in [
-      (ToolCallStatus.executing, '执行中', true),
-      (ToolCallStatus.succeeded, '已完成', false),
-      (ToolCallStatus.failed, '已失败', false),
-      (ToolCallStatus.cancelled, '已取消', false),
-      (ToolCallStatus.rejected, '已拒绝', false),
+  testWidgets('状态文案在各生命周期状态下的正确呈现', (tester) async {
+    for (final (status, expectedMatcher) in [
+      (ToolCallStatus.executing, endsWith('秒')),
+      (ToolCallStatus.succeeded, equals('已完成')),
+      (ToolCallStatus.failed, equals('已失败')),
+      (ToolCallStatus.cancelled, equals('已取消')),
+      (ToolCallStatus.rejected, equals('已拒绝')),
     ]) {
       final record = createRecord(status: status);
       await tester.pumpWidget(buildHarness(child: ToolCard(record: record)));
@@ -60,41 +65,31 @@ void main() {
 
       final statusFinder = find.byKey(ValueKey('tool-status-${record.id}'));
       expect(statusFinder, findsOneWidget);
-      expect(tester.widget<Text>(statusFinder).data, expectedLabel);
-
-      if (hasLoading) {
-        expect(find.byType(AppLoadingIndicator), findsOneWidget);
-      } else {
-        expect(find.byType(AppLoadingIndicator), findsNothing);
-      }
+      expect(tester.widget<Text>(statusFinder).data, expectedMatcher);
     }
   });
 
-  testWidgets('单卡与连续组卡片的表面和圆角契约', (tester) async {
-    final record = createRecord();
-
-    // 单卡模式：带有 RoundedRectangleBorder
-    await tester.pumpWidget(
-      buildHarness(child: ToolCard(record: record, grouped: false)),
-    );
+  testWidgets('收起单行透明直落画布，运行中呈巧月圆角 14 抬升卡片', (tester) async {
+    final completed = createRecord(status: ToolCallStatus.succeeded);
+    await tester.pumpWidget(buildHarness(child: ToolCard(record: completed)));
     await tester.pump();
-    final singleMaterial = tester.widget<Material>(
-      find.byKey(ValueKey('tool-card-${record.id}')),
+    final collapsed = tester.widget<AnimatedContainer>(
+      find.byKey(ValueKey('tool-card-${completed.id}')),
     );
-    expect(singleMaterial.shape, isA<RoundedRectangleBorder>());
+    expect((collapsed.decoration! as BoxDecoration).color, Colors.transparent);
 
-    // 连续组卡片模式：shape 为 null，圆角由外层组控制
-    await tester.pumpWidget(
-      buildHarness(child: ToolCard(record: record, grouped: true)),
-    );
+    final running = createRecord(status: ToolCallStatus.executing);
+    await tester.pumpWidget(buildHarness(child: ToolCard(record: running)));
     await tester.pump();
-    final groupedMaterial = tester.widget<Material>(
-      find.byKey(ValueKey('tool-card-${record.id}')),
+    final elevated = tester.widget<AnimatedContainer>(
+      find.byKey(ValueKey('tool-card-${running.id}')),
     );
-    expect(groupedMaterial.shape, isNull);
+    final decoration = elevated.decoration! as BoxDecoration;
+    expect(decoration.color, QiaoyueColors.light.surface);
+    expect(decoration.borderRadius, AppRadius.cardAll);
   });
 
-  testWidgets('shell 命令的双视窗解耦（输入命令视窗与输出结果视窗）', (tester) async {
+  testWidgets('shell 命令在深色终端面板中展示工作目录、命令与输出并支持复制', (tester) async {
     final record = createRecord(
       toolName: 'shell',
       arguments: {'command': 'cat /etc/os-release', 'cwd': '/workspace'},
@@ -105,7 +100,7 @@ void main() {
     await tester.pump();
 
     final toggle = find.byKey(ValueKey('tool-toggle-${record.id}'));
-    expect(tester.getSize(toggle).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(toggle).height, greaterThanOrEqualTo(36));
 
     // 默认折叠：不显示输入与输出滚动区域
     expect(find.byKey(ValueKey('tool-arguments-${record.id}')), findsNothing);
@@ -115,20 +110,16 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
 
-    // 输入视窗：包含终端命令标签、复制命令按钮与等宽命令行
-    expect(find.text('终端命令'), findsOneWidget);
+    // 终端顶栏：工作目录、退出码、复制命令与复制输出按钮
+    expect(find.text('/workspace'), findsOneWidget);
+    expect(find.text('退出码 0'), findsOneWidget);
     expect(find.byTooltip('复制命令'), findsOneWidget);
-    final inputWidget = find.byKey(PageStorageKey('tool-input-${record.id}'));
-    expect(inputWidget, findsOneWidget);
-    expect(tester.getSize(inputWidget).height, lessThanOrEqualTo(240));
     expect(find.textContaining('cat /etc/os-release'), findsWidgets);
 
-    // 输出视窗：包含执行结果标签、复制输出按钮与输出文本
-    expect(find.text('执行结果'), findsOneWidget);
     final copyOutput = find.byTooltip('复制输出');
     expect(copyOutput, findsOneWidget);
-    expect(tester.getSize(copyOutput).width, greaterThanOrEqualTo(48));
-    expect(tester.getSize(copyOutput).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(copyOutput).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(copyOutput).height, greaterThanOrEqualTo(44));
 
     final outputWidget = find.byKey(PageStorageKey('tool-output-${record.id}'));
     expect(outputWidget, findsOneWidget);
@@ -159,7 +150,7 @@ void main() {
     expect(find.text('已复制输出'), findsOneWidget);
   });
 
-  testWidgets('执行失败时输出视窗明确标记为「错误输出」并采用错误色彩', (tester) async {
+  testWidgets('执行失败时终端面板明确标记为「执行失败」并采用错误色彩', (tester) async {
     final record = createRecord(
       toolName: 'shell',
       status: ToolCallStatus.failed,
@@ -175,11 +166,11 @@ void main() {
     await tester.tap(find.byKey(ValueKey('tool-toggle-${record.id}')));
     await tester.pumpAndSettle();
 
-    expect(find.text('错误输出'), findsOneWidget);
+    expect(find.text('执行失败'), findsOneWidget);
     final resultText = tester.widget<Text>(
       find.byKey(ValueKey('tool-result-${record.id}')),
     );
-    expect(resultText.style?.color, isNotNull);
+    expect(resultText.style?.color, QiaoyueColors.dark.err);
   });
 
   testWidgets('文件 Diff 视窗与统计徽标正确呈现', (tester) async {
@@ -201,11 +192,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(ToolDiffView), findsOneWidget);
-    // 验证头部右侧具有红绿区分的增删行数数字
+    // 验证头部右侧具有增删行数统计
     expect(find.text('+1'), findsOneWidget);
     expect(find.text('−1'), findsOneWidget);
-    // 验证已删除展开区内的多余操作栏和复制差异按钮
-    expect(find.byTooltip('复制差异'), findsNothing);
+    expect(find.byTooltip('复制差异'), findsOneWidget);
   });
 
   testWidgets('存储错误告警横幅（storageError）结构化展示', (tester) async {
@@ -275,19 +265,19 @@ void main() {
       await tester.pump();
 
       final toggle = find.byKey(ValueKey('tool-toggle-${record.id}'));
-      expect(tester.getSize(toggle).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(toggle).height, greaterThanOrEqualTo(36));
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
 
       final copyButton = find.byTooltip('复制命令');
-      expect(tester.getSize(copyButton).width, greaterThanOrEqualTo(48));
-      expect(tester.getSize(copyButton).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(copyButton).width, greaterThanOrEqualTo(44));
+      expect(tester.getSize(copyButton).height, greaterThanOrEqualTo(44));
       expect(tester.takeException(), isNull);
     }
   });
 
-  testWidgets('文件预览与执行结果直接平铺无嵌套卡片，并具有代码语法高亮', (tester) async {
+  testWidgets('文件预览展示文件名与目录，并具有代码语法高亮', (tester) async {
     const fileCode =
         'import "dart:async";\n\nvoid main() {\n  final x = 42;\n}\n';
     final record = createRecord(
@@ -303,8 +293,8 @@ void main() {
     await tester.tap(find.byKey(ValueKey('tool-toggle-${record.id}')));
     await tester.pumpAndSettle();
 
-    // 验证标题为「文件内容」
-    expect(find.text('文件内容'), findsOneWidget);
+    // 验证顶部展示文件名与路径
+    expect(find.textContaining('main.dart', findRichText: true), findsWidgets);
 
     // 验证代码高亮组件存在
     final codeFinder = find.byKey(ValueKey('tool-result-${record.id}'));
@@ -318,8 +308,6 @@ void main() {
         span.children?.any((c) => c.style?.color != null) ?? false;
     expect(hasSyntaxColor, isTrue);
 
-    // 验证内部没有嵌套具有 BoxDecoration 边框背景的子卡片 Container
-    // 在 tool-output 单滚动视窗周围直接展示代码，充分释放手机屏幕宽度
     final outputScrollFinder = find.byKey(
       PageStorageKey('tool-output-${record.id}'),
     );

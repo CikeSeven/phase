@@ -28,12 +28,17 @@ import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/features/chat/chat_controller.dart';
+import 'package:phase/features/chat/model_retry.dart';
 import 'package:phase/features/chat/model_selection.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
+import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/openai_completions/openai_completions_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/fake_channel_driver.dart';
+import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
 
 /// 可控的协议实现：按需产出类型化事件流。
@@ -91,6 +96,20 @@ void main() {
     fakeProvider = _FakeAiProvider(ApiProtocol.openaiCompletions);
     container = ProviderContainer(
       overrides: [
+        conversationTitleGeneratorProvider.overrideWith((ref) async => null),
+        modelRetryPolicyProvider.overrideWith(
+          (ref) => const ModelRetryPolicy(maxRetries: 0),
+        ),
+        channelDriverProvider.overrideWith((ref) {
+          final driver = FakeChannelDriver();
+          ref.onDispose(() => unawaited(driver.dispose()));
+          return driver;
+        }),
+        commandChannelDriverProvider.overrideWith((ref) {
+          final driver = FakeCommandChannelDriver();
+          ref.onDispose(() => unawaited(driver.dispose()));
+          return driver;
+        }),
         modelCatalogProvider.overrideWith((ref) async => ModelCatalog.empty),
         sharedPreferencesProvider.overrideWith((ref) => preferences),
         appDatabaseProvider.overrideWith((ref) => db),
@@ -157,6 +176,12 @@ void main() {
         .firstWhere((value) => value != null))!;
   }
 
+  List<ChatMessage> dialogueOf(Iterable<ChatMessage> messages) =>
+      messages.where((message) => message.role != ChatRole.system).toList();
+
+  List<ResolvedMessage> dialogueHistory(ChatRequest request) =>
+      request.messages.where((message) => !message.isRuntimeContext).toList();
+
   for (final reopen in [false, true]) {
     test('连续发送保持完整历史和父链（重新打开会话：$reopen）', () async {
       fakeProvider.streamFactory = () =>
@@ -179,13 +204,16 @@ void main() {
 
         expect(activeConversation(), conversationId);
         expect(thread.conversation.title, '问题1');
-        expect(thread.messages, hasLength(round * 2));
-        expect(thread.branch, hasLength(round * 2));
-        expect(thread.branch[round * 2 - 2].parentId, previousAnswerId);
-        expect(thread.branch.last.parentId, thread.branch[round * 2 - 2].id);
-        expect(thread.branch.last.text, '回答$round');
+        final dialogue = dialogueOf(thread.branch);
+        expect(dialogueOf(thread.messages), hasLength(round * 2));
+        expect(dialogue, hasLength(round * 2));
+        expect(dialogue[round * 2 - 2].parentId, previousAnswerId);
+        expect(dialogue.last.text, '回答$round');
+        for (var i = 1; i < thread.branch.length; i++) {
+          expect(thread.branch[i].parentId, thread.branch[i - 1].id);
+        }
 
-        final history = fakeProvider.lastRequest!.messages;
+        final history = dialogueHistory(fakeProvider.lastRequest!);
         expect(
           history.map(
             (message) => (
@@ -211,7 +239,10 @@ void main() {
     await controller().send('问题');
     final conversationId = activeConversation()!;
     final before = await threadOf(conversationId);
-    expect(before.branch.map((message) => message.text), ['问题', '第一次回答']);
+    expect(dialogueOf(before.branch).map((message) => message.text), [
+      '问题',
+      '第一次回答',
+    ]);
 
     fakeProvider.streamFactory = () =>
         Stream.fromIterable(textResponse('第二次回答'));
@@ -219,17 +250,29 @@ void main() {
 
     final after = await threadOf(conversationId);
     // 当前分支只剩新回答；旧回答仍在消息树里（同级分支）。
-    expect(after.branch.map((message) => message.text), ['问题', '第二次回答']);
-    expect(after.messages, hasLength(3));
+    expect(dialogueOf(after.branch).map((message) => message.text), [
+      '问题',
+      '第二次回答',
+    ]);
+    expect(dialogueOf(after.messages), hasLength(3));
     expect(
       after.messages.where((message) => message.text == '第一次回答'),
       hasLength(1),
     );
-    // 两次回答挂在同一条用户消息下。
-    final parentId = after.branch.first.id;
-    expect(after.branch.last.parentId, parentId);
+    // 两次回答都挂在同一条用户消息子树下。
+    final userId = after.branch.first.id;
+    String rootOf(ChatMessage message) {
+      final byId = {for (final item in after.messages) item.id: item};
+      var current = message;
+      while (current.parentId != null) {
+        current = byId[current.parentId!]!;
+      }
+      return current.id;
+    }
+
+    expect(rootOf(after.branch.last), userId);
     final old = after.messages.firstWhere((message) => message.text == '第一次回答');
-    expect(old.parentId, parentId);
+    expect(rootOf(old), userId);
   });
 
   test('复制会话：副本保留全部消息与分支，原会话不变', () async {
@@ -244,15 +287,18 @@ void main() {
 
     final copy = await threadOf(copyId);
     expect(copy.conversation.title, '问题（副本）');
-    expect(copy.messages, hasLength(2));
-    expect(copy.branch.map((message) => message.text), ['问题', '回答']);
+    expect(copy.messages, hasLength(source.messages.length));
+    expect(dialogueOf(copy.branch).map((message) => message.text), [
+      '问题',
+      '回答',
+    ]);
     // 副本里的消息 id 与父链都是新的，但指向关系一致。
     expect(copy.branch.last.id, isNot(source.branch.last.id));
-    expect(copy.branch.last.parentId, copy.branch.first.id);
+    expect(copy.branch.last.parentId, copy.branch[copy.branch.length - 2].id);
 
     // 原会话不受影响。
     final unchanged = await threadOf(sourceId);
-    expect(unchanged.messages, hasLength(2));
+    expect(unchanged.messages, hasLength(source.messages.length));
     expect(unchanged.branch.last.id, source.branch.last.id);
   });
 
@@ -308,7 +354,7 @@ void main() {
     expect(copiedImage.id, isNot(image.id));
     expect(copiedImage.conversationId, copyId);
     expect(await File(copiedImage.localPath).readAsBytes(), [1, 2, 3]);
-    expect((await threadOf(copyId)).branch, hasLength(4));
+    expect(dialogueOf((await threadOf(copyId)).branch), hasLength(4));
   });
 
   test('文档附件用抽取文本参与请求，失败时如实告知', () async {
@@ -328,7 +374,9 @@ void main() {
       attachments: [pdf.withExtraction(extractedTextPath: extractedPath)],
     );
     // 请求消息里既有附件文本也有用户正文：拼起来看内容。
-    String userText(ChatRequest request) => request.messages.last.parts
+    String userText(ChatRequest request) => request.messages
+        .lastWhere((message) => message.role == ChatRole.user)
+        .parts
         .whereType<ResolvedText>()
         .map((part) => part.text)
         .join('\n');
@@ -413,11 +461,16 @@ void main() {
 
     await controller().selectAssistant(assistant.id);
     await controller().send('你好');
+    expect(fakeProvider.lastRequest!.systemPrompt, '只回答与代码有关的问题。');
     expect(
-      fakeProvider.lastRequest!.systemPrompt,
-      startsWith('只回答与代码有关的问题。\n'),
+      fakeProvider.lastRequest!.messages
+          .where((m) => m.isRuntimeContext)
+          .expand((m) => m.parts)
+          .whereType<ResolvedText>()
+          .map((p) => p.text)
+          .join('\n'),
+      contains('list_apps'),
     );
-    expect(fakeProvider.lastRequest!.systemPrompt, contains('list_apps'));
 
     final repository = await container.read(
       conversationRepositoryProvider.future,
@@ -579,18 +632,19 @@ void main() {
     fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('新回答'));
     await controller().send('新问题');
     final thread = await threadOf(conversationId);
-    expect(thread.messages, hasLength(6));
-    expect(thread.branch.map((message) => message.text), [
+    final dialogue = dialogueOf(thread.branch);
+    expect(dialogueOf(thread.messages), hasLength(6));
+    expect(dialogue.map((message) => message.text), [
       '问题1',
       '回答1',
       '新问题',
       '新回答',
     ]);
-    expect(thread.branch[2].parentId, first.currentMessageId);
+    expect(dialogue[2].parentId, first.currentMessageId);
     expect(
-      fakeProvider.lastRequest!.messages.map(
-        (message) => message.parts.whereType<ResolvedText>().single.text,
-      ),
+      dialogueHistory(
+        fakeProvider.lastRequest!,
+      ).map((message) => message.parts.whereType<ResolvedText>().single.text),
       ['问题1', '回答1', '新问题'],
     );
   });
@@ -686,11 +740,12 @@ void main() {
 
     // 节流写库后可见流式中间内容，状态为 streaming。
     var thread = await threadOf(conversationId);
-    expect(thread.branch, hasLength(2));
-    expect(thread.branch.first.role, ChatRole.user);
-    expect(thread.branch.first.text, text);
-    expect(thread.branch.last.status, MessageStatus.streaming);
-    expect(thread.branch.last.text, '你好，我是');
+    final streamingDialogue = dialogueOf(thread.branch);
+    expect(streamingDialogue, hasLength(2));
+    expect(streamingDialogue.first.role, ChatRole.user);
+    expect(streamingDialogue.first.text, text);
+    expect(streamingDialogue.last.status, MessageStatus.streaming);
+    expect(streamingDialogue.last.text, '你好，我是');
 
     chunks.add(const TextDelta(partId: 'text_0', text: '相月'));
     chunks.add(
@@ -713,10 +768,11 @@ void main() {
     // 请求上下文只带当前分支的已完成消息（用户消息），不含空回答占位。
     final request = fakeProvider.lastRequest!;
     expect(request.modelId, 'model-a');
-    expect(request.messages, hasLength(1));
-    expect(request.messages.single.role, ChatRole.user);
+    final requestDialogue = dialogueHistory(request);
+    expect(requestDialogue, hasLength(1));
+    expect(requestDialogue.single.role, ChatRole.user);
     expect(
-      request.messages.single.parts.whereType<ResolvedText>().single.text,
+      requestDialogue.single.parts.whereType<ResolvedText>().single.text,
       text,
     );
   });
@@ -908,7 +964,8 @@ void main() {
       }
       await send;
       await chunks.close();
-      final message = (await threadOf(activeConversation()!)).branch.last;
+      final message = (await threadOf(activeConversation()!)).branch
+          .lastWhere((item) => item.role == ChatRole.assistant);
       final reasoning = message.parts.whereType<ReasoningPart>().single;
       expect(reasoning.durationMs, greaterThan(0));
       expect(message.thinkingDurationMs, reasoning.durationMs);
@@ -958,7 +1015,7 @@ void main() {
 
     chunks.add(const PartStart(partId: 'text_0', kind: PartKind.text));
     chunks.add(const TextDelta(partId: 'text_0', text: '部分内容'));
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await waitUntil(() => state().streamingParts.isNotEmpty);
 
     controller().stop();
     await sendFuture;
@@ -1079,19 +1136,25 @@ void main() {
 
     await controller().send('你好');
     var thread = await threadOf(activeConversation()!);
-    var answer = thread.branch.last;
+    var answer = thread.branch.lastWhere((m) => m.role == ChatRole.assistant);
+    var notice = thread.branch.last;
     expect(answer.status, MessageStatus.failed);
     expect(answer.text, contains('半句'));
-    expect(answer.text, contains('请求过于频繁，请稍后再试'));
+    expect(notice.role, ChatRole.system);
+    expect(notice.status, MessageStatus.failed);
+    expect(notice.text, contains('请求过于频繁，请稍后再试'));
 
-    // 连接层异常同样映射成失败回答，而不是空气泡。
+    // 连接层异常同样映射成失败回答与系统失败提示，而不是空气泡。
     fakeProvider.streamFactory = () =>
         Stream<ChatChunk>.error(const ServerFailure('boom'));
     await controller().send('再来');
     thread = await threadOf(activeConversation()!);
-    answer = thread.branch.last;
+    answer = thread.branch.lastWhere((m) => m.role == ChatRole.assistant);
+    notice = thread.branch.last;
     expect(answer.status, MessageStatus.failed);
-    expect(answer.text, contains('服务商暂时不可用'));
+    expect(notice.role, ChatRole.system);
+    expect(notice.status, MessageStatus.failed);
+    expect(notice.text, contains('服务暂时不可用'));
   });
 
   test('流空跑结束标记 failed 并给出空响应提示', () async {

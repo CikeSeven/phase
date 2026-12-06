@@ -7,9 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
-import 'package:material_loading_indicator/loading_indicator.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/app.dart';
+import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/models/model_catalog.dart';
@@ -27,10 +27,14 @@ import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/chat_send_button.dart';
 import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/chat/model_selection.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
+import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/fake_channel_driver.dart';
+import '../support/fake_command_channel_driver.dart';
 import '../support/fake_secure_storage.dart';
 
 /// 界面联调用的可控协议实现：事件由测试逐条推送。
@@ -66,12 +70,10 @@ void main() {
       hexKey: '0123456789abcdef' * 4,
       background: false,
     );
-    final keys = SecureKeyStorage(
-      FakeSecureStorage({'api_key_p1': 'test-only'}),
-    );
+    final keys = SecureKeyStorage(FakeSecureStorage());
     final provider = _FlowProvider();
     await tester.runAsync(() async {
-      await ProviderProfileRepository(db, keys).createProfile(
+      final profile = await ProviderProfileRepository(db, keys).createProfile(
         name: '界面联调',
         baseUrl: 'https://example.invalid/v1',
         protocol: ApiProtocol.openaiCompletions,
@@ -84,11 +86,23 @@ void main() {
           ),
         ],
       );
+      await keys.write(profile.id, 'test-only');
     });
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
     final container = ProviderContainer(
       overrides: [
+        conversationTitleGeneratorProvider.overrideWith((ref) async => null),
+        channelDriverProvider.overrideWith((ref) {
+          final driver = FakeChannelDriver();
+          ref.onDispose(() => unawaited(driver.dispose()));
+          return driver;
+        }),
+        commandChannelDriverProvider.overrideWith((ref) {
+          final driver = FakeCommandChannelDriver();
+          ref.onDispose(() => unawaited(driver.dispose()));
+          return driver;
+        }),
         modelCatalogProvider.overrideWith((ref) async => ModelCatalog.empty),
         sharedPreferencesProvider.overrideWith((ref) => preferences),
         appDatabaseProvider.overrideWith((ref) => db),
@@ -126,13 +140,16 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '帮我安排今天的任务');
     await tester.pump();
     final sendRect = tester.getRect(find.byType(ChatSendButton));
-    expect(sendRect.size, const Size.square(56));
+    expect(sendRect.size, const Size.square(44));
     await tester.tap(find.byTooltip('发送'));
     await _until(tester, () => provider.requests.length == 1);
     expect(provider.requests.single.modelId, 'reasoning-test');
     expect(find.byTooltip('会话工作区'), findsOneWidget);
     expect(
-      provider.requests.single.messages.last.parts
+      provider.requests.single.messages
+          .where((message) => message.role == ChatRole.user)
+          .single
+          .parts
           .whereType<ResolvedText>()
           .single
           .text,
@@ -140,15 +157,16 @@ void main() {
     );
     expect(find.byTooltip('停止生成'), findsOneWidget);
     expect(tester.getRect(find.byType(ChatSendButton)), sendRect);
-    expect(find.byType(LoadingIndicator), findsOneWidget);
-    final stopButton = tester.widget<IconButton>(
+    final sendContainer = tester.widget<AnimatedContainer>(
       find.descendant(
         of: find.byType(ChatSendButton),
-        matching: find.byType(IconButton),
+        matching: find.byType(AnimatedContainer),
       ),
     );
-    expect(stopButton.isSelected, isNull);
-    expect(stopButton.style!.shape!.resolve({}), isA<StadiumBorder>());
+    expect(
+      (sendContainer.decoration! as BoxDecoration).borderRadius,
+      AppRadius.controlAll,
+    );
 
     provider.response!.add(
       const PartStart(partId: 'reasoning_0', kind: PartKind.reasoning),
@@ -204,16 +222,16 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('发送'));
     await _until(tester, () => provider.requests.length == 2);
-    expect(provider.requests.last.messages.map((message) => message.role), [
+    final dialogueMessages = provider.requests.last.messages
+        .where((message) => message.role != ChatRole.system)
+        .toList();
+    expect(dialogueMessages.map((message) => message.role), [
       ChatRole.user,
       ChatRole.assistant,
       ChatRole.user,
     ]);
     expect(
-      provider.requests.last.messages[1].parts
-          .whereType<ResolvedText>()
-          .single
-          .text,
+      dialogueMessages[1].parts.whereType<ResolvedText>().single.text,
       firstAnswer.text,
     );
     provider.response!.add(
@@ -235,14 +253,14 @@ void main() {
         .message;
     expect(stoppedAnswer.text, '先整理材料，');
     expect(stoppedAnswer.status, MessageStatus.cancelled);
-    // 停止时保留已收内容，标记为已取消。
-    final stopped = await tester.runAsync(
+    // 停止时保留已收内容，标记为已取消（排除运行时上下文消息）。
+    final stopped = (await tester.runAsync(
       () => (db.select(
         db.messages,
       )..where((t) => t.conversationId.equals(conversationId))).get(),
-    );
+    ))!.where((row) => row.role != ChatRole.system).toList();
     expect(stopped, hasLength(4));
-    expect(stopped!.last.status, MessageStatus.cancelled);
+    expect(stopped.last.status, MessageStatus.cancelled);
     expect(
       decodeMessageParts(jsonDecode(stopped.last.partsJson))
           .whereType<TextPart>()

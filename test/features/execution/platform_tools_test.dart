@@ -11,16 +11,35 @@ import 'package:phase/data/models/execution_scope.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
+import 'package:phase/features/execution/platform_tools.dart';
+import 'package:phase/features/tools/file_tools.dart';
+import 'package:phase/features/tools/tool.dart';
 
 import '../../support/fake_channel_driver.dart';
 import '../tools/tool_loop_harness.dart';
+
+/// 构造挂载 ScopedFileTool 的测试环境（主注册表已切换为共享目录挂载，
+/// 本文件继续覆盖 ScopedFileTool 对授权 content:// URI 的路由与错误处理）。
+Future<ToolLoopHarness> _createScopedHarness() async {
+  late ToolLoopHarness harness;
+  ChannelDriver readDriver() => harness.container.read(channelDriverProvider);
+  harness = await ToolLoopHarness.create(
+    registry: ToolRegistry([
+      ScopedFileTool(const ReadFileTool(), readDriver),
+      ScopedFileTool(const WriteFileTool(), readDriver),
+      ScopedFileTool(const EditFileTool(), readDriver),
+      ScopedFileTool(const ListFilesTool(), readDriver),
+    ]),
+  );
+  return harness;
+}
 
 void main() {
   const root = 'content://fixture/tree/root';
   const document = '$root/document/notes.txt';
 
   test('授权文件的合法长中文名不会因内部副本前缀而读取失败', () async {
-    final h = await ToolLoopHarness.create();
+    final h = await _createScopedHarness();
     await h.container
         .read(settingsStorageProvider)
         .writeExecutionScope(const ExecutionScope(fileUris: [root]));
@@ -61,7 +80,7 @@ void main() {
   });
 
   test('原生临时文件丢失是读取失败：回填给 AI，不误报保存失败或停止任务', () async {
-    final h = await ToolLoopHarness.create();
+    final h = await _createScopedHarness();
     await h.container
         .read(settingsStorageProvider)
         .writeExecutionScope(const ExecutionScope(fileUris: [root]));
@@ -103,7 +122,7 @@ void main() {
   });
 
   test('外部文档经真实工具和仓储变成独立私有附件，范围固定且不启动设备服务', () async {
-    final h = await ToolLoopHarness.create();
+    final h = await _createScopedHarness();
     final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
     await h.container
         .read(settingsStorageProvider)
@@ -155,11 +174,17 @@ void main() {
     final result = jsonDecode(record.result!) as Map;
     expect(result['uri'], document);
     expect(result['text'], contains('AI Agent'));
-    expect(h.provider.requests.last.systemPrompt, contains(root));
+    final runtimeContextText = h.provider.requests.last.messages
+        .where((message) => message.isRuntimeContext)
+        .expand((message) => message.parts)
+        .whereType<ResolvedText>()
+        .map((part) => part.text)
+        .join('\n');
+    expect(runtimeContextText, contains(root));
   });
 
   test('外部授权图片读取后登记为图片附件并回填图片结果', () async {
-    final h = await ToolLoopHarness.create();
+    final h = await _createScopedHarness();
     final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
     await h.container
         .read(settingsStorageProvider)
@@ -210,7 +235,7 @@ void main() {
   });
 
   test('外部文件已经写入，预览文件丢失不改写实际结果或重新执行写入', () async {
-    final h = await ToolLoopHarness.create();
+    final h = await _createScopedHarness();
     final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
     h.onConfirmation = (_) async => ToolDecision.approved;
     var writes = 0;
@@ -258,7 +283,7 @@ void main() {
   });
 
   test('文件读取正常而数据库写入失败时明确报告对话保存失败', () async {
-    final h = await ToolLoopHarness.create();
+    final h = await _createScopedHarness();
     final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
     final source = File('${h.tempDir.path}/native-copy')
       ..writeAsStringSync('授权文件正文');
@@ -298,7 +323,7 @@ void main() {
   });
 
   test('确认后写外部文件，设置中途改变不更换运行范围；落库失败前的未知结果保留 URI', () async {
-    final h = await ToolLoopHarness.create();
+    final h = await _createScopedHarness();
     final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
     await h.container
         .read(settingsStorageProvider)
@@ -342,7 +367,7 @@ void main() {
     test(
       'external edit ${matches ? 'writes matched text with internal hash' : 'does not dispatch a write when text is missing'}',
       () async {
-        final h = await ToolLoopHarness.create();
+        final h = await _createScopedHarness();
         h.onConfirmation = (_) async => ToolDecision.approved;
         final driver =
             h.container.read(channelDriverProvider) as FakeChannelDriver;
@@ -417,7 +442,7 @@ void main() {
   test(
     'external read uses the same 1-based pagination as private files',
     () async {
-      final h = await ToolLoopHarness.create();
+      final h = await _createScopedHarness();
       final driver =
           h.container.read(channelDriverProvider) as FakeChannelDriver;
       final file = File('${h.tempDir.path}/native-copy')

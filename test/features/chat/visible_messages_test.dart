@@ -453,7 +453,7 @@ void main() {
           .toList();
       expect(bubbles, hasLength(2));
       // 一个回答区只有一个操作入口，不与用户气泡凑成两个。
-      expect(find.byTooltip('消息操作'), findsOneWidget);
+      expect(find.byKey(const ValueKey('copy-message')), findsOneWidget);
 
       final answer = bubbles.last.message;
       expect(joinedText(answer), '先读取文件文件里有三行');
@@ -564,7 +564,7 @@ void main() {
       expect(find.byType(GptMarkdown), findsNWidgets(2));
       expect(find.text('第一个回答', findRichText: true), findsOneWidget);
       expect(find.text('第二个回答', findRichText: true), findsOneWidget);
-      expect(find.byTooltip('消息操作'), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('copy-message')), findsNWidgets(2));
     });
 
     testWidgets('重新生成的新回答与旧回答分别是独立气泡', (tester) async {
@@ -680,7 +680,9 @@ void main() {
       await tester.pump();
       await _until(
         tester,
-        () => !harness.state().isGenerating,
+        () =>
+            harness.provider.requests.length == 2 &&
+            !harness.state().isGenerating,
         reason: '运行未收口',
       );
       await _settle(tester);
@@ -691,7 +693,7 @@ void main() {
           .toList();
       expect(bubbles, hasLength(2));
       expect(find.byType(ToolCard), findsOneWidget);
-      expect(find.byTooltip('消息操作'), findsOneWidget);
+      expect(find.byKey(const ValueKey('copy-message')), findsOneWidget);
       final answer = bubbles.last.message;
       expect(joinedText(answer), '先调用工具工具执行完了');
       expect(answer.parts.whereType<ToolCallPart>(), hasLength(1));
@@ -710,8 +712,10 @@ void main() {
       expect(card.top, greaterThanOrEqualTo(firstText.bottom - 1));
       expect(card.bottom, lessThanOrEqualTo(lastText.top + 1));
 
-      // 数据层不变：一次运行仍是一轮一条消息，工具结果消息留在分支里回填。
-      final branch = await harness.branch();
+      // 数据层不变：一次运行仍是一轮一条消息，工具结果消息留在分支里回填（排除运行时上下文消息）。
+      final branch = (await harness.branch())
+          .where((item) => item.role != ChatRole.system)
+          .toList();
       expect(branch.map((item) => item.role), [
         ChatRole.user,
         ChatRole.assistant,

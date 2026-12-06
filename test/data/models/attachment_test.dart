@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:phase/core/error/failure.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/attachment_storage.dart';
 import 'package:phase/data/models/attachment.dart';
@@ -73,16 +74,22 @@ void main() {
 
     await repository.deleteConversation(conversation.id);
 
-    expect(await repository.attachmentsFor(conversation.id), isEmpty);
+    expect(await db.select(db.attachments).get(), isEmpty);
+    await expectLater(
+      repository.attachmentsFor(conversation.id),
+      throwsA(isA<OperationFailure>()),
+    );
     expect(File(saved.localPath).existsSync(), isFalse);
   });
 
-  test('附件类型按名称还原，未登记的按文本处理', () {
+  test('附件类型按名称还原，未登记的按路径引用文件处理', () {
     expect(attachmentKindFromName('pdf'), AttachmentKind.pdf);
     expect(attachmentKindFromName('docx'), AttachmentKind.docx);
     expect(attachmentKindFromName('image'), AttachmentKind.image);
     expect(attachmentKindFromName('artifact'), AttachmentKind.artifact);
-    // 未登记的类型不冒充图片或文档。
-    expect(attachmentKindFromName('unknown'), AttachmentKind.text);
+    expect(attachmentKindFromName('file'), AttachmentKind.file);
+    expect(attachmentKindFromName('video'), AttachmentKind.video);
+    // 未登记的类型按路径引用文件处理，不冒充图片或文档。
+    expect(attachmentKindFromName('unknown'), AttachmentKind.file);
   });
 }

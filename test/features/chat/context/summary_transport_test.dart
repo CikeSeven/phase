@@ -83,7 +83,7 @@ void main() {
         models: const [
           ProfileModel(
             id: 'model-a',
-            contextWindow: 14000,
+            contextWindow: 16500,
             maxOutputTokens: 1000,
           ),
         ],

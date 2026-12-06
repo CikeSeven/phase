@@ -19,7 +19,6 @@ import 'package:phase/features/execution/execution_controller.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/data/models/tool_permission.dart';
-import 'package:phase/core/widgets/app_dropdown.dart';
 
 import '../../support/fake_channel_driver.dart';
 
@@ -56,7 +55,6 @@ void main() {
         ),
       ],
     );
-    addTearDown(router.dispose);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: harness.container,
@@ -73,6 +71,19 @@ void main() {
         ),
       ),
     );
+    // 在 ToolLoopHarness 的 tearDown 前先卸载组件树并在 FakeAsync 下推进 Drift 流关闭计时器。
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      router.dispose();
+      harness.container.dispose();
+      var closed = false;
+      unawaited(harness.database.close().then((_) => closed = true));
+      for (var i = 0; i < 40 && !closed; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    });
     await _settle(tester);
     return harness;
   }
@@ -102,13 +113,47 @@ void main() {
     await _settle(tester);
   }
 
-  File artifactFile(ToolLoopHarness harness) {
-    return File(
-      p.join(
-        harness.artifactsDir(harness.conversationId()!).path,
-        'summary.md',
-      ),
-    );
+  Future<String> waitForInlineConfirmation(
+    WidgetTester tester,
+    ToolLoopHarness harness, {
+    String? providerCallId,
+  }) async {
+    await _until(tester, () {
+      final confirmation = harness.container
+          .read(executionControllerProvider)
+          .confirmation;
+      if (confirmation == null) return false;
+      if (providerCallId != null &&
+          confirmation.record.providerCallId != providerCallId) {
+        return false;
+      }
+      return find
+          .byKey(ValueKey('tool-inline-detail-${confirmation.record.id}'))
+          .evaluate()
+          .isNotEmpty;
+    }, reason: '行内工具确认卡片未出现');
+    await _settle(tester);
+    return harness.container
+        .read(executionControllerProvider)
+        .confirmation!
+        .record
+        .id;
+  }
+
+  Future<void> openSheetFromInline(
+    WidgetTester tester,
+    String toolCallId,
+  ) async {
+    final detail = find.byKey(ValueKey('tool-inline-detail-$toolCallId'));
+    await tester.ensureVisible(detail);
+    await _settle(tester);
+    await tester.tap(detail);
+    await waitForPanel(tester);
+  }
+
+  Future<File> workspaceFile(ToolLoopHarness harness) async {
+    final dir = await harness.workspaceDir(harness.conversationId()!);
+    return File(p.join(dir.path, 'summary.md'));
   }
 
   testWidgets('前后台移交及关闭重开保持同一确认与原期限，不提前执行', (tester) async {
@@ -122,14 +167,15 @@ void main() {
       textTurn('保存完成'),
     ]);
     await send(tester, '保存摘要');
-    await waitForPanel(tester);
+    final toolCallId = await waitForInlineConfirmation(tester, harness);
+    await openSheetFromInline(tester, toolCallId);
     final pending = harness.container
         .read(executionControllerProvider)
         .confirmation!;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await _settle(tester);
     expect(find.byKey(const ValueKey('tool-confirmation-body')), findsNothing);
-    expect(artifactFile(harness).existsSync(), isFalse);
+    expect((await workspaceFile(harness)).existsSync(), isFalse);
     // paused 后不再绘帧，后台渲染树不表示面板仍然可见。
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -140,7 +186,14 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await waitForPanel(tester);
+    await _settle(tester);
+    // 聊天页处于前台时由行内卡片承接，不强行重弹底板；点击详情可按原期限重开。
+    expect(find.byKey(const ValueKey('tool-confirmation-body')), findsNothing);
+    expect(
+      harness.container.read(executionControllerProvider).confirmation,
+      same(pending),
+    );
+    await openSheetFromInline(tester, pending.record.id);
     expect(
       tester
           .widget<ToolConfirmationSheet>(find.byType(ToolConfirmationSheet))
@@ -157,8 +210,7 @@ void main() {
       harness.container.read(executionControllerProvider).confirmation,
       same(pending),
     );
-    await tester.tap(find.byKey(const ValueKey('reopen-tool-confirmation')));
-    await waitForPanel(tester);
+    await openSheetFromInline(tester, pending.record.id);
     expect(
       tester
           .widget<ToolConfirmationSheet>(find.byType(ToolConfirmationSheet))
@@ -168,7 +220,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('tool-confirm-allow')));
     await _until(tester, () => !harness.state().isGenerating, reason: '运行未结束');
-    expect(artifactFile(harness).existsSync(), isTrue);
+    expect((await workspaceFile(harness)).existsSync(), isTrue);
     expect((await harness.recordsByCall()).values, hasLength(1));
   });
 
@@ -203,41 +255,33 @@ void main() {
         textTurn('已完成'),
       ]);
       await send(tester, '依次打开应用');
-      await waitForPanel(tester);
+      final firstId = await waitForInlineConfirmation(
+        tester,
+        harness,
+        providerCallId: 'first-app',
+      );
+      await openSheetFromInline(tester, firstId);
       expect(dispatched, 0);
       if (scope == PermissionGrantScope.once) {
-        final selector = find.byType(AppDropdown<PermissionGrantScope>);
-        await tester.scrollUntilVisible(
-          selector,
-          100,
-          scrollable: find
-              .descendant(
-                of: find.byKey(const ValueKey('tool-confirmation-body')),
-                matching: find.byType(Scrollable),
-              )
-              .first,
-        );
-        await tester.pump();
-        await tester.tap(selector);
+        final onceOption = find.text('仅本次');
+        await tester.ensureVisible(onceOption);
         await _settle(tester);
-        await tester.tap(find.text('仅本次').last);
+        await tester.tap(onceOption);
         await _settle(tester);
       }
       await tester.tap(find.byKey(const ValueKey('tool-confirm-allow')));
       if (scope == PermissionGrantScope.once) {
-        await _until(
+        final secondId = await waitForInlineConfirmation(
           tester,
-          () =>
-              harness.container
-                  .read(executionControllerProvider)
-                  .confirmation
-                  ?.record
-                  .providerCallId ==
-              'second-app',
-          reason: '第二次确认未出现',
+          harness,
+          providerCallId: 'second-app',
         );
+        final rejectButton = find.byKey(
+          ValueKey('tool-inline-reject-$secondId'),
+        );
+        await tester.ensureVisible(rejectButton);
         await _settle(tester);
-        await tester.tap(find.byKey(const ValueKey('tool-confirm-reject')));
+        await tester.tap(rejectButton);
       }
       await _until(
         tester,
@@ -283,7 +327,7 @@ void main() {
     await waitForPanel(tester);
     await tester.tap(find.byKey(const ValueKey('tool-confirm-reject')));
     await _until(tester, () => !harness.state().isGenerating, reason: '运行未结束');
-    expect(artifactFile(harness).existsSync(), isFalse);
+    expect((await workspaceFile(harness)).existsSync(), isFalse);
     router.pop();
     await _settle(tester);
     expect(
@@ -301,19 +345,18 @@ void main() {
         toolName: 'write_file',
         arguments: writeArguments,
       ),
-      textTurn('已保存到产物目录'),
+      textTurn('已保存到工作区'),
     ]);
 
     await send(tester, '把摘要写成文件');
-    await waitForPanel(tester);
+    final toolCallId = await waitForInlineConfirmation(tester, harness);
+    await openSheetFromInline(tester, toolCallId);
 
-    // 面板内容：工具、动作摘要、真实参数、通道与剩余时间。
+    // 面板内容：工具、动作摘要、真实参数与剩余时间。
     // 工具卡片在等待确认时已进流，因此页面上同时有卡片与面板标题两处。
     expect(find.text('写入文件'), findsNWidgets(2));
     expect(tester.widget<AppSheet>(find.byType(AppSheet)).title, '写入文件');
-    // 动作摘要与目标都来自工具自己的描述，展示的是这次动作的真实内容。
-    expect(find.textContaining('写入文件「summary.md」'), findsWidgets);
-    expect(find.textContaining('执行通道：应用内'), findsOneWidget);
+    expect(find.textContaining('summary.md'), findsWidgets);
     expect(
       tester
           .widget<SelectableText>(
@@ -335,16 +378,16 @@ void main() {
       findsOneWidget,
     );
     // 未批准前不落盘。
-    expect(artifactFile(harness).existsSync(), isFalse);
+    expect((await workspaceFile(harness)).existsSync(), isFalse);
 
     await tester.tap(find.byKey(const ValueKey('tool-confirm-allow')));
     await _settle(tester);
 
-    final artifact = artifactFile(harness);
     // 文件创建早于异步写入完成；以运行收口作为核对内容的边界。
     await _until(tester, () => !harness.state().isGenerating, reason: '运行未收口');
-    expect(artifact.existsSync(), isTrue);
-    expect(artifact.readAsStringSync(), '# 摘要\n第一条');
+    final file = await workspaceFile(harness);
+    expect(file.existsSync(), isTrue);
+    expect(file.readAsStringSync(), '# 摘要\n第一条');
 
     // 运行已完成下一轮，工具记录为已完成的批准调用。
     await _settle(tester);
@@ -353,13 +396,13 @@ void main() {
     expect(record.decision, ToolDecision.approved);
     expect((await _run(harness)).status, RunStatus.completed);
 
-    // 批准落盘后，卡片展示路径与绿色新增内容，不重复成功回执。
+    // 批准落盘后，卡片展示路径、diff 统计与绿色新增内容，不重复成功回执。
     expect(find.byType(ToolCard), findsOneWidget);
     expect(
       tester
-          .widget<Text>(find.byKey(ValueKey('tool-status-${record.id}')))
+          .widget<Text>(find.byKey(ValueKey('tool-diff-added-${record.id}')))
           .data,
-      '已完成',
+      '+2',
     );
     expect(find.textContaining('已写入「summary.md」'), findsNothing);
     await tester.tap(find.byKey(ValueKey('tool-toggle-${record.id}')));
@@ -368,17 +411,6 @@ void main() {
     expect(find.byKey(const ValueKey('diff-added-0')), findsOneWidget);
     expect(find.textContaining('已写入「summary.md」'), findsNothing);
     expect(find.textContaining('{"path"'), findsNothing);
-
-    // 产物 chip 打开内容：文本类直接显示。
-    final attachmentId = record.artifacts.single;
-    await tester.tap(find.byKey(ValueKey('tool-artifact-$attachmentId')));
-    await _settle(tester);
-    final content = find.descendant(
-      of: find.byKey(const ValueKey('tool-artifact-content')),
-      matching: find.byType(SelectableText),
-    );
-    expect(content, findsOneWidget);
-    expect(tester.widget<SelectableText>(content).data, '# 摘要\n第一条');
   });
 
   testWidgets('拒绝后不执行动作，工具卡片显示已拒绝', (tester) async {
@@ -393,8 +425,11 @@ void main() {
     ]);
 
     await send(tester, '把摘要写成文件');
-    await waitForPanel(tester);
-    await tester.tap(find.byKey(const ValueKey('tool-confirm-reject')));
+    final toolCallId = await waitForInlineConfirmation(tester, harness);
+    final reject = find.byKey(ValueKey('tool-inline-reject-$toolCallId'));
+    await tester.ensureVisible(reject);
+    await _settle(tester);
+    await tester.tap(reject);
     await _settle(tester);
 
     await _until(tester, () => !harness.state().isGenerating, reason: '运行未收口');
@@ -402,7 +437,7 @@ void main() {
     final record = await _record(harness, 'call_1');
     expect(record.status, ToolCallStatus.rejected);
     expect(record.decision, ToolDecision.rejected);
-    expect(artifactFile(harness).existsSync(), isFalse);
+    expect((await workspaceFile(harness)).existsSync(), isFalse);
     expect(find.byType(ToolCard), findsOneWidget);
     expect(
       tester
@@ -426,7 +461,8 @@ void main() {
     );
 
     await send(tester, '把摘要写成文件');
-    await waitForPanel(tester);
+    final toolCallId = await waitForInlineConfirmation(tester, harness);
+    await openSheetFromInline(tester, toolCallId);
     await tester.tap(find.byKey(const ValueKey('tool-confirm-stop')));
     await _settle(tester);
 
@@ -437,7 +473,7 @@ void main() {
     );
     await _settle(tester);
     expect(harness.provider.requests, hasLength(1));
-    expect(artifactFile(harness).existsSync(), isFalse);
+    expect((await workspaceFile(harness)).existsSync(), isFalse);
     final run = await _run(harness);
     expect(run.status, RunStatus.stopped);
     expect(run.finishReason, RunFinishReason.cancelled);

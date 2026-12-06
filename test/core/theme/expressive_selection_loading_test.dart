@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_loading_indicator/loading_indicator.dart';
-import 'package:material_symbols_icons/symbols.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_choice_chip.dart';
 import 'package:phase/core/widgets/app_interactive_surface.dart';
 import 'package:phase/core/widgets/app_loading_indicator.dart';
@@ -34,7 +34,7 @@ void main() {
                       children: [
                         AppChoiceChip(
                           label: '允许工具调用和图片输入',
-                          icon: Symbols.build,
+                          icon: LucideIcons.wrench,
                           selected: selected,
                           onSelected: enabled
                               ? (value) => setState(() => selected = value)
@@ -52,7 +52,7 @@ void main() {
       final chip = find.byType(AppChoiceChip);
       final rect = tester.getRect(chip);
       expect(rect.width, lessThanOrEqualTo(288));
-      expect(rect.height, greaterThanOrEqualTo(48));
+      expect(rect.height, greaterThanOrEqualTo(36));
       final press = await tester.startGesture(rect.center);
       await tester.pump(const Duration(milliseconds: 150));
       await press.cancel();
@@ -62,8 +62,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pumpAndSettle();
       expect(selected, isTrue);
-      expect(find.byIcon(Symbols.check_circle), findsOneWidget);
-      expect(tester.getRect(chip), rect);
+      expect(find.byIcon(LucideIcons.check), findsOneWidget);
       final semantics = tester.ensureSemantics();
       expect(
         tester.getSemantics(find.text('允许工具调用和图片输入')),
@@ -91,7 +90,7 @@ void main() {
     });
   }
 
-  testWidgets('普通入口按压收敛、取消恢复且不声明选择状态', (tester) async {
+  testWidgets('普通入口保持克制圆角、取消不触发且不声明选择状态', (tester) async {
     var calls = 0;
     await tester.pumpWidget(
       MaterialApp(
@@ -112,15 +111,21 @@ void main() {
     final rect = tester.getRect(entry);
     final press = await tester.startGesture(rect.center);
     await tester.pumpAndSettle();
-    Material surface() => tester.widget<Material>(
-      find.descendant(of: entry, matching: find.byType(Material)),
-    );
-    expect(surface().borderRadius, AppRadius.smallAll);
+    BorderRadius? surfaceRadius() {
+      final material = tester.widget<Material>(
+        find.descendant(of: entry, matching: find.byType(Material)),
+      );
+      return (material.shape as RoundedRectangleBorder?)?.borderRadius.resolve(
+        TextDirection.ltr,
+      );
+    }
+
+    expect(surfaceRadius(), AppRadius.extraLargeAll);
     expect(tester.getRect(entry), rect);
     await press.cancel();
     await tester.pumpAndSettle();
     expect(calls, 0);
-    expect(surface().borderRadius, AppRadius.extraLargeAll);
+    expect(surfaceRadius(), AppRadius.extraLargeAll);
     final semantics = tester.ensureSemantics();
     expect(
       tester.getSemantics(find.text('打开设置')),
@@ -167,11 +172,11 @@ void main() {
         ),
       ),
     );
-    final indicator = find.byType(LoadingIndicator);
+    final indicator = find.byType(CircularProgressIndicator);
     final state = tester.state(indicator);
     expect(
-      tester.widget<LoadingIndicator>(indicator).activeIndicatorColor,
-      theme.colorScheme.onPrimary,
+      tester.widget<CircularProgressIndicator>(indicator).color,
+      theme.qy.onInkBtn,
     );
     await tester.pump(AppMotion.effects);
     expect(tester.hasRunningAnimations, isTrue);

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/app_elastic_switch.dart';
 import 'package:phase/data/models/mcp_server_profile.dart';
 import 'package:phase/data/repositories/mcp_server_repository.dart';
 import 'package:phase/features/mcp/assistant_mcp_section.dart';
@@ -13,6 +14,21 @@ import '../tools/tool_loop_harness.dart';
 import 'mcp_memory_transport.dart';
 
 void main() {
+  Future<void> scrollFormTo(WidgetTester tester, Finder finder) async {
+    await tester.scrollUntilVisible(
+      finder,
+      150,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView).last,
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+  }
+
   for (final size in [const Size(320, 640), const Size(640, 360)]) {
     testWidgets('MCP 表单 $size / 2x 字号，取消不保存，提交后可编辑', (tester) async {
       late ToolLoopHarness h;
@@ -55,6 +71,7 @@ void main() {
       await tester.pumpAndSettle();
       router.push('/new');
       await tester.pumpAndSettle();
+      await scrollFormTo(tester, find.byKey(const ValueKey('mcp-name')));
       await tester.enterText(find.byKey(const ValueKey('mcp-name')), '草稿');
       router.pop();
       await tester.pumpAndSettle();
@@ -64,11 +81,9 @@ void main() {
       expect(await repository.list(), isEmpty);
       router.push('/new');
       await tester.pumpAndSettle();
+      await scrollFormTo(tester, find.byKey(const ValueKey('mcp-name')));
       await tester.enterText(find.byKey(const ValueKey('mcp-name')), '样本服务');
-      // 传输选择器占位后，小屏/横屏下地址字段可能尚未进入懒加载视口；
-      // 路由页面存在多个 Scrollable，直接拖动表单列表。
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await tester.pumpAndSettle();
+      await scrollFormTo(tester, find.byKey(const ValueKey('mcp-endpoint')));
       await tester.enterText(
         find.byKey(const ValueKey('mcp-endpoint')),
         'https://mcp.test/mcp',
@@ -114,15 +129,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final row = find.byKey(ValueKey('mcp-enable-${profile.id}'));
     expect(
       tester
-          .widget<SwitchListTile>(
-            find.byKey(ValueKey('mcp-enable-${profile.id}')),
+          .widget<AppElasticSwitch>(
+            find.descendant(of: row, matching: find.byType(AppElasticSwitch)),
           )
           .value,
       isFalse,
     );
-    await tester.tap(find.byKey(ValueKey('mcp-enable-${profile.id}')));
+    await tester.tap(row);
     await tester.pumpAndSettle();
     expect(names, {profile.id});
     expect(find.text('执行策略'), findsNothing);
