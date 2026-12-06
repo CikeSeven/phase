@@ -257,14 +257,6 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                 ),
             ],
           ),
-        const SizedBox(height: 8),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text(
-            'API Key 只存在本机安全存储，不会同步、导出或出现在日志里。',
-            style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
-          ),
-        ),
       ],
     );
   }

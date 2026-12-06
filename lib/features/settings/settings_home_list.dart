@@ -1,0 +1,368 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/widgets/app_dialog.dart';
+import '../../../core/widgets/app_elastic_switch.dart';
+import '../../../core/widgets/app_option_sheet.dart';
+import '../../../core/widgets/app_sheet.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/models/media_generation.dart';
+import '../../data/models/permission_mode.dart';
+import '../../data/repositories/image_generation_repository.dart';
+import '../../data/repositories/mcp_server_repository.dart';
+import '../../data/repositories/media_generation_repository.dart';
+import '../../data/repositories/memory_repository.dart';
+import '../../data/repositories/provider_profile_repository.dart';
+import '../../data/repositories/skill_repository.dart';
+import '../../data/repositories/video_generation_repository.dart';
+import '../chat/chat_providers.dart';
+import '../commands/command_channels_controller.dart';
+import '../execution/execution_api.g.dart';
+import '../execution/execution_setup_controller.dart';
+import '../media_generation/media_generation_settings_dialog.dart';
+import '../tools/tool_permission_rules_controller.dart';
+import '../tools/tool_presentation.dart';
+import '../web_search/web_search_controller.dart';
+import '../workspace/workspace_controller.dart';
+import 'default_permission_mode_controller.dart';
+import 'default_permission_mode_sheet.dart';
+import 'theme_mode_controller.dart';
+import 'theme_mode_dialog.dart';
+
+/// 设置首页的六组实值分组卡片。
+///
+/// 副标题与状态徽章都取自各业务状态的实时值；执行通道状态在首次进入与
+/// 应用回到前台时重新检测，用户去系统设置授权后返回即可就地刷新。
+class SettingsHomeList extends ConsumerStatefulWidget {
+  const SettingsHomeList({super.key});
+
+  @override
+  ConsumerState<SettingsHomeList> createState() => _SettingsHomeListState();
+}
+
+class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Future.microtask(() {
+      if (!mounted) return;
+      unawaited(ref.read(executionSetupControllerProvider.notifier).load());
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(executionSetupControllerProvider.notifier).load());
+    }
+  }
+
+  Future<void> _openMediaSheet() async {
+    final imageRepo = ref.read(imageGenerationRepositoryProvider);
+    final videoRepo = ref.read(videoGenerationRepositoryProvider);
+    final selected = await showAppOptionSheet<MediaGenerationRepository>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final imageModel = imageRepo.read()?.target.modelId;
+        final videoModel = videoRepo.read()?.target.modelId;
+        return AppSheet(
+          title: '图像与视频',
+          scrollableChild: false,
+          fitContent: true,
+          child: QiaoyueGroupedCard(
+            children: [
+              QiaoyueSettingsRow(
+                icon: LucideIcons.image,
+                title: MediaGenerationKind.image.label,
+                subtitle: imageModel == null ? '未设置' : '当前：$imageModel',
+                onTap: () => Navigator.of(sheetContext).pop(imageRepo),
+              ),
+              QiaoyueSettingsRow(
+                icon: LucideIcons.video,
+                title: MediaGenerationKind.video.label,
+                subtitle: videoModel == null ? '未设置' : '当前：$videoModel',
+                onTap: () => Navigator.of(sheetContext).pop(videoRepo),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (selected == null || !mounted) return;
+    await showAppDialog<void>(
+      context: context,
+      builder: (_) => MediaGenerationSettingsDialog(repository: selected),
+    );
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final themeMode = ref.watch(themeModeControllerProvider);
+    final defaultPermissionMode = ref.watch(
+      defaultPermissionModeControllerProvider,
+    );
+    final providers = ref.watch(providerProfilesProvider).value ?? const [];
+    final modelCount = providers.fold<int>(
+      0,
+      (sum, item) => sum + item.models.length,
+    );
+    final assistants = ref.watch(assistantsProvider).value ?? const [];
+    final imageModel = ref
+        .watch(imageGenerationRepositoryProvider)
+        .read()
+        ?.target
+        .modelId;
+    final videoModel = ref
+        .watch(videoGenerationRepositoryProvider)
+        .read()
+        ?.target
+        .modelId;
+
+    final execState = ref.watch(executionSetupControllerProvider).value;
+    final capabilities = execState?.capabilities.value;
+    final accessibilityOk = capabilities?.accessibilityConnected ?? false;
+    final notificationsOk = capabilities?.notificationsAllowed ?? false;
+    final cmdState = ref.watch(commandChannelsControllerProvider).value;
+    final shizukuStatus = cmdState?.statuses
+        .where((s) => s.channel == 'shizuku')
+        .firstOrNull;
+    final shizukuReady =
+        (cmdState?.settings.shizuku ?? false) &&
+        shizukuStatus?.state == 'ready';
+    final rootEnabled = cmdState?.settings.root ?? false;
+
+    final pendingPermCount =
+        (!accessibilityOk ? 1 : 0) + (!shizukuReady && !rootEnabled ? 1 : 0);
+
+    final rules =
+        ref.watch(toolPermissionRulesControllerProvider).value ?? const [];
+    final env = ref.watch(runtimeEnvironmentProvider).value;
+    final envOp = ref.watch(environmentControllerProvider);
+    final envReady = env?.ready == true;
+    final envInstalled = env?.rootPath != null;
+
+    final mcpEntries = ref.watch(mcpServersProvider).value ?? const [];
+    final mcpEnabled = mcpEntries.where((e) => e.profile.enabled).length;
+    final mcpTools = mcpEntries.fold<int>(
+      0,
+      (sum, e) => sum + (e.profile.enabled ? e.tools.length : 0),
+    );
+    final skills = ref.watch(skillInstallationsProvider).value ?? const [];
+    final skillsEnabled = skills.where((s) => s.enabled).length;
+    final webSearch = ref.watch(webSearchControllerProvider).value?.settings;
+    final memories = ref.watch(memoriesProvider).value ?? const [];
+    final globalMemories = memories.where((m) => m.assistantId == null).length;
+
+    final providerSubtitle = providers.isEmpty
+        ? '尚未添加服务商'
+        : '${providers.length} 个服务商 · $modelCount 个模型';
+
+    final assistantSubtitle = assistants.isEmpty
+        ? '管理助手提示词与默认模型'
+        : '${assistants.length} 个 · 当前：${assistants.first.name}';
+
+    final mediaSubtitle =
+        '图像：${imageModel ?? '未设置'} · 视频：${videoModel ?? '未设置'}';
+
+    final rulesSubtitle = rules.isEmpty ? '使用默认执行规则' : '${rules.length} 条自定义规则';
+
+    final mcpSubtitle = mcpEntries.isEmpty
+        ? '未配置远程或本地服务'
+        : '$mcpEnabled 个已启用 · $mcpTools 个工具';
+
+    final skillsSubtitle = skills.isEmpty
+        ? '尚未导入技能'
+        : '${skills.length} 个，$skillsEnabled 个已启用';
+
+    final searchSubtitle = webSearch == null
+        ? '联网检索与搜索引擎'
+        : '默认：${webSearch.selected?.name ?? '未选择'} · 每次 ${webSearch.maxResults} 条来源';
+
+    final memorySubtitle = memories.isEmpty
+        ? '暂无长期记忆'
+        : '${memories.length} 条 · 全局 $globalMemories 条';
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      children: [
+        const QiaoyueSectionHeader(title: '模型与助手'),
+        const SizedBox(height: 8),
+        QiaoyueGroupedCard(
+          children: [
+            QiaoyueSettingsRow(
+              icon: LucideIcons.cloud,
+              title: '服务商与模型',
+              subtitle: providerSubtitle,
+              onTap: () => context.push('/settings/providers'),
+            ),
+            QiaoyueSettingsRow(
+              icon: LucideIcons.bot,
+              title: '助手',
+              subtitle: assistantSubtitle,
+              onTap: () => context.push('/assistants'),
+            ),
+            QiaoyueSettingsRow(
+              icon: LucideIcons.image,
+              title: '图像与视频',
+              subtitle: mediaSubtitle,
+              onTap: _openMediaSheet,
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        const QiaoyueSectionHeader(title: '执行与设备'),
+        const SizedBox(height: 8),
+        QiaoyueGroupedCard(
+          children: [
+            QiaoyueSettingsRow(
+              icon: LucideIcons.hand,
+              title: '执行与权限',
+              subtitle: 'Shizuku · 无障碍服务 · Root',
+              trailing: pendingPermCount > 0
+                  ? QiaoyueStatusPill(
+                      label: '$pendingPermCount 项待授权',
+                      tone: QiaoyuePillTone.warning,
+                    )
+                  : null,
+              onTap: () => context.push('/settings/execution'),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-default-permission-mode'),
+              icon: permissionModeIcon(defaultPermissionMode),
+              title: '默认权限',
+              subtitle: defaultPermissionMode.description,
+              trailingText: defaultPermissionMode.label,
+              onTap: () =>
+                  unawaited(showDefaultPermissionModeSheet(context, ref)),
+            ),
+            QiaoyueSettingsRow(
+              icon: LucideIcons.shield,
+              title: '工具规则',
+              subtitle: rulesSubtitle,
+              onTap: () => context.push('/settings/execution/tool-rules'),
+            ),
+            QiaoyueSettingsRow(
+              icon: LucideIcons.bell,
+              title: '任务通知',
+              subtitle: '后台任务完成或需要确认时提醒',
+              showChevron: false,
+              trailing: AppElasticSwitch(
+                value: notificationsOk,
+                onChanged: (_) => unawaited(
+                  ref
+                      .read(executionSetupControllerProvider.notifier)
+                      .openPermission(PermissionScreen.notifications),
+                ),
+              ),
+              onTap: () => unawaited(
+                ref
+                    .read(executionSetupControllerProvider.notifier)
+                    .openPermission(PermissionScreen.notifications),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        const QiaoyueSectionHeader(title: '工作区'),
+        const SizedBox(height: 8),
+        QiaoyueGroupedCard(
+          children: [
+            QiaoyueSettingsRow(
+              icon: LucideIcons.terminal,
+              title: '环境设置',
+              subtitle: 'Ubuntu 24.04 ARM64',
+              trailing: QiaoyueStatusPill(
+                label: envOp.busy
+                    ? (envOp.uninstalling ? '卸载中' : '安装中')
+                    : envReady
+                    ? '已就绪'
+                    : envInstalled
+                    ? '未就绪'
+                    : '未安装',
+                tone: envOp.busy
+                    ? QiaoyuePillTone.progress
+                    : envReady
+                    ? QiaoyuePillTone.ready
+                    : envInstalled
+                    ? QiaoyuePillTone.warning
+                    : QiaoyuePillTone.neutral,
+              ),
+              onTap: () => context.push('/settings/workspaces'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        const QiaoyueSectionHeader(title: '扩展'),
+        const SizedBox(height: 8),
+        QiaoyueGroupedCard(
+          children: [
+            QiaoyueSettingsRow(
+              icon: LucideIcons.plug,
+              title: 'MCP 服务',
+              subtitle: mcpSubtitle,
+              onTap: () => context.push('/settings/extensions/mcp'),
+            ),
+            QiaoyueSettingsRow(
+              icon: LucideIcons.bookOpen,
+              title: 'Skills',
+              subtitle: skillsSubtitle,
+              onTap: () => context.push('/settings/extensions/skills'),
+            ),
+            QiaoyueSettingsRow(
+              icon: LucideIcons.globe,
+              title: '网页搜索',
+              subtitle: searchSubtitle,
+              onTap: () => context.push('/settings/web-search'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        const QiaoyueSectionHeader(title: '记忆'),
+        const SizedBox(height: 8),
+        QiaoyueGroupedCard(
+          children: [
+            QiaoyueSettingsRow(
+              icon: LucideIcons.bookmark,
+              title: '长期记忆',
+              subtitle: memorySubtitle,
+              onTap: () => context.push('/settings/memories'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        const QiaoyueSectionHeader(title: '通用'),
+        const SizedBox(height: 8),
+        QiaoyueGroupedCard(
+          children: [
+            QiaoyueSettingsRow(
+              icon: LucideIcons.palette,
+              title: '外观',
+              trailingText: themeModeLabel(themeMode),
+              onTap: () => context.push('/settings/appearance'),
+            ),
+            QiaoyueSettingsRow(
+              icon: LucideIcons.info,
+              title: '关于相月',
+              trailingText: '1.0.0 预览版',
+              onTap: () => context.push('/settings/appearance'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

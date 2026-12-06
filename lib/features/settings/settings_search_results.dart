@@ -6,7 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../chat/chat_providers.dart';
 import '../../../data/models/permission_mode.dart';
@@ -18,17 +17,14 @@ import '../web_search/web_search_controller.dart';
 import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
 
-/// 巧月设置搜索页：跨全部设置项与动态配置项检索，支持同义词与茜色高亮。
-class SettingsSearchPage extends ConsumerStatefulWidget {
-  const SettingsSearchPage({super.key});
+/// 设置搜索态的结果区：跨全部设置项与动态配置项检索，支持同义词与茜色高亮。
+///
+/// 输入框由设置首页顶栏持有，这里只按 [query] 渲染结果；打开结果前收起键盘，
+/// 返回设置页时不会因焦点恢复而重新弹出输入法。
+class SettingsSearchResults extends ConsumerWidget {
+  const SettingsSearchResults({required this.query, super.key});
 
-  @override
-  ConsumerState<SettingsSearchPage> createState() => _SettingsSearchPageState();
-}
-
-class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
-  final _controller = TextEditingController();
-  String _query = '';
+  final String query;
 
   static const _synonymGroups = <List<String>>[
     ['key', 'api key', 'apikey', '密钥', '令牌', '凭证', '凭据', 'token', 'bearer'],
@@ -59,12 +55,6 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     ['关于', '版本', '许可', '开源'],
   ];
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
   List<String> _expandTerms(String raw) {
     final normalized = raw.trim().toLowerCase();
     if (normalized.isEmpty) return const [];
@@ -79,7 +69,7 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     return terms.toList();
   }
 
-  List<_SearchEntry> _buildEntries() {
+  List<_SearchEntry> _buildEntries(BuildContext context, WidgetRef ref) {
     final providers = ref.watch(providerProfilesProvider).value ?? const [];
     final assistants = ref.watch(assistantsProvider).value ?? const [];
     final mcpServers = ref.watch(mcpServersProvider).value ?? const [];
@@ -279,8 +269,7 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     return entries;
   }
 
-  List<_SearchEntry> _filter(List<_SearchEntry> all) {
-    final trimmed = _query.trim();
+  List<_SearchEntry> _filter(List<_SearchEntry> all, String trimmed) {
     if (trimmed.isEmpty) {
       return all.where((e) => e.breadcrumb.startsWith('设置 ›')).take(8).toList();
     }
@@ -298,81 +287,72 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final qy = context.qy;
-    final all = _buildEntries();
-    final matches = _filter(all);
-    final trimmed = _query.trim();
+    final trimmed = query.trim();
+    final matches = _filter(_buildEntries(context, ref), trimmed);
 
-    return AppScaffold(
-      title: '搜索设置',
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: [
-          QiaoyueSearchBar(
-            controller: _controller,
-            autofocus: true,
-            hintText: '搜索设置',
-            onChanged: (value) => setState(() => _query = value),
-            onClear: () => setState(() => _query = ''),
+    void open(_SearchEntry item) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      final onTap = item.onTap;
+      if (onTap != null) {
+        onTap();
+      } else {
+        context.push(item.route!);
+      }
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text(
+            trimmed.isEmpty ? '常用入口' : '找到 ${matches.length} 项',
+            style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
           ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text(
-              trimmed.isEmpty ? '常用入口' : '找到 ${matches.length} 项',
-              style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
+        ),
+        const SizedBox(height: 8),
+        if (matches.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+            decoration: BoxDecoration(
+              color: qy.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: qy.line),
             ),
-          ),
-          const SizedBox(height: 8),
-          if (matches.isEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
-              decoration: BoxDecoration(
-                color: qy.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: qy.line),
-              ),
-              child: Column(
-                children: [
-                  Text(
-                    '未找到「$trimmed」相关设置',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: qy.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '可尝试搜索「密钥」「主题」「权限」「工作区」等关键词。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, color: qy.ink2),
-                  ),
-                ],
-              ),
-            )
-          else
-            QiaoyueGroupedCard(
+            child: Column(
               children: [
-                for (final item in matches)
-                  _SearchResultRow(
-                    entry: item,
-                    highlight: trimmed,
-                    onTap: item.onTap ?? () => context.push(item.route!),
+                Text(
+                  '未找到「$trimmed」相关设置',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
                   ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '可尝试搜索「密钥」「主题」「权限」「工作区」等关键词。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: qy.ink2),
+                ),
               ],
             ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text(
-              '同义词也会匹配：「key」「令牌」「凭证」都能找到这些项。',
-              style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
-            ),
+          )
+        else
+          QiaoyueGroupedCard(
+            children: [
+              for (final item in matches)
+                _SearchResultRow(
+                  entry: item,
+                  highlight: trimmed,
+                  onTap: () => open(item),
+                ),
+            ],
           ),
-        ],
-      ),
+      ],
     );
   }
 }

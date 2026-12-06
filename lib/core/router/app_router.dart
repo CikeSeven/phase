@@ -18,7 +18,6 @@ import '../../features/providers_config/provider_edit_page.dart';
 import '../../features/providers_config/providers_page.dart';
 import '../../features/settings/settings_appearance_page.dart';
 import '../../features/settings/settings_page.dart';
-import '../../features/settings/settings_search_page.dart';
 import '../../features/tools/run_recovery_page.dart';
 import '../../features/tools/tool_records_page.dart';
 import '../../features/execution/execution_settings_page.dart';
@@ -107,11 +106,6 @@ GoRouter appRouter(Ref ref) {
         pageBuilder: (context, state) =>
             materialPage(state, const SettingsPage()),
         routes: [
-          GoRoute(
-            path: 'search',
-            pageBuilder: (context, state) =>
-                materialPage(state, const SettingsSearchPage()),
-          ),
           GoRoute(
             path: 'appearance',
             pageBuilder: (context, state) =>
