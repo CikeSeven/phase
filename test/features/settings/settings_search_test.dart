@@ -26,6 +26,10 @@ Future<_PushCounter> _openSettings(
   WidgetTester tester, {
   bool dark = false,
 }) async {
+  // 手机视口：正文未触发 720dp 限宽，顶栏与正文的左右边距可直接比较。
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(390, 844);
+  addTearDown(tester.view.reset);
   late ToolLoopHarness h;
   await tester.runAsync(() async {
     h = await ToolLoopHarness.create(registry: ToolRegistry([]));
@@ -105,7 +109,7 @@ void main() {
     });
   }
 
-  testWidgets('点按搜索框原位进入搜索态，不推入新页面且不显示同义词提示', (tester) async {
+  testWidgets('点按搜索框原位进入搜索态：搜索框移入顶栏、标题淡出，不推入新页面', (tester) async {
     final observer = await _openSettings(tester);
     final pushesBefore = observer.pushes;
     final fieldRect = tester.getRect(_searchField);
@@ -115,10 +119,25 @@ void main() {
 
     expect(observer.pushes, pushesBefore);
     expect(find.text('常用入口'), findsOneWidget);
-    // 分组列表离屏保留，搜索态下不可见；标题与搜索框都原位不动。
+    // 分组列表离屏保留，搜索态下不可见。
     expect(find.text('模型与助手'), findsNothing);
-    expect(find.text('设置').hitTestable(), findsOneWidget);
-    expect(tester.getRect(_searchField), fieldRect);
+
+    // 搜索框移入顶栏、排在返回键之后，右缘仍与正文边距对齐；标题完全淡出。
+    final barRect = tester.getRect(find.byType(AppTopBar));
+    final searchRect = tester.getRect(_searchField);
+    expect(searchRect.top, greaterThanOrEqualTo(barRect.top));
+    expect(searchRect.bottom, lessThanOrEqualTo(barRect.bottom));
+    expect(
+      searchRect.left,
+      greaterThanOrEqualTo(
+        tester.getRect(find.byIcon(LucideIcons.arrowLeft)).right,
+      ),
+    );
+    expect(searchRect.right, fieldRect.right);
+    expect(_titleOpacity(tester), 0);
+    // 正文占位随之收起，结果区紧贴顶栏。
+    expect(tester.getRect(find.text('常用入口')).top, lessThan(fieldRect.bottom));
+    expect(_searchField.hitTestable(), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), '放行');
     await tester.pumpAndSettle();
@@ -135,6 +154,7 @@ void main() {
 
   testWidgets('搜索态下返回先退出搜索并清空关键词，再次返回才离开设置页', (tester) async {
     await _openSettings(tester);
+    final fieldRect = tester.getRect(_searchField);
 
     await tester.tap(_searchField);
     await tester.pumpAndSettle();
@@ -150,6 +170,8 @@ void main() {
     expect(find.text('模型与助手'), findsOneWidget);
     expect(find.text('外观与主题'), findsNothing);
     expect(find.text('设置').hitTestable(), findsOneWidget);
+    expect(_titleOpacity(tester), 1);
+    expect(tester.getRect(_searchField), fieldRect);
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller?.text,
       '',
@@ -178,3 +200,9 @@ double _contrast(Color foreground, Color background) {
   final b = background.computeLuminance();
   return (a > b ? a + 0.05 : b + 0.05) / (a > b ? b + 0.05 : a + 0.05);
 }
+
+double _titleOpacity(WidgetTester tester) => tester
+    .widget<Opacity>(
+      find.ancestor(of: find.text('设置'), matching: find.byType(Opacity)).first,
+    )
+    .opacity;
