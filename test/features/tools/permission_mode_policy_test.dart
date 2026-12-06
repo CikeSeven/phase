@@ -22,21 +22,28 @@ import '../../support/fake_channel_driver.dart';
 import 'tool_loop_harness.dart';
 
 void main() {
-  test('真实内置工具三档矩阵；应用列表只读，命令与安装同组', () {
+  test('模式名称、描述与旧计划模式回退映射正确', () {
+    expect(PermissionMode.values, [
+      PermissionMode.basic,
+      PermissionMode.fullAccess,
+    ]);
+    expect(PermissionMode.basic.label, '审批');
+    expect(PermissionMode.fullAccess.label, '放行');
+    expect(PermissionMode.basic.description, '仅放行只读操作');
+    expect(PermissionMode.fullAccess.description, '无限制运行所有命令');
+    expect(permissionModeFromName('basic'), PermissionMode.basic);
+    expect(permissionModeFromName('fullAccess'), PermissionMode.fullAccess);
+    expect(permissionModeFromName('plan'), PermissionMode.basic);
+    expect(permissionModeFromName(null), PermissionMode.basic);
+  });
+
+  test('真实内置工具两档矩阵；应用列表只读，命令与安装同组', () {
     final driver = FakeChannelDriver();
     addTearDown(driver.dispose);
     final registry = buildBuiltInRegistry(
       httpFetch: (_) => throw StateError('no network'),
       platform: () => driver,
     );
-    const readOnly = {
-      'system_info',
-      'read_file',
-      'list_files',
-      'list_apps',
-      'grep',
-      'find',
-    };
     const askInBasic = {
       'write_file',
       'edit_file',
@@ -46,11 +53,6 @@ void main() {
       'http_request',
     };
     for (final tool in registry.tools) {
-      expect(
-        policyForMode(PermissionMode.plan, tool),
-        readOnly.contains(tool.name) ? ToolPolicy.allow : ToolPolicy.deny,
-        reason: 'plan ${tool.name}',
-      );
       expect(
         policyForMode(PermissionMode.basic, tool),
         askInBasic.contains(tool.name) ? ToolPolicy.ask : ToolPolicy.allow,
@@ -111,7 +113,7 @@ void main() {
     expect(get.request.action, 'GET');
   });
 
-  test('基础模式对通用 HTTP 默认询问，计划模式仍硬拒绝', () {
+  test('审批模式对通用 HTTP 默认询问，放行模式默认直接执行', () {
     final driver = FakeChannelDriver();
     addTearDown(driver.dispose);
     final registry = buildBuiltInRegistry(
@@ -125,15 +127,16 @@ void main() {
       arguments: {'url': 'https://example.com', 'method': 'GET'},
       snapshotPolicy: ToolPolicy.ask,
     );
-    final plan = evaluateToolPermission(
-      mode: PermissionMode.plan,
+    final full = evaluateToolPermission(
+      mode: PermissionMode.fullAccess,
       tool: http,
       arguments: {'url': 'https://example.com', 'method': 'GET'},
-      snapshotPolicy: ToolPolicy.deny,
+      snapshotPolicy: ToolPolicy.allow,
     );
     expect(basic.policy, ToolPolicy.ask);
     expect(basic.request.effects, contains(ToolEffect.networkRequest));
-    expect(plan.policy, ToolPolicy.deny);
+    expect(full.policy, ToolPolicy.allow);
+    expect(full.reason, contains('放行'));
   });
 
   test('Skill 复制按文件写入确认；读取与记忆遵循模式，不能遗留助手 ask', () async {
@@ -177,10 +180,6 @@ void main() {
     ];
     for (final tool in tools) {
       final mutating = tool == copy || (tool is MemoryTool && tool.write);
-      expect(
-        policyForMode(PermissionMode.plan, tool),
-        mutating ? ToolPolicy.deny : ToolPolicy.allow,
-      );
       expect(
         policyForMode(PermissionMode.basic, tool),
         mutating ? ToolPolicy.ask : ToolPolicy.allow,

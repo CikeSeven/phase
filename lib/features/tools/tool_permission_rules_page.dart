@@ -77,7 +77,6 @@ const _otherTools = [
   'generate_image',
   'generate_video',
   'wait_for_user',
-  'submit_plan',
 ];
 
 class _RuleTarget {
@@ -409,7 +408,7 @@ class _ToolPermissionRulesPageState
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Text(
-                    '「跟随模式」按当前权限模式处理：计划模式不执行，基础模式需要确认，全权限模式直接执行。',
+                    '「跟随模式」按当前权限模式处理：审批需要确认，放行直接执行。',
                     style: TextStyle(
                       fontSize: 13,
                       height: 20 / 13,

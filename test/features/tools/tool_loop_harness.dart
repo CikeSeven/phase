@@ -45,6 +45,8 @@ import 'package:phase/features/chat/model_selection.dart';
 import 'package:phase/features/chat/model_retry.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_executor.dart';
+import 'package:phase/features/commands/command_api.g.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_controller.dart';
 import 'package:phase/providers/ai_provider.dart';
@@ -317,6 +319,11 @@ class ToolLoopHarness {
           ref.onDispose(() => unawaited(driver.dispose()));
           return driver;
         }),
+        commandChannelDriverProvider.overrideWith((ref) {
+          final driver = _FakeCommandChannelDriver();
+          ref.onDispose(() => unawaited(driver.dispose()));
+          return driver;
+        }),
         sharedPreferencesProvider.overrideWith((ref) => preferences),
         appDatabaseProvider.overrideWith((ref) => database),
         skillRepositoryProvider.overrideWith(
@@ -480,4 +487,24 @@ class _GatedConversations extends ConversationRepository {
     await beforeSave();
     await super.setPermissionMode(id, mode);
   }
+}
+
+class _FakeCommandChannelDriver extends CommandChannelDriver {
+  @override
+  Future<void> setEnabled(List<String> channels) async {}
+
+  @override
+  Future<List<CommandChannelStatus>> status() async => const [];
+
+  @override
+  Future<void> authorize(String channel) async {}
+
+  @override
+  Future<void> initialize(String channel) async {}
+
+  @override
+  Future<void> openSettings(String channel) async {}
+
+  @override
+  Future<void> authorizeRoot() async {}
 }

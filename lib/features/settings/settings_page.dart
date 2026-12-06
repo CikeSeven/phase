@@ -14,6 +14,7 @@ import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/media_generation.dart';
+import '../../data/models/permission_mode.dart';
 import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/mcp_server_repository.dart';
 import '../../data/repositories/media_generation_repository.dart';
@@ -27,8 +28,11 @@ import '../execution/execution_api.g.dart';
 import '../execution/execution_setup_controller.dart';
 import '../media_generation/media_generation_settings_dialog.dart';
 import '../tools/tool_permission_rules_controller.dart';
+import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
 import '../workspace/workspace_controller.dart';
+import 'default_permission_mode_controller.dart';
+import 'default_permission_mode_sheet.dart';
 import 'theme_mode_controller.dart';
 import 'theme_mode_dialog.dart';
 
@@ -109,6 +113,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   Widget build(BuildContext context) {
     final qy = context.qy;
     final themeMode = ref.watch(themeModeControllerProvider);
+    final defaultPermissionMode = ref.watch(
+      defaultPermissionModeControllerProvider,
+    );
     final providers = ref.watch(providerProfilesProvider).value ?? const [];
     final modelCount = providers.fold<int>(
       0,
@@ -307,6 +314,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                       )
                     : null,
                 onTap: () => context.push('/settings/execution'),
+              ),
+              QiaoyueSettingsRow(
+                key: const ValueKey('settings-default-permission-mode'),
+                icon: permissionModeIcon(defaultPermissionMode),
+                title: '默认权限',
+                subtitle: defaultPermissionMode.description,
+                trailingText: defaultPermissionMode.label,
+                onTap: () =>
+                    unawaited(showDefaultPermissionModeSheet(context, ref)),
               ),
               QiaoyueSettingsRow(
                 icon: LucideIcons.shield,

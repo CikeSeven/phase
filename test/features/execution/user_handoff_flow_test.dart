@@ -1,4 +1,6 @@
-import 'package:phase/data/models/permission_mode.dart';
+import 'package:phase/data/models/tool_permission.dart';
+import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/features/tools/tool_call_display.dart';
 
 import 'dart:async';
@@ -18,9 +20,17 @@ import '../tools/tool_loop_harness.dart';
 import '../tools/run_recovery_fixture.dart';
 
 void main() {
-  test('计划模式禁止等待工具不会启服务；无效提示的失败记录也能安全显示', () async {
-    final h = await ToolLoopHarness.create();
-    await h.controller().setPermissionMode(PermissionMode.plan);
+  test('显式禁止等待工具不会启服务；无效提示的失败记录也能安全显示', () async {
+    final h = await ToolLoopHarness.create(
+      permissionRules: const [
+        ToolPermissionRule(
+          sourceKind: ToolSourceKind.builtIn,
+          sourceId: 'builtIn',
+          toolName: 'wait_for_user',
+          policy: ToolPolicy.deny,
+        ),
+      ],
+    );
     h.provider.turns.addAll([
       toolTurn(
         callId: 'denied',
@@ -34,10 +44,6 @@ void main() {
     expect(driver.starts, isEmpty);
     final record = (await h.recordsByCall())['denied']!;
     expect(record.status, ToolCallStatus.rejected);
-    expect(
-      h.provider.requests.first.tools.map((t) => t.name),
-      isNot(contains('wait_for_user')),
-    );
     expect(ToolCallDisplay.detail(record), isNull);
     expect(ToolCallDisplay.fromRecord(record).call, contains('42'));
   });

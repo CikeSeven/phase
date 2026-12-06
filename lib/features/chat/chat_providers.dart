@@ -7,7 +7,6 @@ import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/mcp_server_repository.dart';
 import '../../data/repositories/memory_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
-import '../../data/repositories/plan_repository.dart';
 import '../../data/repositories/skill_repository.dart';
 import '../../data/repositories/tool_call_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
@@ -173,7 +172,6 @@ Future<ChatToolRuntimeFactory> chatToolRuntimeFactory(Ref ref) async {
     runs: await ref.watch(agentRunRepositoryProvider.future),
     calls: await ref.watch(toolCallRepositoryProvider.future),
     assistants: await ref.watch(assistantRepositoryProvider.future),
-    plans: await ref.watch(planRepositoryProvider.future),
     memories: await ref.watch(memoryRepositoryProvider.future),
     // 未启用的可选能力不初始化目录、清理安装状态或访问平台进程桥。
     loadWorkspaces: () => ref.read(workspaceRepositoryProvider.future),
@@ -194,7 +192,6 @@ Future<ChatRunFactory> chatRunFactory(Ref ref) async {
   return ChatRunFactory(
     conversations: await ref.watch(conversationRepositoryProvider.future),
     runs: await ref.watch(agentRunRepositoryProvider.future),
-    plans: await ref.watch(planRepositoryProvider.future),
     modelCatalog: await ref.watch(modelCatalogProvider.future),
     tools: await ref.watch(chatToolRuntimeFactoryProvider.future),
   );

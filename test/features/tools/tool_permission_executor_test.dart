@@ -422,6 +422,62 @@ void main() {
     expect(result.record.status, ToolCallStatus.succeeded);
     expect(cmdTool.runs, 1);
   });
+
+  test('等待确认期间切到放行自动放行，但显式每次确认规则仍拦截等待', () async {
+    final entered = Completer<void>();
+    final relaxed = <String>[];
+    final pendingDecision = Completer<ToolDecision>();
+    final live = ToolExecutor(
+      registry: registry,
+      toolCalls: await h.toolCalls(),
+      currentRules: () => liveRules,
+      onConfirmationRequired: (request) {
+        confirmations.add(request);
+        if (!entered.isCompleted) entered.complete();
+        return pendingDecision.future;
+      },
+      onConfirmationRelaxed: (runId, toolCallId) {
+        relaxed.add('$runId:$toolCallId');
+        if (!pendingDecision.isCompleted) {
+          pendingDecision.complete(ToolDecision.approved);
+        }
+      },
+    );
+    final first = call('http_request', using: live);
+    await entered.future;
+    await live.setPermissionMode(PermissionMode.fullAccess);
+    final firstResult = await first;
+    expect(firstResult.record.status, ToolCallStatus.succeeded);
+    expect(relaxed, hasLength(1));
+    expect(fetched, hasLength(1));
+
+    // 显式每次确认规则：切到放行后不得自动放行。
+    liveRules = [rule('http_request', ToolPolicy.ask)];
+    await live.setPermissionMode(PermissionMode.basic);
+    final secondEntered = Completer<void>();
+    final secondDecision = Completer<ToolDecision>();
+    final guarded = ToolExecutor(
+      registry: registry,
+      toolCalls: await h.toolCalls(),
+      currentRules: () => liveRules,
+      onConfirmationRequired: (request) {
+        confirmations.add(request);
+        if (!secondEntered.isCompleted) secondEntered.complete();
+        return secondDecision.future;
+      },
+      onConfirmationRelaxed: (_, _) {
+        fail('显式 ask 规则不应被切到放行自动批准');
+      },
+    );
+    final second = call('http_request', using: guarded);
+    await secondEntered.future;
+    await guarded.setPermissionMode(PermissionMode.fullAccess);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(secondDecision.isCompleted, isFalse);
+    secondDecision.complete(ToolDecision.rejected);
+    final secondResult = await second;
+    expect(secondResult.record.status, ToolCallStatus.rejected);
+  });
 }
 
 class _FakeShellTool extends Tool {

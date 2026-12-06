@@ -3,7 +3,6 @@ import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
 import '../chat/context/read_history_tool.dart';
-import '../chat/planning/planning_tools.dart';
 import '../commands/android_shell_tool.dart';
 import '../execution/platform_tools.dart';
 import '../execution/shizuku_display_tool.dart';
@@ -24,15 +23,10 @@ import 'search_tools.dart';
 import 'tool.dart';
 
 /// 目录和运行快照的默认值；调用参数、显式规则和撤权仍在派发时判定。
-ToolPolicy policyForMode(PermissionMode mode, Tool tool) =>
-    tool is SubmitPlanTool
-    ? (mode == PermissionMode.plan ? ToolPolicy.allow : ToolPolicy.deny)
-    : switch (mode) {
-        PermissionMode.plan =>
-          allowedInPlan(tool) ? ToolPolicy.allow : ToolPolicy.deny,
-        PermissionMode.basic => tool.defaultPolicy,
-        PermissionMode.fullAccess => ToolPolicy.allow,
-      };
+ToolPolicy policyForMode(PermissionMode mode, Tool tool) => switch (mode) {
+  PermissionMode.basic => tool.defaultPolicy,
+  PermissionMode.fullAccess => ToolPolicy.allow,
+};
 
 Map<String, ToolPolicy> policiesForMode(
   PermissionMode mode,
@@ -87,7 +81,6 @@ ToolPermissionRequest permissionRequestFor(
     SystemInfoTool() || ReadHistoryTool() => ToolEffect.informationRead,
     MemoryTool(:final write) =>
       write ? ToolEffect.stateWrite : ToolEffect.informationRead,
-    SubmitPlanTool() => ToolEffect.stateWrite,
     WaitForUserTool() => ToolEffect.userHandoff,
     ApplicationTool() =>
       tool.name == 'list_apps'
@@ -162,7 +155,7 @@ ToolPermissionDecision evaluateToolPermission({
       : policyForMode(mode, tool);
   return decision(policy, switch (policy) {
     ToolPolicy.allow =>
-      mode == PermissionMode.fullAccess ? '全权限模式默认直接执行' : '宿主默认允许此操作',
+      mode == PermissionMode.fullAccess ? '放行模式默认直接执行' : '宿主默认允许此操作',
     ToolPolicy.ask =>
       request.approvalCategory != null ? '应用操作需要批准本次或本轮范围' : '此操作需要本次确认',
     ToolPolicy.deny => '当前权限模式禁止此操作',

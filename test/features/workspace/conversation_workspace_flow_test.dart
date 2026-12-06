@@ -1,4 +1,6 @@
-import 'package:phase/data/models/permission_mode.dart';
+import 'package:phase/data/models/tool_permission.dart';
+import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/models/tool_source.dart';
 
 import 'dart:io';
 
@@ -85,6 +87,16 @@ void main() {
         addTearDown(processes.dispose);
         final h = await ToolLoopHarness.create(
           processes: processes,
+          permissionRules: supportsTools
+              ? const [
+                  ToolPermissionRule(
+                    sourceKind: ToolSourceKind.builtIn,
+                    sourceId: 'builtIn',
+                    toolName: 'shell',
+                    policy: ToolPolicy.deny,
+                  ),
+                ]
+              : const [],
           models: [
             ProfileModel(
               id: 'model-a',
@@ -104,18 +116,29 @@ void main() {
           ),
         );
         if (supportsTools) {
-          await h.controller().setPermissionMode(PermissionMode.plan);
+          h.provider.turns.addAll([
+            toolTurn(
+              callId: 'denied-shell',
+              toolName: 'shell',
+              arguments: '{"command":"echo hi"}',
+            ),
+            textTurn('done'),
+          ]);
+        } else {
+          h.provider.turns.add(textTurn('done'));
         }
-        h.provider.turns.add(textTurn('done'));
         await h.controller().send('hello');
         final run = await h.latestRun();
         expect(run.configuration.workspace, isNotNull);
-        expect(run.configuration.enabledTools, isNot(contains('shell')));
-        expect(
-          run.configuration.toolSnapshots.where((tool) => tool.name == 'shell'),
-          isEmpty,
-        );
-        if (!supportsTools) expect(run.configuration.toolSnapshots, isEmpty);
+        if (supportsTools) {
+          expect(
+            (await h.recordsByCall())['denied-shell']!.status,
+            ToolCallStatus.rejected,
+          );
+        } else {
+          expect(run.configuration.enabledTools, isNot(contains('shell')));
+          expect(run.configuration.toolSnapshots, isEmpty);
+        }
         expect(processes.active, isEmpty);
       },
     );

@@ -321,6 +321,33 @@ class ExecutionController extends _$ExecutionController {
     return true;
   }
 
+  /// 运行中途切到放行后，自动放行该运行正在等待（含排队中）的确认项。
+  bool approvePending(String runId, String toolCallId) {
+    if (_stoppedRuns.contains(runId) || !state.activeRunIds.contains(runId)) {
+      return false;
+    }
+    final active = state.confirmation;
+    if (active != null &&
+        active.record.runId == runId &&
+        active.record.id == toolCallId) {
+      return decide(runId, toolCallId, ToolDecision.approved);
+    }
+    final index = _confirmationQueue.indexWhere(
+      (entry) =>
+          entry.request.record.runId == runId &&
+          entry.request.record.id == toolCallId,
+    );
+    if (index < 0) return false;
+    final queued = _confirmationQueue.removeAt(index);
+    if (queued.result.isCompleted) return false;
+    if (_isExpired(queued.request.expiresAt)) {
+      queued.result.complete(ToolDecision.expired);
+      return false;
+    }
+    queued.result.complete(ToolDecision.approved);
+    return true;
+  }
+
   void stopRun(String runId) {
     if (!state.activeRunIds.contains(runId) || !_stoppedRuns.add(runId)) {
       return;

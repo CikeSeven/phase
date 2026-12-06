@@ -80,7 +80,7 @@ class ToolCallRecord {
   final String? target;
   final ExecutionChannel channel;
 
-  /// 工具的基础模式策略；实际授权见所属运行的模式与策略快照。
+  /// 工具的审批模式策略；实际授权见所属运行的模式与策略快照。
   final ToolPolicy defaultPolicy;
 
   final ToolCallStatus status;

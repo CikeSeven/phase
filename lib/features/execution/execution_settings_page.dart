@@ -230,7 +230,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   icon: LucideIcons.pencil,
                   title: '允许文件工具写入',
                   subtitle: writable
-                      ? '可读取和写入（基础模式下写入仍会弹窗确认）'
+                      ? '可读取和写入（审批模式下写入仍会弹窗确认）'
                       : '只读保护，禁止文件工具写入或编辑',
                   showChevron: false,
                   trailing: AppElasticSwitch(

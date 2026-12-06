@@ -243,16 +243,8 @@ class ConversationRepository {
   Future<void> setPermissionMode(String id, PermissionMode mode) =>
       _guard('保存权限模式失败', () async {
         final changed =
-            await (_db.update(
-              _db.conversations,
-            )..where((t) => t.id.equals(id))).write(
-              ConversationsCompanion(
-                permissionMode: Value(mode),
-                lastExecutionMode: mode == PermissionMode.plan
-                    ? const Value.absent()
-                    : Value(mode),
-              ),
-            );
+            await (_db.update(_db.conversations)..where((t) => t.id.equals(id)))
+                .write(ConversationsCompanion(permissionMode: Value(mode)));
         if (changed == 0) throw const OperationFailure('会话已不存在');
       });
 
@@ -411,10 +403,6 @@ class ConversationRepository {
       }
       await _checkCommandTasksStopped(id, '复制会话');
       final runIds = {for (final run in runRows) run.id: generateId()};
-      final planRows = await (_db.select(
-        _db.agentPlans,
-      )..where((t) => t.conversationId.equals(id))).get();
-      final planIds = {for (final row in planRows) row.id: generateId()};
       final callRows = await (_db.select(
         _db.toolCalls,
       )..where((t) => t.runId.isIn(runIds.keys))).get();
@@ -504,9 +492,6 @@ class ConversationRepository {
           for (final row in runRows) {
             final configuration = agentRunFromRow(row).configuration;
             final copiedConfiguration = configuration.toJson();
-            if (configuration.planId != null) {
-              copiedConfiguration['planId'] = planIds[configuration.planId];
-            }
             if (configuration.workspace case final originalWorkspace?) {
               copiedConfiguration['workspace'] = {
                 ...originalWorkspace.toJson(),
@@ -579,27 +564,6 @@ class ConversationRepository {
                   archive
                       .toCompanion(false)
                       .copyWith(conversationId: Value(copy.id)),
-                );
-          }
-          for (final row in planRows) {
-            await _db
-                .into(_db.agentPlans)
-                .insert(
-                  row
-                      .toCompanion(false)
-                      .copyWith(
-                        id: Value(planIds[row.id]!),
-                        conversationId: Value(copy.id),
-                        sourceRunId: Value(runIds[row.sourceRunId]!),
-                        sourceMessageId: Value(
-                          mappedMessage(row.sourceMessageId),
-                        ),
-                        executionRunId: Value(
-                          row.executionRunId == null
-                              ? null
-                              : runIds[row.executionRunId],
-                        ),
-                      ),
                 );
           }
           // 摘要是分支派生缓存，副本按新的消息身份重新构建；长期记忆不复制。

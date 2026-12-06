@@ -1,6 +1,5 @@
 import '../../../core/error/failure.dart';
 import '../../../core/utils/id.dart';
-import '../../../data/models/agent_plan.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../data/models/assistant.dart';
@@ -15,7 +14,6 @@ import '../../../data/models/skill_installation.dart';
 import '../../../data/models/workspace.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
-import '../../../data/repositories/plan_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../chat_model_selection.dart';
@@ -52,13 +50,11 @@ class ChatRunFactory {
   const ChatRunFactory({
     required this.conversations,
     required this.runs,
-    required this.plans,
     required this.modelCatalog,
     required this.tools,
   });
   final ConversationRepository conversations;
   final AgentRunRepository runs;
-  final PlanRepository plans;
   final ModelCatalog modelCatalog;
   final ChatToolRuntimeFactory tools;
 
@@ -67,10 +63,8 @@ class ChatRunFactory {
     required ChatModelSelection selection,
     required Assistant? assistant,
     required PermissionMode mode,
-    required PermissionMode planExecutionMode,
     required WorkspaceSnapshot? workspace,
     required List<SkillSnapshot> skillSnapshots,
-    AgentPlan? approvedPlan,
   }) async {
     final config = selection.profile.models
         .where((m) => m.id == selection.model)
@@ -100,14 +94,10 @@ class ChatRunFactory {
     return ChatRunPreview(
       RunConfiguration(
         mode: mode,
-        planExecutionMode: planExecutionMode,
         contextWindow: limits.contextWindow,
         contextWindowSource: limits.source.name,
         catalogMaxOutputTokens: limits.catalogMaxOutputTokens,
         memoryScope: assistant?.memoryScope ?? MemoryScope.disabled,
-        planId: approvedPlan?.id,
-        planRevision: approvedPlan?.revision,
-        approvedPlan: approvedPlan?.text,
         connection: RunConnection(
           profileId: selection.profile.id,
           protocol: selection.profile.protocol.name,
@@ -147,14 +137,9 @@ class ChatRunFactory {
     required ChatModelSelection selection,
     required Assistant? assistant,
     required PermissionMode mode,
-    required PermissionMode planExecutionMode,
     required ChatOperation operation,
-    AgentPlan? approvedPlan,
     void Function()? checkCurrent,
   }) async {
-    if (mode == PermissionMode.plan && !selection.supportsTools) {
-      throw const OperationFailure('计划模式需要支持工具调用的模型');
-    }
     SkillLease? skillLease;
     WorkspaceLease? workspaceLease;
     try {
@@ -178,10 +163,8 @@ class ChatRunFactory {
         selection: selection,
         assistant: assistant,
         mode: mode,
-        planExecutionMode: planExecutionMode,
         workspace: workspaceLease?.snapshot,
         skillSnapshots: skillLease?.skills ?? const [],
-        approvedPlan: approvedPlan,
       );
       checkCurrent?.call();
       final candidate = AgentRun(
@@ -192,9 +175,7 @@ class ChatRunFactory {
         configuration: prepared.configuration,
         createdAt: DateTime.now(),
       );
-      final run = approvedPlan == null
-          ? await runs.create(candidate)
-          : await plans.approveAndCreate(approvedPlan, candidate);
+      final run = await runs.create(candidate);
       return PreparedChatRun(run, workspaceLease, skillLease);
     } catch (_) {
       await operation.cleanup(
@@ -230,7 +211,6 @@ class ChatRunFactory {
       selection: selection,
       assistant: assistant,
       mode: thread.conversation.permissions.mode,
-      planExecutionMode: thread.conversation.permissions.lastExecutionMode,
       workspace: workspace,
       skillSnapshots: [
         for (final item in installed)

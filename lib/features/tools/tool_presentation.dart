@@ -4,11 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../data/models/permission_mode.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
 import 'tool_output_presentation.dart';
+
+/// 权限模式对应的语义图标：输入栏按钮、浮层菜单与设置项共用同一映射。
+IconData permissionModeIcon(PermissionMode mode) => switch (mode) {
+  PermissionMode.basic => LucideIcons.shieldCheck,
+  PermissionMode.fullAccess => LucideIcons.zap,
+};
 
 /// 工具与状态的展示信息：图标、文案、色调。
 ///
@@ -33,7 +40,6 @@ class ToolPresentation {
       : toolLabel(toolName);
 
   static IconData icon(String toolName) => switch (toolName) {
-    'submit_plan' => LucideIcons.listChecks,
     'read_memory' => LucideIcons.bookmark,
     'read_history' => LucideIcons.history,
     'write_memory' => LucideIcons.bookmarkPlus,
@@ -87,7 +93,6 @@ class ToolPresentation {
       : channelLabel(record.channel);
 
   static String toolLabel(String toolName) => switch (toolName) {
-    'submit_plan' => '提交计划',
     'read_memory' => '检索记忆',
     'read_history' => '读取历史详情',
     'write_memory' => '保存记忆',
@@ -254,7 +259,6 @@ class ToolPresentation {
       'maxBytes': '返回上限（字节）',
     },
     'write_memory': {'content': '记忆内容', 'scope': '所属范围'},
-    'submit_plan': {'title': '计划标题', 'steps': '计划步骤'},
     'perform_gestures': {
       'packageName': '目标应用',
       'coordinateSpace': '坐标空间（默认屏幕像素）',

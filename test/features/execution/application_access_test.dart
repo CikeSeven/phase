@@ -38,7 +38,6 @@ void main() {
     );
     expect(apps.map((t) => t.name).toSet(), applicationOperationTools);
     for (final tool in apps) {
-      expect(policyForMode(PermissionMode.plan, tool), ToolPolicy.deny);
       expect(policyForMode(PermissionMode.basic, tool), ToolPolicy.ask);
       expect(policyForMode(PermissionMode.fullAccess, tool), ToolPolicy.allow);
     }

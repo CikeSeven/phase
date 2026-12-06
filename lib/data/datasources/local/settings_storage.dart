@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import '../../models/execution_scope.dart';
 import '../../models/command_channel.dart';
+import '../../models/permission_mode.dart';
 import '../../models/storage_mount.dart';
 import '../../models/media_generation.dart';
 import '../../models/video_generation.dart';
@@ -228,6 +229,18 @@ class SettingsStorage {
   Future<void> writeUbuntuRootChroot(bool enabled) async {
     if (!await _prefs.setBool(_ubuntuRootChrootKey, enabled)) {
       throw const OperationFailure('Ubuntu 运行引擎设置保存失败，请重试');
+    }
+  }
+
+  static const _defaultPermissionModeKey = 'default_permission_mode_v1';
+
+  /// 新建会话的默认权限模式；未设置或遇到已移除模式时回退审批模式。
+  PermissionMode readDefaultPermissionMode() =>
+      permissionModeFromName(_prefs.getString(_defaultPermissionModeKey));
+
+  Future<void> writeDefaultPermissionMode(PermissionMode mode) async {
+    if (!await _prefs.setString(_defaultPermissionModeKey, mode.name)) {
+      throw const OperationFailure('默认权限保存失败，请重试');
     }
   }
 

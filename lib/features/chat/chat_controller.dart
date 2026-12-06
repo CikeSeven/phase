@@ -9,7 +9,6 @@ import '../../core/utils/logger.dart';
 import '../../data/datasources/local/model_catalog_cache.dart';
 import '../../data/datasources/local/secure_key_storage.dart';
 import '../../data/datasources/local/settings_storage.dart';
-import '../../data/models/agent_plan.dart';
 import '../../data/models/agent_run.dart';
 import '../../data/models/assistant.dart';
 import '../../data/models/attachment.dart';
@@ -29,6 +28,7 @@ import '../../data/repositories/conversation_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
 import '../../providers/provider_factory.dart';
 import '../execution/execution_controller.dart';
+import '../settings/default_permission_mode_controller.dart';
 import '../tools/run_recovery_controller.dart';
 import '../tools/tool.dart';
 import '../tasks/command_task_controller.dart';
@@ -59,6 +59,7 @@ part 'chat_controller.g.dart';
     ModelSelection,
     currentAssistant,
     ActiveConversation,
+    DefaultPermissionModeController,
     settingsStorage,
     secureKeyStorage,
     aiProviderFactory,
@@ -100,31 +101,41 @@ class ChatController extends _$ChatController {
 
   Future<void> setPermissionMode(PermissionMode mode) async {
     final active = ref.read(activeConversationProvider);
-    final isBusy = active.conversationId == null
-        ? (state.activeConversationId == null && state.isGenerating)
-        : _busyFor(active.conversationId);
-    if (isBusy || state.savingPermissionMode) {
-      throw const OperationFailure('请先结束当前操作再切换权限模式');
-    }
-    if (active.conversationId == null) {
+    final conversationId = active.conversationId;
+    if (conversationId == null) {
+      if ((state.activeConversationId == null && state.isGenerating) ||
+          _operations.any((operation) => operation.conversationId == null)) {
+        throw const OperationFailure('正在创建会话，请稍后再切换权限模式');
+      }
       ref.read(activeConversationProvider.notifier).draftPermissionMode(mode);
       return;
     }
+    if (_deletingConversations.contains(conversationId)) {
+      throw const OperationFailure('会话正在删除，请稍候');
+    }
+    if (state.forConversation(conversationId).savingPermissionMode) {
+      throw const OperationFailure('权限模式正在保存，请稍候');
+    }
     state = state.updateConversation(
-      active.conversationId!,
+      conversationId,
       (session) => session.copyWith(savingPermissionMode: true),
     );
     try {
       final repository = await ref.read(conversationRepositoryProvider.future);
-      await repository.setPermissionMode(active.conversationId!, mode);
+      await repository.setPermissionMode(conversationId, mode);
+      final operation = _conversationOperations[conversationId];
+      final driver = operation == null ? null : _drivers[operation];
+      if (driver != null) {
+        await driver.setPermissionMode(mode);
+      }
       // 只刷新被写入的会话；迟到完成不能回写另一个页面的草稿。
       if (ref.mounted) {
-        ref.invalidate(conversationThreadProvider(active.conversationId!));
+        ref.invalidate(conversationThreadProvider(conversationId));
       }
     } finally {
       if (ref.mounted) {
         state = state.updateConversation(
-          active.conversationId!,
+          conversationId,
           (session) => session.copyWith(savingPermissionMode: false),
         );
       }
@@ -591,12 +602,12 @@ class ChatController extends _$ChatController {
     if (conversationId != null && existing == null) {
       throw const OperationFailure('会话已不存在');
     }
+    final defaultMode = ref.read(defaultPermissionModeControllerProvider);
     final permissions =
-        existing?.conversation.permissions ?? active.draftPermissions;
+        existing?.conversation.permissions ??
+        active.draftPermissions ??
+        PermissionSelection(mode: defaultMode);
     if (revision != _viewRevision) throw const OperationFailure('会话已切换，请重新发送');
-    if (permissions.mode == PermissionMode.plan && !selection.supportsTools) {
-      throw const OperationFailure('计划模式需要支持工具调用的模型');
-    }
     if (conversationId == null) {
       final modelSelectionOverride = active.draftModelSelection;
       final draftWorkingDirectory = active.draftWorkingDirectory;
@@ -682,7 +693,6 @@ class ChatController extends _$ChatController {
       selection: selection,
       assistant: assistant,
       mode: permissions.mode,
-      planExecutionMode: permissions.lastExecutionMode,
       panelCancellation: panelCancellation,
       onPanelAccepted: onPanelAccepted,
     );
@@ -743,7 +753,6 @@ class ChatController extends _$ChatController {
       selection: selection,
       assistant: assistant,
       mode: permissions.mode,
-      planExecutionMode: permissions.lastExecutionMode,
     );
   }
 
@@ -757,57 +766,6 @@ class ChatController extends _$ChatController {
     final copy = await repository.duplicateConversation(conversationId);
     if (open) await openConversation(copy.id);
     return copy.id;
-  }
-
-  Future<void> approvePlan(AgentPlan plan) async {
-    _checkPermissionSave();
-    if (_busyFor(plan.conversationId)) {
-      throw const OperationFailure('此会话已有任务正在运行');
-    }
-    final operation = _beginOperation(plan.conversationId);
-    try {
-      await ref.read(runRecoveryControllerProvider.notifier).initialize();
-      _checkRecoveredConversation(plan.conversationId);
-      if (ref.read(activeConversationProvider).conversationId !=
-          plan.conversationId) {
-        throw const OperationFailure('请返回计划所属会话后批准');
-      }
-      final revision = _viewRevision;
-      final selection = await ref.refresh(modelSelectionProvider.future);
-      final assistant = await awaitAssistantContext(ref);
-      if (selection == null) throw const OperationFailure('尚未选择模型');
-      if (revision != _viewRevision) throw const OperationFailure('会话已切换');
-      final source = await (await ref.read(agentRunRepositoryProvider.future))
-          .getById(plan.sourceRunId);
-      if (source == null ||
-          source.configuration.mode != PermissionMode.plan ||
-          source.configuration.planExecutionMode == PermissionMode.plan) {
-        throw const OperationFailure('计划来源执行档位无效，请重新规划');
-      }
-      if (revision != _viewRevision) throw const OperationFailure('会话已切换');
-      final plannedThread = await (await ref.read(
-        conversationRepositoryProvider.future,
-      )).getThread(plan.conversationId);
-      if (plannedThread == null ||
-          plannedThread.conversation.workspaceId !=
-              source.configuration.workspace?.id) {
-        throw const OperationFailure('会话工作区与计划记录不一致，请重新规划');
-      }
-      _claimOperation(operation, plan.conversationId);
-      await _startRun(
-        operation: operation,
-        repository: await ref.read(conversationRepositoryProvider.future),
-        conversationId: plan.conversationId,
-        inputMessageId: generateId(),
-        selection: selection,
-        assistant: assistant,
-        approvedPlan: plan,
-        mode: source.configuration.planExecutionMode,
-        planExecutionMode: source.configuration.planExecutionMode,
-      );
-    } finally {
-      _releaseOperation(operation);
-    }
   }
 
   /// 空闲规划只读取目录与历史，不创建会话或运行。
@@ -891,8 +849,6 @@ class ChatController extends _$ChatController {
     required ChatModelSelection selection,
     required Assistant? assistant,
     required PermissionMode mode,
-    required PermissionMode planExecutionMode,
-    AgentPlan? approvedPlan,
     RunCancellation? panelCancellation,
     void Function()? onPanelAccepted,
     Future<bool> Function(AgentRun run)? beforeDrive,
@@ -905,8 +861,6 @@ class ChatController extends _$ChatController {
       selection: selection,
       assistant: assistant,
       mode: mode,
-      planExecutionMode: planExecutionMode,
-      approvedPlan: approvedPlan,
       operation: operation,
       checkCurrent: () {
         if (!ref.mounted || operation.isCancelled) {
@@ -1294,7 +1248,6 @@ class ChatController extends _$ChatController {
         selection: selection,
         assistant: assistant,
         mode: thread.conversation.permissions.mode,
-        planExecutionMode: thread.conversation.permissions.lastExecutionMode,
         beforeDrive: (run) => tasks.deliverCompletions(
           conversationId,
           run.id,

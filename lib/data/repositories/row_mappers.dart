@@ -36,10 +36,7 @@ Conversation conversationFromRow(ConversationRow row) => Conversation(
   currentMessageId: row.currentMessageId,
   modelSelectionOverride: _decodeSelection(row.selectionJson),
   pinned: row.pinned,
-  permissions: PermissionSelection(
-    mode: row.permissionMode,
-    lastExecutionMode: row.lastExecutionMode,
-  ),
+  permissions: PermissionSelection(mode: row.permissionMode),
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 );
@@ -210,7 +207,6 @@ ConversationsCompanion conversationCompanion(Conversation conversation) =>
       ),
       pinned: Value(conversation.pinned),
       permissionMode: Value(conversation.permissions.mode),
-      lastExecutionMode: Value(conversation.permissions.lastExecutionMode),
       createdAt: Value(conversation.createdAt),
       updatedAt: Value(conversation.updatedAt),
     );

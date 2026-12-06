@@ -19,7 +19,6 @@ import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../../../data/repositories/memory_repository.dart';
-import '../../../data/repositories/plan_repository.dart';
 import '../../../data/repositories/image_generation_repository.dart';
 import '../../../data/repositories/media_generation_repository.dart';
 import '../../../data/repositories/video_generation_repository.dart';
@@ -32,7 +31,6 @@ import '../../web_search/web_tools.dart';
 import '../context/context_configuration.dart';
 import '../context/read_history_tool.dart';
 import '../chat_operation.dart';
-import '../planning/planning_tools.dart';
 import '../../commands/android_shell_tool.dart';
 import '../../commands/command_channel_driver.dart';
 import '../../execution/channel_driver.dart';
@@ -107,7 +105,6 @@ class ChatToolRuntimeFactory {
     required this.runs,
     required this.calls,
     required this.assistants,
-    required this.plans,
     required this.memories,
     required this.loadWorkspaces,
     required this.loadSkills,
@@ -131,7 +128,6 @@ class ChatToolRuntimeFactory {
   final AgentRunRepository runs;
   final ToolCallRepository calls;
   final AssistantRepository assistants;
-  final PlanRepository plans;
   final MemoryRepository memories;
   final Future<WorkspaceRepository> Function() loadWorkspaces;
   final Future<SkillRepository> Function() loadSkills;
@@ -150,7 +146,6 @@ class ChatToolRuntimeFactory {
     required String inputMessageId,
   }) => [
     ReadHistoryTool(conversations, calls),
-    SubmitPlanTool(plans),
     if (scope != MemoryScope.disabled)
       for (final write in [false, true])
         MemoryTool(
@@ -319,9 +314,7 @@ class ChatToolRuntimeFactory {
               ...policiesForMode(mode, registry.tools),
               for (final snapshot in snapshots)
                 if (snapshot.source.kind == ToolSourceKind.mcp)
-                  snapshot.name: mode == PermissionMode.plan
-                      ? ToolPolicy.deny
-                      : mode == PermissionMode.basic
+                  snapshot.name: mode == PermissionMode.basic
                       ? ToolPolicy.ask
                       : ToolPolicy.allow,
             }
@@ -345,6 +338,7 @@ class ChatToolRuntimeFactory {
     required Future<ToolDecision> Function(ToolConfirmationRequest) confirm,
     required Future<void> Function(ToolContext, String, RunCancellation)
     waitForUser,
+    void Function(String runId, String toolCallId)? onConfirmationRelaxed,
   }) async {
     final config = run.configuration;
     final generationRevisions = {
@@ -434,6 +428,7 @@ class ChatToolRuntimeFactory {
       toolCalls: calls,
       runs: runs,
       onConfirmationRequired: confirm,
+      onConfirmationRelaxed: onConfirmationRelaxed,
       onExecuting: (tool, arguments, callId) {
         if (cancellation.isCancelled) return;
         final label = tool.name == 'task_output'
@@ -465,9 +460,6 @@ class ChatToolRuntimeFactory {
         }
         if ((tool is ShizukuDisplayTool || tool is AndroidShellTool) &&
             !settings.readCommandChannels().enabled(tool.channel)) {
-          return ToolPolicy.deny;
-        }
-        if (config.mode == PermissionMode.plan && !allowedInPlan(tool)) {
           return ToolPolicy.deny;
         }
         if (tool is MemoryTool &&

@@ -1,5 +1,3 @@
-import 'package:phase/data/models/permission_mode.dart';
-
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +6,9 @@ import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/tool_call_record.dart';
+import 'package:phase/data/models/tool_permission.dart';
+import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/features/tools/tool.dart';
 
 import 'tool_loop_harness.dart';
@@ -105,19 +106,24 @@ void main() {
     );
   });
 
-  test('计划模式不下发未知工具，收到调用也不执行', () async {
+  test('显式拒绝的工具即使模型发出调用也不执行', () async {
     final echo = RecordingTool(name: 'echo');
-    final h = await ToolLoopHarness.create(registry: ToolRegistry([echo]));
-    await h.controller().setPermissionMode(PermissionMode.plan);
+    final h = await ToolLoopHarness.create(
+      registry: ToolRegistry([echo]),
+      permissionRules: const [
+        ToolPermissionRule(
+          sourceKind: ToolSourceKind.builtIn,
+          sourceId: 'builtIn',
+          toolName: 'echo',
+          policy: ToolPolicy.deny,
+        ),
+      ],
+    );
     h.provider.turns.addAll([
       toolTurn(callId: 'call', toolName: 'echo', arguments: '{}'),
       textTurn('denied'),
     ]);
     await h.controller().send('try');
-    expect(
-      h.provider.requests.first.tools.map((t) => t.name),
-      isNot(contains('echo')),
-    );
     expect(echo.executions, isEmpty);
     expect((await h.recordsByCall())['call']!.status, ToolCallStatus.rejected);
     expect(

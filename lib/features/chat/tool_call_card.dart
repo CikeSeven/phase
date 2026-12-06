@@ -4,11 +4,9 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
-import '../../../data/repositories/plan_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
 import '../tools/resolved_tool_card.dart';
 import '../tools/tool_card.dart';
-import 'planning/plan_card.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'tool_artifact_viewer.dart';
 
@@ -68,24 +66,8 @@ class ToolCallCard extends ConsumerWidget {
         cached ?? ref.watch(toolCallRecordProvider(toolCallId)).value;
     if (record == null) return const SizedBox.shrink();
 
-    Widget card;
-    var isElevated = ToolCard.isElevatedStatus(record.status);
-    if (record.toolName == 'submit_plan' &&
-        record.status == ToolCallStatus.succeeded &&
-        conversationId != null) {
-      final plans = ref.watch(conversationPlansProvider(conversationId!));
-      final plan = plans.value
-          ?.where((p) => p.sourceRunId == record.runId)
-          .firstOrNull;
-      if (plan != null) {
-        card = PlanCard(plan: plan, grouped: grouped);
-        isElevated = true;
-      } else {
-        card = _buildResolved(context, record);
-      }
-    } else {
-      card = _buildResolved(context, record);
-    }
+    final isElevated = ToolCard.isElevatedStatus(record.status);
+    final card = _buildResolved(context, record);
 
     if (!showThreadRail) return card;
 
