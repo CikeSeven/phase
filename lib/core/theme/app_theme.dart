@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_control_style.dart';
 import 'app_motion.dart';
+import 'app_page_transitions.dart';
 import 'app_radius.dart';
 import 'app_spacing.dart';
 import 'brand_colors.dart';

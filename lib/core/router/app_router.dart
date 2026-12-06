@@ -36,7 +36,7 @@ import 'settings_material_page.dart';
 
 part 'app_router.g.dart';
 
-/// 应用路由表。设置页使用轻滑转场，其余页面由主题提供。
+/// 应用路由表。页面转场与预测性返回统一由主题提供，设置页保持底层页面静止。
 ///
 /// 每条路由必须显式给出 pageBuilder：go_router 18 靠检测 material_ui 包的
 /// MaterialApp 决定页面类型，而本应用用的是 Flutter SDK 内置的 MaterialApp，

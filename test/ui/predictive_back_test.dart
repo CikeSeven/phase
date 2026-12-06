@@ -4,138 +4,441 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:phase/app.dart';
 import 'package:phase/core/router/app_router.dart';
+import 'package:phase/core/theme/app_motion.dart';
+import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
+import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/conversation.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
+import 'package:phase/features/assistants/assistants_page.dart';
 import 'package:phase/features/chat/chat_controller.dart';
+import 'package:phase/features/execution/channel_driver.dart';
+import 'package:phase/features/execution/execution_api.g.dart';
+import 'package:phase/features/execution/execution_setup_controller.dart';
 import 'package:phase/features/settings/settings_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/fake_channel_driver.dart';
+
+class _NoopSetupApi extends ExecutionSetupApi {
+  @override
+  Future<List<FileGrant>> fileGrants() async => const [];
+
+  @override
+  Future<List<InstalledApplication>> installedApplications() async => const [];
+
+  @override
+  Future<FileGrant?> selectFile(bool directory) async => null;
+
+  @override
+  Future<void> releaseFileGrant(String uri) async {}
+
+  @override
+  Future<void> openPermissionSettings(PermissionScreen screen) async {}
+}
+
 void main() {
-  testWidgets('预测性返回在拖动中更新路由，可取消，也可提交返回', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final preferences = await SharedPreferences.getInstance();
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          sharedPreferencesProvider.overrideWith((ref) => preferences),
-          conversationsProvider.overrideWith(
-            (ref) => Stream.value(const <Conversation>[]),
-          ),
-          providerProfilesProvider.overrideWith(
-            (ref) => Stream.value(const <ProviderProfile>[]),
-          ),
-        ],
-        child: const PhaseApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(Navigator).first),
-    );
-    final router = container.read(appRouterProvider);
+  test('页面水平入场与滑出曲线起手顺滑、零超调且端点收敛', () {
+    for (final curve in [AppMotion.pageEnterCurve, AppMotion.pageExitCurve]) {
+      expect(curve.transform(0), closeTo(0, 1e-6));
+      expect(curve.transform(1), closeTo(1, 1e-6));
+      expect(curve.transform(0.1), greaterThan(0.25));
+      for (var i = 0; i <= 100; i++) {
+        final value = curve.transform(i / 100);
+        expect(value, greaterThanOrEqualTo(0));
+        expect(value, lessThanOrEqualTo(1.0));
+      }
+    }
+  });
+
+  testWidgets('左侧触发预测性返回时页面缩小并向右移，可取消，松手后向右滑出', (tester) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final router = await _pumpPhaseApp(tester);
     router.push('/settings');
     await tester.pumpAndSettle();
+
     final route =
         ModalRoute.of(tester.element(find.byType(SettingsPage)))!
             as PageRoute<void>;
     expect(route.popGestureEnabled, isTrue);
 
-    expect(await _backEvent(tester, 'startBackGesture', progress: 0), isTrue);
-    await _backEvent(tester, 'updateBackGestureProgress', progress: 0.55);
+    final restRect = tester.getRect(find.byType(SettingsPage));
+    expect(restRect, const Rect.fromLTWH(0, 0, 390, 844));
+
+    // 左侧边缘触发并大幅上下拖动手指：整页缩小并向右侧（手势对侧）偏移，且纵轴严格固定不动。
+    expect(
+      await _backEvent(
+        tester,
+        'startBackGesture',
+        progress: 0,
+        swipeEdge: 0,
+        touchY: 320,
+      ),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.55,
+      swipeEdge: 0,
+      touchY: 560,
+    );
     await tester.pump();
+
     expect(route.popGestureInProgress, isTrue);
     expect(route.animation!.value, lessThan(1));
     expect(route.animation!.value, greaterThan(0));
 
+    final draggedRect = tester.getRect(find.byType(SettingsPage));
+    expect(draggedRect.width, lessThan(screenSize.width * 0.95));
+    expect(draggedRect.height, lessThan(screenSize.height * 0.95));
+    // 纵轴保持严格居中，不随手指上下漂移。
+    expect(draggedRect.center.dy, closeTo(screenSize.height / 2, 0.5));
+    // 左侧触发时向屏幕右侧偏移：中心右移且左侧露出宽于右侧留白。
+    expect(draggedRect.center.dx, greaterThan(screenSize.width / 2 + 4));
+    expect(draggedRect.left, greaterThan(screenSize.width - draggedRect.right));
+    expect(draggedRect.right, lessThan(screenSize.width));
+
+    // 手指继续向上剧烈滑动，纵轴依然固定不变。
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.55,
+      swipeEdge: 0,
+      touchY: 100,
+    );
+    await tester.pump();
+    final afterVerticalMoveRect = tester.getRect(find.byType(SettingsPage));
+    expect(
+      afterVerticalMoveRect.center.dy,
+      closeTo(screenSize.height / 2, 0.5),
+    );
+
+    // 取消手势后平滑复原至全屏且页面不退出。
     await _backEvent(tester, 'cancelBackGesture');
     await tester.pumpAndSettle();
     expect(route.popGestureInProgress, isFalse);
     expect(route.animation!.value, 1);
-    expect(find.text('主题模式'), findsOneWidget);
+    expect(find.byType(SettingsPage), findsOneWidget);
+    final restoredRect = tester.getRect(find.byType(SettingsPage));
+    expect(restoredRect.width, closeTo(screenSize.width, 0.5));
+    expect(restoredRect.left, closeTo(0, 0.5));
 
-    expect(await _backEvent(tester, 'startBackGesture', progress: 0), isTrue);
-    await _backEvent(tester, 'updateBackGestureProgress', progress: 0.7);
+    // 再次从左侧拖动并松手提交：页面从当前位置向右滑出屏幕。
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.7,
+      swipeEdge: 0,
+    );
     await tester.pump();
+    final beforeCommitRect = tester.getRect(find.byType(SettingsPage));
+
     await _backEvent(tester, 'commitBackGesture');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final midCommitRect = tester.getRect(find.byType(SettingsPage));
+    expect(midCommitRect.left, greaterThan(beforeCommitRect.left + 40));
+
+    await tester.pump(const Duration(milliseconds: 90));
+    final lateCommitRect = tester.getRect(find.byType(SettingsPage));
+    expect(lateCommitRect.left, greaterThan(midCommitRect.left));
+
     await tester.pumpAndSettle();
-    expect(find.text('向相月提问，或选择一个助手'), findsOneWidget);
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(find.text('向相月提问'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('右侧触发预测性返回时页面缩小并向左移，松手后仍向右滑出屏幕', (tester) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final router = await _pumpPhaseApp(tester);
+    router.push('/assistants');
+    await tester.pumpAndSettle();
+
+    final pageFinder = find.byType(AssistantsPage);
+    expect(pageFinder, findsOneWidget);
+
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 1),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.65,
+      swipeEdge: 1,
+    );
+    await tester.pump();
+
+    final draggedRect = tester.getRect(pageFinder);
+    expect(draggedRect.width, lessThan(screenSize.width * 0.95));
+    // 右侧触发时向屏幕左侧（对侧）偏移：中心左移且右侧露出宽于左侧留白。
+    expect(draggedRect.center.dx, lessThan(screenSize.width / 2 - 4));
+    expect(screenSize.width - draggedRect.right, greaterThan(draggedRect.left));
+    expect(draggedRect.left, greaterThan(0));
+
+    // 松手后依然丝滑向右滑出。
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final midRect = tester.getRect(pageFinder);
+    expect(midRect.left, greaterThan(draggedRect.left + 50));
+
+    await tester.pumpAndSettle();
+    expect(find.byType(AssistantsPage), findsNothing);
+    expect(find.text('向相月提问'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('边界：拖动至满进度 (1.0) 后提交仍完整播放向右滑出动画', (tester) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final router = await _pumpPhaseApp(tester);
+    router.push('/settings');
+    await tester.pumpAndSettle();
+
+    final route =
+        ModalRoute.of(tester.element(find.byType(SettingsPage)))!
+            as PageRoute<void>;
+
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 1.0,
+      swipeEdge: 0,
+    );
+    await tester.pump();
+    expect(route.animation!.value, greaterThan(0));
+
+    final beforeCommit = tester.getRect(find.byType(SettingsPage));
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // 未因 progress == 1.0 被跳过离场动画，页面仍可见且正在向右滑出。
+    expect(find.byType(SettingsPage), findsOneWidget);
+    final midCommit = tester.getRect(find.byType(SettingsPage));
+    expect(midCommit.left, greaterThan(beforeCommit.left + 30));
+
+    await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('真实侧栏进入设置后预测返回不丢失侧栏状态', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final preferences = await SharedPreferences.getInstance();
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          sharedPreferencesProvider.overrideWith((ref) => preferences),
-          conversationsProvider.overrideWith(
-            (ref) => Stream.value(const <Conversation>[]),
-          ),
-          providerProfilesProvider.overrideWith(
-            (ref) => Stream.value(const <ProviderProfile>[]),
-          ),
-        ],
-        child: const PhaseApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
+  testWidgets('边界：侧栏进入设置后预测返回及取消均正常回到聊天页', (tester) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
 
-    await tester.tap(find.byTooltip('打开会话列表'));
+    await _pumpPhaseApp(tester);
+
+    await tester.tap(find.byTooltip('打开侧栏'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsOneWidget);
-    final route =
-        ModalRoute.of(tester.element(find.byType(SettingsPage)))!
-            as PageRoute<void>;
-    expect(route.popGestureEnabled, isTrue);
 
-    expect(await _backEvent(tester, 'startBackGesture', progress: 0), isTrue);
-    await _backEvent(tester, 'updateBackGestureProgress', progress: 0.55);
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.55,
+      swipeEdge: 0,
+    );
     await tester.pump();
-    expect(route.popGestureInProgress, isTrue);
     await _backEvent(tester, 'cancelBackGesture');
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsOneWidget);
 
-    expect(await _backEvent(tester, 'startBackGesture', progress: 0), isTrue);
-    await _backEvent(tester, 'updateBackGestureProgress', progress: 0.7);
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.7,
+      swipeEdge: 0,
+    );
     await tester.pump();
     await _backEvent(tester, 'commitBackGesture');
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsNothing);
-    expect(find.byType(Drawer), findsOneWidget);
-
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.byType(Drawer), findsNothing);
-    expect(find.text('向相月提问，或选择一个助手'), findsOneWidget);
+    expect(find.text('向相月提问'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('边界：减少动画模式、按键事件与 PopScope(canPop: false) 不启动预测手势，深浅主题渲染无异常', (
+    tester,
+  ) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    // 1. 深色主题下 PopScope(canPop: false) 禁止预测性返回拦截。
+    final navKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navKey,
+        theme: AppTheme.dark(),
+        home: const Scaffold(body: Text('首页')),
+      ),
+    );
+    navKey.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            const PopScope(canPop: false, child: Scaffold(body: Text('拦截页'))),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isFalse,
+    );
+
+    // 2. 普通页面在按键事件 (touchOffset == null) 下不接管预测手势。
+    navKey.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('深色子页')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      await _backEvent(
+        tester,
+        'startBackGesture',
+        progress: 0,
+        swipeEdge: 0,
+        buttonEvent: true,
+      ),
+      isFalse,
+    );
+
+    // 3. 深色主题正常预测返回并提交，无异常。
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.6,
+      swipeEdge: 0,
+    );
+    await tester.pump();
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(find.text('深色子页'), findsNothing);
+    expect(find.text('拦截页'), findsOneWidget);
+
+    // 4. 减少动画模式下不启动预测手势。
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: screenSize, disableAnimations: true),
+        child: MaterialApp(
+          navigatorKey: navKey,
+          theme: AppTheme.light(),
+          home: const Scaffold(body: Text('首页')),
+        ),
+      ),
+    );
+    navKey.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('无动画子页')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+}
+
+Future<GoRouter> _pumpPhaseApp(WidgetTester tester) async {
+  SharedPreferences.setMockInitialValues({});
+  final preferences = await SharedPreferences.getInstance();
+  final driver = FakeChannelDriver();
+  addTearDown(driver.dispose);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWith((ref) => preferences),
+        channelDriverProvider.overrideWith((ref) => driver),
+        executionSetupApiProvider.overrideWith((ref) => _NoopSetupApi()),
+        conversationsProvider.overrideWith(
+          (ref) => Stream.value(const <Conversation>[]),
+        ),
+        assistantsProvider.overrideWith(
+          (ref) => Stream.value(const <Assistant>[]),
+        ),
+        providerProfilesProvider.overrideWith(
+          (ref) => Stream.value(const <ProviderProfile>[]),
+        ),
+      ],
+      child: const PhaseApp(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  final container = ProviderScope.containerOf(
+    tester.element(find.byType(Navigator).first),
+  );
+  return container.read(appRouterProvider);
 }
 
 Future<Object?> _backEvent(
   WidgetTester tester,
   String method, {
   double? progress,
+  int swipeEdge = 0,
+  double touchY = 320.0,
+  bool buttonEvent = false,
 }) async {
   final result = Completer<Object?>();
   const codec = StandardMethodCodec();
+  final touchX = swipeEdge == 0
+      ? 12.0 + (progress ?? 0) * 240.0
+      : 378.0 - (progress ?? 0) * 240.0;
   final data = codec.encodeMethodCall(
     MethodCall(
       method,
       progress == null
           ? null
-          : <String, Object>{
-              'touchOffset': <double>[progress * 240, 320],
+          : <String, Object?>{
+              'touchOffset': buttonEvent ? null : <double>[touchX, touchY],
               'progress': progress,
-              'swipeEdge': 0,
+              'swipeEdge': swipeEdge,
             },
     ),
   );

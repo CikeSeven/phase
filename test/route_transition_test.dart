@@ -8,7 +8,30 @@ import 'package:phase/data/models/conversation.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/features/chat/chat_controller.dart';
+import 'package:phase/features/execution/channel_driver.dart';
+import 'package:phase/features/execution/execution_api.g.dart';
+import 'package:phase/features/execution/execution_setup_controller.dart';
+import 'package:phase/features/settings/settings_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fake_channel_driver.dart';
+
+class _NoopSetupApi extends ExecutionSetupApi {
+  @override
+  Future<List<FileGrant>> fileGrants() async => const [];
+
+  @override
+  Future<List<InstalledApplication>> installedApplications() async => const [];
+
+  @override
+  Future<FileGrant?> selectFile(bool directory) async => null;
+
+  @override
+  Future<void> releaseFileGrant(String uri) async {}
+
+  @override
+  Future<void> openPermissionSettings(PermissionScreen screen) async {}
+}
 
 void main() {
   // 回归测试：go_router 18 检测不到 Flutter SDK 内置 MaterialApp 时会把路由
@@ -16,11 +39,15 @@ void main() {
   testWidgets('路由跳转有过渡动画', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
+    final driver = FakeChannelDriver();
+    addTearDown(driver.dispose);
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           sharedPreferencesProvider.overrideWith((ref) => preferences),
+          channelDriverProvider.overrideWith((ref) => driver),
+          executionSetupApiProvider.overrideWith((ref) => _NoopSetupApi()),
           conversationsProvider.overrideWith(
             (ref) => Stream.value(const <Conversation>[]),
           ),
@@ -47,13 +74,14 @@ void main() {
     expect(tester.hasRunningAnimations, isTrue);
 
     await tester.pumpAndSettle();
-    expect(find.text('主题模式'), findsOneWidget);
+    expect(find.byType(SettingsPage), findsOneWidget);
 
     // 返回同样要有动画。
     router.pop();
     await tester.pump();
     expect(tester.hasRunningAnimations, isTrue, reason: 'pop 时没有动画');
     await tester.pumpAndSettle();
-    expect(find.text('向相月提问，或选择一个助手'), findsOneWidget);
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(find.text('向相月提问'), findsOneWidget);
   });
 }

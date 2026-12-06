@@ -125,8 +125,10 @@ abstract final class AppMotion {
   static final Curve menuCurve = bounceCurve;
   static final Curve menuReverseCurve = criticalFastCurve;
 
-  /// 页面与展开收起曲线。
+  /// 页面与展开收起曲线（水平整页入场/滑出采用零起手迟滞、零超调的顺滑减速曲线）。
   static final Curve pageCurve = standardCurve;
+  static const Curve pageEnterCurve = Cubic(0.20, 0.84, 0.25, 1.0);
+  static const Curve pageExitCurve = Cubic(0.20, 0.78, 0.28, 1.0);
   static final Curve expansionCurve = criticalCurve;
   static final Curve expansionSpacingCurve = Interval(
     0.15,
@@ -166,37 +168,6 @@ class QiaoyueSpringCurve extends Curve {
     final end = _sim.x(durationSeconds);
     if (end == 0) return t;
     return _sim.x(t * durationSeconds) / end;
-  }
-}
-
-class AppPageTransitionsBuilder extends PageTransitionsBuilder {
-  const AppPageTransitionsBuilder();
-  static final slide = Tween<Offset>(
-    begin: const Offset(1, 0),
-    end: Offset.zero,
-  ).chain(CurveTween(curve: AppMotion.pageCurve));
-  static final reverseSlide = Tween<Offset>(
-    begin: const Offset(1, 0),
-    end: Offset.zero,
-  ).chain(CurveTween(curve: AppMotion.criticalCurve));
-
-  @override
-  Duration get transitionDuration => AppMotion.pageOpen;
-  @override
-  Duration get reverseTransitionDuration => AppMotion.pageClose;
-  @override
-  Widget buildTransitions<T>(
-    PageRoute<T> route,
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    if (AppMotion.reduce(context)) return child;
-    final tween = animation.status == AnimationStatus.reverse
-        ? reverseSlide
-        : slide;
-    return SlideTransition(position: animation.drive(tween), child: child);
   }
 }
 
