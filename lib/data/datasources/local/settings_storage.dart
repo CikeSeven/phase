@@ -220,6 +220,17 @@ class SettingsStorage {
     }
   }
 
+  static const _ubuntuRootChrootKey = 'ubuntu_root_chroot_v1';
+
+  /// Root 模式开启时是否直接以原生 `su` + `chroot` 运行 Ubuntu；默认开启。
+  bool readUbuntuRootChroot() => _prefs.getBool(_ubuntuRootChrootKey) ?? true;
+
+  Future<void> writeUbuntuRootChroot(bool enabled) async {
+    if (!await _prefs.setBool(_ubuntuRootChrootKey, enabled)) {
+      throw const OperationFailure('Ubuntu 运行引擎设置保存失败，请重试');
+    }
+  }
+
   static const _themeModeKey = 'theme_mode';
 
   ThemeMode readThemeMode() {

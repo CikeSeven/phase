@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/utils/id.dart';
+import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/workspace.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../tools/tool.dart';
@@ -14,6 +16,27 @@ import 'process_driver.dart';
 import 'process_api.g.dart';
 
 part 'workspace_controller.g.dart';
+
+@Riverpod(keepAlive: true, dependencies: [settingsStorage])
+class UbuntuRootChroot extends _$UbuntuRootChroot {
+  @override
+  bool build() => ref.watch(settingsStorageProvider).readUbuntuRootChroot();
+
+  Future<void> setEnabled(bool enabled) async {
+    await ref.read(settingsStorageProvider).writeUbuntuRootChroot(enabled);
+    if (!enabled &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      // 切回 PRoot 时归还 rootfs 属主，避免残留 root 文件阻塞后续读写或依赖安装。
+      try {
+        await LinuxProcessHostApi().fixRootfsOwnership();
+      } on Object {
+        // 非致命：回退 PRoot 仍可继续。
+      }
+    }
+    if (ref.mounted) state = enabled;
+  }
+}
 
 @riverpod
 Future<LinuxPlatformInfo> linuxPlatformInfo(Ref ref) =>
@@ -94,6 +117,13 @@ class EnvironmentController extends _$EnvironmentController {
           taskOwner: owner,
         );
         if (uninstall) {
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+            try {
+              await LinuxProcessHostApi().fixRootfsOwnership();
+            } on Object {
+              // 未启用 Root 时忽略。
+            }
+          }
           await installer.uninstall();
         } else {
           var last = DateTime.fromMillisecondsSinceEpoch(0);

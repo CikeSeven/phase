@@ -33,10 +33,16 @@ enum FileSortMode {
 }
 
 class WorkspaceFilesPage extends ConsumerStatefulWidget {
-  const WorkspaceFilesPage({super.key, required this.id, this.path = '.'});
+  const WorkspaceFilesPage({
+    super.key,
+    required this.id,
+    this.path = '.',
+    this.workingDirectory,
+  });
 
   final String id;
   final String path;
+  final String? workingDirectory;
 
   @override
   ConsumerState<WorkspaceFilesPage> createState() => _WorkspaceFilesPageState();
@@ -101,7 +107,11 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
   Widget build(BuildContext context) {
     final action = ref.watch(workspaceActionsProvider);
     final entries = ref.watch(
-      workspaceEntriesProvider(widget.id, _currentPath),
+      workspaceEntriesProvider(
+        widget.id,
+        _currentPath,
+        workingDirectory: widget.workingDirectory,
+      ),
     );
     final workspace = ref.watch(workspaceProvider(widget.id));
 
@@ -119,11 +129,19 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
       }
     });
 
+    final customDir = widget.workingDirectory;
+    final rootDisplayName = customDir != null
+        ? (customDir == '/' ? '/' : customDir.split('/').last)
+        : (workspace.value?.name ?? '工作区文件');
     final currentFolderName = _currentPath == '.'
-        ? (workspace.value?.name ?? '工作区文件')
+        ? rootDisplayName
         : _currentPath.split('/').last;
 
-    final subtitle = _currentPath == '.'
+    final subtitle = customDir != null
+        ? (_currentPath == '.'
+              ? customDir
+              : p.posix.join(customDir, _currentPath))
+        : _currentPath == '.'
         ? (workspace.value?.kind == WorkspaceKind.project ? '项目根目录' : '会话工作区')
         : formatProjectPath(_currentPath, projectId: widget.id);
 
@@ -152,25 +170,32 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
           IconButton(
             tooltip: '刷新',
             onPressed: () => ref.invalidate(
-              workspaceEntriesProvider(widget.id, _currentPath),
+              workspaceEntriesProvider(
+                widget.id,
+                _currentPath,
+                workingDirectory: widget.workingDirectory,
+              ),
             ),
             icon: const Icon(LucideIcons.rotateCw),
           ),
-          IconButton(
-            tooltip: '导入文件',
-            onPressed: action.isLoading
-                ? null
-                : () => ref
-                      .read(workspaceActionsProvider.notifier)
-                      .importFile(widget.id),
-            icon: const Icon(LucideIcons.fileUp),
-          ),
+          if (widget.workingDirectory == null)
+            IconButton(
+              tooltip: '导入文件',
+              onPressed: action.isLoading
+                  ? null
+                  : () => ref
+                        .read(workspaceActionsProvider.notifier)
+                        .importFile(widget.id),
+              icon: const Icon(LucideIcons.fileUp),
+            ),
         ],
         body: _buildDirectoryView(
           context,
           action,
           entries,
-          workspace.value?.name ?? '根目录',
+          customDir != null
+              ? rootDisplayName
+              : (workspace.value?.name ?? '根目录'),
         ),
       ),
     );
@@ -191,8 +216,13 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
         message: error is Failure ? error.userMessage : '读取工作区文件失败。',
         action: FilledButton.icon(
           style: AppControlStyle.inkPrimary(context, compact: true),
-          onPressed: () =>
-              ref.invalidate(workspaceEntriesProvider(widget.id, _currentPath)),
+          onPressed: () => ref.invalidate(
+            workspaceEntriesProvider(
+              widget.id,
+              _currentPath,
+              workingDirectory: widget.workingDirectory,
+            ),
+          ),
           icon: const Icon(LucideIcons.rotateCw, size: 16),
           label: const Text('重试'),
         ),
@@ -389,7 +419,8 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                       icon: LucideIcons.folderOpen,
                       title: '目录为空',
                       message: '此目录中还没有任何文件或子目录。',
-                      action: _currentPath == '.'
+                      action:
+                          _currentPath == '.' && widget.workingDirectory == null
                           ? FilledButton.icon(
                               style: AppControlStyle.inkPrimary(
                                 context,
@@ -403,7 +434,8 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                               icon: const Icon(LucideIcons.fileUp, size: 16),
                               label: const Text('导入文件'),
                             )
-                          : OutlinedButton.icon(
+                          : _currentPath != '.'
+                          ? OutlinedButton.icon(
                               style: AppControlStyle.secondaryOutlined(
                                 context,
                                 compact: true,
@@ -411,7 +443,8 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                               onPressed: _goUp,
                               icon: const Icon(LucideIcons.folderUp, size: 16),
                               label: const Text('返回上一级'),
-                            ),
+                            )
+                          : null,
                     )
                   : hasNoSearchResults
                   ? AppEmptyState(
@@ -477,7 +510,11 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                                   workspaceActionsProvider.notifier,
                                 );
                                 final attachment = await actions.perform(
-                                  () => actions.preview(widget.id, file.$1),
+                                  () => actions.preview(
+                                    widget.id,
+                                    file.$1,
+                                    workingDirectory: widget.workingDirectory,
+                                  ),
                                 );
                                 if (attachment != null && context.mounted) {
                                   await showToolArtifact(context, attachment);
@@ -488,15 +525,21 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                                   workspaceActionsProvider.notifier,
                                 );
                                 final attachment = await actions.perform(
-                                  () => actions.preview(widget.id, file.$1),
+                                  () => actions.preview(
+                                    widget.id,
+                                    file.$1,
+                                    workingDirectory: widget.workingDirectory,
+                                  ),
                                 );
                                 if (attachment != null && context.mounted) {
                                   await showToolArtifact(context, attachment);
                                 }
                               },
-                              onExport: () => ref
-                                  .read(workspaceActionsProvider.notifier)
-                                  .exportFile(widget.id, file.$1),
+                              onExport: widget.workingDirectory != null
+                                  ? null
+                                  : () => ref
+                                        .read(workspaceActionsProvider.notifier)
+                                        .exportFile(widget.id, file.$1),
                             ),
                           ),
                       ],

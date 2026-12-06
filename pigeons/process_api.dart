@@ -34,6 +34,9 @@ class LinuxProcessSpec {
     required this.timeoutMs,
     required this.outputLimitBytes,
     this.bindMounts = const [],
+    this.useRootChroot = false,
+    this.enableAndroidBridge = false,
+    this.fixOwnerDirectory,
   });
   String ownerId;
   String processId;
@@ -48,8 +51,17 @@ class LinuxProcessSpec {
   int? timeoutMs;
   int? outputLimitBytes;
 
-  /// 挂载进 PRoot 的手机共享存储目录（与宿主机同路径）。
+  /// 挂载进 Ubuntu 的手机共享存储及交换目录（与宿主机同路径）。
   List<String> bindMounts;
+
+  /// true 时在已启用 Root 模式的设备上使用原生 `su` + 私有 mount namespace `chroot`。
+  bool useRootChroot;
+
+  /// true 时向进程注入本机 `android-sh` 桥接地址与一次性 Token。
+  bool enableAndroidBridge;
+
+  /// Root chroot 退出后将属主归还应用 UID 的托管工作区宿主目录（可选）。
+  String? fixOwnerDirectory;
 }
 
 enum LinuxEventKind { started, stdout, stderr, exited }
@@ -98,6 +110,8 @@ abstract class LinuxProcessHostApi {
   void closeStdin(String ownerId, String processId);
   @async
   void cancel(String ownerId, String processId);
+  @async
+  void fixRootfsOwnership();
 }
 
 @FlutterApi()

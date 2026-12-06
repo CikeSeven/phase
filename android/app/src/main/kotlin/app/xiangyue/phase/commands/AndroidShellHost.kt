@@ -27,6 +27,7 @@ import rikka.shizuku.Shizuku
 class AndroidShellHost(
     private val isRootEnabled: () -> Boolean,
     private val isShizukuEnabled: () -> Boolean,
+    private val defaultEnvironment: () -> Map<String, String> = { emptyMap() },
 ) {
     private class ActiveHandle(val destroy: () -> Unit) {
         val cancelled = AtomicBoolean(false)
@@ -77,23 +78,46 @@ class AndroidShellHost(
         if (cwd != null && ('\u0000' in cwd || !cwd.startsWith("/"))) {
             return@withContext errorResult("invalidArguments", "工作目录必须是绝对路径")
         }
+        val env = buildEnvironment(request.environment)
+            ?: return@withContext errorResult("invalidArguments", "环境变量格式无效")
         val timeoutMs = request.timeoutMs.coerceIn(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
 
         when (request.channel) {
-            "app" -> executeAppShell(id, command, cwd, timeoutMs)
+            "app" -> executeAppShell(id, command, cwd, env, timeoutMs)
             "root" -> {
                 if (!isRootEnabled()) {
                     return@withContext errorResult("channelDisabled", "Root 模式未启用")
                 }
-                executeRootShell(id, command, cwd, timeoutMs)
+                executeRootShell(id, command, cwd, env, timeoutMs)
             }
             "shizuku" -> {
                 if (isRootEnabled() || !isShizukuEnabled()) {
                     return@withContext errorResult("channelDisabled", "Shizuku 通道未启用")
                 }
-                executeShizukuShell(id, command, cwd, timeoutMs)
+                executeShizukuShell(id, command, cwd, env, timeoutMs)
             }
             else -> errorResult("invalidChannel", "未知的 Android 命令通道")
+        }
+    }
+
+    private fun buildEnvironment(extra: Map<String, String>): Map<String, String>? {
+        val merged = LinkedHashMap<String, String>()
+        merged.putAll(defaultEnvironment())
+        for ((key, value) in extra) {
+            if (!ENV_KEY_PATTERN.matches(key) || '\u0000' in value || value.length > MAX_ENV_VALUE_BYTES) {
+                return null
+            }
+            merged[key] = value
+        }
+        return merged
+    }
+
+    private fun exportPrefix(env: Map<String, String>): String {
+        if (env.isEmpty()) return ""
+        return buildString {
+            for ((key, value) in env) {
+                append("export ").append(key).append('=').append(shellQuote(value)).append('\n')
+            }
         }
     }
 
@@ -101,9 +125,13 @@ class AndroidShellHost(
         id: String,
         command: String,
         cwd: String?,
+        env: Map<String, String>,
         timeoutMs: Long,
     ): ShellExecutionResult {
         val builder = ProcessBuilder("/system/bin/sh", "-c", command)
+        if (env.isNotEmpty()) {
+            builder.environment().putAll(env)
+        }
         if (cwd != null) {
             val directory = File(cwd)
             if (!directory.isDirectory) {
@@ -123,12 +151,15 @@ class AndroidShellHost(
         id: String,
         command: String,
         cwd: String?,
+        env: Map<String, String>,
         timeoutMs: Long,
     ): ShellExecutionResult {
-        val script = if (cwd != null) {
-            "cd ${shellQuote(cwd)} || exit 1\n$command"
-        } else {
-            command
+        val script = buildString {
+            append(exportPrefix(env))
+            if (cwd != null) {
+                append("cd ").append(shellQuote(cwd)).append(" || exit 1\n")
+            }
+            append(command)
         }
         val process = try {
             ProcessBuilder("su", "-c", script).start()
@@ -142,6 +173,7 @@ class AndroidShellHost(
         id: String,
         command: String,
         cwd: String?,
+        env: Map<String, String>,
         timeoutMs: Long,
     ): ShellExecutionResult {
         if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false)) {
@@ -156,8 +188,9 @@ class AndroidShellHost(
         val service = IShizukuService.Stub.asInterface(binder)
             ?: return errorResult("shizukuUnavailable", "无法初始化 Shizuku 服务接口")
 
+        val script = exportPrefix(env) + command
         val remote: IRemoteProcess = try {
-            service.newProcess(arrayOf("/system/bin/sh", "-c", command), null, cwd)
+            service.newProcess(arrayOf("/system/bin/sh", "-c", script), null, cwd)
                 ?: return errorResult("shizukuUnavailable", "Shizuku 未能创建远端进程")
         } catch (error: Exception) {
             return errorResult("shizukuUnavailable", "Shizuku 进程创建失败：${error.message ?: "服务异常"}")
@@ -310,7 +343,9 @@ class AndroidShellHost(
     )
 
     companion object {
+        private val ENV_KEY_PATTERN = Regex("[A-Za-z_][A-Za-z0-9_]*")
         private const val MAX_COMMAND_BYTES = 64 * 1024
+        private const val MAX_ENV_VALUE_BYTES = 8 * 1024
         private const val MAX_STREAM_BYTES = 256 * 1024
         private const val MIN_TIMEOUT_MS = 1_000L
         private const val MAX_TIMEOUT_MS = 300_000L

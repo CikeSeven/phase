@@ -243,7 +243,10 @@ class CommandTaskController extends _$CommandTaskController {
     final workspaces = await ref.read(workspaceRepositoryProvider.future);
     return start(
       conversationId: conversationId,
-      workspace: await workspaces.snapshot(workspaceId),
+      workspace: await workspaces.snapshot(
+        workspaceId,
+        workingDirectory: thread?.conversation.workingDirectory,
+      ),
       command: command,
       cancellation: cancellation,
       cwd: cwd,
@@ -351,10 +354,13 @@ class CommandTaskController extends _$CommandTaskController {
           executable: '/bin/sh',
           argv: ['-c', command],
           cwd: directory,
-          environment: {},
+          environment: {'PHASE_WORKSPACE': workspace.defaultExecutionRoot},
           timeoutMs: timeoutMs,
           outputLimitBytes: null,
-          bindMounts: [for (final mount in workspace.storageMounts) mount.path],
+          bindMounts: workspace.effectiveBindMounts,
+          useRootChroot: workspace.useRootChroot,
+          enableAndroidBridge: true,
+          fixOwnerDirectory: workspace.rootPath,
         ),
         (stderr, bytes) async {
           (stderr ? live.stderr : live.stdout).add(bytes);

@@ -489,6 +489,7 @@ class ExecutionCapabilities {
     this.accessibilityConnected = false,
     this.storageAccessGranted = false,
     this.sharedStorageRoot,
+    this.sharedExchangeDirectory,
   });
 
   List<ExecutionAction> actions;
@@ -503,6 +504,8 @@ class ExecutionCapabilities {
 
   String? sharedStorageRoot;
 
+  String? sharedExchangeDirectory;
+
   List<Object?> _toList() {
     return <Object?>[
       actions,
@@ -511,6 +514,7 @@ class ExecutionCapabilities {
       accessibilityConnected,
       storageAccessGranted,
       sharedStorageRoot,
+      sharedExchangeDirectory,
     ];
   }
 
@@ -527,6 +531,7 @@ class ExecutionCapabilities {
       accessibilityConnected: result[3]! as bool,
       storageAccessGranted: result[4]! as bool,
       sharedStorageRoot: result[5] as String?,
+      sharedExchangeDirectory: result[6] as String?,
     );
   }
 
@@ -544,7 +549,8 @@ class ExecutionCapabilities {
         _deepEquals(activityResumed, other.activityResumed) &&
         _deepEquals(accessibilityConnected, other.accessibilityConnected) &&
         _deepEquals(storageAccessGranted, other.storageAccessGranted) &&
-        _deepEquals(sharedStorageRoot, other.sharedStorageRoot);
+        _deepEquals(sharedStorageRoot, other.sharedStorageRoot) &&
+        _deepEquals(sharedExchangeDirectory, other.sharedExchangeDirectory);
   }
 
   @override
@@ -553,7 +559,7 @@ class ExecutionCapabilities {
 
   @override
   String toString() {
-    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot)';
+    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory)';
   }
 }
 
@@ -1146,6 +1152,65 @@ class SkillDirectoryCopy {
   }
 }
 
+class PickedSharedFile {
+  PickedSharedFile({
+    required this.name,
+    required this.path,
+    required this.mimeType,
+    required this.size,
+  });
+
+  String name;
+
+  String path;
+
+  String mimeType;
+
+  int size;
+
+  List<Object?> _toList() {
+    return <Object?>[name, path, mimeType, size];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static PickedSharedFile decode(Object result) {
+    result as List<Object?>;
+    return PickedSharedFile(
+      name: result[0]! as String,
+      path: result[1]! as String,
+      mimeType: result[2]! as String,
+      size: result[3]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! PickedSharedFile || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(name, other.name) &&
+        _deepEquals(path, other.path) &&
+        _deepEquals(mimeType, other.mimeType) &&
+        _deepEquals(size, other.size);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'PickedSharedFile(name: $name, path: $path, mimeType: $mimeType, size: $size)';
+  }
+}
+
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -1222,6 +1287,9 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is SkillDirectoryCopy) {
       buffer.putUint8(151);
       writeValue(buffer, value.encode());
+    } else if (value is PickedSharedFile) {
+      buffer.putUint8(152);
+      writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
     }
@@ -1284,6 +1352,8 @@ class _PigeonCodec extends StandardMessageCodec {
         return SkillDirectoryImport.decode(readValue(buffer)!);
       case 151:
         return SkillDirectoryCopy.decode(readValue(buffer)!);
+      case 152:
+        return PickedSharedFile.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -1657,6 +1727,46 @@ class ExecutionSetupApi {
       pigeonVar_channelName,
       isNullValid: true,
     );
+  }
+
+  Future<String?> resolveSharedFilePath(String uri) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionSetupApi.resolveSharedFilePath$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[uri],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as String?;
+  }
+
+  Future<List<PickedSharedFile>> pickSharedFiles() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionSetupApi.pickSharedFiles$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>).cast<PickedSharedFile>();
   }
 }
 

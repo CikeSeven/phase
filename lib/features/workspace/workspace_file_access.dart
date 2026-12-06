@@ -59,7 +59,7 @@ abstract class WorkspaceFileAccess {
   WorkspaceFileAccess forTools() => this;
 
   String executionPath(String relative) =>
-      p.posix.join(binding.executionRoot, relative);
+      p.posix.join(binding.defaultExecutionRoot, relative);
   Future<Directory> temporary() async {
     await staging.create(recursive: true);
     return staging.createTemp('workspace-');
@@ -144,14 +144,14 @@ class LocalWorkspaceFileAccess extends WorkspaceFileAccess {
       return workspacePath(binding.rootPath, path, mustExist: exists);
     }
     final guest = resolveToolExecutionPath(binding, path);
-    final mount = _matchStorageMount(binding.storageMounts, guest);
+    final mount = _matchStorageMount(binding.effectiveStorageMounts, guest);
     if (mount != null) {
       return _mountedStoragePath(mount, guest, mustExist: exists, write: write);
     }
     final rootfs = binding.environmentRoot;
     if (rootfs == null) {
-      if (!p.posix.isWithin(binding.executionRoot, guest) &&
-          guest != binding.executionRoot) {
+      if (!p.posix.isWithin(binding.defaultExecutionRoot, guest) &&
+          guest != binding.defaultExecutionRoot) {
         throw const WorkspaceFailure(
           'environmentMissing',
           '当前环境未就绪，不能访问工作区或已挂载目录以外的路径',
@@ -159,7 +159,7 @@ class LocalWorkspaceFileAccess extends WorkspaceFileAccess {
       }
       return workspacePath(
         binding.rootPath,
-        p.posix.relative(guest, from: binding.executionRoot),
+        p.posix.relative(guest, from: binding.defaultExecutionRoot),
         mustExist: exists,
       );
     }
@@ -309,9 +309,13 @@ String resolveToolExecutionPath(WorkspaceSnapshot binding, String path) {
         ? expanded
         : p.posix.join(binding.executionRoot, expanded),
   );
-  if (binding.storageMounts.isNotEmpty) {
-    final aliased = expandStorageAliasPath(normalized);
-    if (_matchStorageMount(binding.storageMounts, aliased) != null) {
+  final effectiveMounts = binding.effectiveStorageMounts;
+  if (effectiveMounts.isNotEmpty) {
+    final aliased = expandStorageAliasPath(
+      normalized,
+      sharedRoot: binding.sharedStorageRoot ?? defaultSharedStorageRoot,
+    );
+    if (_matchStorageMount(effectiveMounts, aliased) != null) {
       return aliased;
     }
   }

@@ -170,6 +170,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             conversationThreadProvider(conversationId)
                 .select((thread) => thread.value?.conversation.workspaceId),
           );
+    final customWorkingDir = ref
+        .watch(conversationWorkingDirectoryProvider)
+        .value;
     final selection = ref.watch(modelSelectionProvider);
     final theme = Theme.of(context);
     final qy = context.qy;
@@ -329,16 +332,26 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         onPressed: _openDrawer,
                         icon: QiaoyueDrawerMenuIcon(size: 20, color: qy.ink),
                       ),
-                    if (workspaceId != null)
+                    if (workspaceId != null || customWorkingDir != null)
                       IconButton(
-                        tooltip: projectId == null ? '会话工作区' : '项目文件',
+                        tooltip: customWorkingDir != null
+                            ? '当前工作区'
+                            : (projectId == null ? '会话工作区' : '项目文件'),
                         icon: Icon(
                           LucideIcons.folderOpen,
                           size: 20,
-                          color: qy.ink,
+                          color: customWorkingDir != null ? qy.accent : qy.ink,
                         ),
-                        onPressed: () =>
-                            context.push('/settings/workspaces/$workspaceId'),
+                        onPressed: () {
+                          final id = workspaceId ?? 'custom';
+                          final route = customWorkingDir == null
+                              ? '/settings/workspaces/$id'
+                              : Uri(
+                                  path: '/settings/workspaces/$id',
+                                  queryParameters: {'cwd': customWorkingDir},
+                                ).toString();
+                          context.push(route);
+                        },
                       ),
                     IconButton(
                       tooltip: '新会话',

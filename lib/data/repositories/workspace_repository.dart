@@ -5,11 +5,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/utils/id.dart';
+import '../../features/execution/channel_driver.dart';
 import '../../features/workspace/process_driver.dart';
 import '../datasources/local/app_database.dart';
 import '../datasources/local/settings_storage.dart';
@@ -31,11 +33,22 @@ class WorkspaceLease {
   }
 }
 
+typedef WorkspaceRuntimeContext = ({
+  String? sharedExchangeRoot,
+  String? sharedStorageRoot,
+  bool useRootChroot,
+});
+
 class WorkspaceRepository {
-  WorkspaceRepository(this.db, this.root, {this.readStorageMounts})
-    : filesystem = UbuntuFilesystem(root);
+  WorkspaceRepository(
+    this.db,
+    this.root, {
+    this.readStorageMounts,
+    this.readRuntimeContext,
+  }) : filesystem = UbuntuFilesystem(root);
 
   final List<StorageMount> Function()? readStorageMounts;
+  final Future<WorkspaceRuntimeContext> Function()? readRuntimeContext;
 
   WorkspaceFileAccess files(WorkspaceSnapshot binding) =>
       LocalWorkspaceFileAccess(
@@ -418,10 +431,14 @@ class WorkspaceRepository {
     }
 
     try {
-      final current = await snapshot(id);
+      final current = await snapshot(
+        id,
+        workingDirectory: expected.workingDirectory,
+      );
       if (!current.executable ||
           current.kind != expected.kind ||
           current.rootPath != expected.rootPath ||
+          current.workingDirectory != expected.workingDirectory ||
           current.environmentRoot != expected.environmentRoot ||
           current.environmentRevision != expected.environmentRevision) {
         throw const OperationFailure('任务所用工作区或环境已改变');
@@ -450,16 +467,29 @@ class WorkspaceRepository {
   }
 
   /// 只读规划与运行租约共用同一环境可用性判断。
-  Future<WorkspaceSnapshot> snapshot(String id) async {
+  Future<WorkspaceSnapshot> snapshot(
+    String id, {
+    String? workingDirectory,
+  }) async {
     final workspace = await get(id);
     if (workspace == null || workspace.deleting) {
       throw const OperationFailure('会话工作区不可用，请完成会话删除后重新开始');
     }
-    return _snapshot(workspace);
+    return _snapshot(workspace, workingDirectory: workingDirectory);
   }
 
-  Future<WorkspaceSnapshot> _snapshot(Workspace workspace) async {
+  Future<WorkspaceSnapshot> _snapshot(
+    Workspace workspace, {
+    String? workingDirectory,
+  }) async {
     final env = await environment();
+    final runtime = readRuntimeContext == null
+        ? (
+            sharedExchangeRoot: null,
+            sharedStorageRoot: null,
+            useRootChroot: false,
+          )
+        : await readRuntimeContext!();
     return WorkspaceSnapshot(
       id: workspace.id,
       name: workspace.name,
@@ -472,18 +502,26 @@ class WorkspaceRepository {
           ? env.revision
           : null,
       storageMounts: readStorageMounts?.call() ?? const [],
+      workingDirectory: workingDirectory,
+      sharedExchangeRoot: runtime.sharedExchangeRoot,
+      sharedStorageRoot: runtime.sharedStorageRoot,
+      useRootChroot: runtime.useRootChroot,
     );
   }
 
   Future<WorkspaceLease> acquire(
     String id, {
     WorkspaceSnapshot? expected,
+    String? workingDirectory,
   }) async {
     final release = retainEnvironment();
     var retained = false;
     WorkspaceKind? kind;
     try {
-      final snapshot = await this.snapshot(id);
+      final snapshot = await this.snapshot(
+        id,
+        workingDirectory: workingDirectory ?? expected?.workingDirectory,
+      );
       if (_fileMutations.contains(id) || _leases.contains(id)) {
         throw const OperationFailure('此工作区正在使用');
       }
@@ -571,6 +609,32 @@ Future<WorkspaceRepository> workspaceRepository(Ref ref) async {
     Directory(info.rootDirectory),
     readStorageMounts: () =>
         ref.read(settingsStorageProvider).readStorageMounts(),
+    readRuntimeContext: () async {
+      final settings = ref.read(settingsStorageProvider);
+      final rootEnabled = settings.readCommandChannels().root;
+      final useRootChroot = rootEnabled && settings.readUbuntuRootChroot();
+      String? sharedExchangeRoot;
+      String? sharedStorageRoot;
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final caps = await ref
+              .read(channelDriverProvider)
+              .queryCapabilities();
+          sharedExchangeRoot = caps.sharedExchangeDirectory;
+          if (caps.storageAccessGranted) {
+            sharedStorageRoot =
+                caps.sharedStorageRoot ?? defaultSharedStorageRoot;
+          }
+        } on Object {
+          // 平台能力暂不可用时仅使用显式挂载配置。
+        }
+      }
+      return (
+        sharedExchangeRoot: sharedExchangeRoot,
+        sharedStorageRoot: sharedStorageRoot,
+        useRootChroot: useRootChroot,
+      );
+    },
   );
   await repository.recoverInstallation();
   return repository;

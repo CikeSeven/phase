@@ -42,7 +42,7 @@ final class ActiveConversationProvider
 }
 
 String _$activeConversationHash() =>
-    r'9142b8021293a98e741e2cb45741608f500435f6';
+    r'6489828303d13c3e8bf9b4a053d9432f137a2a52';
 
 abstract class _$ActiveConversation extends $Notifier<ActiveConversationState> {
   ActiveConversationState build();
@@ -62,6 +62,69 @@ abstract class _$ActiveConversation extends $Notifier<ActiveConversationState> {
     return element.handleCreate(ref, build);
   }
 }
+
+/// UI 的单一工作目录来源；null 表示按当前会话或项目默认工作区。
+
+@ProviderFor(conversationWorkingDirectory)
+final conversationWorkingDirectoryProvider =
+    ConversationWorkingDirectoryProvider._();
+
+/// UI 的单一工作目录来源；null 表示按当前会话或项目默认工作区。
+
+final class ConversationWorkingDirectoryProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<String?>,
+          AsyncValue<String?>,
+          AsyncValue<String?>
+        >
+    with $Provider<AsyncValue<String?>> {
+  /// UI 的单一工作目录来源；null 表示按当前会话或项目默认工作区。
+  ConversationWorkingDirectoryProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'conversationWorkingDirectoryProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[
+          activeConversationProvider,
+          conversationThreadProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>[
+          ConversationWorkingDirectoryProvider.$allTransitiveDependencies0,
+          ConversationWorkingDirectoryProvider.$allTransitiveDependencies1,
+        ],
+      );
+
+  static final $allTransitiveDependencies0 = activeConversationProvider;
+  static final $allTransitiveDependencies1 = conversationThreadProvider;
+
+  @override
+  String debugGetCreateSourceHash() => _$conversationWorkingDirectoryHash();
+
+  @$internal
+  @override
+  $ProviderElement<AsyncValue<String?>> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  AsyncValue<String?> create(Ref ref) {
+    return conversationWorkingDirectory(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(AsyncValue<String?> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<AsyncValue<String?>>(value),
+    );
+  }
+}
+
+String _$conversationWorkingDirectoryHash() =>
+    r'1377512718fb4fdb4a943fd2ddedb02ee232c180';
 
 /// UI 的单一模式来源；已有会话加载失败时不能伪装为基础档。
 
@@ -125,4 +188,4 @@ final class ConversationPermissionsProvider
 }
 
 String _$conversationPermissionsHash() =>
-    r'f79ee9206cd83542dee2de186105e178b3cfb169';
+    r'c870040142a6e129cb9187a950c4b2389a22f473';

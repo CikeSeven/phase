@@ -105,6 +105,7 @@ class Conversations extends Table {
     #id,
     onDelete: KeyAction.setNull,
   )();
+  TextColumn get workingDirectory => text().nullable()();
   TextColumn get id => text()();
 
   /// 助手被删除后置空，会话保留并允许重新选择助手。
@@ -458,33 +459,49 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖。
   @override
-  int get schemaVersion => 15;
+  int get schemaVersion => 16;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 14 || to != 15) {
+      if (from < 10 || from > 15 || to != 16) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
       await customStatement('PRAGMA foreign_keys = OFF');
       try {
         await transaction(() async {
-          await migrator.createTable(projects);
-          if (from == 10) await upgradeMcpServerScope(this);
-          if (from < 12) await upgradeWorkspaceSchema(this, migrator);
-          if (from < 13) {
-            await migrator.addColumn(toolCalls, toolCalls.permissionJson);
+          if (from < 15) {
+            await migrator.createTable(projects);
+            if (from == 10) await upgradeMcpServerScope(this);
+            if (from < 12) await upgradeWorkspaceSchema(this, migrator);
+            if (from < 13) {
+              await migrator.addColumn(toolCalls, toolCalls.permissionJson);
+            }
+            if (from < 14) await migrator.createTable(commandTasks);
+            await upgradeProjectSchema(this, migrator);
           }
-          if (from < 14) await migrator.createTable(commandTasks);
-          await upgradeProjectSchema(this, migrator);
+          if (from < 16) {
+            final cols = {
+              for (final row in await customSelect(
+                'PRAGMA table_info("conversations")',
+              ).get())
+                row.read<String>('name'),
+            };
+            if (!cols.contains('working_directory')) {
+              await migrator.addColumn(
+                conversations,
+                conversations.workingDirectory,
+              );
+            }
+          }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 15 保数据升级已提交');
+      AppLogger.info('数据库 $from → 16 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );

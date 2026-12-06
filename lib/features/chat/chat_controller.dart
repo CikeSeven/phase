@@ -21,6 +21,7 @@ import '../../data/models/permission_mode.dart';
 import '../../data/models/conversation.dart';
 import '../../data/models/command_task.dart';
 import '../../data/models/reasoning_effort.dart';
+import '../../data/models/storage_mount.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/agent_run_repository.dart';
 import '../../data/repositories/assistant_repository.dart';
@@ -127,6 +128,31 @@ class ChatController extends _$ChatController {
           (session) => session.copyWith(savingPermissionMode: false),
         );
       }
+    }
+  }
+
+  /// 设置当前会话的手动工作目录（cwd）；传 null 恢复默认会话/项目目录。
+  Future<void> setWorkingDirectory(String? path) async {
+    final active = ref.read(activeConversationProvider);
+    final isBusy = active.conversationId == null
+        ? (state.activeConversationId == null && state.isGenerating)
+        : _busyFor(active.conversationId);
+    if (isBusy || state.savingPermissionMode) {
+      throw const OperationFailure('请先结束当前操作再切换工作区');
+    }
+    final normalized = path == null || path.trim().isEmpty
+        ? null
+        : normalizeWorkingDirectoryPath(path);
+    if (active.conversationId == null) {
+      ref
+          .read(activeConversationProvider.notifier)
+          .draftWorkingDirectory(normalized);
+      return;
+    }
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    await repository.setWorkingDirectory(active.conversationId!, normalized);
+    if (ref.mounted) {
+      ref.invalidate(conversationThreadProvider(active.conversationId!));
     }
   }
 
@@ -573,6 +599,7 @@ class ChatController extends _$ChatController {
     }
     if (conversationId == null) {
       final modelSelectionOverride = active.draftModelSelection;
+      final draftWorkingDirectory = active.draftWorkingDirectory;
       final conversation = active.projectId == null
           ? await repository.createConversation(
               permissions: permissions,
@@ -585,6 +612,12 @@ class ChatController extends _$ChatController {
               assistantId: assistant?.id,
               modelSelectionOverride: modelSelectionOverride,
             );
+      if (draftWorkingDirectory != null) {
+        await repository.setWorkingDirectory(
+          conversation.id,
+          draftWorkingDirectory,
+        );
+      }
       conversationId = conversation.id;
       _reserveOperation(operation, conversationId);
       if (revision == _viewRevision) {

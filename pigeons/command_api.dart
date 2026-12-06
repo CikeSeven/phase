@@ -31,6 +31,7 @@ class ShellExecutionRequest {
     required this.command,
     this.cwd,
     this.timeoutMs = 60000,
+    this.environment = const {},
   });
   String id;
 
@@ -39,6 +40,7 @@ class ShellExecutionRequest {
   String command;
   String? cwd;
   int timeoutMs;
+  Map<String, String> environment;
 }
 
 class ShellExecutionResult {

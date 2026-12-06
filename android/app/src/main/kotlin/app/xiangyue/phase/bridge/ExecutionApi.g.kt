@@ -589,7 +589,8 @@ data class ExecutionCapabilities (
   val activityResumed: Boolean,
   val accessibilityConnected: Boolean,
   val storageAccessGranted: Boolean,
-  val sharedStorageRoot: String? = null
+  val sharedStorageRoot: String? = null,
+  val sharedExchangeDirectory: String? = null
 )
  {
   companion object {
@@ -600,7 +601,8 @@ data class ExecutionCapabilities (
       val accessibilityConnected = pigeonVar_list[3] as Boolean
       val storageAccessGranted = pigeonVar_list[4] as Boolean
       val sharedStorageRoot = pigeonVar_list[5] as String?
-      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot)
+      val sharedExchangeDirectory = pigeonVar_list[6] as String?
+      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot, sharedExchangeDirectory)
     }
   }
   fun toList(): List<Any?> {
@@ -611,6 +613,7 @@ data class ExecutionCapabilities (
       accessibilityConnected,
       storageAccessGranted,
       sharedStorageRoot,
+      sharedExchangeDirectory,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -621,7 +624,7 @@ data class ExecutionCapabilities (
       return true
     }
     val other = other as ExecutionCapabilities
-    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot)
+    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot) && ExecutionApiPigeonUtils.deepEquals(this.sharedExchangeDirectory, other.sharedExchangeDirectory)
   }
 
   override fun hashCode(): Int {
@@ -632,10 +635,11 @@ data class ExecutionCapabilities (
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.accessibilityConnected)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.storageAccessGranted)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.sharedStorageRoot)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.sharedExchangeDirectory)
     return result
   }
   override fun toString(): String {
-    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot)"
+    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot, sharedExchangeDirectory=$sharedExchangeDirectory)"
   }
 }
 
@@ -1107,6 +1111,55 @@ data class SkillDirectoryCopy (
     return "SkillDirectoryCopy(path=$path, name=$name)"
   }
 }
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class PickedSharedFile (
+  val name: String,
+  val path: String,
+  val mimeType: String,
+  val size: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): PickedSharedFile {
+      val name = pigeonVar_list[0] as String
+      val path = pigeonVar_list[1] as String
+      val mimeType = pigeonVar_list[2] as String
+      val size = pigeonVar_list[3] as Long
+      return PickedSharedFile(name, path, mimeType, size)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      name,
+      path,
+      mimeType,
+      size,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as PickedSharedFile
+    return ExecutionApiPigeonUtils.deepEquals(this.name, other.name) && ExecutionApiPigeonUtils.deepEquals(this.path, other.path) && ExecutionApiPigeonUtils.deepEquals(this.mimeType, other.mimeType) && ExecutionApiPigeonUtils.deepEquals(this.size, other.size)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.name)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.path)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.mimeType)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.size)
+    return result
+  }
+  override fun toString(): String {
+    return "PickedSharedFile(name=$name, path=$path, mimeType=$mimeType, size=$size)"
+  }
+}
 private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
@@ -1225,6 +1278,11 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
           SkillDirectoryCopy.fromList(it)
         }
       }
+      152.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          PickedSharedFile.fromList(it)
+        }
+      }
       else -> super.readValueOfType(type, buffer)
     }
   }
@@ -1320,6 +1378,10 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
       }
       is SkillDirectoryCopy -> {
         stream.write(151)
+        writeValue(stream, value.toList())
+      }
+      is PickedSharedFile -> {
+        stream.write(152)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -1486,6 +1548,8 @@ interface ExecutionSetupApi {
   fun releaseFileGrant(uri: String)
   suspend fun installedApplications(): List<InstalledApplication>
   fun openPermissionSettings(screen: PermissionScreen)
+  suspend fun resolveSharedFilePath(uri: String): String?
+  suspend fun pickSharedFiles(): List<PickedSharedFile>
 
   companion object {
     /** The codec used by ExecutionSetupApi. */
@@ -1659,6 +1723,42 @@ interface ExecutionSetupApi {
               ExecutionApiPigeonUtils.wrapError(exception)
             }
             reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionSetupApi.resolveSharedFilePath$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val uriArg = args[0] as String
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.resolveSharedFilePath(uriArg))
+              } catch (exception: Throwable) {
+                ExecutionApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionSetupApi.pickSharedFiles$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.pickSharedFiles())
+              } catch (exception: Throwable) {
+                ExecutionApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
           }
         } else {
           channel.setMessageHandler(null)

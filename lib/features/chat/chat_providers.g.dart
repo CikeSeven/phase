@@ -291,7 +291,7 @@ final class CurrentAssistantProvider
   }
 }
 
-String _$currentAssistantHash() => r'22256fa8d478f1e00d6839666171601a5a4f4038';
+String _$currentAssistantHash() => r'f1e445780cbed5a89ad8349095c98826b6a316c6';
 
 /// 当前生效的助手。
 ///

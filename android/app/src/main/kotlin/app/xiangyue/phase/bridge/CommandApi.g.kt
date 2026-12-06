@@ -261,7 +261,8 @@ data class ShellExecutionRequest (
   val channel: String,
   val command: String,
   val cwd: String? = null,
-  val timeoutMs: Long
+  val timeoutMs: Long,
+  val environment: Map<String, String>
 )
  {
   companion object {
@@ -271,7 +272,8 @@ data class ShellExecutionRequest (
       val command = pigeonVar_list[2] as String
       val cwd = pigeonVar_list[3] as String?
       val timeoutMs = pigeonVar_list[4] as Long
-      return ShellExecutionRequest(id, channel, command, cwd, timeoutMs)
+      val environment = pigeonVar_list[5] as Map<String, String>
+      return ShellExecutionRequest(id, channel, command, cwd, timeoutMs, environment)
     }
   }
   fun toList(): List<Any?> {
@@ -281,6 +283,7 @@ data class ShellExecutionRequest (
       command,
       cwd,
       timeoutMs,
+      environment,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -291,7 +294,7 @@ data class ShellExecutionRequest (
       return true
     }
     val other = other as ShellExecutionRequest
-    return CommandApiPigeonUtils.deepEquals(this.id, other.id) && CommandApiPigeonUtils.deepEquals(this.channel, other.channel) && CommandApiPigeonUtils.deepEquals(this.command, other.command) && CommandApiPigeonUtils.deepEquals(this.cwd, other.cwd) && CommandApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs)
+    return CommandApiPigeonUtils.deepEquals(this.id, other.id) && CommandApiPigeonUtils.deepEquals(this.channel, other.channel) && CommandApiPigeonUtils.deepEquals(this.command, other.command) && CommandApiPigeonUtils.deepEquals(this.cwd, other.cwd) && CommandApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs) && CommandApiPigeonUtils.deepEquals(this.environment, other.environment)
   }
 
   override fun hashCode(): Int {
@@ -301,10 +304,11 @@ data class ShellExecutionRequest (
     result = 31 * result + CommandApiPigeonUtils.deepHash(this.command)
     result = 31 * result + CommandApiPigeonUtils.deepHash(this.cwd)
     result = 31 * result + CommandApiPigeonUtils.deepHash(this.timeoutMs)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.environment)
     return result
   }
   override fun toString(): String {
-    return "ShellExecutionRequest(id=$id, channel=$channel, command=$command, cwd=$cwd, timeoutMs=$timeoutMs)"
+    return "ShellExecutionRequest(id=$id, channel=$channel, command=$command, cwd=$cwd, timeoutMs=$timeoutMs, environment=$environment)"
   }
 }
 

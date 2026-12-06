@@ -11,11 +11,19 @@ import 'command_api.g.dart';
 import 'command_channel_driver.dart';
 
 class AndroidShellTool extends Tool {
-  const AndroidShellTool(this.binding, this.driver, this.isEnabled);
+  const AndroidShellTool(
+    this.binding,
+    this.driver,
+    this.isEnabled, {
+    this.defaultCwd,
+  });
 
   final CommandChannelSnapshot binding;
   final CommandChannelDriver Function() driver;
   final bool Function() isEnabled;
+
+  /// 当会话手动选择了手机存储目录（`/storage/...`）作为 cwd 时同步为默认目录。
+  final String? defaultCwd;
 
   @override
   String get name => 'android_shell';
@@ -40,6 +48,7 @@ class AndroidShellTool extends Tool {
   @override
   List<String> get promptGuidelines => const [
     '操作 Android 系统、应用管理或宿主机路径使用 android_shell；Ubuntu 工作区开发任务使用 shell。',
+    '与内置 Ubuntu 交换文件使用 \$PHASE_SHARED 或已挂载手机共享存储目录（同路径直通）。',
   ];
 
   @override
@@ -67,7 +76,7 @@ class AndroidShellTool extends Tool {
 
   @override
   String describeAction(Map<String, dynamic> arguments) {
-    final cwd = arguments['cwd'] as String?;
+    final cwd = arguments['cwd'] as String? ?? defaultCwd;
     return '$_identity'
         '${cwd == null || cwd.isEmpty ? '' : '\n目录：$cwd'}'
         '\n${arguments['command']}';
@@ -122,14 +131,16 @@ class AndroidShellTool extends Tool {
     final timeoutMs = (timeoutSec * 1000).ceil().clamp(1000, 300000);
     final channelDriver = driver();
     var active = true;
+    final effectiveCwd = arguments['cwd'] as String? ?? defaultCwd;
     try {
       final execution = channelDriver.executeShell(
         ShellExecutionRequest(
           id: id,
           channel: channel.name,
           command: arguments['command'] as String,
-          cwd: arguments['cwd'] as String?,
+          cwd: effectiveCwd,
           timeoutMs: timeoutMs,
+          environment: {'PHASE_CWD': ?effectiveCwd},
         ),
       );
       unawaited(

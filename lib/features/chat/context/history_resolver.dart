@@ -119,7 +119,7 @@ class HistoryResolver {
             final attachment = attachments[attachmentId];
             if (attachment != null) parts.add(ResolvedImage(attachment));
           case DocumentPart(:final attachmentId):
-            final text = _readExtractedText(attachments[attachmentId]);
+            final text = _resolveNonImageAttachment(attachments[attachmentId]);
             if (text != null) parts.add(ResolvedText(text));
           case ToolCallPart(:final toolCallId):
             final record = records[toolCallId];
@@ -217,13 +217,18 @@ class HistoryResolver {
       message.status == MessageStatus.failed ||
       message.status == MessageStatus.cancelled;
 
-  /// 读取附件的文本内容。
-  ///
-  /// 文档用抽取结果（PDF/DOCX 在导入时抽取），文本文件直接读原文件；
-  /// 抽取失败时把失败原因作为内容交给模型，让它知道这份文档没有文字，
-  /// 而不是让请求里凭空少一份附件。
-  String? _readExtractedText(Attachment? attachment) {
+  /// 解析非图片附件：新文件/视频附件只传递路径与元数据，不读取或灌入正文；
+  /// 历史文本/文档附件保留原有读取行为。
+  String? _resolveNonImageAttachment(Attachment? attachment) {
     if (attachment == null) return null;
+    if (attachment.isPathReference) {
+      final tag = attachment.isVideo ? 'attached_video' : 'attached_file';
+      final sizeLabel = _formatSize(attachment.size);
+      return '<$tag name="${_xmlEscape(attachment.name)}" '
+          'path="${_xmlEscape(attachment.localPath)}" '
+          'mime="${_xmlEscape(attachment.mimeType)}" '
+          'size="$sizeLabel" />';
+    }
     final error = attachment.extractionError;
     if (error != null) {
       return '【附件「${attachment.name}」未能提取文字：$error】';
@@ -236,6 +241,21 @@ class HistoryResolver {
     } on FormatException {
       return '【附件「${attachment.name}」不是可读取的 UTF-8 文本】';
     }
+  }
+
+  static String _xmlEscape(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+
+  static String _formatSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 }
 

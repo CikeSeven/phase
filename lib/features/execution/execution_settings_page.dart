@@ -518,7 +518,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       title: 'Root 模式',
                       subtitle: isAndroid
                           ? (rootEnabled
-                                ? '优先以 UID 0 运行 Android 命令和虚拟屏'
+                                ? '以 UID 0 运行 Android 命令与虚拟屏，并支持 Ubuntu 切换为 su 原生 chroot'
                                 : '开启后优先使用 Root；关闭时自动回退 Shizuku 或应用权限')
                           : '仅在已 Root 的 Android 设备可用',
                       showChevron: false,
@@ -562,8 +562,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         icon: LucideIcons.hardDrive,
                         title: '所有文件访问权限',
                         subtitle: storageGranted == true
-                            ? '已授权 · 可将手机目录直接挂载进工作区和 Ubuntu shell'
-                            : '授权后可挂载手机目录，由文件工具与 shell 共用真实路径',
+                            ? '已授权 · ${capabilities?.sharedStorageRoot ?? defaultSharedStorageRoot}（及 /sdcard）已自动同路径挂载到文件工具、Ubuntu 与 Android Shell'
+                            : '授权后自动同路径挂载整个手机共享存储，也可在会话中手动选手机目录作工作区',
                         showChevron: false,
                         trailing: QiaoyueStatusPill(
                           label: storageLabel,
@@ -578,6 +578,19 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                                 ),
                               ),
                       ),
+                      if (capabilities?.sharedExchangeDirectory
+                          case final exchangeDir?)
+                        QiaoyueSettingsRow(
+                          icon: LucideIcons.arrowLeftRight,
+                          title: '跨端公共交换目录（\$PHASE_SHARED）',
+                          subtitle: '$exchangeDir · 免权限四端互通',
+                          showChevron: false,
+                          trailing: const QiaoyueStatusPill(
+                            label: '自动挂载',
+                            tone: QiaoyuePillTone.ready,
+                            showDot: false,
+                          ),
+                        ),
                       for (final mount in value.storageMounts)
                         QiaoyueSettingsRow(
                           icon: LucideIcons.folder,

@@ -96,11 +96,23 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         }
         @Suppress("DEPRECATION")
         val sharedStorageRoot = Environment.getExternalStorageDirectory().absolutePath
-        return ExecutionCapabilities(tasks.capabilities.filter {
-            (if (it == ExecutionAction.CONTROL_DISPLAY) shizuku.available() || rootDisplay.available()
-                else it in fileActions || it == ExecutionAction.LIST_APPS || connected) &&
-                (it != ExecutionAction.CAPTURE_SCREEN || screenshots)
-        }, manager.areNotificationsEnabled() && channelEnabled, resumed, connected, storageAccessGranted, sharedStorageRoot)
+        val sharedExchangeDirectory = java.io.File(
+            context.getExternalFilesDir(null) ?: java.io.File(context.noBackupFilesDir, "shared"),
+            "shared",
+        ).apply { mkdirs() }.absolutePath
+        return ExecutionCapabilities(
+            tasks.capabilities.filter {
+                (if (it == ExecutionAction.CONTROL_DISPLAY) shizuku.available() || rootDisplay.available()
+                    else it in fileActions || it == ExecutionAction.LIST_APPS || connected) &&
+                    (it != ExecutionAction.CAPTURE_SCREEN || screenshots)
+            },
+            manager.areNotificationsEnabled() && channelEnabled,
+            resumed,
+            connected,
+            storageAccessGranted,
+            sharedStorageRoot,
+            sharedExchangeDirectory,
+        )
     }
 
     fun setActivityResumed(value: Boolean) {

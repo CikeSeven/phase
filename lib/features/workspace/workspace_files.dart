@@ -160,7 +160,54 @@ class WorkspaceFiles {
   Stream<List<(String, int)>> watch(
     Workspace workspace, [
     String relative = '.',
-  ]) {
+  ]) => _watchHostDirectory(
+    workspace.rootPath,
+    relative,
+    listEntries: (cancel) => _list(workspace, relative, cancel),
+  );
+
+  /// 直接监视自定义工作目录（如手机 `/storage/...` 或 Ubuntu 内绝对目录）。
+  Stream<List<(String, int)>> watchHostDirectory(
+    String hostRoot, [
+    String relative = '.',
+  ]) => _watchHostDirectory(
+    hostRoot,
+    relative,
+    listEntries: (cancel) => _listHostDirectory(hostRoot, relative, cancel),
+  );
+
+  Future<List<(String, int)>> _listHostDirectory(
+    String hostRoot,
+    String relative,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    final location = await workspacePath(hostRoot, relative);
+    final entries = <(String, int)>[];
+    await for (final entry in Directory(location).list(followLinks: false)) {
+      cancellation.throwIfCancelled();
+      final rel = p.posix.normalize(
+        p.relative(entry.path, from: hostRoot).replaceAll('\\', '/'),
+      );
+      if (entry is Directory) {
+        entries.add((rel, -1));
+      } else if (entry is File) {
+        entries.add((rel, await entry.length()));
+      }
+      if (entries.length > 1000) {
+        throw const WorkspaceFailure('directoryLimit', '目录条目超过 1000，请进入子目录查看');
+      }
+    }
+    entries.sort((a, b) => a.$1.compareTo(b.$1));
+    return entries;
+  }
+
+  Stream<List<(String, int)>> _watchHostDirectory(
+    String hostRoot,
+    String relative, {
+    required Future<List<(String, int)>> Function(RunCancellation cancellation)
+    listEntries,
+  }) {
     late final StreamController<List<(String, int)>> controller;
     StreamSubscription<FileSystemEvent>? changes;
     Timer? scheduled;
@@ -195,7 +242,7 @@ class WorkspaceFiles {
           try {
             final cancellation = RunCancellation();
             readingCancellation = cancellation;
-            final entries = await _list(workspace, relative, cancellation);
+            final entries = await listEntries(cancellation);
             if (!active || current != generation) continue;
             final last = previous;
             if (last == null ||
@@ -237,7 +284,7 @@ class WorkspaceFiles {
       previous = null;
       final current = ++generation;
       try {
-        final location = await workspacePath(workspace.rootPath, relative);
+        final location = await workspacePath(hostRoot, relative);
         if (!active || current != generation) return;
         if (FileSystemEntity.isWatchSupported) {
           changes = Directory(location).watch().listen(
@@ -362,13 +409,35 @@ class WorkspaceFiles {
 
 String workspacePrompt(WorkspaceSnapshot? workspace) {
   if (workspace == null) return '';
-  final mounts = workspace.storageMounts;
-  final mountLine = mounts.isEmpty
-      ? ''
-      : '\n已挂载手机共享存储目录（与文件工具及 shell 同路径）：'
-            '${mounts.map((m) => '${m.path}（${m.writable ? '可读写' : '只读'}）').join('、')}。';
-  return '\n\n<cwd>\n${workspace.executionRoot}\n</cwd>\n'
-      '当前工作区目录为 <cwd>。会话文件优先使用相对路径（如 foo.txt），也可使用绝对路径；~ 指向 HOME。'
-      '${workspace.executable ? ' 附件副本位于 imports/<附件ID>/<原文件名>。' : ''}'
-      '$mountLine';
+  final mounts = workspace.effectiveStorageMounts;
+  final lines = <String>[
+    '',
+    '<cwd>',
+    workspace.executionRoot,
+    '</cwd>',
+    '当前工作目录为 <cwd>${workspace.hasCustomWorkingDirectory ? '（会话手动指定）' : ''}。文件工具优先使用相对路径，也支持绝对路径与 ~。',
+  ];
+  if (workspace.executable) {
+    final backend = workspace.useRootChroot ? 'Root chroot（su）' : 'PRoot';
+    lines.add(
+      'Ubuntu 环境可用（$backend）；在 shell 脚本内可通过 `android-sh "<命令>"` 调用 Android 宿主机命令。',
+    );
+  }
+  if (workspace.sharedExchangeRoot case final exchange?) {
+    lines.add(
+      '跨端公共交换目录（\$PHASE_SHARED，文件工具、Ubuntu 与 Android Shell 同路径互通）：$exchange。',
+    );
+  }
+  if (mounts.isNotEmpty) {
+    final visible = mounts
+        .where((m) => m.path != workspace.sharedExchangeRoot)
+        .map((m) => '${m.path}（${m.writable ? '可读写' : '只读'}）')
+        .toList();
+    if (visible.isNotEmpty) {
+      lines.add(
+        '已挂载手机共享存储目录（与文件工具、Ubuntu 及 Android Shell 同路径）：${visible.join('、')}。',
+      );
+    }
+  }
+  return '\n${lines.join('\n')}';
 }

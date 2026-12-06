@@ -21,16 +21,18 @@ class ExecutionRuntime(context: Context) {
         ExecutionFlutterApi(engine.dartExecutor.binaryMessenger),
     )
 
-    val processes: LinuxProcessHost = LinuxProcessHost(
-        context.applicationContext,
-        LinuxProcessFlutterApi(engine.dartExecutor.binaryMessenger),
-    ) { owner -> coordinator.externalOwnerStopped(owner) }
     val commands: CommandChannelHost = CommandChannelHost(
         context.applicationContext,
         CommandChannelFlutterApi(engine.dartExecutor.binaryMessenger),
         coordinator.shizuku,
         coordinator.rootDisplay,
     )
+    val processes: LinuxProcessHost = LinuxProcessHost(
+        context.applicationContext,
+        LinuxProcessFlutterApi(engine.dartExecutor.binaryMessenger),
+        bridgeServer = commands.bridgeServer,
+        isRootEnabled = commands::isRootEnabled,
+    ) { owner -> coordinator.externalOwnerStopped(owner) }
 
     init {
         CommandChannelHostApi.setUp(engine.dartExecutor.binaryMessenger, commands)

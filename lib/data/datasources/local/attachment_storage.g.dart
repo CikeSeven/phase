@@ -48,4 +48,4 @@ final class AttachmentStorageProvider
   }
 }
 
-String _$attachmentStorageHash() => r'40edd3d36bf7256de7a16f6f985996a7e49c3ada';
+String _$attachmentStorageHash() => r'289413a57824dd7745178b2f8aca8ae56e16ecc2';

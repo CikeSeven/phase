@@ -225,6 +225,7 @@ GoRouter appRouter(Ref ref) {
                   WorkspaceFilesPage(
                     id: state.pathParameters['id']!,
                     path: state.uri.queryParameters['path'] ?? '.',
+                    workingDirectory: state.uri.queryParameters['cwd'],
                   ),
                 ),
               ),

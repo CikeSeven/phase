@@ -445,6 +445,7 @@ class ConversationRepository {
         assistantId: source.conversation.assistantId,
         permissions: source.conversation.permissions,
         workspaceId: workspace.id,
+        workingDirectory: source.conversation.workingDirectory,
         projectId: projectId,
         modelSelectionOverride: source.conversation.modelSelectionOverride,
         createdAt: now,
@@ -1058,6 +1059,20 @@ extension ProjectConversations on ConversationRepository {
 
   Future<List<Attachment>> availableAttachmentsFor(String conversationId) =>
       attachmentsFor(conversationId);
+}
+
+extension ConversationWorkingDirectoryX on ConversationRepository {
+  /// 保存会话自定义工作目录（cwd）；传 null 恢复默认工作区目录。
+  Future<void> setWorkingDirectory(String id, String? workingDirectory) =>
+      _guard('保存会话工作目录失败', () async {
+        final changed =
+            await (_db.update(
+              _db.conversations,
+            )..where((t) => t.id.equals(id))).write(
+              ConversationsCompanion(workingDirectory: Value(workingDirectory)),
+            );
+        if (changed == 0) throw const OperationFailure('会话已不存在');
+      });
 }
 
 @Riverpod(keepAlive: true)

@@ -170,6 +170,7 @@ class ChatRunFactory {
       if (workspaceId != null) {
         workspaceLease = await (await tools.loadWorkspaces()).acquire(
           workspaceId,
+          workingDirectory: thread.conversation.workingDirectory,
         );
       }
       final prepared = await _configure(
@@ -216,7 +217,10 @@ class ChatRunFactory {
     final workspaceId = thread.conversation.workspaceId;
     final workspace = workspaceId == null
         ? null
-        : await (await tools.loadWorkspaces()).snapshot(workspaceId);
+        : await (await tools.loadWorkspaces()).snapshot(
+            workspaceId,
+            workingDirectory: thread.conversation.workingDirectory,
+          );
     final installed =
         selection.supportsTools && (assistant?.skillIds.isNotEmpty ?? false)
         ? await (await tools.loadSkills()).list()

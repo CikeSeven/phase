@@ -28,6 +28,7 @@ import '../models/tool_source.dart';
 
 Conversation conversationFromRow(ConversationRow row) => Conversation(
   workspaceId: row.workspaceId,
+  workingDirectory: row.workingDirectory,
   projectId: row.projectId,
   id: row.id,
   title: row.title,
@@ -200,6 +201,7 @@ ConversationsCompanion conversationCompanion(Conversation conversation) =>
       id: Value(conversation.id),
       assistantId: Value(conversation.assistantId),
       workspaceId: Value(conversation.workspaceId),
+      workingDirectory: Value(conversation.workingDirectory),
       projectId: Value(conversation.projectId),
       title: Value(conversation.title),
       currentMessageId: Value(conversation.currentMessageId),

@@ -123,7 +123,7 @@ class Workspace {
 }
 
 /// 一次运行固定的 Ubuntu 环境；rootPath 始终是宿主私有目录，
-/// 只有 executionRoot 表示模型命令实际可使用的工作目录。
+/// executionRoot 表示当前会话生效的工作目录（手动指定优先，否则回落托管目录）。
 class WorkspaceSnapshot {
   const WorkspaceSnapshot({
     required this.id,
@@ -133,6 +133,10 @@ class WorkspaceSnapshot {
     required this.environmentRevision,
     this.kind = WorkspaceKind.session,
     this.storageMounts = const [],
+    this.workingDirectory,
+    this.sharedExchangeRoot,
+    this.sharedStorageRoot,
+    this.useRootChroot = false,
   });
   final String id;
   final String name;
@@ -141,10 +145,59 @@ class WorkspaceSnapshot {
   final String? environmentRevision;
   final WorkspaceKind kind;
   final List<StorageMount> storageMounts;
-  String get executionRoot => switch (kind) {
+
+  /// 用户手动指定的会话工作目录（cwd）；为 null 时使用默认托管目录。
+  final String? workingDirectory;
+
+  /// 免权限跨端公共交换目录（`/storage/emulated/0/Android/data/<pkg>/files/shared`）。
+  final String? sharedExchangeRoot;
+
+  /// 授予所有文件访问权限后的手机共享存储根目录（如 `/storage/emulated/0`）。
+  final String? sharedStorageRoot;
+
+  /// Root 模式下是否以原生 `su` + 私有 mount namespace `chroot` 运行 Ubuntu。
+  final bool useRootChroot;
+
+  String get defaultExecutionRoot => switch (kind) {
     WorkspaceKind.session => UbuntuFilesystemLayout.sessionGuestPath(id),
     WorkspaceKind.project => UbuntuFilesystemLayout.projectGuestPath(id),
   };
+
+  String get executionRoot => workingDirectory ?? defaultExecutionRoot;
+
+  bool get hasCustomWorkingDirectory =>
+      workingDirectory != null && workingDirectory != defaultExecutionRoot;
+
+  /// 合并公共交换目录、已授权共享存储根目录、用户显式挂载项与会话自定义手机目录。
+  List<StorageMount> get effectiveStorageMounts {
+    final byPath = <String, StorageMount>{};
+    if (sharedExchangeRoot case final exchange?
+        when exchange.startsWith('/storage/')) {
+      byPath[exchange] = StorageMount(path: exchange, writable: true);
+    }
+    if (sharedStorageRoot case final shared?
+        when shared.startsWith('/storage/')) {
+      byPath[shared] = StorageMount(path: shared, writable: true);
+    }
+    // 用户显式配置的挂载规则优先（允许将特定目录设为只读保护）。
+    for (final mount in storageMounts) {
+      byPath[mount.path] = mount;
+    }
+    if (workingDirectory case final cwd?
+        when cwd.startsWith('/storage/') && cwd != '/storage/emulated') {
+      byPath.putIfAbsent(cwd, () => StorageMount(path: cwd, writable: true));
+    }
+    return List.unmodifiable(byPath.values);
+  }
+
+  /// 传给 Ubuntu（PRoot / Root chroot）的实际 bind-mount 目录列表。
+  List<String> get effectiveBindMounts {
+    final paths = <String>{
+      for (final mount in effectiveStorageMounts) mount.path,
+    };
+    return List.unmodifiable(paths);
+  }
+
   bool get executable => linuxAvailable;
   bool get linuxAvailable =>
       environmentRoot != null && environmentRevision != null;
@@ -157,6 +210,10 @@ class WorkspaceSnapshot {
     'environmentRevision': environmentRevision,
     if (storageMounts.isNotEmpty)
       'storageMounts': [for (final mount in storageMounts) mount.toJson()],
+    if (workingDirectory != null) 'workingDirectory': workingDirectory,
+    if (sharedExchangeRoot != null) 'sharedExchangeRoot': sharedExchangeRoot,
+    if (sharedStorageRoot != null) 'sharedStorageRoot': sharedStorageRoot,
+    if (useRootChroot) 'useRootChroot': true,
   };
   factory WorkspaceSnapshot.fromJson(Map<String, dynamic> json) =>
       WorkspaceSnapshot(
@@ -175,5 +232,9 @@ class WorkspaceSnapshot {
               (entry as Map<dynamic, dynamic>).cast<String, dynamic>(),
             ),
         ],
+        workingDirectory: json['workingDirectory'] as String?,
+        sharedExchangeRoot: json['sharedExchangeRoot'] as String?,
+        sharedStorageRoot: json['sharedStorageRoot'] as String?,
+        useRootChroot: json['useRootChroot'] as bool? ?? false,
       );
 }

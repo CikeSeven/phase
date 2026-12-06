@@ -18,6 +18,7 @@ class ActiveConversationState {
     this.draftAssistantId,
     this.draftModelSelection,
     this.draftPermissions = const PermissionSelection(),
+    this.draftWorkingDirectory,
   });
 
   /// 当前打开的会话；null 表示新会话（尚未落库）。
@@ -30,6 +31,9 @@ class ActiveConversationState {
   /// 新会话确认的模型选择；建会话时保存到 modelSelectionOverride。
   final model.ModelSelection? draftModelSelection;
   final PermissionSelection draftPermissions;
+
+  /// 新会话尚未落库前手动选择的工作目录（cwd）；为 null 表示默认工作区目录。
+  final String? draftWorkingDirectory;
 }
 
 @Riverpod(keepAlive: true)
@@ -68,6 +72,7 @@ class ActiveConversation extends _$ActiveConversation {
       draftAssistantId: assistantId,
       draftModelSelection: state.draftModelSelection,
       draftPermissions: state.draftPermissions,
+      draftWorkingDirectory: state.draftWorkingDirectory,
     );
   }
 
@@ -80,6 +85,20 @@ class ActiveConversation extends _$ActiveConversation {
       draftAssistantId: state.draftAssistantId,
       draftModelSelection: state.draftModelSelection,
       draftPermissions: state.draftPermissions.select(mode),
+      draftWorkingDirectory: state.draftWorkingDirectory,
+    );
+  }
+
+  void draftWorkingDirectory(String? workingDirectory) {
+    if (state.conversationId != null) {
+      throw StateError('Not a draft conversation');
+    }
+    state = ActiveConversationState(
+      projectId: state.projectId,
+      draftAssistantId: state.draftAssistantId,
+      draftModelSelection: state.draftModelSelection,
+      draftPermissions: state.draftPermissions,
+      draftWorkingDirectory: workingDirectory,
     );
   }
 
@@ -90,8 +109,25 @@ class ActiveConversation extends _$ActiveConversation {
       draftAssistantId: state.draftAssistantId,
       draftModelSelection: selection,
       draftPermissions: state.draftPermissions,
+      draftWorkingDirectory: state.draftWorkingDirectory,
     );
   }
+}
+
+/// UI 的单一工作目录来源；null 表示按当前会话或项目默认工作区。
+@Riverpod(dependencies: [ActiveConversation, conversationThread])
+AsyncValue<String?> conversationWorkingDirectory(Ref ref) {
+  final active = ref.watch(activeConversationProvider);
+  final id = active.conversationId;
+  if (id == null) return AsyncData(active.draftWorkingDirectory);
+  return ref.watch(
+    conversationThreadProvider(id).select(
+      (value) => value.whenData((thread) {
+        if (thread == null) throw const OperationFailure('会话已不存在');
+        return thread.conversation.workingDirectory;
+      }),
+    ),
+  );
 }
 
 /// UI 的单一模式来源；已有会话加载失败时不能伪装为基础档。

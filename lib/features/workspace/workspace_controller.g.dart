@@ -9,6 +9,65 @@ part of 'workspace_controller.dart';
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
 
+@ProviderFor(UbuntuRootChroot)
+final ubuntuRootChrootProvider = UbuntuRootChrootProvider._();
+
+final class UbuntuRootChrootProvider
+    extends $NotifierProvider<UbuntuRootChroot, bool> {
+  UbuntuRootChrootProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'ubuntuRootChrootProvider',
+        isAutoDispose: false,
+        dependencies: <ProviderOrFamily>[settingsStorageProvider],
+        $allTransitiveDependencies: <ProviderOrFamily>[
+          UbuntuRootChrootProvider.$allTransitiveDependencies0,
+          UbuntuRootChrootProvider.$allTransitiveDependencies1,
+        ],
+      );
+
+  static final $allTransitiveDependencies0 = settingsStorageProvider;
+  static final $allTransitiveDependencies1 =
+      SettingsStorageProvider.$allTransitiveDependencies0;
+
+  @override
+  String debugGetCreateSourceHash() => _$ubuntuRootChrootHash();
+
+  @$internal
+  @override
+  UbuntuRootChroot create() => UbuntuRootChroot();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$ubuntuRootChrootHash() => r'1d6b2f217e76eac3a0a7065221ea7e66fdb72a0c';
+
+abstract class _$UbuntuRootChroot extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(linuxPlatformInfo)
 final linuxPlatformInfoProvider = LinuxPlatformInfoProvider._();
 
@@ -125,7 +184,7 @@ final class EnvironmentControllerProvider
 }
 
 String _$environmentControllerHash() =>
-    r'6aae9dafb8e4906e1f6b0714e1871d56e46240a5';
+    r'3adbdf479ba7eb2aec5b8a5d4e544640408bc2bc';
 
 abstract class _$EnvironmentController extends $Notifier<EnvironmentOperation> {
   EnvironmentOperation build();

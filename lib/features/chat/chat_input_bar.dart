@@ -1,7 +1,5 @@
 import 'dart:math' as math;
 
-import 'permission_mode_menu.dart';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,19 +7,26 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import 'attachment_chips.dart';
 import 'attachment_picker.dart';
-import 'attachment_source_sheet.dart';
 import 'chat_controller.dart';
 import 'chat_input_surface.dart';
 import 'chat_running_jobs_panel.dart';
 import 'chat_send_button.dart';
-import 'model_selection.dart';
 import 'context/context_usage_indicator.dart';
+import 'model_selection.dart';
+import 'permission_mode_menu.dart';
+import 'workspace_picker_sheet.dart';
+
+enum _ComposerAction { camera, gallery, file, workspace }
 
 /// 文本与动作分层的输入栏；由页面 Scaffold 处理键盘位移。
 class ChatInputBar extends ConsumerStatefulWidget {
@@ -34,18 +39,24 @@ class ChatInputBar extends ConsumerStatefulWidget {
   ConsumerState<ChatInputBar> createState() => _ChatInputBarState();
 }
 
-class _ChatInputBarState extends ConsumerState<ChatInputBar> {
+class _ChatInputBarState extends ConsumerState<ChatInputBar>
+    with SingleTickerProviderStateMixin {
   static const _textPadding = EdgeInsets.fromLTRB(
     AppSpacing.xs,
     AppSpacing.m,
     AppSpacing.xs,
     AppSpacing.xs,
   );
+  static const _panelExpandDuration = Duration(milliseconds: 220);
+  static const _panelCollapseDuration = Duration(milliseconds: 170);
 
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
   final _focused = ValueNotifier<bool>(false);
   final _contextUsageKey = GlobalKey();
+  late final AnimationController _panelController;
+  late final CurvedAnimation _panelAnimation;
+  bool _panelOpen = false;
   bool _canSend = false;
   bool _submitting = false;
   List<Attachment> _attachments = const [];
@@ -55,11 +66,47 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     super.initState();
     _controller.addListener(_onDraftChanged);
     _focusNode.addListener(_onFocusChanged);
+    _panelController = AnimationController(
+      vsync: this,
+      duration: _panelExpandDuration,
+      reverseDuration: _panelCollapseDuration,
+    );
+    _panelAnimation = CurvedAnimation(
+      parent: _panelController,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
   }
 
   void _onFocusChanged() {
-    if (_focused.value != _focusNode.hasFocus) {
-      _focused.value = _focusNode.hasFocus;
+    final hasFocus = _focusNode.hasFocus;
+    if (_focused.value != hasFocus) {
+      _focused.value = hasFocus;
+    }
+    if (hasFocus && _panelOpen) {
+      _setPanelOpen(false);
+    }
+  }
+
+  void _setPanelOpen(bool open) {
+    if (_panelOpen == open) return;
+    setState(() => _panelOpen = open);
+    final reduced = AppMotion.reduce(context);
+    if (reduced) {
+      _panelController.value = open ? 1 : 0;
+    } else if (open) {
+      _panelController.forward();
+    } else {
+      _panelController.reverse();
+    }
+  }
+
+  void _toggleActionPanel() {
+    if (_panelOpen) {
+      _setPanelOpen(false);
+    } else {
+      FocusScope.of(context).unfocus();
+      _setPanelOpen(true);
     }
   }
 
@@ -77,6 +124,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     _focusNode.dispose();
     _focused.dispose();
     _controller.dispose();
+    _panelAnimation.dispose();
+    _panelController.dispose();
     super.dispose();
   }
 
@@ -85,6 +134,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     final conversationId = ref.watch(
       activeConversationProvider.select((s) => s.conversationId),
     );
+    final customWorkingDir = ref
+        .watch(conversationWorkingDirectoryProvider)
+        .value;
     final isGenerating = ref.watch(
       chatControllerProvider.select((state) {
         if (conversationId == null) {
@@ -103,6 +155,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     final qy = context.qy;
     final needsConfiguration =
         selection.hasError || (!selection.isLoading && selection.value == null);
+    final reducedMotion = AppMotion.reduce(context);
     final field = TextField(
       key: const ValueKey('chat-message-input'),
       controller: _controller,
@@ -121,15 +174,23 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
         contentPadding: _textPadding,
       ),
     );
-    final attachment = IconButton(
+    final moreButton = IconButton(
       key: const ValueKey('chat-attach'),
-      tooltip: '附件',
+      tooltip: _panelOpen ? '收起面板' : '附件',
       style: IconButton.styleFrom(
         minimumSize: const Size.square(44),
-        foregroundColor: qy.ink2,
+        foregroundColor: _panelOpen ? qy.ink : qy.ink2,
+        backgroundColor: _panelOpen ? qy.user : Colors.transparent,
       ),
-      onPressed: _submitting ? null : _showAttachmentSheet,
-      icon: const Icon(LucideIcons.paperclip, size: 20),
+      onPressed: _submitting ? null : _toggleActionPanel,
+      icon: AnimatedRotation(
+        turns: _panelOpen ? 0.125 : 0,
+        duration: reducedMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        child: const Icon(LucideIcons.plus, size: 21),
+      ),
     );
     final mode = needsConfiguration
         ? Align(
@@ -173,7 +234,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     final composerBody = LayoutBuilder(
       builder: (context, constraints) {
         final scaler = MediaQuery.textScalerOf(context);
-        // 大字窄屏将模式和圆环移到单独一行，不挤压发送与附件触区。
+        // 大字窄屏将模式和圆环移到单独一行，不挤压发送与更多触区。
         final stacked =
             constraints.maxWidth <
             scaler.scale(14) * 5 +
@@ -184,7 +245,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
             ? Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(children: [attachment, const Spacer(), send]),
+                  Row(children: [moreButton, const Spacer(), send]),
                   Row(
                     children: [
                       Expanded(child: mode),
@@ -196,7 +257,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
               )
             : Row(
                 children: [
-                  attachment,
+                  moreButton,
                   Expanded(child: mode),
                   const SizedBox(width: AppSpacing.s),
                   usage,
@@ -232,7 +293,15 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (customWorkingDir != null)
+                  _ActiveWorkspaceBar(
+                    path: customWorkingDir,
+                    disabled: _submitting || isGenerating,
+                    onTap: _openWorkspacePicker,
+                    onReset: _resetWorkspace,
+                  ),
                 if (_attachments.isNotEmpty)
                   AttachmentChips(
                     attachments: _attachments,
@@ -246,6 +315,15 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
                   ),
                 Flexible(child: field),
                 actions,
+                _ComposerActionPanel(
+                  animation: _panelAnimation,
+                  open: _panelOpen,
+                  hasCustomWorkspace: customWorkingDir != null,
+                  workspaceLabel: customWorkingDir == null
+                      ? null
+                      : _shortWorkspaceLabel(customWorkingDir),
+                  onSelect: _handlePanelAction,
+                ),
               ],
             ),
           ),
@@ -289,6 +367,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
   }
 
   Future<void> _send() async {
+    if (_panelOpen) _setPanelOpen(false);
     final text = _controller.text;
     final attachments = List<Attachment>.unmodifiable(_attachments);
     final activeId = ref.read(activeConversationProvider).conversationId;
@@ -361,12 +440,13 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     }
   }
 
-  /// 附件来源面板：拍照 / 相册 / 文件。
-  Future<void> _showAttachmentSheet() async {
-    FocusScope.of(context).unfocus();
-    final source = await showAttachmentSourceSheet(context);
-    if (source == null || !mounted) return;
-    if (source != AttachmentSource.file && !_modelSupportsImages()) {
+  Future<void> _handlePanelAction(_ComposerAction action) async {
+    _setPanelOpen(false);
+    if (action == _ComposerAction.workspace) {
+      await _openWorkspacePicker();
+      return;
+    }
+    if (action == _ComposerAction.camera && !_modelSupportsImages()) {
       ScaffoldMessenger.of(context)
           .showSnackBar(buildAppSnackBar(content: const Text('当前模型未标记支持图片输入')));
       return;
@@ -374,14 +454,31 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     try {
       final picker = await ref.read(attachmentPickerProvider.future);
       if (!mounted) return;
-      final picked = switch (source) {
-        AttachmentSource.camera => [?await picker.pickCameraImage()],
-        AttachmentSource.gallery => await picker.pickImages(),
-        AttachmentSource.file => await picker.pickFiles(),
+      final picked = switch (action) {
+        _ComposerAction.camera => [?await picker.pickCameraImage()],
+        _ComposerAction.gallery => await picker.pickImages(),
+        _ComposerAction.file => await picker.pickFiles(),
+        _ComposerAction.workspace => const <Attachment>[],
       };
       if (picked.isEmpty || !mounted) return;
+      final supportsImages = _modelSupportsImages();
+      final accepted = action == _ComposerAction.gallery && !supportsImages
+          ? picked.where((item) => !item.isImage).toList()
+          : picked;
+      if (action == _ComposerAction.gallery &&
+          !supportsImages &&
+          accepted.length < picked.length) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              accepted.isEmpty ? '当前模型未标记支持图片输入' : '当前模型未标记支持图片输入，已仅保留视频路径',
+            ),
+          ),
+        );
+      }
+      if (accepted.isEmpty) return;
       setState(() {
-        _attachments = [..._attachments, ...picked];
+        _attachments = [..._attachments, ...accepted];
         _onDraftChanged();
       });
     } on Failure catch (error) {
@@ -392,7 +489,322 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     }
   }
 
+  Future<void> _openWorkspacePicker() async {
+    FocusScope.of(context).unfocus();
+    await showWorkspacePickerSheet(context);
+  }
+
+  Future<void> _resetWorkspace() async {
+    try {
+      await ref.read(chatControllerProvider.notifier).setWorkingDirectory(null);
+    } on Failure catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(buildAppSnackBar(content: Text(error.userMessage)));
+      }
+    }
+  }
+
   bool _modelSupportsImages() {
     return ref.read(modelSelectionProvider).value?.supportsImages ?? true;
+  }
+
+  static String _shortWorkspaceLabel(String path) {
+    final trimmed = path.endsWith('/') && path.length > 1
+        ? path.substring(0, path.length - 1)
+        : path;
+    final parts = trimmed.split('/').where((s) => s.isNotEmpty).toList();
+    if (parts.isEmpty) return '/';
+    return parts.last;
+  }
+}
+
+class _ActiveWorkspaceBar extends StatelessWidget {
+  const _ActiveWorkspaceBar({
+    required this.path,
+    required this.disabled,
+    required this.onTap,
+    required this.onReset,
+  });
+
+  final String path;
+  final bool disabled;
+  final VoidCallback onTap;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.s),
+      child: Material(
+        color: qy.code,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.innerAll,
+          side: BorderSide(color: qy.line),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                key: const ValueKey('chat-active-workspace'),
+                onTap: disabled ? null : onTap,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 7, 6, 7),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.folderOpen, size: 14, color: qy.accent),
+                      const SizedBox(width: 6),
+                      Text(
+                        '工作区',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w600,
+                          color: qy.ink2,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          path,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: QiaoyueTypography.mono(
+                            fontSize: 12,
+                            height: 16,
+                            color: qy.ink,
+                            tabular: false,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              key: const ValueKey('chat-reset-workspace'),
+              tooltip: '恢复默认工作区',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              color: qy.ink2,
+              onPressed: disabled ? null : onReset,
+              icon: const Icon(LucideIcons.x, size: 14),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposerActionPanel extends StatelessWidget {
+  const _ComposerActionPanel({
+    required this.animation,
+    required this.open,
+    required this.hasCustomWorkspace,
+    required this.workspaceLabel,
+    required this.onSelect,
+  });
+
+  final Animation<double> animation;
+  final bool open;
+  final bool hasCustomWorkspace;
+  final String? workspaceLabel;
+  final ValueChanged<_ComposerAction> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        if (!open && animation.isDismissed) return const SizedBox.shrink();
+        return ExcludeFocus(
+          excluding: !open,
+          child: IgnorePointer(
+            ignoring: !open,
+            child: ClipRect(
+              child: SizeTransition(
+                sizeFactor: animation,
+                alignment: Alignment.topCenter,
+                child: FadeTransition(opacity: animation, child: child),
+              ),
+            ),
+          ),
+        );
+      },
+      child: _ComposerActionPanelContent(
+        hasCustomWorkspace: hasCustomWorkspace,
+        workspaceLabel: workspaceLabel,
+        onSelect: onSelect,
+      ),
+    );
+  }
+}
+
+class _ComposerActionPanelContent extends StatelessWidget {
+  const _ComposerActionPanelContent({
+    required this.hasCustomWorkspace,
+    required this.workspaceLabel,
+    required this.onSelect,
+  });
+
+  final bool hasCustomWorkspace;
+  final String? workspaceLabel;
+  final ValueChanged<_ComposerAction> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final items = [
+      (
+        action: _ComposerAction.camera,
+        key: const ValueKey('attach-camera'),
+        label: '拍照',
+        icon: LucideIcons.camera,
+        active: false,
+      ),
+      (
+        action: _ComposerAction.gallery,
+        key: const ValueKey('attach-gallery'),
+        label: '相册',
+        icon: LucideIcons.images,
+        active: false,
+      ),
+      (
+        action: _ComposerAction.file,
+        key: const ValueKey('attach-file'),
+        label: '文件',
+        icon: LucideIcons.file,
+        active: false,
+      ),
+      (
+        action: _ComposerAction.workspace,
+        key: const ValueKey('attach-workspace'),
+        label: workspaceLabel == null ? '工作区' : '工作区',
+        icon: LucideIcons.folderOpen,
+        active: hasCustomWorkspace,
+      ),
+    ];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          child: QiaoyueDashedDivider(),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(
+            top: AppSpacing.xs,
+            bottom: AppSpacing.xs,
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale = MediaQuery.textScalerOf(context).scale(13);
+              final twoRows = constraints.maxWidth < 4 * (56 + textScale);
+              Widget tile(
+                ({
+                  _ComposerAction action,
+                  ValueKey<String> key,
+                  String label,
+                  IconData icon,
+                  bool active,
+                })
+                item,
+              ) {
+                return AppInteractiveSurface(
+                  key: item.key,
+                  color: item.active ? qy.sel : qy.user,
+                  borderColor: item.active ? qy.accent : qy.line,
+                  radius: AppRadius.control,
+                  onTap: () => onSelect(item.action),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s,
+                      vertical: AppSpacing.m,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            ExcludeSemantics(
+                              child: Icon(
+                                item.icon,
+                                size: 20,
+                                color: item.active ? qy.accent : qy.ink,
+                              ),
+                            ),
+                            if (item.active)
+                              Positioned(
+                                right: -4,
+                                top: -2,
+                                child: Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: qy.accent,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 18 / 13,
+                            fontWeight: FontWeight.w500,
+                            color: item.active ? qy.accent : qy.ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              if (twoRows) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: AppSpacing.s,
+                  children: [
+                    Row(
+                      spacing: AppSpacing.s,
+                      children: [
+                        Expanded(child: tile(items[0])),
+                        Expanded(child: tile(items[1])),
+                      ],
+                    ),
+                    Row(
+                      spacing: AppSpacing.s,
+                      children: [
+                        Expanded(child: tile(items[2])),
+                        Expanded(child: tile(items[3])),
+                      ],
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                spacing: AppSpacing.s,
+                children: [
+                  for (final item in items) Expanded(child: tile(item)),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
   }
 }

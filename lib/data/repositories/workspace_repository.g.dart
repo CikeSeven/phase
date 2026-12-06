@@ -49,4 +49,4 @@ final class WorkspaceRepositoryProvider
 }
 
 String _$workspaceRepositoryHash() =>
-    r'5799f6b6ca3c842602bf000e07bf0cdf9b152128';
+    r'd047570ef27001529fbc657ff7cf46053503e052';

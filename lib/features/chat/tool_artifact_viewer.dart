@@ -105,19 +105,16 @@ Future<void> showToolArtifact(
       ),
     );
   }
-  if (!attachment.mimeType.startsWith('text/')) {
+  if (attachment.isPathReference || !attachment.mimeType.startsWith('text/')) {
     return showAppDialog<void>(
       context: context,
       builder: (context) => AppDialog(
         title: attachment.name,
         titleStyle: Theme.of(context).textTheme.bodyMedium,
-        icon: attachment.mimeType.startsWith('video/')
-            ? LucideIcons.video
-            : LucideIcons.fileText,
+        icon: attachment.isVideo ? LucideIcons.video : LucideIcons.file,
         content: _FileFacts(attachment: attachment),
         actions: [
-          if (attachment.mimeType.startsWith('video/'))
-            ContentToolbox(attachment: attachment),
+          if (attachment.isVideo) ContentToolbox(attachment: attachment),
           OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('关闭'),
@@ -203,6 +200,18 @@ class _FileFacts extends StatelessWidget {
             fontFeatures: QiaoyueTypography.tabularFeatures,
           ),
         ),
+        if (attachment.isPathReference) ...[
+          const SizedBox(height: AppSpacing.s),
+          SelectableText(
+            attachment.localPath,
+            style: QiaoyueTypography.mono(
+              fontSize: 12,
+              height: 17,
+              color: qy.ink2,
+              tabular: false,
+            ),
+          ),
+        ],
       ],
     );
   }

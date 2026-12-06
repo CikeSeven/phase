@@ -2,7 +2,9 @@ package app.xiangyue.phase.commands
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Environment
 import app.xiangyue.phase.bridge.commands.CommandChannelFlutterApi
 import app.xiangyue.phase.bridge.commands.CommandChannelHostApi
 import app.xiangyue.phase.bridge.commands.CommandChannelStatus
@@ -10,6 +12,8 @@ import app.xiangyue.phase.bridge.commands.FlutterError
 import app.xiangyue.phase.bridge.commands.ShellExecutionRequest
 import app.xiangyue.phase.bridge.commands.ShellExecutionResult
 import app.xiangyue.phase.shizuku.ShizukuDeviceHost
+import app.xiangyue.phase.workspace.UbuntuFilesystemLayout
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import rikka.shizuku.Shizuku
 
 class CommandChannelHost(
     private val context: Context,
@@ -27,10 +32,45 @@ class CommandChannelHost(
 ) : CommandChannelHostApi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val setupMutex = Mutex()
-    private val shell = AndroidShellHost(
+    private val sharedExchangeDir =
+        File(context.getExternalFilesDir(null) ?: File(context.noBackupFilesDir, "shared"), "shared")
+            .apply { mkdirs() }
+    private val rootfsDir =
+        UbuntuFilesystemLayout.rootfs(File(context.noBackupFilesDir, "linux").canonicalFile)
+
+    internal val shell = AndroidShellHost(
         isRootEnabled = rootDisplay::isEnabled,
         isShizukuEnabled = device::isEnabled,
+        defaultEnvironment = {
+            sharedExchangeDir.mkdirs()
+            @Suppress("DEPRECATION")
+            val sdcard = Environment.getExternalStorageDirectory().absolutePath
+            mapOf(
+                "PHASE_SHARED" to sharedExchangeDir.absolutePath,
+                "PHASE_SDCARD" to sdcard,
+                "PHASE_ROOTFS" to rootfsDir.absolutePath,
+            )
+        },
     )
+
+    internal val bridgeServer = AndroidShellBridgeServer(
+        shellHost = shell,
+        resolveActiveChannel = ::activeShellChannel,
+    )
+
+    internal fun isRootEnabled(): Boolean = rootDisplay.isEnabled()
+
+    internal fun activeShellChannel(): String {
+        if (rootDisplay.isEnabled()) return "root"
+        if (device.isEnabled() &&
+            runCatching { Shizuku.pingBinder() }.getOrDefault(false) &&
+            runCatching { Shizuku.checkSelfPermission() }.getOrDefault(PackageManager.PERMISSION_DENIED) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return "shizuku"
+        }
+        return "app"
+    }
 
     init { device.onStatusChanged = ::changed }
 

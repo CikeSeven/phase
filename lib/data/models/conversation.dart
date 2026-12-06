@@ -13,6 +13,7 @@ class Conversation {
     required this.updatedAt,
     this.assistantId,
     this.workspaceId,
+    this.workingDirectory,
     this.projectId,
     this.currentMessageId,
     this.modelSelectionOverride,
@@ -26,6 +27,9 @@ class Conversation {
   /// 会话使用的助手；助手被删除后为 null，可重新选择。
   final String? assistantId;
   final String? workspaceId;
+
+  /// 用户手动指定的会话工作目录（cwd）；为 null 时使用默认工作区目录。
+  final String? workingDirectory;
   final String? projectId;
 
   /// 当前分支末尾的消息 id。
@@ -42,6 +46,8 @@ class Conversation {
   Conversation copyWith({
     String? title,
     String? assistantId,
+    String? workingDirectory,
+    bool clearWorkingDirectory = false,
     String? currentMessageId,
     ModelSelection? modelSelectionOverride,
     bool? pinned,
@@ -53,6 +59,9 @@ class Conversation {
       title: title ?? this.title,
       assistantId: assistantId ?? this.assistantId,
       workspaceId: workspaceId,
+      workingDirectory: clearWorkingDirectory
+          ? null
+          : (workingDirectory ?? this.workingDirectory),
       projectId: projectId,
       currentMessageId: currentMessageId ?? this.currentMessageId,
       modelSelectionOverride:

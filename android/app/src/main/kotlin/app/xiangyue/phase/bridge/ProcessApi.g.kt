@@ -278,8 +278,14 @@ data class LinuxProcessSpec (
    */
   val timeoutMs: Long? = null,
   val outputLimitBytes: Long? = null,
-  /** 挂载进 PRoot 的手机共享存储目录（与宿主机同路径）。 */
-  val bindMounts: List<String>
+  /** 挂载进 Ubuntu 的手机共享存储及交换目录（与宿主机同路径）。 */
+  val bindMounts: List<String>,
+  /** true 时在已启用 Root 模式的设备上使用原生 `su` + 私有 mount namespace `chroot`。 */
+  val useRootChroot: Boolean,
+  /** true 时向进程注入本机 `android-sh` 桥接地址与一次性 Token。 */
+  val enableAndroidBridge: Boolean,
+  /** Root chroot 退出后将属主归还应用 UID 的托管工作区宿主目录（可选）。 */
+  val fixOwnerDirectory: String? = null
 )
  {
   companion object {
@@ -294,7 +300,10 @@ data class LinuxProcessSpec (
       val timeoutMs = pigeonVar_list[7] as Long?
       val outputLimitBytes = pigeonVar_list[8] as Long?
       val bindMounts = pigeonVar_list[9] as List<String>
-      return LinuxProcessSpec(ownerId, processId, rootfs, executable, argv, cwd, environment, timeoutMs, outputLimitBytes, bindMounts)
+      val useRootChroot = pigeonVar_list[10] as Boolean
+      val enableAndroidBridge = pigeonVar_list[11] as Boolean
+      val fixOwnerDirectory = pigeonVar_list[12] as String?
+      return LinuxProcessSpec(ownerId, processId, rootfs, executable, argv, cwd, environment, timeoutMs, outputLimitBytes, bindMounts, useRootChroot, enableAndroidBridge, fixOwnerDirectory)
     }
   }
   fun toList(): List<Any?> {
@@ -309,6 +318,9 @@ data class LinuxProcessSpec (
       timeoutMs,
       outputLimitBytes,
       bindMounts,
+      useRootChroot,
+      enableAndroidBridge,
+      fixOwnerDirectory,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -319,7 +331,7 @@ data class LinuxProcessSpec (
       return true
     }
     val other = other as LinuxProcessSpec
-    return ProcessApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && ProcessApiPigeonUtils.deepEquals(this.processId, other.processId) && ProcessApiPigeonUtils.deepEquals(this.rootfs, other.rootfs) && ProcessApiPigeonUtils.deepEquals(this.executable, other.executable) && ProcessApiPigeonUtils.deepEquals(this.argv, other.argv) && ProcessApiPigeonUtils.deepEquals(this.cwd, other.cwd) && ProcessApiPigeonUtils.deepEquals(this.environment, other.environment) && ProcessApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs) && ProcessApiPigeonUtils.deepEquals(this.outputLimitBytes, other.outputLimitBytes) && ProcessApiPigeonUtils.deepEquals(this.bindMounts, other.bindMounts)
+    return ProcessApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && ProcessApiPigeonUtils.deepEquals(this.processId, other.processId) && ProcessApiPigeonUtils.deepEquals(this.rootfs, other.rootfs) && ProcessApiPigeonUtils.deepEquals(this.executable, other.executable) && ProcessApiPigeonUtils.deepEquals(this.argv, other.argv) && ProcessApiPigeonUtils.deepEquals(this.cwd, other.cwd) && ProcessApiPigeonUtils.deepEquals(this.environment, other.environment) && ProcessApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs) && ProcessApiPigeonUtils.deepEquals(this.outputLimitBytes, other.outputLimitBytes) && ProcessApiPigeonUtils.deepEquals(this.bindMounts, other.bindMounts) && ProcessApiPigeonUtils.deepEquals(this.useRootChroot, other.useRootChroot) && ProcessApiPigeonUtils.deepEquals(this.enableAndroidBridge, other.enableAndroidBridge) && ProcessApiPigeonUtils.deepEquals(this.fixOwnerDirectory, other.fixOwnerDirectory)
   }
 
   override fun hashCode(): Int {
@@ -334,10 +346,13 @@ data class LinuxProcessSpec (
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.timeoutMs)
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.outputLimitBytes)
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.bindMounts)
+    result = 31 * result + ProcessApiPigeonUtils.deepHash(this.useRootChroot)
+    result = 31 * result + ProcessApiPigeonUtils.deepHash(this.enableAndroidBridge)
+    result = 31 * result + ProcessApiPigeonUtils.deepHash(this.fixOwnerDirectory)
     return result
   }
   override fun toString(): String {
-    return "LinuxProcessSpec(ownerId=$ownerId, processId=$processId, rootfs=$rootfs, executable=$executable, argv=$argv, cwd=$cwd, environment=$environment, timeoutMs=$timeoutMs, outputLimitBytes=$outputLimitBytes, bindMounts=$bindMounts)"
+    return "LinuxProcessSpec(ownerId=$ownerId, processId=$processId, rootfs=$rootfs, executable=$executable, argv=$argv, cwd=$cwd, environment=$environment, timeoutMs=$timeoutMs, outputLimitBytes=$outputLimitBytes, bindMounts=$bindMounts, useRootChroot=$useRootChroot, enableAndroidBridge=$enableAndroidBridge, fixOwnerDirectory=$fixOwnerDirectory)"
   }
 }
 
@@ -477,6 +492,7 @@ interface LinuxProcessHostApi {
   suspend fun writeStdin(ownerId: String, processId: String, bytes: ByteArray)
   suspend fun closeStdin(ownerId: String, processId: String)
   suspend fun cancel(ownerId: String, processId: String)
+  suspend fun fixRootfsOwnership()
 
   companion object {
     /** The codec used by LinuxProcessHostApi. */
@@ -637,6 +653,24 @@ interface LinuxProcessHostApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 api.cancel(ownerIdArg, processIdArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                ProcessApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.LinuxProcessHostApi.fixRootfsOwnership$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.fixRootfsOwnership()
                 listOf(null)
               } catch (exception: Throwable) {
                 ProcessApiPigeonUtils.wrapError(exception)

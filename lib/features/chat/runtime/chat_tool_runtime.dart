@@ -178,32 +178,48 @@ class ChatToolRuntimeFactory {
     );
   }
 
-  List<Tool> _channelTools(List<CommandChannelSnapshot> channels) => [
-    for (final channel in channels)
-      if (channel.channel == ExecutionChannel.app) ...[
-        AndroidShellTool(channel, commands, () => true),
-      ] else if (channel.channel == ExecutionChannel.shizuku) ...[
-        AndroidShellTool(
-          channel,
-          commands,
-          () => settings.readCommandChannels().enabled(channel.channel),
-        ),
-        ShizukuDisplayTool(channel, platform),
-      ] else if (channel.channel == ExecutionChannel.root &&
-          channel.uid == CommandChannelSnapshot.rootDevice.uid &&
-          channel.revision == CommandChannelSnapshot.rootDevice.revision) ...[
-        AndroidShellTool(
-          channel,
-          commands,
-          () => settings.readCommandChannels().enabled(channel.channel),
-        ),
-        ShizukuDisplayTool(
-          channel,
-          platform,
-          authorizeRoot: () => commands().authorizeRoot(),
-        ),
-      ],
-  ];
+  List<Tool> _channelTools(
+    List<CommandChannelSnapshot> channels, {
+    WorkspaceSnapshot? workspace,
+  }) {
+    final hostCwd = workspace?.workingDirectory;
+    final defaultAndroidCwd = hostCwd != null && hostCwd.startsWith('/storage/')
+        ? hostCwd
+        : null;
+    return [
+      for (final channel in channels)
+        if (channel.channel == ExecutionChannel.app) ...[
+          AndroidShellTool(
+            channel,
+            commands,
+            () => true,
+            defaultCwd: defaultAndroidCwd,
+          ),
+        ] else if (channel.channel == ExecutionChannel.shizuku) ...[
+          AndroidShellTool(
+            channel,
+            commands,
+            () => settings.readCommandChannels().enabled(channel.channel),
+            defaultCwd: defaultAndroidCwd,
+          ),
+          ShizukuDisplayTool(channel, platform),
+        ] else if (channel.channel == ExecutionChannel.root &&
+            channel.uid == CommandChannelSnapshot.rootDevice.uid &&
+            channel.revision == CommandChannelSnapshot.rootDevice.revision) ...[
+          AndroidShellTool(
+            channel,
+            commands,
+            () => settings.readCommandChannels().enabled(channel.channel),
+            defaultCwd: defaultAndroidCwd,
+          ),
+          ShizukuDisplayTool(
+            channel,
+            platform,
+            authorizeRoot: () => commands().authorizeRoot(),
+          ),
+        ],
+    ];
+  }
 
   Future<Tool?> _generationTool<R extends MediaGenerationRepository>(
     R? repository,
@@ -255,7 +271,7 @@ class ChatToolRuntimeFactory {
           scope: memoryScope,
           inputMessageId: inputMessageId,
         ),
-      if (supportsTools) ..._channelTools(channels),
+      if (supportsTools) ..._channelTools(channels, workspace: workspace),
       ...generationTools,
       if (webSettings != null) ...buildWebTools(web!, webSettings),
       for (final tool in builtIns.tools)
@@ -371,7 +387,7 @@ class ChatToolRuntimeFactory {
           scope: config.memoryScope,
           inputMessageId: run.inputMessageId,
         ),
-      ..._channelTools(config.commandChannels),
+      ..._channelTools(config.commandChannels, workspace: binding),
       for (final tool in generationTools)
         if (tool.source.definitionRevision == generationRevisions[tool.name])
           tool,

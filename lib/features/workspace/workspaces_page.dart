@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,11 +9,14 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
+import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_linear_progress_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
+import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/workspace.dart';
+import '../commands/command_channels_controller.dart';
 import '../commands/command_channels_section.dart';
 import 'dependency_controller.dart';
 import 'dependency_profiles.dart';
@@ -86,6 +90,14 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
         ? ('待修复', QiaoyuePillTone.warning)
         : ('已就绪', QiaoyuePillTone.ready);
 
+    final isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final rootEnabled =
+        ref.watch(commandChannelsControllerProvider).value?.settings.root ??
+        false;
+    final rootChrootEnabled = ref.watch(ubuntuRootChrootProvider);
+    final usingRootChroot = isAndroid && rootEnabled && rootChrootEnabled;
+
     final heroSubtitle = operation.busy
         ? (operation.uninstalling
               ? 'ARM64 · 正在卸载 Ubuntu 环境'
@@ -93,7 +105,9 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
         : dependencies.busy
         ? 'ARM64 · 正在配置开发依赖'
         : envReady
-        ? 'ARM64 · 程序以相月应用身份运行'
+        ? (usingRootChroot
+              ? 'ARM64 · Root 原生 chroot（su）'
+              : 'ARM64 · PRoot（应用身份运行）')
         : 'ARM64 · Ubuntu ${UbuntuImage.revision} 命令行工作区';
 
     void onCancel() {
@@ -364,6 +378,51 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
             ),
           ],
           if (envReady && !isBusy) ...[
+            if (isAndroid) ...[
+              const SizedBox(height: 20),
+              const QiaoyueSectionHeader(title: '运行引擎'),
+              const SizedBox(height: 8),
+              QiaoyueGroupedCard(
+                children: [
+                  QiaoyueSettingsRow(
+                    icon: LucideIcons.cpu,
+                    title: '使用 Root 原生模式（su + chroot）',
+                    subtitle: !rootEnabled
+                        ? '需先在「执行与权限」开启 Root 模式；未开启时自动使用 PRoot'
+                        : rootChrootEnabled
+                        ? '已启用 · 私有 mount namespace 原生 chroot，支持 android-sh 互调'
+                        : '当前使用 PRoot；开启后直接切换为 su 原生 chroot',
+                    showChevron: !rootEnabled,
+                    trailing: rootEnabled
+                        ? AppElasticSwitch(
+                            value: rootChrootEnabled,
+                            onChanged: (next) async {
+                              try {
+                                await ref
+                                    .read(ubuntuRootChrootProvider.notifier)
+                                    .setEnabled(next);
+                              } catch (error) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  buildAppSnackBar(
+                                    content: Text(
+                                      error is Failure
+                                          ? error.userMessage
+                                          : '切换 Ubuntu 运行引擎失败',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                          )
+                        : null,
+                    onTap: rootEnabled
+                        ? null
+                        : () => context.push('/settings/execution'),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 20),
             const QiaoyueSectionHeader(title: '核心工具'),
             const SizedBox(height: 8),

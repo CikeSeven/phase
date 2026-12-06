@@ -83,22 +83,48 @@ class _Chip extends StatelessWidget {
           else
             Padding(
               padding: const EdgeInsets.only(left: 10),
-              child: Icon(LucideIcons.fileText, size: 17, color: qy.ink),
+              child: Icon(
+                attachment.isVideo
+                    ? LucideIcons.video
+                    : attachment.isPathReference
+                    ? LucideIcons.file
+                    : LucideIcons.fileText,
+                size: 17,
+                color: qy.ink,
+              ),
             ),
           if (!attachment.isImage) ...[
             const SizedBox(width: 6),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 120),
-              child: Text(
-                attachment.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 17 / 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: qy.ink,
-                ),
+              constraints: const BoxConstraints(maxWidth: 148),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    attachment.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 16 / 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: qy.ink,
+                    ),
+                  ),
+                  if (attachment.isPathReference)
+                    Text(
+                      _formatBytes(attachment.size),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 14 / 11,
+                        color: qy.ink2,
+                        fontFeatures: QiaoyueTypography.tabularFeatures,
+                      ),
+                    ),
+                ],
               ),
             ),
             // 文档抽取失败：给出真实原因，而不是让内容悄悄缺失。
@@ -195,30 +221,69 @@ class MessageAttachments extends StatelessWidget {
         borderRadius: AppRadius.innerAll,
         side: BorderSide(color: qy.line),
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(LucideIcons.fileText, size: 16, color: qy.ink),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
-              child: Text(
-                attachment.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 17 / 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: qy.ink,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => showToolArtifact(context, attachment),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                attachment.isVideo
+                    ? LucideIcons.video
+                    : attachment.isPathReference
+                    ? LucideIcons.file
+                    : LucideIcons.fileText,
+                size: 16,
+                color: qy.ink,
+              ),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      attachment.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 17 / 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: qy.ink,
+                      ),
+                    ),
+                    if (attachment.isPathReference)
+                      Text(
+                        _formatBytes(attachment.size),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 14 / 11,
+                          color: qy.ink2,
+                          fontFeatures: QiaoyueTypography.tabularFeatures,
+                        ),
+                      ),
+                  ],
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+String _formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
 }

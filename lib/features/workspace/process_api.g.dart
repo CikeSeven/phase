@@ -184,6 +184,9 @@ class LinuxProcessSpec {
     this.timeoutMs,
     this.outputLimitBytes,
     this.bindMounts = const [],
+    this.useRootChroot = false,
+    this.enableAndroidBridge = false,
+    this.fixOwnerDirectory,
   });
 
   String ownerId;
@@ -206,8 +209,17 @@ class LinuxProcessSpec {
 
   int? outputLimitBytes;
 
-  /// 挂载进 PRoot 的手机共享存储目录（与宿主机同路径）。
+  /// 挂载进 Ubuntu 的手机共享存储及交换目录（与宿主机同路径）。
   List<String> bindMounts;
+
+  /// true 时在已启用 Root 模式的设备上使用原生 `su` + 私有 mount namespace `chroot`。
+  bool useRootChroot;
+
+  /// true 时向进程注入本机 `android-sh` 桥接地址与一次性 Token。
+  bool enableAndroidBridge;
+
+  /// Root chroot 退出后将属主归还应用 UID 的托管工作区宿主目录（可选）。
+  String? fixOwnerDirectory;
 
   List<Object?> _toList() {
     return <Object?>[
@@ -221,6 +233,9 @@ class LinuxProcessSpec {
       timeoutMs,
       outputLimitBytes,
       bindMounts,
+      useRootChroot,
+      enableAndroidBridge,
+      fixOwnerDirectory,
     ];
   }
 
@@ -241,6 +256,9 @@ class LinuxProcessSpec {
       timeoutMs: result[7] as int?,
       outputLimitBytes: result[8] as int?,
       bindMounts: (result[9]! as List<Object?>).cast<String>(),
+      useRootChroot: result[10]! as bool,
+      enableAndroidBridge: result[11]! as bool,
+      fixOwnerDirectory: result[12] as String?,
     );
   }
 
@@ -262,7 +280,10 @@ class LinuxProcessSpec {
         _deepEquals(environment, other.environment) &&
         _deepEquals(timeoutMs, other.timeoutMs) &&
         _deepEquals(outputLimitBytes, other.outputLimitBytes) &&
-        _deepEquals(bindMounts, other.bindMounts);
+        _deepEquals(bindMounts, other.bindMounts) &&
+        _deepEquals(useRootChroot, other.useRootChroot) &&
+        _deepEquals(enableAndroidBridge, other.enableAndroidBridge) &&
+        _deepEquals(fixOwnerDirectory, other.fixOwnerDirectory);
   }
 
   @override
@@ -271,7 +292,7 @@ class LinuxProcessSpec {
 
   @override
   String toString() {
-    return 'LinuxProcessSpec(ownerId: $ownerId, processId: $processId, rootfs: $rootfs, executable: $executable, argv: $argv, cwd: $cwd, environment: $environment, timeoutMs: $timeoutMs, outputLimitBytes: $outputLimitBytes, bindMounts: $bindMounts)';
+    return 'LinuxProcessSpec(ownerId: $ownerId, processId: $processId, rootfs: $rootfs, executable: $executable, argv: $argv, cwd: $cwd, environment: $environment, timeoutMs: $timeoutMs, outputLimitBytes: $outputLimitBytes, bindMounts: $bindMounts, useRootChroot: $useRootChroot, enableAndroidBridge: $enableAndroidBridge, fixOwnerDirectory: $fixOwnerDirectory)';
   }
 }
 
@@ -594,6 +615,24 @@ class LinuxProcessHostApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
       <Object?>[ownerId, processId],
     );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> fixRootfsOwnership() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.LinuxProcessHostApi.fixRootfsOwnership$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 
     _extractReplyValueOrThrow(

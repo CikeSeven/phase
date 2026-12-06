@@ -63,7 +63,7 @@ final class WorkspaceProvider
   }
 }
 
-String _$workspaceHash() => r'54a6def19ef086019837eda471c299a874b471ae';
+String _$workspaceHash() => r'3a79944ef5d30cd6af4cb5fc8fbf4155a0fa6a40';
 
 final class WorkspaceFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<Workspace?>, String> {
@@ -98,7 +98,7 @@ final class WorkspaceEntriesProvider
         $StreamProvider<List<(String, int)>> {
   WorkspaceEntriesProvider._({
     required WorkspaceEntriesFamily super.from,
-    required (String, String) super.argument,
+    required (String, String, {String? workingDirectory}) super.argument,
   }) : super(
          retry: null,
          name: r'workspaceEntriesProvider',
@@ -125,8 +125,14 @@ final class WorkspaceEntriesProvider
 
   @override
   Stream<List<(String, int)>> create(Ref ref) {
-    final argument = this.argument as (String, String);
-    return workspaceEntries(ref, argument.$1, argument.$2);
+    final argument =
+        this.argument as (String, String, {String? workingDirectory});
+    return workspaceEntries(
+      ref,
+      argument.$1,
+      argument.$2,
+      workingDirectory: argument.workingDirectory,
+    );
   }
 
   @override
@@ -140,13 +146,13 @@ final class WorkspaceEntriesProvider
   }
 }
 
-String _$workspaceEntriesHash() => r'39c778794077964542665b08ac986cc0b76a768f';
+String _$workspaceEntriesHash() => r'42213beda905d4c3e5091b413f5c422d89f55d66';
 
 final class WorkspaceEntriesFamily extends $Family
     with
         $FunctionalFamilyOverride<
           Stream<List<(String, int)>>,
-          (String, String)
+          (String, String, {String? workingDirectory})
         > {
   WorkspaceEntriesFamily._()
     : super(
@@ -157,8 +163,14 @@ final class WorkspaceEntriesFamily extends $Family
         isAutoDispose: true,
       );
 
-  WorkspaceEntriesProvider call(String id, String path) =>
-      WorkspaceEntriesProvider._(argument: (id, path), from: this);
+  WorkspaceEntriesProvider call(
+    String id,
+    String path, {
+    String? workingDirectory,
+  }) => WorkspaceEntriesProvider._(
+    argument: (id, path, workingDirectory: workingDirectory),
+    from: this,
+  );
 
   @override
   String toString() => r'workspaceEntriesProvider';
@@ -196,7 +208,7 @@ final class WorkspaceActionsProvider
   }
 }
 
-String _$workspaceActionsHash() => r'bb97b9a995117238f3e5ad25bc2f347541319ec8';
+String _$workspaceActionsHash() => r'269ec355c5c0e6e7580a2adaacf605aa5f8a4ad1';
 
 abstract class _$WorkspaceActions extends $Notifier<AsyncValue<void>> {
   AsyncValue<void> build();

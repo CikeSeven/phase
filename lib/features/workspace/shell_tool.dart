@@ -44,7 +44,8 @@ class ShellTool extends Tool {
   @override
   List<String> get promptGuidelines => const [
     '文件查看、搜索、定位和局部修改优先使用 read_file、grep、find、list_files、edit_file；shell 用于执行程序或组合操作。',
-    '默认在当前工作区执行命令；cwd 仅影响本次命令；默认无超时，需要时设置 timeout（秒）。',
+    '默认在当前工作目录执行命令；cwd 仅影响本次命令；默认无超时，需要时设置 timeout（秒）。',
+    'Ubuntu 脚本内可用 android-sh "<命令>" 调用 Android 宿主机命令，并通过 \$PHASE_SHARED 或已挂载手机目录共享文件。',
     '需要持续运行的服务用 background=true，并让服务保持前台运行。',
   ];
   @override
@@ -225,12 +226,15 @@ class ShellTool extends Tool {
           executable: '/bin/sh',
           argv: ['-c', arguments['command'] as String],
           cwd: arguments['cwd'] as String? ?? binding.executionRoot,
-          environment: {},
+          environment: {'PHASE_WORKSPACE': binding.defaultExecutionRoot},
           timeoutMs: arguments['timeout'] == null
               ? null
               : ((arguments['timeout'] as num) * 1000).ceil(),
           outputLimitBytes: ShellLimits.outputBytes,
-          bindMounts: [for (final mount in binding.storageMounts) mount.path],
+          bindMounts: binding.effectiveBindMounts,
+          useRootChroot: binding.useRootChroot,
+          enableAndroidBridge: true,
+          fixOwnerDirectory: binding.rootPath,
         ),
         output.add,
       );
@@ -333,7 +337,9 @@ class ShellTool extends Tool {
   ) async {
     final imported = <String>[];
     for (final attachment in context.attachments.where(
-      (a) => a.kind.name != 'artifact',
+      (a) =>
+          a.kind.name != 'artifact' &&
+          !(a.isPathReference && a.localPath.startsWith('/storage/')),
     )) {
       cancellation.throwIfCancelled();
       imported.add(
@@ -347,6 +353,7 @@ class ShellTool extends Tool {
           ),
           attachment,
           cancellation,
+          binding: binding,
         ),
       );
     }

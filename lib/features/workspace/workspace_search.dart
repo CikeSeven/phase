@@ -89,7 +89,9 @@ class WorkspaceSearch {
           cwd: binding.executionRoot,
           environment: {},
           outputLimitBytes: 8 * 1024 * 1024,
-          bindMounts: [for (final mount in binding.storageMounts) mount.path],
+          bindMounts: binding.effectiveBindMounts,
+          useRootChroot: binding.useRootChroot,
+          enableAndroidBridge: false,
         ),
         receive,
       );

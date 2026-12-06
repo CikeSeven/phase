@@ -182,6 +182,7 @@ class ShellExecutionRequest {
     required this.command,
     this.cwd,
     this.timeoutMs = 60000,
+    this.environment = const {},
   });
 
   String id;
@@ -195,8 +196,10 @@ class ShellExecutionRequest {
 
   int timeoutMs;
 
+  Map<String, String> environment;
+
   List<Object?> _toList() {
-    return <Object?>[id, channel, command, cwd, timeoutMs];
+    return <Object?>[id, channel, command, cwd, timeoutMs, environment];
   }
 
   Object encode() {
@@ -211,6 +214,7 @@ class ShellExecutionRequest {
       command: result[2]! as String,
       cwd: result[3] as String?,
       timeoutMs: result[4]! as int,
+      environment: (result[5]! as Map<Object?, Object?>).cast<String, String>(),
     );
   }
 
@@ -227,7 +231,8 @@ class ShellExecutionRequest {
         _deepEquals(channel, other.channel) &&
         _deepEquals(command, other.command) &&
         _deepEquals(cwd, other.cwd) &&
-        _deepEquals(timeoutMs, other.timeoutMs);
+        _deepEquals(timeoutMs, other.timeoutMs) &&
+        _deepEquals(environment, other.environment);
   }
 
   @override
@@ -236,7 +241,7 @@ class ShellExecutionRequest {
 
   @override
   String toString() {
-    return 'ShellExecutionRequest(id: $id, channel: $channel, command: $command, cwd: $cwd, timeoutMs: $timeoutMs)';
+    return 'ShellExecutionRequest(id: $id, channel: $channel, command: $command, cwd: $cwd, timeoutMs: $timeoutMs, environment: $environment)';
   }
 }
 

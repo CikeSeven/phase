@@ -52,6 +52,8 @@ final class ChatControllerProvider
           ChatControllerProvider.$allTransitiveDependencies13,
           ChatControllerProvider.$allTransitiveDependencies14,
           ChatControllerProvider.$allTransitiveDependencies15,
+          ChatControllerProvider.$allTransitiveDependencies16,
+          ChatControllerProvider.$allTransitiveDependencies17,
         },
       );
 
@@ -81,6 +83,10 @@ final class ChatControllerProvider
       ChatRunFactoryProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies15 =
       ChatRunFactoryProvider.$allTransitiveDependencies3;
+  static final $allTransitiveDependencies16 =
+      ChatRunFactoryProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies17 =
+      ChatRunFactoryProvider.$allTransitiveDependencies5;
 
   @override
   String debugGetCreateSourceHash() => _$chatControllerHash();
@@ -98,7 +104,7 @@ final class ChatControllerProvider
   }
 }
 
-String _$chatControllerHash() => r'18317b0abce4c8a574e6ea1287ba4a8779a0946e';
+String _$chatControllerHash() => r'b8489a2336a2ced9c2d2682082d386b989fbfa86';
 
 /// 页面操作入口和展示投影；循环、流缓冲及资源生命周期由本次驱动持有。
 

@@ -76,3 +76,28 @@ String normalizeStorageMountPath(
   }
   return resolved;
 }
+
+/// 规范化并校验会话自定义工作目录（支持 `/storage/...`、`/sdcard/...` 及 Ubuntu 绝对路径）。
+String normalizeWorkingDirectoryPath(
+  String input, {
+  String sharedRoot = defaultSharedStorageRoot,
+}) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty ||
+      !trimmed.startsWith('/') ||
+      trimmed.contains('\u0000') ||
+      trimmed.contains('\\')) {
+    throw const OperationFailure('请输入以 / 开头的有效目录路径');
+  }
+  var resolved = expandStorageAliasPath(trimmed, sharedRoot: sharedRoot);
+  if (resolved.length > 1 && resolved.endsWith('/')) {
+    resolved = resolved.substring(0, resolved.length - 1);
+  }
+  if (p.posix.split(resolved).contains('..')) {
+    throw const OperationFailure('目录路径不能包含 ..');
+  }
+  if (resolved == '/storage/emulated') {
+    throw const OperationFailure('请选择具体的共享存储目录（如 /storage/emulated/0）');
+  }
+  return resolved;
+}

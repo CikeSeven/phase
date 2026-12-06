@@ -464,6 +464,8 @@ void _writeAttachments(
 
 String _kindLabel(Attachment attachment) => switch (attachment.kind) {
   AttachmentKind.image => '图片',
+  AttachmentKind.video => '视频',
+  AttachmentKind.file => '文件',
   AttachmentKind.pdf => 'PDF',
   AttachmentKind.docx => 'DOCX',
   AttachmentKind.artifact => '产物',

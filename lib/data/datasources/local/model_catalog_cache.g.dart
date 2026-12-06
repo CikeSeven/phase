@@ -99,4 +99,4 @@ final class ModelCatalogProvider
   }
 }
 
-String _$modelCatalogHash() => r'db292eff1fceb448e027d8b6166d5a988a643204';
+String _$modelCatalogHash() => r'10a555296eea6588ba5bad2c8c3776310e059644';

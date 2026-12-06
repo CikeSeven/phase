@@ -64,8 +64,12 @@ final class ContextPreviewProvider
       ChatControllerProvider.$allTransitiveDependencies14;
   static final $allTransitiveDependencies16 =
       ChatControllerProvider.$allTransitiveDependencies15;
-  static final $allTransitiveDependencies17 = conversationPermissionsProvider;
-  static final $allTransitiveDependencies18 = webSearchControllerProvider;
+  static final $allTransitiveDependencies17 =
+      ChatControllerProvider.$allTransitiveDependencies16;
+  static final $allTransitiveDependencies18 =
+      ChatControllerProvider.$allTransitiveDependencies17;
+  static final $allTransitiveDependencies19 = conversationPermissionsProvider;
+  static final $allTransitiveDependencies20 = webSearchControllerProvider;
 
   @override
   String debugGetCreateSourceHash() => _$contextPreviewHash();
@@ -138,6 +142,8 @@ final class ContextPreviewFamily extends $Family
           ContextPreviewProvider.$allTransitiveDependencies16,
           ContextPreviewProvider.$allTransitiveDependencies17,
           ContextPreviewProvider.$allTransitiveDependencies18,
+          ContextPreviewProvider.$allTransitiveDependencies19,
+          ContextPreviewProvider.$allTransitiveDependencies20,
         },
         isAutoDispose: true,
       );

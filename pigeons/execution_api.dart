@@ -123,6 +123,7 @@ class ExecutionCapabilities {
     this.accessibilityConnected = false,
     this.storageAccessGranted = false,
     this.sharedStorageRoot,
+    this.sharedExchangeDirectory,
   });
   List<ExecutionAction> actions;
   bool notificationsAllowed;
@@ -130,6 +131,7 @@ class ExecutionCapabilities {
   bool accessibilityConnected;
   bool storageAccessGranted;
   String? sharedStorageRoot;
+  String? sharedExchangeDirectory;
 }
 
 class ExecutionSession {
@@ -288,6 +290,19 @@ class SkillDirectoryCopy {
   String name;
 }
 
+class PickedSharedFile {
+  PickedSharedFile({
+    required this.name,
+    required this.path,
+    required this.mimeType,
+    required this.size,
+  });
+  String name;
+  String path;
+  String mimeType;
+  int size;
+}
+
 @HostApi()
 abstract class ExecutionSetupApi {
   @async
@@ -305,6 +320,10 @@ abstract class ExecutionSetupApi {
   @async
   List<InstalledApplication> installedApplications();
   void openPermissionSettings(PermissionScreen screen);
+  @async
+  String? resolveSharedFilePath(String uri);
+  @async
+  List<PickedSharedFile> pickSharedFiles();
 }
 
 @FlutterApi()

@@ -2569,6 +2569,17 @@ class $ConversationsTable extends Conversations
       'REFERENCES workspaces (id) ON DELETE SET NULL',
     ),
   );
+  static const VerificationMeta _workingDirectoryMeta = const VerificationMeta(
+    'workingDirectory',
+  );
+  @override
+  late final GeneratedColumn<String> workingDirectory = GeneratedColumn<String>(
+    'working_directory',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<String> id = GeneratedColumn<String>(
@@ -2686,6 +2697,7 @@ class $ConversationsTable extends Conversations
   List<GeneratedColumn> get $columns => [
     projectId,
     workspaceId,
+    workingDirectory,
     id,
     assistantId,
     title,
@@ -2721,6 +2733,15 @@ class $ConversationsTable extends Conversations
         workspaceId.isAcceptableOrUnknown(
           data['workspace_id']!,
           _workspaceIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('working_directory')) {
+      context.handle(
+        _workingDirectoryMeta,
+        workingDirectory.isAcceptableOrUnknown(
+          data['working_directory']!,
+          _workingDirectoryMeta,
         ),
       );
     }
@@ -2803,6 +2824,10 @@ class $ConversationsTable extends Conversations
         DriftSqlType.string,
         data['${effectivePrefix}workspace_id'],
       ),
+      workingDirectory: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}working_directory'],
+      ),
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}id'],
@@ -2869,6 +2894,7 @@ class $ConversationsTable extends Conversations
 class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   final String? projectId;
   final String? workspaceId;
+  final String? workingDirectory;
   final String id;
 
   /// 助手被删除后置空，会话保留并允许重新选择助手。
@@ -2886,6 +2912,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   const ConversationRow({
     this.projectId,
     this.workspaceId,
+    this.workingDirectory,
     required this.id,
     this.assistantId,
     required this.title,
@@ -2905,6 +2932,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     }
     if (!nullToAbsent || workspaceId != null) {
       map['workspace_id'] = Variable<String>(workspaceId);
+    }
+    if (!nullToAbsent || workingDirectory != null) {
+      map['working_directory'] = Variable<String>(workingDirectory);
     }
     map['id'] = Variable<String>(id);
     if (!nullToAbsent || assistantId != null) {
@@ -2943,6 +2973,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       workspaceId: workspaceId == null && nullToAbsent
           ? const Value.absent()
           : Value(workspaceId),
+      workingDirectory: workingDirectory == null && nullToAbsent
+          ? const Value.absent()
+          : Value(workingDirectory),
       id: Value(id),
       assistantId: assistantId == null && nullToAbsent
           ? const Value.absent()
@@ -2970,6 +3003,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     return ConversationRow(
       projectId: serializer.fromJson<String?>(json['projectId']),
       workspaceId: serializer.fromJson<String?>(json['workspaceId']),
+      workingDirectory: serializer.fromJson<String?>(json['workingDirectory']),
       id: serializer.fromJson<String>(json['id']),
       assistantId: serializer.fromJson<String?>(json['assistantId']),
       title: serializer.fromJson<String>(json['title']),
@@ -2991,6 +3025,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     return <String, dynamic>{
       'projectId': serializer.toJson<String?>(projectId),
       'workspaceId': serializer.toJson<String?>(workspaceId),
+      'workingDirectory': serializer.toJson<String?>(workingDirectory),
       'id': serializer.toJson<String>(id),
       'assistantId': serializer.toJson<String?>(assistantId),
       'title': serializer.toJson<String>(title),
@@ -3013,6 +3048,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   ConversationRow copyWith({
     Value<String?> projectId = const Value.absent(),
     Value<String?> workspaceId = const Value.absent(),
+    Value<String?> workingDirectory = const Value.absent(),
     String? id,
     Value<String?> assistantId = const Value.absent(),
     String? title,
@@ -3026,6 +3062,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   }) => ConversationRow(
     projectId: projectId.present ? projectId.value : this.projectId,
     workspaceId: workspaceId.present ? workspaceId.value : this.workspaceId,
+    workingDirectory: workingDirectory.present
+        ? workingDirectory.value
+        : this.workingDirectory,
     id: id ?? this.id,
     assistantId: assistantId.present ? assistantId.value : this.assistantId,
     title: title ?? this.title,
@@ -3047,6 +3086,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       workspaceId: data.workspaceId.present
           ? data.workspaceId.value
           : this.workspaceId,
+      workingDirectory: data.workingDirectory.present
+          ? data.workingDirectory.value
+          : this.workingDirectory,
       id: data.id.present ? data.id.value : this.id,
       assistantId: data.assistantId.present
           ? data.assistantId.value
@@ -3075,6 +3117,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     return (StringBuffer('ConversationRow(')
           ..write('projectId: $projectId, ')
           ..write('workspaceId: $workspaceId, ')
+          ..write('workingDirectory: $workingDirectory, ')
           ..write('id: $id, ')
           ..write('assistantId: $assistantId, ')
           ..write('title: $title, ')
@@ -3093,6 +3136,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   int get hashCode => Object.hash(
     projectId,
     workspaceId,
+    workingDirectory,
     id,
     assistantId,
     title,
@@ -3110,6 +3154,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       (other is ConversationRow &&
           other.projectId == this.projectId &&
           other.workspaceId == this.workspaceId &&
+          other.workingDirectory == this.workingDirectory &&
           other.id == this.id &&
           other.assistantId == this.assistantId &&
           other.title == this.title &&
@@ -3125,6 +3170,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
 class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<String?> projectId;
   final Value<String?> workspaceId;
+  final Value<String?> workingDirectory;
   final Value<String> id;
   final Value<String?> assistantId;
   final Value<String> title;
@@ -3139,6 +3185,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   const ConversationsCompanion({
     this.projectId = const Value.absent(),
     this.workspaceId = const Value.absent(),
+    this.workingDirectory = const Value.absent(),
     this.id = const Value.absent(),
     this.assistantId = const Value.absent(),
     this.title = const Value.absent(),
@@ -3154,6 +3201,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   ConversationsCompanion.insert({
     this.projectId = const Value.absent(),
     this.workspaceId = const Value.absent(),
+    this.workingDirectory = const Value.absent(),
     required String id,
     this.assistantId = const Value.absent(),
     required String title,
@@ -3172,6 +3220,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   static Insertable<ConversationRow> custom({
     Expression<String>? projectId,
     Expression<String>? workspaceId,
+    Expression<String>? workingDirectory,
     Expression<String>? id,
     Expression<String>? assistantId,
     Expression<String>? title,
@@ -3187,6 +3236,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     return RawValuesInsertable({
       if (projectId != null) 'project_id': projectId,
       if (workspaceId != null) 'workspace_id': workspaceId,
+      if (workingDirectory != null) 'working_directory': workingDirectory,
       if (id != null) 'id': id,
       if (assistantId != null) 'assistant_id': assistantId,
       if (title != null) 'title': title,
@@ -3204,6 +3254,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   ConversationsCompanion copyWith({
     Value<String?>? projectId,
     Value<String?>? workspaceId,
+    Value<String?>? workingDirectory,
     Value<String>? id,
     Value<String?>? assistantId,
     Value<String>? title,
@@ -3219,6 +3270,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     return ConversationsCompanion(
       projectId: projectId ?? this.projectId,
       workspaceId: workspaceId ?? this.workspaceId,
+      workingDirectory: workingDirectory ?? this.workingDirectory,
       id: id ?? this.id,
       assistantId: assistantId ?? this.assistantId,
       title: title ?? this.title,
@@ -3241,6 +3293,9 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     }
     if (workspaceId.present) {
       map['workspace_id'] = Variable<String>(workspaceId.value);
+    }
+    if (workingDirectory.present) {
+      map['working_directory'] = Variable<String>(workingDirectory.value);
     }
     if (id.present) {
       map['id'] = Variable<String>(id.value);
@@ -3291,6 +3346,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     return (StringBuffer('ConversationsCompanion(')
           ..write('projectId: $projectId, ')
           ..write('workspaceId: $workspaceId, ')
+          ..write('workingDirectory: $workingDirectory, ')
           ..write('id: $id, ')
           ..write('assistantId: $assistantId, ')
           ..write('title: $title, ')
@@ -14733,6 +14789,7 @@ typedef $$ConversationsTableCreateCompanionBuilder =
     ConversationsCompanion Function({
       Value<String?> projectId,
       Value<String?> workspaceId,
+      Value<String?> workingDirectory,
       required String id,
       Value<String?> assistantId,
       required String title,
@@ -14749,6 +14806,7 @@ typedef $$ConversationsTableUpdateCompanionBuilder =
     ConversationsCompanion Function({
       Value<String?> projectId,
       Value<String?> workspaceId,
+      Value<String?> workingDirectory,
       Value<String> id,
       Value<String?> assistantId,
       Value<String> title,
@@ -14961,6 +15019,11 @@ class $$ConversationsTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnFilters<String> get workingDirectory => $composableBuilder(
+    column: $table.workingDirectory,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnFilters(column),
@@ -15269,6 +15332,11 @@ class $$ConversationsTableOrderingComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnOrderings<String> get workingDirectory => $composableBuilder(
+    column: $table.workingDirectory,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnOrderings(column),
@@ -15375,6 +15443,11 @@ class $$ConversationsTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  GeneratedColumn<String> get workingDirectory => $composableBuilder(
+    column: $table.workingDirectory,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
@@ -15705,6 +15778,7 @@ class $$ConversationsTableTableManager
               ({
                 Value<String?> projectId = const Value.absent(),
                 Value<String?> workspaceId = const Value.absent(),
+                Value<String?> workingDirectory = const Value.absent(),
                 Value<String> id = const Value.absent(),
                 Value<String?> assistantId = const Value.absent(),
                 Value<String> title = const Value.absent(),
@@ -15719,6 +15793,7 @@ class $$ConversationsTableTableManager
               }) => ConversationsCompanion(
                 projectId: projectId,
                 workspaceId: workspaceId,
+                workingDirectory: workingDirectory,
                 id: id,
                 assistantId: assistantId,
                 title: title,
@@ -15735,6 +15810,7 @@ class $$ConversationsTableTableManager
               ({
                 Value<String?> projectId = const Value.absent(),
                 Value<String?> workspaceId = const Value.absent(),
+                Value<String?> workingDirectory = const Value.absent(),
                 required String id,
                 Value<String?> assistantId = const Value.absent(),
                 required String title,
@@ -15749,6 +15825,7 @@ class $$ConversationsTableTableManager
               }) => ConversationsCompanion.insert(
                 projectId: projectId,
                 workspaceId: workspaceId,
+                workingDirectory: workingDirectory,
                 id: id,
                 assistantId: assistantId,
                 title: title,

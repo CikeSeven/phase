@@ -71,6 +71,17 @@ Future<AttachmentPayload> encodeAttachment(
     );
   }
 
+  if (attachment.isPathReference) {
+    final tag = attachment.isVideo ? 'attached_video' : 'attached_file';
+    return AttachmentPayload(
+      kind: attachment.kind,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      text:
+          '<$tag name="${attachment.name}" path="${attachment.localPath}" mime="${attachment.mimeType}" />',
+    );
+  }
+
   final text = await _readText(
     attachment.extractedTextPath ?? attachment.localPath,
   );

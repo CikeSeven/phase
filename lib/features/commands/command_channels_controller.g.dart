@@ -38,7 +38,7 @@ final class CommandChannelsControllerProvider
 }
 
 String _$commandChannelsControllerHash() =>
-    r'8734e975d0f01f82a27b1a2ee1eef652569b4963';
+    r'358b39fc3967a09f1d92f7316d8b17995d5c30c0';
 
 abstract class _$CommandChannelsController
     extends $AsyncNotifier<CommandChannelsState> {

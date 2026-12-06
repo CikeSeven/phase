@@ -21,15 +21,52 @@ import 'workspace_files.dart';
 part 'workspace_actions.g.dart';
 
 @riverpod
-Future<Workspace?> workspace(Ref ref, String id) async =>
-    (await ref.watch(workspaceRepositoryProvider.future)).get(id);
+Future<Workspace?> workspace(Ref ref, String id) async {
+  if (id == 'custom') return null;
+  return (await ref.watch(workspaceRepositoryProvider.future)).get(id);
+}
+
+Future<String> _resolveBrowseHostRoot(
+  WorkspaceRepository repository,
+  String workingDirectory,
+) async {
+  if (workingDirectory.startsWith('/storage/')) {
+    if (!await Directory(workingDirectory).exists()) {
+      throw WorkspaceFailure(
+        'mountUnavailable',
+        '工作区目录不存在或无访问权限：$workingDirectory',
+      );
+    }
+    return workingDirectory;
+  }
+  final env = await repository.environment();
+  final rootfs = env.rootPath;
+  if (rootfs == null || !repository.environmentReady(env)) {
+    throw const WorkspaceFailure('environmentMissing', 'Ubuntu 环境未就绪，无法浏览该目录');
+  }
+  final rel = workingDirectory.startsWith('/')
+      ? workingDirectory.substring(1)
+      : workingDirectory;
+  final hostPath = p.normalize(p.join(rootfs, rel));
+  if (!await Directory(hostPath).exists()) {
+    throw WorkspaceFailure('fileMissing', '目录不存在：$workingDirectory');
+  }
+  return hostPath;
+}
+
 @riverpod
 Stream<List<(String, int)>> workspaceEntries(
   Ref ref,
   String id,
-  String path,
-) async* {
+  String path, {
+  String? workingDirectory,
+}) async* {
   final repository = await ref.watch(workspaceRepositoryProvider.future);
+  if (workingDirectory != null && workingDirectory.isNotEmpty) {
+    final hostRoot = await _resolveBrowseHostRoot(repository, workingDirectory);
+    yield* WorkspaceFiles(repository).watchHostDirectory(hostRoot, path);
+    return;
+  }
   final value = await repository.get(id);
   if (value == null || value.deleting) throw const OperationFailure('工作区已删除');
   yield* WorkspaceFiles(repository).watch(value, path);
@@ -57,8 +94,28 @@ class WorkspaceActions extends _$WorkspaceActions {
     }
   }
 
-  Future<Attachment> preview(String id, String relative) async {
+  Future<Attachment> preview(
+    String id,
+    String relative, {
+    String? workingDirectory,
+  }) async {
     final repository = await ref.read(workspaceRepositoryProvider.future);
+    if (workingDirectory != null && workingDirectory.isNotEmpty) {
+      final hostRoot = await _resolveBrowseHostRoot(
+        repository,
+        workingDirectory,
+      );
+      final path = await workspacePath(hostRoot, relative);
+      return Attachment(
+        id: generateId(),
+        kind: AttachmentKind.file,
+        name: p.basename(relative),
+        mimeType: lookupMimeType(relative) ?? 'application/octet-stream',
+        size: await File(path).length(),
+        localPath: path,
+        createdAt: DateTime.now(),
+      );
+    }
     final value = await repository.get(id);
     if (value == null || value.deleting) throw const OperationFailure('工作区已删除');
     final lease = await repository.acquire(id);
@@ -116,9 +173,17 @@ class WorkspaceActions extends _$WorkspaceActions {
     });
   }
 
-  Future<void> exportFile(String id, String relative) async {
+  Future<void> exportFile(
+    String id,
+    String relative, {
+    String? workingDirectory,
+  }) async {
     await perform(() async {
-      final file = await preview(id, relative);
+      final file = await preview(
+        id,
+        relative,
+        workingDirectory: workingDirectory,
+      );
       await _export(file);
       return true;
     });

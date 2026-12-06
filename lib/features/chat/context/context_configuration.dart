@@ -64,7 +64,11 @@ String _androidShellContext(RunConfiguration config) {
     ExecutionChannel.shizuku => 'Shizuku（UID ${channel!.uid}）',
     _ => '普通应用权限',
   };
-  return '\nAndroid 宿主机命令（android_shell）当前通道：$identity。';
+  final hostCwd = config.workspace?.workingDirectory;
+  final cwdNote = hostCwd != null && hostCwd.startsWith('/storage/')
+      ? '默认工作目录：$hostCwd。'
+      : '';
+  return '\nAndroid 宿主机命令（android_shell）当前通道：$identity。$cwdNote';
 }
 
 String toolUsagePrompt(RunConfiguration config) {
