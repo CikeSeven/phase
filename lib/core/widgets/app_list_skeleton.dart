@@ -18,7 +18,7 @@ class AppListLoadTransition extends StatelessWidget {
   Widget build(BuildContext context) {
     if (AppMotion.reduce(context)) return child;
     return AnimatedSwitcher(
-      duration: slideIn ? AppMotion.pageOpen : AppMotion.effects,
+      duration: slideIn ? AppMotion.contentRise : AppMotion.effects,
       transitionBuilder: slideIn
           ? _slide
           : AnimatedSwitcher.defaultTransitionBuilder,
@@ -30,7 +30,7 @@ class AppListLoadTransition extends StatelessWidget {
             IgnorePointer(child: ExcludeSemantics(child: old)),
         ],
       ),
-      switchInCurve: Curves.easeOutCubic,
+      switchInCurve: Curves.linear,
       child: KeyedSubtree(
         key: ValueKey(child is AppListSkeleton),
         child: child,
@@ -39,14 +39,21 @@ class AppListLoadTransition extends StatelessWidget {
   }
 
   static Widget _slide(Widget child, Animation<double> progress) =>
-      FadeTransition(
-        opacity: progress,
-        child: SlideTransition(
-          position: progress.drive(
-            Tween(begin: const Offset(.08, 0), end: Offset.zero),
-          ),
-          child: child,
-        ),
+      AnimatedBuilder(
+        animation: progress,
+        child: child,
+        builder: (context, inner) {
+          final raw = progress.value;
+          final opacity = Curves.easeOut.transform((raw * 1.8).clamp(0.0, 1.0));
+          final t = AppMotion.contentRiseCurve.transform(raw);
+          return Opacity(
+            opacity: opacity,
+            child: Transform.translate(
+              offset: Offset(0, 10 * (1 - t)),
+              child: inner,
+            ),
+          );
+        },
       );
 }
 

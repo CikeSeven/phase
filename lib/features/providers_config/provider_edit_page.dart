@@ -357,6 +357,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     final preset = await _showEditorModal(
       () => showAppOptionSheet<ProviderPreset>(
         context: context,
+        backgroundColor: Colors.transparent,
         builder: (_) => ProviderPresetSheet(selectedId: _presetId),
       ),
     );

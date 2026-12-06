@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
@@ -133,6 +134,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
             return AppSheet(
               title: '添加手机挂载目录',
               subtitle: '文件工具与 Ubuntu shell 将使用与手机相同的真实路径',
+              scrollableChild: false,
+              fitContent: true,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -219,6 +222,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
           builder: (sheetContext, setSheetState) => AppSheet(
             title: '管理挂载目录',
             subtitle: mount.path,
+            scrollableChild: false,
+            fitContent: true,
             child: QiaoyueGroupedCard(
               children: [
                 QiaoyueSettingsRow(
@@ -280,6 +285,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
       builder: (sheetContext) => AppSheet(
         title: 'Shizuku 虚拟屏',
         subtitle: status?.message ?? '管理 Shizuku 连接与授权状态',
+        scrollableChild: false,
+        fitContent: true,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -716,6 +723,9 @@ class _AccessibilityGuideSheet extends StatelessWidget {
 
     return AppSheet(
       title: '授权无障碍服务',
+      showClose: false,
+      scrollableChild: false,
+      fitContent: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -756,7 +766,7 @@ class _AccessibilityGuideSheet extends StatelessWidget {
   }
 }
 
-class _GuideStepRow extends StatelessWidget {
+class _GuideStepRow extends StatefulWidget {
   const _GuideStepRow({
     required this.title,
     required this.desc,
@@ -772,6 +782,48 @@ class _GuideStepRow extends StatelessWidget {
   final bool isLast;
 
   @override
+  State<_GuideStepRow> createState() => _GuideStepRowState();
+}
+
+class _GuideStepRowState extends State<_GuideStepRow>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _breathe;
+
+  void _syncBreathe() {
+    final animate =
+        widget.active &&
+        !AppMotion.reduce(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (animate) {
+      _breathe ??= AnimationController(
+        vsync: this,
+        duration: AppMotion.haloBreathe,
+      );
+      if (!_breathe!.isAnimating) _breathe!.repeat(reverse: true);
+    } else {
+      _breathe?.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncBreathe();
+  }
+
+  @override
+  void didUpdateWidget(covariant _GuideStepRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _syncBreathe();
+  }
+
+  @override
+  void dispose() {
+    _breathe?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final qy = context.qy;
     return CustomPaint(
@@ -781,9 +833,10 @@ class _GuideStepRow extends StatelessWidget {
         surfaceColor: qy.surface,
         accentColor: qy.accent,
         haloColor: qy.halo,
-        active: active,
-        connectTop: !isFirst,
-        connectBottom: !isLast,
+        active: widget.active,
+        connectTop: !widget.isFirst,
+        connectBottom: !widget.isLast,
+        breathe: _breathe,
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(30, 7, 0, 9),
@@ -791,16 +844,16 @@ class _GuideStepRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              title,
+              widget.title,
               style: TextStyle(
                 fontSize: 14,
                 height: 22 / 14,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: active ? qy.ink : qy.ink2,
+                fontWeight: widget.active ? FontWeight.w600 : FontWeight.w500,
+                color: widget.active ? qy.ink : qy.ink2,
               ),
             ),
             Text(
-              desc,
+              widget.desc,
               style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
             ),
           ],
@@ -820,7 +873,8 @@ class _GuideStepPainter extends CustomPainter {
     required this.active,
     required this.connectTop,
     required this.connectBottom,
-  });
+    required this.breathe,
+  }) : super(repaint: breathe);
 
   final Color lineColor;
   final Color line2Color;
@@ -830,6 +884,7 @@ class _GuideStepPainter extends CustomPainter {
   final bool active;
   final bool connectTop;
   final bool connectBottom;
+  final Animation<double>? breathe;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -847,16 +902,23 @@ class _GuideStepPainter extends CustomPainter {
     }
 
     if (active) {
+      final pulse = breathe == null
+          ? 0.5
+          : Curves.easeInOut.transform(breathe!.value);
+      final haloHalf = 9.0 + pulse * 2.5;
       canvas.save();
       canvas.translate(cx, cy);
       canvas.rotate(0.78539816339); // 45 deg
       final haloRect = RRect.fromRectAndRadius(
-        const Rect.fromLTWH(-9.5, -9.5, 19, 19),
+        Rect.fromLTWH(-haloHalf, -haloHalf, haloHalf * 2, haloHalf * 2),
         const Radius.circular(5),
       );
-      canvas.drawRRect(haloRect, Paint()..color = haloColor);
+      canvas.drawRRect(
+        haloRect,
+        Paint()..color = haloColor.withValues(alpha: 0.72 + pulse * 0.28),
+      );
       final innerRect = RRect.fromRectAndRadius(
-        const Rect.fromLTWH(-5.5, -5.5, 11, 11),
+        const Rect.fromLTWH(-6, -6, 12, 12),
         const Radius.circular(3),
       );
       canvas.drawRRect(innerRect, Paint()..color = accentColor);
@@ -879,7 +941,9 @@ class _GuideStepPainter extends CustomPainter {
       active != oldDelegate.active ||
       connectTop != oldDelegate.connectTop ||
       connectBottom != oldDelegate.connectBottom ||
-      accentColor != oldDelegate.accentColor;
+      accentColor != oldDelegate.accentColor ||
+      haloColor != oldDelegate.haloColor ||
+      breathe != oldDelegate.breathe;
 }
 
 class _LoadError extends StatelessWidget {

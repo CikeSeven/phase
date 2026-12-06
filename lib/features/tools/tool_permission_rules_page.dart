@@ -4,13 +4,17 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
+import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
+import '../../../core/widgets/app_menu_anchor.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_policy.dart';
@@ -552,71 +556,171 @@ class _ToolPermissionRulesPageState
               ),
             ),
             const SizedBox(width: 8),
-            PopupMenuButton<_RuleChoice>(
+            _RuleChoiceMenu(
               enabled: !_saving,
-              initialValue: choice,
-              color: qy.surface,
-              surfaceTintColor: Colors.transparent,
-              elevation: 4,
-              shape: RoundedRectangleBorder(
-                borderRadius: AppRadius.controlAll,
-                side: BorderSide(color: qy.line),
-              ),
+              choice: choice,
               onSelected: (next) => _save(item.rule, next),
-              itemBuilder: (context) => [
-                for (final opt in _RuleChoice.values)
-                  PopupMenuItem<_RuleChoice>(
-                    value: opt,
-                    child: Row(
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 巧月工具规则浮层菜单（严格对应 Set-Rule-Menu.dc.html：240dp 宽、圆角 14、
+/// 52dp 行高、`sel` 选中底色、回弹勾选与 420ms 回弹/240ms 临界阻尼过渡）。
+class _RuleChoiceMenu extends StatefulWidget {
+  const _RuleChoiceMenu({
+    required this.enabled,
+    required this.choice,
+    required this.onSelected,
+  });
+
+  final bool enabled;
+  final _RuleChoice choice;
+  final ValueChanged<_RuleChoice> onSelected;
+
+  @override
+  State<_RuleChoiceMenu> createState() => _RuleChoiceMenuState();
+}
+
+class _RuleChoiceMenuState extends State<_RuleChoiceMenu> {
+  final _controller = MenuController();
+  final _focus = FocusNode();
+  AnimationStatus _status = AnimationStatus.dismissed;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final reduced = AppMotion.reduce(context);
+    const menuWidth = 240.0;
+
+    return AppMenuAnchor(
+      controller: _controller,
+      childFocusNode: _focus,
+      onAnimationStatusChanged: (status) => _status = status,
+      alignmentOffset: const Offset(-menuWidth, AppSpacing.xs),
+      surfaceBuilder: (context, opacity, child) => FadeTransition(
+        opacity: opacity,
+        child: Material(
+          color: qy.surface,
+          shadowColor: qy.shadow,
+          elevation: 8,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppRadius.cardAll,
+            side: BorderSide(color: qy.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: child,
+        ),
+      ),
+      style: const MenuStyle(
+        alignment: AlignmentDirectional.bottomEnd,
+        padding: WidgetStatePropertyAll(EdgeInsets.all(4)),
+        minimumSize: WidgetStatePropertyAll(Size(menuWidth, 0)),
+        maximumSize: WidgetStatePropertyAll(Size(menuWidth, 360)),
+      ),
+      menuChildren: [
+        for (var i = 0; i < _RuleChoice.values.length; i++)
+          Builder(
+            builder: (context) {
+              final opt = _RuleChoice.values[i];
+              final selected = opt == widget.choice;
+              return QiaoyueReveal(
+                kind: QiaoyueRevealKind.up,
+                delay: Duration(milliseconds: 20 + i * 28),
+                child: AppMenuItemButton(
+                  onPressed: widget.enabled
+                      ? () => widget.onSelected(opt)
+                      : null,
+                  style: ButtonStyle(
+                    minimumSize: const WidgetStatePropertyAll(Size(48, 52)),
+                    padding: const WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    ),
+                    backgroundColor: WidgetStatePropertyAll(
+                      selected ? qy.sel : Colors.transparent,
+                    ),
+                    foregroundColor: WidgetStatePropertyAll(qy.ink),
+                    shape: const WidgetStatePropertyAll(
+                      RoundedRectangleBorder(borderRadius: AppRadius.innerAll),
+                    ),
+                    animationDuration: reduced
+                        ? Duration.zero
+                        : AppMotion.effects,
+                  ),
+                  trailingIcon: QiaoyueBounceCheck(
+                    selected: selected,
+                    size: 18,
+                    color: opt == _RuleChoice.deny ? qy.err : qy.ink,
+                  ),
+                  child: SizedBox(
+                    width: menuWidth - 64,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                opt.label,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: opt == choice
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                  color: opt == _RuleChoice.deny
-                                      ? qy.err
-                                      : qy.ink,
-                                ),
-                              ),
-                              Text(
-                                opt.description,
-                                style: TextStyle(fontSize: 12, color: qy.ink2),
-                              ),
-                            ],
+                        Text(
+                          opt.label,
+                          style: TextStyle(
+                            fontSize: 14,
+                            height: 20 / 14,
+                            fontWeight: FontWeight.w600,
+                            color: opt == _RuleChoice.deny ? qy.err : qy.ink,
                           ),
                         ),
-                        if (opt == choice) ...[
-                          const SizedBox(width: 8),
-                          Icon(LucideIcons.check, size: 16, color: qy.accent),
-                        ],
+                        Text(
+                          opt.description,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 18 / 12,
+                            color: qy.ink2,
+                          ),
+                        ),
                       ],
                     ),
                   ),
-              ],
-              child: Container(
-                height: 32,
-                padding: const EdgeInsets.fromLTRB(10, 0, 6, 0),
-                decoration: BoxDecoration(
-                  color: qy.code,
-                  borderRadius: AppRadius.tagAll,
                 ),
+              );
+            },
+          ),
+      ],
+      builder: (context, controller, _) => Semantics(
+        button: true,
+        expanded: controller.isOpen,
+        child: Material(
+          color: qy.code,
+          borderRadius: AppRadius.tagAll,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            focusNode: _focus,
+            onTap: widget.enabled
+                ? () => _status.isForwardOrCompleted
+                      ? _controller.close()
+                      : _controller.open()
+                : null,
+            child: SizedBox(
+              height: 32,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 6, 0),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      choice.label,
+                      widget.choice.label,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: choice == _RuleChoice.deny ? qy.err : qy.ink,
+                        color: widget.choice == _RuleChoice.deny
+                            ? qy.err
+                            : qy.ink,
                       ),
                     ),
                     const SizedBox(width: 2),
@@ -625,7 +729,7 @@ class _ToolPermissionRulesPageState
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

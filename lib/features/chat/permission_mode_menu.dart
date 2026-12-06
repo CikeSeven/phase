@@ -11,6 +11,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../data/models/permission_mode.dart';
 import 'chat_controller.dart';
 
@@ -158,74 +159,80 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
         ),
       ),
       menuChildren: [
-        for (final option in PermissionMode.values)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: AppMenuItemButton(
-              key: ValueKey('permission-mode-${option.name}'),
-              onPressed: enabled
-                  ? () => _select(option, active.conversationId)
-                  : null,
-              style: ButtonStyle(
-                minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
-                padding: const WidgetStatePropertyAll(
-                  EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                ),
-                backgroundColor: WidgetStatePropertyAll(
-                  option == mode ? qy.sel : Colors.transparent,
-                ),
-                foregroundColor: WidgetStatePropertyAll(qy.ink),
-                shape: const WidgetStatePropertyAll(
-                  RoundedRectangleBorder(borderRadius: AppRadius.innerAll),
-                ),
-                animationDuration: reduced ? Duration.zero : AppMotion.effects,
-              ),
-              trailingIcon: SizedBox.square(
-                dimension: 18,
-                child: option == mode
-                    ? ExcludeSemantics(
-                        child: Icon(
-                          LucideIcons.check,
-                          size: 16,
-                          color: qy.accent,
-                        ),
-                      )
-                    : null,
-              ),
-              child: Semantics(
-                selected: option == mode,
-                child: SizedBox(
-                  width: math.max(48, width - 58),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        option.label,
-                        style: TextStyle(
-                          fontSize: 14,
-                          height: 20 / 14,
-                          fontWeight: option == mode
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: qy.ink,
+        for (var i = 0; i < PermissionMode.values.length; i++)
+          Builder(
+            builder: (context) {
+              final option = PermissionMode.values[i];
+              return QiaoyueReveal(
+                kind: QiaoyueRevealKind.up,
+                delay: Duration(milliseconds: 20 + i * 28),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: AppMenuItemButton(
+                    key: ValueKey('permission-mode-${option.name}'),
+                    onPressed: enabled
+                        ? () => _select(option, active.conversationId)
+                        : null,
+                    style: ButtonStyle(
+                      minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+                      padding: const WidgetStatePropertyAll(
+                        EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      backgroundColor: WidgetStatePropertyAll(
+                        option == mode ? qy.sel : Colors.transparent,
+                      ),
+                      foregroundColor: WidgetStatePropertyAll(qy.ink),
+                      shape: const WidgetStatePropertyAll(
+                        RoundedRectangleBorder(
+                          borderRadius: AppRadius.innerAll,
                         ),
                       ),
-                      const SizedBox(height: 1),
-                      Text(
-                        _descriptionFor(option),
-                        maxLines: 2,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 16 / 12,
-                          color: qy.ink2,
+                      animationDuration: reduced
+                          ? Duration.zero
+                          : AppMotion.effects,
+                    ),
+                    trailingIcon: QiaoyueBounceCheck(
+                      selected: option == mode,
+                      size: 16,
+                      color: qy.accent,
+                    ),
+                    child: Semantics(
+                      selected: option == mode,
+                      child: SizedBox(
+                        width: math.max(48, width - 58),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              option.label,
+                              style: TextStyle(
+                                fontSize: 14,
+                                height: 20 / 14,
+                                fontWeight: option == mode
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: qy.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              _descriptionFor(option),
+                              maxLines: 2,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 16 / 12,
+                                color: qy.ink2,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
       ],
       builder: (context, controller, _) => LayoutBuilder(
@@ -237,7 +244,7 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
             key: const ValueKey('chat-agent-mode'),
             focusNode: _focus,
             style: TextButton.styleFrom(
-              foregroundColor: permissions.hasError ? qy.err : qy.ink2,
+              foregroundColor: permissions.hasError ? qy.err : qy.ink,
               minimumSize: const Size(44, 40),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               shape: const RoundedRectangleBorder(
@@ -270,18 +277,21 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
                     style: TextStyle(
                       fontSize: 13,
                       height: 18 / 13,
-                      fontWeight: FontWeight.w500,
-                      color: permissions.hasError ? qy.err : qy.ink2,
+                      fontWeight: FontWeight.w600,
+                      color: permissions.hasError ? qy.err : qy.ink,
                     ),
                   ),
                 ),
                 const SizedBox(width: 4),
-                Icon(
-                  controller.isOpen
-                      ? LucideIcons.chevronDown
-                      : LucideIcons.chevronUp,
-                  size: 14,
-                  color: permissions.hasError ? qy.err : qy.ink2,
+                AnimatedRotation(
+                  turns: controller.isOpen ? 0.5 : 0,
+                  duration: reduced ? Duration.zero : AppMotion.toggleBounce,
+                  curve: AppMotion.bounceCurve,
+                  child: Icon(
+                    LucideIcons.chevronUp,
+                    size: 14,
+                    color: permissions.hasError ? qy.err : qy.ink2,
+                  ),
                 ),
               ],
             ),

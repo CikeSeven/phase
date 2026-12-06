@@ -32,8 +32,12 @@ class ChatRunBanner extends ConsumerWidget {
     );
     final pending = execution.confirmation;
     final userAction = execution.userAction;
-    final reopen = ToolConfirmationHost.reopenOf(context);
-    final canConfirm = pending != null && reopen != null;
+    final confirmActions = ToolConfirmationHost.actionsOf(context);
+    final inlineCardVisible =
+        pending != null &&
+        (confirmActions?.isCardVisible(pending.record.id) ?? false);
+    final canConfirm =
+        pending != null && confirmActions != null && !inlineCardVisible;
     if (count == 0 &&
         !recovery.hasError &&
         !canConfirm &&
@@ -147,7 +151,7 @@ class ChatRunBanner extends ConsumerWidget {
                         context,
                         compact: true,
                       ),
-                      onPressed: reopen,
+                      onPressed: confirmActions.openSheet,
                       child: const Text('查看待确认动作'),
                     ),
                   if (recovery.hasError)

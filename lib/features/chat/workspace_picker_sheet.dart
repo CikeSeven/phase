@@ -14,6 +14,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/storage_mount.dart';
 import '../../../data/models/ubuntu_filesystem_layout.dart';
@@ -168,20 +169,14 @@ class _WorkspacePickerSheetState extends ConsumerState<WorkspacePickerSheet>
           (label: mount.path.split('/').last, path: mount.path),
     ];
 
-    Widget checkTrailing(bool selected) => selected
-        ? Icon(LucideIcons.check, size: 18, color: qy.accent)
-        : const SizedBox.shrink();
+    Widget checkTrailing(bool selected) =>
+        QiaoyueBounceCheck(selected: selected, color: qy.accent);
 
     return AppSheet(
       title: '选择工作区',
       subtitle: '不主动设置时保持当前默认 cwd；切换后文件工具、Ubuntu 与 Android Shell 同步生效',
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.page,
-          0,
-          AppSpacing.page,
-          AppSpacing.xl,
-        ),
+        padding: const EdgeInsets.only(bottom: AppSpacing.xl),
         children: [
           Container(
             padding: const EdgeInsets.all(AppSpacing.m),

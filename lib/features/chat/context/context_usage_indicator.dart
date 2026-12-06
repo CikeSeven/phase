@@ -246,20 +246,31 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
             icon: ExcludeSemantics(
               child: SizedBox.square(
                 dimension: ContextUsageIndicator.diameter,
-                child: TweenAnimationBuilder<double>(
-                  key: ValueKey(id),
-                  tween: Tween(begin: ratio ?? 0, end: ratio ?? 0),
+                child: TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(
+                    end: ratio != null && ratio >= 0.9 ? qy.err : qy.ink,
+                  ),
                   duration: AppMotion.reduce(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 320),
-                  curve: Curves.easeOutCubic,
-                  builder: (context, value, _) => CircularProgressIndicator(
-                    value: value.clamp(0.0, 1.0),
-                    strokeWidth: 2.5,
-                    strokeCap: StrokeCap.round,
-                    color: ratio != null && ratio >= 0.9 ? qy.err : qy.ink,
-                    backgroundColor: qy.ringTrack,
-                  ),
+                      : AppMotion.lineColorFade,
+                  curve: Curves.easeOut,
+                  builder: (context, strokeColor, _) =>
+                      TweenAnimationBuilder<double>(
+                        key: ValueKey(id),
+                        tween: Tween(begin: ratio ?? 0, end: ratio ?? 0),
+                        duration: AppMotion.reduce(context)
+                            ? Duration.zero
+                            : AppMotion.toggleBounce,
+                        curve: AppMotion.standardCurve,
+                        builder: (context, value, _) =>
+                            CircularProgressIndicator(
+                              value: value.clamp(0.0, 1.0),
+                              strokeWidth: 2.5,
+                              strokeCap: StrokeCap.round,
+                              color: strokeColor ?? qy.ink,
+                              backgroundColor: qy.ringTrack,
+                            ),
+                      ),
                 ),
               ),
             ),

@@ -36,17 +36,26 @@ import 'conversation_drawer.dart';
 import 'model_picker_sheet.dart';
 import 'model_selection.dart';
 import 'sidebar_mode.dart';
+import 'tool_confirmation_host.dart';
 
-/// 聊天页的玻璃顶栏、阅读区、输入栏与会话侧栏。
+/// 聊天页顶栏、阅读区、输入栏与会话侧栏。
+/// 会话切换使用巧月轻量垂直浮现（qy-swap：translateY 10→0 + 淡入，300ms 标准弹簧）。
 Widget _conversationTransition(Widget child, Animation<double> progress) =>
-    FadeTransition(
-      opacity: progress,
-      child: SlideTransition(
-        position: progress.drive(
-          Tween(begin: const Offset(.08, 0), end: Offset.zero),
-        ),
-        child: RepaintBoundary(child: child),
-      ),
+    AnimatedBuilder(
+      animation: progress,
+      child: RepaintBoundary(child: child),
+      builder: (context, inner) {
+        final raw = progress.value;
+        final opacity = Curves.easeOut.transform((raw * 1.8).clamp(0.0, 1.0));
+        final t = AppMotion.contentRiseCurve.transform(raw);
+        return Opacity(
+          opacity: opacity,
+          child: Transform.translate(
+            offset: Offset(0, 10 * (1 - t)),
+            child: inner,
+          ),
+        );
+      },
     );
 
 class ChatPage extends ConsumerStatefulWidget {
@@ -71,6 +80,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _runBannerExtent = ValueNotifier<double>(0);
   final _composerExtentSuspended = ValueNotifier<bool>(false);
   bool _drawerOpen = false;
+  bool _drawerHasOpenedOnce = false;
+  bool _drawerAnimateIntro = false;
   bool _selectionRebuildScheduled = false;
 
   @override
@@ -113,7 +124,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     // 侧栏收起时框架会把焦点按历史恢复到输入框（键盘误弹），开关时都主动释放。
     FocusManager.instance.primaryFocus?.unfocus();
     if (_drawerOpen != isOpen) {
-      setState(() => _drawerOpen = isOpen);
+      setState(() {
+        _drawerOpen = isOpen;
+        if (isOpen && !_drawerHasOpenedOnce) {
+          _drawerHasOpenedOnce = true;
+          _drawerAnimateIntro = true;
+        } else if (!isOpen) {
+          _drawerAnimateIntro = false;
+        }
+      });
     }
   }
 
@@ -372,6 +391,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               settings: contentGestureSettings,
               child: ConversationDrawer(
                 open: _drawerOpen,
+                animateIntro: _drawerAnimateIntro,
                 width: math.min(screenWidth * 0.85, 316),
                 onNewConversation: widget.projectId == null
                     ? null
@@ -427,9 +447,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               child: AnimatedSwitcher(
                                 duration: AppMotion.reduce(context)
                                     ? Duration.zero
-                                    : AppMotion.pageOpen,
+                                    : AppMotion.contentRise,
                                 reverseDuration: Duration.zero,
-                                switchInCurve: Curves.easeOutCubic,
+                                switchInCurve: Curves.linear,
                                 transitionBuilder: _conversationTransition,
                                 layoutBuilder: (current, _) =>
                                     current ?? const SizedBox.shrink(),
@@ -550,19 +570,21 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     );
     // 只提高侧栏打开手势的门槛；正文、输入和侧栏内容恢复系统阈值，
     // 让纵向滚动先获得手势，侧栏一旦开始拖动仍由框架连续跟手。
-    return _DrawerGestureMediaQuery(
-      drawerOpen: _drawerOpen,
-      contentGestureSettings: contentGestureSettings,
-      drawerOpenTouchSlop: _drawerOpenTouchSlop,
-      child: ChatHorizontalDragPriority(
-        guardDrawerOpening: !_drawerOpen,
-        child: _ChatSnackBarTheme(
-          baseTheme: theme.snackBarTheme,
-          contentMaxWidth: _contentMaxWidth,
-          composerExtent: _composerExtent,
-          child: ChatSelectionScope(
-            controller: _selectionController,
-            child: page,
+    return ToolConfirmationInlineScope(
+      child: _DrawerGestureMediaQuery(
+        drawerOpen: _drawerOpen,
+        contentGestureSettings: contentGestureSettings,
+        drawerOpenTouchSlop: _drawerOpenTouchSlop,
+        child: ChatHorizontalDragPriority(
+          guardDrawerOpening: !_drawerOpen,
+          child: _ChatSnackBarTheme(
+            baseTheme: theme.snackBarTheme,
+            contentMaxWidth: _contentMaxWidth,
+            composerExtent: _composerExtent,
+            child: ChatSelectionScope(
+              controller: _selectionController,
+              child: page,
+            ),
           ),
         ),
       ),

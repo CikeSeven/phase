@@ -68,7 +68,7 @@ class ToolConfirmationRequest {
     required this.record,
     required this.summary,
     required this.policy,
-    required this.expiresAt,
+    this.expiresAt,
     this.applicationOperationsForRun = false,
     this.permission,
   });
@@ -85,8 +85,8 @@ class ToolConfirmationRequest {
   final bool applicationOperationsForRun;
   final ToolPermissionDecision? permission;
 
-  /// 期限；到点未决定按拒绝处理。
-  final DateTime expiresAt;
+  /// 期限；为 null 时表示不限时，直到用户操作或取消任务；有值时到点按过期处理。
+  final DateTime? expiresAt;
 }
 
 /// 执行结束后的结果：记录与工具返回内容。
@@ -593,7 +593,17 @@ class ToolExecutor {
     }
   }
 
-  /// 请求确认并等待决定；无界面或到点按拒绝，停止按取消。
+  /// 命令执行类工具确认不设限时，避免审阅命令时被自动超时拒绝。
+  static bool _hasConfirmationTimeout(
+    ToolCallRecord record,
+    ToolPermissionDecision permission,
+  ) =>
+      !permission.request.effects.contains(ToolEffect.codeExecution) &&
+      record.toolName != 'shell' &&
+      record.toolName != 'android_shell' &&
+      record.toolName != 'install_packages';
+
+  /// 请求确认并等待决定；无界面按拒绝，停止按取消，限时工具到点按过期。
   ///
   /// 返回 null 表示等待期间被停止。
   Future<ToolDecision?> _confirm(
@@ -602,23 +612,37 @@ class ToolExecutor {
     RunCancellation cancellation, {
     required ToolPermissionDecision permission,
   }) async {
-    final awaiting = await toolCalls.requestConfirmation(record.id);
-    final expiresAt =
-        awaiting.confirmationExpiresAt ??
-        DateTime.now().add(confirmationTimeout);
+    final hasTimeout = _hasConfirmationTimeout(record, permission);
+    final awaiting = await toolCalls.requestConfirmation(
+      record.id,
+      hasTimeout: hasTimeout,
+    );
+    final expiresAt = hasTimeout
+        ? (awaiting.confirmationExpiresAt ??
+              DateTime.now().add(confirmationTimeout))
+        : null;
 
-    final remaining = expiresAt.difference(DateTime.now());
-    if (remaining <= Duration.zero) {
+    if (expiresAt != null && !expiresAt.isAfter(DateTime.now())) {
       await toolCalls.recordDecision(record.id, ToolDecision.expired);
       return ToolDecision.expired;
     }
-    final expired = Completer<ToolDecision>();
-    final timer = Timer(
-      remaining,
-      () => expired.complete(ToolDecision.expired),
-    );
+
+    final callback = onConfirmationRequired;
+    if (callback == null && expiresAt == null) {
+      await toolCalls.recordDecision(record.id, ToolDecision.rejected);
+      return ToolDecision.rejected;
+    }
+
+    Completer<ToolDecision>? expired;
+    Timer? timer;
+    if (expiresAt != null) {
+      expired = Completer<ToolDecision>();
+      timer = Timer(
+        expiresAt.difference(DateTime.now()),
+        () => expired!.complete(ToolDecision.expired),
+      );
+    }
     try {
-      final callback = onConfirmationRequired;
       final decision = await Future.any([
         if (callback != null)
           callback(
@@ -631,14 +655,14 @@ class ToolExecutor {
               permission: permission,
             ),
           ),
-        expired.future,
+        if (expired != null) expired.future,
         cancellation.whenCancelled.then((_) => ToolDecision.expired),
       ]);
       if (cancellation.isCancelled) return null;
       final saved = await toolCalls.recordDecision(record.id, decision);
       return saved.decision;
     } finally {
-      timer.cancel();
+      timer?.cancel();
     }
   }
 

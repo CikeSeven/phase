@@ -58,6 +58,8 @@ class _PhaseAppState extends ConsumerState<PhaseApp> {
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: themeMode,
+      themeAnimationDuration: AppMotion.themeTransition,
+      themeAnimationCurve: Curves.easeOut,
       routerConfig: router,
       builder: (context, child) => AppMotionTheme(
         child: ToolConfirmationHost(

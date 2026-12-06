@@ -3,7 +3,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_motion.dart';
 
-/// 巧月展开内容区：使用 280ms 临界阻尼展开收起，不逐帧挤压内部滚动视口。
+/// 巧月展开内容区：使用 280ms 临界阻尼展开收起，内容透明度延迟 40ms 淡入、120ms 淡出，
+/// 不逐帧挤压内部滚动视口。
 class AppExpansionBody extends StatefulWidget {
   const AppExpansionBody({
     required this.expanded,
@@ -22,7 +23,20 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
     with SingleTickerProviderStateMixin {
   late final _progress = AnimationController(
     vsync: this,
+    duration: AppMotion.expansionOpen,
+    reverseDuration: AppMotion.expansionClose,
     value: widget.expanded ? 1 : 0,
+  );
+  late final _sizeFactor = CurvedAnimation(
+    parent: _progress,
+    curve: AppMotion.criticalCurve,
+    reverseCurve: AppMotion.criticalCurve,
+  );
+  // 对齐 Prototype foldStyle：展开 40ms 后 180ms 淡入，收起 120ms 淡出。
+  late final _opacity = CurvedAnimation(
+    parent: _progress,
+    curve: const Interval(40 / 280, 220 / 280, curve: Curves.easeOut),
+    reverseCurve: const Interval(160 / 280, 1.0, curve: Curves.easeIn),
   );
   late bool _contentMounted = widget.expanded;
   bool _reduceMotion = false;
@@ -42,22 +56,16 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
     if (_reduceMotion) {
       _progress.value = widget.expanded ? 1 : 0;
     } else if (widget.expanded) {
-      _progress.animateTo(
-        1,
-        duration: AppMotion.expansionOpen,
-        curve: AppMotion.criticalCurve,
-      );
+      _progress.forward();
     } else {
-      _progress.animateBack(
-        0,
-        duration: AppMotion.expansionClose,
-        curve: AppMotion.criticalCurve,
-      );
+      _progress.reverse();
     }
   }
 
   @override
   void dispose() {
+    _sizeFactor.dispose();
+    _opacity.dispose();
     _progress.dispose();
     super.dispose();
   }
@@ -88,9 +96,9 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
                 child: ExcludeSemantics(
                   excluding: !widget.expanded,
                   child: SizeTransition(
-                    sizeFactor: _progress,
+                    sizeFactor: _sizeFactor,
                     alignment: Alignment.topCenter,
-                    child: FadeTransition(opacity: _progress, child: child),
+                    child: FadeTransition(opacity: _opacity, child: child),
                   ),
                 ),
               ),
@@ -102,7 +110,7 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
   }
 }
 
-/// 巧月展开箭头：16dp chevronRight，展开旋转 90°（0 → 0.25 圈）。
+/// 巧月展开箭头：16dp chevronRight，360ms 回弹弹簧旋转 90°（0 → 0.25 圈）。
 class AppExpansionArrow extends StatelessWidget {
   const AppExpansionArrow({
     required this.expanded,
@@ -120,8 +128,8 @@ class AppExpansionArrow extends StatelessWidget {
     turns: expanded ? 0.25 : 0,
     duration: AppMotion.reduce(context)
         ? Duration.zero
-        : AppMotion.expansionOpen,
-    curve: AppMotion.criticalCurve,
+        : AppMotion.chevronBounce,
+    curve: AppMotion.chevronCurve,
     child: Icon(LucideIcons.chevronRight, size: size, color: color),
   );
 }

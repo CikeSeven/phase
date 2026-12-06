@@ -28,14 +28,15 @@ void main() {
     final opening = bounds();
     await tester.pumpAndSettle();
     final open = bounds();
-    expect(opening.width, lessThan(open.width));
+    // 巧月底板纯垂直弹簧上滑，不做横向缩放。
+    expect(opening.width, closeTo(open.width, 0.5));
     expect(opening.top, greaterThan(open.top));
 
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 70));
     final closing = bounds();
-    expect(closing.width, lessThan(open.width));
+    expect(closing.width, closeTo(open.width, 0.5));
     expect(closing.top, greaterThan(open.top));
     await tester.pumpAndSettle();
     expect(sheet, findsNothing);

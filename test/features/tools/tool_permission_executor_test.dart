@@ -396,6 +396,72 @@ void main() {
     await call('inspect_ui');
     expect(confirmations, hasLength(2));
   });
+
+  test('命令工具等待确认不设限时，超过默认超时后批准仍正常执行', () async {
+    final cmdTool = _FakeShellTool();
+    final cmdRegistry = ToolRegistry([cmdTool]);
+    ToolConfirmationRequest? seen;
+    final cmdExecutor = ToolExecutor(
+      registry: cmdRegistry,
+      toolCalls: await h.toolCalls(),
+      confirmationTimeout: const Duration(milliseconds: 20),
+      onConfirmationRequired: (request) async {
+        seen = request;
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        return ToolDecision.approved;
+      },
+    );
+    final result = await call(
+      'shell',
+      args: {'command': 'echo ok'},
+      using: cmdExecutor,
+    );
+    expect(seen, isNotNull);
+    expect(seen!.expiresAt, isNull);
+    expect(seen!.record.confirmationExpiresAt, isNull);
+    expect(result.record.status, ToolCallStatus.succeeded);
+    expect(cmdTool.runs, 1);
+  });
+}
+
+class _FakeShellTool extends Tool {
+  int runs = 0;
+
+  @override
+  String get name => 'shell';
+
+  @override
+  String get description => '执行命令';
+
+  @override
+  Map<String, dynamic> get inputSchema => const {
+    'type': 'object',
+    'properties': {
+      'command': {'type': 'string'},
+    },
+    'required': ['command'],
+  };
+
+  @override
+  ToolPolicy get defaultPolicy => ToolPolicy.ask;
+
+  @override
+  Set<String> get requiredCapabilities => const {};
+
+  @override
+  String describeAction(Map<String, dynamic> arguments) =>
+      '运行命令 ${arguments['command']}';
+
+  @override
+  Future<ToolOutcome> execute(
+    Map<String, dynamic> arguments,
+    ToolContext context,
+    RunCancellation cancellation, {
+    ToolProgress? onProgress,
+  }) async {
+    runs++;
+    return const ToolOutcome.success('ok');
+  }
 }
 
 class _UnusedStorage implements ToolStorage {

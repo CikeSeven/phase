@@ -157,12 +157,7 @@ class _ArtifactTextSheetState extends State<ArtifactTextSheet> {
       child: ListView.builder(
         controller: scroll,
         key: const ValueKey('tool-artifact-content'),
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.page,
-          AppSpacing.xs,
-          AppSpacing.page,
-          AppSpacing.l,
-        ),
+        padding: const EdgeInsets.fromLTRB(0, AppSpacing.xs, 0, AppSpacing.l),
         itemCount: pages.length + (next != null ? 1 : 0),
         itemBuilder: (context, i) {
           if (i == pages.length) {
