@@ -9,6 +9,8 @@ import 'package:phase/app.dart';
 import 'package:phase/core/router/app_router.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/app_option_sheet.dart';
+import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/conversation.dart';
@@ -374,6 +376,263 @@ void main() {
     navKey.currentState!.push(
       MaterialPageRoute<void>(
         builder: (_) => const Scaffold(body: Text('无动画子页')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('底部弹出面板触发预测性返回时缩小并向下移、横轴居中，可取消，松手后向下滑出', (tester) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () => showAppOptionSheet<void>(
+                  context: context,
+                  backgroundColor: Colors.transparent,
+                  builder: (_) => const AppSheet(
+                    title: '选择操作',
+                    scrollableChild: false,
+                    fitContent: true,
+                    child: SizedBox(height: 220, child: Text('面板正文')),
+                  ),
+                ),
+                child: const Text('打开面板'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('打开面板'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppSheet), findsOneWidget);
+
+    final route = ModalRoute.of(tester.element(find.byType(AppSheet)))!;
+    final restRect = tester.getRect(find.byType(AppSheet));
+    expect(restRect.width, closeTo(screenSize.width, 0.5));
+    expect(restRect.center.dx, closeTo(screenSize.width / 2, 0.5));
+
+    // 从左侧或右侧边缘划入均向下预览且保持水平居中。
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 1),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.65,
+      swipeEdge: 1,
+    );
+    await tester.pump();
+
+    expect(route.popGestureInProgress, isTrue);
+    final draggedRect = tester.getRect(find.byType(AppSheet));
+    expect(draggedRect.width, lessThan(restRect.width * 0.96));
+    expect(draggedRect.top, greaterThan(restRect.top + 20));
+    expect(draggedRect.center.dx, closeTo(screenSize.width / 2, 0.5));
+
+    // 取消手势后平滑复原，面板保持打开且 userGestureInProgress 释放。
+    await _backEvent(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(route.popGestureInProgress, isFalse);
+    expect(find.byType(AppSheet), findsOneWidget);
+    final restoredRect = tester.getRect(find.byType(AppSheet));
+    expect(restoredRect.width, closeTo(restRect.width, 0.5));
+    expect(restoredRect.top, closeTo(restRect.top, 0.5));
+
+    // 再次拖动并松手确认：面板从当前缩略位置持续向下滑出直至关闭。
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.7,
+      swipeEdge: 0,
+    );
+    await tester.pump();
+    final beforeCommitRect = tester.getRect(find.byType(AppSheet));
+
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final midCommitRect = tester.getRect(find.byType(AppSheet));
+    expect(midCommitRect.top, greaterThan(beforeCommitRect.top + 40));
+    expect(midCommitRect.center.dx, closeTo(screenSize.width / 2, 0.5));
+
+    await tester.pump(const Duration(milliseconds: 80));
+    final lateCommitRect = tester.getRect(find.byType(AppSheet));
+    expect(lateCommitRect.top, greaterThan(midCommitRect.top));
+
+    await tester.pumpAndSettle();
+    expect(find.byType(AppSheet), findsNothing);
+    expect(
+      Navigator.of(tester.element(find.text('打开面板'))).userGestureInProgress,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('边界：子页之上弹出底板时预测返回只作用于底板，深色主题/按键/减少动画/PopScope 均正确处理', (
+    tester,
+  ) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final navKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navKey,
+        theme: AppTheme.dark(),
+        home: const Scaffold(body: Text('首页')),
+      ),
+    );
+    navKey.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (context) => Scaffold(
+          key: const ValueKey('sub-page'),
+          body: TextButton(
+            onPressed: () => showAppOptionSheet<void>(
+              context: context,
+              backgroundColor: Colors.transparent,
+              builder: (_) => const AppSheet(
+                title: '深色底板',
+                scrollableChild: false,
+                fitContent: true,
+                child: SizedBox(height: 180, child: Text('深色正文')),
+              ),
+            ),
+            child: const Text('弹底板'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('弹底板'));
+    await tester.pumpAndSettle();
+
+    final subPageBefore = tester.getRect(
+      find.byKey(const ValueKey('sub-page')),
+    );
+    final sheetBefore = tester.getRect(find.byType(AppSheet));
+
+    // 按键事件不触发底板预测手势。
+    expect(
+      await _backEvent(
+        tester,
+        'startBackGesture',
+        progress: 0,
+        swipeEdge: 0,
+        buttonEvent: true,
+      ),
+      isFalse,
+    );
+
+    // 侧滑拖动底板期间，底板缩小下移，底层子页保持完全静止。
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.6,
+      swipeEdge: 0,
+    );
+    await tester.pump();
+
+    expect(
+      tester.getRect(find.byType(AppSheet)).top,
+      greaterThan(sheetBefore.top + 15),
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('sub-page'))),
+      subPageBefore,
+    );
+
+    // 松手关闭底板后，底层子页仍可正常触发水平预测返回。
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(find.byType(AppSheet), findsNothing);
+    expect(find.byKey(const ValueKey('sub-page')), findsOneWidget);
+
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.6,
+      swipeEdge: 0,
+    );
+    await tester.pump();
+    expect(
+      tester.getRect(find.byKey(const ValueKey('sub-page'))).center.dx,
+      greaterThan(screenSize.width / 2 + 4),
+    );
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(find.text('首页'), findsOneWidget);
+
+    // PopScope(canPop: false) 保护的底板不启动预测手势。
+    showAppOptionSheet<void>(
+      context: navKey.currentContext!,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AppSheet(
+          title: '受保护底板',
+          scrollableChild: false,
+          fitContent: true,
+          child: SizedBox(height: 120, child: Text('禁止直接返回')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isFalse,
+    );
+
+    // 减少动画模式下底板不启动预测手势。
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: screenSize, disableAnimations: true),
+        child: MaterialApp(
+          navigatorKey: navKey,
+          theme: AppTheme.light(),
+          home: const Scaffold(body: Text('首页')),
+        ),
+      ),
+    );
+    showAppOptionSheet<void>(
+      context: navKey.currentContext!,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const AppSheet(
+        title: '无动画底板',
+        scrollableChild: false,
+        fitContent: true,
+        child: SizedBox(height: 120, child: Text('静态正文')),
       ),
     );
     await tester.pumpAndSettle();
