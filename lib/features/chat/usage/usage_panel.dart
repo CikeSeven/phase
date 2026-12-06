@@ -66,12 +66,7 @@ Future<void> showUsageSheet(
   builder: (context) => AppSheet(
     title: '用量',
     child: ListView(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.page,
-        AppSpacing.xs,
-        AppSpacing.page,
-        AppSpacing.xl,
-      ),
+      padding: const EdgeInsets.fromLTRB(0, AppSpacing.xs, 0, AppSpacing.xl),
       children: [UsagePanel(conversationId: conversationId, runId: runId)],
     ),
   ),

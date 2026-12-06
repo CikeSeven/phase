@@ -56,7 +56,7 @@ class ToolConfirmationSheet extends StatefulWidget {
 class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
   static const _urgent = Duration(seconds: 10);
 
-  late Duration _remaining;
+  Duration? _remaining;
   Timer? _ticker;
   bool _decided = false;
   late PermissionGrantScope _grantScope;
@@ -68,13 +68,15 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         ? PermissionGrantScope.run
         : PermissionGrantScope.once;
     _remaining = _timeLeft();
-    if (_remaining <= Duration.zero) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _decide(ToolConfirmationOutcome.expired),
-      );
-      return;
+    if (_remaining case final remaining?) {
+      if (remaining <= Duration.zero) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _decide(ToolConfirmationOutcome.expired),
+        );
+        return;
+      }
+      _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     }
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
   @override
@@ -83,13 +85,16 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
     super.dispose();
   }
 
-  Duration _timeLeft() {
-    final left = widget.request.expiresAt.difference(DateTime.now());
+  Duration? _timeLeft() {
+    final expiresAt = widget.request.expiresAt;
+    if (expiresAt == null) return null;
+    final left = expiresAt.difference(DateTime.now());
     return left.isNegative ? Duration.zero : left;
   }
 
   void _tick() {
     final left = _timeLeft();
+    if (left == null) return;
     if (left <= Duration.zero) {
       _decide(ToolConfirmationOutcome.expired);
       return;
@@ -131,14 +136,19 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
       title: ToolPresentation.recordLabel(record),
       subtitle: subtitle,
       showClose: false,
-      titleTrailing: _CountdownBadge(
-        remaining: _remaining,
-        urgent: _remaining <= _urgent,
-      ),
+      scrollableChild: false,
+      fitContent: true,
+      titleTrailing: _remaining == null
+          ? null
+          : _CountdownBadge(
+              remaining: _remaining!,
+              urgent: _remaining! <= _urgent,
+            ),
       footer: _ConfirmationFooter(grantScope: _grantScope, onDecide: _decide),
-      child: ListView(
+      child: Column(
         key: const ValueKey('tool-confirmation-body'),
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.page),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.request.permission?.reason case final reason?)
             if (reason.isNotEmpty &&

@@ -73,7 +73,7 @@ void main() {
       confirmed.add(request.record.id);
       if (request.record.id == 'record-2') {
         expect(
-          request.expiresAt.millisecondsSinceEpoch,
+          request.expiresAt!.millisecondsSinceEpoch,
           expiry.millisecondsSinceEpoch ~/ 1000 * 1000,
         );
       }

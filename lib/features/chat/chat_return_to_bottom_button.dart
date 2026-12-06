@@ -6,7 +6,7 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 
-/// 只在用户朝最新消息滚动时浮现。
+/// 只在用户朝最新消息滚动时浮现：420ms 回弹弹簧进入、240ms 临界阻尼退出。
 class ChatReturnToBottomButton extends StatefulWidget {
   const ChatReturnToBottomButton({
     required this.visible,
@@ -26,14 +26,19 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
     with SingleTickerProviderStateMixin {
   late final _reveal = AnimationController(
     vsync: this,
-    duration: AppMotion.menuOpen,
+    duration: AppMotion.cardBounce,
     reverseDuration: AppMotion.menuClose,
     value: widget.visible ? 1 : 0,
   );
+  late final _transform = CurvedAnimation(
+    parent: _reveal,
+    curve: AppMotion.bounceCurve,
+    reverseCurve: AppMotion.criticalFastCurve,
+  );
   late final _opacity = CurvedAnimation(
     parent: _reveal,
-    curve: Curves.easeOutCubic,
-    reverseCurve: Curves.easeInCubic,
+    curve: const Interval(0, 120 / 420, curve: Curves.easeOut),
+    reverseCurve: const Interval(0.4, 1.0, curve: Curves.easeIn),
   );
   bool _reduced = false;
 
@@ -59,6 +64,7 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
 
   @override
   void dispose() {
+    _transform.dispose();
     _opacity.dispose();
     _reveal.dispose();
     super.dispose();
@@ -71,6 +77,8 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
       animation: _reveal,
       builder: (context, child) {
         if (_reveal.isDismissed) return const SizedBox.shrink();
+        final t = _transform.value;
+        final scale = 0.92 + 0.08 * t;
         return IgnorePointer(
           ignoring: !widget.visible,
           child: ExcludeFocus(
@@ -79,8 +87,13 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
               excluding: !widget.visible,
               child: FadeTransition(
                 opacity: _opacity,
-                child: Transform.translate(
-                  offset: Offset(0, AppSpacing.m * (1 - _opacity.value)),
+                child: Transform(
+                  alignment: Alignment.bottomCenter,
+                  transform: Matrix4.translationValues(
+                    0,
+                    AppSpacing.m * (1 - t),
+                    0,
+                  )..scaleByDouble(scale, scale, 1, 1),
                   child: child,
                 ),
               ),

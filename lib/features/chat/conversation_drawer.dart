@@ -1,14 +1,19 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/conversation.dart';
 import '../../../data/models/project.dart';
@@ -25,6 +30,7 @@ class ConversationDrawer extends ConsumerStatefulWidget {
   const ConversationDrawer({
     required this.width,
     this.open = true,
+    this.animateIntro = false,
     this.onNewConversation,
     this.onOpenConversation,
     this.onOpenProject,
@@ -34,6 +40,9 @@ class ConversationDrawer extends ConsumerStatefulWidget {
 
   final double width;
   final bool open;
+
+  /// 仅在侧栏首次打开时为 true，触发列表 24ms 错峰入场（上限 14 项）。
+  final bool animateIntro;
   final VoidCallback? onNewConversation;
   final ValueChanged<Conversation>? onOpenConversation;
   final ValueChanged<String>? onOpenProject;
@@ -43,19 +52,69 @@ class ConversationDrawer extends ConsumerStatefulWidget {
   ConsumerState<ConversationDrawer> createState() => _ConversationDrawerState();
 }
 
-class _ConversationDrawerState extends ConsumerState<ConversationDrawer> {
+class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
+    with SingleTickerProviderStateMixin {
   final _chatSearch = TextEditingController();
   final _projectSearch = TextEditingController();
   final _chatScroll = ScrollController();
   final _projectScroll = ScrollController();
+  late final AnimationController _overscroll = AnimationController.unbounded(
+    vsync: this,
+    value: 0,
+  );
+  int? _dragPointer;
+  Offset _dragStart = Offset.zero;
+  bool _overscrollingRight = false;
+  bool _projectTabAnimated = false;
 
   @override
   void dispose() {
+    _overscroll.dispose();
     _chatSearch.dispose();
     _projectSearch.dispose();
     _chatScroll.dispose();
     _projectScroll.dispose();
     super.dispose();
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (!widget.open || AppMotion.reduce(context)) return;
+    _dragPointer = event.pointer;
+    _dragStart = event.position;
+    _overscrollingRight = false;
+    _overscroll.stop();
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _dragPointer || !widget.open) return;
+    final dx = event.position.dx - _dragStart.dx;
+    final dy = (event.position.dy - _dragStart.dy).abs();
+    // 严格对应 Spec-Motion：向右越界按 0.15 倍跟手，上限 24dp。
+    if (dx > 8 && dx > dy * 1.2) {
+      _overscrollingRight = true;
+      _overscroll.value = math.min(24.0, (dx - 8) * 0.15);
+    } else if (_overscrollingRight && dx <= 0) {
+      _overscrollingRight = false;
+      _overscroll.value = 0;
+    }
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    if (event.pointer != _dragPointer) return;
+    _dragPointer = null;
+    if (_overscroll.value.abs() < 0.1) {
+      _overscroll.value = 0;
+      return;
+    }
+    _overscroll.animateWith(
+      SpringSimulation(
+        AppMotion.standardSpring,
+        _overscroll.value,
+        0,
+        0,
+        snapToEnd: true,
+      ),
+    );
   }
 
   void _close() {
@@ -112,9 +171,50 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer> {
       right: Radius.circular(AppRadius.sheet),
     );
 
+    final reduced = AppMotion.reduce(context);
     final slivers = isChat
         ? _chatSlivers(ref.watch(standaloneConversationsProvider), query)
         : _projectSlivers(ref.watch(projectsProvider), query);
+
+    final actionControls = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: FilledButton.icon(
+            style: AppControlStyle.inkPrimary(context, compact: true),
+            onPressed: isChat
+                ? () {
+                    ref
+                        .read(chatControllerProvider.notifier)
+                        .startNewConversation();
+                    _close();
+                    widget.onNewConversation?.call();
+                  }
+                : _createProject,
+            icon: const Icon(LucideIcons.plus, size: 17),
+            label: AnimatedSwitcher(
+              duration: reduced ? Duration.zero : AppMotion.effects,
+              child: Text(
+                isChat ? '新会话' : '新建项目',
+                key: ValueKey(isChat ? 'new-chat' : 'new-project'),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: QiaoyueSearchBar(
+            key: ValueKey(isChat ? 'conversation-search' : 'project-search'),
+            controller: search,
+            hintText: isChat ? '搜索会话' : '搜索项目',
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+      ],
+    );
 
     return Drawer(
       width: widget.width,
@@ -122,200 +222,259 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer> {
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(borderRadius: radius),
-      child: Material(
-        color: qy.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: BorderSide(color: qy.line),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: SafeArea(
-          child: Column(
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _onPointerDown,
+        onPointerMove: _onPointerMove,
+        onPointerUp: _onPointerEnd,
+        onPointerCancel: _onPointerEnd,
+        child: AnimatedBuilder(
+          animation: _overscroll,
+          builder: (context, child) => Transform.translate(
+            offset: Offset(_overscroll.value, 0),
+            child: child,
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
             children: [
-              Expanded(
-                child: CustomScrollView(
-                  key: ValueKey(
-                    isChat
-                        ? 'conversation-drawer-scroll'
-                        : 'project-drawer-scroll',
+              // 左侧 28dp 延伸裙边，向右越界阻尼拉拽或弹簧回弹时不露左缝。
+              Positioned(
+                left: -28,
+                top: 0,
+                bottom: 0,
+                width: 28,
+                child: ColoredBox(color: qy.surface),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  boxShadow: [
+                    BoxShadow(
+                      color: qy.shadow,
+                      blurRadius: 32,
+                      offset: const Offset(8, 0),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  color: qy.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: radius,
+                    side: BorderSide(color: qy.line),
                   ),
-                  controller: isChat ? _chatScroll : _projectScroll,
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  slivers: [
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                  clipBehavior: Clip.antiAlias,
+                  child: SafeArea(
+                    child: LayoutBuilder(
+                      builder: (context, drawerConstraints) {
+                        // 常规高度固定顶栏（对照 Prototype.dc.html），极矮横屏仅保留标题与分段器固定避免溢出。
+                        final pinActions = drawerConstraints.maxHeight >= 460;
+                        final pane = CustomScrollView(
+                          key: ValueKey(
+                            isChat
+                                ? 'conversation-drawer-scroll'
+                                : 'project-drawer-scroll',
+                          ),
+                          controller: isChat ? _chatScroll : _projectScroll,
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          slivers: [
+                            if (!pinActions)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    12,
+                                    8,
+                                  ),
+                                  child: actionControls,
+                                ),
+                              ),
+                            ...slivers,
+                          ],
+                        );
+                        return Column(
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '相月',
-                                    style: QiaoyueTypography.serif(
-                                      fontSize: 22,
-                                      height: 30,
-                                      fontWeight: FontWeight.w600,
-                                      color: qy.ink,
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                16,
+                                14,
+                                12,
+                                pinActions ? 8 : 10,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '相月',
+                                          style: QiaoyueTypography.serif(
+                                            fontSize: 22,
+                                            height: 30,
+                                            fontWeight: FontWeight.w600,
+                                            color: qy.ink,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: '关闭侧栏',
+                                        onPressed: _close,
+                                        icon: Icon(
+                                          LucideIcons.x,
+                                          size: 20,
+                                          color: qy.ink2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 4),
+                                    child: QiaoyueSegmentedControl<SidebarMode>(
+                                      key: const ValueKey('sidebar-mode-tabs'),
+                                      value: mode,
+                                      options: const [
+                                        (value: SidebarMode.chat, label: '聊天'),
+                                        (
+                                          value: SidebarMode.projects,
+                                          label: '项目',
+                                        ),
+                                      ],
+                                      onChanged: (next) => ref
+                                          .read(
+                                            sidebarModeControllerProvider
+                                                .notifier,
+                                          )
+                                          .select(next),
                                     ),
                                   ),
-                                ),
-                                IconButton(
-                                  tooltip: '关闭侧栏',
-                                  onPressed: _close,
-                                  icon: Icon(
-                                    LucideIcons.x,
-                                    size: 20,
-                                    color: qy.ink2,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: QiaoyueSegmentedControl<SidebarMode>(
-                                key: const ValueKey('sidebar-mode-tabs'),
-                                value: mode,
-                                options: const [
-                                  (value: SidebarMode.chat, label: '聊天'),
-                                  (value: SidebarMode.projects, label: '项目'),
+                                  if (pinActions) ...[
+                                    const SizedBox(height: 12),
+                                    actionControls,
+                                  ],
                                 ],
-                                onChanged: (next) => ref
-                                    .read(
-                                      sidebarModeControllerProvider.notifier,
-                                    )
-                                    .select(next),
                               ),
                             ),
-                            const SizedBox(height: 12),
-                            Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: FilledButton.icon(
-                                style: AppControlStyle.inkPrimary(
-                                  context,
-                                  compact: true,
-                                ),
-                                onPressed: isChat
-                                    ? () {
-                                        ref
-                                            .read(
-                                              chatControllerProvider.notifier,
-                                            )
-                                            .startNewConversation();
-                                        _close();
-                                        widget.onNewConversation?.call();
-                                      }
-                                    : _createProject,
-                                icon: const Icon(LucideIcons.plus, size: 17),
-                                label: Text(isChat ? '新会话' : '新建项目'),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: QiaoyueSearchBar(
-                                key: ValueKey(
-                                  isChat
-                                      ? 'conversation-search'
-                                      : 'project-search',
-                                ),
-                                controller: search,
-                                hintText: isChat ? '搜索会话' : '搜索项目',
-                                onChanged: (_) => setState(() {}),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    ...slivers,
-                  ],
-                ),
-              ),
-              Container(
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: qy.line)),
-                ),
-                padding: const EdgeInsets.fromLTRB(16, 6, 12, 8),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          isDark ? LucideIcons.moon : LucideIcons.sun,
-                          size: 16,
-                          color: qy.ink2,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            '深色',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                              color: qy.ink,
-                            ),
-                          ),
-                        ),
-                        AppElasticSwitch(
-                          value: isDark,
-                          onChanged: (next) => ref
-                              .read(themeModeControllerProvider.notifier)
-                              .setThemeMode(
-                                next ? ThemeMode.dark : ThemeMode.light,
-                              ),
-                        ),
-                      ],
-                    ),
-                    InkWell(
-                      borderRadius: AppRadius.innerAll,
-                      onTap: () {
-                        _close();
-                        context.push('/settings');
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: qy.track,
-                                shape: BoxShape.circle,
-                              ),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                LucideIcons.settings,
-                                size: 18,
-                                color: qy.ink,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
                             Expanded(
-                              child: Text(
-                                '设置',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: qy.ink,
+                              child: ClipRect(
+                                child: AnimatedSwitcher(
+                                  duration: reduced
+                                      ? Duration.zero
+                                      : AppMotion.contentRise,
+                                  reverseDuration: Duration.zero,
+                                  switchInCurve: Curves.linear,
+                                  layoutBuilder: (current, _) =>
+                                      current ?? const SizedBox.shrink(),
+                                  transitionBuilder: (child, animation) {
+                                    if (reduced) return child;
+                                    final fromX = isChat ? -16.0 : 16.0;
+                                    return AnimatedBuilder(
+                                      animation: animation,
+                                      child: child,
+                                      builder: (context, inner) {
+                                        final t = AppMotion.contentRiseCurve
+                                            .transform(animation.value);
+                                        final opacity = Curves.easeOut
+                                            .transform(
+                                              (animation.value * 1.4).clamp(
+                                                0.0,
+                                                1.0,
+                                              ),
+                                            );
+                                        return Opacity(
+                                          opacity: opacity,
+                                          child: Transform.translate(
+                                            offset: Offset(fromX * (1 - t), 0),
+                                            child: inner,
+                                          ),
+                                        );
+                                      },
+                                    );
+                                  },
+                                  child: pane,
                                 ),
                               ),
                             ),
-                            Icon(
-                              LucideIcons.chevronRight,
-                              size: 18,
-                              color: qy.ink2,
+                            Container(
+                              decoration: BoxDecoration(
+                                border: Border(top: BorderSide(color: qy.line)),
+                              ),
+                              padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _DrawerDarkModeRow(
+                                    isDark: isDark,
+                                    onChanged: (next) => ref
+                                        .read(
+                                          themeModeControllerProvider.notifier,
+                                        )
+                                        .setThemeMode(
+                                          next
+                                              ? ThemeMode.dark
+                                              : ThemeMode.light,
+                                        ),
+                                  ),
+                                  InkWell(
+                                    borderRadius: AppRadius.innerAll,
+                                    onTap: () {
+                                      _close();
+                                      context.push('/settings');
+                                    },
+                                    child: SizedBox(
+                                      height: 52,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              width: 36,
+                                              height: 36,
+                                              decoration: BoxDecoration(
+                                                color: qy.track,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Icon(
+                                                LucideIcons.settings,
+                                                size: 18,
+                                                color: qy.ink,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Text(
+                                                '设置',
+                                                style: TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: qy.ink,
+                                                ),
+                                              ),
+                                            ),
+                                            Icon(
+                                              LucideIcons.chevronRight,
+                                              size: 18,
+                                              color: qy.ink2,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
-                        ),
-                      ),
+                        );
+                      },
                     ),
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -372,19 +531,32 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer> {
           }
         }
 
+        var staggerIndex = 0;
+        final animate = widget.animateIntro && query.isEmpty;
+
+        SliverToBoxAdapter header(String label) {
+          final order = staggerIndex++;
+          return _groupHeaderSliver(
+            label,
+            animate: animate && order < AppMotion.listStaggerMax,
+            delay: Duration(milliseconds: 20 + order * 24),
+          );
+        }
+
+        Widget listSliver(List<Conversation> list) {
+          final baseIndex = staggerIndex;
+          staggerIndex += list.length;
+          return _conversationListSliver(
+            list,
+            animate: animate,
+            baseOrder: baseIndex,
+          );
+        }
+
         return [
-          if (pinned.isNotEmpty) ...[
-            _groupHeaderSliver('置顶'),
-            _conversationListSliver(pinned),
-          ],
-          if (today.isNotEmpty) ...[
-            _groupHeaderSliver('今天'),
-            _conversationListSliver(today),
-          ],
-          if (earlier.isNotEmpty) ...[
-            _groupHeaderSliver('更早'),
-            _conversationListSliver(earlier),
-          ],
+          if (pinned.isNotEmpty) ...[header('置顶'), listSliver(pinned)],
+          if (today.isNotEmpty) ...[header('今天'), listSliver(today)],
+          if (earlier.isNotEmpty) ...[header('更早'), listSliver(earlier)],
           const SliverToBoxAdapter(child: SizedBox(height: 16)),
         ];
       },
@@ -428,39 +600,59 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer> {
     );
   }
 
-  Widget _groupHeaderSliver(String label) {
+  SliverToBoxAdapter _groupHeaderSliver(
+    String label, {
+    bool animate = false,
+    Duration delay = Duration.zero,
+  }) {
     final qy = context.qy;
     return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            height: 18 / 12,
-            fontWeight: FontWeight.w600,
-            color: qy.ink2,
+      child: QiaoyueReveal(
+        kind: QiaoyueRevealKind.slideItem,
+        animate: animate,
+        delay: delay,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              height: 18 / 12,
+              fontWeight: FontWeight.w600,
+              color: qy.ink2,
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _conversationListSliver(List<Conversation> list) {
+  Widget _conversationListSliver(
+    List<Conversation> list, {
+    bool animate = false,
+    int baseOrder = 0,
+  }) {
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 10),
       sliver: SliverList.builder(
         itemCount: list.length,
         itemBuilder: (context, index) {
           final item = list[index];
-          return Padding(
+          final order = baseOrder + index;
+          final shouldAnimate = animate && order < AppMotion.listStaggerMax;
+          return QiaoyueReveal(
             key: ValueKey(item.id),
-            padding: const EdgeInsets.only(bottom: 2),
-            child: ConversationTile(
-              conversation: item,
-              onOpen: () => _openConversation(item),
-              onClose: _close,
-              onDuplicated: widget.onDuplicatedConversation,
+            kind: QiaoyueRevealKind.slideItem,
+            animate: shouldAnimate,
+            delay: Duration(milliseconds: 30 + order * 24),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: ConversationTile(
+                conversation: item,
+                onOpen: () => _openConversation(item),
+                onClose: _close,
+                onDuplicated: widget.onDuplicatedConversation,
+              ),
             ),
           );
         },
@@ -492,15 +684,27 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer> {
             ),
           ];
         }
+        final animateProjects = !_projectTabAnimated && query.isEmpty;
+        if (animateProjects) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _projectTabAnimated = true;
+          });
+        }
         return [
           _groupHeaderSliver(query.isEmpty ? '项目' : '搜索结果'),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
             sliver: SliverList.builder(
               itemCount: filtered.length,
-              itemBuilder: (context, index) => _ProjectTile(
-                project: filtered[index],
-                onOpen: () => _openProject(filtered[index].id),
+              itemBuilder: (context, index) => QiaoyueReveal(
+                key: ValueKey('project-reveal-${filtered[index].id}'),
+                kind: QiaoyueRevealKind.rise,
+                animate: animateProjects && index < AppMotion.listStaggerMax,
+                delay: Duration(milliseconds: 20 + index * 28),
+                child: _ProjectTile(
+                  project: filtered[index],
+                  onOpen: () => _openProject(filtered[index].id),
+                ),
               ),
             ),
           ),
@@ -542,6 +746,116 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DrawerDarkModeRow extends StatefulWidget {
+  const _DrawerDarkModeRow({required this.isDark, required this.onChanged});
+
+  final bool isDark;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  State<_DrawerDarkModeRow> createState() => _DrawerDarkModeRowState();
+}
+
+class _DrawerDarkModeRowState extends State<_DrawerDarkModeRow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _moon = AnimationController(
+    vsync: this,
+    duration: AppMotion.toggleBounce,
+    reverseDuration: AppMotion.toggleBounce,
+    value: widget.isDark ? 1 : 0,
+  );
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = AppMotion.reduce(context);
+    if (_reduced) _moon.value = widget.isDark ? 1 : 0;
+  }
+
+  @override
+  void didUpdateWidget(covariant _DrawerDarkModeRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isDark == widget.isDark) return;
+    if (_reduced) {
+      _moon.value = widget.isDark ? 1 : 0;
+    } else if (widget.isDark) {
+      _moon.forward();
+    } else {
+      _moon.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _moon.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return InkWell(
+      borderRadius: AppRadius.innerAll,
+      onTap: () => widget.onChanged(!widget.isDark),
+      child: SizedBox(
+        height: 52,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: qy.track,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: AnimatedBuilder(
+                  animation: _moon,
+                  child: Icon(LucideIcons.moon, size: 18, color: qy.ink),
+                  builder: (context, child) {
+                    final t = _reduced
+                        ? _moon.value
+                        : (_moon.status == AnimationStatus.reverse
+                              ? 1 -
+                                    AppMotion.bounceCurve.transform(
+                                      1 - _moon.value,
+                                    )
+                              : AppMotion.bounceCurve.transform(_moon.value));
+                    final angle = -30 * math.pi / 180 * t;
+                    final scale = 1.0 + 0.08 * t;
+                    return Transform.rotate(
+                      angle: angle,
+                      child: Transform.scale(scale: scale, child: child),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '深色',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
+                  ),
+                ),
+              ),
+              AppElasticSwitch(
+                value: widget.isDark,
+                onChanged: widget.onChanged,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

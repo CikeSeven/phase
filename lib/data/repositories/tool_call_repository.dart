@@ -118,16 +118,20 @@ class ToolCallRepository {
     });
   }
 
-  /// 进入等待确认；期限从请求时刻起算，重新打开应用不重新计时。
-  Future<ToolCallRecord> requestConfirmation(String id) {
+  /// 进入等待确认；有期限时从请求时刻起算，重新打开应用不重新计时；无期限时保持 null。
+  Future<ToolCallRecord> requestConfirmation(
+    String id, {
+    bool hasTimeout = true,
+  }) {
     return _apply(id, '请求确认失败', (record) {
       if (record.status == ToolCallStatus.awaitingConfirmation) return record;
       final now = DateTime.now();
       return record.copyWith(
         status: ToolCallStatus.awaitingConfirmation,
         confirmationRequestedAt: record.confirmationRequestedAt ?? now,
-        confirmationExpiresAt:
-            record.confirmationExpiresAt ?? now.add(confirmationTimeout),
+        confirmationExpiresAt: hasTimeout
+            ? (record.confirmationExpiresAt ?? now.add(confirmationTimeout))
+            : null,
       );
     });
   }
@@ -139,7 +143,8 @@ class ToolCallRepository {
         throw const OperationFailure('本次确认已经结束');
       }
       final now = DateTime.now();
-      if (record.confirmationExpiresAt?.isAfter(now) != true) {
+      final expiresAt = record.confirmationExpiresAt;
+      if (expiresAt != null && !expiresAt.isAfter(now)) {
         decision = ToolDecision.expired;
       }
       return record.copyWith(

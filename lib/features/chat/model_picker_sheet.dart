@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -17,6 +18,7 @@ import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
 import '../../../data/models/model_selection.dart' as model;
@@ -122,6 +124,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
 
     return AppSheet(
       title: '选择助手和模型',
+      contentPadding: EdgeInsets.zero,
       footer:
           _initialized &&
               !profiles.hasError &&
@@ -243,7 +246,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
             child: ListView.separated(
               key: const ValueKey('model-picker-assistant'),
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.page),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
               itemCount: assistants.length,
               separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
@@ -260,12 +263,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page,
-            8,
-            AppSpacing.page,
-            10,
-          ),
+          padding: const EdgeInsets.fromLTRB(AppSpacing.l, 8, AppSpacing.l, 10),
           child: KeyedSubtree(
             key: const ValueKey('model-search'),
             child: QiaoyueSearchBar(
@@ -297,24 +295,38 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.page,
+                    AppSpacing.l,
                     0,
-                    AppSpacing.page,
+                    AppSpacing.l,
                     AppSpacing.l,
                   ),
                   itemCount: items.length,
                   itemBuilder: (context, index) {
                     final item = items[index];
+                    final delay = index < AppMotion.listStaggerMax
+                        ? Duration(milliseconds: 40 + index * 24)
+                        : Duration.zero;
                     if (item is ProviderProfile) {
-                      return _buildProviderHeading(item, qy);
+                      return QiaoyueReveal(
+                        key: ValueKey(('provider-group', item.id)),
+                        kind: QiaoyueRevealKind.up,
+                        delay: delay,
+                        animate: !searching && index < AppMotion.listStaggerMax,
+                        child: _buildProviderHeading(item, qy),
+                      );
                     }
                     final entry = item as _PickerEntry;
-                    return Padding(
+                    return QiaoyueReveal(
                       key: ValueKey((entry.profile.id, entry.model?.id)),
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: entry.model == null
-                          ? _buildUnconfiguredProfile(entry.profile)
-                          : _buildModelOption(entry),
+                      kind: QiaoyueRevealKind.up,
+                      delay: delay,
+                      animate: !searching && index < AppMotion.listStaggerMax,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: entry.model == null
+                            ? _buildUnconfiguredProfile(entry.profile)
+                            : _buildModelOption(entry),
+                      ),
                     );
                   },
                 ),
@@ -376,79 +388,89 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
       if (entry.manual) '手动',
     ];
 
+    final reduced = AppMotion.reduce(context);
     return Semantics(
       key: ValueKey(('model-option', entry.profile.id, m.id)),
       selected: selected,
       button: true,
       label: entry.profile.name,
-      child: Material(
-        color: selected ? qy.sel : Colors.transparent,
-        borderRadius: AppRadius.controlAll,
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : AppMotion.colorTransition,
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: selected ? qy.sel : Colors.transparent,
+          borderRadius: AppRadius.controlAll,
+        ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _choose(entry),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          m.id,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            height: 20 / 14.5,
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: qy.ink,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: () => _choose(entry),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            m.id,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              height: 20 / 14.5,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: qy.ink,
+                            ),
                           ),
-                        ),
-                        if (tags.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              for (final tag in tags)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: qy.tag,
-                                    borderRadius: AppRadius.tagAll,
-                                  ),
-                                  child: Text(
-                                    tag,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      height: 15 / 11,
-                                      color: qy.ink3,
+                          if (tags.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                for (final tag in tags)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: qy.tag,
+                                      borderRadius: AppRadius.tagAll,
+                                    ),
+                                    child: Text(
+                                      tag,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        height: 15 / 11,
+                                        color: qy.ink3,
+                                      ),
                                     ),
                                   ),
-                                ),
-                            ],
-                          ),
+                              ],
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  SizedBox.square(
-                    dimension: 20,
-                    child: selected
-                        ? Icon(LucideIcons.check, size: 18, color: qy.accent)
-                        : null,
-                  ),
-                ],
+                    const SizedBox(width: 10),
+                    QiaoyueBounceCheck(
+                      selected: selected,
+                      color: qy.accent,
+                      size: 18,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

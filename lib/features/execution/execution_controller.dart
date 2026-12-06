@@ -268,6 +268,9 @@ class ExecutionController extends _$ExecutionController {
     }
   }
 
+  static bool _isExpired(DateTime? expiresAt) =>
+      expiresAt != null && !expiresAt.isAfter(DateTime.now());
+
   Future<ToolDecision> confirm(
     ToolConfirmationRequest request,
     RunCancellation cancellation,
@@ -275,7 +278,7 @@ class ExecutionController extends _$ExecutionController {
     if (!state.activeRunIds.contains(request.record.runId) ||
         _stoppedRuns.contains(request.record.runId) ||
         cancellation.isCancelled ||
-        !request.expiresAt.isAfter(DateTime.now())) {
+        _isExpired(request.expiresAt)) {
       return ToolDecision.expired;
     }
     final queued = _QueuedConfirmation(request, cancellation);
@@ -310,7 +313,7 @@ class ExecutionController extends _$ExecutionController {
         _activeConfirmation!.result.isCompleted) {
       return false;
     }
-    if (!request.expiresAt.isAfter(DateTime.now())) {
+    if (_isExpired(request.expiresAt)) {
       _resolveActiveConfirmation(ToolDecision.expired);
       return false;
     }
@@ -353,17 +356,21 @@ class ExecutionController extends _$ExecutionController {
       if (next.cancellation.isCancelled ||
           _stoppedRuns.contains(runId) ||
           !state.activeRunIds.contains(runId) ||
-          !next.request.expiresAt.isAfter(DateTime.now())) {
+          _isExpired(next.request.expiresAt)) {
         if (!next.result.isCompleted) {
           next.result.complete(ToolDecision.expired);
         }
         continue;
       }
       _activeConfirmation = next;
-      _expiry = Timer(
-        next.request.expiresAt.difference(DateTime.now()),
-        () => _resolveActiveConfirmation(ToolDecision.expired),
-      );
+      _expiry?.cancel();
+      _expiry = null;
+      if (next.request.expiresAt case final expiresAt?) {
+        _expiry = Timer(
+          expiresAt.difference(DateTime.now()),
+          () => _resolveActiveConfirmation(ToolDecision.expired),
+        );
+      }
       state = state.copyWith(confirmation: next.request);
       _syncNative();
       return;
@@ -592,7 +599,7 @@ class ExecutionController extends _$ExecutionController {
                 : '${request.summary}\n${request.permission!.reason}',
             arguments: request.record.arguments,
             targetLabel: request.record.target,
-            expiresAtMs: request.expiresAt.millisecondsSinceEpoch,
+            expiresAtMs: request.expiresAt?.millisecondsSinceEpoch ?? 0,
             applicationOperationsForRun: request.applicationOperationsForRun,
           );
     final runId = state.runId;

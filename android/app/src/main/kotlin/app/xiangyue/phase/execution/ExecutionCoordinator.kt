@@ -251,12 +251,15 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
 
     override fun setConfirmation(confirmation: ExecutionConfirmation?) {
         clearConfirmation()
+        val hasExpiry = confirmation != null && confirmation.expiresAtMs > 0L
         if (confirmation == null || resumed || !tasks.contains(confirmation.runId) ||
-            confirmation.expiresAtMs <= System.currentTimeMillis()) return
+            (hasExpiry && confirmation.expiresAtMs <= System.currentTimeMillis())) return
         this.confirmation = confirmation
-        confirmationExpiry = scope.launch {
-            delay(confirmation.expiresAtMs - System.currentTimeMillis())
-            clearConfirmation()
+        if (hasExpiry) {
+            confirmationExpiry = scope.launch {
+                delay(confirmation.expiresAtMs - System.currentTimeMillis())
+                clearConfirmation()
+            }
         }
         refreshOverlay()
     }
@@ -264,8 +267,9 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     /** Native panel passes only the decision; never executes an action itself. */
     fun decide(runId: String, toolCallId: String, decision: ConfirmationDecision) {
         val pending = confirmation ?: return
+        val hasExpiry = pending.expiresAtMs > 0L
         if (resumed || pending.runId != runId || pending.toolCallId != toolCallId ||
-            pending.expiresAtMs <= System.currentTimeMillis()) return
+            (hasExpiry && pending.expiresAtMs <= System.currentTimeMillis())) return
         clearConfirmation()
         if (decision == ConfirmationDecision.STOP) stopFromSystem(runId)
         else send { flutter.confirmationDecision(runId, toolCallId, decision) }

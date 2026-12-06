@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -106,193 +107,231 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
         ? '已完成'
         : null;
 
+    final reduced = AppMotion.reduce(context);
     return Semantics(
       selected: selected,
       value: semanticStatus,
-      child: Material(
+      child: AnimatedContainer(
         key: ValueKey('conversation-row-${conversation.id}'),
-        color: selected ? qy.sel : Colors.transparent,
-        borderRadius: AppRadius.innerAll,
+        duration: reduced ? Duration.zero : AppMotion.colorTransition,
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: selected ? qy.sel : Colors.transparent,
+          borderRadius: AppRadius.innerAll,
+        ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onLongPress: _toggleMenu,
-          onTap: () {
-            FocusScope.of(context).unfocus();
-            widget.onOpen();
-          },
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 46),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 2, 6),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 18,
-                    child: Center(
-                      child: isRunning
-                          ? const QiaoyueLiveDiamondBadge()
-                          : selected
-                          ? Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: qy.accent,
-                                shape: BoxShape.circle,
-                              ),
-                            )
-                          : conversation.pinned
-                          ? Icon(LucideIcons.pin, size: 13, color: qy.ink2)
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          conversation.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            height: 20 / 14,
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: qy.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 1),
-                        Row(
-                          children: [
-                            if (isRunning)
-                              Text(
-                                '运行中',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  height: 16 / 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: qy.accent,
-                                ),
-                              )
-                            else ...[
-                              Text(
-                                _relativeTime(conversation.updatedAt),
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  height: 16 / 11.5,
-                                  color: qy.ink2,
-                                ),
-                              ),
-                              if (isCompleted) ...[
-                                const SizedBox(width: 6),
-                                Icon(
-                                  LucideIcons.check,
-                                  key: ValueKey(
-                                    'conversation-completed-${conversation.id}',
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onLongPress: _toggleMenu,
+            onTap: () {
+              FocusScope.of(context).unfocus();
+              widget.onOpen();
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 46),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 2, 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 18,
+                      child: Center(
+                        child: AnimatedSwitcher(
+                          duration: reduced
+                              ? Duration.zero
+                              : AppMotion.toggleBounce,
+                          switchInCurve: AppMotion.bounceCurve,
+                          switchOutCurve: AppMotion.criticalFastCurve,
+                          transitionBuilder: (child, anim) =>
+                              ScaleTransition(scale: anim, child: child),
+                          child: isRunning
+                              ? const QiaoyueLiveDiamondBadge(
+                                  key: ValueKey('running'),
+                                )
+                              : selected
+                              ? Container(
+                                  key: const ValueKey('selected'),
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    color: qy.accent,
+                                    shape: BoxShape.circle,
                                   ),
-                                  size: 12,
-                                  color: qy.ready,
-                                  semanticLabel: '已完成',
+                                )
+                              : conversation.pinned
+                              ? Icon(
+                                  LucideIcons.pin,
+                                  key: const ValueKey('pinned'),
+                                  size: 13,
+                                  color: qy.ink2,
+                                )
+                              : const SizedBox.shrink(key: ValueKey('empty')),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            conversation.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              height: 20 / 14,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: qy.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Row(
+                            children: [
+                              if (isRunning)
+                                Text(
+                                  '运行中',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    height: 16 / 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: qy.accent,
+                                  ),
+                                )
+                              else ...[
+                                Text(
+                                  _relativeTime(conversation.updatedAt),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    height: 16 / 11.5,
+                                    color: qy.ink2,
+                                  ),
                                 ),
+                                if (isCompleted) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    LucideIcons.check,
+                                    key: ValueKey(
+                                      'conversation-completed-${conversation.id}',
+                                    ),
+                                    size: 12,
+                                    color: qy.ready,
+                                    semanticLabel: '已完成',
+                                  ),
+                                ],
                               ],
                             ],
-                          ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    AppMenuAnchor(
+                      controller: _menuController,
+                      childFocusNode: _menuFocus,
+                      onAnimationStatusChanged: (status) =>
+                          _menuAnimationStatus = status,
+                      onOpen: _menuOpened,
+                      onClose: _menuClosed,
+                      alignmentOffset: Offset(-menuWidth, AppSpacing.xs),
+                      style: MenuStyle(
+                        alignment: AlignmentDirectional.bottomEnd,
+                        minimumSize: WidgetStatePropertyAll(Size(menuWidth, 0)),
+                        maximumSize: WidgetStatePropertyAll(
+                          Size(menuWidth, double.infinity),
+                        ),
+                      ),
+                      menuChildren: [
+                        if (isRunning)
+                          AppMenuItemButton(
+                            key: ValueKey(
+                              'stop-conversation-${conversation.id}',
+                            ),
+                            leadingIcon: const Icon(
+                              LucideIcons.square,
+                              size: 16,
+                            ),
+                            onPressed: () => ref
+                                .read(chatControllerProvider.notifier)
+                                .stopConversation(conversation.id),
+                            child: const Text('停止运行'),
+                          ),
+                        AppMenuItemButton(
+                          leadingIcon: const Icon(LucideIcons.pencil, size: 16),
+                          onPressed: () => _rename(context, ref),
+                          child: const Text('重命名'),
+                        ),
+                        AppMenuItemButton(
+                          key: ValueKey(
+                            'duplicate-conversation-${conversation.id}',
+                          ),
+                          leadingIcon: const Icon(LucideIcons.copy, size: 16),
+                          onPressed: () =>
+                              _duplicate(context, ref, conversation.id),
+                          child: const Text('复制会话'),
+                        ),
+                        AppMenuItemButton(
+                          key: ValueKey(
+                            'export-conversation-${conversation.id}',
+                          ),
+                          leadingIcon: const Icon(
+                            LucideIcons.download,
+                            size: 16,
+                          ),
+                          onPressed: () => _export(context, ref),
+                          child: const Text('导出会话'),
+                        ),
+                        AppMenuItemButton(
+                          key: ValueKey('tool-records-${conversation.id}'),
+                          leadingIcon: const Icon(
+                            LucideIcons.history,
+                            size: 16,
+                          ),
+                          onPressed: () => context.push(
+                            '/conversations/${conversation.id}/tools',
+                          ),
+                          child: const Text('执行记录'),
+                        ),
+                        AppMenuItemButton(
+                          leadingIcon: const Icon(LucideIcons.pin, size: 16),
+                          onPressed: () => _runGuarded(context, () async {
+                            final repository = await ref.read(
+                              conversationRepositoryProvider.future,
+                            );
+                            await repository.setPinned(
+                              conversation.id,
+                              pinned: !conversation.pinned,
+                            );
+                          }),
+                          child: Text(conversation.pinned ? '取消置顶' : '置顶'),
+                        ),
+                        AppMenuItemButton(
+                          style: MenuItemButton.styleFrom(
+                            foregroundColor: qy.err,
+                            iconColor: qy.err,
+                          ),
+                          leadingIcon: const Icon(LucideIcons.trash2, size: 16),
+                          onPressed: () => _confirmDelete(context, ref),
+                          child: const Text('删除'),
                         ),
                       ],
-                    ),
-                  ),
-                  AppMenuAnchor(
-                    controller: _menuController,
-                    childFocusNode: _menuFocus,
-                    onAnimationStatusChanged: (status) =>
-                        _menuAnimationStatus = status,
-                    onOpen: _menuOpened,
-                    onClose: _menuClosed,
-                    alignmentOffset: Offset(-menuWidth, AppSpacing.xs),
-                    style: MenuStyle(
-                      alignment: AlignmentDirectional.bottomEnd,
-                      minimumSize: WidgetStatePropertyAll(Size(menuWidth, 0)),
-                      maximumSize: WidgetStatePropertyAll(
-                        Size(menuWidth, double.infinity),
+                      builder: (context, controller, child) => IconButton(
+                        focusNode: _menuFocus,
+                        key: ValueKey('conversation-menu-${conversation.id}'),
+                        tooltip: '会话菜单',
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size.square(36),
+                          foregroundColor: qy.ink2,
+                        ),
+                        onPressed: _toggleMenu,
+                        icon: const Icon(LucideIcons.ellipsis, size: 16),
                       ),
                     ),
-                    menuChildren: [
-                      if (isRunning)
-                        AppMenuItemButton(
-                          key: ValueKey('stop-conversation-${conversation.id}'),
-                          leadingIcon: const Icon(LucideIcons.square, size: 16),
-                          onPressed: () => ref
-                              .read(chatControllerProvider.notifier)
-                              .stopConversation(conversation.id),
-                          child: const Text('停止运行'),
-                        ),
-                      AppMenuItemButton(
-                        leadingIcon: const Icon(LucideIcons.pencil, size: 16),
-                        onPressed: () => _rename(context, ref),
-                        child: const Text('重命名'),
-                      ),
-                      AppMenuItemButton(
-                        key: ValueKey(
-                          'duplicate-conversation-${conversation.id}',
-                        ),
-                        leadingIcon: const Icon(LucideIcons.copy, size: 16),
-                        onPressed: () =>
-                            _duplicate(context, ref, conversation.id),
-                        child: const Text('复制会话'),
-                      ),
-                      AppMenuItemButton(
-                        key: ValueKey('export-conversation-${conversation.id}'),
-                        leadingIcon: const Icon(LucideIcons.download, size: 16),
-                        onPressed: () => _export(context, ref),
-                        child: const Text('导出会话'),
-                      ),
-                      AppMenuItemButton(
-                        key: ValueKey('tool-records-${conversation.id}'),
-                        leadingIcon: const Icon(LucideIcons.history, size: 16),
-                        onPressed: () => context.push(
-                          '/conversations/${conversation.id}/tools',
-                        ),
-                        child: const Text('执行记录'),
-                      ),
-                      AppMenuItemButton(
-                        leadingIcon: const Icon(LucideIcons.pin, size: 16),
-                        onPressed: () => _runGuarded(context, () async {
-                          final repository = await ref.read(
-                            conversationRepositoryProvider.future,
-                          );
-                          await repository.setPinned(
-                            conversation.id,
-                            pinned: !conversation.pinned,
-                          );
-                        }),
-                        child: Text(conversation.pinned ? '取消置顶' : '置顶'),
-                      ),
-                      AppMenuItemButton(
-                        style: MenuItemButton.styleFrom(
-                          foregroundColor: qy.err,
-                          iconColor: qy.err,
-                        ),
-                        leadingIcon: const Icon(LucideIcons.trash2, size: 16),
-                        onPressed: () => _confirmDelete(context, ref),
-                        child: const Text('删除'),
-                      ),
-                    ],
-                    builder: (context, controller, child) => IconButton(
-                      focusNode: _menuFocus,
-                      key: ValueKey('conversation-menu-${conversation.id}'),
-                      tooltip: '会话菜单',
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size.square(36),
-                        foregroundColor: qy.ink2,
-                      ),
-                      onPressed: _toggleMenu,
-                      icon: const Icon(LucideIcons.ellipsis, size: 16),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

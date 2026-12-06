@@ -223,9 +223,10 @@ class _ThinkingPanelState extends State<ThinkingPanel>
           builder: (context) => Padding(
             padding: const EdgeInsets.only(top: 2, bottom: 8),
             child: Container(
-              padding: const EdgeInsets.only(left: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                border: Border(left: BorderSide(color: qy.line, width: 1.5)),
+                color: qy.code,
+                borderRadius: AppRadius.innerAll,
               ),
               constraints: const BoxConstraints(maxHeight: _maxContentHeight),
               child: NotificationListener<ScrollNotification>(

@@ -127,7 +127,8 @@ class AgentRunRepository {
                 finishedAt: now,
               );
             } else if (call.status == ToolCallStatus.awaitingConfirmation &&
-                call.confirmationExpiresAt?.isAfter(now) != true) {
+                call.confirmationExpiresAt != null &&
+                !call.confirmationExpiresAt!.isAfter(now)) {
               call = call.copyWith(
                 status: ToolCallStatus.rejected,
                 decision: ToolDecision.expired,

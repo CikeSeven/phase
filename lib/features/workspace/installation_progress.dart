@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 
@@ -190,7 +191,7 @@ class _InstallationProgressState extends State<InstallationProgress> {
 
 enum _StepState { done, active, stopped, pending }
 
-class _InstallThreadStep extends StatelessWidget {
+class _InstallThreadStep extends StatefulWidget {
   const _InstallThreadStep({
     required this.label,
     required this.subtitle,
@@ -210,19 +211,62 @@ class _InstallThreadStep extends StatelessWidget {
   final Color bottomLineColor;
 
   @override
+  State<_InstallThreadStep> createState() => _InstallThreadStepState();
+}
+
+class _InstallThreadStepState extends State<_InstallThreadStep>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _breathe;
+
+  void _sync() {
+    final animate =
+        widget.state == _StepState.active &&
+        !AppMotion.reduce(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (animate) {
+      _breathe ??= AnimationController(
+        vsync: this,
+        duration: AppMotion.haloBreathe,
+      );
+      if (!_breathe!.isAnimating) _breathe!.repeat(reverse: true);
+    } else {
+      _breathe?.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _InstallThreadStep oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) _sync();
+  }
+
+  @override
+  void dispose() {
+    _breathe?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final qy = context.qy;
     return CustomPaint(
       painter: _InstallStepPainter(
-        state: state,
-        topLineColor: topLineColor,
-        bottomLineColor: bottomLineColor,
+        state: widget.state,
+        topLineColor: widget.topLineColor,
+        bottomLineColor: widget.bottomLineColor,
         threadColor: qy.thread,
         accentColor: qy.accent,
         haloColor: qy.halo,
         errColor: qy.err,
         line2Color: qy.outline,
         surfaceColor: qy.surface,
+        breathe: _breathe,
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(30, 7, 0, 9),
@@ -230,23 +274,23 @@ class _InstallThreadStep extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              label,
+              widget.label,
               style: TextStyle(
                 fontSize: 14,
                 height: 22 / 14,
-                fontWeight: state == _StepState.active
+                fontWeight: widget.state == _StepState.active
                     ? FontWeight.w600
                     : FontWeight.w500,
-                color: state == _StepState.pending
+                color: widget.state == _StepState.pending
                     ? qy.ink2
-                    : state == _StepState.stopped
+                    : widget.state == _StepState.stopped
                     ? qy.err
                     : qy.ink,
               ),
             ),
-            if (subtitle != null && subtitle!.isNotEmpty)
+            if (widget.subtitle != null && widget.subtitle!.isNotEmpty)
               Text(
-                subtitle!,
+                widget.subtitle!,
                 style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
               ),
           ],
@@ -267,7 +311,8 @@ class _InstallStepPainter extends CustomPainter {
     required this.errColor,
     required this.line2Color,
     required this.surfaceColor,
-  });
+    required this.breathe,
+  }) : super(repaint: breathe);
 
   final _StepState state;
   final Color topLineColor;
@@ -278,6 +323,7 @@ class _InstallStepPainter extends CustomPainter {
   final Color errColor;
   final Color line2Color;
   final Color surfaceColor;
+  final Animation<double>? breathe;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -317,15 +363,19 @@ class _InstallStepPainter extends CustomPainter {
         );
         canvas.restore();
       case _StepState.active:
+        final pulse = breathe == null
+            ? 0.5
+            : Curves.easeInOut.transform(breathe!.value);
+        final haloHalf = 9.0 + pulse * 2.5;
         canvas.save();
         canvas.translate(cx, cy);
         canvas.rotate(0.78539816339);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            const Rect.fromLTWH(-9.5, -9.5, 19, 19),
+            Rect.fromLTWH(-haloHalf, -haloHalf, haloHalf * 2, haloHalf * 2),
             const Radius.circular(5),
           ),
-          Paint()..color = haloColor,
+          Paint()..color = haloColor.withValues(alpha: 0.72 + pulse * 0.28),
         );
         canvas.drawRRect(
           RRect.fromRectAndRadius(
@@ -358,5 +408,7 @@ class _InstallStepPainter extends CustomPainter {
   bool shouldRepaint(_InstallStepPainter oldDelegate) =>
       state != oldDelegate.state ||
       topLineColor != oldDelegate.topLineColor ||
-      bottomLineColor != oldDelegate.bottomLineColor;
+      bottomLineColor != oldDelegate.bottomLineColor ||
+      haloColor != oldDelegate.haloColor ||
+      breathe != oldDelegate.breathe;
 }

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -7,6 +9,7 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_breathing_dots.dart';
+import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
@@ -293,6 +296,7 @@ Widget _buildActivityGroupWidget({
                 ? QiaoyueKnotKind.thinkingLive
                 : QiaoyueKnotKind.thinkingDone,
             knotY: 18,
+            animateEntrance: activeTurn,
             child: ThinkingPanel(
               key: item.key,
               grouped: true,
@@ -387,59 +391,66 @@ class MessageBubble extends StatelessWidget {
     if (_isUser) {
       final userText = hasText ? message.text : '';
       final messageAttachments = _resolveMessageAttachments();
-      return Semantics(
-        customSemanticsActions: !hasText
-            ? null
-            : {
-                CustomSemanticsAction(label: '复制消息'): () =>
-                    copyMessageText(context, message),
-              },
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page,
-            AppSpacing.l,
-            AppSpacing.page,
-            AppSpacing.xs,
-          ),
-          child: LayoutBuilder(
-            builder: (context, constraints) => Align(
-              alignment: Alignment.centerRight,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: constraints.maxWidth * 0.78,
-                ),
-                child: Material(
-                  color: isError ? qy.errBg : qy.user,
-                  borderRadius: AppRadius.controlAll,
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onLongPress: !hasText
-                        ? null
-                        : () => copyMessageText(context, message),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (messageAttachments.isNotEmpty) ...[
-                            MessageAttachments(attachments: messageAttachments),
-                            if (userText.isNotEmpty)
-                              const SizedBox(height: AppSpacing.s),
-                          ],
-                          if (userText.isNotEmpty)
-                            Text(
-                              userText,
-                              style: TextStyle(
-                                fontSize: 15,
-                                height: 24 / 15,
-                                color: isError ? qy.err : qy.ink,
+      return QiaoyueReveal(
+        kind: QiaoyueRevealKind.rise,
+        alignment: Alignment.bottomRight,
+        animate: isRunning,
+        child: Semantics(
+          customSemanticsActions: !hasText
+              ? null
+              : {
+                  CustomSemanticsAction(label: '复制消息'): () =>
+                      copyMessageText(context, message),
+                },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.page,
+              AppSpacing.l,
+              AppSpacing.page,
+              AppSpacing.xs,
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) => Align(
+                alignment: Alignment.centerRight,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 0.78,
+                  ),
+                  child: Material(
+                    color: isError ? qy.errBg : qy.user,
+                    borderRadius: AppRadius.controlAll,
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onLongPress: !hasText
+                          ? null
+                          : () => copyMessageText(context, message),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (messageAttachments.isNotEmpty) ...[
+                              MessageAttachments(
+                                attachments: messageAttachments,
                               ),
-                            ),
-                        ],
+                              if (userText.isNotEmpty)
+                                const SizedBox(height: AppSpacing.s),
+                            ],
+                            if (userText.isNotEmpty)
+                              Text(
+                                userText,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  height: 24 / 15,
+                                  color: isError ? qy.err : qy.ink,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -469,10 +480,18 @@ class MessageBubble extends StatelessWidget {
         ? QiaoyueLineTone.accent
         : QiaoyueLineTone.thread;
 
+    final stepCount = segments
+        .where(
+          (segment) =>
+              segment is MessageThinkingSegment ||
+              segment is MessageToolSegment,
+        )
+        .length;
     final metaLabel = _metaLabel(
       isError: isError,
       activeTurn: activeTurn,
       message: message,
+      stepCount: stepCount,
     );
 
     return SizeChangedLayoutNotifier(
@@ -501,6 +520,7 @@ class MessageBubble extends StatelessWidget {
                     ? QiaoyueKnotKind.startMuted
                     : QiaoyueKnotKind.startAccent,
                 knotY: 11,
+                animateEntrance: activeTurn,
                 child: _AssistantHeaderRow(
                   label: message.modelLabel ?? '相月',
                   meta: metaLabel,
@@ -526,6 +546,7 @@ class MessageBubble extends StatelessWidget {
                               showEndActions: showEndActions,
                             ),
                             knot: QiaoyueKnotKind.none,
+                            animateEntrance: activeTurn,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 5),
                               child: ChatMarkdown(
@@ -575,6 +596,7 @@ class MessageBubble extends StatelessWidget {
                   topLine: QiaoyueLineTone.accent,
                   bottomLine: QiaoyueLineTone.none,
                   knot: QiaoyueKnotKind.none,
+                  animateEntrance: true,
                   child: Align(
                     key: const ValueKey('generation-cursor'),
                     alignment: Alignment.centerLeft,
@@ -627,10 +649,11 @@ class MessageBubble extends StatelessWidget {
     required bool isError,
     required bool activeTurn,
     required ChatMessage message,
+    int stepCount = 0,
   }) {
     if (isError) return '已中断';
     if (message.status == MessageStatus.cancelled) return '已停止';
-    if (activeTurn) return '回复中';
+    if (activeTurn) return '第 ${math.max(1, stepCount)} 步';
     final ms = message.thinkingDurationMs;
     if (ms != null && ms >= 100) {
       return '用时 ${(ms / 1000).toStringAsFixed(1)} 秒';
@@ -639,7 +662,7 @@ class MessageBubble extends StatelessWidget {
   }
 }
 
-/// 巧月回复未完成重试卡（赭色底 + 描边 + 墨色重试 + 描边换个模型）。
+/// 巧月回复未完成重试卡（赭色底 + 描边 + 墨色重试 + 描边换个模型，420ms 回弹入场）。
 class _IncompleteReplyCard extends StatelessWidget {
   const _IncompleteReplyCard({this.onRetry});
 
@@ -648,59 +671,62 @@ class _IncompleteReplyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: qy.errBg,
-        borderRadius: AppRadius.cardAll,
-        border: Border.all(color: qy.errBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(LucideIcons.circleAlert, size: 16, color: qy.err),
-              const SizedBox(width: 8),
-              Text(
-                '回复未完成',
-                style: TextStyle(
-                  fontSize: 14,
-                  height: 20 / 14,
-                  fontWeight: FontWeight.w600,
-                  color: qy.err,
+    return QiaoyueReveal(
+      kind: QiaoyueRevealKind.card,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: qy.errBg,
+          borderRadius: AppRadius.cardAll,
+          border: Border.all(color: qy.errBorder),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(LucideIcons.circleAlert, size: 16, color: qy.err),
+                const SizedBox(width: 8),
+                Text(
+                  '回复未完成',
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 20 / 14,
+                    fontWeight: FontWeight.w600,
+                    color: qy.err,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '连接中断或模型未返回完整结果，可重新生成或切换其他模型。',
-            style: TextStyle(fontSize: 13, height: 19 / 13, color: qy.ink3),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (onRetry != null)
-                FilledButton(
-                  style: AppControlStyle.inkPrimary(context, compact: true),
-                  onPressed: onRetry,
-                  child: const Text('重试'),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '连接中断或模型未返回完整结果，可重新生成或切换其他模型。',
+              style: TextStyle(fontSize: 13, height: 19 / 13, color: qy.ink3),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (onRetry != null)
+                  FilledButton(
+                    style: AppControlStyle.inkPrimary(context, compact: true),
+                    onPressed: onRetry,
+                    child: const Text('重试'),
+                  ),
+                OutlinedButton(
+                  style: AppControlStyle.secondaryOutlined(
+                    context,
+                    compact: true,
+                  ),
+                  onPressed: () => showModelPickerSheet(context),
+                  child: const Text('换个模型'),
                 ),
-              OutlinedButton(
-                style: AppControlStyle.secondaryOutlined(
-                  context,
-                  compact: true,
-                ),
-                onPressed: () => showModelPickerSheet(context),
-                child: const Text('换个模型'),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

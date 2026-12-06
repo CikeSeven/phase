@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -97,6 +98,8 @@ class _ToolCardState extends State<ToolCard>
   ToolCallDisplay? _display;
   int _diffAdded = 0;
   int _diffRemoved = 0;
+  void Function(String? toolCallId)? _reportVisibleCard;
+  String? _submittedConfirmationId;
 
   (String, String?, Brightness, int)? _callSpanKey;
   TextSpan? _callSpan;
@@ -111,13 +114,31 @@ class _ToolCardState extends State<ToolCard>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _reportVisibleCard = ToolConfirmationHost.inlineCardReporterOf(
+      context,
+      this,
+    );
+    _syncInlineCardVisibility();
     _syncTicker();
   }
 
+  void _syncInlineCardVisibility() {
+    final awaiting =
+        widget.record.status == ToolCallStatus.awaitingConfirmation;
+    _reportVisibleCard?.call(awaiting ? widget.record.id : null);
+    if (!awaiting && _submittedConfirmationId == widget.record.id) {
+      _submittedConfirmationId = null;
+    }
+  }
+
   void _syncTicker() {
-    final running =
-        ToolPresentation.isInFlight(widget.record.status) &&
-        TickerMode.valuesOf(context).enabled;
+    final status = widget.record.status;
+    final needsClock =
+        status == ToolCallStatus.prepared ||
+        status == ToolCallStatus.executing ||
+        (status == ToolCallStatus.awaitingConfirmation &&
+            widget.record.confirmationExpiresAt != null);
+    final running = needsClock && TickerMode.valuesOf(context).enabled;
     if (!running) {
       _ticker?.cancel();
       _ticker = null;
@@ -208,12 +229,14 @@ class _ToolCardState extends State<ToolCard>
       _callSpanKey = null;
       _outputSpan = null;
       _outputSpanKey = null;
+      _submittedConfirmationId = null;
       updateKeepAlive();
     } else if ((_expanded || _isElevated) &&
         ToolPresentation.isInFlight(widget.record.status) &&
         oldWidget.record.result != widget.record.result) {
       _scheduleScrollToEnd();
     }
+    _syncInlineCardVisibility();
     _syncTicker();
   }
 
@@ -256,6 +279,7 @@ class _ToolCardState extends State<ToolCard>
 
   @override
   void dispose() {
+    _reportVisibleCard?.call(null);
     _ticker?.cancel();
     _clock.dispose();
     _inputController.dispose();
@@ -343,9 +367,19 @@ class _ToolCardState extends State<ToolCard>
     return 'shell';
   }
 
-  String _rightStatusText(ToolCallRecord record, DateTime now) {
+  String _rightStatusText(
+    ToolCallRecord record,
+    DateTime now, {
+    DateTime? confirmationExpiresAt,
+  }) {
     switch (record.status) {
       case ToolCallStatus.awaitingConfirmation:
+        final expiresAt = confirmationExpiresAt ?? record.confirmationExpiresAt;
+        if (expiresAt != null) {
+          final leftMs = expiresAt.difference(now).inMilliseconds;
+          final sec = leftMs <= 0 ? 0 : (leftMs / 1000).ceil();
+          return '等你确认 · $sec 秒';
+        }
         return '等你确认';
       case ToolCallStatus.prepared:
       case ToolCallStatus.executing:
@@ -417,6 +451,13 @@ class _ToolCardState extends State<ToolCard>
       _ => qy.ink2,
     };
 
+    final reduced = AppMotion.reduce(context);
+    final confirmActions = awaiting
+        ? ToolConfirmationHost.actionsOf(context)
+        : null;
+    final activeConfirmation = confirmActions?.activeConfirmation;
+    final matchesActiveConfirmation =
+        activeConfirmation != null && activeConfirmation.record.id == record.id;
     final header = Semantics(
       key: _headerKey,
       button: !elevated,
@@ -431,10 +472,17 @@ class _ToolCardState extends State<ToolCard>
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(
               children: [
-                Icon(
-                  ToolPresentation.icon(record.toolName),
-                  size: 16,
-                  color: iconColor,
+                TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(end: iconColor),
+                  duration: reduced
+                      ? Duration.zero
+                      : const Duration(milliseconds: 240),
+                  curve: Curves.easeOut,
+                  builder: (_, color, _) => Icon(
+                    ToolPresentation.icon(record.toolName),
+                    size: 16,
+                    color: color ?? iconColor,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Text(
@@ -442,7 +490,7 @@ class _ToolCardState extends State<ToolCard>
                   style: TextStyle(
                     fontSize: 13,
                     height: 18 / 13,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: elevated ? FontWeight.w600 : FontWeight.w500,
                     color: qy.ink,
                   ),
                 ),
@@ -498,7 +546,13 @@ class _ToolCardState extends State<ToolCard>
                   ValueListenableBuilder<DateTime>(
                     valueListenable: _clock,
                     builder: (_, now, _) => Text(
-                      _rightStatusText(record, now),
+                      _rightStatusText(
+                        record,
+                        now,
+                        confirmationExpiresAt: matchesActiveConfirmation
+                            ? activeConfirmation.expiresAt
+                            : null,
+                      ),
                       key: ValueKey('tool-status-${record.id}'),
                       style: TextStyle(
                         fontSize: 12,
@@ -511,10 +565,15 @@ class _ToolCardState extends State<ToolCard>
                       ),
                     ),
                   ),
-                if (!elevated) ...[
-                  const SizedBox(width: 4),
-                  AppExpansionArrow(expanded: _expanded, color: qy.ink2),
-                ],
+                const SizedBox(width: 4),
+                AnimatedOpacity(
+                  opacity: elevated ? 0 : 1,
+                  duration: reduced
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  curve: Curves.easeOut,
+                  child: AppExpansionArrow(expanded: isOpen, color: qy.ink2),
+                ),
               ],
             ),
           ),
@@ -522,80 +581,151 @@ class _ToolCardState extends State<ToolCard>
       ),
     );
 
-    final body = elevated
-        ? _buildExpandedPanel(context, record, mediaArtifacts)
-        : AppExpansionBody(
-            key: ValueKey('tool-expansion-${record.id}'),
-            expanded: _expanded,
-            builder: (context) => Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 8),
-              child: _buildExpandedPanel(context, record, mediaArtifacts),
-            ),
-          );
+    final body = AppExpansionBody(
+      key: ValueKey('tool-expansion-${record.id}'),
+      expanded: isOpen,
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(
+          top: elevated ? 6 : 4,
+          bottom: elevated ? 0 : 8,
+        ),
+        child: _buildExpandedPanel(context, record, mediaArtifacts),
+      ),
+    );
 
-    final reopenConfirm = awaiting
-        ? ToolConfirmationHost.reopenOf(context)
-        : null;
-    final confirmFooter = awaiting && reopenConfirm != null
-        ? Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Row(
-              children: [
-                TextButton(
-                  onPressed: reopenConfirm,
-                  style: TextButton.styleFrom(
-                    foregroundColor: qy.ink2,
-                    minimumSize: const Size(44, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  child: const Text('详情'),
-                ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: reopenConfirm,
-                  style: AppControlStyle.madderConfirm(context, compact: true),
-                  child: const Text('去确认'),
-                ),
-              ],
-            ),
+    final confirmFooter = awaiting && confirmActions != null
+        ? _buildInlineConfirmFooter(
+            context,
+            record: record,
+            actions: confirmActions,
+            isActive: activeConfirmation == null || matchesActiveConfirmation,
+            allowForRun:
+                matchesActiveConfirmation &&
+                activeConfirmation.applicationOperationsForRun,
           )
         : null;
 
-    final mediaInline = generatedImage && mediaArtifacts.isNotEmpty
+    final mediaInline = !elevated && generatedImage && mediaArtifacts.isNotEmpty
         ? Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 6),
             child: _buildGeneratedImageInline(context, record, mediaArtifacts),
           )
-        : generatedVideo && mediaArtifacts.isNotEmpty
+        : !elevated && generatedVideo && mediaArtifacts.isNotEmpty
         ? Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 6),
             child: _buildGeneratedVideoInline(context, mediaArtifacts),
           )
         : null;
 
-    if (elevated) {
-      return Container(
-        key: ValueKey('tool-card-${record.id}'),
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-        decoration: BoxDecoration(
-          color: qy.surface,
-          borderRadius: AppRadius.cardAll,
-          border: Border.all(color: qy.line),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [header, const SizedBox(height: 6), body, ?confirmFooter],
-        ),
-      );
+    // 统一容器平滑过渡收起单行 ↔ 抬升卡片（背景/边框/内距 280ms 临界阻尼，不闪跳）。
+    return AnimatedContainer(
+      key: ValueKey('tool-card-${record.id}'),
+      duration: reduced ? Duration.zero : AppMotion.expansionOpen,
+      curve: AppMotion.criticalCurve,
+      margin: elevated
+          ? const EdgeInsets.symmetric(vertical: 4)
+          : EdgeInsets.zero,
+      padding: elevated
+          ? const EdgeInsets.fromLTRB(14, 4, 14, 14)
+          : EdgeInsets.zero,
+      decoration: BoxDecoration(
+        color: elevated ? qy.surface : Colors.transparent,
+        borderRadius: AppRadius.cardAll,
+        border: Border.all(color: elevated ? qy.line : Colors.transparent),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [header, ?mediaInline, body, ?confirmFooter],
+      ),
+    );
+  }
+
+  /// 巧月工具卡片行内确认操作栏（对照 Prototype.dc.html：详情 / 拒绝 / 允许一次，不再强行弹底板）。
+  Widget _buildInlineConfirmFooter(
+    BuildContext context, {
+    required ToolCallRecord record,
+    required ToolConfirmationActions actions,
+    required bool isActive,
+    required bool allowForRun,
+  }) {
+    final qy = context.qy;
+    final busy = _submittedConfirmationId == record.id || !isActive;
+
+    void submit(bool Function() action) {
+      if (busy) return;
+      if (action()) {
+        setState(() => _submittedConfirmationId = record.id);
+      }
     }
 
-    return Column(
-      key: ValueKey('tool-card-${record.id}'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [header, ?mediaInline, body],
+    final detailButton = TextButton(
+      key: ValueKey('tool-inline-detail-${record.id}'),
+      onPressed: busy ? null : actions.openSheet,
+      style: TextButton.styleFrom(
+        foregroundColor: qy.ink2,
+        minimumSize: const Size(44, AppControlStyle.compactHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+      child: const Text('详情'),
+    );
+
+    final rejectButton = OutlinedButton(
+      key: ValueKey('tool-inline-reject-${record.id}'),
+      onPressed: busy
+          ? null
+          : () => submit(() => actions.reject(record.runId, record.id)),
+      style: AppControlStyle.secondaryOutlined(context, compact: true).copyWith(
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 16),
+        ),
+      ),
+      child: const Text('拒绝'),
+    );
+
+    final allowButton = FilledButton(
+      key: ValueKey('tool-inline-allow-${record.id}'),
+      onPressed: busy
+          ? null
+          : () => submit(
+              () => allowForRun
+                  ? actions.allowForRun(record.runId, record.id)
+                  : actions.allowOnce(record.runId, record.id),
+            ),
+      style: AppControlStyle.madderConfirm(context, compact: true).copyWith(
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 16),
+        ),
+      ),
+      child: Text(allowForRun ? '允许本轮' : '允许一次'),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          if (constraints.maxWidth >= 230 * scale) {
+            return Row(
+              children: [
+                detailButton,
+                const Spacer(),
+                rejectButton,
+                const SizedBox(width: AppSpacing.s),
+                allowButton,
+              ],
+            );
+          }
+          return Wrap(
+            spacing: AppSpacing.s,
+            runSpacing: AppSpacing.s,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.end,
+            children: [detailButton, rejectButton, allowButton],
+          );
+        },
+      ),
     );
   }
 

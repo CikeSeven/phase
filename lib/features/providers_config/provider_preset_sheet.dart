@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_sheet.dart';
+import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../providers/presets/provider_preset.dart';
 import 'provider_logo.dart';
@@ -107,7 +107,7 @@ class _ProviderPresetSheetState extends State<ProviderPresetSheet> {
       title: preset.name,
       subtitle: subtitle,
       trailing: selected
-          ? Icon(LucideIcons.check, size: 18, color: qy.accent)
+          ? QiaoyueBounceCheck(selected: true, color: qy.accent)
           : null,
       showChevron: !selected,
       onTap: () {

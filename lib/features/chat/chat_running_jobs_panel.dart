@@ -85,8 +85,8 @@ class ChatRunningJobsPanel extends ConsumerStatefulWidget {
 
 class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
-  static const _expandDuration = Duration(milliseconds: 200);
-  static const _collapseDuration = Duration(milliseconds: 160);
+  static const _expandDuration = AppMotion.expansionOpen;
+  static const _collapseDuration = AppMotion.expansionClose;
 
   late final AnimationController _expandController;
   late final CurvedAnimation _expandAnimation;
@@ -109,8 +109,8 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
     )..addStatusListener(_onAnimationStatusChanged);
     _expandAnimation = CurvedAnimation(
       parent: _expandController,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+      curve: AppMotion.criticalCurve,
+      reverseCurve: AppMotion.criticalCurve,
     );
   }
 
@@ -357,10 +357,17 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
                       ),
                     ),
                   ),
-                  Icon(
-                    _expanded ? LucideIcons.chevronDown : LucideIcons.chevronUp,
-                    size: 16,
-                    color: qy.ink2,
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0,
+                    duration: _reduceMotion
+                        ? Duration.zero
+                        : AppMotion.chevronBounce,
+                    curve: AppMotion.chevronCurve,
+                    child: Icon(
+                      LucideIcons.chevronUp,
+                      size: 16,
+                      color: qy.ink2,
+                    ),
                   ),
                 ],
               ),

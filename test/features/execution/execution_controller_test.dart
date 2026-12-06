@@ -248,7 +248,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(
       driver.confirmations.last!.expiresAtMs,
-      pending.expiresAt.millisecondsSinceEpoch,
+      pending.expiresAt!.millisecondsSinceEpoch,
     );
     driver.eventsController.add(
       NativeDecision('other', 'call', ConfirmationDecision.approve),

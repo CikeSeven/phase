@@ -8,6 +8,7 @@ import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/qiaoyue_colors.dart';
 import 'app_dialog.dart';
+import 'qiaoyue_motion.dart';
 
 /// 巧月水平虚线分隔符（`dashed` 颜色，dash=3, gap=3）。
 class QiaoyueDashedDivider extends StatelessWidget {
@@ -358,9 +359,12 @@ class QiaoyueSegmentedControl<T> extends StatelessWidget {
       options.indexWhere((o) => o.value == value),
     );
 
+    final disabled = onChanged == null;
+    final colorDuration = reduced ? Duration.zero : AppMotion.colorTransition;
+
     return Container(
       height: height,
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: qy.track,
         borderRadius: AppRadius.controlAll,
@@ -372,25 +376,27 @@ class QiaoyueSegmentedControl<T> extends StatelessWidget {
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: reduced
-                    ? Duration.zero
-                    : const Duration(milliseconds: 280),
+                duration: reduced ? Duration.zero : AppMotion.snapDuration,
                 curve: AppMotion.snapCurve,
                 left: selectedIndex * itemW,
                 top: 0,
                 bottom: 0,
                 width: itemW,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: qy.surface,
-                    borderRadius: BorderRadius.circular(9),
-                    boxShadow: [
-                      BoxShadow(
-                        color: qy.shadow.withValues(alpha: 0.08),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1),
-                      ),
-                    ],
+                child: AnimatedOpacity(
+                  duration: colorDuration,
+                  opacity: disabled ? 0 : 1,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: qy.surface,
+                      borderRadius: BorderRadius.circular(9),
+                      boxShadow: [
+                        BoxShadow(
+                          color: qy.shadow,
+                          blurRadius: 3,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -400,10 +406,10 @@ class QiaoyueSegmentedControl<T> extends StatelessWidget {
                     Expanded(
                       child: Semantics(
                         button: true,
-                        selected: option.value == value,
+                        selected: !disabled && option.value == value,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: onChanged == null
+                          onTap: disabled
                               ? null
                               : () => onChanged!(option.value),
                           child: Center(
@@ -411,19 +417,25 @@ class QiaoyueSegmentedControl<T> extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 6,
                               ),
-                              child: Text(
-                                option.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              child: AnimatedDefaultTextStyle(
+                                duration: colorDuration,
+                                curve: Curves.easeOut,
                                 style: TextStyle(
                                   fontSize: 13,
                                   height: 18 / 13,
-                                  fontWeight: option.value == value
+                                  fontWeight: !disabled && option.value == value
                                       ? FontWeight.w600
-                                      : FontWeight.w400,
-                                  color: option.value == value
-                                      ? qy.ink
-                                      : qy.ink2,
+                                      : FontWeight.w500,
+                                  color: disabled
+                                      ? qy.disFg
+                                      : (option.value == value
+                                            ? qy.ink
+                                            : qy.ink2),
+                                ),
+                                child: Text(
+                                  option.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             ),
@@ -640,87 +652,107 @@ class QiaoyueSaveBar extends StatelessWidget {
         : '$dirtyCount 处更改未保存';
     final canSave = !saving && errorCount == 0 && onSave != null;
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: qy.inkBtn,
-            borderRadius: AppRadius.panelAll,
-            boxShadow: [
-              BoxShadow(
-                color: qy.shadow,
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    if (errorCount > 0) ...[
-                      Icon(LucideIcons.circleAlert, size: 16, color: qy.err),
-                      const SizedBox(width: 6),
+    return QiaoyueReveal(
+      kind: QiaoyueRevealKind.card,
+      alignment: Alignment.bottomCenter,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+            decoration: BoxDecoration(
+              color: qy.inkBtn,
+              borderRadius: AppRadius.panelAll,
+              boxShadow: [
+                BoxShadow(
+                  color: qy.shadow,
+                  blurRadius: 28,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      if (errorCount > 0) ...[
+                        Icon(LucideIcons.circleAlert, size: 16, color: qy.err),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
+                        child: Text(
+                          statusText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            height: 20 / 14,
+                            fontWeight: FontWeight.w500,
+                            color: qy.onInkBtn,
+                            fontFeatures: QiaoyueTypography.tabularFeatures,
+                          ),
+                        ),
+                      ),
                     ],
-                    Flexible(
-                      child: Text(
-                        statusText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: qy.onInkBtn,
-                          fontFeatures: QiaoyueTypography.tabularFeatures,
+                  ),
+                ),
+                if (onDiscard != null) ...[
+                  TextButton(
+                    onPressed: saving ? null : onDiscard,
+                    style: TextButton.styleFrom(
+                      foregroundColor: qy.onInkBtn.withValues(alpha: 0.8),
+                      minimumSize: const Size(44, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: AppRadius.innerAll,
+                      ),
+                    ),
+                    child: const Text(
+                      '放弃',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                Material(
+                  color: canSave
+                      ? qy.surface
+                      : qy.onInkBtn.withValues(alpha: 0.16),
+                  borderRadius: AppRadius.innerAll,
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: canSave ? onSave : null,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        child: Center(
+                          child: Text(
+                            saving ? '保存中…' : saveLabel,
+                            style: TextStyle(
+                              fontSize: 14,
+                              height: 20 / 14,
+                              fontWeight: FontWeight.w600,
+                              color: canSave
+                                  ? qy.ink
+                                  : qy.onInkBtn.withValues(alpha: 0.45),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              if (onDiscard != null) ...[
-                TextButton(
-                  onPressed: saving ? null : onDiscard,
-                  style: TextButton.styleFrom(
-                    foregroundColor: qy.onInkBtn.withValues(alpha: 0.8),
-                    minimumSize: const Size(44, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
-                  child: const Text('放弃'),
                 ),
-                const SizedBox(width: 4),
               ],
-              Material(
-                color: canSave
-                    ? qy.surface
-                    : qy.onInkBtn.withValues(alpha: 0.16),
-                borderRadius: AppRadius.innerAll,
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: canSave ? onSave : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      saving ? '保存中…' : saveLabel,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: canSave
-                            ? qy.ink
-                            : qy.onInkBtn.withValues(alpha: 0.45),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -811,12 +843,13 @@ class QiaoyueStatusBanner extends StatelessWidget {
   }
 }
 
-/// 巧月空状态丝线曲线 + 茜色结插画（支持 620ms 描边入场动画）。
+/// 巧月空状态丝线曲线 + 茜色结插画（严格还原 Prototype SVG 路径与分阶段动效：
+/// 左茜线 620ms 缓出描边 → 410ms 起茜结 420ms 回弹弹出 → 490ms 起右丝线 500ms 缓出描边）。
 class QiaoyueThreadEmptyArtwork extends StatefulWidget {
   const QiaoyueThreadEmptyArtwork({
     super.key,
-    this.width = 170,
-    this.height = 110,
+    this.width = 150,
+    this.height = 96,
   });
 
   final double width;
@@ -831,7 +864,7 @@ class _QiaoyueThreadEmptyArtworkState extends State<QiaoyueThreadEmptyArtwork>
     with SingleTickerProviderStateMixin {
   late final _controller = AnimationController(
     vsync: this,
-    duration: AppMotion.emptyThreadDraw,
+    duration: AppMotion.emptyTotalDraw,
   );
 
   @override
@@ -861,9 +894,9 @@ class _QiaoyueThreadEmptyArtworkState extends State<QiaoyueThreadEmptyArtwork>
           animation: _controller,
           builder: (_, _) => CustomPaint(
             painter: _ThreadArtworkPainter(
-              progress: Curves.easeOut.transform(_controller.value),
+              elapsedMs:
+                  _controller.value * AppMotion.emptyTotalDraw.inMilliseconds,
               accent: qy.accent,
-              halo: qy.halo,
               thread: qy.thread,
             ),
           ),
@@ -875,15 +908,13 @@ class _QiaoyueThreadEmptyArtworkState extends State<QiaoyueThreadEmptyArtwork>
 
 class _ThreadArtworkPainter extends CustomPainter {
   const _ThreadArtworkPainter({
-    required this.progress,
+    required this.elapsedMs,
     required this.accent,
-    required this.halo,
     required this.thread,
   });
 
-  final double progress;
+  final double elapsedMs;
   final Color accent;
-  final Color halo;
   final Color thread;
 
   @override
@@ -891,13 +922,14 @@ class _ThreadArtworkPainter extends CustomPainter {
     final sx = size.width / 170;
     final sy = size.height / 110;
 
+    // 严格对应 Prototype viewBox="0 0 170 110" 两条路径与圆结坐标。
     final leftPath = Path()
-      ..moveTo(4 * sx, 86 * sy)
-      ..cubicTo(36 * sx, 84 * sy, 48 * sx, 28 * sy, 84 * sx, 48 * sy);
+      ..moveTo(2 * sx, 4 * sy)
+      ..cubicTo(72 * sx, 4 * sy, 26 * sx, 96 * sy, 112 * sx, 96 * sy);
 
     final rightPath = Path()
-      ..moveTo(84 * sx, 48 * sy)
-      ..cubicTo(118 * sx, 68 * sy, 134 * sx, 22 * sy, 166 * sx, 26 * sy);
+      ..moveTo(124 * sx, 96 * sy)
+      ..cubicTo(140 * sx, 96 * sy, 150 * sx, 90 * sy, 160 * sx, 80 * sy);
 
     final accentPaint = Paint()
       ..color = accent
@@ -921,26 +953,49 @@ class _ThreadArtworkPainter extends CustomPainter {
       }
     }
 
-    drawPartial(leftPath, accentPaint, progress * 2);
-    drawPartial(rightPath, threadPaint, (progress - 0.5) * 2);
+    final leftRaw = (elapsedMs / AppMotion.emptyThreadDraw.inMilliseconds)
+        .clamp(0.0, 1.0);
+    drawPartial(
+      leftPath,
+      accentPaint,
+      AppMotion.lineOutCurve.transform(leftRaw),
+    );
 
-    if (progress >= 0.45) {
-      final knotT = ((progress - 0.45) / 0.25).clamp(0.0, 1.0);
-      final center = Offset(84 * sx, 48 * sy);
-      canvas.drawCircle(center, 10 * knotT, Paint()..color = halo);
-      canvas.drawCircle(center, 4.5 * knotT, Paint()..color = accent);
+    final rightStart = AppMotion.emptyRightDelay.inMilliseconds;
+    final rightRaw =
+        ((elapsedMs - rightStart) / AppMotion.emptyRightDraw.inMilliseconds)
+            .clamp(0.0, 1.0);
+    if (rightRaw > 0) {
+      drawPartial(
+        rightPath,
+        threadPaint,
+        AppMotion.lineOutCurve.transform(rightRaw),
+      );
+    }
+
+    final knotStart = AppMotion.emptyKnotDelay.inMilliseconds;
+    final knotRaw = ((elapsedMs - knotStart) / AppMotion.knotPop.inMilliseconds)
+        .clamp(0.0, 1.0);
+    if (knotRaw > 0) {
+      final scale = 0.2 + 0.8 * AppMotion.bounceCurve.transform(knotRaw);
+      final alpha = Curves.easeOut.transform((knotRaw * 2.5).clamp(0.0, 1.0));
+      final center = Offset(118 * sx, 96 * sy);
+      canvas.drawCircle(
+        center,
+        6 * ((sx + sy) / 2) * scale,
+        Paint()..color = accent.withValues(alpha: alpha),
+      );
     }
   }
 
   @override
   bool shouldRepaint(_ThreadArtworkPainter old) =>
-      old.progress != progress ||
+      old.elapsedMs != elapsedMs ||
       old.accent != accent ||
-      old.halo != halo ||
       old.thread != thread;
 }
 
-/// 1.6s 线性微光文字（思考中 / 工具运行中状态文案）。
+/// 1.6s 线性微光文字（思考中 / 工具运行中状态文案；默认 ink2 → accent → ink2）。
 class QiaoyueShimmerText extends StatefulWidget {
   const QiaoyueShimmerText(
     this.text, {
@@ -985,10 +1040,10 @@ class _QiaoyueShimmerTextState extends State<QiaoyueShimmerText>
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final base = widget.baseColor ?? widget.style.color ?? qy.accent;
-    final hi = widget.highlightColor ?? qy.thread;
+    final base = widget.baseColor ?? qy.ink2;
+    final hi = widget.highlightColor ?? qy.accent;
     if (AppMotion.reduce(context)) {
-      return Text(widget.text, style: widget.style.copyWith(color: base));
+      return Text(widget.text, style: widget.style.copyWith(color: hi));
     }
     return AnimatedBuilder(
       animation: _controller,
@@ -1009,7 +1064,7 @@ class _QiaoyueShimmerTextState extends State<QiaoyueShimmerText>
   }
 }
 
-/// 工具运行中的 3 条横向骨架条（1.3s 扫光）。
+/// 工具运行中的 3 条横向骨架条（12dp 高、圆角 8、宽 92%/82%/64%，1.3s 扫光）。
 class QiaoyueSkeletonBars extends StatefulWidget {
   const QiaoyueSkeletonBars({super.key, this.lines = 3});
 
@@ -1046,7 +1101,7 @@ class _QiaoyueSkeletonBarsState extends State<QiaoyueSkeletonBars>
   Widget build(BuildContext context) {
     final qy = context.qy;
     final reduced = AppMotion.reduce(context);
-    const widths = [0.92, 0.78, 0.56];
+    const widths = [0.92, 0.82, 0.64];
     return AnimatedBuilder(
       animation: _controller,
       builder: (_, _) => Column(
@@ -1057,16 +1112,16 @@ class _QiaoyueSkeletonBarsState extends State<QiaoyueSkeletonBars>
             FractionallySizedBox(
               widthFactor: widths[i % widths.length],
               child: Container(
-                height: 10,
+                height: 12,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(5),
-                  color: reduced ? qy.track : null,
+                  borderRadius: AppRadius.tagAll,
+                  color: reduced ? qy.code : null,
                   gradient: reduced
                       ? null
                       : LinearGradient(
                           begin: Alignment(-1.5 + _controller.value * 3, 0),
                           end: Alignment(-0.5 + _controller.value * 3, 0),
-                          colors: [qy.track, qy.code, qy.track],
+                          colors: [qy.code, qy.track, qy.code],
                         ),
                 ),
               ),

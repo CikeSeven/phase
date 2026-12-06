@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_scaffold.dart';
@@ -123,60 +124,72 @@ class _ThemeRadioCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final reduced = AppMotion.reduce(context);
     return Semantics(
       selected: selected,
       button: true,
       label: themeModeLabel(mode),
-      child: Material(
-        color: qy.surface,
-        shape: RoundedRectangleBorder(
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : AppMotion.colorTransition,
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: qy.surface,
           borderRadius: AppRadius.panelAll,
-          side: BorderSide(
+          border: Border.all(
             color: selected ? qy.ink : qy.line,
             width: selected ? 2 : 1,
           ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ExcludeSemantics(child: ThemePreview(mode: mode, height: 120)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: qy.surface,
-                        border: Border.all(
-                          color: selected ? qy.ink : qy.outline,
-                          width: selected ? 6 : 2,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ExcludeSemantics(
+                    child: ThemePreview(mode: mode, height: 120),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      AnimatedContainer(
+                        duration: reduced
+                            ? Duration.zero
+                            : AppMotion.snapDuration,
+                        curve: AppMotion.snapCurve,
+                        width: 20,
+                        height: 20,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: qy.surface,
+                          border: Border.all(
+                            color: selected ? qy.ink : qy.outline,
+                            width: selected ? 6 : 2,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        themeModeLabel(mode),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 18 / 13,
-                          fontWeight: FontWeight.w600,
-                          color: qy.ink,
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          themeModeLabel(mode),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 18 / 13,
+                            fontWeight: FontWeight.w600,
+                            color: qy.ink,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),

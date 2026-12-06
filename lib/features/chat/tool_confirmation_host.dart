@@ -1,19 +1,83 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-
-import '../../core/theme/app_motion.dart';
-import '../../core/widgets/app_option_sheet.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_motion.dart';
+import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../execution/execution_controller.dart';
 import '../tools/tool_executor.dart';
 import 'tool_confirmation_sheet.dart';
 
-/// 应用级展示端：路由与生命周期变化只移交展示权，不决定/重置待确认动作。
+/// 供消息列表内工具卡片与运行状态条直接执行授权决定或打开完整详情底板。
+class ToolConfirmationActions {
+  const ToolConfirmationActions({
+    required this.openSheet,
+    required this.allowOnce,
+    required this.allowForRun,
+    required this.reject,
+    required this.stopRun,
+    required this.activeConfirmation,
+    required this.visibleCardIds,
+    required this.isCardVisible,
+  });
+
+  final VoidCallback openSheet;
+  final bool Function(String runId, String toolCallId) allowOnce;
+  final bool Function(String runId, String toolCallId) allowForRun;
+  final bool Function(String runId, String toolCallId) reject;
+  final void Function(String runId) stopRun;
+  final ToolConfirmationRequest? activeConfirmation;
+  final Set<String> visibleCardIds;
+  final bool Function(String toolCallId) isCardVisible;
+}
+
+/// 标记当前页面已承载行内工具确认卡片（如聊天页）：处于前台时不自动弹出全屏确认底板，
+/// 仅在用户主动点「详情」或离开聊天页时才以底部面板承接。
+class ToolConfirmationInlineScope extends StatefulWidget {
+  const ToolConfirmationInlineScope({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  State<ToolConfirmationInlineScope> createState() =>
+      _ToolConfirmationInlineScopeState();
+}
+
+class _ToolConfirmationInlineScopeState
+    extends State<ToolConfirmationInlineScope> {
+  _ToolConfirmationHostState? _host;
+  bool _active = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final host = ToolConfirmationHost._hostOf(context);
+    final active = TickerMode.valuesOf(context).enabled;
+    if (!identical(_host, host)) {
+      _host?.setInlineSurfaceActive(this, false);
+      _host = host;
+      _active = false;
+    }
+    if (_active != active) {
+      _active = active;
+      _host?.setInlineSurfaceActive(this, active);
+    }
+  }
+
+  @override
+  void dispose() {
+    _host?.setInlineSurfaceActive(this, false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// 应用级展示端：聊天页内优先在消息列表卡片直接确认，仅在点「详情」或离开聊天页时弹底板。
 class ToolConfirmationHost extends ConsumerStatefulWidget {
   const ToolConfirmationHost({
     required this.navigatorKey,
@@ -23,9 +87,25 @@ class ToolConfirmationHost extends ConsumerStatefulWidget {
   final GlobalKey<NavigatorState> navigatorKey;
   final Widget child;
 
-  static VoidCallback? reopenOf(BuildContext context) => context
+  static ToolConfirmationActions? actionsOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<_ConfirmationPresentation>()
-      ?.reopen;
+      ?.actions;
+
+  static VoidCallback? reopenOf(BuildContext context) =>
+      actionsOf(context)?.openSheet;
+
+  /// 由正在视口中渲染的待确认工具卡片登记，避免顶部状态条重复提示。
+  static void Function(String? toolCallId)? inlineCardReporterOf(
+    BuildContext context,
+    Object token,
+  ) {
+    final host = _hostOf(context);
+    if (host == null) return null;
+    return (toolCallId) => host.setInlineCardVisible(token, toolCallId);
+  }
+
+  static _ToolConfirmationHostState? _hostOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_ConfirmationPresentation>()?.host;
 
   @override
   ConsumerState<ToolConfirmationHost> createState() =>
@@ -37,6 +117,11 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
   ModalBottomSheetRoute<ToolConfirmationOutcome>? _route;
   ToolConfirmationRequest? _shown;
   String? _dismissedId;
+  bool _manualOpen = false;
+  final Set<Object> _inlineSurfaces = {};
+  final Map<Object, String> _visibleCards = {};
+  Set<String> _visibleCardIds = const {};
+  bool _visibleCardNotifyScheduled = false;
 
   @override
   void initState() {
@@ -73,11 +158,46 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     super.dispose();
   }
 
+  void setInlineSurfaceActive(Object token, bool active) {
+    final changed = active
+        ? _inlineSurfaces.add(token)
+        : _inlineSurfaces.remove(token);
+    if (changed) _scheduleSync();
+  }
+
+  void setInlineCardVisible(Object token, String? toolCallId) {
+    final prev = _visibleCards[token];
+    if (prev == toolCallId) return;
+    if (toolCallId == null) {
+      _visibleCards.remove(token);
+    } else {
+      _visibleCards[token] = toolCallId;
+    }
+    if (_visibleCardNotifyScheduled) return;
+    _visibleCardNotifyScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _visibleCardNotifyScheduled = false;
+      if (!mounted) return;
+      final next = Set<String>.unmodifiable(_visibleCards.values);
+      if (_sameSet(next, _visibleCardIds)) return;
+      setState(() => _visibleCardIds = next);
+    });
+  }
+
+  static bool _sameSet(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.containsAll(b);
+
   void _scheduleSync() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _sync();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _openSheet() {
+    _dismissedId = null;
+    _manualOpen = true;
+    _scheduleSync();
   }
 
   void _sync() {
@@ -87,21 +207,27 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
       final old = _route!;
       _route = null;
       _shown = null;
+      _manualOpen = false;
       if (old.isCurrent) {
         old.navigator?.pop();
       } else if (old.isActive) {
         old.navigator?.removeRoute(old);
       }
     }
-    if (request == null ||
-        _route != null ||
-        request.record.id == _dismissedId) {
+    if (request == null || _route != null) {
+      return;
+    }
+    // 聊天页处于前台时由消息列表卡片直接承接确认，仅在主动点「详情」或处于非聊天页时弹底板。
+    final inChatInline = _inlineSurfaces.isNotEmpty;
+    if (!_manualOpen && (inChatInline || request.record.id == _dismissedId)) {
       return;
     }
     final navigator = widget.navigatorKey.currentState;
     if (navigator == null) return;
+    _manualOpen = false;
     FocusManager.instance.primaryFocus?.unfocus();
     final route = AppOptionSheetRoute<ToolConfirmationOutcome>(
+      backgroundColor: Colors.transparent,
       builder: (_) => ToolConfirmationSheet(request: request),
       sheetAnimationStyle: AppMotion.sheetStyle(navigator.context),
       barrierLabel: MaterialLocalizations.of(navigator.context)
@@ -150,6 +276,9 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
 
   @override
   Widget build(BuildContext context) {
+    final activeConfirmation = ref.watch(
+      executionControllerProvider.select((state) => state.confirmation),
+    );
     ref.listen(
       executionControllerProvider.select(
         (state) => (
@@ -159,6 +288,9 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
         ),
       ),
       (previous, next) {
+        if (previous?.confirmation?.record.id != next.confirmation?.record.id) {
+          _manualOpen = false;
+        }
         _scheduleSync();
         if (next.failure != null &&
             !identical(previous?.failure, next.failure)) {
@@ -174,20 +306,40 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
         }
       },
     );
+    final controller = ref.read(executionControllerProvider.notifier);
     return _ConfirmationPresentation(
-      reopen: () {
-        _dismissedId = null;
-        _scheduleSync();
-      },
+      host: this,
+      actions: ToolConfirmationActions(
+        openSheet: _openSheet,
+        allowOnce: (runId, toolCallId) =>
+            controller.decide(runId, toolCallId, ToolDecision.approved),
+        allowForRun: (runId, toolCallId) =>
+            controller.decide(runId, toolCallId, ToolDecision.approvedForRun),
+        reject: (runId, toolCallId) =>
+            controller.decide(runId, toolCallId, ToolDecision.rejected),
+        stopRun: controller.stopRun,
+        activeConfirmation: activeConfirmation,
+        visibleCardIds: _visibleCardIds,
+        isCardVisible: (toolCallId) => _visibleCards.containsValue(toolCallId),
+      ),
       child: widget.child,
     );
   }
 }
 
 class _ConfirmationPresentation extends InheritedWidget {
-  const _ConfirmationPresentation({required this.reopen, required super.child});
-  final VoidCallback reopen;
+  const _ConfirmationPresentation({
+    required this.host,
+    required this.actions,
+    required super.child,
+  });
+
+  final _ToolConfirmationHostState host;
+  final ToolConfirmationActions actions;
 
   @override
-  bool updateShouldNotify(_ConfirmationPresentation oldWidget) => false;
+  bool updateShouldNotify(_ConfirmationPresentation oldWidget) =>
+      oldWidget.actions.activeConfirmation?.record.id !=
+          actions.activeConfirmation?.record.id ||
+      !identical(oldWidget.actions.visibleCardIds, actions.visibleCardIds);
 }

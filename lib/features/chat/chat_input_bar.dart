@@ -47,8 +47,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     AppSpacing.xs,
     AppSpacing.xs,
   );
-  static const _panelExpandDuration = Duration(milliseconds: 220);
-  static const _panelCollapseDuration = Duration(milliseconds: 170);
+  static const _panelExpandDuration = AppMotion.expansionOpen;
+  static const _panelCollapseDuration = AppMotion.expansionClose;
 
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
@@ -73,8 +73,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     );
     _panelAnimation = CurvedAnimation(
       parent: _panelController,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+      curve: AppMotion.criticalCurve,
+      reverseCurve: AppMotion.criticalCurve,
     );
   }
 
@@ -185,10 +185,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       onPressed: _submitting ? null : _toggleActionPanel,
       icon: AnimatedRotation(
         turns: _panelOpen ? 0.125 : 0,
-        duration: reducedMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
+        duration: reducedMotion ? Duration.zero : AppMotion.chevronBounce,
+        curve: AppMotion.chevronCurve,
         child: const Icon(LucideIcons.plus, size: 21),
       ),
     );

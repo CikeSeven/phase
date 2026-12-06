@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -5,8 +7,9 @@ import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 
-/// 巧月发送 / 停止按钮：44×44 圆角 12；可发与运行态皆为墨底 `inkBtn`/`onInkBtn`，禁用态为 `disBg`/`disFg`。
-class ChatSendButton extends StatelessWidget {
+/// 巧月发送 / 停止按钮：44×44 圆角 12；可发与运行态为墨底 `inkBtn`/`onInkBtn`，禁用态为 `disBg`/`disFg`；
+/// 发送箭头与停止方块以 420ms 回弹弹簧同步双向旋缩切换（±90° + 0.4↔1.0）+ 200ms 透明度交叉。
+class ChatSendButton extends StatefulWidget {
   const ChatSendButton({
     required this.isGenerating,
     required this.onPressed,
@@ -16,66 +19,142 @@ class ChatSendButton extends StatelessWidget {
   final bool isGenerating;
   final VoidCallback? onPressed;
 
+  @override
+  State<ChatSendButton> createState() => _ChatSendButtonState();
+}
+
+class _ChatSendButtonState extends State<ChatSendButton>
+    with SingleTickerProviderStateMixin {
   static const _surfaceSize = 44.0;
+
+  late final AnimationController _swap = AnimationController(
+    vsync: this,
+    duration: AppMotion.toggleBounce,
+    reverseDuration: AppMotion.toggleBounce,
+    value: widget.isGenerating ? 1 : 0,
+  );
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = AppMotion.reduce(context);
+    if (_reduced) _swap.value = widget.isGenerating ? 1 : 0;
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatSendButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isGenerating == oldWidget.isGenerating) return;
+    if (_reduced) {
+      _swap.value = widget.isGenerating ? 1 : 0;
+    } else if (widget.isGenerating) {
+      _swap.forward();
+    } else {
+      _swap.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _swap.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final reduced = AppMotion.reduce(context);
-    final enabled = onPressed != null;
-
+    final enabled = widget.onPressed != null;
     final bg = enabled ? qy.inkBtn : qy.disBg;
     final fg = enabled ? qy.onInkBtn : qy.disFg;
-
-    final icon = isGenerating
-        ? Container(
-            key: const ValueKey(true),
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(
-              color: fg,
-              borderRadius: BorderRadius.circular(3),
-            ),
-          )
-        : Icon(
-            LucideIcons.arrowUp,
-            key: const ValueKey(false),
-            size: 20,
-            color: fg,
-          );
+    final colorDuration = _reduced ? Duration.zero : AppMotion.colorTransition;
 
     return Tooltip(
-      message: isGenerating ? '停止生成' : '发送',
+      message: widget.isGenerating ? '停止生成' : '发送',
       child: Semantics(
         button: true,
         enabled: enabled,
-        label: isGenerating ? '停止生成' : '发送',
-        child: Material(
-          color: bg,
-          borderRadius: AppRadius.controlAll,
+        label: widget.isGenerating ? '停止生成' : '发送',
+        child: AnimatedContainer(
+          duration: colorDuration,
+          curve: Curves.easeOut,
+          width: _surfaceSize,
+          height: _surfaceSize,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: AppRadius.controlAll,
+          ),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            child: SizedBox.square(
-              dimension: _surfaceSize,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: widget.onPressed,
               child: Center(
                 child: ExcludeSemantics(
-                  child: reduced
-                      ? icon
-                      : AnimatedSwitcher(
-                          duration: AppMotion.effects,
-                          transitionBuilder: (child, anim) => FadeTransition(
-                            opacity: anim,
-                            child: RotationTransition(
-                              turns: Tween<double>(
-                                begin: 0.88,
-                                end: 1.0,
-                              ).animate(anim),
-                              child: child,
+                  child: AnimatedBuilder(
+                    animation: _swap,
+                    builder: (context, _) {
+                      final raw = _swap.value;
+                      // 图标透明度 200ms 交叉；旋缩严格对齐 Prototype 420ms bounceCurve。
+                      final arrowOpacity = Curves.easeOut.transform(
+                        (1 - raw * (420 / 200)).clamp(0.0, 1.0),
+                      );
+                      final stopOpacity = Curves.easeOut.transform(
+                        (raw * (420 / 200)).clamp(0.0, 1.0),
+                      );
+                      final spring = _reduced
+                          ? raw
+                          : (_swap.status == AnimationStatus.reverse
+                                ? 1 - AppMotion.bounceCurve.transform(1 - raw)
+                                : AppMotion.bounceCurve.transform(raw));
+
+                      final arrowScale = (1.0 - 0.6 * spring).clamp(0.01, 1.5);
+                      final arrowAngle = -math.pi / 2 * spring;
+                      final stopScale = (0.4 + 0.6 * spring).clamp(0.01, 1.5);
+                      final stopAngle = math.pi / 2 * (1 - spring);
+
+                      return Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          if (arrowOpacity > 0.001)
+                            Opacity(
+                              opacity: arrowOpacity,
+                              child: Transform.rotate(
+                                angle: arrowAngle,
+                                child: Transform.scale(
+                                  scale: arrowScale,
+                                  child: Icon(
+                                    LucideIcons.arrowUp,
+                                    key: const ValueKey(false),
+                                    size: 20,
+                                    color: fg,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                          child: icon,
-                        ),
+                          if (stopOpacity > 0.001)
+                            Opacity(
+                              opacity: stopOpacity,
+                              child: Transform.rotate(
+                                angle: stopAngle,
+                                child: Transform.scale(
+                                  scale: stopScale,
+                                  child: Container(
+                                    key: const ValueKey(true),
+                                    width: 12,
+                                    height: 12,
+                                    decoration: BoxDecoration(
+                                      color: fg,
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

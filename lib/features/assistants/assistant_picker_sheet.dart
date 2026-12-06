@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_radius.dart';
@@ -9,6 +8,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
 import '../chat/chat_controller.dart';
@@ -131,9 +131,7 @@ class _AssistantOption extends StatelessWidget {
         ),
         title: assistant.name,
         subtitle: prompt.isEmpty ? '未设置系统提示词' : prompt,
-        trailing: selected
-            ? Icon(LucideIcons.check, size: 18, color: qy.accent)
-            : null,
+        trailing: QiaoyueBounceCheck(selected: selected, color: qy.accent),
         showChevron: false,
         onTap: onTap,
       ),

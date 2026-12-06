@@ -76,6 +76,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
         final videoModel = videoRepo.read()?.target.modelId;
         return AppSheet(
           title: '图像与视频',
+          scrollableChild: false,
+          fitContent: true,
           child: QiaoyueGroupedCard(
             children: [
               QiaoyueSettingsRow(

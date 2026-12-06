@@ -9,6 +9,7 @@ import 'app_bottom_bar.dart';
 import 'app_card_dialog.dart';
 import 'app_dialog.dart';
 import 'app_top_bar.dart';
+import 'qiaoyue_primitives.dart';
 
 export 'app_top_bar.dart';
 
@@ -133,7 +134,9 @@ class AppScaffold extends StatelessWidget {
             ? null
             : Padding(
                 padding: EdgeInsets.only(bottom: media?.viewInsets.bottom ?? 0),
-                child: bar is AppBottomBar ? bar : AppBottomBar(child: bar),
+                child: bar is AppBottomBar || bar is QiaoyueSaveBar
+                    ? bar
+                    : AppBottomBar(child: bar),
               ),
         floatingActionButton: floatingActionButton,
       ),

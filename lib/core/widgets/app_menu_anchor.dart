@@ -7,7 +7,8 @@ import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 
-/// SDK MenuAnchor 的展开时长固定为 500ms，使用官方底层锚点定制短过渡。
+/// 巧月锚点菜单：展开 420ms 回弹弹簧（缩放 0.92→1 + 10dp 位移）+ 120ms 淡入；
+/// 收起 240ms 临界阻尼（不回弹）+ 120ms 淡出。
 class AppMenuAnchor extends StatefulWidget {
   const AppMenuAnchor({
     required this.controller,
@@ -33,7 +34,7 @@ class AppMenuAnchor extends StatefulWidget {
   final VoidCallback? onClose;
   final ValueChanged<AnimationStatus>? onAnimationStatusChanged;
 
-  /// 替换默认表面并自行处理淡入；玻璃可在不包裹背景采样层的情况下过渡。
+  /// 替换默认表面并接收夹紧透明度动画（0..1，不会超调）。
   final Widget Function(
     BuildContext context,
     Animation<double> animation,
@@ -52,10 +53,16 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
     duration: AppMotion.menuOpen,
     reverseDuration: AppMotion.menuClose,
   )..addStatusListener(_statusChanged);
-  late final _progress = CurvedAnimation(
+  late final _transform = CurvedAnimation(
     parent: _animation,
     curve: AppMotion.menuCurve,
     reverseCurve: AppMotion.menuReverseCurve,
+  );
+  // 120ms 淡入 / 120ms 淡出，夹紧 [0, 1] 避免回弹超调触发 Opacity 断言。
+  late final _opacity = CurvedAnimation(
+    parent: _animation,
+    curve: const Interval(0, 120 / 420, curve: Curves.easeOut),
+    reverseCurve: const Interval(0.5, 1.0, curve: Curves.easeIn),
   );
   final _menuFocus = FocusScopeNode();
   final _scroll = ScrollController();
@@ -153,7 +160,8 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
   @override
   void dispose() {
     _hideOverlay = null;
-    _progress.dispose();
+    _transform.dispose();
+    _opacity.dispose();
     _animation.dispose();
     _menuFocus.dispose();
     _scroll.dispose();
@@ -195,7 +203,7 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
     );
     final bounds = screen.deflate(AppSpacing.s);
     final layout = _MenuLayout(
-      progress: _progress,
+      progress: _transform,
       anchor: info.anchorRect,
       bounds: bounds,
       alignment: style.alignment ?? AlignmentDirectional.bottomStart,
@@ -224,10 +232,7 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
                     child: FocusScope(
                       node: _menuFocus,
                       skipTraversal: true,
-                      child: ClipRect(
-                        clipper: _MenuRevealClipper(layout),
-                        child: _shortcuts(_buildPanel(theme, style)),
-                      ),
+                      child: _shortcuts(_buildPanel(theme, style)),
                     ),
                   ),
                 ),
@@ -264,7 +269,7 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
       ),
     );
     final surface =
-        widget.surfaceBuilder?.call(context, _progress, content) ??
+        widget.surfaceBuilder?.call(context, _opacity, content) ??
         Material(
           color:
               style.backgroundColor?.resolve({}) ??
@@ -275,14 +280,14 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
           elevation: style.elevation?.resolve({}) ?? 2,
           shape:
               style.shape?.resolve({}) ??
-              const RoundedRectangleBorder(borderRadius: AppRadius.largeAll),
+              const RoundedRectangleBorder(borderRadius: AppRadius.cardAll),
           clipBehavior: Clip.antiAlias,
           child: content,
         );
     Widget panel = RepaintBoundary(child: IntrinsicWidth(child: surface));
     if (widget.surfaceBuilder == null) {
       panel = FadeTransition(
-        opacity: _progress,
+        opacity: _opacity,
         alwaysIncludeSemantics: true,
         child: panel,
       );
@@ -365,7 +370,7 @@ class _MenuLayout extends FlowDelegate {
     Size(math.max(0, bounds.width), math.max(0, bounds.height)),
   );
 
-  Offset _positionFor(Size childSize) {
+  ({Offset origin, bool openedAbove}) _resolve(Size childSize) {
     final rtl = direction == TextDirection.rtl;
     final directionalOffset = alignment is AlignmentDirectional && rtl
         ? Offset(-offset.dx, offset.dy)
@@ -375,10 +380,13 @@ class _MenuLayout extends FlowDelegate {
         : anchor.topLeft + position!;
     var x = origin.dx - (rtl && position == null ? childSize.width : 0);
     var y = origin.dy;
+    var openedAbove = false;
     if (position == null && y + childSize.height > bounds.bottom) {
       y = anchor.top - childSize.height - offset.dy;
+      openedAbove = true;
     } else if (position == null && y < bounds.top) {
       y = anchor.bottom + offset.dy;
+      openedAbove = false;
     }
     x = x.clamp(
       bounds.left,
@@ -388,15 +396,20 @@ class _MenuLayout extends FlowDelegate {
       bounds.top,
       math.max(bounds.top, bounds.bottom - childSize.height),
     );
-    return Offset(x, y);
+    return (origin: Offset(x, y), openedAbove: openedAbove);
   }
 
   @override
   void paintChildren(FlowPaintingContext context) {
-    final origin = _positionFor(context.getChildSize(0)!);
+    final childSize = context.getChildSize(0)!;
+    final resolved = _resolve(childSize);
+    final origin = resolved.origin;
     final pivot = position == null ? anchor.center : anchor.topLeft + position!;
-    final scale = 0.90 + 0.10 * progress.value;
-    final translated = origin + (pivot - origin) * (1 - scale);
+    final t = progress.value;
+    final scale = 0.92 + 0.08 * t;
+    final slideY = (resolved.openedAbove ? 10.0 : -10.0) * (1 - t);
+    final translated =
+        origin + (pivot - origin) * (1 - scale) + Offset(0, slideY);
     context.paintChild(
       0,
       transform: Matrix4.translationValues(translated.dx, translated.dy, 0)
@@ -417,41 +430,4 @@ class _MenuLayout extends FlowDelegate {
       offset != oldDelegate.offset ||
       position != oldDelegate.position ||
       direction != oldDelegate.direction;
-}
-
-class _MenuRevealClipper extends CustomClipper<Rect> {
-  _MenuRevealClipper(this.layout) : super(reclip: layout.progress);
-
-  final _MenuLayout layout;
-
-  @override
-  Rect getClip(Size size) {
-    final trigger = layout.position == null
-        ? layout.anchor.center
-        : layout.anchor.topLeft + layout.position!;
-    final local = trigger - layout._positionFor(size);
-    final startSize = Size(size.width * .52, math.min(36.0, size.height));
-    final start =
-        Offset(
-          (local.dx - startSize.width / 2).clamp(
-            0,
-            size.width - startSize.width,
-          ),
-          (local.dy - startSize.height / 2).clamp(
-            0,
-            size.height - startSize.height,
-          ),
-        ) &
-        startSize;
-    // 展开后给 Material 阴影留出边缘。
-    return Rect.lerp(
-      start,
-      (Offset.zero & size).inflate(16),
-      layout.progress.value,
-    )!;
-  }
-
-  @override
-  bool shouldReclip(_MenuRevealClipper oldClipper) =>
-      layout.shouldRepaint(oldClipper.layout);
 }

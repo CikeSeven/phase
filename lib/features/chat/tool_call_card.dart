@@ -108,6 +108,7 @@ class ToolCallCard extends ConsumerWidget {
       bottomLine: effectiveBottom,
       knot: _knotFor(record.status, activeTurn),
       knotY: isElevated ? 23 : 18,
+      animateEntrance: activeTurn,
       child: card,
     );
   }

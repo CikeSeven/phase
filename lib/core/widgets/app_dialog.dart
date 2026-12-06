@@ -43,10 +43,12 @@ class _AppDialogRoute<T> extends DialogRoute<T> {
   final bool reduced;
   @override
   Duration get transitionDuration =>
-      reduced ? Duration.zero : AppMotion.sheetOpen;
+      reduced ? Duration.zero : AppMotion.cardBounce;
   @override
   Duration get reverseTransitionDuration =>
-      reduced ? Duration.zero : AppMotion.sheetClose;
+      reduced ? Duration.zero : AppMotion.menuClose;
+  @override
+  Curve get barrierCurve => const Interval(0, 0.5, curve: Curves.easeOut);
   @override
   Widget buildTransitions(
     BuildContext context,

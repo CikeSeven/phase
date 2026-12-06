@@ -319,9 +319,13 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
         val pending = confirmation
         approval?.visibility = if (pending != null && !finished) View.VISIBLE else View.GONE
         if (pending != null) {
-            val seconds = ((pending.expiresAtMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
             val scope = if (pending.applicationOperationsForRun) "本轮应用操作" else "本次动作"
-            approvalLabel?.text = "确认$scope · $seconds 秒"
+            approvalLabel?.text = if (pending.expiresAtMs > 0L) {
+                val seconds = ((pending.expiresAtMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+                "确认$scope · $seconds 秒"
+            } else {
+                "确认$scope"
+            }
             val detail = "${pending.summary}\n目标：${pending.targetLabel ?: "选定 App"}\n执行通道：Android\n${JSONObject(pending.arguments).toString(2)}"
             if (approvalBody?.text?.toString() != detail) approvalBody?.text = detail
             allowButton?.text = if (pending.applicationOperationsForRun) "允许本轮操作应用" else "允许一次"

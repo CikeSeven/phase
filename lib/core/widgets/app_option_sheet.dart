@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_motion.dart';
-import 'app_popup_transition.dart';
+import '../theme/qiaoyue_colors.dart';
 
 Future<T?> showAppOptionSheet<T>({
   required BuildContext context,
@@ -28,6 +28,7 @@ Future<T?> showAppOptionSheet<T>({
   );
 }
 
+/// 巧月底部面板路由：380ms 标准弹簧上滑入场、280ms 临界阻尼退场（不回弹）、200ms 遮罩淡入。
 class AppOptionSheetRoute<T> extends ModalBottomSheetRoute<T> {
   AppOptionSheetRoute({
     required WidgetBuilder builder,
@@ -41,21 +42,30 @@ class AppOptionSheetRoute<T> extends ModalBottomSheetRoute<T> {
   }) : super(
          isScrollControlled: true,
          useSafeArea: true,
-         builder: (context) => RepaintBoundary(child: builder(context)),
+         clipBehavior: Clip.none,
+         builder: (context) {
+           final content = RepaintBoundary(child: builder(context));
+           // 非透明底的紧凑底板（如消息操作、导出）也补齐底部 48dp 延伸裙边，
+           // 防止标准弹簧向上超调时在屏幕底部露出缝隙。
+           if (backgroundColor == Colors.transparent) return content;
+           return Stack(
+             clipBehavior: Clip.none,
+             children: [
+               Positioned(
+                 left: 0,
+                 right: 0,
+                 bottom: -48,
+                 height: 48,
+                 child: ColoredBox(
+                   color: backgroundColor ?? context.qy.surface,
+                 ),
+               ),
+               content,
+             ],
+           );
+         },
        );
 
   @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    if (AppMotion.reduce(context)) return child;
-    return AppPopupTransition(
-      alignment: Alignment.bottomCenter,
-      progress: animation,
-      child: child,
-    );
-  }
+  Curve get barrierCurve => const Interval(0, 200 / 380, curve: Curves.easeOut);
 }
