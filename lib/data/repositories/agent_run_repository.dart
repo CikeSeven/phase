@@ -8,7 +8,9 @@ import '../../core/utils/logger.dart';
 import '../datasources/local/app_database.dart';
 import '../models/agent_run.dart';
 import '../models/chat_message.dart';
+import '../models/permission_mode.dart';
 import '../models/tool_call_record.dart';
+import '../models/tool_policy.dart';
 import 'row_mappers.dart';
 
 part 'agent_run_repository.g.dart';
@@ -279,6 +281,38 @@ class AgentRunRepository {
   Future<AgentRun> resume(String runId) {
     return _update(runId, '恢复运行状态失败', (run) {
       return run.copyWith(status: RunStatus.running, clearActiveToolCall: true);
+    });
+  }
+
+  /// 运行中途切换权限模式：仅更新尚未结束的运行快照，避免改写已终态记录。
+  Future<AgentRun?> updatePermissionMode(
+    String runId,
+    PermissionMode mode, {
+    Map<String, ToolPolicy>? toolPolicies,
+  }) {
+    return _guard('更新运行权限模式失败', () async {
+      return _db.transaction(() async {
+        final row = await (_db.select(
+          _db.agentRuns,
+        )..where((t) => t.id.equals(runId))).getSingleOrNull();
+        if (row == null) return null;
+        final run = agentRunFromRow(row);
+        if (run.status != RunStatus.running &&
+            run.status != RunStatus.awaitingConfirmation &&
+            run.status != RunStatus.awaitingUser) {
+          return null;
+        }
+        final updated = run.copyWith(
+          configuration: run.configuration.copyWith(
+            mode: mode,
+            toolPolicies: toolPolicies,
+          ),
+        );
+        await (_db.update(
+          _db.agentRuns,
+        )..where((t) => t.id.equals(runId))).write(agentRunCompanion(updated));
+        return updated;
+      });
     });
   }
 

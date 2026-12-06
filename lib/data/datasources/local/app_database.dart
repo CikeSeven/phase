@@ -118,9 +118,6 @@ class Conversations extends Table {
   TextColumn get permissionMode => textEnum<PermissionMode>().withDefault(
     Constant(PermissionMode.basic.name),
   )();
-  TextColumn get lastExecutionMode => textEnum<PermissionMode>().withDefault(
-    Constant(PermissionMode.basic.name),
-  )();
   BoolColumn get pinned => boolean().withDefault(const Constant(false))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
@@ -397,23 +394,6 @@ class UsageArchives extends Table {
   Set<Column> get primaryKey => {conversationId, sourceKind, sourceId};
 }
 
-@DataClassName('AgentPlanRow')
-class AgentPlans extends Table {
-  TextColumn get id => text()();
-  IntColumn get revision => integer()();
-  TextColumn get conversationId =>
-      text().references(Conversations, #id, onDelete: KeyAction.cascade)();
-  TextColumn get sourceRunId => text()();
-  TextColumn get sourceMessageId => text()();
-  TextColumn get title => text()();
-  TextColumn get stepsJson => text()();
-  TextColumn get status => text()();
-  TextColumn get executionRunId => text().nullable()();
-  DateTimeColumn get createdAt => dateTime()();
-  @override
-  Set<Column> get primaryKey => {id, revision};
-}
-
 @DataClassName('MemoryEntryRow')
 class MemoryEntries extends Table {
   TextColumn get id => text()();
@@ -450,7 +430,6 @@ class MemoryEntries extends Table {
     ContextSummaries,
     ModelRequests,
     UsageArchives,
-    AgentPlans,
     MemoryEntries,
     CommandTasks,
   ],
@@ -459,14 +438,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表。
   @override
-  int get schemaVersion => 16;
+  int get schemaVersion => 17;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 15 || to != 16) {
+      if (from < 10 || from > 16 || to != 17) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -497,11 +476,68 @@ class AppDatabase extends _$AppDatabase {
               );
             }
           }
+          if (from < 17) {
+            final cols = {
+              for (final row in await customSelect(
+                'PRAGMA table_info("conversations")',
+              ).get())
+                row.read<String>('name'),
+            };
+            if (cols.contains('last_execution_mode')) {
+              await customStatement(
+                'UPDATE conversations '
+                'SET permission_mode = CASE '
+                "WHEN last_execution_mode IN ('basic', 'fullAccess') THEN last_execution_mode "
+                "ELSE 'basic' END "
+                "WHERE permission_mode NOT IN ('basic', 'fullAccess')",
+              );
+              await migrator.dropColumn(conversations, 'last_execution_mode');
+            } else {
+              await customStatement(
+                "UPDATE conversations SET permission_mode = 'basic' "
+                "WHERE permission_mode NOT IN ('basic', 'fullAccess')",
+              );
+            }
+            // 移除计划模式时一并收口未结束的计划运行，避免重启后恢复失效的规划流程。
+            await customStatement(
+              'UPDATE tool_calls '
+              "SET status = CASE WHEN status = 'executing' THEN 'failed' ELSE 'cancelled' END, "
+              "error_code = 'interrupted', "
+              "result = COALESCE(result, '计划模式已移除，未执行的调用已停止。'), "
+              "finished_at = COALESCE(finished_at, strftime('%s', 'now')) "
+              "WHERE status IN ('prepared', 'awaitingConfirmation', 'executing') "
+              'AND run_id IN ('
+              'SELECT id FROM agent_runs '
+              "WHERE status IN ('running', 'awaitingConfirmation', 'awaitingUser') "
+              "AND json_extract(configuration_json, '\$.mode') = 'plan'"
+              ')',
+            );
+            await customStatement(
+              "UPDATE messages SET status = 'cancelled' "
+              "WHERE status = 'streaming' "
+              'AND run_id IN ('
+              'SELECT id FROM agent_runs '
+              "WHERE status IN ('running', 'awaitingConfirmation', 'awaitingUser') "
+              "AND json_extract(configuration_json, '\$.mode') = 'plan'"
+              ')',
+            );
+            await customStatement(
+              'UPDATE agent_runs '
+              "SET status = 'stopped', finish_reason = 'cancelled', active_tool_call_id = NULL, "
+              "finished_at = COALESCE(finished_at, strftime('%s', 'now')) "
+              "WHERE status IN ('running', 'awaitingConfirmation', 'awaitingUser') "
+              "AND json_extract(configuration_json, '\$.mode') = 'plan'",
+            );
+            await customStatement(
+              'DROP INDEX IF EXISTS idx_plans_conversation',
+            );
+            await customStatement('DROP TABLE IF EXISTS agent_plans');
+          }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 16 保数据升级已提交');
+      AppLogger.info('数据库 $from → 17 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );
@@ -542,11 +578,13 @@ class AppDatabase extends _$AppDatabase {
       "UPDATE agent_runs SET status = 'failed', finish_reason = 'executionError', "
       "finished_at = COALESCE(finished_at, strftime('%s', 'now')) WHERE status = 'awaitingResult'",
     );
+    // 防御性归一化：已移除的模式取值在枚举解码前回退为审批模式。
     await customStatement(
-      'CREATE INDEX IF NOT EXISTS idx_summaries_conversation ON context_summaries (conversation_id, created_at DESC)',
+      "UPDATE conversations SET permission_mode = 'basic' "
+      "WHERE permission_mode NOT IN ('basic', 'fullAccess')",
     );
     await customStatement(
-      'CREATE INDEX IF NOT EXISTS idx_plans_conversation ON agent_plans (conversation_id, created_at DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_summaries_conversation ON context_summaries (conversation_id, created_at DESC)',
     );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_memory_scope ON memory_entries (assistant_id, enabled, updated_at DESC)',

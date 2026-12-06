@@ -2645,19 +2645,6 @@ class $ConversationsTable extends Conversations
     requiredDuringInsert: false,
     defaultValue: Constant(PermissionMode.basic.name),
   ).withConverter<PermissionMode>($ConversationsTable.$converterpermissionMode);
-  @override
-  late final GeneratedColumnWithTypeConverter<PermissionMode, String>
-  lastExecutionMode =
-      GeneratedColumn<String>(
-        'last_execution_mode',
-        aliasedName,
-        false,
-        type: DriftSqlType.string,
-        requiredDuringInsert: false,
-        defaultValue: Constant(PermissionMode.basic.name),
-      ).withConverter<PermissionMode>(
-        $ConversationsTable.$converterlastExecutionMode,
-      );
   static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
   @override
   late final GeneratedColumn<bool> pinned = GeneratedColumn<bool>(
@@ -2704,7 +2691,6 @@ class $ConversationsTable extends Conversations
     currentMessageId,
     selectionJson,
     permissionMode,
-    lastExecutionMode,
     pinned,
     createdAt,
     updatedAt,
@@ -2854,13 +2840,6 @@ class $ConversationsTable extends Conversations
           data['${effectivePrefix}permission_mode'],
         )!,
       ),
-      lastExecutionMode: $ConversationsTable.$converterlastExecutionMode
-          .fromSql(
-            attachedDatabase.typeMapping.read(
-              DriftSqlType.string,
-              data['${effectivePrefix}last_execution_mode'],
-            )!,
-          ),
       pinned: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}pinned'],
@@ -2885,10 +2864,6 @@ class $ConversationsTable extends Conversations
   $converterpermissionMode = const EnumNameConverter<PermissionMode>(
     PermissionMode.values,
   );
-  static JsonTypeConverter2<PermissionMode, String, String>
-  $converterlastExecutionMode = const EnumNameConverter<PermissionMode>(
-    PermissionMode.values,
-  );
 }
 
 class ConversationRow extends DataClass implements Insertable<ConversationRow> {
@@ -2905,7 +2880,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   /// ModelSelection 的 JSON；为空时用助手默认值。
   final String? selectionJson;
   final PermissionMode permissionMode;
-  final PermissionMode lastExecutionMode;
   final bool pinned;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -2919,7 +2893,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     this.currentMessageId,
     this.selectionJson,
     required this.permissionMode,
-    required this.lastExecutionMode,
     required this.pinned,
     required this.createdAt,
     required this.updatedAt,
@@ -2952,13 +2925,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
         $ConversationsTable.$converterpermissionMode.toSql(permissionMode),
       );
     }
-    {
-      map['last_execution_mode'] = Variable<String>(
-        $ConversationsTable.$converterlastExecutionMode.toSql(
-          lastExecutionMode,
-        ),
-      );
-    }
     map['pinned'] = Variable<bool>(pinned);
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
@@ -2988,7 +2954,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           ? const Value.absent()
           : Value(selectionJson),
       permissionMode: Value(permissionMode),
-      lastExecutionMode: Value(lastExecutionMode),
       pinned: Value(pinned),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
@@ -3012,8 +2977,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       permissionMode: $ConversationsTable.$converterpermissionMode.fromJson(
         serializer.fromJson<String>(json['permissionMode']),
       ),
-      lastExecutionMode: $ConversationsTable.$converterlastExecutionMode
-          .fromJson(serializer.fromJson<String>(json['lastExecutionMode'])),
       pinned: serializer.fromJson<bool>(json['pinned']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -3034,11 +2997,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       'permissionMode': serializer.toJson<String>(
         $ConversationsTable.$converterpermissionMode.toJson(permissionMode),
       ),
-      'lastExecutionMode': serializer.toJson<String>(
-        $ConversationsTable.$converterlastExecutionMode.toJson(
-          lastExecutionMode,
-        ),
-      ),
       'pinned': serializer.toJson<bool>(pinned),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -3055,7 +3013,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     Value<String?> currentMessageId = const Value.absent(),
     Value<String?> selectionJson = const Value.absent(),
     PermissionMode? permissionMode,
-    PermissionMode? lastExecutionMode,
     bool? pinned,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -3075,7 +3032,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
         ? selectionJson.value
         : this.selectionJson,
     permissionMode: permissionMode ?? this.permissionMode,
-    lastExecutionMode: lastExecutionMode ?? this.lastExecutionMode,
     pinned: pinned ?? this.pinned,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -3103,9 +3059,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       permissionMode: data.permissionMode.present
           ? data.permissionMode.value
           : this.permissionMode,
-      lastExecutionMode: data.lastExecutionMode.present
-          ? data.lastExecutionMode.value
-          : this.lastExecutionMode,
       pinned: data.pinned.present ? data.pinned.value : this.pinned,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
@@ -3124,7 +3077,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           ..write('currentMessageId: $currentMessageId, ')
           ..write('selectionJson: $selectionJson, ')
           ..write('permissionMode: $permissionMode, ')
-          ..write('lastExecutionMode: $lastExecutionMode, ')
           ..write('pinned: $pinned, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -3143,7 +3095,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     currentMessageId,
     selectionJson,
     permissionMode,
-    lastExecutionMode,
     pinned,
     createdAt,
     updatedAt,
@@ -3161,7 +3112,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           other.currentMessageId == this.currentMessageId &&
           other.selectionJson == this.selectionJson &&
           other.permissionMode == this.permissionMode &&
-          other.lastExecutionMode == this.lastExecutionMode &&
           other.pinned == this.pinned &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
@@ -3177,7 +3127,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<String?> currentMessageId;
   final Value<String?> selectionJson;
   final Value<PermissionMode> permissionMode;
-  final Value<PermissionMode> lastExecutionMode;
   final Value<bool> pinned;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -3192,7 +3141,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     this.currentMessageId = const Value.absent(),
     this.selectionJson = const Value.absent(),
     this.permissionMode = const Value.absent(),
-    this.lastExecutionMode = const Value.absent(),
     this.pinned = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -3208,7 +3156,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     this.currentMessageId = const Value.absent(),
     this.selectionJson = const Value.absent(),
     this.permissionMode = const Value.absent(),
-    this.lastExecutionMode = const Value.absent(),
     this.pinned = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
@@ -3227,7 +3174,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     Expression<String>? currentMessageId,
     Expression<String>? selectionJson,
     Expression<String>? permissionMode,
-    Expression<String>? lastExecutionMode,
     Expression<bool>? pinned,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
@@ -3243,7 +3189,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
       if (currentMessageId != null) 'current_message_id': currentMessageId,
       if (selectionJson != null) 'selection_json': selectionJson,
       if (permissionMode != null) 'permission_mode': permissionMode,
-      if (lastExecutionMode != null) 'last_execution_mode': lastExecutionMode,
       if (pinned != null) 'pinned': pinned,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -3261,7 +3206,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     Value<String?>? currentMessageId,
     Value<String?>? selectionJson,
     Value<PermissionMode>? permissionMode,
-    Value<PermissionMode>? lastExecutionMode,
     Value<bool>? pinned,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
@@ -3277,7 +3221,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
       currentMessageId: currentMessageId ?? this.currentMessageId,
       selectionJson: selectionJson ?? this.selectionJson,
       permissionMode: permissionMode ?? this.permissionMode,
-      lastExecutionMode: lastExecutionMode ?? this.lastExecutionMode,
       pinned: pinned ?? this.pinned,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -3319,13 +3262,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
         ),
       );
     }
-    if (lastExecutionMode.present) {
-      map['last_execution_mode'] = Variable<String>(
-        $ConversationsTable.$converterlastExecutionMode.toSql(
-          lastExecutionMode.value,
-        ),
-      );
-    }
     if (pinned.present) {
       map['pinned'] = Variable<bool>(pinned.value);
     }
@@ -3353,7 +3289,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
           ..write('currentMessageId: $currentMessageId, ')
           ..write('selectionJson: $selectionJson, ')
           ..write('permissionMode: $permissionMode, ')
-          ..write('lastExecutionMode: $lastExecutionMode, ')
           ..write('pinned: $pinned, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -10781,636 +10716,6 @@ class UsageArchivesCompanion extends UpdateCompanion<UsageArchiveRow> {
   }
 }
 
-class $AgentPlansTable extends AgentPlans
-    with TableInfo<$AgentPlansTable, AgentPlanRow> {
-  @override
-  final GeneratedDatabase attachedDatabase;
-  final String? _alias;
-  $AgentPlansTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _idMeta = const VerificationMeta('id');
-  @override
-  late final GeneratedColumn<String> id = GeneratedColumn<String>(
-    'id',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _revisionMeta = const VerificationMeta(
-    'revision',
-  );
-  @override
-  late final GeneratedColumn<int> revision = GeneratedColumn<int>(
-    'revision',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
-    'conversationId',
-  );
-  @override
-  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
-    'conversation_id',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES conversations (id) ON DELETE CASCADE',
-    ),
-  );
-  static const VerificationMeta _sourceRunIdMeta = const VerificationMeta(
-    'sourceRunId',
-  );
-  @override
-  late final GeneratedColumn<String> sourceRunId = GeneratedColumn<String>(
-    'source_run_id',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _sourceMessageIdMeta = const VerificationMeta(
-    'sourceMessageId',
-  );
-  @override
-  late final GeneratedColumn<String> sourceMessageId = GeneratedColumn<String>(
-    'source_message_id',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _titleMeta = const VerificationMeta('title');
-  @override
-  late final GeneratedColumn<String> title = GeneratedColumn<String>(
-    'title',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _stepsJsonMeta = const VerificationMeta(
-    'stepsJson',
-  );
-  @override
-  late final GeneratedColumn<String> stepsJson = GeneratedColumn<String>(
-    'steps_json',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _statusMeta = const VerificationMeta('status');
-  @override
-  late final GeneratedColumn<String> status = GeneratedColumn<String>(
-    'status',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _executionRunIdMeta = const VerificationMeta(
-    'executionRunId',
-  );
-  @override
-  late final GeneratedColumn<String> executionRunId = GeneratedColumn<String>(
-    'execution_run_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
-  static const VerificationMeta _createdAtMeta = const VerificationMeta(
-    'createdAt',
-  );
-  @override
-  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
-    'created_at',
-    aliasedName,
-    false,
-    type: DriftSqlType.dateTime,
-    requiredDuringInsert: true,
-  );
-  @override
-  List<GeneratedColumn> get $columns => [
-    id,
-    revision,
-    conversationId,
-    sourceRunId,
-    sourceMessageId,
-    title,
-    stepsJson,
-    status,
-    executionRunId,
-    createdAt,
-  ];
-  @override
-  String get aliasedName => _alias ?? actualTableName;
-  @override
-  String get actualTableName => $name;
-  static const String $name = 'agent_plans';
-  @override
-  VerificationContext validateIntegrity(
-    Insertable<AgentPlanRow> instance, {
-    bool isInserting = false,
-  }) {
-    final context = VerificationContext();
-    final data = instance.toColumns(true);
-    if (data.containsKey('id')) {
-      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
-    } else if (isInserting) {
-      context.missing(_idMeta);
-    }
-    if (data.containsKey('revision')) {
-      context.handle(
-        _revisionMeta,
-        revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_revisionMeta);
-    }
-    if (data.containsKey('conversation_id')) {
-      context.handle(
-        _conversationIdMeta,
-        conversationId.isAcceptableOrUnknown(
-          data['conversation_id']!,
-          _conversationIdMeta,
-        ),
-      );
-    } else if (isInserting) {
-      context.missing(_conversationIdMeta);
-    }
-    if (data.containsKey('source_run_id')) {
-      context.handle(
-        _sourceRunIdMeta,
-        sourceRunId.isAcceptableOrUnknown(
-          data['source_run_id']!,
-          _sourceRunIdMeta,
-        ),
-      );
-    } else if (isInserting) {
-      context.missing(_sourceRunIdMeta);
-    }
-    if (data.containsKey('source_message_id')) {
-      context.handle(
-        _sourceMessageIdMeta,
-        sourceMessageId.isAcceptableOrUnknown(
-          data['source_message_id']!,
-          _sourceMessageIdMeta,
-        ),
-      );
-    } else if (isInserting) {
-      context.missing(_sourceMessageIdMeta);
-    }
-    if (data.containsKey('title')) {
-      context.handle(
-        _titleMeta,
-        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_titleMeta);
-    }
-    if (data.containsKey('steps_json')) {
-      context.handle(
-        _stepsJsonMeta,
-        stepsJson.isAcceptableOrUnknown(data['steps_json']!, _stepsJsonMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_stepsJsonMeta);
-    }
-    if (data.containsKey('status')) {
-      context.handle(
-        _statusMeta,
-        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_statusMeta);
-    }
-    if (data.containsKey('execution_run_id')) {
-      context.handle(
-        _executionRunIdMeta,
-        executionRunId.isAcceptableOrUnknown(
-          data['execution_run_id']!,
-          _executionRunIdMeta,
-        ),
-      );
-    }
-    if (data.containsKey('created_at')) {
-      context.handle(
-        _createdAtMeta,
-        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_createdAtMeta);
-    }
-    return context;
-  }
-
-  @override
-  Set<GeneratedColumn> get $primaryKey => {id, revision};
-  @override
-  AgentPlanRow map(Map<String, dynamic> data, {String? tablePrefix}) {
-    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
-    return AgentPlanRow(
-      id: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}id'],
-      )!,
-      revision: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}revision'],
-      )!,
-      conversationId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}conversation_id'],
-      )!,
-      sourceRunId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}source_run_id'],
-      )!,
-      sourceMessageId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}source_message_id'],
-      )!,
-      title: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}title'],
-      )!,
-      stepsJson: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}steps_json'],
-      )!,
-      status: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}status'],
-      )!,
-      executionRunId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}execution_run_id'],
-      ),
-      createdAt: attachedDatabase.typeMapping.read(
-        DriftSqlType.dateTime,
-        data['${effectivePrefix}created_at'],
-      )!,
-    );
-  }
-
-  @override
-  $AgentPlansTable createAlias(String alias) {
-    return $AgentPlansTable(attachedDatabase, alias);
-  }
-}
-
-class AgentPlanRow extends DataClass implements Insertable<AgentPlanRow> {
-  final String id;
-  final int revision;
-  final String conversationId;
-  final String sourceRunId;
-  final String sourceMessageId;
-  final String title;
-  final String stepsJson;
-  final String status;
-  final String? executionRunId;
-  final DateTime createdAt;
-  const AgentPlanRow({
-    required this.id,
-    required this.revision,
-    required this.conversationId,
-    required this.sourceRunId,
-    required this.sourceMessageId,
-    required this.title,
-    required this.stepsJson,
-    required this.status,
-    this.executionRunId,
-    required this.createdAt,
-  });
-  @override
-  Map<String, Expression> toColumns(bool nullToAbsent) {
-    final map = <String, Expression>{};
-    map['id'] = Variable<String>(id);
-    map['revision'] = Variable<int>(revision);
-    map['conversation_id'] = Variable<String>(conversationId);
-    map['source_run_id'] = Variable<String>(sourceRunId);
-    map['source_message_id'] = Variable<String>(sourceMessageId);
-    map['title'] = Variable<String>(title);
-    map['steps_json'] = Variable<String>(stepsJson);
-    map['status'] = Variable<String>(status);
-    if (!nullToAbsent || executionRunId != null) {
-      map['execution_run_id'] = Variable<String>(executionRunId);
-    }
-    map['created_at'] = Variable<DateTime>(createdAt);
-    return map;
-  }
-
-  AgentPlansCompanion toCompanion(bool nullToAbsent) {
-    return AgentPlansCompanion(
-      id: Value(id),
-      revision: Value(revision),
-      conversationId: Value(conversationId),
-      sourceRunId: Value(sourceRunId),
-      sourceMessageId: Value(sourceMessageId),
-      title: Value(title),
-      stepsJson: Value(stepsJson),
-      status: Value(status),
-      executionRunId: executionRunId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(executionRunId),
-      createdAt: Value(createdAt),
-    );
-  }
-
-  factory AgentPlanRow.fromJson(
-    Map<String, dynamic> json, {
-    ValueSerializer? serializer,
-  }) {
-    serializer ??= driftRuntimeOptions.defaultSerializer;
-    return AgentPlanRow(
-      id: serializer.fromJson<String>(json['id']),
-      revision: serializer.fromJson<int>(json['revision']),
-      conversationId: serializer.fromJson<String>(json['conversationId']),
-      sourceRunId: serializer.fromJson<String>(json['sourceRunId']),
-      sourceMessageId: serializer.fromJson<String>(json['sourceMessageId']),
-      title: serializer.fromJson<String>(json['title']),
-      stepsJson: serializer.fromJson<String>(json['stepsJson']),
-      status: serializer.fromJson<String>(json['status']),
-      executionRunId: serializer.fromJson<String?>(json['executionRunId']),
-      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
-    );
-  }
-  @override
-  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
-    serializer ??= driftRuntimeOptions.defaultSerializer;
-    return <String, dynamic>{
-      'id': serializer.toJson<String>(id),
-      'revision': serializer.toJson<int>(revision),
-      'conversationId': serializer.toJson<String>(conversationId),
-      'sourceRunId': serializer.toJson<String>(sourceRunId),
-      'sourceMessageId': serializer.toJson<String>(sourceMessageId),
-      'title': serializer.toJson<String>(title),
-      'stepsJson': serializer.toJson<String>(stepsJson),
-      'status': serializer.toJson<String>(status),
-      'executionRunId': serializer.toJson<String?>(executionRunId),
-      'createdAt': serializer.toJson<DateTime>(createdAt),
-    };
-  }
-
-  AgentPlanRow copyWith({
-    String? id,
-    int? revision,
-    String? conversationId,
-    String? sourceRunId,
-    String? sourceMessageId,
-    String? title,
-    String? stepsJson,
-    String? status,
-    Value<String?> executionRunId = const Value.absent(),
-    DateTime? createdAt,
-  }) => AgentPlanRow(
-    id: id ?? this.id,
-    revision: revision ?? this.revision,
-    conversationId: conversationId ?? this.conversationId,
-    sourceRunId: sourceRunId ?? this.sourceRunId,
-    sourceMessageId: sourceMessageId ?? this.sourceMessageId,
-    title: title ?? this.title,
-    stepsJson: stepsJson ?? this.stepsJson,
-    status: status ?? this.status,
-    executionRunId: executionRunId.present
-        ? executionRunId.value
-        : this.executionRunId,
-    createdAt: createdAt ?? this.createdAt,
-  );
-  AgentPlanRow copyWithCompanion(AgentPlansCompanion data) {
-    return AgentPlanRow(
-      id: data.id.present ? data.id.value : this.id,
-      revision: data.revision.present ? data.revision.value : this.revision,
-      conversationId: data.conversationId.present
-          ? data.conversationId.value
-          : this.conversationId,
-      sourceRunId: data.sourceRunId.present
-          ? data.sourceRunId.value
-          : this.sourceRunId,
-      sourceMessageId: data.sourceMessageId.present
-          ? data.sourceMessageId.value
-          : this.sourceMessageId,
-      title: data.title.present ? data.title.value : this.title,
-      stepsJson: data.stepsJson.present ? data.stepsJson.value : this.stepsJson,
-      status: data.status.present ? data.status.value : this.status,
-      executionRunId: data.executionRunId.present
-          ? data.executionRunId.value
-          : this.executionRunId,
-      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
-    );
-  }
-
-  @override
-  String toString() {
-    return (StringBuffer('AgentPlanRow(')
-          ..write('id: $id, ')
-          ..write('revision: $revision, ')
-          ..write('conversationId: $conversationId, ')
-          ..write('sourceRunId: $sourceRunId, ')
-          ..write('sourceMessageId: $sourceMessageId, ')
-          ..write('title: $title, ')
-          ..write('stepsJson: $stepsJson, ')
-          ..write('status: $status, ')
-          ..write('executionRunId: $executionRunId, ')
-          ..write('createdAt: $createdAt')
-          ..write(')'))
-        .toString();
-  }
-
-  @override
-  int get hashCode => Object.hash(
-    id,
-    revision,
-    conversationId,
-    sourceRunId,
-    sourceMessageId,
-    title,
-    stepsJson,
-    status,
-    executionRunId,
-    createdAt,
-  );
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      (other is AgentPlanRow &&
-          other.id == this.id &&
-          other.revision == this.revision &&
-          other.conversationId == this.conversationId &&
-          other.sourceRunId == this.sourceRunId &&
-          other.sourceMessageId == this.sourceMessageId &&
-          other.title == this.title &&
-          other.stepsJson == this.stepsJson &&
-          other.status == this.status &&
-          other.executionRunId == this.executionRunId &&
-          other.createdAt == this.createdAt);
-}
-
-class AgentPlansCompanion extends UpdateCompanion<AgentPlanRow> {
-  final Value<String> id;
-  final Value<int> revision;
-  final Value<String> conversationId;
-  final Value<String> sourceRunId;
-  final Value<String> sourceMessageId;
-  final Value<String> title;
-  final Value<String> stepsJson;
-  final Value<String> status;
-  final Value<String?> executionRunId;
-  final Value<DateTime> createdAt;
-  final Value<int> rowid;
-  const AgentPlansCompanion({
-    this.id = const Value.absent(),
-    this.revision = const Value.absent(),
-    this.conversationId = const Value.absent(),
-    this.sourceRunId = const Value.absent(),
-    this.sourceMessageId = const Value.absent(),
-    this.title = const Value.absent(),
-    this.stepsJson = const Value.absent(),
-    this.status = const Value.absent(),
-    this.executionRunId = const Value.absent(),
-    this.createdAt = const Value.absent(),
-    this.rowid = const Value.absent(),
-  });
-  AgentPlansCompanion.insert({
-    required String id,
-    required int revision,
-    required String conversationId,
-    required String sourceRunId,
-    required String sourceMessageId,
-    required String title,
-    required String stepsJson,
-    required String status,
-    this.executionRunId = const Value.absent(),
-    required DateTime createdAt,
-    this.rowid = const Value.absent(),
-  }) : id = Value(id),
-       revision = Value(revision),
-       conversationId = Value(conversationId),
-       sourceRunId = Value(sourceRunId),
-       sourceMessageId = Value(sourceMessageId),
-       title = Value(title),
-       stepsJson = Value(stepsJson),
-       status = Value(status),
-       createdAt = Value(createdAt);
-  static Insertable<AgentPlanRow> custom({
-    Expression<String>? id,
-    Expression<int>? revision,
-    Expression<String>? conversationId,
-    Expression<String>? sourceRunId,
-    Expression<String>? sourceMessageId,
-    Expression<String>? title,
-    Expression<String>? stepsJson,
-    Expression<String>? status,
-    Expression<String>? executionRunId,
-    Expression<DateTime>? createdAt,
-    Expression<int>? rowid,
-  }) {
-    return RawValuesInsertable({
-      if (id != null) 'id': id,
-      if (revision != null) 'revision': revision,
-      if (conversationId != null) 'conversation_id': conversationId,
-      if (sourceRunId != null) 'source_run_id': sourceRunId,
-      if (sourceMessageId != null) 'source_message_id': sourceMessageId,
-      if (title != null) 'title': title,
-      if (stepsJson != null) 'steps_json': stepsJson,
-      if (status != null) 'status': status,
-      if (executionRunId != null) 'execution_run_id': executionRunId,
-      if (createdAt != null) 'created_at': createdAt,
-      if (rowid != null) 'rowid': rowid,
-    });
-  }
-
-  AgentPlansCompanion copyWith({
-    Value<String>? id,
-    Value<int>? revision,
-    Value<String>? conversationId,
-    Value<String>? sourceRunId,
-    Value<String>? sourceMessageId,
-    Value<String>? title,
-    Value<String>? stepsJson,
-    Value<String>? status,
-    Value<String?>? executionRunId,
-    Value<DateTime>? createdAt,
-    Value<int>? rowid,
-  }) {
-    return AgentPlansCompanion(
-      id: id ?? this.id,
-      revision: revision ?? this.revision,
-      conversationId: conversationId ?? this.conversationId,
-      sourceRunId: sourceRunId ?? this.sourceRunId,
-      sourceMessageId: sourceMessageId ?? this.sourceMessageId,
-      title: title ?? this.title,
-      stepsJson: stepsJson ?? this.stepsJson,
-      status: status ?? this.status,
-      executionRunId: executionRunId ?? this.executionRunId,
-      createdAt: createdAt ?? this.createdAt,
-      rowid: rowid ?? this.rowid,
-    );
-  }
-
-  @override
-  Map<String, Expression> toColumns(bool nullToAbsent) {
-    final map = <String, Expression>{};
-    if (id.present) {
-      map['id'] = Variable<String>(id.value);
-    }
-    if (revision.present) {
-      map['revision'] = Variable<int>(revision.value);
-    }
-    if (conversationId.present) {
-      map['conversation_id'] = Variable<String>(conversationId.value);
-    }
-    if (sourceRunId.present) {
-      map['source_run_id'] = Variable<String>(sourceRunId.value);
-    }
-    if (sourceMessageId.present) {
-      map['source_message_id'] = Variable<String>(sourceMessageId.value);
-    }
-    if (title.present) {
-      map['title'] = Variable<String>(title.value);
-    }
-    if (stepsJson.present) {
-      map['steps_json'] = Variable<String>(stepsJson.value);
-    }
-    if (status.present) {
-      map['status'] = Variable<String>(status.value);
-    }
-    if (executionRunId.present) {
-      map['execution_run_id'] = Variable<String>(executionRunId.value);
-    }
-    if (createdAt.present) {
-      map['created_at'] = Variable<DateTime>(createdAt.value);
-    }
-    if (rowid.present) {
-      map['rowid'] = Variable<int>(rowid.value);
-    }
-    return map;
-  }
-
-  @override
-  String toString() {
-    return (StringBuffer('AgentPlansCompanion(')
-          ..write('id: $id, ')
-          ..write('revision: $revision, ')
-          ..write('conversationId: $conversationId, ')
-          ..write('sourceRunId: $sourceRunId, ')
-          ..write('sourceMessageId: $sourceMessageId, ')
-          ..write('title: $title, ')
-          ..write('stepsJson: $stepsJson, ')
-          ..write('status: $status, ')
-          ..write('executionRunId: $executionRunId, ')
-          ..write('createdAt: $createdAt, ')
-          ..write('rowid: $rowid')
-          ..write(')'))
-        .toString();
-  }
-}
-
 class $MemoryEntriesTable extends MemoryEntries
     with TableInfo<$MemoryEntriesTable, MemoryEntryRow> {
   @override
@@ -12464,7 +11769,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $ModelRequestsTable modelRequests = $ModelRequestsTable(this);
   late final $UsageArchivesTable usageArchives = $UsageArchivesTable(this);
-  late final $AgentPlansTable agentPlans = $AgentPlansTable(this);
   late final $MemoryEntriesTable memoryEntries = $MemoryEntriesTable(this);
   late final $CommandTasksTable commandTasks = $CommandTasksTable(this);
   @override
@@ -12489,7 +11793,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     contextSummaries,
     modelRequests,
     usageArchives,
-    agentPlans,
     memoryEntries,
     commandTasks,
   ];
@@ -12564,13 +11867,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('usage_archives', kind: UpdateKind.delete)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'conversations',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('agent_plans', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -14796,7 +14092,6 @@ typedef $$ConversationsTableCreateCompanionBuilder =
       Value<String?> currentMessageId,
       Value<String?> selectionJson,
       Value<PermissionMode> permissionMode,
-      Value<PermissionMode> lastExecutionMode,
       Value<bool> pinned,
       required DateTime createdAt,
       required DateTime updatedAt,
@@ -14813,7 +14108,6 @@ typedef $$ConversationsTableUpdateCompanionBuilder =
       Value<String?> currentMessageId,
       Value<String?> selectionJson,
       Value<PermissionMode> permissionMode,
-      Value<PermissionMode> lastExecutionMode,
       Value<bool> pinned,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
@@ -14973,24 +14267,6 @@ final class $$ConversationsTableReferences
     );
   }
 
-  static MultiTypedResultKey<$AgentPlansTable, List<AgentPlanRow>>
-  _agentPlansRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
-    db.agentPlans,
-    aliasName: 'conversations__id__agent_plans__conversation_id',
-  );
-
-  $$AgentPlansTableProcessedTableManager get agentPlansRefs {
-    final manager = $$AgentPlansTableTableManager(
-      $_db,
-      $_db.agentPlans,
-    ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
-
-    final cache = $_typedResult.readTableOrNull(_agentPlansRefsTable($_db));
-    return ProcessedTableManager(
-      manager.$state.copyWith(prefetchedData: cache),
-    );
-  }
-
   static MultiTypedResultKey<$CommandTasksTable, List<CommandTaskRow>>
   _commandTasksRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
     db.commandTasks,
@@ -15052,12 +14328,6 @@ class $$ConversationsTableFilterComposer
   ColumnWithTypeConverterFilters<PermissionMode, PermissionMode, String>
   get permissionMode => $composableBuilder(
     column: $table.permissionMode,
-    builder: (column) => ColumnWithTypeConverterFilters(column),
-  );
-
-  ColumnWithTypeConverterFilters<PermissionMode, PermissionMode, String>
-  get lastExecutionMode => $composableBuilder(
-    column: $table.lastExecutionMode,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
@@ -15272,31 +14542,6 @@ class $$ConversationsTableFilterComposer
     return f(composer);
   }
 
-  Expression<bool> agentPlansRefs(
-    Expression<bool> Function($$AgentPlansTableFilterComposer f) f,
-  ) {
-    final $$AgentPlansTableFilterComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.id,
-      referencedTable: $db.agentPlans,
-      getReferencedColumn: (t) => t.conversationId,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$AgentPlansTableFilterComposer(
-            $db: $db,
-            $table: $db.agentPlans,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return f(composer);
-  }
-
   Expression<bool> commandTasksRefs(
     Expression<bool> Function($$CommandTasksTableFilterComposer f) f,
   ) {
@@ -15364,11 +14609,6 @@ class $$ConversationsTableOrderingComposer
 
   ColumnOrderings<String> get permissionMode => $composableBuilder(
     column: $table.permissionMode,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get lastExecutionMode => $composableBuilder(
-    column: $table.lastExecutionMode,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -15474,12 +14714,6 @@ class $$ConversationsTableAnnotationComposer
         column: $table.permissionMode,
         builder: (column) => column,
       );
-
-  GeneratedColumnWithTypeConverter<PermissionMode, String>
-  get lastExecutionMode => $composableBuilder(
-    column: $table.lastExecutionMode,
-    builder: (column) => column,
-  );
 
   GeneratedColumn<bool> get pinned =>
       $composableBuilder(column: $table.pinned, builder: (column) => column);
@@ -15686,31 +14920,6 @@ class $$ConversationsTableAnnotationComposer
     return f(composer);
   }
 
-  Expression<T> agentPlansRefs<T extends Object>(
-    Expression<T> Function($$AgentPlansTableAnnotationComposer a) f,
-  ) {
-    final $$AgentPlansTableAnnotationComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.id,
-      referencedTable: $db.agentPlans,
-      getReferencedColumn: (t) => t.conversationId,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$AgentPlansTableAnnotationComposer(
-            $db: $db,
-            $table: $db.agentPlans,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return f(composer);
-  }
-
   Expression<T> commandTasksRefs<T extends Object>(
     Expression<T> Function($$CommandTasksTableAnnotationComposer a) f,
   ) {
@@ -15759,7 +14968,6 @@ class $$ConversationsTableTableManager
             bool contextSummariesRefs,
             bool modelRequestsRefs,
             bool usageArchivesRefs,
-            bool agentPlansRefs,
             bool commandTasksRefs,
           })
         > {
@@ -15785,7 +14993,6 @@ class $$ConversationsTableTableManager
                 Value<String?> currentMessageId = const Value.absent(),
                 Value<String?> selectionJson = const Value.absent(),
                 Value<PermissionMode> permissionMode = const Value.absent(),
-                Value<PermissionMode> lastExecutionMode = const Value.absent(),
                 Value<bool> pinned = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
@@ -15800,7 +15007,6 @@ class $$ConversationsTableTableManager
                 currentMessageId: currentMessageId,
                 selectionJson: selectionJson,
                 permissionMode: permissionMode,
-                lastExecutionMode: lastExecutionMode,
                 pinned: pinned,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
@@ -15817,7 +15023,6 @@ class $$ConversationsTableTableManager
                 Value<String?> currentMessageId = const Value.absent(),
                 Value<String?> selectionJson = const Value.absent(),
                 Value<PermissionMode> permissionMode = const Value.absent(),
-                Value<PermissionMode> lastExecutionMode = const Value.absent(),
                 Value<bool> pinned = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
@@ -15832,7 +15037,6 @@ class $$ConversationsTableTableManager
                 currentMessageId: currentMessageId,
                 selectionJson: selectionJson,
                 permissionMode: permissionMode,
-                lastExecutionMode: lastExecutionMode,
                 pinned: pinned,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
@@ -15856,7 +15060,6 @@ class $$ConversationsTableTableManager
                 contextSummariesRefs = false,
                 modelRequestsRefs = false,
                 usageArchivesRefs = false,
-                agentPlansRefs = false,
                 commandTasksRefs = false,
               }) {
                 return PrefetchHooks(
@@ -15868,7 +15071,6 @@ class $$ConversationsTableTableManager
                     if (contextSummariesRefs) db.contextSummaries,
                     if (modelRequestsRefs) db.modelRequests,
                     if (usageArchivesRefs) db.usageArchives,
-                    if (agentPlansRefs) db.agentPlans,
                     if (commandTasksRefs) db.commandTasks,
                   ],
                   addJoins:
@@ -16040,27 +15242,6 @@ class $$ConversationsTableTableManager
                               ),
                           typedResults: items,
                         ),
-                      if (agentPlansRefs)
-                        await $_getPrefetchedData<
-                          ConversationRow,
-                          $ConversationsTable,
-                          AgentPlanRow
-                        >(
-                          currentTable: table,
-                          referencedTable: $$ConversationsTableReferences
-                              ._agentPlansRefsTable(db),
-                          managerFromTypedResult: (p0) =>
-                              $$ConversationsTableReferences(
-                                db,
-                                table,
-                                p0,
-                              ).agentPlansRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.conversationId == item.id,
-                              ),
-                          typedResults: items,
-                        ),
                       if (commandTasksRefs)
                         await $_getPrefetchedData<
                           ConversationRow,
@@ -16111,7 +15292,6 @@ typedef $$ConversationsTableProcessedTableManager =
         bool contextSummariesRefs,
         bool modelRequestsRefs,
         bool usageArchivesRefs,
-        bool agentPlansRefs,
         bool commandTasksRefs,
       })
     >;
@@ -20783,421 +19963,6 @@ typedef $$UsageArchivesTableProcessedTableManager =
       UsageArchiveRow,
       PrefetchHooks Function({bool conversationId})
     >;
-typedef $$AgentPlansTableCreateCompanionBuilder = AgentPlansCompanion Function({
-  required String id,
-  required int revision,
-  required String conversationId,
-  required String sourceRunId,
-  required String sourceMessageId,
-  required String title,
-  required String stepsJson,
-  required String status,
-  Value<String?> executionRunId,
-  required DateTime createdAt,
-  Value<int> rowid,
-});
-typedef $$AgentPlansTableUpdateCompanionBuilder = AgentPlansCompanion Function({
-  Value<String> id,
-  Value<int> revision,
-  Value<String> conversationId,
-  Value<String> sourceRunId,
-  Value<String> sourceMessageId,
-  Value<String> title,
-  Value<String> stepsJson,
-  Value<String> status,
-  Value<String?> executionRunId,
-  Value<DateTime> createdAt,
-  Value<int> rowid,
-});
-
-final class $$AgentPlansTableReferences
-    extends BaseReferences<_$AppDatabase, $AgentPlansTable, AgentPlanRow> {
-  $$AgentPlansTableReferences(super.$_db, super.$_table, super.$_typedResult);
-
-  static $ConversationsTable _conversationIdTable(_$AppDatabase db) => db
-      .conversations
-      .createAlias('agent_plans__conversation_id__conversations__id');
-
-  $$ConversationsTableProcessedTableManager get conversationId {
-    final $_column = $_itemColumn<String>('conversation_id')!;
-
-    final manager = $$ConversationsTableTableManager(
-      $_db,
-      $_db.conversations,
-    ).filter((f) => f.id.sqlEquals($_column));
-    final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
-    if (item == null) return manager;
-    return ProcessedTableManager(
-      manager.$state.copyWith(prefetchedData: [item]),
-    );
-  }
-}
-
-class $$AgentPlansTableFilterComposer
-    extends Composer<_$AppDatabase, $AgentPlansTable> {
-  $$AgentPlansTableFilterComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  ColumnFilters<String> get id => $composableBuilder(
-    column: $table.id,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<int> get revision => $composableBuilder(
-    column: $table.revision,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get sourceRunId => $composableBuilder(
-    column: $table.sourceRunId,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get sourceMessageId => $composableBuilder(
-    column: $table.sourceMessageId,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get title => $composableBuilder(
-    column: $table.title,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get stepsJson => $composableBuilder(
-    column: $table.stepsJson,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get status => $composableBuilder(
-    column: $table.status,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get executionRunId => $composableBuilder(
-    column: $table.executionRunId,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<DateTime> get createdAt => $composableBuilder(
-    column: $table.createdAt,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  $$ConversationsTableFilterComposer get conversationId {
-    final $$ConversationsTableFilterComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.conversationId,
-      referencedTable: $db.conversations,
-      getReferencedColumn: (t) => t.id,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$ConversationsTableFilterComposer(
-            $db: $db,
-            $table: $db.conversations,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
-}
-
-class $$AgentPlansTableOrderingComposer
-    extends Composer<_$AppDatabase, $AgentPlansTable> {
-  $$AgentPlansTableOrderingComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  ColumnOrderings<String> get id => $composableBuilder(
-    column: $table.id,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<int> get revision => $composableBuilder(
-    column: $table.revision,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get sourceRunId => $composableBuilder(
-    column: $table.sourceRunId,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get sourceMessageId => $composableBuilder(
-    column: $table.sourceMessageId,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get title => $composableBuilder(
-    column: $table.title,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get stepsJson => $composableBuilder(
-    column: $table.stepsJson,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get status => $composableBuilder(
-    column: $table.status,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get executionRunId => $composableBuilder(
-    column: $table.executionRunId,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
-    column: $table.createdAt,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  $$ConversationsTableOrderingComposer get conversationId {
-    final $$ConversationsTableOrderingComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.conversationId,
-      referencedTable: $db.conversations,
-      getReferencedColumn: (t) => t.id,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$ConversationsTableOrderingComposer(
-            $db: $db,
-            $table: $db.conversations,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
-}
-
-class $$AgentPlansTableAnnotationComposer
-    extends Composer<_$AppDatabase, $AgentPlansTable> {
-  $$AgentPlansTableAnnotationComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  GeneratedColumn<String> get id =>
-      $composableBuilder(column: $table.id, builder: (column) => column);
-
-  GeneratedColumn<int> get revision =>
-      $composableBuilder(column: $table.revision, builder: (column) => column);
-
-  GeneratedColumn<String> get sourceRunId => $composableBuilder(
-    column: $table.sourceRunId,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<String> get sourceMessageId => $composableBuilder(
-    column: $table.sourceMessageId,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<String> get title =>
-      $composableBuilder(column: $table.title, builder: (column) => column);
-
-  GeneratedColumn<String> get stepsJson =>
-      $composableBuilder(column: $table.stepsJson, builder: (column) => column);
-
-  GeneratedColumn<String> get status =>
-      $composableBuilder(column: $table.status, builder: (column) => column);
-
-  GeneratedColumn<String> get executionRunId => $composableBuilder(
-    column: $table.executionRunId,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<DateTime> get createdAt =>
-      $composableBuilder(column: $table.createdAt, builder: (column) => column);
-
-  $$ConversationsTableAnnotationComposer get conversationId {
-    final $$ConversationsTableAnnotationComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.conversationId,
-      referencedTable: $db.conversations,
-      getReferencedColumn: (t) => t.id,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$ConversationsTableAnnotationComposer(
-            $db: $db,
-            $table: $db.conversations,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
-}
-
-class $$AgentPlansTableTableManager
-    extends
-        RootTableManager<
-          _$AppDatabase,
-          $AgentPlansTable,
-          AgentPlanRow,
-          $$AgentPlansTableFilterComposer,
-          $$AgentPlansTableOrderingComposer,
-          $$AgentPlansTableAnnotationComposer,
-          $$AgentPlansTableCreateCompanionBuilder,
-          $$AgentPlansTableUpdateCompanionBuilder,
-          (AgentPlanRow, $$AgentPlansTableReferences),
-          AgentPlanRow,
-          PrefetchHooks Function({bool conversationId})
-        > {
-  $$AgentPlansTableTableManager(_$AppDatabase db, $AgentPlansTable table)
-    : super(
-        TableManagerState(
-          db: db,
-          table: table,
-          createFilteringComposer: () =>
-              $$AgentPlansTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () =>
-              $$AgentPlansTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () =>
-              $$AgentPlansTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback:
-              ({
-                Value<String> id = const Value.absent(),
-                Value<int> revision = const Value.absent(),
-                Value<String> conversationId = const Value.absent(),
-                Value<String> sourceRunId = const Value.absent(),
-                Value<String> sourceMessageId = const Value.absent(),
-                Value<String> title = const Value.absent(),
-                Value<String> stepsJson = const Value.absent(),
-                Value<String> status = const Value.absent(),
-                Value<String?> executionRunId = const Value.absent(),
-                Value<DateTime> createdAt = const Value.absent(),
-                Value<int> rowid = const Value.absent(),
-              }) => AgentPlansCompanion(
-                id: id,
-                revision: revision,
-                conversationId: conversationId,
-                sourceRunId: sourceRunId,
-                sourceMessageId: sourceMessageId,
-                title: title,
-                stepsJson: stepsJson,
-                status: status,
-                executionRunId: executionRunId,
-                createdAt: createdAt,
-                rowid: rowid,
-              ),
-          createCompanionCallback:
-              ({
-                required String id,
-                required int revision,
-                required String conversationId,
-                required String sourceRunId,
-                required String sourceMessageId,
-                required String title,
-                required String stepsJson,
-                required String status,
-                Value<String?> executionRunId = const Value.absent(),
-                required DateTime createdAt,
-                Value<int> rowid = const Value.absent(),
-              }) => AgentPlansCompanion.insert(
-                id: id,
-                revision: revision,
-                conversationId: conversationId,
-                sourceRunId: sourceRunId,
-                sourceMessageId: sourceMessageId,
-                title: title,
-                stepsJson: stepsJson,
-                status: status,
-                executionRunId: executionRunId,
-                createdAt: createdAt,
-                rowid: rowid,
-              ),
-          withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$AgentPlansTable, AgentPlanRow>(table),
-                  $$AgentPlansTableReferences(db, table, e),
-                ),
-              )
-              .toList(),
-          prefetchHooksCallback: ({conversationId = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [],
-              addJoins:
-                  <
-                    T extends TableManagerState<
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic
-                    >
-                  >(state) {
-                    if (conversationId) {
-                      state = state.withJoin(
-                        currentTable: table,
-                        currentColumn: table.conversationId,
-                        referencedTable: $$AgentPlansTableReferences
-                            ._conversationIdTable(db),
-                        referencedColumn: $$AgentPlansTableReferences
-                            ._conversationIdTable(db)
-                            .id,
-                      ) as T;
-                    }
-
-                    return state;
-                  },
-              getPrefetchedDataCallback: (items) async {
-                return [];
-              },
-            );
-          },
-        ),
-      );
-}
-
-typedef $$AgentPlansTableProcessedTableManager =
-    ProcessedTableManager<
-      _$AppDatabase,
-      $AgentPlansTable,
-      AgentPlanRow,
-      $$AgentPlansTableFilterComposer,
-      $$AgentPlansTableOrderingComposer,
-      $$AgentPlansTableAnnotationComposer,
-      $$AgentPlansTableCreateCompanionBuilder,
-      $$AgentPlansTableUpdateCompanionBuilder,
-      (AgentPlanRow, $$AgentPlansTableReferences),
-      AgentPlanRow,
-      PrefetchHooks Function({bool conversationId})
-    >;
 typedef $$MemoryEntriesTableCreateCompanionBuilder =
     MemoryEntriesCompanion Function({
       required String id,
@@ -21953,8 +20718,6 @@ class $AppDatabaseManager {
       $$ModelRequestsTableTableManager(_db, _db.modelRequests);
   $$UsageArchivesTableTableManager get usageArchives =>
       $$UsageArchivesTableTableManager(_db, _db.usageArchives);
-  $$AgentPlansTableTableManager get agentPlans =>
-      $$AgentPlansTableTableManager(_db, _db.agentPlans);
   $$MemoryEntriesTableTableManager get memoryEntries =>
       $$MemoryEntriesTableTableManager(_db, _db.memoryEntries);
   $$CommandTasksTableTableManager get commandTasks =>

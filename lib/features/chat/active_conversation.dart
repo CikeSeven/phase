@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../core/error/failure.dart';
 import '../../data/models/model_selection.dart' as model;
 import '../../data/models/permission_mode.dart';
+import '../settings/default_permission_mode_controller.dart';
 import 'conversation_providers.dart';
 part 'active_conversation.g.dart';
 
@@ -17,7 +18,7 @@ class ActiveConversationState {
     this.projectId,
     this.draftAssistantId,
     this.draftModelSelection,
-    this.draftPermissions = const PermissionSelection(),
+    this.draftPermissions,
     this.draftWorkingDirectory,
   });
 
@@ -30,7 +31,9 @@ class ActiveConversationState {
 
   /// 新会话确认的模型选择；建会话时保存到 modelSelectionOverride。
   final model.ModelSelection? draftModelSelection;
-  final PermissionSelection draftPermissions;
+
+  /// 新会话尚未落库前显式覆盖的权限模式；为 null 时跟随设置中的默认权限。
+  final PermissionSelection? draftPermissions;
 
   /// 新会话尚未落库前手动选择的工作目录（cwd）；为 null 表示默认工作区目录。
   final String? draftWorkingDirectory;
@@ -84,7 +87,7 @@ class ActiveConversation extends _$ActiveConversation {
       projectId: state.projectId,
       draftAssistantId: state.draftAssistantId,
       draftModelSelection: state.draftModelSelection,
-      draftPermissions: state.draftPermissions.select(mode),
+      draftPermissions: PermissionSelection(mode: mode),
       draftWorkingDirectory: state.draftWorkingDirectory,
     );
   }
@@ -130,12 +133,23 @@ AsyncValue<String?> conversationWorkingDirectory(Ref ref) {
   );
 }
 
-/// UI 的单一模式来源；已有会话加载失败时不能伪装为基础档。
-@Riverpod(dependencies: [ActiveConversation, conversationThread])
+/// UI 的单一模式来源；已有会话加载失败时不能伪装为审批模式。
+@Riverpod(
+  dependencies: [
+    ActiveConversation,
+    conversationThread,
+    DefaultPermissionModeController,
+  ],
+)
 AsyncValue<PermissionSelection> conversationPermissions(Ref ref) {
   final active = ref.watch(activeConversationProvider);
   final id = active.conversationId;
-  if (id == null) return AsyncData(active.draftPermissions);
+  if (id == null) {
+    final defaultMode = ref.watch(defaultPermissionModeControllerProvider);
+    return AsyncData(
+      active.draftPermissions ?? PermissionSelection(mode: defaultMode),
+    );
+  }
   return ref.watch(
     conversationThreadProvider(id).select(
       (value) => value.whenData((thread) {

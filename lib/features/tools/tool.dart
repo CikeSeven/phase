@@ -157,7 +157,7 @@ abstract class Tool {
   /// 执行需要的通道能力（文件、网络、系统信息等）。
   Set<String> get requiredCapabilities;
 
-  /// 基础模式的宿主默认策略；最终授权统一由会话模式决定。
+  /// 审批模式的宿主默认策略；最终授权统一由会话模式决定。
   ToolPolicy get defaultPolicy;
 
   /// 确认页展示给用户的一句话动作摘要。

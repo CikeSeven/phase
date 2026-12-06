@@ -96,12 +96,8 @@ void main() {
     });
   }
 
-  test('计划限制、工具范围和宿主 deny 不被显式 allow 放宽', () {
+  test('工具范围和宿主 deny 不被显式 allow 放宽', () {
     final allow = rule('shell', ToolPolicy.allow);
-    expect(
-      evaluate('shell', mode: PermissionMode.plan, rules: [allow]).policy,
-      ToolPolicy.deny,
-    );
     expect(
       evaluate('shell', rules: [allow], snapshot: ToolPolicy.deny).policy,
       ToolPolicy.deny,
@@ -129,7 +125,6 @@ void main() {
     );
     expect(result.policy, ToolPolicy.ask);
     expect(result.request.effects, {ToolEffect.unknown});
-    expect(policyForMode(PermissionMode.plan, unknown), ToolPolicy.deny);
   });
 
   test('文件、命令和设备工具按宿主实现描述效果，只有应用类别可批准本轮', () {

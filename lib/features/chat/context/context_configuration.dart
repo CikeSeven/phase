@@ -10,13 +10,24 @@ import '../../../data/models/tool_source.dart';
 import '../../execution/platform_tools.dart';
 import '../../skills/read_skill_tool.dart';
 import '../../workspace/workspace_files.dart';
-import '../planning/planning_tools.dart';
 
 String contextSystemPrompt(RunConfiguration config) {
   final custom = config.systemPrompt.trim();
   if (custom.isNotEmpty) return custom;
   return '相月（Phase）是一个多模型聊天与设备执行助手。回答保持简明扼要。';
 }
+
+RuntimeContextPart permissionRuntimeContextPart(PermissionMode mode) =>
+    RuntimeContextPart(
+      section: 'permissions',
+      text:
+          '<phase_runtime_context section="permissions">\n'
+          '${switch (mode) {
+            PermissionMode.basic => '当前为审批模式：写入、编辑、命令及外部操作默认需用户确认。',
+            PermissionMode.fullAccess => '当前为放行模式：已开放工具默认直接执行，仍遵守工具规则。',
+          }}\n'
+          '</phase_runtime_context>',
+    );
 
 /// 动态状态分区独立发布；字面文本随消息落库，重开会话不重写旧提示词。
 List<RuntimeContextPart> contextRuntimeParts(RunConfiguration config) {
@@ -28,11 +39,7 @@ List<RuntimeContextPart> contextRuntimeParts(RunConfiguration config) {
   );
   return [
     section('tools', toolUsagePrompt(config)),
-    section('permissions', switch (config.mode) {
-      PermissionMode.plan => planModePrompt,
-      PermissionMode.basic => '当前为基础模式：写入、编辑、命令及敏感操作默认需用户确认。',
-      PermissionMode.fullAccess => '当前为全权限模式：已开放工具默认直接执行。',
-    }),
+    permissionRuntimeContextPart(config.mode),
     section(
       'environment',
       '${config.workspace == null ? '当前没有会话工作区。' : workspacePrompt(config.workspace)}'

@@ -10,6 +10,8 @@ import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/permission_mode.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../../../data/models/tool_policy.dart';
+import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
@@ -20,6 +22,7 @@ import '../../execution/task_activity.dart';
 import '../../tools/agent_loop.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_executor.dart';
+import '../../tools/tool_permission_policy.dart';
 import '../../tools/tool_presentation.dart';
 import '../../tools/tool_result_projection.dart';
 import '../chat_model_selection.dart';
@@ -50,11 +53,14 @@ class ChatRunDriver implements AgentLoopHost {
     required this._refreshRecovery,
     required this._sendFromPanel,
     this.darkTheme,
-  }) : _repository = conversations,
+  }) : _permissionMode = _run.configuration.mode,
+       _repository = conversations,
        _toolFactory = tools,
        _modelFactory = models;
 
   AgentRun _run;
+  PermissionMode _permissionMode;
+  Future<void> _modeSync = Future.value();
   final ChatModelSelection _selection;
   final ChatOperation _operation;
   final ConversationRepository _repository;
@@ -75,12 +81,69 @@ class ChatRunDriver implements AgentLoopHost {
   ModelTurnRunner? _models;
   String? _turnTailId;
   RunFinishReason? _turnFailure;
-  bool _submittedPlan = false;
   bool _closed = false;
   Map<String, Attachment> _attachments = const {};
   RunCancellation get _cancellation => _operation.beginCancellation();
   @override
   bool get isCancelled => _cancellation.isCancelled;
+
+  Map<String, ToolPolicy> _policiesForMode(PermissionMode mode) {
+    final current = _run.configuration.toolPolicies;
+    final tools = _tools;
+    if (tools == null) return current;
+    final policies = <String, ToolPolicy>{
+      for (final entry in current.entries)
+        if (entry.value == ToolPolicy.deny) entry.key: ToolPolicy.deny,
+    };
+    for (final tool in tools.registry.tools) {
+      if (current[tool.policyKey] != ToolPolicy.deny &&
+          _run.configuration.enabledTools.contains(tool.name)) {
+        policies[tool.policyKey] = policyForMode(mode, tool);
+      }
+    }
+    for (final snapshot in _run.configuration.toolSnapshots) {
+      if (snapshot.source.kind == ToolSourceKind.mcp &&
+          current[snapshot.name] != ToolPolicy.deny &&
+          _run.configuration.enabledTools.contains(snapshot.name)) {
+        policies[snapshot.name] = mode == PermissionMode.basic
+            ? ToolPolicy.ask
+            : ToolPolicy.allow;
+      }
+    }
+    return policies;
+  }
+
+  /// 运行中途切换权限模式：立即更新执行器，再串行落库并复检待确认项。
+  Future<void> setPermissionMode(PermissionMode mode) {
+    if (_closed) return Future.value();
+    _permissionMode = mode;
+    // 同步更新执行器，确保紧随其后的派发在异步落库前也按新模式判定。
+    _tools?.executor.updatePermissionModeSync(mode);
+    final task = _modeSync.catchError((Object _) {}).then((_) async {
+      if (_closed) return;
+      final target = _permissionMode;
+      final policies = _policiesForMode(target);
+      _run = _run.copyWith(
+        configuration: _run.configuration.copyWith(
+          mode: target,
+          toolPolicies: policies,
+        ),
+      );
+      final updated = await _runs.updatePermissionMode(
+        _run.id,
+        target,
+        toolPolicies: policies,
+      );
+      if (updated != null && !_closed && _permissionMode == target) {
+        _run = updated;
+      }
+      if (!_closed && _permissionMode == target) {
+        await _tools?.executor.setPermissionMode(target);
+      }
+    });
+    _modeSync = task;
+    return task;
+  }
 
   void stop() {
     if (_closed) return;
@@ -110,7 +173,11 @@ class ChatRunDriver implements AgentLoopHost {
         cancellation: _cancellation,
         confirm: _confirmToolCall,
         waitForUser: _waitForUser,
+        onConfirmationRelaxed: _execution.approvePending,
       );
+      if (_permissionMode != _run.configuration.mode) {
+        _tools!.executor.updatePermissionModeSync(_permissionMode);
+      }
       _models = _modelFactory.create(
         run: run,
         selection: _selection,
@@ -154,23 +221,26 @@ class ChatRunDriver implements AgentLoopHost {
         _checkPanelCancellation(panelCancellation);
         onPanelAccepted();
       }
-      if (resuming && !await _restorePendingTools()) return;
-      if (_submittedPlan) {
-        await finish(
-          isCancelled
-              ? AgentFinishReason.cancelled
-              : AgentFinishReason.completed,
-        );
-        return;
-      }
       if (!isCancelled) {
+        final latestThread = await _repository.getThread(run.conversationId);
+        if (latestThread == null) throw const OperationFailure('会话已不存在');
+        final persistedMode = latestThread.conversation.permissions.mode;
+        if (persistedMode != _permissionMode) {
+          await setPermissionMode(persistedMode);
+        } else {
+          await _modeSync.catchError((Object _) {});
+        }
+      }
+      if (resuming && !await _restorePendingTools()) return;
+      if (!isCancelled) {
+        await _modeSync.catchError((Object _) {});
         final thread = await _repository.getThread(run.conversationId);
         if (thread == null) throw const OperationFailure('会话已不存在');
         final changed = RuntimeContextPart.changes(
           thread.branch
               .where((message) => message.role == ChatRole.system)
               .expand((message) => message.parts),
-          contextRuntimeParts(run.configuration),
+          contextRuntimeParts(_run.configuration),
         );
         if (changed.isNotEmpty && !isCancelled) {
           final message = ChatMessage(
@@ -190,9 +260,8 @@ class ChatRunDriver implements AgentLoopHost {
         this,
         maxTurns: run.maxTurns == 0 ? null : run.maxTurns - run.turnCount,
         continueAfterAnswer: () async =>
-            !_submittedPlan &&
-            (_tools?.tasks?.pendingCompletions(run.conversationId).isNotEmpty ??
-                false),
+            _tools?.tasks?.pendingCompletions(run.conversationId).isNotEmpty ??
+            false,
       ).run();
     } on StorageFailure {
       await _operation.cleanup(
@@ -314,6 +383,29 @@ class ChatRunDriver implements AgentLoopHost {
         if (thread == null) throw const OperationFailure('会话已不存在');
       }
     }
+    await _modeSync.catchError((Object _) {});
+    final permissionChanges = RuntimeContextPart.changes(
+      thread.branch
+          .where((message) => message.role == ChatRole.system)
+          .expand((message) => message.parts),
+      [permissionRuntimeContextPart(_permissionMode)],
+    );
+    if (permissionChanges.isNotEmpty) {
+      _cancellation.throwIfCancelled();
+      final message = ChatMessage(
+        id: generateId(),
+        conversationId: _run.conversationId,
+        parentId: thread.currentMessageId,
+        runId: _run.id,
+        role: ChatRole.system,
+        parts: permissionChanges,
+        createdAt: DateTime.now(),
+      );
+      await _repository.appendMessage(message);
+      _turnTailId = message.id;
+      thread = await _repository.getThread(_run.conversationId);
+      if (thread == null) throw const OperationFailure('会话已不存在');
+    }
     _run = await _runs.beginTurn(_run.id);
     final messages = await _contexts.resolve(
       messages: thread.branch,
@@ -355,14 +447,6 @@ class ChatRunDriver implements AgentLoopHost {
     _run = await _runs.resume(run.id);
     _turnTailId = thread.currentMessageId;
     final records = await _recordsFor(thread.branch);
-    _submittedPlan =
-        run.configuration.mode == PermissionMode.plan &&
-        records.values.any(
-          (record) =>
-              record.runId == run.id &&
-              record.toolName == 'submit_plan' &&
-              record.status == ToolCallStatus.succeeded,
-        );
     for (final message in thread.branch.where(
       (m) => m.runId == run.id && m.role == ChatRole.assistant,
     )) {
@@ -422,7 +506,7 @@ class ChatRunDriver implements AgentLoopHost {
             : _tools!.workspaces!.files(run.configuration.workspace!),
         storage: _storage,
         enabledTools: run.configuration.enabledTools,
-        toolPolicies: run.configuration.toolPolicies,
+        toolPolicies: _policiesForMode(_permissionMode),
         providerCallId: call.callId,
         providerData: call.providerData,
         recordId: call.recordId,
@@ -454,11 +538,6 @@ class ChatRunDriver implements AgentLoopHost {
       },
     );
     final record = executed.record;
-    if (run.configuration.mode == PermissionMode.plan &&
-        record.toolName == 'submit_plan' &&
-        record.status == ToolCallStatus.succeeded) {
-      _submittedPlan = true;
-    }
     final label = ToolPresentation.recordLabel(record);
     final status = switch (record.status) {
       ToolCallStatus.succeeded =>
@@ -528,7 +607,6 @@ class ChatRunDriver implements AgentLoopHost {
       isError: saved.status != ToolCallStatus.succeeded,
       record: saved,
       messageId: message.id,
-      finishRun: _submittedPlan,
     );
   }
 

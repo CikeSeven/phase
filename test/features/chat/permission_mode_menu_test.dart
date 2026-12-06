@@ -4,15 +4,18 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:phase/core/widgets/app_menu_anchor.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/app_menu_anchor.dart';
+import 'package:phase/core/widgets/qiaoyue_motion.dart';
 import 'package:phase/data/models/permission_mode.dart';
 import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/chat_input_bar.dart';
 import 'package:phase/features/tools/tool.dart';
+import 'package:phase/features/tools/tool_presentation.dart';
 
 import '../tools/tool_loop_harness.dart';
 
@@ -64,6 +67,8 @@ Future<void> _pump(
 // 此处只验证运行状态驱动菜单；真实发送、快照与停止由 flow 测试覆盖。
 class _ModeTestController extends ChatController {
   void setGenerating(bool value) => state = state.copyWith(isGenerating: value);
+  void setSavingMode(bool value) =>
+      state = state.copyWith(savingPermissionMode: value);
 }
 
 void main() {
@@ -96,7 +101,7 @@ void main() {
     (const Size(320, 700), 2.0, false, 0.0),
     (const Size(800, 360), 2.0, true, 0.0),
   ]) {
-    testWidgets('三档菜单向上展开、逐项选择与取消 $size $scale $dark $keyboard', (
+    testWidgets('两档审批与放行菜单向上展开、逐项选择与取消 $size $scale $dark $keyboard', (
       tester,
     ) async {
       final previousShadows = debugDisableShadows;
@@ -111,6 +116,20 @@ void main() {
           h = await ToolLoopHarness.create(registry: ToolRegistry([]));
         });
         await _pump(tester, h, scale: scale, dark: dark);
+        expect(
+          find.descendant(
+            of: _button,
+            matching: find.byIcon(LucideIcons.chevronUp),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: _button,
+            matching: find.byIcon(permissionModeIcon(PermissionMode.basic)),
+          ),
+          findsOneWidget,
+        );
         await tester.enterText(
           find.byKey(const ValueKey('chat-message-input')),
           '保留输入草稿',
@@ -122,11 +141,13 @@ void main() {
         );
         expect(
           menu.style.maximumSize!.resolve({})!.width,
-          closeTo(304 * 2 / 3, .01),
+          lessThanOrEqualTo(248),
         );
         for (final mode in PermissionMode.values) {
-          expect(find.text(mode.description), findsNothing);
+          expect(find.text(mode.label), findsWidgets);
+          expect(find.text(mode.description), findsOneWidget);
         }
+        expect(find.byType(QiaoyueBounceCheck), findsNothing);
         expect(
           h.container.read(conversationPermissionsProvider).value!.mode,
           PermissionMode.basic,
@@ -152,11 +173,7 @@ void main() {
             image.dispose();
           });
         }
-        for (final mode in [
-          PermissionMode.fullAccess,
-          PermissionMode.plan,
-          PermissionMode.basic,
-        ]) {
+        for (final mode in [PermissionMode.fullAccess, PermissionMode.basic]) {
           if (_option(mode).evaluate().isEmpty) {
             await tester.tap(_button);
             await tester.pumpAndSettle();
@@ -169,6 +186,13 @@ void main() {
             h.container.read(conversationPermissionsProvider).value!.mode,
             mode,
           );
+          expect(
+            find.descendant(
+              of: _button,
+              matching: find.byIcon(permissionModeIcon(mode)),
+            ),
+            findsOneWidget,
+          );
           expect(_option(mode), findsNothing);
         }
         expect(find.text('保留输入草稿'), findsOneWidget);
@@ -176,13 +200,13 @@ void main() {
         await tester.pumpAndSettle();
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
-        expect(_option(PermissionMode.plan), findsNothing);
+        expect(_option(PermissionMode.fullAccess), findsNothing);
         expect(find.byType(ChatInputBar), findsOneWidget);
         await tester.tap(_button);
         await tester.pumpAndSettle();
         await tester.tapAt(const Offset(2, 2));
         await tester.pumpAndSettle();
-        expect(_option(PermissionMode.plan), findsNothing);
+        expect(_option(PermissionMode.fullAccess), findsNothing);
         expect(
           h.container.read(conversationPermissionsProvider).value!.mode,
           PermissionMode.basic,
@@ -195,7 +219,7 @@ void main() {
     });
   }
 
-  testWidgets('换会话和运行开始关闭菜单；快速开关不遗留返回层级', (tester) async {
+  testWidgets('运行中途保持可切换；换会话和保存中关闭菜单，快速开关不遗留返回层级', (tester) async {
     late ToolLoopHarness h;
     late _ModeTestController controller;
     late String id;
@@ -207,39 +231,139 @@ void main() {
       id = (await (await h.conversations()).createConversation()).id;
     });
     await _pump(tester, h);
-    for (var i = 0; i < 3; i++) {
-      await tester.tap(_button);
-      await tester.pump(const Duration(milliseconds: 20));
+    try {
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(_button);
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.tap(_button);
+        await tester.pumpAndSettle();
+      }
+      expect(_option(PermissionMode.fullAccess), findsNothing);
       await tester.tap(_button);
       await tester.pumpAndSettle();
+      await tester.runAsync(() => h.controller().openConversation(id));
+      await _settleIo(tester);
+      expect(_option(PermissionMode.fullAccess), findsNothing);
+
+      // 运行中途保持可打开与切换。
+      controller.setGenerating(true);
+      await tester.pump();
+      expect(tester.widget<TextButton>(_button).onPressed, isNotNull);
+      await tester.tap(_button);
+      await tester.pumpAndSettle();
+      expect(_option(PermissionMode.fullAccess), findsOneWidget);
+      await tester.tap(_option(PermissionMode.fullAccess));
+      await tester.pump();
+      await _settleIo(tester);
+      await _settleIo(tester);
+      expect(
+        h.container.read(conversationPermissionsProvider).value!.mode,
+        PermissionMode.fullAccess,
+      );
+
+      // 保存中禁用并收起菜单。
+      await tester.tap(_button);
+      await tester.pumpAndSettle();
+      controller.setSavingMode(true);
+      await tester.pump();
+      for (
+        var i = 0;
+        i < 30 && _option(PermissionMode.basic).evaluate().isNotEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(_option(PermissionMode.basic), findsNothing);
+      expect(tester.widget<TextButton>(_button).onPressed, isNull);
+      controller.setSavingMode(false);
+      controller.setGenerating(false);
+      await _settleIo(tester);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      h.container.dispose();
+      await tester.pump(const Duration(seconds: 1));
+      // FakeAsync 中建立的 Drift 查询流关闭时需要推进测试时钟，不能直接在 runAsync 里阻塞等待。
+      final closing = h.database.close();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.runAsync(() => closing);
     }
-    expect(_option(PermissionMode.plan), findsNothing);
-    await tester.tap(_button);
+  });
+
+  testWidgets('长按展开权限菜单，按住滑动松手直选、滑出取消且原位松手保留展开', (tester) async {
+    late ToolLoopHarness h;
+    await tester.runAsync(() async {
+      h = await ToolLoopHarness.create(registry: ToolRegistry([]));
+    });
+    await _pump(tester, h);
+
+    // 1. 长按展开后滑到「放行」松手直接选中，并切换为放行图标。
+    final buttonCenter = tester.getCenter(_button);
+    final dragToFullAccess = await tester.startGesture(buttonCenter);
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
-    await tester.runAsync(() => h.controller().openConversation(id));
-    await _settleIo(tester);
-    expect(_option(PermissionMode.plan), findsNothing);
-    await tester.tap(_button);
-    await tester.pumpAndSettle();
-    controller.setGenerating(true);
+    expect(_option(PermissionMode.fullAccess), findsOneWidget);
+    await dragToFullAccess.moveTo(
+      tester.getCenter(_option(PermissionMode.fullAccess)),
+    );
     await tester.pump();
-    for (
-      var i = 0;
-      i < 30 && _option(PermissionMode.plan).evaluate().isNotEmpty;
-      i++
-    ) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-    expect(_option(PermissionMode.plan), findsNothing);
-    expect(tester.widget<TextButton>(_button).onPressed, isNull);
-    controller.setGenerating(false);
-    await _settleIo(tester);
+    await dragToFullAccess.up();
+    await tester.pumpAndSettle();
+    expect(
+      h.container.read(conversationPermissionsProvider).value!.mode,
+      PermissionMode.fullAccess,
+    );
+    expect(
+      find.descendant(
+        of: _button,
+        matching: find.byIcon(permissionModeIcon(PermissionMode.fullAccess)),
+      ),
+      findsOneWidget,
+    );
+    expect(_option(PermissionMode.fullAccess), findsNothing);
+
+    // 2. 长按展开后滑入「审批」再滑出菜单松手，取消选择并关闭菜单。
+    final dragOutToCancel = await tester.startGesture(
+      tester.getCenter(_button),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    await dragOutToCancel.moveTo(
+      tester.getCenter(_option(PermissionMode.basic)),
+    );
+    await tester.pump();
+    await dragOutToCancel.moveTo(const Offset(4, 4));
+    await tester.pump();
+    await dragOutToCancel.up();
+    await tester.pumpAndSettle();
+    expect(
+      h.container.read(conversationPermissionsProvider).value!.mode,
+      PermissionMode.fullAccess,
+    );
+    expect(_option(PermissionMode.basic), findsNothing);
+
+    // 3. 长按在按钮原位松手（未滑入选项）保持菜单展开，随后可直接点选「审批」。
+    final longPressOpen = await tester.startGesture(tester.getCenter(_button));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    await longPressOpen.up();
+    await tester.pumpAndSettle();
+    expect(_option(PermissionMode.basic), findsOneWidget);
+    await tester.tap(_option(PermissionMode.basic));
+    await tester.pumpAndSettle();
+    expect(
+      h.container.read(conversationPermissionsProvider).value!.mode,
+      PermissionMode.basic,
+    );
+    expect(
+      find.descendant(
+        of: _button,
+        matching: find.byIcon(permissionModeIcon(PermissionMode.basic)),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
-    // 上下文预览可能仍在读库，FakeAsync 中先显式排空关闭流程。
-    await tester.runAsync(() async {
-      h.container.dispose();
-      await h.database.close();
-    });
   });
 }

@@ -74,12 +74,14 @@ Future<void> upgradeWorkspaceSchema(AppDatabase db, Migrator migrator) async {
   const unsupportedEnvironment =
       "COALESCE(json_extract(configuration_json, '\$.workspace.primaryEnvironment'), 'ubuntu') != 'ubuntu'";
   const supportedChannels = "'app', 'accessibility', 'shizuku'";
-  await db.customStatement("""
-    UPDATE agent_plans SET status = 'cancelled'
-    WHERE status = 'draft' AND source_run_id IN (
-      SELECT id FROM agent_runs WHERE $unsupportedEnvironment
-    )
-  """);
+  if (existingTables.contains('agent_plans')) {
+    await db.customStatement("""
+      UPDATE agent_plans SET status = 'cancelled'
+      WHERE status = 'draft' AND source_run_id IN (
+        SELECT id FROM agent_runs WHERE $unsupportedEnvironment
+      )
+    """);
+  }
   final interruptedRuns = await db.customSelect("""
     SELECT id FROM agent_runs
     WHERE status IN ('running', 'awaitingConfirmation', 'awaitingUser') AND (

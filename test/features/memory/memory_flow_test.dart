@@ -113,19 +113,15 @@ void main() {
       await h.controller().send('记住我喜欢茶');
       expect(asks, mode == PermissionMode.basic ? 1 : 0);
       final entries = await MemoryRepository(h.database).watch().first;
-      if (mode != PermissionMode.plan) {
-        expect(entries, hasLength(1));
-        final run = await h.latestRun();
-        expect(entries.single.sourceRunId, run.id);
-        expect(entries.single.sourceMessageId, run.inputMessageId);
-        expect((await h.recordsByCall())['read']!.result, contains('偏好茶'));
-        expect(
-          (await h.recordsByCall())['read']!.result,
-          contains(run.inputMessageId),
-        );
-      } else {
-        expect(entries, isEmpty);
-      }
+      expect(entries, hasLength(1));
+      final run = await h.latestRun();
+      expect(entries.single.sourceRunId, run.id);
+      expect(entries.single.sourceMessageId, run.inputMessageId);
+      expect((await h.recordsByCall())['read']!.result, contains('偏好茶'));
+      expect(
+        (await h.recordsByCall())['read']!.result,
+        contains(run.inputMessageId),
+      );
     });
   }
 

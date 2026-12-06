@@ -112,10 +112,7 @@ void main() {
     );
     final conversation = await conversations.createConversation(
       title: '初版重开样本',
-      permissions: const PermissionSelection(
-        mode: PermissionMode.plan,
-        lastExecutionMode: PermissionMode.fullAccess,
-      ),
+      permissions: const PermissionSelection(mode: PermissionMode.fullAccess),
       assistantId: assistant.id,
     );
     await conversations.appendMessage(
@@ -263,10 +260,7 @@ void main() {
           db,
           workspaces: WorkspaceRepository(db, directory),
         ).getThread(conversation.id))!.conversation.permissions,
-        const PermissionSelection(
-          mode: PermissionMode.plan,
-          lastExecutionMode: PermissionMode.fullAccess,
-        ),
+        const PermissionSelection(mode: PermissionMode.fullAccess),
       );
       expect(
         (await AgentRunRepository(db).getById('run'))!
@@ -299,7 +293,6 @@ void main() {
         conversation.workspaceId,
       );
       expect(await db.select(db.contextSummaries).get(), isEmpty);
-      expect(await db.select(db.agentPlans).get(), isEmpty);
       expect(await db.select(db.memoryEntries).get(), isEmpty);
       expect(await skillFile.readAsString(), 'fixture skill original');
       expect(fakeKeys.values, secretsBefore);

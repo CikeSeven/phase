@@ -78,14 +78,10 @@ class RunConfiguration {
     this.workspace,
     this.commandChannels = const [],
     this.mode = PermissionMode.basic,
-    this.planExecutionMode = PermissionMode.basic,
     this.contextWindow,
     this.contextWindowSource,
     this.catalogMaxOutputTokens,
     this.contextPolicy = const ContextPolicy(),
-    this.planId,
-    this.planRevision,
-    this.approvedPlan,
     this.memoryScope = MemoryScope.disabled,
     this.toolPolicies = const {},
     this.permissionRules = const [],
@@ -98,9 +94,6 @@ class RunConfiguration {
   });
 
   final PermissionMode mode;
-
-  /// 计划来源运行固定的返回档位，批准后不读取其他会话或后来的选择。
-  final PermissionMode planExecutionMode;
   final int? contextWindow;
 
   /// 窗口来源（ContextWindowSource.name）：user/catalog/localDefault；
@@ -116,9 +109,6 @@ class RunConfiguration {
     contextWindowSource,
     contextWindow: contextWindow,
   );
-  final String? planId;
-  final int? planRevision;
-  final String? approvedPlan;
   final MemoryScope memoryScope;
   final RunConnection connection;
   final ModelSelection modelSelection;
@@ -142,16 +132,41 @@ class RunConfiguration {
   /// 非敏感的搜索连接和上限快照；密钥仅持安全存储版本引用。
   final WebSearchSettings? webSearch;
 
+  RunConfiguration copyWith({
+    PermissionMode? mode,
+    Map<String, ToolPolicy>? toolPolicies,
+  }) => RunConfiguration(
+    connection: connection,
+    modelSelection: modelSelection,
+    systemPrompt: systemPrompt,
+    enabledTools: enabledTools,
+    toolSnapshots: toolSnapshots,
+    mcpServers: mcpServers,
+    skills: skills,
+    workspace: workspace,
+    commandChannels: commandChannels,
+    mode: mode ?? this.mode,
+    contextWindow: contextWindow,
+    contextWindowSource: contextWindowSource,
+    catalogMaxOutputTokens: catalogMaxOutputTokens,
+    contextPolicy: contextPolicy,
+    memoryScope: memoryScope,
+    toolPolicies: toolPolicies ?? this.toolPolicies,
+    permissionRules: permissionRules,
+    supportsReasoning: supportsReasoning,
+    supportsImages: supportsImages,
+    supportsTools: supportsTools,
+    compatOverrides: compatOverrides,
+    executionScope: executionScope,
+    webSearch: webSearch,
+  );
+
   Map<String, dynamic> toJson() => {
     'mode': mode.name,
-    'planExecutionMode': planExecutionMode.name,
     'contextWindow': contextWindow,
     'contextWindowSource': contextWindowSource,
     'catalogMaxOutputTokens': catalogMaxOutputTokens,
     'contextPolicy': contextPolicy.toJson(),
-    'planId': planId,
-    'planRevision': planRevision,
-    'approvedPlan': approvedPlan,
     'memoryScope': memoryScope.name,
     'connection': connection.toJson(),
     'modelSelection': modelSelection.toJson(),
@@ -180,19 +195,13 @@ class RunConfiguration {
     webSearch: json['webSearch'] == null
         ? null
         : WebSearchSettings.fromJson(json['webSearch'] as Map<String, dynamic>),
-    mode: PermissionMode.values.byName(json['mode'] as String? ?? 'basic'),
-    planExecutionMode: PermissionMode.values.byName(
-      json['planExecutionMode'] as String? ?? 'basic',
-    ),
+    mode: permissionModeFromName(json['mode'] as String?),
     contextWindow: json['contextWindow'] as int?,
     contextWindowSource: json['contextWindowSource'] as String?,
     catalogMaxOutputTokens: json['catalogMaxOutputTokens'] as int?,
     contextPolicy: json['contextPolicy'] == null
         ? const ContextPolicy()
         : ContextPolicy.fromJson(json['contextPolicy'] as Map<String, dynamic>),
-    planId: json['planId'] as String?,
-    planRevision: json['planRevision'] as int?,
-    approvedPlan: json['approvedPlan'] as String?,
     memoryScope: MemoryScope.values.byName(
       json['memoryScope'] as String? ?? 'disabled',
     ),
@@ -304,6 +313,7 @@ class AgentRun {
   AgentRun copyWith({
     String? currentMessageId,
     String? activeToolCallId,
+    RunConfiguration? configuration,
     RunStatus? status,
     RunFinishReason? finishReason,
     int? turnCount,
@@ -320,7 +330,7 @@ class AgentRun {
       activeToolCallId: clearActiveToolCall
           ? null
           : activeToolCallId ?? this.activeToolCallId,
-      configuration: configuration,
+      configuration: configuration ?? this.configuration,
       status: status ?? this.status,
       finishReason: finishReason ?? this.finishReason,
       turnCount: turnCount ?? this.turnCount,

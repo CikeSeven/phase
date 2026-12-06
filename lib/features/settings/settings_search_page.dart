@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,10 +9,14 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../chat/chat_providers.dart';
+import '../../../data/models/permission_mode.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
+import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
+import 'default_permission_mode_controller.dart';
+import 'default_permission_mode_sheet.dart';
 
 /// 巧月设置搜索页：跨全部设置项与动态配置项检索，支持同义词与茜色高亮。
 class SettingsSearchPage extends ConsumerStatefulWidget {
@@ -30,7 +36,19 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     ['服务商', '模型', 'provider', 'model', 'openai', 'deepseek', 'claude', '千问'],
     ['助手', '提示词', '人设', 'assistant', 'prompt'],
     ['搜索', '网页搜索', '联网', '引擎', 'tavily', 'duckduckgo', 'bing', 'search'],
-    ['执行', '权限', '授权', 'shizuku', '无障碍', 'root', '命令', '设备'],
+    [
+      '执行',
+      '权限',
+      '授权',
+      'shizuku',
+      '无障碍',
+      'root',
+      '命令',
+      '设备',
+      '默认权限',
+      '审批',
+      '放行',
+    ],
     ['规则', '确认', '自动', '工具规则', '策略'],
     ['通知', '提醒', '后台', '任务通知'],
     ['工作区', '环境', 'ubuntu', 'linux', '沙盒', '依赖', '包', 'packages'],
@@ -67,6 +85,9 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     final mcpServers = ref.watch(mcpServersProvider).value ?? const [];
     final skills = ref.watch(skillInstallationsProvider).value ?? const [];
     final webSearch = ref.watch(webSearchControllerProvider).value?.settings;
+    final defaultPermissionMode = ref.watch(
+      defaultPermissionModeControllerProvider,
+    );
 
     final entries = <_SearchEntry>[
       for (final p in providers) ...[
@@ -183,6 +204,13 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
         breadcrumb: '设置 › 执行与设备',
         keywords: ['执行', '权限', 'shizuku', '无障碍', 'root', '通知', '任务通知'],
         route: '/settings/execution',
+      ),
+      _SearchEntry(
+        icon: permissionModeIcon(defaultPermissionMode),
+        title: '默认权限',
+        breadcrumb: '设置 › 执行与设备 · 当前：${defaultPermissionMode.label}',
+        keywords: const ['默认权限', '权限模式', '审批', '放行', '新会话'],
+        onTap: () => unawaited(showDefaultPermissionModeSheet(context, ref)),
       ),
       const _SearchEntry(
         icon: LucideIcons.shield,
@@ -331,7 +359,7 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
                   _SearchResultRow(
                     entry: item,
                     highlight: trimmed,
-                    onTap: () => context.push(item.route),
+                    onTap: item.onTap ?? () => context.push(item.route!),
                   ),
               ],
             ),
@@ -355,14 +383,16 @@ class _SearchEntry {
     required this.title,
     required this.breadcrumb,
     required this.keywords,
-    required this.route,
-  });
+    this.route,
+    this.onTap,
+  }) : assert(route != null || onTap != null);
 
   final IconData icon;
   final String title;
   final String breadcrumb;
   final List<String> keywords;
-  final String route;
+  final String? route;
+  final VoidCallback? onTap;
 }
 
 class _SearchResultRow extends StatelessWidget {

@@ -111,6 +111,7 @@ class ToolExecutor {
     required this.toolCalls,
     this.runs,
     this.onConfirmationRequired,
+    this.onConfirmationRelaxed,
     this.prepareChannel,
     this.currentPolicy,
     this.permissionMode = PermissionMode.basic,
@@ -122,7 +123,7 @@ class ToolExecutor {
 
   /// 动态来源的最新撤权检查；只能收紧固定快照。
   final Future<ToolPolicy> Function(Tool tool)? currentPolicy;
-  final PermissionMode permissionMode;
+  PermissionMode permissionMode;
   final List<ToolPermissionRule> permissionRules;
   final List<ToolPermissionRule> Function()? currentRules;
   final ToolRegistry registry;
@@ -141,11 +142,63 @@ class ToolExecutor {
   Future<ToolDecision> Function(ToolConfirmationRequest request)?
   onConfirmationRequired;
 
+  /// 运行中途切到放行后，通知展示层自动通过仍处于等待确认的调用。
+  final void Function(String runId, String toolCallId)? onConfirmationRelaxed;
+
   final Duration confirmationTimeout;
 
   final _permissionGrants = ToolPermissionGrants();
+  final List<_PendingConfirmation> _pendingConfirmations = [];
 
   void revokeGrants() => _permissionGrants.clear();
+
+  /// 立即更新内存中的当前模式，保证下一毫秒内新派发的工具按新模式判定。
+  void updatePermissionModeSync(PermissionMode mode) {
+    permissionMode = mode;
+  }
+
+  /// 运行中途切换模式；切到放行时会按最新规则复检当前等待确认的调用，
+  /// 仅对不再需要确认的调用自动放行，显式 ask / deny 规则保持不变。
+  Future<void> setPermissionMode(PermissionMode mode) async {
+    permissionMode = mode;
+    await relaxPendingConfirmations();
+  }
+
+  Future<void> relaxPendingConfirmations() async {
+    if (permissionMode != PermissionMode.fullAccess ||
+        _pendingConfirmations.isEmpty) {
+      return;
+    }
+    for (final pending in List<_PendingConfirmation>.of(
+      _pendingConfirmations,
+    )) {
+      if (pending.cancellation.isCancelled || pending.relaxed.isCompleted) {
+        continue;
+      }
+      final ToolPermissionDecision latest;
+      try {
+        (latest, _) = await _permissionFor(
+          pending.tool,
+          pending.record.arguments,
+          pending.snapshotPolicy,
+        );
+      } on Failure {
+        continue;
+      }
+      if (permissionMode != PermissionMode.fullAccess ||
+          pending.cancellation.isCancelled ||
+          pending.relaxed.isCompleted ||
+          !_pendingConfirmations.contains(pending)) {
+        continue;
+      }
+      if (latest.policy == ToolPolicy.allow) {
+        onConfirmationRelaxed?.call(pending.record.runId, pending.record.id);
+        if (!pending.relaxed.isCompleted) {
+          pending.relaxed.complete(ToolDecision.approved);
+        }
+      }
+    }
+  }
 
   /// 策略和参数有效后才准备平台宿主；禁止的调用不触发服务或权限交互。
   final Future<void> Function(Tool tool, Map<String, dynamic> arguments)?
@@ -287,6 +340,25 @@ class ToolExecutor {
         outcome: null,
       );
     }
+    if (permission.policy == ToolPolicy.ask &&
+        permissionMode == PermissionMode.fullAccess) {
+      // 准备通道期间用户可能已切到放行：重检避免弹出无意义的确认卡片。
+      try {
+        final (rechecked, recheckedRevision) = await _permissionFor(
+          tool,
+          arguments,
+          snapshotPolicy,
+        );
+        if (rechecked.policy == ToolPolicy.allow) {
+          permission = rechecked;
+          rulesRevision = recheckedRevision;
+        }
+      } on StorageFailure {
+        rethrow;
+      } on Failure {
+        // 后续派发前复检会统一按最新策略处理。
+      }
+    }
     PermissionGrant? grant = permission.policy == ToolPolicy.ask
         ? _permissionGrants.find(
             record: record,
@@ -301,6 +373,7 @@ class ToolExecutor {
         tool,
         cancellation,
         permission: permission,
+        snapshotPolicy: snapshotPolicy,
       );
       if (decision == null) {
         // 等待确认期间用户停止：结束等待，本次确认不再生效。
@@ -390,7 +463,9 @@ class ToolExecutor {
     // 先记录 executing 再派发：外部动作可能已经开始。
     await toolCalls.recordPermission(
       record.id,
-      grant == null ? permission : permission.withGrant(grant),
+      grant == null || permission.policy == ToolPolicy.allow
+          ? permission
+          : permission.withGrant(grant),
     );
     await toolCalls.markExecuting(record.id);
 
@@ -502,15 +577,16 @@ class ToolExecutor {
     ToolPolicy snapshotPolicy,
   ) async {
     var latestRules = currentRules?.call() ?? permissionRules;
+    var mode = permissionMode;
     var decision = evaluateToolPermission(
-      mode: permissionMode,
+      mode: mode,
       tool: tool,
       arguments: arguments,
       snapshotPolicy: snapshotPolicy,
       rules: permissionRules,
     );
     final latest = evaluateToolPermission(
-      mode: permissionMode,
+      mode: mode,
       tool: tool,
       arguments: arguments,
       snapshotPolicy: snapshotPolicy,
@@ -524,21 +600,30 @@ class ToolExecutor {
     }
     if (decision.policy != ToolPolicy.deny) {
       final livePolicy = await currentPolicy?.call(tool);
-      // 来源检查可能等待数据库或连接状态；规则读取放在这些异步等待之后。
+      // 来源检查可能等待数据库或连接状态；规则和当前模式读取放在这些异步等待之后。
       latestRules = currentRules?.call() ?? permissionRules;
+      mode = permissionMode;
       final refreshed = evaluateToolPermission(
-        mode: permissionMode,
+        mode: mode,
         tool: tool,
         arguments: arguments,
         snapshotPolicy: snapshotPolicy,
         rules: latestRules,
       );
-      if (refreshed.policy.index > decision.policy.index ||
-          (refreshed.policy == decision.policy &&
-              refreshed.ruleKey != null &&
-              decision.ruleKey == null)) {
-        decision = refreshed;
-      }
+      final refreshedSnapshot = evaluateToolPermission(
+        mode: mode,
+        tool: tool,
+        arguments: arguments,
+        snapshotPolicy: snapshotPolicy,
+        rules: permissionRules,
+      );
+      decision =
+          refreshed.policy.index > refreshedSnapshot.policy.index ||
+              (refreshed.policy == refreshedSnapshot.policy &&
+                  refreshed.ruleKey != null &&
+                  refreshedSnapshot.ruleKey == null)
+          ? refreshed
+          : refreshedSnapshot;
       if (livePolicy != null && livePolicy.index > decision.policy.index) {
         decision = ToolPermissionDecision(
           policy: livePolicy,
@@ -611,6 +696,7 @@ class ToolExecutor {
     Tool tool,
     RunCancellation cancellation, {
     required ToolPermissionDecision permission,
+    required ToolPolicy snapshotPolicy,
   }) async {
     final hasTimeout = _hasConfirmationTimeout(record, permission);
     final awaiting = await toolCalls.requestConfirmation(
@@ -625,6 +711,21 @@ class ToolExecutor {
     if (expiresAt != null && !expiresAt.isAfter(DateTime.now())) {
       await toolCalls.recordDecision(record.id, ToolDecision.expired);
       return ToolDecision.expired;
+    }
+
+    if (permissionMode == PermissionMode.fullAccess) {
+      final (latest, _) = await _permissionFor(
+        tool,
+        record.arguments,
+        snapshotPolicy,
+      );
+      if (latest.policy == ToolPolicy.allow) {
+        final saved = await toolCalls.recordDecision(
+          record.id,
+          ToolDecision.approved,
+        );
+        return saved.decision;
+      }
     }
 
     final callback = onConfirmationRequired;
@@ -642,6 +743,13 @@ class ToolExecutor {
         () => expired!.complete(ToolDecision.expired),
       );
     }
+    final pending = _PendingConfirmation(
+      record: awaiting,
+      tool: tool,
+      snapshotPolicy: snapshotPolicy,
+      cancellation: cancellation,
+    );
+    _pendingConfirmations.add(pending);
     try {
       final decision = await Future.any([
         if (callback != null)
@@ -656,12 +764,14 @@ class ToolExecutor {
             ),
           ),
         if (expired != null) expired.future,
+        pending.relaxed.future,
         cancellation.whenCancelled.then((_) => ToolDecision.expired),
       ]);
       if (cancellation.isCancelled) return null;
       final saved = await toolCalls.recordDecision(record.id, decision);
       return saved.decision;
     } finally {
+      _pendingConfirmations.remove(pending);
       timer?.cancel();
     }
   }
@@ -786,4 +896,19 @@ class ToolExecutor {
       outcome: ToolOutcome.failure(reason, errorCode: errorCode),
     );
   }
+}
+
+class _PendingConfirmation {
+  _PendingConfirmation({
+    required this.record,
+    required this.tool,
+    required this.snapshotPolicy,
+    required this.cancellation,
+  });
+
+  final ToolCallRecord record;
+  final Tool tool;
+  final ToolPolicy snapshotPolicy;
+  final RunCancellation cancellation;
+  final relaxed = Completer<ToolDecision>();
 }

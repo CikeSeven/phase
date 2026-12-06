@@ -59,6 +59,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   bool _panelOpen = false;
   bool _canSend = false;
   bool _submitting = false;
+  bool _accepting = false;
   List<Attachment> _attachments = const [];
 
   @override
@@ -213,7 +214,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           )
         : Align(
             alignment: AlignmentDirectional.centerEnd,
-            child: PermissionModeMenu(submitting: _submitting),
+            child: PermissionModeMenu(submitting: _accepting),
           );
     final usage = ContextUsageIndicator(
       key: _contextUsageKey,
@@ -378,7 +379,10 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         isCurrentGenerating) {
       return;
     }
-    setState(() => _submitting = true);
+    setState(() {
+      _submitting = true;
+      _accepting = true;
+    });
     try {
       final selection = await ref.read(modelSelectionProvider.future);
       if (!mounted) return;
@@ -413,6 +417,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                   .map((attachment) => attachment.id)
                   .toSet();
               setState(() {
+                _accepting = false;
                 _attachments = [
                   for (final attachment in _attachments)
                     if (!sentIds.contains(attachment.id)) attachment,
@@ -434,7 +439,12 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           );
       }
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _accepting = false;
+        });
+      }
     }
   }
 

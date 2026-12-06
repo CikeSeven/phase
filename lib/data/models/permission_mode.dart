@@ -1,41 +1,37 @@
 /// 会话选择的工具授权模式，与助手的扩展启用范围独立。
-enum PermissionMode { plan, basic, fullAccess }
+enum PermissionMode { basic, fullAccess }
+
+/// 解码持久化的权限模式；历史上已移除的 `plan` 或未知值回退为审批模式。
+PermissionMode permissionModeFromName(String? name) => switch (name) {
+  'fullAccess' => PermissionMode.fullAccess,
+  _ => PermissionMode.basic,
+};
 
 extension PermissionModeLabel on PermissionMode {
   String get label => switch (this) {
-    PermissionMode.plan => '计划模式',
-    PermissionMode.basic => '基础模式',
-    PermissionMode.fullAccess => '全权限模式',
+    PermissionMode.basic => '审批',
+    PermissionMode.fullAccess => '放行',
   };
 
   String get description => switch (this) {
-    PermissionMode.plan => '仅开放只读工具',
-    PermissionMode.basic => '写入、命令与外部操作需确认',
-    PermissionMode.fullAccess => '默认直接执行，遵守工具规则',
+    PermissionMode.basic => '仅放行只读操作',
+    PermissionMode.fullAccess => '无限制运行所有命令',
   };
 }
 
-/// 当前档位与进入计划前的执行档；新聊天在首次发送前只保存此草稿。
+/// 当前会话的授权模式；新聊天在首次发送前只保存此草稿。
 class PermissionSelection {
-  const PermissionSelection({
-    this.mode = PermissionMode.basic,
-    this.lastExecutionMode = PermissionMode.basic,
-  }) : assert(lastExecutionMode != PermissionMode.plan);
+  const PermissionSelection({this.mode = PermissionMode.basic});
 
   final PermissionMode mode;
-  final PermissionMode lastExecutionMode;
 
-  PermissionSelection select(PermissionMode next) => PermissionSelection(
-    mode: next,
-    lastExecutionMode: next == PermissionMode.plan ? lastExecutionMode : next,
-  );
+  PermissionSelection select(PermissionMode next) =>
+      PermissionSelection(mode: next);
 
   @override
   bool operator ==(Object other) =>
-      other is PermissionSelection &&
-      mode == other.mode &&
-      lastExecutionMode == other.lastExecutionMode;
+      other is PermissionSelection && mode == other.mode;
 
   @override
-  int get hashCode => Object.hash(mode, lastExecutionMode);
+  int get hashCode => mode.hashCode;
 }

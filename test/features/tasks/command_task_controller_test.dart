@@ -126,26 +126,36 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'plan mode permits task observation and denies commands and task mutation',
+    'approval and auto modes apply expected policies to task and shell tools',
     () {
       expect(
-        policyForMode(PermissionMode.plan, const TaskTool(TaskToolAction.list)),
+        policyForMode(
+          PermissionMode.basic,
+          const TaskTool(TaskToolAction.list),
+        ),
         ToolPolicy.allow,
       );
       expect(
         policyForMode(
-          PermissionMode.plan,
+          PermissionMode.basic,
           const TaskTool(TaskToolAction.output),
         ),
         ToolPolicy.allow,
       );
       expect(
-        policyForMode(PermissionMode.plan, const TaskTool(TaskToolAction.stop)),
-        ToolPolicy.deny,
+        policyForMode(
+          PermissionMode.basic,
+          const TaskTool(TaskToolAction.stop),
+        ),
+        ToolPolicy.allow,
       );
       expect(
-        policyForMode(PermissionMode.plan, const ShellTool()),
-        ToolPolicy.deny,
+        policyForMode(PermissionMode.basic, const ShellTool()),
+        ToolPolicy.ask,
+      );
+      expect(
+        policyForMode(PermissionMode.fullAccess, const ShellTool()),
+        ToolPolicy.allow,
       );
       expect(
         const TaskTool(TaskToolAction.output)

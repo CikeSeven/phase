@@ -42,7 +42,7 @@ final class ActiveConversationProvider
 }
 
 String _$activeConversationHash() =>
-    r'6489828303d13c3e8bf9b4a053d9432f137a2a52';
+    r'7a2094abff285f775ca351767db0400b79b1d485';
 
 abstract class _$ActiveConversation extends $Notifier<ActiveConversationState> {
   ActiveConversationState build();
@@ -126,12 +126,12 @@ final class ConversationWorkingDirectoryProvider
 String _$conversationWorkingDirectoryHash() =>
     r'1377512718fb4fdb4a943fd2ddedb02ee232c180';
 
-/// UI 的单一模式来源；已有会话加载失败时不能伪装为基础档。
+/// UI 的单一模式来源；已有会话加载失败时不能伪装为审批模式。
 
 @ProviderFor(conversationPermissions)
 final conversationPermissionsProvider = ConversationPermissionsProvider._();
 
-/// UI 的单一模式来源；已有会话加载失败时不能伪装为基础档。
+/// UI 的单一模式来源；已有会话加载失败时不能伪装为审批模式。
 
 final class ConversationPermissionsProvider
     extends
@@ -141,7 +141,7 @@ final class ConversationPermissionsProvider
           AsyncValue<PermissionSelection>
         >
     with $Provider<AsyncValue<PermissionSelection>> {
-  /// UI 的单一模式来源；已有会话加载失败时不能伪装为基础档。
+  /// UI 的单一模式来源；已有会话加载失败时不能伪装为审批模式。
   ConversationPermissionsProvider._()
     : super(
         from: null,
@@ -152,15 +152,25 @@ final class ConversationPermissionsProvider
         dependencies: <ProviderOrFamily>[
           activeConversationProvider,
           conversationThreadProvider,
+          defaultPermissionModeControllerProvider,
         ],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           ConversationPermissionsProvider.$allTransitiveDependencies0,
           ConversationPermissionsProvider.$allTransitiveDependencies1,
-        ],
+          ConversationPermissionsProvider.$allTransitiveDependencies2,
+          ConversationPermissionsProvider.$allTransitiveDependencies3,
+          ConversationPermissionsProvider.$allTransitiveDependencies4,
+        },
       );
 
   static final $allTransitiveDependencies0 = activeConversationProvider;
   static final $allTransitiveDependencies1 = conversationThreadProvider;
+  static final $allTransitiveDependencies2 =
+      defaultPermissionModeControllerProvider;
+  static final $allTransitiveDependencies3 =
+      DefaultPermissionModeControllerProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies4 =
+      DefaultPermissionModeControllerProvider.$allTransitiveDependencies1;
 
   @override
   String debugGetCreateSourceHash() => _$conversationPermissionsHash();
@@ -188,4 +198,4 @@ final class ConversationPermissionsProvider
 }
 
 String _$conversationPermissionsHash() =>
-    r'c870040142a6e129cb9187a950c4b2389a22f473';
+    r'74e6e0647ae983a5834869ec6aee9991b339b713';
