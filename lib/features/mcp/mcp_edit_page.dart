@@ -1,23 +1,23 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-
-import '../../core/widgets/app_elastic_switch.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/app_radius.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/utils/id.dart';
 import '../../../core/widgets/app_bottom_bar.dart';
 import '../../../core/widgets/app_dialog.dart';
+import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
-import '../../core/widgets/settings_list_item.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/models/ubuntu_filesystem_layout.dart';
@@ -25,6 +25,7 @@ import '../chat/chat_controller.dart';
 import '../tools/tool.dart';
 import 'mcp_controller.dart';
 
+/// 巧月 MCP 服务详情与编辑页（严格对应 Set-MCP-Detail.dc.html）。
 class McpEditPage extends ConsumerStatefulWidget {
   const McpEditPage({super.key, this.serverId});
   final String? serverId;
@@ -50,6 +51,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
   bool _loading = true;
   bool _enabled = true;
   bool _requiresBearer = false;
+  bool _bearerVisible = false;
   McpTransport _transport = McpTransport.streamableHttp;
   bool _saving = false;
   bool _checking = false;
@@ -131,7 +133,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
       ? '连接检查已取消'
       : error is Failure
       ? error.userMessage
-      : '操作失败，请重试';
+      : '操作失败。';
 
   void _changed(String _) => setState(() {
     _dirty = true;
@@ -239,21 +241,18 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AppDialog(
-        title: '删除 MCP 服务',
-        description: '关闭此服务的连接并删除凭据。历史工具记录保留。',
+        title: '删除 MCP 服务？',
+        description: '关闭此服务的连接并删除凭据，历史工具记录保留。',
         icon: LucideIcons.trash2,
         tone: AppTone.error,
-        content: const SizedBox.shrink(),
+        content: Text(_name.text.trim()),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('取消'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
+            style: AppControlStyle.dangerPrimary(context, compact: true),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
           ),
@@ -272,7 +271,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
       if (mounted) {
         setState(() {
           _entry = ref.read(mcpControllerProvider(_id)).value ?? _entry;
-          _error = '删除未完成，请重试删除。${_message(error)}';
+          _error = '删除未完成，可重试删除。${_message(error)}';
         });
       }
     } finally {
@@ -282,44 +281,53 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     ref.watch(mcpControllerProvider(_id));
     final assistants = ref.watch(assistantsProvider);
     final deleting = _entry?.profile.deleting == true;
+    final monoStyle = QiaoyueTypography.mono(
+      fontSize: 14,
+      height: 22,
+      color: qy.ink,
+    );
+    final helperStyle = TextStyle(
+      fontSize: 12,
+      height: 18 / 12,
+      color: qy.ink2,
+    );
+    final headerTitle = widget.serverId == null
+        ? '新增 MCP 服务'
+        : (_name.text.trim().isEmpty ? '编辑 MCP 服务' : _name.text.trim());
+
     return PopScope(
       canPop: !_saving,
       child: AppScaffold(
-        title: widget.serverId == null ? '新增 MCP 服务' : '编辑 MCP 服务',
+        title: headerTitle,
+        subtitle: widget.serverId == null ? null : 'MCP 服务',
+        actions: [
+          if (_entry != null && !_loading)
+            IconButton(
+              tooltip: _checking ? '正在检查连接' : '检查连接与工具',
+              onPressed: _busy || _dirty || deleting ? null : _check,
+              icon: _checking
+                  ? const AppLoadingIndicator.small()
+                  : const Icon(LucideIcons.refreshCw),
+            ),
+        ],
         bottomBar: _loading || (widget.serverId != null && _entry == null)
             ? null
             : AppBottomBar(
-                child: Row(
-                  children: [
-                    if (_entry != null)
-                      IconButton.filledTonal(
-                        tooltip: '删除 MCP 服务',
-                        style: IconButton.styleFrom(
-                          backgroundColor: Theme.of(context)
-                              .colorScheme
-                              .errorContainer,
-                          foregroundColor: Theme.of(context)
-                              .colorScheme
-                              .onErrorContainer,
-                        ),
-                        onPressed: _busy ? null : _delete,
-                        icon: const Icon(LucideIcons.trash2),
-                      ),
-                    if (_entry != null) const SizedBox(width: AppSpacing.m),
-                    Expanded(
-                      child: FilledButton.icon(
-                        key: const ValueKey('mcp-save'),
-                        onPressed: _busy || deleting ? null : _save,
-                        icon: _saving
-                            ? const AppLoadingIndicator.small()
-                            : const Icon(LucideIcons.check),
-                        label: Text(_saving ? '保存中…' : '保存'),
-                      ),
-                    ),
-                  ],
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: const ValueKey('mcp-save'),
+                    style: AppControlStyle.inkPrimary(context),
+                    onPressed: _busy || deleting ? null : _save,
+                    icon: _saving
+                        ? const AppLoadingIndicator.small()
+                        : const Icon(LucideIcons.check, size: 18),
+                    label: Text(_saving ? '保存中…' : '保存'),
+                  ),
                 ),
               ),
         body: _loading
@@ -329,90 +337,192 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                 icon: LucideIcons.circleAlert,
                 title: '无法读取 MCP 服务',
                 message: _error ?? '服务不存在',
-                action: FilledButton.tonal(
+                action: FilledButton.icon(
+                  style: AppControlStyle.inkPrimary(context, compact: true),
                   onPressed: _load,
-                  child: const Text('重试'),
+                  icon: const Icon(LucideIcons.rotateCw, size: 16),
+                  label: const Text('重试'),
                 ),
               )
             : Form(
                 key: _form,
-                child: SettingsListView(
-                  padding: const EdgeInsets.all(AppSpacing.l),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
                   children: [
-                    SegmentedButton<McpTransport>(
-                      segments: const [
-                        ButtonSegment(
-                          value: McpTransport.streamableHttp,
-                          label: Text('HTTP'),
-                        ),
-                        ButtonSegment(
-                          value: McpTransport.stdio,
-                          label: Text('本地 stdio'),
+                    QiaoyueGroupedCard(
+                      children: [
+                        QiaoyueSettingsRow(
+                          icon: LucideIcons.plug,
+                          title: '启用服务',
+                          subtitle: '停用后助手看不到这些工具',
+                          showChevron: false,
+                          trailing: AppElasticSwitch(
+                            value: _enabled,
+                            onChanged: _busy || deleting
+                                ? null
+                                : (value) => setState(() {
+                                    _enabled = value;
+                                    _dirty = true;
+                                  }),
+                          ),
                         ),
                       ],
-                      selected: {_transport},
-                      onSelectionChanged: _busy || deleting
+                    ),
+                    const SizedBox(height: 16),
+                    QiaoyueSegmentedControl<McpTransport>(
+                      value: _transport,
+                      options: const [
+                        (value: McpTransport.streamableHttp, label: 'HTTP'),
+                        (value: McpTransport.stdio, label: '本地 stdio'),
+                      ],
+                      onChanged: _busy || deleting
                           ? null
-                          : (values) => setState(() {
-                              _transport = values.first;
+                          : (value) => setState(() {
+                              _transport = value;
                               _dirty = true;
                             }),
                     ),
-                    const SizedBox(height: AppSpacing.m),
-                    if (_transport == McpTransport.stdio)
-                      Text(
-                        '在 Ubuntu 环境启动本地进程，stdin/stdout 承载 MCP 协议；'
-                        '需先在环境设置安装运行时（如 nodejs、python3）。',
-                        style: Theme.of(context).textTheme.bodySmall,
+                    if (_transport == McpTransport.stdio) ...[
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          '在 Ubuntu 环境启动本地进程，stdin/stdout 承载 MCP 协议；需先在环境设置安装运行时（如 nodejs、python3）。',
+                          style: helperStyle,
+                        ),
                       ),
-                    const SizedBox(height: AppSpacing.l),
+                    ],
+                    const SizedBox(height: 20),
+                    const QiaoyueSectionHeader(title: '连接'),
+                    const SizedBox(height: 12),
+                    const QiaoyueFieldLabel('名称', requiredField: true),
                     TextFormField(
                       key: const ValueKey('mcp-name'),
                       controller: _name,
                       enabled: !_busy && !deleting,
                       onChanged: _changed,
-                      decoration: const InputDecoration(labelText: '名称'),
+                      decoration: const InputDecoration(hintText: '如：GitHub'),
                       validator: (value) =>
                           value == null ||
                               value.trim().isEmpty ||
                               value.length > 100
-                          ? '请填写 1–100 个字符的名称'
+                          ? '填写 1–100 个字符的名称'
                           : null,
                     ),
-                    const SizedBox(height: AppSpacing.l),
+                    const SizedBox(height: 16),
                     if (_transport == McpTransport.streamableHttp) ...[
+                      const QiaoyueFieldLabel('服务地址', requiredField: true),
                       TextFormField(
                         key: const ValueKey('mcp-endpoint'),
                         controller: _endpoint,
                         enabled: !_busy && !deleting,
                         onChanged: _changed,
                         keyboardType: TextInputType.url,
+                        style: monoStyle,
                         decoration: const InputDecoration(
-                          labelText: '服务地址',
                           hintText: 'https://example.com/mcp',
                         ),
                         validator: (value) =>
                             value == null || value.trim().isEmpty
-                            ? '请填写服务地址'
+                            ? '填写服务地址'
                             : null,
                       ),
+                      const SizedBox(height: 16),
+                      QiaoyueGroupedCard(
+                        children: [
+                          QiaoyueSettingsRow(
+                            icon: LucideIcons.keyRound,
+                            title: 'Bearer 鉴权',
+                            subtitle: '请求时附加 Authorization 标头',
+                            showChevron: false,
+                            trailing: AppElasticSwitch(
+                              value: _requiresBearer,
+                              onChanged: _busy || deleting
+                                  ? null
+                                  : (value) => setState(() {
+                                      _requiresBearer = value;
+                                      _dirty = true;
+                                    }),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_requiresBearer) ...[
+                        const SizedBox(height: 16),
+                        const QiaoyueFieldLabel('Bearer 凭据'),
+                        TextFormField(
+                          key: const ValueKey('mcp-bearer'),
+                          controller: _bearer,
+                          enabled: !_busy && !deleting,
+                          onChanged: _changed,
+                          obscureText: !_bearerVisible,
+                          enableSuggestions: false,
+                          autocorrect: false,
+                          style: monoStyle,
+                          decoration: InputDecoration(
+                            hintText: _entry?.profile.credentialRef != null
+                                ? '已保存 · 留空保留'
+                                : '输入凭据',
+                            suffixIcon: IconButton(
+                              tooltip: _bearerVisible ? '隐藏凭据' : '显示凭据',
+                              onPressed: () => setState(
+                                () => _bearerVisible = !_bearerVisible,
+                              ),
+                              icon: Icon(
+                                _bearerVisible
+                                    ? LucideIcons.eyeOff
+                                    : LucideIcons.eye,
+                                size: 18,
+                                color: qy.ink2,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text('加密保存在本机，留空保留已保存的凭据', style: helperStyle),
+                      ],
+                      const SizedBox(height: 16),
+                      const QiaoyueFieldLabel('自定义请求头（JSON，可选）'),
+                      TextFormField(
+                        key: const ValueKey('mcp-headers'),
+                        controller: _headers,
+                        enabled: !_busy && !deleting,
+                        onChanged: _changed,
+                        minLines: 1,
+                        maxLines: 4,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        style: monoStyle,
+                        decoration: const InputDecoration(
+                          hintText: '{"X-Api-Version": "1"}',
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '加密保存；留空保留，输入 {} 清除。'
+                        '${_entry?.profile.headerRefs.isNotEmpty == true ? "已保存：${_entry!.profile.headerRefs.keys.join('、')}" : ""}',
+                        style: helperStyle,
+                      ),
                     ] else ...[
+                      const QiaoyueFieldLabel('启动程序', requiredField: true),
                       TextFormField(
                         key: const ValueKey('mcp-executable'),
                         controller: _executable,
                         enabled: !_busy && !deleting,
                         onChanged: _changed,
+                        style: monoStyle,
                         decoration: const InputDecoration(
-                          labelText: '启动程序',
                           hintText: '/usr/bin/node',
-                          helperText: 'Ubuntu 环境内的绝对路径',
                         ),
                         validator: (value) =>
                             value == null || !value.trim().startsWith('/')
-                            ? '请填写以 / 开头的程序路径'
+                            ? '填写以 / 开头的程序路径'
                             : null,
                       ),
-                      const SizedBox(height: AppSpacing.l),
+                      const SizedBox(height: 6),
+                      Text('Ubuntu 环境内的绝对路径', style: helperStyle),
+                      const SizedBox(height: 16),
+                      const QiaoyueFieldLabel('启动参数（可选，每行一个）'),
                       TextFormField(
                         key: const ValueKey('mcp-arguments'),
                         controller: _arguments,
@@ -420,19 +530,20 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         onChanged: _changed,
                         minLines: 1,
                         maxLines: 4,
+                        style: monoStyle,
                         decoration: const InputDecoration(
-                          labelText: '启动参数（可选，每行一个）',
                           hintText: '/usr/lib/server.js',
                         ),
                       ),
-                      const SizedBox(height: AppSpacing.l),
+                      const SizedBox(height: 16),
+                      const QiaoyueFieldLabel('guest 工作目录（可选）'),
                       TextFormField(
                         key: const ValueKey('mcp-cwd'),
                         controller: _guestCwd,
                         enabled: !_busy && !deleting,
                         onChanged: _changed,
+                        style: monoStyle,
                         decoration: InputDecoration(
-                          labelText: 'guest 工作目录（可选）',
                           hintText: UbuntuFilesystemLayout.mcpGuestPath(_id),
                         ),
                         validator: (value) =>
@@ -442,7 +553,8 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                             ? 'guest 工作目录应以 / 开头'
                             : null,
                       ),
-                      const SizedBox(height: AppSpacing.l),
+                      const SizedBox(height: 16),
+                      const QiaoyueFieldLabel('环境变量（JSON，可选）'),
                       TextFormField(
                         key: const ValueKey('mcp-environment'),
                         controller: _environment,
@@ -452,12 +564,13 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         maxLines: 4,
                         enableSuggestions: false,
                         autocorrect: false,
+                        style: monoStyle,
                         decoration: const InputDecoration(
-                          labelText: '环境变量（JSON，可选）',
                           hintText: '{"DEBUG": "1"}',
                         ),
                       ),
-                      const SizedBox(height: AppSpacing.l),
+                      const SizedBox(height: 16),
+                      const QiaoyueFieldLabel('敏感环境变量（JSON，可选）'),
                       TextFormField(
                         key: const ValueKey('mcp-environment-secrets'),
                         controller: _environmentSecrets,
@@ -468,146 +581,191 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         enableSuggestions: false,
                         autocorrect: false,
                         obscureText: true,
-                        decoration: InputDecoration(
-                          labelText: '敏感环境变量（JSON，可选）',
-                          helperText:
-                              '加密保存；留空保留，输入 {} 清除。'
-                              '${_entry?.profile.command?.environmentSecretRefs.isNotEmpty == true ? "已保存：${_entry!.profile.command!.environmentSecretRefs.keys.join('、')}" : ""}',
-                        ),
+                        style: monoStyle,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '加密保存；留空保留，输入 {} 清除。'
+                        '${_entry?.profile.command?.environmentSecretRefs.isNotEmpty == true ? "已保存：${_entry!.profile.command!.environmentSecretRefs.keys.join('、')}" : ""}',
+                        style: helperStyle,
                       ),
                     ],
-                    const SizedBox(height: AppSpacing.m),
-                    AppElasticSwitchTile(
-                      title: const Text('启用服务'),
-                      contentPadding: EdgeInsets.zero,
-                      value: _enabled,
-                      onChanged: _busy || deleting
-                          ? null
-                          : (value) => setState(() {
-                              _enabled = value;
-                              _dirty = true;
-                            }),
-                    ),
-                    if (_transport == McpTransport.streamableHttp) ...[
-                      AppElasticSwitchTile(
-                        title: const Text('Bearer 鉴权'),
-                        contentPadding: EdgeInsets.zero,
-                        value: _requiresBearer,
-                        onChanged: _busy || deleting
-                            ? null
-                            : (value) => setState(() {
-                                _requiresBearer = value;
-                                _dirty = true;
-                              }),
-                      ),
-                      if (_requiresBearer) ...[
-                        TextFormField(
-                          key: const ValueKey('mcp-bearer'),
-                          controller: _bearer,
-                          enabled: !_busy && !deleting,
-                          onChanged: _changed,
-                          obscureText: true,
-                          enableSuggestions: false,
-                          autocorrect: false,
-                          decoration: const InputDecoration(
-                            labelText: 'Bearer 凭据',
-                            helperText: '留空保留已保存的凭据',
+                    const SizedBox(height: 16),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const QiaoyueFieldLabel('连接超时（秒）'),
+                              TextFormField(
+                                controller: _connectTimeout,
+                                enabled: !_busy && !deleting,
+                                onChanged: _changed,
+                                keyboardType: TextInputType.number,
+                                style: monoStyle,
+                                validator: (value) {
+                                  final n = int.tryParse(value ?? '');
+                                  return n == null || n < 1 || n > 120
+                                      ? '1–120'
+                                      : null;
+                                },
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: AppSpacing.l),
-                      ],
-                      TextFormField(
-                        key: const ValueKey('mcp-headers'),
-                        controller: _headers,
-                        enabled: !_busy && !deleting,
-                        onChanged: _changed,
-                        minLines: 1,
-                        maxLines: 4,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        decoration: InputDecoration(
-                          labelText: '自定义请求头（JSON，可选）',
-                          helperText:
-                              '加密保存；留空保留，输入 {} 清除。${_entry?.profile.headerRefs.isNotEmpty == true ? "已保存：${_entry!.profile.headerRefs.keys.join('、')}" : ""}',
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const QiaoyueFieldLabel('调用超时（秒）'),
+                              TextFormField(
+                                controller: _callTimeout,
+                                enabled: !_busy && !deleting,
+                                onChanged: _changed,
+                                keyboardType: TextInputType.number,
+                                style: monoStyle,
+                                validator: (value) {
+                                  final n = int.tryParse(value ?? '');
+                                  return n == null || n < 1 || n > 300
+                                      ? '1–300'
+                                      : null;
+                                },
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
-                    for (final field in [
-                      (_connectTimeout, '连接超时（秒）', 120),
-                      (_callTimeout, '调用超时（秒）', 300),
-                    ]) ...[
-                      const SizedBox(height: AppSpacing.m),
-                      TextFormField(
-                        controller: field.$1,
-                        enabled: !_busy && !deleting,
-                        onChanged: _changed,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: field.$2),
-                        validator: (value) {
-                          final number = int.tryParse(value ?? '');
-                          return number == null ||
-                                  number < 1 ||
-                                  number > field.$3
-                              ? '请输入 1–${field.$3}'
-                              : null;
-                        },
-                      ),
-                    ],
-                    const SizedBox(height: AppSpacing.l),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
                     if (_entry == null || _dirty)
-                      const Text('保存配置后，可在服务详情中检查连接和发现工具。'),
-                    if (_entry != null)
-                      Wrap(
-                        spacing: AppSpacing.s,
-                        runSpacing: AppSpacing.s,
+                      Text('保存配置后，可检查连接和发现工具。', style: helperStyle),
+                    if (_entry != null) ...[
+                      Row(
                         children: [
                           OutlinedButton.icon(
+                            style: AppControlStyle.secondaryOutlined(
+                              context,
+                              compact: true,
+                            ),
                             onPressed: _busy || _dirty || deleting
                                 ? null
                                 : _check,
                             icon: _checking
                                 ? const AppLoadingIndicator.small()
-                                : const Icon(LucideIcons.refreshCw),
+                                : const Icon(LucideIcons.refreshCw, size: 15),
                             label: Text(_checking ? '正在检查…' : '检查连接与工具'),
                           ),
-                          if (_checking)
+                          if (_checking) ...[
+                            const SizedBox(width: 8),
                             TextButton(
                               onPressed: () => ref
                                   .read(mcpControllerProvider(_id).notifier)
                                   .cancelCheck(),
                               child: const Text('取消检查'),
                             ),
+                          ],
                         ],
                       ),
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: AppSpacing.m,
-                        ),
-                        child: Text(
-                          _error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      QiaoyueStatusBanner(
+                        icon: LucideIcons.circleAlert,
+                        title: _error!,
+                        tone: QiaoyuePillTone.warning,
                       ),
-                    if (_notice != null) Text(_notice!),
-                    if (_entry != null) ...[
-                      const SizedBox(height: AppSpacing.l),
-                      Text(
-                        assistants.when(
-                          data: (items) =>
-                              '已向 ${items.where((a) => a.mcpServerIds.contains(_id)).length} 个助手开放',
-                          loading: () => '正在读取助手范围…',
-                          error: (_, _) => '助手范围读取失败',
-                        ),
+                    ],
+                    if (_notice != null || _entry?.protocolVersion != null) ...[
+                      const SizedBox(height: 12),
+                      QiaoyueStatusBanner(
+                        icon: LucideIcons.check,
+                        title: '连接正常',
+                        message: _entry?.protocolVersion != null
+                            ? 'MCP ${_entry!.protocolVersion} · 发现 ${_entry!.tools.length} 个工具；检查时没有执行任何工具。'
+                            : _notice,
+                        tone: QiaoyuePillTone.ready,
                       ),
                     ],
                     if (_entry?.protocolVersion case final version?) ...[
-                      const SizedBox(height: AppSpacing.m),
+                      const SizedBox(height: 20),
                       _McpToolDirectory(
                         protocolVersion: version,
                         tools: _entry!.tools,
+                      ),
+                    ],
+                    if (_entry != null) ...[
+                      const SizedBox(height: 20),
+                      const QiaoyueSectionHeader(title: '哪些助手可以用'),
+                      const SizedBox(height: 8),
+                      assistants.when(
+                        loading: () => Text('读取中…', style: helperStyle),
+                        error: (_, _) => Text('助手范围读取失败', style: helperStyle),
+                        data: (items) {
+                          final enabledList = items
+                              .where((a) => a.mcpServerIds.contains(_id))
+                              .toList();
+                          if (enabledList.isEmpty) {
+                            return Text(
+                              '尚未向任何助手开放，在助手编辑页中启用。',
+                              style: helperStyle,
+                            );
+                          }
+                          return Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final item in enabledList)
+                                Container(
+                                  height: 32,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: qy.user,
+                                    borderRadius: AppRadius.innerAll,
+                                    border: Border.all(color: qy.ink),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        LucideIcons.check,
+                                        size: 14,
+                                        color: qy.ink,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        item.name,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: qy.ink,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 24),
+                      const QiaoyueSectionHeader(title: '危险操作', danger: true),
+                      const SizedBox(height: 8),
+                      QiaoyueGroupedCard(
+                        children: [
+                          QiaoyueSettingsRow(
+                            icon: LucideIcons.trash2,
+                            title: '删除 MCP 服务',
+                            subtitle: '关闭连接并删除凭据，历史工具记录保留',
+                            danger: true,
+                            showChevron: false,
+                            onTap: _busy ? null : _delete,
+                          ),
+                        ],
                       ),
                     ],
                   ],
@@ -626,99 +784,95 @@ class _McpToolDirectory extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(child: Text('工具目录', style: theme.textTheme.titleMedium)),
-            Text(
-              '${tools.length} 个 · MCP $protocolVersion',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-          ],
+        QiaoyueSectionHeader(
+          title: '工具 · ${tools.length}',
+          trailing: Text(
+            'MCP $protocolVersion',
+            style: TextStyle(fontSize: 12, color: qy.ink2),
+          ),
         ),
+        const SizedBox(height: 8),
         if (tools.isEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppSpacing.l),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
             child: Text(
               '尚未发现工具',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 13, color: qy.ink2),
             ),
           )
-        else ...[
-          const SizedBox(height: AppSpacing.s),
-          for (var index = 0; index < tools.length; index++) ...[
-            if (index > 0) const Divider(height: 1, indent: 44),
-            ExpansionTile(
-              key: ValueKey('mcp-tool-${tools[index].name}'),
-              tilePadding: const EdgeInsets.symmetric(horizontal: AppSpacing.s),
-              childrenPadding: const EdgeInsets.fromLTRB(
-                AppSpacing.l,
-                0,
-                AppSpacing.l,
-                AppSpacing.l,
-              ),
-              leading: Icon(
-                LucideIcons.wrench,
-                size: 20,
-                color: colors.primary,
-              ),
-              title: Text(
-                tools[index].source.originalName,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall,
-              ),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.xs),
-                child: Text(
-                  tools[index].description.isEmpty
-                      ? '无说明'
-                      : tools[index].description,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.s),
-                    child: Text(
-                      '输入 schema',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
+        else
+          QiaoyueGroupedCard(
+            children: [
+              for (final tool in tools)
+                Theme(
+                  data: Theme.of(context)
+                      .copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    key: ValueKey('mcp-tool-${tool.name}'),
+                    tilePadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 2,
+                    ),
+                    childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                    leading: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: qy.user,
+                        borderRadius: AppRadius.innerAll,
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(LucideIcons.plug, size: 16, color: qy.ink),
+                    ),
+                    title: Text(
+                      tool.source.originalName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: QiaoyueTypography.mono(
+                        fontSize: 14,
+                        height: 20,
+                        fontWeight: FontWeight.w500,
+                        color: qy.ink,
                       ),
                     ),
-                  ),
-                ),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(AppSpacing.m),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: SelectableText(
-                    const JsonEncoder.withIndent('  ')
-                        .convert(tools[index].inputSchema),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace',
-                      height: 1.45,
+                    subtitle: Text(
+                      tool.description.isEmpty ? '无说明' : tool.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 18 / 12.5,
+                        color: qy.ink2,
+                      ),
                     ),
+                    children: [
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: qy.code,
+                          borderRadius: AppRadius.innerAll,
+                          border: Border.all(color: qy.line),
+                        ),
+                        child: SelectableText(
+                          const JsonEncoder.withIndent('  ')
+                              .convert(tool.inputSchema),
+                          style: QiaoyueTypography.mono(
+                            fontSize: 12,
+                            height: 18,
+                            color: qy.ink3,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ],
-        ],
+            ],
+          ),
       ],
     );
   }

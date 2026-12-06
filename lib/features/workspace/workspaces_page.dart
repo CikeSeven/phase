@@ -4,24 +4,24 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
-import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/brand_colors.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_linear_progress_indicator.dart';
-import '../../../core/widgets/app_list_tile.dart';
 import '../../../core/widgets/app_scaffold.dart';
-import '../../core/widgets/settings_list_item.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/workspace.dart';
 import '../commands/command_channels_section.dart';
 import 'dependency_controller.dart';
 import 'dependency_profiles.dart';
-import 'linux_installer.dart';
 import 'installation_progress.dart';
-import 'workspace_controller.dart';
+import 'linux_installer.dart';
 import 'ubuntu_icon.dart';
+import 'workspace_controller.dart';
 
+/// 巧月环境设置页（严格对应 Set-Workspace.dc.html 与 Set-Workspace-Install.dc.html）。
 class WorkspacesPage extends ConsumerStatefulWidget {
   const WorkspacesPage({super.key});
   @override
@@ -31,8 +31,7 @@ class WorkspacesPage extends ConsumerStatefulWidget {
 class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final platform = ref.watch(linuxPlatformInfoProvider);
     final environment = ref.watch(runtimeEnvironmentProvider);
     final replacesEnvironment = environment.value?.rootPath != null;
@@ -40,14 +39,12 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     final dependencies = ref.watch(dependencyControllerProvider);
     final installingDependencies =
         operation.busy && operation.phase == EnvironmentPhase.ready;
-    final baseDependenciesInstalled = DependencyProfile.base.every(
-      (profile) =>
-          environment.value?.installedDependencies.containsKey(profile.id) ==
-          true,
-    );
     final dependencyRecords =
         environment.value?.installedDependencies ??
         const <String, InstalledDependency>{};
+    final baseDependenciesInstalled = DependencyProfile.base.every(
+      (profile) => dependencyRecords.containsKey(profile.id),
+    );
     final installedBundles = DependencyBundle.optionalBundles
         .where((b) => b.isInstalled(dependencyRecords))
         .length;
@@ -56,13 +53,12 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     if (!baseDependenciesInstalled) {
       packagesSubtitle = '核心环境需要修复';
     } else if (installedBundles == totalBundles) {
-      packagesSubtitle = '核心环境已就绪 · 已安装全部 $totalBundles 项扩展包';
-    } else if (installedBundles > 0) {
-      packagesSubtitle = '核心环境已就绪 · 已安装 $installedBundles/$totalBundles 项扩展包';
+      packagesSubtitle = '已安装全部 $totalBundles 组可选扩展包';
     } else {
-      packagesSubtitle = '核心环境已就绪 · $totalBundles 项可选扩展包可用';
+      packagesSubtitle = '已安装 $installedBundles / $totalBundles 组可选扩展包';
     }
     final needsRepair = !baseDependenciesInstalled;
+    final envReady = environment.value?.ready == true;
     final VoidCallback? onInstallEnvironment =
         environment.hasValue &&
             !operation.busy &&
@@ -72,83 +68,33 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
             replacesEnvironment: replacesEnvironment,
           )
         : null;
-    final environmentActionStyle = IconButton.styleFrom(
-      foregroundColor: colors.error,
-    );
-    final showProgress =
-        operation.busy || environment.isLoading || dependencies.busy;
-    // 依赖安装没有可计量的总量，按设计规范使用不定进度。
+    final isBusy = operation.busy || dependencies.busy;
     final progress =
         !dependencies.busy && operation.busy && (operation.total ?? 0) > 0
         ? (operation.bytes / operation.total!).clamp(0.0, 1.0)
         : null;
-    final progressLabel = dependencies.busy || installingDependencies
-        ? '正在安装依赖'
-        : operation.busy
-        ? operation.uninstalling
-              ? '正在卸载环境'
-              : _phase(operation.phase)
-        : '正在读取环境';
 
-    final String subtitle;
-    final Color? subtitleColor;
-    if (operation.busy) {
-      subtitle = operation.uninstalling
-          ? '24.04 ARM64 · 卸载中'
-          : installingDependencies
-          ? '24.04 ARM64 · 配置依赖中'
-          : '24.04 ARM64 · 安装中';
-      subtitleColor = null;
-    } else if (dependencies.busy) {
-      subtitle = '24.04 ARM64 · 配置依赖中';
-      subtitleColor = null;
-    } else if (!replacesEnvironment) {
-      subtitle = '24.04 ARM64 · 未安装';
-      subtitleColor = null;
-    } else if (environment.value?.ready != true) {
-      subtitle = '24.04 ARM64 · 未就绪';
-      subtitleColor = colors.error;
-    } else if (needsRepair) {
-      subtitle = '24.04 ARM64 · 依赖未完整安装';
-      subtitleColor = colors.error;
-    } else {
-      subtitle = '24.04 ARM64 · 已就绪';
-      subtitleColor = null;
-    }
+    final (pillLabel, pillTone) = operation.busy
+        ? (operation.uninstalling ? '卸载中' : '安装中', QiaoyuePillTone.progress)
+        : dependencies.busy
+        ? ('配置中', QiaoyuePillTone.progress)
+        : !replacesEnvironment
+        ? ('未安装', QiaoyuePillTone.neutral)
+        : !envReady
+        ? ('未就绪', QiaoyuePillTone.warning)
+        : needsRepair
+        ? ('待修复', QiaoyuePillTone.warning)
+        : ('已就绪', QiaoyuePillTone.ready);
 
-    final headerActions = <Widget>[
-      if (operation.busy || dependencies.busy)
-        ...const []
-      else if (replacesEnvironment) ...[
-        if (environment.value?.ready != true)
-          IconButton(
-            tooltip: '重试安装 Ubuntu',
-            style: environmentActionStyle,
-            onPressed: onInstallEnvironment,
-            icon: const Icon(LucideIcons.rotateCw),
-          )
-        else
-          IconButton(
-            tooltip: '卸载 Ubuntu',
-            style: environmentActionStyle,
-            onPressed: _confirmEnvironmentUninstall,
-            icon: const Icon(LucideIcons.trash2),
-          ),
-      ] else
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(48, 40),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.l,
-              vertical: AppSpacing.s,
-            ),
-            textStyle: theme.textTheme.labelLarge,
-          ),
-          onPressed: onInstallEnvironment,
-          icon: const Icon(LucideIcons.download, size: 20),
-          label: const Text('安装'),
-        ),
-    ];
+    final heroSubtitle = operation.busy
+        ? (operation.uninstalling
+              ? 'ARM64 · 正在卸载 Ubuntu 环境'
+              : 'ARM64 · 第 ${_installPhases.indexOf(operation.phase).clamp(0, _installPhases.length - 1) + 1} 步，共 ${_installPhases.length} 步')
+        : dependencies.busy
+        ? 'ARM64 · 正在配置开发依赖'
+        : envReady
+        ? 'ARM64 · 程序以相月应用身份运行'
+        : 'ARM64 · Ubuntu ${UbuntuImage.revision} 命令行工作区';
 
     void onCancel() {
       if (operation.busy) {
@@ -160,215 +106,325 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
 
     return AppScaffold(
       title: '环境设置',
-      showAppBarDivider: !showProgress,
-      appBarBottom: showProgress
-          ? PreferredSize(
-              preferredSize: const Size.fromHeight(18),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: AppLinearProgressIndicator(
-                  value: progress,
-                  semanticsLabel: progressLabel,
-                ),
-              ),
-            )
-          : null,
-      body: SettingsListView(
-        padding: const EdgeInsets.all(AppSpacing.l),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
         children: [
-          Material(
-            color: context.brandColors.goldContainer,
-            borderRadius: AppRadius.mediumAll,
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.l),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _UbuntuHeader(
-                    subtitle: subtitle,
-                    subtitleColor: subtitleColor,
-                    actions: headerActions,
-                  ),
-                  if (platform.value?.available == false)
-                    const Padding(
-                      padding: EdgeInsets.only(top: AppSpacing.m),
-                      child: Text('此设备不支持 Ubuntu 环境，目前仅支持 ARM64。'),
-                    ),
-                  if (!operation.busy && !dependencies.busy)
-                    environment.when(
-                      data: (value) {
-                        final status = [
-                          if (replacesEnvironment &&
-                              value.phase != EnvironmentPhase.ready)
-                            _phase(value.phase),
-                          ?value.error,
-                        ].join('\n');
-                        if (status.isEmpty) return const SizedBox.shrink();
-                        return Padding(
-                          padding: const EdgeInsets.only(top: AppSpacing.m),
-                          child: Text(status),
-                        );
-                      },
-                      loading: () => const Padding(
-                        padding: EdgeInsets.only(top: AppSpacing.m),
-                        child: Text('正在读取环境状态…'),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: qy.surface,
+              borderRadius: AppRadius.cardAll,
+              border: Border.all(color: qy.line),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: qy.code,
+                        borderRadius: AppRadius.innerAll,
                       ),
-                      error: (error, _) => Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.m),
-                        child: Text(
-                          error is Failure ? error.userMessage : '环境状态读取失败',
-                          style: TextStyle(color: colors.error),
-                        ),
-                      ),
+                      alignment: Alignment.center,
+                      child: const UbuntuIcon(),
                     ),
-                  if (dependencies.busy || installingDependencies) ...[
-                    const SizedBox(height: AppSpacing.l),
-                    InstallationProgress(
-                      title: dependencies.title,
-                      steps: [
-                        for (final step in DependencyStep.values) step.label,
-                      ],
-                      current:
-                          (dependencies.step ?? DependencyStep.repairing).index,
-                      description:
-                          (dependencies.step ?? DependencyStep.repairing)
-                              .description,
-                      lines: dependencies.logTail,
-                      startedAt: dependencies.stepStartedAt,
-                      updatedAt: dependencies.lastOutputAt,
-                      running: dependencies.busy,
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: onCancel,
-                        child: const Text('取消安装'),
-                      ),
-                    ),
-                  ] else if (operation.busy) ...[
-                    const SizedBox(height: AppSpacing.l),
-                    if (operation.uninstalling)
-                      const Text('正在卸载环境…')
-                    else ...[
-                      InstallationProgress(
-                        title: '基础环境',
-                        steps: [
-                          for (final phase in _installPhases) _phase(phase),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Ubuntu 24.04',
+                            style: QiaoyueTypography.serif(
+                              fontSize: 17,
+                              height: 24,
+                              fontWeight: FontWeight.w600,
+                              color: qy.ink,
+                            ),
+                          ),
+                          Text(
+                            heroSubtitle,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 18 / 13,
+                              color: qy.ink2,
+                            ),
+                          ),
                         ],
-                        current: _installPhases
-                            .indexOf(operation.phase)
-                            .clamp(0, _installPhases.length - 1),
-                        description: switch (operation.phase) {
-                          null => '检查设备支持与可用空间',
-                          EnvironmentPhase.downloading => '从 Ubuntu 下载固定版本镜像',
-                          EnvironmentPhase.verifying => '校验 SHA-256，确认镜像完整性',
-                          EnvironmentPhase.extracting => '展开归档、写入文件并设置权限',
-                          EnvironmentPhase.configuring =>
-                            '选择软件源并配置 DNS 与 Ubuntu 软件包来源',
-                          _ => '启动 Ubuntu shell，检查文件读写与进程退出码',
-                        },
-                        detail: progress != null
-                            ? '${(progress * 100).floor()}% · ${(operation.bytes / 1048576).toStringAsFixed(1)} / ${(operation.total! / 1048576).toStringAsFixed(1)} MiB'
-                            : operation.bytes > 0
-                            ? '已写入 ${(operation.bytes / 1048576).toStringAsFixed(1)} MiB'
-                            : null,
-                        startedAt: operation.phaseStartedAt,
-                        updatedAt: operation.lastProgressAt,
                       ),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: onCancel,
-                          child: const Text('取消安装'),
-                        ),
-                      ),
-                    ],
-                  ] else if (dependencies.failed &&
-                      dependencies.step != null) ...[
-                    const SizedBox(height: AppSpacing.l),
-                    InstallationProgress(
-                      title: dependencies.title,
-                      steps: [
-                        for (final step in DependencyStep.values) step.label,
-                      ],
-                      current: dependencies.step!.index,
-                      description: dependencies.step!.description,
-                      lines: dependencies.logTail,
-                      startedAt: dependencies.stepStartedAt,
-                      updatedAt: dependencies.lastOutputAt,
-                      running: false,
+                    ),
+                    const SizedBox(width: 8),
+                    QiaoyueStatusPill(
+                      label: pillLabel,
+                      tone: pillTone,
+                      showDot: pillTone != QiaoyuePillTone.neutral,
                     ),
                   ],
-                  if (dependencies.error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppSpacing.m),
-                      child: Text(
-                        dependencies.error!,
-                        style: TextStyle(color: colors.error),
+                ),
+                if (isBusy) ...[
+                  const SizedBox(height: 12),
+                  AppLinearProgressIndicator(
+                    value: progress,
+                    height: 6,
+                    color: qy.accent,
+                    semanticsLabel: '环境操作进度',
+                  ),
+                  if (progress != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '已写入 ${(operation.bytes / 1048576).toStringAsFixed(1)} / '
+                      '${(operation.total! / 1048576).toStringAsFixed(1)} MiB',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: qy.ink2,
+                        fontFeatures: QiaoyueTypography.tabularFeatures,
                       ),
                     ),
-                  if (operation.error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppSpacing.m),
-                      child: Text(
-                        operation.error!,
-                        style: TextStyle(color: colors.error),
-                      ),
-                    ),
-                  if (needsRepair &&
-                      !operation.busy &&
-                      !dependencies.busy &&
-                      environment.value?.ready == true) ...[
-                    if (dependencies.error == null)
-                      const Padding(
-                        padding: EdgeInsets.only(top: AppSpacing.m),
-                        child: Text('开发依赖未安装完成，可能影响工具执行'),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppSpacing.m),
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton.icon(
-                          onPressed: platform.value?.available == true
-                              ? _repairEnvironment
-                              : null,
-                          icon: const Icon(LucideIcons.wrench),
-                          label: const Text('修复环境'),
-                        ),
+                  ] else if (operation.bytes > 0) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '已写入 ${(operation.bytes / 1048576).toStringAsFixed(1)} MiB',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: qy.ink2,
+                        fontFeatures: QiaoyueTypography.tabularFeatures,
                       ),
                     ),
                   ],
-                  if (!needsRepair &&
-                      !operation.busy &&
-                      !dependencies.busy &&
-                      environment.value?.ready == true)
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppSpacing.m),
-                      child: Text(
-                        '内置 Python、Node.js、Git 与 ripgrep',
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                    ),
                 ],
-              ),
+                if (platform.value?.available == false) ...[
+                  const SizedBox(height: 12),
+                  const QiaoyueStatusBanner(
+                    icon: LucideIcons.circleAlert,
+                    title: '此设备不支持 Ubuntu 环境',
+                    message: '目前仅支持 ARM64 架构设备。',
+                    tone: QiaoyuePillTone.warning,
+                  ),
+                ],
+                if (!isBusy)
+                  environment.when(
+                    data: (value) {
+                      final status = [
+                        if (replacesEnvironment &&
+                            value.phase != EnvironmentPhase.ready)
+                          _phase(value.phase),
+                        ?value.error,
+                      ].join('\n');
+                      if (status.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: QiaoyueFieldError(status),
+                      );
+                    },
+                    loading: () => Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        '正在读取环境状态…',
+                        style: TextStyle(fontSize: 13, color: qy.ink2),
+                      ),
+                    ),
+                    error: (error, _) => Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: QiaoyueFieldError(
+                        error is Failure ? error.userMessage : '环境状态读取失败',
+                      ),
+                    ),
+                  ),
+                if (dependencies.error != null) ...[
+                  const SizedBox(height: 10),
+                  QiaoyueFieldError(dependencies.error!),
+                ],
+                if (operation.error != null) ...[
+                  const SizedBox(height: 10),
+                  QiaoyueFieldError(operation.error!),
+                ],
+                if (!isBusy && !replacesEnvironment) ...[
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: AppControlStyle.inkPrimary(context),
+                      onPressed: onInstallEnvironment,
+                      icon: const Icon(LucideIcons.download, size: 18),
+                      label: const Text('安装'),
+                    ),
+                  ),
+                ] else if (!isBusy && replacesEnvironment && !envReady) ...[
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: AppControlStyle.inkPrimary(context),
+                      onPressed: onInstallEnvironment,
+                      icon: const Icon(LucideIcons.rotateCw, size: 17),
+                      label: const Text('重试安装 Ubuntu'),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-          if (environment.value?.ready == true) ...[
-            const SizedBox(height: AppSpacing.l),
-            AppListTile(
-              leading: const AppIconBadge(
-                icon: LucideIcons.boxes,
-                tone: AppTone.teal,
-                size: 40,
-                iconSize: 20,
+          if (dependencies.busy || installingDependencies) ...[
+            const SizedBox(height: 20),
+            const QiaoyueSectionHeader(title: '安装步骤'),
+            const SizedBox(height: 10),
+            InstallationProgress(
+              title: dependencies.title,
+              steps: [for (final step in DependencyStep.values) step.label],
+              current: (dependencies.step ?? DependencyStep.repairing).index,
+              description:
+                  (dependencies.step ?? DependencyStep.repairing).description,
+              lines: dependencies.logTail,
+              startedAt: dependencies.stepStartedAt,
+              updatedAt: dependencies.lastOutputAt,
+              running: dependencies.busy,
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                style: AppControlStyle.secondaryOutlined(context),
+                onPressed: onCancel,
+                child: const Text('取消安装'),
               ),
-              title: const Text('软件包管理'),
-              subtitle: Text(packagesSubtitle),
-              trailing: const Icon(LucideIcons.chevronRight),
-              onTap: () => context.push('/settings/workspaces/packages'),
+            ),
+          ] else if (operation.busy) ...[
+            const SizedBox(height: 20),
+            const QiaoyueSectionHeader(title: '安装步骤'),
+            const SizedBox(height: 10),
+            if (operation.uninstalling)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  '正在卸载环境…',
+                  style: TextStyle(fontSize: 14, color: qy.ink2),
+                ),
+              )
+            else ...[
+              InstallationProgress(
+                title: '基础环境',
+                steps: [for (final phase in _installPhases) _phase(phase)],
+                current: _installPhases
+                    .indexOf(operation.phase)
+                    .clamp(0, _installPhases.length - 1),
+                description: switch (operation.phase) {
+                  null => '检查设备支持与可用空间',
+                  EnvironmentPhase.downloading => '从 Ubuntu 下载固定版本镜像',
+                  EnvironmentPhase.verifying => '校验 SHA-256，确认镜像完整性',
+                  EnvironmentPhase.extracting => '展开归档、写入文件并设置权限',
+                  EnvironmentPhase.configuring => '选择软件源并配置 DNS 与 Ubuntu 软件包来源',
+                  _ => '启动 Ubuntu shell，检查文件读写与进程退出码',
+                },
+                detail: progress != null
+                    ? '${(progress * 100).floor()}% · ${(operation.bytes / 1048576).toStringAsFixed(1)} / ${(operation.total! / 1048576).toStringAsFixed(1)} MiB'
+                    : operation.bytes > 0
+                    ? '已写入 ${(operation.bytes / 1048576).toStringAsFixed(1)} MiB'
+                    : null,
+                startedAt: operation.phaseStartedAt,
+                updatedAt: operation.lastProgressAt,
+              ),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  '安装期间保持网络连接；取消后已下载的镜像会删除，下次重新下载。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 18 / 12,
+                    color: qy.ink2,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  style: AppControlStyle.secondaryOutlined(context),
+                  onPressed: onCancel,
+                  child: const Text('取消安装'),
+                ),
+              ),
+            ],
+          ] else if (dependencies.failed && dependencies.step != null) ...[
+            const SizedBox(height: 20),
+            const QiaoyueSectionHeader(title: '最近一次依赖安装'),
+            const SizedBox(height: 10),
+            InstallationProgress(
+              title: dependencies.title,
+              steps: [for (final step in DependencyStep.values) step.label],
+              current: dependencies.step!.index,
+              description: dependencies.step!.description,
+              lines: dependencies.logTail,
+              startedAt: dependencies.stepStartedAt,
+              updatedAt: dependencies.lastOutputAt,
+              running: false,
             ),
           ],
-          const SizedBox(height: AppSpacing.l),
+          if (envReady && !isBusy) ...[
+            const SizedBox(height: 20),
+            const QiaoyueSectionHeader(title: '核心工具'),
+            const SizedBox(height: 8),
+            QiaoyueGroupedCard(
+              children: [
+                for (final profile in DependencyProfile.base)
+                  QiaoyueSettingsRow(
+                    icon: LucideIcons.box,
+                    title: profile.label,
+                    subtitle: dependencyRecords[profile.id]?.version ?? '未安装',
+                    showChevron: false,
+                    trailing: QiaoyueStatusPill(
+                      label: dependencyRecords.containsKey(profile.id)
+                          ? '已安装'
+                          : '未安装',
+                      tone: dependencyRecords.containsKey(profile.id)
+                          ? QiaoyuePillTone.ready
+                          : QiaoyuePillTone.warning,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            const QiaoyueSectionHeader(title: '扩展包'),
+            const SizedBox(height: 8),
+            QiaoyueGroupedCard(
+              children: [
+                QiaoyueSettingsRow(
+                  icon: LucideIcons.download,
+                  title: '软件包管理',
+                  subtitle: packagesSubtitle,
+                  onTap: () => context.push('/settings/workspaces/packages'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            const QiaoyueSectionHeader(title: '维护'),
+            const SizedBox(height: 8),
+            QiaoyueGroupedCard(
+              children: [
+                if (needsRepair)
+                  QiaoyueSettingsRow(
+                    icon: LucideIcons.wrench,
+                    title: '修复环境',
+                    subtitle: '重新配置上次没装完的软件包',
+                    onTap: platform.value?.available == true
+                        ? _repairEnvironment
+                        : null,
+                  ),
+                QiaoyueSettingsRow(
+                  icon: LucideIcons.trash2,
+                  title: '卸载 Ubuntu',
+                  subtitle: '保留会话和 MCP 服务文件，删除已安装的软件和 /root 内容',
+                  danger: true,
+                  showChevron: false,
+                  onTap: _confirmEnvironmentUninstall,
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 20),
           const CommandChannelsSection(),
         ],
       ),
@@ -378,7 +434,6 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
   Future<void> _confirmEnvironmentInstall({
     required bool replacesEnvironment,
   }) async {
-    final colors = Theme.of(context).colorScheme;
     final allowed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AppDialog(
@@ -397,11 +452,8 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
           ),
           FilledButton(
             style: replacesEnvironment
-                ? FilledButton.styleFrom(
-                    backgroundColor: colors.error,
-                    foregroundColor: colors.onError,
-                  )
-                : null,
+                ? AppControlStyle.dangerPrimary(context, compact: true)
+                : AppControlStyle.inkPrimary(context, compact: true),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('安装'),
           ),
@@ -414,7 +466,6 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
   }
 
   Future<void> _confirmEnvironmentUninstall() async {
-    final colors = Theme.of(context).colorScheme;
     final allowed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AppDialog(
@@ -430,10 +481,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
             child: const Text('取消'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.error,
-              foregroundColor: colors.onError,
-            ),
+            style: AppControlStyle.dangerPrimary(context, compact: true),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('卸载'),
           ),
@@ -461,81 +509,6 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
   }
 }
 
-class _UbuntuHeader extends StatelessWidget {
-  const _UbuntuHeader({
-    required this.subtitle,
-    required this.actions,
-    this.subtitleColor,
-  });
-
-  final String subtitle;
-  final Color? subtitleColor;
-  final List<Widget> actions;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final details = Row(
-      children: [
-        const UbuntuIcon(),
-        const SizedBox(width: AppSpacing.m),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Ubuntu', style: theme.textTheme.titleMedium),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                subtitle,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: subtitleColor,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-    if (actions.isEmpty) return details;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-        if (constraints.maxWidth < 280 * scale) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              details,
-              const SizedBox(height: AppSpacing.m),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: AppSpacing.s,
-                runSpacing: AppSpacing.s,
-                children: actions,
-              ),
-            ],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(child: details),
-            const SizedBox(width: AppSpacing.m),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < actions.length; i++) ...[
-                  if (i > 0) const SizedBox(width: AppSpacing.s),
-                  actions[i],
-                ],
-              ],
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
 const _installPhases = [
   null,
   EnvironmentPhase.downloading,
@@ -548,9 +521,9 @@ const _installPhases = [
 String _phase(EnvironmentPhase? phase) => switch (phase) {
   null => '准备安装',
   EnvironmentPhase.notInstalled => '未安装',
-  EnvironmentPhase.downloading => '下载中',
+  EnvironmentPhase.downloading => '下载镜像',
   EnvironmentPhase.verifying => '校验镜像',
-  EnvironmentPhase.extracting => '解压文件',
+  EnvironmentPhase.extracting => '展开归档并写入文件',
   EnvironmentPhase.configuring => '配置软件源',
   EnvironmentPhase.checking => '检查 shell 和文件读写',
   EnvironmentPhase.ready => '安装完成',

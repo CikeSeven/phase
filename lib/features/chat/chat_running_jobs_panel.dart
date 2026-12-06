@@ -7,7 +7,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/brand_colors.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/command_task.dart';
 import '../tasks/command_task_controller.dart';
 import '../tasks/task_presentation.dart';
@@ -59,9 +60,8 @@ class _ActiveJobsSnapshot {
 
 /// 从编辑框上方伸出的后台任务运行面板。
 ///
-/// 拥有与编辑框区分的色面背景与边距，顶部标题与列表之间具有清晰分割。
-/// 单任务展示命令、耗时与停止按钮；多任务收起时展示运行中数量，点击面板直接展开；
-/// 展开时点击标题直接收起。
+/// 采用巧月 `user` 浅石底 + `1dp line` 描边，与下方 `surface` 输入栏明确分层；
+/// 单任务展示命令、耗时与停止按钮；多任务收起时展示运行中数量，点击面板展开或收起。
 class ChatRunningJobsPanel extends ConsumerStatefulWidget {
   const ChatRunningJobsPanel({
     super.key,
@@ -274,29 +274,13 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
       return const SizedBox.shrink();
     }
 
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final brand = context.brandColors;
-    final isDark = theme.brightness == Brightness.dark;
-
-    // 与下方纯净输入区域形成鲜明颜色区分的容器底色
-    final panelBg = isDark
-        ? Color.alphaBlend(
-            colors.primaryContainer.withValues(alpha: 0.28),
-            colors.surfaceContainerHighest.withValues(alpha: 0.70),
-          )
-        : Color.alphaBlend(
-            brand.tealContainer.withValues(alpha: 0.50),
-            colors.surfaceContainerLow,
-          );
-    final panelBorderColor = (isDark ? colors.outlineVariant : brand.teal)
-        .withValues(alpha: isDark ? 0.35 : 0.40);
+    final qy = context.qy;
 
     return RepaintBoundary(
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // 向上凸出且向下方（编辑框背后）延伸的背景层，实现从编辑框底部伸出来的效果
+          // 向上凸出且向下方（编辑框背后）延伸的背景层，实现从输入栏后方伸出的效果。
           Positioned(
             left: 0,
             right: 0,
@@ -304,14 +288,14 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
             bottom: -28,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: panelBg,
+                color: qy.user,
                 borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(AppRadius.large),
+                  top: Radius.circular(AppRadius.panel),
                 ),
                 border: Border(
-                  top: BorderSide(color: panelBorderColor, width: 1),
-                  left: BorderSide(color: panelBorderColor, width: 1),
-                  right: BorderSide(color: panelBorderColor, width: 1),
+                  top: BorderSide(color: qy.line, width: 1),
+                  left: BorderSide(color: qy.line, width: 1),
+                  right: BorderSide(color: qy.line, width: 1),
                 ),
               ),
             ),
@@ -330,13 +314,7 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
     BuildContext context,
     List<CommandTask> activeTasks,
   ) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final brand = context.brandColors;
-    final isDark = theme.brightness == Brightness.dark;
-    final dividerColor = colors.outlineVariant.withValues(
-      alpha: isDark ? 0.35 : 0.45,
-    );
+    final qy = context.qy;
     final showListBody = _expanded || !_expandController.isDismissed;
 
     return Column(
@@ -356,31 +334,33 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
             child: Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.m + 2,
-                vertical: 14,
+                vertical: 12,
               ),
               child: Row(
                 children: [
                   if (_expanded)
-                    Icon(LucideIcons.terminal, size: 16, color: colors.primary)
+                    Icon(LucideIcons.terminal, size: 15, color: qy.accent)
                   else
-                    _buildIndicator(brand.teal),
-                  const SizedBox(width: 12),
+                    _buildIndicator(qy),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       _expanded
                           ? '后台任务 (${activeTasks.length})'
                           : '${activeTasks.length} 个后台任务运行中',
-                      style:
-                          (_expanded
-                                  ? theme.textTheme.titleSmall
-                                  : theme.textTheme.bodyMedium)
-                              ?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: _expanded
-                                    ? colors.primary
-                                    : colors.onSurface,
-                              ),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        height: 19 / 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: qy.ink,
+                        fontFeatures: QiaoyueTypography.tabularFeatures,
+                      ),
                     ),
+                  ),
+                  Icon(
+                    _expanded ? LucideIcons.chevronDown : LucideIcons.chevronUp,
+                    size: 16,
+                    color: qy.ink2,
                   ),
                 ],
               ),
@@ -409,11 +389,7 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Divider(
-                                  height: 1,
-                                  thickness: 1,
-                                  color: dividerColor,
-                                ),
+                                const QiaoyueDashedDivider(),
                                 ConstrainedBox(
                                   constraints: BoxConstraints(
                                     maxHeight:
@@ -442,13 +418,7 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
                                             index++
                                           ) ...[
                                             if (index > 0)
-                                              Divider(
-                                                height: 1,
-                                                thickness: 0.5,
-                                                color: dividerColor.withValues(
-                                                  alpha: 0.5,
-                                                ),
-                                              ),
+                                              const QiaoyueDashedDivider(),
                                             _buildExpandedTaskRow(
                                               context,
                                               activeTasks[index],
@@ -475,8 +445,7 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
   }
 
   Widget _buildExpandedTaskRow(BuildContext context, CommandTask task) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final isExpandedCmd = _expandedCommands.contains(task.id);
 
     return Padding(
@@ -506,10 +475,12 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
                       overflow: isExpandedCmd
                           ? TextOverflow.visible
                           : TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
+                      style: QiaoyueTypography.mono(
+                        fontSize: 12,
+                        height: 17,
                         fontWeight: FontWeight.w500,
-                        color: colors.onSurface,
+                        color: qy.ink,
+                        tabular: false,
                       ),
                     ),
                   ),
@@ -523,7 +494,7 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
                 tooltip: '停止任务',
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                icon: Icon(LucideIcons.square, size: 14, color: colors.error),
+                icon: Icon(LucideIcons.square, size: 14, color: qy.err),
                 onPressed: () => ref
                     .read(commandTaskControllerProvider.notifier)
                     .stop(task.id, conversationId: task.conversationId),
@@ -535,16 +506,19 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
               padding: const EdgeInsets.only(top: AppSpacing.xs),
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: colors.surfaceContainerHighest.withValues(alpha: 0.45),
-                  borderRadius: AppRadius.smallAll,
+                  color: qy.code,
+                  borderRadius: AppRadius.innerAll,
+                  border: Border.all(color: qy.line),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(AppSpacing.s),
                   child: SelectableText(
                     task.command,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace',
-                      color: colors.onSurface,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 18,
+                      color: qy.ink,
+                      tabular: false,
                     ),
                   ),
                 ),
@@ -556,9 +530,7 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
   }
 
   Widget _buildSingleTaskBar(BuildContext context, CommandTask task) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final brand = context.brandColors;
+    final qy = context.qy;
     final isExpandedCmd = _expandedCommands.contains(task.id);
 
     return Column(
@@ -576,12 +548,12 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
             child: Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.m + 2,
-                vertical: 14,
+                vertical: 12,
               ),
               child: Row(
                 children: [
-                  _buildIndicator(brand.teal),
-                  const SizedBox(width: 12),
+                  _buildIndicator(qy),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       task.command,
@@ -590,10 +562,12 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
                       overflow: isExpandedCmd
                           ? TextOverflow.visible
                           : TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontFamily: 'monospace',
+                      style: QiaoyueTypography.mono(
+                        fontSize: 12.5,
+                        height: 18,
                         fontWeight: FontWeight.w500,
-                        color: colors.onSurface,
+                        color: qy.ink,
+                        tabular: false,
                       ),
                     ),
                   ),
@@ -608,11 +582,7 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
                       minWidth: 32,
                       minHeight: 32,
                     ),
-                    icon: Icon(
-                      LucideIcons.square,
-                      size: 14,
-                      color: colors.error,
-                    ),
+                    icon: Icon(LucideIcons.square, size: 14, color: qy.err),
                     onPressed: () => ref
                         .read(commandTaskControllerProvider.notifier)
                         .stop(task.id, conversationId: task.conversationId),
@@ -632,16 +602,19 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
             ),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: colors.surfaceContainerHighest.withValues(alpha: 0.45),
-                borderRadius: AppRadius.smallAll,
+                color: qy.code,
+                borderRadius: AppRadius.innerAll,
+                border: Border.all(color: qy.line),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(AppSpacing.s),
                 child: SelectableText(
                   task.command,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontFamily: 'monospace',
-                    color: colors.onSurface,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 18,
+                    color: qy.ink,
+                    tabular: false,
                   ),
                 ),
               ),
@@ -651,20 +624,20 @@ class _ChatRunningJobsPanelState extends ConsumerState<ChatRunningJobsPanel>
     );
   }
 
-  /// 使用同心半透明光环替代 BoxShadow 模糊，保持视觉发光同时省去每帧阴影模糊着色。
-  Widget _buildIndicator(Color color) {
+  /// 同心茜晕与茜色活跃点，无每帧模糊阴影开销。
+  Widget _buildIndicator(QiaoyueColors qy) {
     return SizedBox.square(
       dimension: 14,
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: color.withValues(alpha: 0.22),
-        ),
+        decoration: BoxDecoration(shape: BoxShape.circle, color: qy.halo),
         child: Center(
           child: SizedBox.square(
-            dimension: 8,
+            dimension: 7,
             child: DecoratedBox(
-              decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: qy.accent,
+              ),
             ),
           ),
         ),
@@ -682,16 +655,18 @@ class _TaskDurationBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final style = theme.textTheme.labelSmall?.copyWith(
-      color: colors.onSurfaceVariant,
+    final qy = context.qy;
+    final style = QiaoyueTypography.mono(
+      fontSize: 11,
+      height: 15,
       fontWeight: FontWeight.w600,
+      color: qy.ink2,
     );
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
+        color: qy.surface,
         borderRadius: AppRadius.fullAll,
+        border: Border.all(color: qy.line),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(

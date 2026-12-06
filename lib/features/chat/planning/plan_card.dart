@@ -1,21 +1,28 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/error/failure.dart';
+import '../../../../core/theme/app_control_style.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
-import '../../../../core/theme/brand_colors.dart';
+import '../../../../core/theme/qiaoyue_colors.dart';
 import '../../../../core/widgets/app_dialog.dart';
 import '../../../../core/widgets/app_loading_indicator.dart';
+import '../../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../../data/models/agent_plan.dart';
 import '../../../../data/repositories/plan_repository.dart';
 import '../chat_controller.dart';
 
+/// 巧月执行计划卡（Tools-Other submit_plan）：描边圆角 12 卡 + Serif 15 标题 + 丝线清单标记。
 class PlanCard extends ConsumerStatefulWidget {
   const PlanCard({required this.plan, this.grouped = false, super.key});
+
   final AgentPlan plan;
   final bool grouped;
+
   @override
   ConsumerState<PlanCard> createState() => _PlanCardState();
 }
@@ -43,6 +50,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final p = widget.plan;
     final generating = ref.watch(
       chatControllerProvider.select(
@@ -50,77 +58,192 @@ class _PlanCardState extends ConsumerState<PlanCard> {
       ),
     );
     final disabled = generating || _busy;
-    return Material(
-      color: context.brandColors.tealContainer,
-      borderRadius: widget.grouped ? BorderRadius.zero : AppRadius.mediumAll,
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.l),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(p.title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(
-              '计划 · 修订 ${p.revision} · ${switch (p.status) {
-                PlanStatus.draft => '待批准',
-                PlanStatus.approved => '已批准并创建执行运行',
-                PlanStatus.cancelled => '已取消',
-              }}',
-            ),
-            const SizedBox(height: 12),
-            for (final (i, step) in p.steps.indexed)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: SelectableText('${i + 1}. $step'),
+    final (statusLabel, statusTone) = switch (p.status) {
+      PlanStatus.draft => ('待批准', QiaoyuePillTone.progress),
+      PlanStatus.approved => ('已批准', QiaoyuePillTone.ready),
+      PlanStatus.cancelled => ('已取消', QiaoyuePillTone.neutral),
+    };
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(
+        color: qy.surface,
+        borderRadius: AppRadius.controlAll,
+        border: Border.all(color: qy.line),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p.title,
+                      style: QiaoyueTypography.serif(
+                        fontSize: 15,
+                        height: 22,
+                        fontWeight: FontWeight.w600,
+                        color: qy.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '修订 ${p.revision} · 共 ${p.steps.length} 步',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 18 / 12,
+                        color: qy.ink2,
+                        fontFeatures: QiaoyueTypography.tabularFeatures,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            const Text('批准当前修订后恢复规划前的权限档位，按该模式执行。'),
-            if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (p.status == PlanStatus.draft)
-                  FilledButton(
-                    onPressed: disabled
-                        ? null
-                        : () => _perform(
-                            () => ref
-                                .read(chatControllerProvider.notifier)
-                                .approvePlan(p),
-                          ),
-                    child: const Text('批准并执行'),
+              const SizedBox(width: 8),
+              QiaoyueStatusPill(label: statusLabel, tone: statusTone),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const QiaoyueDashedDivider(),
+          const SizedBox(height: 10),
+          for (final (i, step) in p.steps.indexed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: _PlanStepMarker(status: p.status, isFirst: i == 0),
                   ),
-                TextButton.icon(
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SelectableText(
+                      '${i + 1}. $step',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        height: 20 / 13.5,
+                        color: p.status == PlanStatus.cancelled
+                            ? qy.ink2
+                            : qy.ink,
+                        decoration: p.status == PlanStatus.cancelled
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Text(
+            '批准当前修订后恢复规划前的权限档位，按该模式执行。',
+            style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(fontSize: 12, color: qy.err)),
+          ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: AppSpacing.s,
+            runSpacing: AppSpacing.s,
+            children: [
+              if (p.status == PlanStatus.draft)
+                FilledButton(
+                  style: AppControlStyle.inkPrimary(context, compact: true),
                   onPressed: disabled
                       ? null
-                      : () => showAppDialog<void>(
-                          context: context,
-                          builder: (_) => _PlanEditor(plan: p),
+                      : () => _perform(
+                          () => ref
+                              .read(chatControllerProvider.notifier)
+                              .approvePlan(p),
                         ),
-                  icon: const Icon(LucideIcons.pencil),
-                  label: Text(p.status == PlanStatus.draft ? '编辑' : '创建新修订'),
+                  child: const Text('批准并执行'),
                 ),
-                if (p.status == PlanStatus.draft)
-                  TextButton(
-                    onPressed: disabled
-                        ? null
-                        : () => _perform(() async {
-                            await (await ref.read(
-                              planRepositoryProvider.future,
-                            )).cancel(p.id, p.revision);
-                          }),
-                    child: const Text('取消计划'),
+              OutlinedButton.icon(
+                style: AppControlStyle.secondaryOutlined(
+                  context,
+                  compact: true,
+                ),
+                onPressed: disabled
+                    ? null
+                    : () => showAppDialog<void>(
+                        context: context,
+                        builder: (_) => _PlanEditor(plan: p),
+                      ),
+                icon: const Icon(LucideIcons.pencil, size: 15),
+                label: Text(p.status == PlanStatus.draft ? '编辑' : '创建新修订'),
+              ),
+              if (p.status == PlanStatus.draft)
+                OutlinedButton(
+                  style: AppControlStyle.secondaryOutlined(
+                    context,
+                    compact: true,
                   ),
-              ],
+                  onPressed: disabled
+                      ? null
+                      : () => _perform(() async {
+                          await (await ref.read(planRepositoryProvider.future))
+                              .cancel(p.id, p.revision);
+                        }),
+                  child: const Text('取消计划'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlanStepMarker extends StatelessWidget {
+  const _PlanStepMarker({required this.status, required this.isFirst});
+
+  final PlanStatus status;
+  final bool isFirst;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    if (status == PlanStatus.approved) {
+      return Container(
+        width: 14,
+        height: 14,
+        decoration: BoxDecoration(color: qy.thread, shape: BoxShape.circle),
+        alignment: Alignment.center,
+        child: Icon(LucideIcons.check, size: 9, color: qy.surface),
+      );
+    }
+    if (status == PlanStatus.draft && isFirst) {
+      return SizedBox(
+        width: 14,
+        height: 14,
+        child: Center(
+          child: Transform.rotate(
+            angle: math.pi / 4,
+            child: Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: qy.accent,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
-          ],
+          ),
         ),
+      );
+    }
+    return Container(
+      width: 14,
+      height: 14,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: qy.outline, width: 1.5),
       ),
     );
   }
@@ -128,7 +251,9 @@ class _PlanCardState extends ConsumerState<PlanCard> {
 
 class _PlanEditor extends ConsumerStatefulWidget {
   const _PlanEditor({required this.plan});
+
   final AgentPlan plan;
+
   @override
   ConsumerState<_PlanEditor> createState() => _PlanEditorState();
 }
@@ -141,6 +266,7 @@ class _PlanEditorState extends ConsumerState<_PlanEditor> {
   final _retired = <TextEditingController>[];
   bool _saving = false;
   String? _error;
+
   @override
   void dispose() {
     _title.dispose();
@@ -175,69 +301,82 @@ class _PlanEditorState extends ConsumerState<_PlanEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
-    child: AppDialog(
-      title: '编辑计划',
-      description: '保存后生成新修订，需要重新批准。',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _title,
-            enabled: !_saving,
-            maxLength: 200,
-            decoration: const InputDecoration(labelText: '标题'),
-          ),
-          for (final (i, step) in _steps.indexed)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: TextField(
-                controller: step,
-                enabled: !_saving,
-                minLines: 2,
-                maxLines: 6,
-                maxLength: 2000,
-                decoration: InputDecoration(
-                  labelText: '步骤 ${i + 1}',
-                  suffixIcon: IconButton(
-                    tooltip: '移除步骤',
-                    onPressed: _saving
-                        ? null
-                        : () => setState(() {
-                            _retired.add(_steps.removeAt(i));
-                          }),
-                    icon: const Icon(LucideIcons.circleMinus),
-                  ),
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return PopScope(
+      canPop: !_saving,
+      child: AppDialog(
+        title: '编辑计划',
+        description: '保存后生成新修订，需要重新批准。',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const QiaoyueFieldLabel('标题'),
+            TextField(
+              controller: _title,
+              enabled: !_saving,
+              maxLength: 200,
+              decoration: const InputDecoration(counterText: ''),
+            ),
+            for (final (i, step) in _steps.indexed)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    QiaoyueFieldLabel('步骤 ${i + 1}'),
+                    TextField(
+                      controller: step,
+                      enabled: !_saving,
+                      minLines: 2,
+                      maxLines: 6,
+                      maxLength: 2000,
+                      decoration: InputDecoration(
+                        counterText: '',
+                        suffixIcon: IconButton(
+                          tooltip: '移除步骤',
+                          onPressed: _saving
+                              ? null
+                              : () => setState(() {
+                                  _retired.add(_steps.removeAt(i));
+                                }),
+                          icon: const Icon(LucideIcons.circleMinus, size: 18),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _saving || _steps.length >= 30
+                    ? null
+                    : () => setState(() => _steps.add(TextEditingController())),
+                icon: const Icon(LucideIcons.plus, size: 16),
+                label: const Text('添加步骤'),
+              ),
             ),
-          TextButton.icon(
-            onPressed: _saving || _steps.length >= 30
-                ? null
-                : () => setState(() => _steps.add(TextEditingController())),
-            icon: const Icon(LucideIcons.plus),
-            label: const Text('添加步骤'),
+            if (_error != null) QiaoyueFieldError(_error!),
+          ],
+        ),
+        actions: [
+          OutlinedButton(
+            style: AppControlStyle.secondaryOutlined(context),
+            onPressed: _saving ? null : () => Navigator.of(context).pop(),
+            child: const Text('取消'),
           ),
-          if (_error != null)
-            Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
+          FilledButton(
+            style: AppControlStyle.inkPrimary(context),
+            onPressed: _saving ? null : _save,
+            child: _saving
+                ? AppLoadingIndicator(size: 18, color: qy.onInkBtn)
+                : const Text('保存新修订'),
+          ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: _saving
-              ? const AppLoadingIndicator(size: 20)
-              : const Text('保存新修订'),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 }

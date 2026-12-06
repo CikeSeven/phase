@@ -7,9 +7,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_loading_indicator.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/media_generation.dart';
 import '../../data/models/profile_model.dart';
 import '../../data/models/provider_profile.dart';
@@ -168,6 +170,7 @@ class _MediaGenerationSettingsDialogState
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final kind = widget.repository.kind;
     final state = ref.watch(providerProfilesProvider);
     final profiles = (state.value ?? const <ProviderProfile>[]).where(
@@ -213,73 +216,80 @@ class _MediaGenerationSettingsDialogState
             else if (profiles.isEmpty)
               Text(
                 _video
-                    ? '请先在服务商设置中添加服务商和 API 地址。'
-                    : '请先在服务商设置中添加 OpenAI 兼容服务商和图像模型。',
+                    ? '先在「服务商与模型」中添加服务商和基础地址。'
+                    : '先在「服务商与模型」中添加 OpenAI 兼容服务商和图像模型。',
+                style: TextStyle(fontSize: 14, color: qy.ink2),
               )
             else ...[
-              AppDropdown<String>(
-                label: '服务商',
-                value: profile?.id ?? '',
-                options: {
-                  '': '选择服务商',
-                  for (final item in profiles) item.id: item.name,
-                },
-                onChanged: _saving
-                    ? null
-                    : (id) {
-                        setState(() {
-                          _profileId = id;
-                          _modelId = '';
-                          if (_video) {
-                            final selected = profiles
-                                .where((profile) => profile.id == id)
-                                .firstOrNull;
-                            _protocol = VideoGenerationProtocol.forBaseUrl(
-                              selected?.baseUrl ?? '',
-                            );
-                            _custom.clear();
-                            _editingCustom = false;
-                          }
-                          _error = null;
-                        });
-                        if (_video) unawaited(_loadVideoModels());
-                      },
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const QiaoyueFieldLabel('服务商'),
+                  AppDropdown<String>(
+                    label: '服务商',
+                    value: profile?.id ?? '',
+                    options: {
+                      '': '选择服务商',
+                      for (final item in profiles) item.id: item.name,
+                    },
+                    onChanged: _saving
+                        ? null
+                        : (id) {
+                            setState(() {
+                              _profileId = id;
+                              _modelId = '';
+                              if (_video) {
+                                final selected = profiles
+                                    .where((profile) => profile.id == id)
+                                    .firstOrNull;
+                                _protocol = VideoGenerationProtocol.forBaseUrl(
+                                  selected?.baseUrl ?? '',
+                                );
+                                _custom.clear();
+                                _editingCustom = false;
+                              }
+                              _error = null;
+                            });
+                            if (_video) unawaited(_loadVideoModels());
+                          },
+                  ),
+                ],
               ),
               if (_video)
                 ..._videoFields(profile != null, videoModels, selectedVideo)
               else
-                AppDropdown<String>(
-                  label: '图像模型',
-                  value: modelId,
-                  options: {
-                    '': '选择图像模型',
-                    for (final item in models) item.id: item.label,
-                  },
-                  onChanged: _saving || profile == null
-                      ? null
-                      : (id) {
-                          setState(() {
-                            _modelId = id;
-                            _error = null;
-                          });
-                        },
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const QiaoyueFieldLabel('图像模型'),
+                    AppDropdown<String>(
+                      label: '图像模型',
+                      value: modelId,
+                      options: {
+                        '': '选择图像模型',
+                        for (final item in models) item.id: item.label,
+                      },
+                      onChanged: _saving || profile == null
+                          ? null
+                          : (id) {
+                              setState(() {
+                                _modelId = id;
+                                _error = null;
+                              });
+                            },
+                    ),
+                  ],
                 ),
             ],
             if (error != null)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
+              Semantics(liveRegion: true, child: QiaoyueFieldError(error)),
           ],
         ),
         actions: [
           if (_initial != null)
             TextButton(
               onPressed: _saving ? null : () => _save(null),
-              child: Text('关闭${kind.label}'),
+              child: Text('关闭${kind.label}', style: TextStyle(color: qy.err)),
             ),
           TextButton(
             onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -293,7 +303,7 @@ class _MediaGenerationSettingsDialogState
                     profileId: profile.id,
                     modelId: modelId,
                   ), selectedVideo),
-            child: Text(_saving ? '正在保存…' : '保存'),
+            child: Text(_saving ? '保存中…' : '保存'),
           ),
         ],
       ),
@@ -304,91 +314,133 @@ class _MediaGenerationSettingsDialogState
     bool hasProfile,
     List<VideoCatalogModel> models,
     VideoCatalogModel? selected,
-  ) => [
-    AppDropdown<String>(
-      label: '视频模型',
-      value: selected?.id ?? '',
-      options: {
-        '': '选择视频模型',
-        for (final model in models) model.id: model.label,
-      },
-      onChanged: _saving || models.isEmpty
-          ? null
-          : (id) => setState(() {
-              _modelId = id;
-              _error = null;
-              _editingCustom = false;
-              final saved = _initial;
-              final custom =
-                  saved?.target == (profileId: _profileId, modelId: id) &&
-                      saved?.video?.protocol == _protocol
-                  ? saved?.video?.custom
-                  : null;
-              _custom.text = custom == null || custom.isEmpty
-                  ? ''
-                  : const JsonEncoder.withIndent('  ').convert({
-                      for (final entry in custom.entries)
-                        entry.key: entry.value.toJson(),
-                    });
-            }),
-    ),
-    if (_catalogRequest != null)
-      const Center(child: AppLoadingIndicator(semanticsLabel: '正在获取视频模型'))
-    else if (hasProfile && (_catalogError != null || models.isEmpty)) ...[
-      Text(_catalogError ?? '服务商暂无可选视频模型'),
-      TextButton(
-        onPressed: _saving ? null : _loadVideoModels,
-        child: const Text('重新获取模型'),
-      ),
-    ],
-    AppDropdown<VideoGenerationProtocol>(
-      label: '视频接口',
-      value: _protocol,
-      options: {
-        for (final item in VideoGenerationProtocol.values) item: item.label,
-      },
-      onChanged: _saving || !hasProfile
-          ? null
-          : (value) {
-              if (value == _protocol) return;
-              setState(() {
-                _protocol = value;
-                _modelId = '';
-                _custom.clear();
-                _editingCustom = false;
-                _error = null;
-              });
-              unawaited(_loadVideoModels());
+  ) {
+    final qy = context.qy;
+    return [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const QiaoyueFieldLabel('视频模型'),
+          AppDropdown<String>(
+            label: '视频模型',
+            value: selected?.id ?? '',
+            options: {
+              '': '选择视频模型',
+              for (final model in models) model.id: model.label,
             },
-    ),
-    if (selected != null && selected.preset == null)
-      const Text('该模型没有专用参数预设。可添加自定义字段。'),
-    if (selected != null &&
-        selected.preset != null &&
-        !_editingCustom &&
-        _custom.text.isEmpty)
-      TextButton(
-        onPressed: _saving ? null : () => setState(() => _editingCustom = true),
-        child: const Text('添加自定义字段'),
+            onChanged: _saving || models.isEmpty
+                ? null
+                : (id) => setState(() {
+                    _modelId = id;
+                    _error = null;
+                    _editingCustom = false;
+                    final saved = _initial;
+                    final custom =
+                        saved?.target == (profileId: _profileId, modelId: id) &&
+                            saved?.video?.protocol == _protocol
+                        ? saved?.video?.custom
+                        : null;
+                    _custom.text = custom == null || custom.isEmpty
+                        ? ''
+                        : const JsonEncoder.withIndent('  ').convert({
+                            for (final entry in custom.entries)
+                              entry.key: entry.value.toJson(),
+                          });
+                  }),
+          ),
+        ],
       ),
-    if (selected != null &&
-        (selected.preset == null || _editingCustom || _custom.text.isNotEmpty))
-      TextField(
-        controller: _custom,
-        enabled: hasProfile && !_saving,
-        minLines: 2,
-        maxLines: 6,
-        autocorrect: false,
-        enableSuggestions: false,
-        smartQuotesType: SmartQuotesType.disabled,
-        onChanged: (_) {
-          if (_error != null) setState(() => _error = null);
-        },
-        decoration: const InputDecoration(
-          labelText: '自定义字段（JSON，可选）',
-          hintText: '{"watermark":{"type":"boolean","description":"是否添加水印"}}',
-          alignLabelWithHint: true,
+      if (_catalogRequest != null)
+        const Center(child: AppLoadingIndicator(semanticsLabel: '正在获取视频模型'))
+      else if (hasProfile && (_catalogError != null || models.isEmpty)) ...[
+        Text(
+          _catalogError ?? '服务商暂无可选视频模型',
+          style: TextStyle(fontSize: 13, color: qy.ink2),
         ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: _saving ? null : _loadVideoModels,
+            child: const Text('重新获取模型'),
+          ),
+        ),
+      ],
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const QiaoyueFieldLabel('视频接口'),
+          AppDropdown<VideoGenerationProtocol>(
+            label: '视频接口',
+            value: _protocol,
+            options: {
+              for (final item in VideoGenerationProtocol.values)
+                item: item.label,
+            },
+            onChanged: _saving || !hasProfile
+                ? null
+                : (value) {
+                    if (value == _protocol) return;
+                    setState(() {
+                      _protocol = value;
+                      _modelId = '';
+                      _custom.clear();
+                      _editingCustom = false;
+                      _error = null;
+                    });
+                    unawaited(_loadVideoModels());
+                  },
+          ),
+        ],
       ),
-  ];
+      if (selected != null && selected.preset == null)
+        Text(
+          '该模型没有专用参数预设，可添加自定义字段。',
+          style: TextStyle(fontSize: 12, color: qy.ink2),
+        ),
+      if (selected != null &&
+          selected.preset != null &&
+          !_editingCustom &&
+          _custom.text.isEmpty)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: _saving
+                ? null
+                : () => setState(() => _editingCustom = true),
+            child: const Text('添加自定义字段'),
+          ),
+        ),
+      if (selected != null &&
+          (selected.preset == null ||
+              _editingCustom ||
+              _custom.text.isNotEmpty))
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const QiaoyueFieldLabel('自定义字段（JSON，可选）'),
+            TextField(
+              controller: _custom,
+              enabled: hasProfile && !_saving,
+              minLines: 2,
+              maxLines: 6,
+              autocorrect: false,
+              enableSuggestions: false,
+              smartQuotesType: SmartQuotesType.disabled,
+              style: QiaoyueTypography.mono(
+                fontSize: 13,
+                height: 20,
+                color: qy.ink,
+              ),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              decoration: const InputDecoration(
+                hintText:
+                    '{"watermark":{"type":"boolean","description":"是否添加水印"}}',
+              ),
+            ),
+          ],
+        ),
+    ];
+  }
 }

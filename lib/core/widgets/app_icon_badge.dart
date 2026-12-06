@@ -1,20 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_radius.dart';
-import '../theme/app_spacing.dart';
-import '../theme/brand_colors.dart';
+import '../theme/qiaoyue_colors.dart';
 
-/// 主操作、连接能力、次级信息、品牌点缀和危险操作的语义色调。
+/// 语义色调：常规（轨道/墨）、就绪（苔）、强调（茜）、提示/危险（赭）。
 enum AppTone { primary, teal, lavender, gold, error }
 
-/// 带成对前景与底色的装饰图标，触控行为由外层有标签的控件承担。
+/// 巧月 36×36 圆角 10 图标底块；常规用 `track`/`ink`，危险用 `errBg`/`err`。
 class AppIconBadge extends StatelessWidget {
   const AppIconBadge({
     required this.icon,
     super.key,
     this.tone = AppTone.primary,
-    this.size = 48,
-    this.iconSize = 24,
+    this.size = 36,
+    this.iconSize = 18,
   }) : assert(size > 0),
        assert(iconSize > 0);
 
@@ -32,7 +31,7 @@ class AppIconBadge extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           color: colors.container,
-          borderRadius: AppRadius.smallAll,
+          borderRadius: AppRadius.innerAll,
         ),
         alignment: Alignment.center,
         child: Icon(icon, size: iconSize, color: colors.onContainer),
@@ -41,7 +40,7 @@ class AppIconBadge extends StatelessWidget {
   }
 }
 
-/// 可放入 Wrap 的短文字标签，不以颜色单独表达状态。
+/// 巧月短标签（圆角 8），不以颜色单独表达状态。
 class AppBadge extends StatelessWidget {
   const AppBadge({required this.label, super.key, this.tone = AppTone.primary});
 
@@ -54,19 +53,20 @@ class AppBadge extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: colors.container,
-        borderRadius: AppRadius.smallAll,
+        borderRadius: AppRadius.tagAll,
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.s,
-          vertical: AppSpacing.xs,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         child: Text(
           label,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelMedium
-              ?.copyWith(color: colors.onContainer),
+          style: TextStyle(
+            fontSize: 12,
+            height: 16 / 12,
+            fontWeight: FontWeight.w600,
+            color: colors.onContainer,
+          ),
         ),
       ),
     );
@@ -77,28 +77,12 @@ class AppBadge extends StatelessWidget {
   BuildContext context,
   AppTone tone,
 ) {
-  final colors = Theme.of(context).colorScheme;
-  final brand = context.brandColors;
+  final qy = context.qy;
   return switch (tone) {
-    AppTone.primary => (
-      container: colors.primaryContainer,
-      onContainer: colors.onPrimaryContainer,
-    ),
-    AppTone.teal => (
-      container: brand.tealContainer,
-      onContainer: brand.onTealContainer,
-    ),
-    AppTone.lavender => (
-      container: brand.lavenderContainer,
-      onContainer: brand.onLavenderContainer,
-    ),
-    AppTone.gold => (
-      container: brand.goldContainer,
-      onContainer: brand.onGoldContainer,
-    ),
-    AppTone.error => (
-      container: colors.errorContainer,
-      onContainer: colors.onErrorContainer,
-    ),
+    AppTone.primary => (container: qy.track, onContainer: qy.ink),
+    AppTone.teal => (container: qy.readyBg, onContainer: qy.ready),
+    AppTone.lavender => (container: qy.halo, onContainer: qy.accent),
+    AppTone.gold => (container: qy.errBg, onContainer: qy.err),
+    AppTone.error => (container: qy.errBg, onContainer: qy.err),
   };
 }

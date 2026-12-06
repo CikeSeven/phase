@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import 'chat_retry_message.dart';
 import 'chat_selection_area.dart';
 import 'model_retry_status.dart';
+import 'qiaoyue_thread_rail.dart';
 
-/// 最近一次失败说明与重试进度在同一个列表位置更新。
+/// 巧月重试状态卡片：虚线丝线 + 虚线圆结 + 赭色底描边提示卡。
 class ChatRetryMessageBubble extends StatelessWidget {
   const ChatRetryMessageBubble({required this.message, super.key});
 
@@ -14,51 +17,61 @@ class ChatRetryMessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     return SizeChangedLayoutNotifier(
       child: Semantics(
         container: true,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
-            AppSpacing.l,
+            AppSpacing.page,
             AppSpacing.xs,
-            AppSpacing.l,
+            AppSpacing.page,
             AppSpacing.s,
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.xs),
-                child: Icon(
-                  LucideIcons.rotateCw,
-                  size: 16,
-                  color: colors.onSurfaceVariant,
-                ),
+          child: QiaoyueThreadRow(
+            topLine: QiaoyueLineTone.dashed,
+            bottomLine: QiaoyueLineTone.none,
+            knot: QiaoyueKnotKind.retryDashed,
+            knotY: 23,
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: qy.errBg,
+                borderRadius: AppRadius.cardAll,
+                border: Border.all(color: qy.errBorder),
               ),
-              const SizedBox(width: AppSpacing.s),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (message.text.isNotEmpty) ...[
-                      ChatSelectionArea(
-                        child: Text(
-                          message.text,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.error,
-                            height: 1.5,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(LucideIcons.rotateCw, size: 16, color: qy.err),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (message.text.isNotEmpty) ...[
+                          ChatSelectionArea(
+                            child: Text(
+                              message.text,
+                              style: TextStyle(
+                                fontSize: 13,
+                                height: 19 / 13,
+                                color: qy.err,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                    ],
-                    ModelRetryStatus(retry: message.retry),
-                  ],
-                ),
+                          const SizedBox(height: 6),
+                        ],
+                        ModelRetryStatus(retry: message.retry),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

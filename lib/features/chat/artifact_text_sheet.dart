@@ -5,10 +5,11 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
-import '../../../core/theme/app_spacing.dart';
-import '../../../core/widgets/app_sheet.dart';
-import '../../../core/widgets/app_breathing_dots.dart';
 import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_breathing_dots.dart';
+import '../../../core/widgets/app_sheet.dart';
 import '../../../data/models/attachment.dart';
 
 const artifactPageBytes = 256 * 1024;
@@ -108,68 +109,88 @@ class _ArtifactTextSheetState extends State<ArtifactTextSheet> {
       });
       if (!append && scroll.hasClients) scroll.jumpTo(0);
     } on FileSystemException {
-      if (mounted) setState(() => error = '读取产物文件失败，请重试');
+      if (mounted) setState(() => error = '读取产物文件失败');
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) => AppSheet(
-    title: widget.attachment.name,
-    subtitle:
-        '${(widget.attachment.size / 1024).toStringAsFixed(1)} KiB${next != null || index > 0 ? ' · 第 ${index + 1} 页，每页最多 256 KiB' : ''}',
-    footer: next != null || index > 0
-        ? Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (error != null) Text(error!),
-              Wrap(
-                spacing: 16,
-                children: [
-                  TextButton(
-                    onPressed: busy || index == 0
-                        ? null
-                        : () => _load(index - 1),
-                    child: const Text('上一页'),
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return AppSheet(
+      title: widget.attachment.name,
+      subtitle:
+          '${(widget.attachment.size / 1024).toStringAsFixed(1)} KiB${next != null || index > 0 ? ' · 第 ${index + 1} 页，每页最多 256 KiB' : ''}',
+      footer: next != null || index > 0
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      error!,
+                      style: TextStyle(fontSize: 12.5, color: qy.err),
+                    ),
                   ),
-                  TextButton(
-                    onPressed: busy || next == null
-                        ? null
-                        : () => _load(index + 1),
-                    child: Text(busy ? '读取中…' : '下一页'),
-                  ),
-                ],
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    OutlinedButton(
+                      onPressed: busy || index == 0
+                          ? null
+                          : () => _load(index - 1),
+                      child: const Text('上一页'),
+                    ),
+                    OutlinedButton(
+                      onPressed: busy || next == null
+                          ? null
+                          : () => _load(index + 1),
+                      child: Text(busy ? '读取中…' : '下一页'),
+                    ),
+                  ],
+                ),
+              ],
+            )
+          : null,
+      child: ListView.builder(
+        controller: scroll,
+        key: const ValueKey('tool-artifact-content'),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.page,
+          AppSpacing.xs,
+          AppSpacing.page,
+          AppSpacing.l,
+        ),
+        itemCount: pages.length + (next != null ? 1 : 0),
+        itemBuilder: (context, i) {
+          if (i == pages.length) {
+            return const Center(child: AppBreathingDots(label: '还有更多内容'));
+          }
+          return TweenAnimationBuilder<double>(
+            key: ValueKey(first + i),
+            tween: Tween(begin: i == 0 ? 1 : 0, end: 1),
+            duration: AppMotion.reduce(context)
+                ? Duration.zero
+                : AppMotion.effects,
+            curve: Curves.easeOutCubic,
+            builder: (_, t, child) => Transform.translate(
+              offset: Offset(0, 10 * (1 - t)),
+              child: Opacity(opacity: t, child: child),
+            ),
+            child: SelectableText(
+              pages[i],
+              style: QiaoyueTypography.mono(
+                fontSize: 12.5,
+                height: 19,
+                color: qy.ink,
+                tabular: false,
               ),
-            ],
-          )
-        : null,
-    child: ListView.builder(
-      controller: scroll,
-      key: const ValueKey('tool-artifact-content'),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
-      itemCount: pages.length + (next != null ? 1 : 0),
-      itemBuilder: (context, i) {
-        if (i == pages.length) {
-          return const Center(child: AppBreathingDots(label: '还有更多内容'));
-        }
-        return TweenAnimationBuilder<double>(
-          key: ValueKey(first + i),
-          tween: Tween(begin: i == 0 ? 1 : 0, end: 1),
-          duration: AppMotion.reduce(context)
-              ? Duration.zero
-              : AppMotion.effects,
-          curve: Curves.easeOutCubic,
-          builder: (_, t, child) => Transform.translate(
-            offset: Offset(0, 10 * (1 - t)),
-            child: Opacity(opacity: t, child: child),
-          ),
-          child: SelectableText(
-            pages[i],
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-        );
-      },
-    ),
-  );
+            ),
+          );
+        },
+      ),
+    );
+  }
 }

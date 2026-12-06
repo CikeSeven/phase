@@ -16,7 +16,9 @@ import '../../features/projects/project_navigation.dart';
 import '../../features/chat/html_preview_page.dart';
 import '../../features/providers_config/provider_edit_page.dart';
 import '../../features/providers_config/providers_page.dart';
+import '../../features/settings/settings_appearance_page.dart';
 import '../../features/settings/settings_page.dart';
+import '../../features/settings/settings_search_page.dart';
 import '../../features/tools/run_recovery_page.dart';
 import '../../features/tools/tool_records_page.dart';
 import '../../features/execution/execution_settings_page.dart';
@@ -30,7 +32,6 @@ import '../../features/skills/skill_detail_page.dart';
 import '../../features/skills/skill_resource_page.dart';
 import '../../features/web_search/web_search_page.dart';
 import '../../features/web_search/web_search_profile_page.dart';
-import '../widgets/app_card_dialog.dart';
 import 'settings_material_page.dart';
 
 part 'app_router.g.dart';
@@ -107,6 +108,16 @@ GoRouter appRouter(Ref ref) {
             materialPage(state, const SettingsPage()),
         routes: [
           GoRoute(
+            path: 'search',
+            pageBuilder: (context, state) =>
+                materialPage(state, const SettingsSearchPage()),
+          ),
+          GoRoute(
+            path: 'appearance',
+            pageBuilder: (context, state) =>
+                materialPage(state, const SettingsAppearancePage()),
+          ),
+          GoRoute(
             path: 'web-search',
             pageBuilder: (context, state) =>
                 materialPage(state, const WebSearchPage()),
@@ -137,11 +148,8 @@ GoRouter appRouter(Ref ref) {
             routes: [
               GoRoute(
                 path: 'skills',
-                pageBuilder: (context, state) => AppCardDialogPage(
-                  key: state.pageKey,
-                  tag: state.matchedLocation,
-                  child: const SkillsPage(),
-                ),
+                pageBuilder: (context, state) =>
+                    materialPage(state, const SkillsPage()),
                 routes: [
                   GoRoute(
                     path: 'import',
@@ -181,11 +189,8 @@ GoRouter appRouter(Ref ref) {
               ),
               GoRoute(
                 path: 'mcp',
-                pageBuilder: (context, state) => AppCardDialogPage(
-                  key: state.pageKey,
-                  tag: state.matchedLocation,
-                  child: const McpServersPage(),
-                ),
+                pageBuilder: (context, state) =>
+                    materialPage(state, const McpServersPage()),
                 routes: [
                   GoRoute(
                     path: 'new',

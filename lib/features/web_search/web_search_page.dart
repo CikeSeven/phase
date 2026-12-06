@@ -4,22 +4,19 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
+import '../../core/theme/app_control_style.dart';
 import '../../core/theme/app_radius.dart';
-import '../../core/theme/app_spacing.dart';
-import '../../core/widgets/app_bottom_bar.dart';
-import '../../core/widgets/app_card.dart';
+import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_empty_state.dart';
-import '../../core/widgets/app_icon_badge.dart';
-import '../../core/widgets/app_interactive_surface.dart';
 import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/app_scaffold.dart';
-import '../../core/widgets/app_section.dart';
 import '../../core/widgets/app_snack_bar.dart';
-import '../../core/widgets/settings_list_item.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/web_search_settings.dart';
 import 'web_search_controller.dart';
-import 'web_search_form_widgets.dart';
 
+/// 巧月网页搜索设置页（严格对应 Set-Web-Search.dc.html）：
+/// 左侧圆圈单选默认服务 + 右侧箭头编辑服务 + 步进器调节返回来源数 + 添加搜索服务按钮。
 class WebSearchPage extends ConsumerWidget {
   const WebSearchPage({super.key});
 
@@ -37,11 +34,12 @@ class WebSearchPage extends ConsumerWidget {
           title: '网页搜索',
           body: AppEmptyState(
             icon: LucideIcons.circleAlert,
-            title: '暂时无法读取配置',
+            title: '无法读取配置',
             message: error is Failure ? error.userMessage : '搜索配置读取失败',
-            action: FilledButton.tonalIcon(
+            action: FilledButton.icon(
+              style: AppControlStyle.inkPrimary(context, compact: true),
               onPressed: () => ref.invalidate(webSearchControllerProvider),
-              icon: const Icon(LucideIcons.rotateCw),
+              icon: const Icon(LucideIcons.rotateCw, size: 16),
               label: const Text('重试'),
             ),
           ),
@@ -60,77 +58,12 @@ class _WebSearchSettingsView extends ConsumerStatefulWidget {
 
 class _WebSearchSettingsViewState
     extends ConsumerState<_WebSearchSettingsView> {
-  final _form = GlobalKey<FormState>();
-  final _results = TextEditingController();
-  bool _dirty = false;
   String? _error;
 
-  @override
-  void initState() {
-    super.initState();
-    _loadOptions();
-  }
-
-  @override
-  void didUpdateWidget(covariant _WebSearchSettingsView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!_dirty && !widget.state.busy) _loadOptions();
-  }
-
-  void _loadOptions() {
-    final settings = widget.state.settings;
-    _results.text = '${settings.maxResults}';
-  }
-
-  void _changed([String? _]) => setState(() {
-    _dirty = true;
-    _error = null;
-  });
-
-  @override
-  void dispose() {
-    _results.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (widget.state.busy || !_form.currentState!.validate()) return;
-    final settings = widget.state.settings.copyWith(
-      searchEnabled: true,
-      fetchEnabled: true,
-      maxResults: int.parse(_results.text.trim()),
-    );
-    try {
-      await ref
-          .read(webSearchControllerProvider.notifier)
-          .saveOptions(settings);
-      if (!mounted) return;
-      setState(() {
-        _dirty = false;
-        _error = null;
-      });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(buildAppSnackBar(content: const Text('搜索设置已保存')));
-    } on Failure catch (error) {
-      if (mounted) setState(() => _error = error.userMessage);
-    } on Object {
-      if (mounted) setState(() => _error = '搜索设置保存失败，请重试');
-    }
-  }
-
   Future<void> _select(String id) async {
+    if (widget.state.busy) return;
+    setState(() => _error = null);
     try {
-      if (_dirty && _form.currentState?.validate() == true) {
-        final settings = widget.state.settings.copyWith(
-          searchEnabled: true,
-          fetchEnabled: true,
-          maxResults: int.parse(_results.text.trim()),
-        );
-        await ref
-            .read(webSearchControllerProvider.notifier)
-            .saveOptions(settings);
-        if (mounted) setState(() => _dirty = false);
-      }
       await ref.read(webSearchControllerProvider.notifier).select(id);
     } on Failure catch (error) {
       if (mounted) {
@@ -145,325 +78,347 @@ class _WebSearchSettingsViewState
     }
   }
 
+  Future<void> _stepMaxResults(int delta) async {
+    if (widget.state.busy) return;
+    final current = widget.state.settings.maxResults;
+    final next = (current + delta).clamp(1, 20);
+    if (next == current) return;
+    setState(() => _error = null);
+    try {
+      await ref
+          .read(webSearchControllerProvider.notifier)
+          .saveOptions(
+            widget.state.settings.copyWith(
+              searchEnabled: true,
+              fetchEnabled: true,
+              maxResults: next,
+            ),
+          );
+    } on Failure catch (error) {
+      if (mounted) setState(() => _error = error.userMessage);
+    } on Object {
+      if (mounted) setState(() => _error = '搜索设置保存失败');
+    }
+  }
+
+  String _profileSubtitle(WebSearchProfile profile) {
+    if (profile.deleting) return '删除未完成，进入后重试';
+    final parts = <String>[];
+    if (profile.resolvedModel.isNotEmpty) {
+      parts.add(profile.resolvedModel);
+    } else if (profile.baseUrl.isNotEmpty) {
+      final host = Uri.tryParse(profile.baseUrl)?.host;
+      parts.add(host != null && host.isNotEmpty ? host : profile.baseUrl);
+    }
+    if (!profile.kind.requiresKey) {
+      parts.add('免密钥');
+    } else {
+      parts.add(profile.kind.label);
+    }
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final state = widget.state;
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final profiles = state.settings.profiles;
+    final maxResults = state.settings.maxResults;
 
-    return WebDraftBackGuard(
-      dirty: _dirty,
-      busy: state.busy,
-      child: AppScaffold(
-        title: '网页搜索',
-        actions: [
-          IconButton(
-            tooltip: '新增搜索服务',
-            onPressed: state.busy
-                ? null
-                : () => context.push('/settings/web-search/new'),
-            icon: const Icon(LucideIcons.plus),
-          ),
-        ],
-        bottomBar: AppBottomBar(
-          child: Center(
-            heightFactor: 1,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 688),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: state.busy || !_dirty ? null : _save,
-                  icon: state.busy
-                      ? const AppLoadingIndicator.small()
-                      : Icon(
-                          _dirty ? LucideIcons.check : LucideIcons.checkCheck,
-                        ),
-                  label: Text(
-                    state.busy ? '保存中…' : (_dirty ? '保存设置' : '已是最新设置'),
-                  ),
-                ),
+    return AppScaffold(
+      title: '网页搜索',
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+        children: [
+          const QiaoyueSectionHeader(title: '默认搜索服务'),
+          const SizedBox(height: 8),
+          if (profiles.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+              decoration: BoxDecoration(
+                color: qy.surface,
+                borderRadius: AppRadius.panelAll,
+                border: Border.all(color: qy.line),
               ),
-            ),
-          ),
-        ),
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 688),
-            child: Form(
-              key: _form,
-              child: SettingsListView(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.l,
-                  AppSpacing.l,
-                  AppSpacing.l,
-                  AppSpacing.xxl,
-                ),
+              child: Column(
                 children: [
-                  AppSection(
-                    title: '搜索服务',
-                    subtitle: '点击选择默认搜索服务；可通过操作按钮编辑详情',
-                    action: TextButton.icon(
-                      onPressed: state.busy
-                          ? null
-                          : () => context.push('/settings/web-search/new'),
-                      icon: const Icon(LucideIcons.plus, size: 18),
-                      label: const Text('新增服务'),
-                    ),
-                    child: state.settings.profiles.isEmpty
-                        ? AppInteractiveSurface(
-                            color: colors.surfaceContainerLow,
-                            radius: AppRadius.large,
-                            onTap: state.busy
-                                ? null
-                                : () =>
-                                      context.push('/settings/web-search/new'),
-                            child: Padding(
-                              padding: const EdgeInsets.all(AppSpacing.xl),
-                              child: Column(
-                                children: [
-                                  const AppIconBadge(
-                                    icon: LucideIcons.searchX,
-                                    tone: AppTone.primary,
-                                  ),
-                                  const SizedBox(height: AppSpacing.m),
-                                  Text(
-                                    '尚未配置搜索服务',
-                                    style: theme.textTheme.titleMedium,
-                                  ),
-                                  const SizedBox(height: AppSpacing.xs),
-                                  Text(
-                                    '添加至少一个搜索服务后即可开启网页检索',
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: colors.onSurfaceVariant,
-                                    ),
-                                  ),
-                                  const SizedBox(height: AppSpacing.l),
-                                  FilledButton.tonalIcon(
-                                    onPressed: state.busy
-                                        ? null
-                                        : () => context.push(
-                                            '/settings/web-search/new',
-                                          ),
-                                    icon: const Icon(LucideIcons.plus),
-                                    label: const Text('添加搜索服务'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )
-                        : Column(
-                            children: [
-                              for (
-                                int i = 0;
-                                i < state.settings.profiles.length;
-                                i++
-                              ) ...[
-                                if (i > 0) const SizedBox(height: AppSpacing.s),
-                                _ProfileItemCard(
-                                  profile: state.settings.profiles[i],
-                                  isSelected:
-                                      state.settings.profiles[i].id ==
-                                      state.settings.selectedProfileId,
-                                  busy: state.busy,
-                                  onSelect: () =>
-                                      _select(state.settings.profiles[i].id),
-                                  onEdit: () => context.push(
-                                    '/settings/web-search/${state.settings.profiles[i].id}',
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                  ),
-                  const SizedBox(height: AppSpacing.xl),
-                  AppSection(
-                    title: '搜索参数',
-                    subtitle: '控制单次网页搜索向助手返回的来源条数',
-                    child: AppCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                LucideIcons.listOrdered,
-                                size: 18,
-                                color: colors.primary,
-                              ),
-                              const SizedBox(width: AppSpacing.s),
-                              Text('返回来源数量', style: theme.textTheme.titleSmall),
-                            ],
-                          ),
-                          const SizedBox(height: AppSpacing.m),
-                          WebNumberField(
-                            controller: _results,
-                            label: '返回来源数',
-                            helperText: '单次查询返回的最大网页来源条数 (1–20)',
-                            suffixText: '条',
-                            prefixIcon: LucideIcons.newspaper,
-                            minimum: 1,
-                            maximum: 20,
-                            enabled: !state.busy,
-                            onChanged: _changed,
-                          ),
-                        ],
-                      ),
+                  Text(
+                    '尚未配置搜索服务',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
                     ),
                   ),
-                  if (_error != null) ...[
-                    const SizedBox(height: AppSpacing.l),
-                    Container(
-                      padding: const EdgeInsets.all(AppSpacing.m),
-                      decoration: BoxDecoration(
-                        color: colors.errorContainer,
-                        borderRadius: AppRadius.smallAll,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            LucideIcons.circleAlert,
-                            color: colors.onErrorContainer,
-                            size: 20,
-                          ),
-                          const SizedBox(width: AppSpacing.m),
-                          Expanded(
-                            child: Text(
-                              _error!,
-                              style: TextStyle(color: colors.onErrorContainer),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                  const SizedBox(height: 4),
+                  Text(
+                    '添加至少一个搜索服务后即可开启网页检索。',
+                    style: TextStyle(fontSize: 13, color: qy.ink2),
+                  ),
                 ],
               ),
+            )
+          else
+            QiaoyueGroupedCard(
+              children: [
+                for (final profile in profiles)
+                  _WebSearchProfileRow(
+                    profile: profile,
+                    subtitle: _profileSubtitle(profile),
+                    selected: profile.id == state.settings.selectedProfileId,
+                    busy: state.busy,
+                    onSelect: () => _select(profile.id),
+                    onEdit: () =>
+                        context.push('/settings/web-search/${profile.id}'),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              '点左侧圆圈设为默认，点右侧箭头编辑服务。',
+              style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
             ),
           ),
-        ),
+          const SizedBox(height: 20),
+          const QiaoyueSectionHeader(title: '搜索参数'),
+          const SizedBox(height: 8),
+          QiaoyueGroupedCard(
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '返回来源数',
+                              style: TextStyle(
+                                fontSize: 15,
+                                height: 22 / 15,
+                                fontWeight: FontWeight.w500,
+                                color: qy.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              '每次搜索交给助手的网页数，1–20',
+                              style: TextStyle(
+                                fontSize: 13,
+                                height: 18 / 13,
+                                color: qy.ink2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _StepperButton(
+                            label: '−',
+                            tooltip: '减少返回来源数',
+                            enabled: !state.busy && maxResults > 1,
+                            onTap: () => _stepMaxResults(-1),
+                          ),
+                          SizedBox(
+                            width: 36,
+                            child: Text(
+                              '$maxResults',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: qy.ink,
+                                fontFeatures: QiaoyueTypography.tabularFeatures,
+                              ),
+                            ),
+                          ),
+                          _StepperButton(
+                            label: '+',
+                            tooltip: '增加返回来源数',
+                            enabled: !state.busy && maxResults < 20,
+                            onTap: () => _stepMaxResults(1),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            QiaoyueStatusBanner(
+              icon: LucideIcons.circleAlert,
+              title: _error!,
+              tone: QiaoyuePillTone.warning,
+            ),
+          ],
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: AppControlStyle.secondaryOutlined(context),
+              onPressed: state.busy
+                  ? null
+                  : () => context.push('/settings/web-search/new'),
+              icon: const Icon(LucideIcons.plus, size: 17),
+              label: const Text('添加搜索服务'),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _ProfileItemCard extends StatelessWidget {
-  const _ProfileItemCard({
+class _WebSearchProfileRow extends StatelessWidget {
+  const _WebSearchProfileRow({
     required this.profile,
-    required this.isSelected,
+    required this.subtitle,
+    required this.selected,
     required this.busy,
     required this.onSelect,
     required this.onEdit,
   });
 
   final WebSearchProfile profile;
-  final bool isSelected;
+  final String subtitle;
+  final bool selected;
   final bool busy;
   final VoidCallback onSelect;
   final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final canSelect = !busy && !profile.deleting;
 
-    return Semantics(
-      button: true,
-      selected: isSelected,
-      child: AppInteractiveSurface(
-        selected: isSelected,
-        color: isSelected
-            ? colors.primaryContainer.withValues(alpha: 0.35)
-            : colors.surfaceContainerLow,
-        radius: AppRadius.large,
-        onTap: canSelect ? onSelect : null,
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.l),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              WebSearchProviderBadge(kind: profile.kind, size: 40),
-              const SizedBox(width: AppSpacing.m),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            profile.name,
-                            style: theme.textTheme.titleMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              selected: selected,
+              label: '设为默认搜索服务 ${profile.name}',
+              child: InkWell(
+                onTap: canSelect ? onSelect : null,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 20,
+                        height: 20,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: qy.surface,
+                          border: Border.all(
+                            color: selected ? qy.ink : qy.outline,
+                            width: selected ? 6 : 2,
                           ),
                         ),
-                        if (isSelected) ...[
-                          const SizedBox(width: AppSpacing.s),
-                          const AppBadge(label: '默认', tone: AppTone.teal),
-                        ],
-                        if (profile.deleting) ...[
-                          const SizedBox(width: AppSpacing.s),
-                          const AppBadge(label: '删除未完成', tone: AppTone.error),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Wrap(
-                      spacing: AppSpacing.s,
-                      runSpacing: AppSpacing.xs,
-                      children: [
-                        Text(
-                          profile.kind.label,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                        if (profile.resolvedModel.isNotEmpty)
-                          Text(
-                            '· ${profile.resolvedModel}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      profile.baseUrl.isEmpty ? '内置地址' : profile.baseUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant.withValues(alpha: 0.75),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              profile.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15,
+                                height: 22 / 15,
+                                fontWeight: FontWeight.w500,
+                                color: qy.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                height: 18 / 13,
+                                color: profile.deleting ? qy.err : qy.ink2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(width: AppSpacing.s),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: '编辑 ${profile.name}',
-                    onPressed: busy ? null : onEdit,
-                    icon: const Icon(LucideIcons.pencil, size: 20),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  ExcludeSemantics(
-                    child: Icon(
-                      isSelected ? LucideIcons.circleCheck : LucideIcons.circle,
-                      color: isSelected
-                          ? colors.primary
-                          : colors.onSurfaceVariant.withValues(alpha: 0.45),
-                      size: 22,
-                    ),
-                  ),
-                ],
+            ),
+          ),
+          IconButton(
+            tooltip: '编辑 ${profile.name}',
+            onPressed: busy ? null : onEdit,
+            icon: Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepperButton extends StatelessWidget {
+  const _StepperButton({
+    required this.label,
+    required this.tooltip,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final String tooltip;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: tooltip,
+      child: Material(
+        color: qy.code,
+        borderRadius: AppRadius.innerAll,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Center(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: enabled ? qy.ink : qy.ink2.withValues(alpha: 0.4),
+                ),
               ),
-            ],
+            ),
           ),
         ),
       ),

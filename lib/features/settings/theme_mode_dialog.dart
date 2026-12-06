@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_icon_badge.dart';
-import '../../../core/widgets/app_selection_surface.dart';
 import 'theme_mode_controller.dart';
 import 'theme_preview.dart';
 
@@ -34,7 +34,7 @@ class _ThemeModeDialogState extends ConsumerState<ThemeModeDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final qy = context.qy;
     return PopScope(
       canPop: !_saving,
       child: AppDialog(
@@ -65,9 +65,7 @@ class _ThemeModeDialogState extends ConsumerState<ThemeModeDialog> {
                 liveRegion: true,
                 child: Text(
                   _error!,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.error,
-                  ),
+                  style: TextStyle(fontSize: 13, color: qy.err),
                 ),
               ),
             ],
@@ -104,7 +102,7 @@ class _ThemeModeDialogState extends ConsumerState<ThemeModeDialog> {
         _saving = false;
         _error = error is Failure
             ? '主题未能保存：${error.userMessage}'
-            : '主题未能保存，请重试。';
+            : '主题未能保存，重试后再试。';
       });
     }
   }
@@ -123,51 +121,66 @@ class _ThemeModeOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final qy = context.qy;
     return Semantics(
       key: ValueKey('theme-option-${mode.name}'),
       selected: selected,
       button: true,
-      child: AppSelectionSurface(
-        selected: selected,
-        onTap: onTap,
-        color: selected
-            ? theme.colorScheme.primaryContainer.withValues(alpha: 0.72)
-            : theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.4),
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.m),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      themeModeLabel(mode),
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: AppSpacing.s),
-                    ExcludeSemantics(
-                      child: ThemePreview(
-                        key: ValueKey('theme-swatch-${mode.name}'),
-                        mode: mode,
+      child: Material(
+        color: qy.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.panelAll,
+          side: BorderSide(
+            color: selected ? qy.ink : qy.line,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.m),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        themeModeLabel(mode),
+                        style: TextStyle(
+                          fontSize: 15,
+                          height: 22 / 15,
+                          fontWeight: FontWeight.w600,
+                          color: qy.ink,
+                        ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: AppSpacing.s),
+                      ExcludeSemantics(
+                        child: ThemePreview(
+                          key: ValueKey('theme-swatch-${mode.name}'),
+                          mode: mode,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: AppSpacing.s),
-              SizedBox.square(
-                dimension: 24,
-                child: selected
-                    ? Icon(
-                        LucideIcons.circleCheck,
-                        color: theme.colorScheme.primary,
-                      )
-                    : null,
-              ),
-            ],
+                const SizedBox(width: AppSpacing.m),
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: qy.surface,
+                    border: Border.all(
+                      color: selected ? qy.ink : qy.outline,
+                      width: selected ? 6 : 2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

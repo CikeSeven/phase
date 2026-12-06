@@ -4,13 +4,13 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_icon_badge.dart';
-import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../projects/project_path_display.dart';
 
-/// 文件与目录项组件；提供统一的类型徽标、状态文本与操作菜单。
+/// 文件与目录项组件（巧月扁平宣纸卡片与操作菜单）。
 class WorkspaceFileTile extends StatefulWidget {
   const WorkspaceFileTile({
     required this.name,
@@ -69,14 +69,8 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final isDir = widget.isDirectory || widget.size < 0;
-    final tone =
-        widget.customTone ??
-        (isDir
-            ? AppTone.primary
-            : projectFileTone(widget.name, isDirectory: false));
     final icon =
         widget.customIcon ??
         (isDir
@@ -91,104 +85,153 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
 
     const menuWidth = 180.0;
 
-    return AppInteractiveSurface(
-      color: colors.surfaceContainerLow,
-      radius: AppRadius.medium,
-      onTap: widget.isBusy ? null : widget.onTap,
-      onLongPress: isDir || widget.isBusy ? null : _menuController.open,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.m,
-          vertical: AppSpacing.s,
-        ),
-        child: Row(
-          children: [
-            AppIconBadge(icon: icon, tone: tone, size: 40, iconSize: 20),
-            const SizedBox(width: AppSpacing.m),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    widget.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: isDir ? FontWeight.w600 : FontWeight.w500,
-                      color: colors.onSurface,
+    return Material(
+      color: qy.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.panelAll,
+        side: BorderSide(color: qy.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: widget.isBusy ? null : widget.onTap,
+        onLongPress: isDir || widget.isBusy ? null : _menuController.open,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                ExcludeSemantics(
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: qy.user,
+                      borderRadius: AppRadius.innerAll,
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitleText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (isDir) ...[
-              const SizedBox(width: AppSpacing.s),
-              Icon(
-                LucideIcons.chevronRight,
-                size: 20,
-                color: colors.onSurfaceVariant.withValues(alpha: 0.6),
-              ),
-            ] else ...[
-              if (widget.onExport != null) ...[
-                IconButton(
-                  tooltip: '导出文件',
-                  onPressed: widget.isBusy ? null : widget.onExport,
-                  icon: const Icon(LucideIcons.fileDown, size: 18),
-                ),
-              ],
-              AppMenuAnchor(
-                controller: _menuController,
-                childFocusNode: _menuFocus,
-                alignmentOffset: const Offset(-menuWidth, AppSpacing.xs),
-                style: const MenuStyle(
-                  alignment: AlignmentDirectional.bottomEnd,
-                  minimumSize: WidgetStatePropertyAll(Size(menuWidth, 0)),
-                  maximumSize: WidgetStatePropertyAll(
-                    Size(menuWidth, double.infinity),
+                    alignment: Alignment.center,
+                    child: Icon(icon, size: 18, color: qy.ink),
                   ),
                 ),
-                menuChildren: [
-                  if (widget.onPreview != null)
-                    AppMenuItemButton(
-                      leadingIcon: const Icon(LucideIcons.eye, size: 18),
-                      onPressed: widget.onPreview,
-                      child: const Text('预览文件'),
-                    ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        widget.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          height: 22 / 15,
+                          fontWeight: isDir ? FontWeight.w600 : FontWeight.w500,
+                          color: qy.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitleText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 18 / 13,
+                          color: qy.ink2,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (isDir) ...[
+                  const SizedBox(width: 6),
+                  Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
+                ] else ...[
                   if (widget.onExport != null)
-                    AppMenuItemButton(
-                      leadingIcon: const Icon(LucideIcons.fileDown, size: 18),
-                      onPressed: widget.onExport,
-                      child: const Text('导出文件'),
+                    IconButton(
+                      tooltip: '导出文件',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: widget.isBusy ? null : widget.onExport,
+                      icon: Icon(
+                        LucideIcons.fileDown,
+                        size: 17,
+                        color: qy.ink2,
+                      ),
                     ),
-                  AppMenuItemButton(
-                    leadingIcon: const Icon(LucideIcons.copy, size: 18),
-                    onPressed: _copyPath,
-                    child: const Text('复制相对路径'),
-                  ),
-                  AppMenuItemButton(
-                    leadingIcon: const Icon(LucideIcons.copy, size: 18),
-                    onPressed: _copyName,
-                    child: const Text('复制文件名'),
+                  AppMenuAnchor(
+                    controller: _menuController,
+                    childFocusNode: _menuFocus,
+                    alignmentOffset: const Offset(-menuWidth, AppSpacing.xs),
+                    style: MenuStyle(
+                      backgroundColor: WidgetStatePropertyAll(qy.surface),
+                      surfaceTintColor: const WidgetStatePropertyAll(
+                        Colors.transparent,
+                      ),
+                      side: WidgetStatePropertyAll(BorderSide(color: qy.line)),
+                      alignment: AlignmentDirectional.bottomEnd,
+                      minimumSize: const WidgetStatePropertyAll(
+                        Size(menuWidth, 0),
+                      ),
+                      maximumSize: const WidgetStatePropertyAll(
+                        Size(menuWidth, double.infinity),
+                      ),
+                    ),
+                    menuChildren: [
+                      if (widget.onPreview != null)
+                        AppMenuItemButton(
+                          leadingIcon: Icon(
+                            LucideIcons.eye,
+                            size: 17,
+                            color: qy.ink,
+                          ),
+                          onPressed: widget.onPreview,
+                          child: const Text('预览文件'),
+                        ),
+                      if (widget.onExport != null)
+                        AppMenuItemButton(
+                          leadingIcon: Icon(
+                            LucideIcons.fileDown,
+                            size: 17,
+                            color: qy.ink,
+                          ),
+                          onPressed: widget.onExport,
+                          child: const Text('导出文件'),
+                        ),
+                      AppMenuItemButton(
+                        leadingIcon: Icon(
+                          LucideIcons.copy,
+                          size: 17,
+                          color: qy.ink,
+                        ),
+                        onPressed: _copyPath,
+                        child: const Text('复制相对路径'),
+                      ),
+                      AppMenuItemButton(
+                        leadingIcon: Icon(
+                          LucideIcons.copy,
+                          size: 17,
+                          color: qy.ink,
+                        ),
+                        onPressed: _copyName,
+                        child: const Text('复制文件名'),
+                      ),
+                    ],
+                    builder: (context, controller, _) => IconButton(
+                      tooltip: '更多操作',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: widget.isBusy ? null : controller.open,
+                      icon: Icon(
+                        LucideIcons.ellipsisVertical,
+                        size: 17,
+                        color: qy.ink2,
+                      ),
+                    ),
                   ),
                 ],
-                builder: (context, controller, _) => IconButton(
-                  tooltip: '更多操作',
-                  onPressed: widget.isBusy ? null : controller.open,
-                  icon: const Icon(LucideIcons.moreVertical, size: 18),
-                ),
-              ),
-            ],
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );

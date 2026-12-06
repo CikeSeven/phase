@@ -1,20 +1,19 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-
-import '../content/attachment_image_frame.dart';
-
-import '../../../core/theme/app_motion.dart';
-import '../../../core/widgets/app_option_sheet.dart';
-
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_icon_badge.dart';
+import '../../../core/widgets/app_option_sheet.dart';
+import '../../../core/widgets/app_scaffold.dart';
+import '../../../data/models/attachment.dart';
+import '../content/attachment_image_frame.dart';
 import '../content/content_toolbox.dart';
 import 'artifact_text_sheet.dart';
-import '../../../data/models/attachment.dart';
 
 /// 查看一份工具产物：文本直接显示内容，图片显示缩略图。
 ///
@@ -36,7 +35,7 @@ Future<void> showToolArtifact(
         description: '产物文件不存在，可能已被删除或移动。',
         content: _FileFacts(attachment: attachment),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('关闭'),
           ),
@@ -53,20 +52,22 @@ Future<void> showToolArtifact(
             ? Duration.zero
             : AppMotion.pageClose,
         pageBuilder: (context, _, _) {
+          final qy = context.qy;
           final image = Image.file(
             file,
             frameBuilder: attachmentImageFrame,
             width: double.infinity,
             height: double.infinity,
             fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => const Text('图片文件已丢失'),
+            errorBuilder: (_, _, _) =>
+                Text('图片文件已丢失', style: TextStyle(color: qy.ink2)),
           );
-          return Scaffold(
-            appBar: AppBar(
-              title: Text(attachment.name),
-              actions: [ContentToolbox(attachment: attachment)],
-            ),
+          return AppScaffold(
+            title: attachment.name,
+            maxBodyWidth: double.infinity,
+            actions: [ContentToolbox(attachment: attachment)],
             body: SafeArea(
+              top: false,
               child: Column(
                 children: [
                   Expanded(
@@ -85,7 +86,14 @@ Future<void> showToolArtifact(
                   ),
                   Padding(
                     padding: const EdgeInsets.all(AppSpacing.s),
-                    child: Text(_sizeLabel(attachment.size)),
+                    child: Text(
+                      _sizeLabel(attachment.size),
+                      style: QiaoyueTypography.mono(
+                        fontSize: 12,
+                        height: 17,
+                        color: qy.ink2,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -110,7 +118,7 @@ Future<void> showToolArtifact(
         actions: [
           if (attachment.mimeType.startsWith('video/'))
             ContentToolbox(attachment: attachment),
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('关闭'),
           ),
@@ -147,7 +155,7 @@ Future<void> _showTextPreview(
         description: '读取产物文件失败。',
         content: _FileFacts(attachment: attachment),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('关闭'),
           ),
@@ -176,17 +184,23 @@ class _FileFacts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final qy = context.qy;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(attachment.name, style: theme.textTheme.bodyMedium),
+        Text(
+          attachment.name,
+          style: TextStyle(fontSize: 14, height: 20 / 14, color: qy.ink),
+        ),
         const SizedBox(height: AppSpacing.xs),
         Text(
           '${attachment.mimeType} · ${_sizeLabel(attachment.size)}',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+          style: TextStyle(
+            fontSize: 12.5,
+            height: 18 / 12.5,
+            color: qy.ink2,
+            fontFeatures: QiaoyueTypography.tabularFeatures,
           ),
         ),
       ],

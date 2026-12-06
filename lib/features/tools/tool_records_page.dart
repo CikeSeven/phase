@@ -3,10 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/repositories/conversation_repository.dart';
@@ -48,7 +49,6 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
     return (records, {for (final item in attachments) item.id: item});
   }
 
-  /// 该会话的运行 id：工具记录挂在运行下。
   Future<List<String>> _runIds(ConversationRepository conversations) async {
     final thread = await conversations.getThread(widget.conversationId);
     if (thread == null) return const [];
@@ -62,6 +62,7 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     return AppScaffold(
       title: '执行记录',
       subtitle: '本会话的工具调用、决定与结果',
@@ -79,8 +80,8 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
             final error = snapshot.error;
             return AppEmptyState(
               icon: LucideIcons.circleAlert,
-              title: '暂时无法读取记录',
-              message: error is Failure ? error.userMessage : '读取失败，请重试',
+              title: '无法读取记录',
+              message: error is Failure ? error.userMessage : '读取失败。',
             );
           }
           if (!snapshot.hasData) {
@@ -91,17 +92,13 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
           final (records, attachments) = snapshot.data!;
           if (records.isEmpty) {
             return const AppEmptyState(
-              icon: LucideIcons.history,
               title: '还没有执行记录',
               message: '当模型调用工具时，这里会按顺序记录每一次动作与结果。',
             );
           }
           return ListView.builder(
             key: const ValueKey('tool-records-list'),
-            padding: const EdgeInsets.symmetric(
-              vertical: AppSpacing.m,
-              horizontal: AppSpacing.l,
-            ),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             itemCount: records.length,
             itemBuilder: (context, index) {
               final record = records[index];
@@ -109,32 +106,33 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (index == 0 || !_sameRun(records[index - 1], record)) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        0,
-                        AppSpacing.m,
-                        0,
-                        AppSpacing.xs,
-                      ),
-                      child: Text(
-                        '运行 ${record.runId} · '
-                        '${_formatTime(record.createdAt)}',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    if (index > 0) const SizedBox(height: 16),
+                    QiaoyueSectionHeader(
+                      title: '运行 ${record.runId}',
+                      trailing: Text(
+                        _formatTime(record.createdAt),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: qy.ink2,
+                          fontFeatures: QiaoyueTypography.tabularFeatures,
                         ),
                       ),
                     ),
+                    const SizedBox(height: 8),
                   ],
-                  ResolvedToolCard(
-                    record: record,
-                    artifacts: [
-                      for (final id in record.artifacts)
-                        if (attachments[id] != null) attachments[id]!,
-                    ],
-                    onOpenArtifact: (attachment) =>
-                        showToolArtifact(context, attachment),
-                    onOpenImage: (attachment, tag) =>
-                        showToolArtifact(context, attachment, heroTag: tag),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ResolvedToolCard(
+                      record: record,
+                      artifacts: [
+                        for (final id in record.artifacts)
+                          if (attachments[id] != null) attachments[id]!,
+                      ],
+                      onOpenArtifact: (attachment) =>
+                          showToolArtifact(context, attachment),
+                      onOpenImage: (attachment, tag) =>
+                          showToolArtifact(context, attachment, heroTag: tag),
+                    ),
                   ),
                 ],
               );

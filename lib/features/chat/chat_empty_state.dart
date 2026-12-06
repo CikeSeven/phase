@@ -4,12 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_icon_badge.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 
-/// 可在键盘与短屏下滚动的对话引导，不承诺尚未实现的助手能力。
-///
-/// 上下留白预留顶栏、运行提示与输入栏的高度，保证内容能滚出遮挡区。
+/// 巧月聊天空状态：左对齐 40dp 留白、丝线与结图形、Serif 28/38 标题与描边助手入口。
 class ChatEmptyState extends StatelessWidget {
   const ChatEmptyState({
     super.key,
@@ -24,15 +25,15 @@ class ChatEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final qy = context.qy;
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         key: const ValueKey('chat-empty-scroll'),
         primary: false,
         padding: EdgeInsets.fromLTRB(
-          AppSpacing.xl,
+          AppSpacing.xxxl,
           AppSpacing.xl + topPadding,
-          AppSpacing.xl,
+          AppSpacing.xxxl,
           AppSpacing.xl + bottomPadding,
         ),
         child: ConstrainedBox(
@@ -45,34 +46,56 @@ class ChatEmptyState extends StatelessWidget {
                   bottomPadding,
             ),
           ),
-          child: Center(
+          child: Align(
+            alignment: Alignment.centerLeft,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
+              constraints: const BoxConstraints(maxWidth: 420),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AppIconBadge(
-                    icon: projectName == null
-                        ? LucideIcons.moon
-                        : LucideIcons.folder,
-                    tone: projectName == null ? AppTone.gold : AppTone.teal,
-                  ),
-                  const SizedBox(height: AppSpacing.xl),
+                  if (projectName == null)
+                    const QiaoyueThreadEmptyArtwork(width: 170, height: 110)
+                  else
+                    const AppIconBadge(
+                      icon: LucideIcons.folder,
+                      tone: AppTone.primary,
+                      size: 44,
+                      iconSize: 22,
+                    ),
+                  const SizedBox(height: AppSpacing.l),
                   Semantics(
                     header: true,
                     child: Text(
-                      projectName == null
-                          ? '向相月提问，或选择一个助手'
-                          : '让我们在「$projectName」中构建什么？',
-                      style: theme.textTheme.titleMedium,
+                      projectName == null ? '向相月提问' : '在「$projectName」中开始',
+                      style: QiaoyueTypography.serif(
+                        fontSize: 28,
+                        height: 38,
+                        fontWeight: FontWeight.w600,
+                        color: qy.ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.s),
+                  Text(
+                    projectName == null
+                        ? '或选择一个助手'
+                        : '输入目标或代码问题，当前对话将自动关联项目工作区',
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 24 / 15,
+                      color: qy.ink2,
                     ),
                   ),
                   if (projectName == null) ...[
                     const SizedBox(height: AppSpacing.xl),
-                    FilledButton.tonalIcon(
+                    OutlinedButton.icon(
+                      style: AppControlStyle.secondaryOutlined(
+                        context,
+                        compact: true,
+                      ),
                       onPressed: () => context.push('/assistants'),
-                      icon: const Icon(LucideIcons.bot),
+                      icon: const Icon(LucideIcons.bot, size: 18),
                       label: const Text('选择助手'),
                     ),
                   ],

@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
-import 'package:m3e_progress_indicator/m3e_progress_indicator.dart';
 
 import '../theme/app_motion.dart';
+import '../theme/qiaoyue_colors.dart';
 
-/// Expressive 波浪进度条；value 为 null 时表示未知总量，不推算百分比。
+/// 巧月 4dp 直线进度条：`track` 轨道 + `accent` 茜色填充；未知进度使用平滑往复条。
 class AppLinearProgressIndicator extends StatefulWidget {
   const AppLinearProgressIndicator({
     super.key,
     this.value,
     this.semanticsLabel = '正在加载',
+    this.color,
+    this.height = 4,
   }) : assert(value == null || (value >= 0 && value <= 1));
 
   final double? value;
   final String semanticsLabel;
+  final Color? color;
+  final double height;
 
   @override
   State<AppLinearProgressIndicator> createState() =>
@@ -21,7 +25,6 @@ class AppLinearProgressIndicator extends StatefulWidget {
 
 class _AppLinearProgressIndicatorState extends State<AppLinearProgressIndicator>
     with SingleTickerProviderStateMixin {
-  // 减少动画时冻结未知进度的线段；已知进度仍直接反映每次真实更新。
   late final _staticPosition = AnimationController(vsync: this, value: 0.5);
 
   @override
@@ -32,8 +35,9 @@ class _AppLinearProgressIndicatorState extends State<AppLinearProgressIndicator>
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final qy = context.qy;
     final reduced = AppMotion.reduce(context);
+    final fill = widget.color ?? qy.accent;
     return Semantics(
       label: widget.semanticsLabel,
       value: widget.value == null ? '进行中' : '${(widget.value! * 100).floor()}%',
@@ -41,25 +45,20 @@ class _AppLinearProgressIndicatorState extends State<AppLinearProgressIndicator>
         child: RepaintBoundary(
           child: TickerMode(
             enabled: !reduced,
-            child: SizedBox(
-              height: 10,
-              child: reduced
-                  ? Center(
-                      child: LinearProgressIndicator(
-                        value: widget.value,
-                        controller: widget.value == null
-                            ? _staticPosition
-                            : null,
-                        color: colors.primary,
-                        backgroundColor: colors.secondaryContainer,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    )
-                  : M3ELinearWavyProgressIndicator(
-                      value: widget.value,
-                      color: colors.primary,
-                      backgroundColor: colors.secondaryContainer,
-                    ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(widget.height / 2),
+              child: SizedBox(
+                height: widget.height,
+                child: LinearProgressIndicator(
+                  value: widget.value,
+                  controller: reduced && widget.value == null
+                      ? _staticPosition
+                      : null,
+                  color: fill,
+                  backgroundColor: qy.track,
+                  minHeight: widget.height,
+                ),
+              ),
             ),
           ),
         ),

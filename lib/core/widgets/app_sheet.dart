@@ -6,13 +6,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/frosted_surface.dart';
+import '../theme/qiaoyue_colors.dart';
 
-/// 用于 isScrollControlled、useSafeArea 且背景透明的模态底部面板。
-///
-/// 默认 child 是有界的可滚动区域（ListView，或含 Expanded 的列表布局），
-/// 不再包裹第二层内容滚动。静态表单设置 scrollableChild: false。
-/// 面板自行避让键盘，限宽 720dp、限高为剩余可用高度的 85%；极短窗口
-/// 允许标题、有限高的列表视口与 footer 一起滚动，正常高度时 footer 固定。
+/// 巧月底部面板：顶部圆角 20、居中 32×4 拖动杆、Serif 18/26 标题、`surface` 底色。
 class AppSheet extends StatelessWidget {
   const AppSheet({
     required this.title,
@@ -30,21 +26,16 @@ class AppSheet extends StatelessWidget {
   final String title;
   final Widget? titleWidget;
   final String? subtitle;
-
-  /// 标题右侧的紧凑内容（如当前值摘要），空间不足时先于标题省略。
   final Widget? titleTrailing;
   final Widget child;
   final Widget? footer;
   final bool showClose;
   final bool scrollableChild;
-
-  /// 多行操作可扩大 footer 预算；短窗口仍由整个面板滚动。
   final double footerMaxHeightFactor;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final scale = math.max(
       1.0,
@@ -58,34 +49,42 @@ class AppSheet extends StatelessWidget {
             title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleLarge,
+            style: QiaoyueTypography.serif(
+              fontSize: 18,
+              height: 26,
+              fontWeight: FontWeight.w600,
+              color: qy.ink,
+            ),
           ),
     );
     final trailing = titleTrailing;
     final titleRow = trailing == null
         ? titleText
         : LayoutBuilder(
-            // RenderFlex 不会把宽松子节点的余量转给兄弟节点，标题用
-            // 显式宽度上限（45%）收敛，剩余空间全部留给尾随摘要。
             builder: (context, constraints) => Row(
               children: [
                 ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth * 0.45,
+                    maxWidth: constraints.maxWidth * 0.56,
                   ),
                   child: titleText,
                 ),
                 const SizedBox(width: AppSpacing.m),
-                Expanded(child: trailing),
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: trailing,
+                  ),
+                ),
               ],
             ),
           );
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(
-        AppSpacing.xl,
+        AppSpacing.page,
         AppSpacing.m,
-        AppSpacing.l,
-        AppSpacing.l,
+        AppSpacing.m,
+        AppSpacing.m,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -96,8 +95,8 @@ class AppSheet extends StatelessWidget {
               width: AppSpacing.xxl,
               height: AppSpacing.xs,
               decoration: BoxDecoration(
-                color: colors.outlineVariant,
-                borderRadius: AppRadius.smallAll,
+                color: qy.outline,
+                borderRadius: AppRadius.fullAll,
               ),
             ),
           ),
@@ -111,10 +110,10 @@ class AppSheet extends StatelessWidget {
                   tooltip: '关闭',
                   onPressed: () => Navigator.of(context).maybePop(),
                   constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
+                    minWidth: 44,
+                    minHeight: 44,
                   ),
-                  icon: const Icon(LucideIcons.x),
+                  icon: Icon(LucideIcons.x, size: 20, color: qy.ink2),
                 ),
               ],
             ],
@@ -123,9 +122,7 @@ class AppSheet extends StatelessWidget {
             const SizedBox(height: AppSpacing.xs),
             Text(
               subtitle!,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink2),
             ),
           ],
         ],
@@ -135,14 +132,15 @@ class AppSheet extends StatelessWidget {
         ? const SizedBox.shrink()
         : DecoratedBox(
             decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: 0.56),
-                ),
-              ),
+              border: Border(top: BorderSide(color: qy.line)),
             ),
             child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.l),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.page,
+                AppSpacing.m,
+                AppSpacing.page,
+                AppSpacing.l,
+              ),
               child: footer!,
             ),
           );
@@ -162,9 +160,10 @@ class AppSheet extends StatelessWidget {
               width: math.min(constraints.maxWidth, 720),
               child: FrostedSurface(
                 borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(AppRadius.extraLarge),
+                  top: Radius.circular(AppRadius.sheet),
                 ),
-                color: colors.surfaceContainerLow,
+                color: qy.surface,
+                borderColor: qy.line,
                 blur: 0,
                 child: SafeArea(
                   top: false,

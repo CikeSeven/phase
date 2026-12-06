@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_motion.dart';
+import '../theme/qiaoyue_colors.dart';
 
 class AppBreathingDots extends StatefulWidget {
   const AppBreathingDots({required this.label, super.key});
@@ -39,7 +40,7 @@ class _AppBreathingDotsState extends State<AppBreathingDots>
     child: RepaintBoundary(
       child: CustomPaint(
         size: const Size(32, 20),
-        painter: _DotPainter(_pulse, Theme.of(context).colorScheme.primary),
+        painter: _DotPainter(_pulse, context.qy.accent),
       ),
     ),
   );

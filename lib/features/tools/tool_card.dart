@@ -1,23 +1,25 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/brand_colors.dart';
-import '../../../core/widgets/app_completion_mark.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_expansion.dart';
-import '../../../core/widgets/app_interactive_surface.dart';
-import '../../../core/widgets/app_loading_indicator.dart';
+import '../../../core/widgets/app_linear_progress_indicator.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/content_expansion_notification.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
 import '../chat/chat_code_highlighter.dart';
+import '../chat/tool_confirmation_host.dart';
 import '../content/content_toolbox.dart';
 import '../web_search/web_tool_result_view.dart';
 import 'tool_call_display.dart';
@@ -26,7 +28,7 @@ import 'tool_diff_view.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
 
-/// 包装带高亮 TextSpan 的 Text 组件，同时保留 Text.data 满足测试与无障碍访问。
+/// 包装带高亮 TextSpan 的 Text 组件，同时保留 Text.data 满足无障碍访问。
 class HighlightedCodeText extends Text {
   const HighlightedCodeText(
     super.data, {
@@ -48,9 +50,8 @@ class HighlightedCodeText extends Text {
   }
 }
 
-/// 默认收起为工具名与状态；展开后查看完整输入、输出和产物。
-///
-/// 状态从 [ToolCallRecord] 读，界面不另存一份业务副本。
+/// 巧月工具卡片：支持收起单行（36dp）、行内展开、抬升运行/确认卡（圆角 14）三种形态，
+/// 按 18+ 工具类型渲染对应专用面板。
 class ToolCard extends StatefulWidget {
   const ToolCard({
     required this.record,
@@ -64,15 +65,16 @@ class ToolCard extends StatefulWidget {
 
   final ToolCallRecord record;
   final String? appName;
-
-  /// 连续卡片组由外层统一提供圆角与外间距。
   final bool grouped;
-
-  /// 产物附件（写文件、下载等），由调用方按记录的 artifacts 查好传入。
   final List<Attachment> artifacts;
-
   final void Function(Attachment attachment)? onOpenArtifact;
   final void Function(Attachment attachment, Object heroTag)? onOpenImage;
+
+  /// 运行中或等待确认的工具采用抬升卡片形态（不可收起）。
+  static bool isElevatedStatus(ToolCallStatus status) =>
+      status == ToolCallStatus.executing ||
+      status == ToolCallStatus.prepared ||
+      status == ToolCallStatus.awaitingConfirmation;
 
   @override
   State<ToolCard> createState() => _ToolCardState();
@@ -83,9 +85,11 @@ class _ToolCardState extends State<ToolCard>
   final _headerKey = GlobalKey();
   final _inputController = ScrollController();
   final _outputController = ScrollController();
+  final _clock = ValueNotifier<DateTime>(DateTime.now());
+  Timer? _ticker;
+
   bool _expanded = false;
   bool _userToggled = false;
-  bool _justCompleted = false;
   bool _followInput = true;
   bool _followOutput = true;
   bool _scrollToEndScheduled = false;
@@ -102,6 +106,29 @@ class _ToolCardState extends State<ToolCard>
   @override
   bool get wantKeepAlive => _userToggled;
 
+  bool get _isElevated => ToolCard.isElevatedStatus(widget.record.status);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTicker();
+  }
+
+  void _syncTicker() {
+    final running =
+        ToolPresentation.isInFlight(widget.record.status) &&
+        TickerMode.valuesOf(context).enabled;
+    if (!running) {
+      _ticker?.cancel();
+      _ticker = null;
+      return;
+    }
+    _clock.value = DateTime.now();
+    _ticker ??= Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (mounted) _clock.value = DateTime.now();
+    });
+  }
+
   List<({Attachment artifact, String label})> _resolveArtifacts(
     ToolCallRecord record,
   ) => [
@@ -110,38 +137,6 @@ class _ToolCardState extends State<ToolCard>
           case final String label)
         (artifact: artifact, label: label),
   ];
-
-  List<Widget> _buildImagePreviews(
-    ToolCallRecord record,
-    List<({Attachment artifact, String label})> artifacts, {
-    required bool generatedImage,
-    required bool showScreenshots,
-  }) {
-    if (!showScreenshots) return const <Widget>[];
-    return <Widget>[
-      for (final (:artifact, label: _) in artifacts)
-        if (artifact.isImage)
-          ToolScreenshotPreview(
-            key: ValueKey('tool-artifact-${artifact.id}'),
-            attachment: artifact,
-            semanticsLabel: generatedImage || record.toolName == 'read_file'
-                ? '查看图片'
-                : '查看截图',
-            onOpen: widget.onOpenArtifact == null
-                ? null
-                : () => widget.onOpenArtifact!(artifact),
-            onOpenImage: widget.onOpenImage == null
-                ? null
-                : (tag) => widget.onOpenImage!(artifact, tag),
-          ),
-      if (record.artifacts.isNotEmpty &&
-          !artifacts.any((entry) => entry.artifact.isImage))
-        Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.s),
-          child: Text(generatedImage ? '图片附件暂不可用' : '截图附件暂不可用'),
-        ),
-    ];
-  }
 
   ToolCallDisplay? _ensureDisplay(ToolCallRecord record) {
     if (!identical(record, _displayRecord)) {
@@ -170,65 +165,38 @@ class _ToolCardState extends State<ToolCard>
     return _display;
   }
 
-  TextSpan _highlightedCallSpan(
-    BuildContext context,
-    ToolCallRecord record,
-    String callText,
-    TextStyle baseStyle,
-  ) {
-    final lang = _detectCallLanguage(record, callText);
+  TextSpan _highlightedSpan(
+    BuildContext context, {
+    required String text,
+    required String? language,
+    required TextStyle baseStyle,
+    required bool isCall,
+  }) {
     final key = (
-      callText,
-      lang,
+      text,
+      language,
       Theme.of(context).brightness,
       baseStyle.color?.toARGB32() ?? 0,
     );
-    if (_callSpan != null && _callSpanKey == key) return _callSpan!;
-    final parsed = ChatCodeHighlighter.parse(lang, callText);
-    final span = ChatCodeHighlighter.render(
-      context,
-      parsed,
-      callText,
-      baseStyle,
-    );
-    _callSpanKey = key;
-    _callSpan = span;
-    return span;
-  }
-
-  TextSpan _highlightedOutputSpan(
-    BuildContext context,
-    ToolCallRecord record,
-    String outText,
-    TextStyle baseStyle,
-  ) {
-    final lang = _detectOutputLanguage(record, outText);
-    final key = (
-      outText,
-      lang,
-      Theme.of(context).brightness,
-      baseStyle.color?.toARGB32() ?? 0,
-    );
-    if (_outputSpan != null && _outputSpanKey == key) return _outputSpan!;
-    final parsed = ChatCodeHighlighter.parse(lang, outText);
-    final span = ChatCodeHighlighter.render(
-      context,
-      parsed,
-      outText,
-      baseStyle,
-    );
-    _outputSpanKey = key;
-    _outputSpan = span;
+    if (isCall && _callSpan != null && _callSpanKey == key) return _callSpan!;
+    if (!isCall && _outputSpan != null && _outputSpanKey == key) {
+      return _outputSpan!;
+    }
+    final parsed = ChatCodeHighlighter.parse(language, text);
+    final span = ChatCodeHighlighter.render(context, parsed, text, baseStyle);
+    if (isCall) {
+      _callSpanKey = key;
+      _callSpan = span;
+    } else {
+      _outputSpanKey = key;
+      _outputSpan = span;
+    }
     return span;
   }
 
   @override
   void didUpdateWidget(covariant ToolCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _justCompleted =
-        widget.record.id == oldWidget.record.id &&
-        widget.record.status == ToolCallStatus.succeeded &&
-        oldWidget.record.status != ToolCallStatus.succeeded;
     if (oldWidget.record.id != widget.record.id) {
       _expanded = false;
       _userToggled = false;
@@ -241,37 +209,35 @@ class _ToolCardState extends State<ToolCard>
       _outputSpan = null;
       _outputSpanKey = null;
       updateKeepAlive();
-    } else if (_expanded &&
+    } else if ((_expanded || _isElevated) &&
         ToolPresentation.isInFlight(widget.record.status) &&
         oldWidget.record.result != widget.record.result) {
       _scheduleScrollToEnd();
     }
+    _syncTicker();
   }
 
   void _toggle() {
-    ContentExpansionNotification(anchor: _headerKey.currentContext!)
-        .dispatch(context);
+    if (_isElevated) return;
+    final ctx = _headerKey.currentContext;
+    if (ctx != null) {
+      ContentExpansionNotification(anchor: ctx).dispatch(context);
+    }
     setState(() {
       _expanded = !_expanded;
       _userToggled = true;
     });
     updateKeepAlive();
-    if (_expanded && ToolPresentation.isInFlight(widget.record.status)) {
-      _followInput = true;
-      _followOutput = true;
-      _scheduleScrollToEnd();
-    }
   }
 
   void _scheduleScrollToEnd() {
-    if (!mounted || !_expanded || _scrollToEndScheduled) {
+    if (!mounted || (!_expanded && !_isElevated) || _scrollToEndScheduled) {
       return;
     }
     _scrollToEndScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollToEndScheduled = false;
-      if (!mounted || !_expanded) return;
-
+      if (!mounted) return;
       if (_followInput && _inputController.hasClients) {
         final pos = _inputController.position;
         if ((pos.maxScrollExtent - pos.pixels).abs() > 0.5) {
@@ -290,16 +256,12 @@ class _ToolCardState extends State<ToolCard>
 
   @override
   void dispose() {
+    _ticker?.cancel();
+    _clock.dispose();
     _inputController.dispose();
     _outputController.dispose();
     super.dispose();
   }
-
-  bool _onInputScroll(ScrollNotification notification) =>
-      _handleOverscroll(notification, (follow) => _followInput = follow);
-
-  bool _onOutputScroll(ScrollNotification notification) =>
-      _handleOverscroll(notification, (follow) => _followOutput = follow);
 
   bool _handleOverscroll(
     ScrollNotification notification,
@@ -313,7 +275,6 @@ class _ToolCardState extends State<ToolCard>
       setFollow(notification.metrics.extentAfter <= 1);
     }
     if (notification is! OverscrollNotification) return false;
-    // 内容滚到边界后，继续拖动交给聊天列表，避免手势卡在卡片内。
     final outer = Scrollable.maybeOf(context)?.position;
     if (outer == null || !outer.hasContentDimensions) return false;
     final target = (outer.pixels + notification.overscroll).clamp(
@@ -347,46 +308,14 @@ class _ToolCardState extends State<ToolCard>
     return null;
   }
 
-  static String _detectCallLanguage(ToolCallRecord record, String call) {
-    if (record.toolName == 'shell') return 'bash';
-    final trimmed = call.trim();
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-      return 'json';
-    }
-    if (trimmed.startsWith(r'$ ')) return 'bash';
-    if (_extractRecordPath(record) case final String path) {
-      return _detectLanguageFromPath(path);
-    }
-    if (record.source?.kind == ToolSourceKind.mcp) return 'json';
-    return 'bash';
-  }
-
-  static String? _detectOutputLanguage(ToolCallRecord record, String output) {
-    final trimmed = output.trim();
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-      return 'json';
-    }
-    if (_extractRecordPath(record) case final String path) {
-      return _detectLanguageFromPath(path);
-    }
-    return null;
-  }
-
   static String _detectLanguageFromPath(String path) {
     final cleanPath = path.split('?').first.split('#').first;
     final filename = cleanPath.split('/').last.toLowerCase();
     if (filename == 'dockerfile') return 'dockerfile';
-    if (filename == 'makefile') return 'makefile';
-    if (filename == 'cmakelists.txt') return 'makefile';
-    if (filename == '.gitignore' ||
-        filename == '.env' ||
-        filename == '.bashrc' ||
-        filename == '.zshrc') {
-      return 'bash';
+    if (filename == 'makefile' || filename == 'cmakelists.txt') {
+      return 'makefile';
     }
-
+    if (filename == '.gitignore' || filename == '.env') return 'bash';
     final dot = cleanPath.lastIndexOf('.');
     if (dot != -1 && dot < cleanPath.length - 1) {
       final ext = cleanPath.substring(dot + 1).toLowerCase();
@@ -397,818 +326,1798 @@ class _ToolCardState extends State<ToolCard>
         'ts' || 'mts' || 'cts' || 'tsx' => 'typescript',
         'json' || 'jsonc' || 'json5' => 'json',
         'yaml' || 'yml' || 'lock' => 'yaml',
-        'sh' || 'bash' || 'zsh' || 'env' => 'bash',
+        'sh' || 'bash' || 'zsh' => 'bash',
         'rs' => 'rust',
-        'go' || 'mod' => 'go',
+        'go' => 'go',
         'c' || 'h' => 'c',
         'cpp' || 'cc' || 'cxx' || 'hpp' => 'cpp',
-        'cs' => 'csharp',
         'java' || 'gradle' => 'java',
         'kt' || 'kts' => 'kotlin',
-        'swift' => 'swift',
         'sql' => 'sql',
-        'html' || 'htm' || 'xml' || 'svg' || 'plist' => 'xml',
-        'md' || 'markdown' => 'markdown',
-        'css' => 'css',
-        'scss' || 'sass' => 'scss',
-        'ini' || 'conf' || 'properties' || 'toml' => 'ini',
-        'diff' || 'patch' => 'diff',
+        'html' || 'htm' || 'xml' || 'svg' => 'xml',
+        'md' => 'markdown',
+        'css' || 'scss' => 'css',
         _ => ext,
       };
     }
     return 'shell';
   }
 
+  String _rightStatusText(ToolCallRecord record, DateTime now) {
+    switch (record.status) {
+      case ToolCallStatus.awaitingConfirmation:
+        return '等你确认';
+      case ToolCallStatus.prepared:
+      case ToolCallStatus.executing:
+        final start = record.startedAt ?? record.createdAt;
+        final elapsed = now.difference(start);
+        final sec = elapsed.isNegative
+            ? 0.0
+            : elapsed.inMilliseconds / Duration.millisecondsPerSecond;
+        return '${sec.toStringAsFixed(1)} 秒';
+      case ToolCallStatus.failed:
+        return '已失败';
+      case ToolCallStatus.rejected:
+        if (record.decision == ToolDecision.expired) return '超时未确认';
+        return '已拒绝';
+      case ToolCallStatus.cancelled:
+        return '已取消';
+      case ToolCallStatus.succeeded:
+        if (record.toolName == 'write_file' || record.toolName == 'edit_file') {
+          if (_diffAdded > 0 || _diffRemoved > 0) {
+            return '+$_diffAdded −$_diffRemoved';
+          }
+        }
+        if (record.finishedAt case final end?) {
+          final start = record.startedAt ?? record.createdAt;
+          final elapsed = end.difference(start);
+          if (!elapsed.isNegative && elapsed.inMilliseconds >= 100) {
+            return '${(elapsed.inMilliseconds / 1000).toStringAsFixed(1)} 秒';
+          }
+        }
+        return ToolPresentation.statusLabel(record.status);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final qy = context.qy;
     final record = widget.record;
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final brand = context.brandColors;
-    final isDark = theme.brightness == Brightness.dark;
-
+    final elevated = _isElevated;
     final failed = record.status == ToolCallStatus.failed;
-    final succeeded = record.status == ToolCallStatus.succeeded;
+    final awaiting = record.status == ToolCallStatus.awaitingConfirmation;
     final inFlight = ToolPresentation.isInFlight(record.status);
-
-    // 月色玻璃表面色彩层级
-    final baseSurface = isDark
-        ? colors.surfaceContainerLow
-        : colors.surfaceContainerLowest;
-
-    final Color cardBackground;
-    final Color cardBorderColor;
-    final Color badgeAccent;
-
-    if (failed) {
-      cardBackground = isDark
-          ? Color.alphaBlend(
-              colors.errorContainer.withValues(alpha: 0.16),
-              baseSurface,
-            )
-          : Color.alphaBlend(
-              colors.errorContainer.withValues(alpha: 0.26),
-              baseSurface,
-            );
-      cardBorderColor = colors.error.withValues(alpha: isDark ? 0.35 : 0.40);
-      badgeAccent = colors.error;
-    } else if (inFlight) {
-      cardBackground = isDark
-          ? Color.alphaBlend(
-              colors.primaryContainer.withValues(alpha: 0.14),
-              baseSurface,
-            )
-          : Color.alphaBlend(
-              colors.primaryContainer.withValues(alpha: 0.20),
-              baseSurface,
-            );
-      cardBorderColor = colors.primary.withValues(alpha: isDark ? 0.30 : 0.35);
-      badgeAccent = colors.primary;
-    } else if (succeeded) {
-      cardBackground = isDark
-          ? Color.alphaBlend(
-              brand.tealContainer.withValues(alpha: 0.14),
-              baseSurface,
-            )
-          : Color.alphaBlend(
-              brand.tealContainer.withValues(alpha: 0.24),
-              baseSurface,
-            );
-      cardBorderColor = brand.teal.withValues(alpha: isDark ? 0.25 : 0.32);
-      badgeAccent = brand.teal;
-    } else {
-      cardBackground = baseSurface;
-      cardBorderColor = colors.outlineVariant.withValues(
-        alpha: isDark ? 0.25 : 0.35,
-      );
-      badgeAccent = colors.onSurfaceVariant;
-    }
-
-    final statusColor = switch (record.status) {
-      ToolCallStatus.rejected ||
-      ToolCallStatus.cancelled => colors.onSurfaceVariant,
-      _ => ToolPresentation.statusColor(context, record.status),
-    };
-
     final generatedImage = record.toolName == 'generate_image';
     final generatedVideo = record.toolName == 'generate_video';
+    final isOpen = elevated || _expanded;
+
     final needsHeaderDisplay =
-        _expanded ||
+        isOpen ||
         record.toolName == 'write_file' ||
         record.toolName == 'edit_file' ||
         generatedImage;
     final headerDisplay = needsHeaderDisplay ? _ensureDisplay(record) : null;
     final detail = ToolCallDisplay.detail(record, appName: widget.appName);
-    final command = (record.toolName == 'shell');
     final mediaArtifacts = generatedImage || generatedVideo
         ? _resolveArtifacts(record)
         : const <({Attachment artifact, String label})>[];
-    final generatedImagePreviews = generatedImage
-        ? _buildImagePreviews(
-            record,
-            mediaArtifacts,
-            generatedImage: true,
-            showScreenshots: headerDisplay?.showScreenshots == true,
-          )
-        : const <Widget>[];
-    // 精致的状态药丸徽标
-    final statusPill = Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.s,
-        vertical: AppSpacing.xs,
-      ),
-      decoration: BoxDecoration(
-        color: statusColor.withValues(alpha: isDark ? 0.14 : 0.08),
-        borderRadius: AppRadius.fullAll,
-        border: Border.all(
-          color: statusColor.withValues(alpha: isDark ? 0.25 : 0.18),
-          width: 1,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (inFlight)
-            AppLoadingIndicator.small(
-              color: statusColor,
-              semanticsLabel: ToolPresentation.statusLabel(record.status),
-            )
-          else if (record.status == ToolCallStatus.succeeded)
-            AppCompletionMark(
-              key: ValueKey(record.id),
-              color: statusColor,
-              animate: _justCompleted,
-            )
-          else
-            Icon(
-              ToolPresentation.statusIcon(record.status),
-              size: 14,
-              color: statusColor,
-            ),
-          const SizedBox(width: AppSpacing.xs),
-          Text(
-            ToolPresentation.statusLabel(record.status),
-            key: ValueKey('tool-status-${record.id}'),
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: statusColor,
-              fontWeight: FontWeight.w600,
+
+    final iconColor = failed
+        ? qy.err
+        : inFlight
+        ? qy.accent
+        : qy.ink2;
+
+    final statusColor = switch (record.status) {
+      ToolCallStatus.failed => qy.err,
+      ToolCallStatus.prepared ||
+      ToolCallStatus.executing ||
+      ToolCallStatus.awaitingConfirmation => qy.accent,
+      _ => qy.ink2,
+    };
+
+    final header = Semantics(
+      key: _headerKey,
+      button: !elevated,
+      expanded: isOpen,
+      child: InkWell(
+        key: ValueKey('tool-toggle-${record.id}'),
+        borderRadius: AppRadius.tagAll,
+        onTap: elevated ? null : _toggle,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 36),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                Icon(
+                  ToolPresentation.icon(record.toolName),
+                  size: 16,
+                  color: iconColor,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  ToolCallDisplay.title(record),
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 18 / 13,
+                    fontWeight: FontWeight.w500,
+                    color: qy.ink,
+                  ),
+                ),
+                if (detail != null && detail.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      detail,
+                      key: ValueKey('tool-detail-${record.id}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 18 / 13,
+                        color: qy.ink2,
+                      ),
+                    ),
+                  ),
+                ] else
+                  const Spacer(),
+                const SizedBox(width: 8),
+                if (headerDisplay?.diff != null &&
+                    !inFlight &&
+                    !failed &&
+                    (_diffAdded > 0 || _diffRemoved > 0))
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '+$_diffAdded',
+                        key: ValueKey('tool-diff-added-${record.id}'),
+                        style: QiaoyueTypography.mono(
+                          fontSize: 12,
+                          height: 16,
+                          fontWeight: FontWeight.w600,
+                          color: qy.addInk,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '−$_diffRemoved',
+                        key: ValueKey('tool-diff-removed-${record.id}'),
+                        style: QiaoyueTypography.mono(
+                          fontSize: 12,
+                          height: 16,
+                          fontWeight: FontWeight.w600,
+                          color: qy.delInk,
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  ValueListenableBuilder<DateTime>(
+                    valueListenable: _clock,
+                    builder: (_, now, _) => Text(
+                      _rightStatusText(record, now),
+                      key: ValueKey('tool-status-${record.id}'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 16 / 12,
+                        fontWeight: (inFlight || failed)
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: statusColor,
+                        fontFeatures: QiaoyueTypography.tabularFeatures,
+                      ),
+                    ),
+                  ),
+                if (!elevated) ...[
+                  const SizedBox(width: 4),
+                  AppExpansionArrow(expanded: _expanded, color: qy.ink2),
+                ],
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
 
-    final diffLines = headerDisplay?.diff;
-
-    final Widget? diffBadge = diffLines != null
-        ? Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-            decoration: BoxDecoration(
-              color:
-                  (isDark
-                          ? colors.surfaceContainerHighest
-                          : colors.surfaceContainerHigh)
-                      .withValues(alpha: isDark ? 0.45 : 0.65),
-              borderRadius: AppRadius.extraSmallAll,
+    final body = elevated
+        ? _buildExpandedPanel(context, record, mediaArtifacts)
+        : AppExpansionBody(
+            key: ValueKey('tool-expansion-${record.id}'),
+            expanded: _expanded,
+            builder: (context) => Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 8),
+              child: _buildExpandedPanel(context, record, mediaArtifacts),
             ),
+          );
+
+    final reopenConfirm = awaiting
+        ? ToolConfirmationHost.reopenOf(context)
+        : null;
+    final confirmFooter = awaiting && reopenConfirm != null
+        ? Padding(
+            padding: const EdgeInsets.only(top: 10),
             child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text(
-                  '+$_diffAdded',
-                  key: ValueKey('tool-diff-added-${record.id}'),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 11.5,
-                    color: isDark
-                        ? const Color(0xFF7EE787)
-                        : const Color(0xFF146C36),
+                TextButton(
+                  onPressed: reopenConfirm,
+                  style: TextButton.styleFrom(
+                    foregroundColor: qy.ink2,
+                    minimumSize: const Size(44, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
+                  child: const Text('详情'),
                 ),
-                const SizedBox(width: 4),
-                Text(
-                  '−$_diffRemoved',
-                  key: ValueKey('tool-diff-removed-${record.id}'),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 11.5,
-                    color: isDark
-                        ? const Color(0xFFFFA198)
-                        : const Color(0xFFD32F2F),
-                  ),
+                const Spacer(),
+                FilledButton(
+                  onPressed: reopenConfirm,
+                  style: AppControlStyle.madderConfirm(context, compact: true),
+                  child: const Text('去确认'),
                 ),
               ],
             ),
           )
         : null;
 
-    return Padding(
-      padding: widget.grouped
-          ? EdgeInsets.zero
-          : const EdgeInsets.only(bottom: AppSpacing.xs),
-      child: Material(
+    final mediaInline = generatedImage && mediaArtifacts.isNotEmpty
+        ? Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 6),
+            child: _buildGeneratedImageInline(context, record, mediaArtifacts),
+          )
+        : generatedVideo && mediaArtifacts.isNotEmpty
+        ? Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 6),
+            child: _buildGeneratedVideoInline(context, mediaArtifacts),
+          )
+        : null;
+
+    if (elevated) {
+      return Container(
         key: ValueKey('tool-card-${record.id}'),
-        color: cardBackground,
-        shape: widget.grouped
-            ? null
-            : RoundedRectangleBorder(
-                borderRadius: AppRadius.mediumAll,
-                side: BorderSide(color: cardBorderColor, width: 1),
-              ),
-        clipBehavior: Clip.antiAlias,
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+        decoration: BoxDecoration(
+          color: qy.surface,
+          borderRadius: AppRadius.cardAll,
+          border: Border.all(color: qy.line),
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Semantics(
-              key: _headerKey,
-              expanded: _expanded,
-              child: AppInteractiveSurface(
-                key: ValueKey('tool-toggle-${record.id}'),
-                onTap: _toggle,
-                radius: widget.grouped ? 0 : AppRadius.medium,
-                animateShape: !widget.grouped,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.m,
-                      vertical: AppSpacing.s,
-                    ),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final stacked =
-                            constraints.maxWidth <
-                            MediaQuery.textScalerOf(context).scale(14) * 18;
+          children: [header, const SizedBox(height: 6), body, ?confirmFooter],
+        ),
+      );
+    }
 
-                        final titleColumn = Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    ToolCallDisplay.title(record),
-                                    style: theme.textTheme.titleSmall?.copyWith(
-                                      color: colors.onSurface,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                if (diffBadge != null) ...[
-                                  const SizedBox(width: AppSpacing.s),
-                                  diffBadge,
-                                ],
-                              ],
-                            ),
-                            if (detail != null && (!command || !_expanded))
-                              Padding(
-                                padding: const EdgeInsets.only(top: 2),
-                                child: Text(
-                                  detail,
-                                  key: ValueKey('tool-detail-${record.id}'),
-                                  maxLines: _expanded && !command ? null : 2,
-                                  overflow: _expanded && !command
-                                      ? null
-                                      : TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                    height: 1.35,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        );
+    return Column(
+      key: ValueKey('tool-card-${record.id}'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [header, ?mediaInline, body],
+    );
+  }
 
-                        return Row(
-                          children: [
-                            // 工具图标徽章容器
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: badgeAccent.withValues(
-                                  alpha: isDark ? 0.14 : 0.09,
-                                ),
-                                borderRadius: AppRadius.smallAll,
-                                border: Border.all(
-                                  color: badgeAccent.withValues(
-                                    alpha: isDark ? 0.25 : 0.18,
-                                  ),
-                                  width: 1,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                ToolPresentation.icon(record.toolName),
-                                size: 18,
-                                color: badgeAccent,
-                              ),
-                            ),
-                            const SizedBox(width: AppSpacing.m),
-                            Expanded(
-                              child: stacked
-                                  ? Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        titleColumn,
-                                        const SizedBox(height: AppSpacing.xs),
-                                        statusPill,
-                                      ],
-                                    )
-                                  : titleColumn,
-                            ),
-                            if (!stacked) ...[
-                              const SizedBox(width: AppSpacing.s),
-                              statusPill,
-                            ],
-                            const SizedBox(width: AppSpacing.s),
-                            AppExpansionArrow(
-                              expanded: _expanded,
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ],
-                        );
-                      },
+  Widget _buildExpandedPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    List<({Attachment artifact, String label})> mediaArtifacts,
+  ) {
+    final qy = context.qy;
+    final display = _ensureDisplay(record);
+    if (display == null) return const SizedBox.shrink();
+
+    final inFlight = ToolPresentation.isInFlight(record.status);
+    final failed = record.status == ToolCallStatus.failed;
+    final hasOutput = display.output != null && display.output!.isNotEmpty;
+    final artifacts =
+        record.toolName == 'generate_image' ||
+            record.toolName == 'generate_video'
+        ? mediaArtifacts
+        : _resolveArtifacts(record);
+
+    // 1. 终端命令工具（shell / android_shell / root_device）
+    if (record.toolName == 'shell' ||
+        record.toolName == 'android_shell' ||
+        record.toolName == 'root_device') {
+      return _buildTerminalPanel(context, record, display);
+    }
+
+    // 2. 文件读写与编辑（read_file / write_file / edit_file）
+    if (record.toolName == 'read_file' ||
+        record.toolName == 'write_file' ||
+        record.toolName == 'edit_file') {
+      return _buildFilePanel(context, record, display, artifacts);
+    }
+
+    // 3. 目录浏览（list_files）
+    if (record.toolName == 'list_files') {
+      return _buildListFilesPanel(context, record, display);
+    }
+
+    // 4. 正则 / 通配搜索（grep / find）
+    if (record.toolName == 'grep' || record.toolName == 'find') {
+      return _buildSearchPanel(context, record, display);
+    }
+
+    // 5. 网页搜索 / 抓取（web_search / web_fetch）
+    if (display.webSearch != null || display.webFetch != null) {
+      return WebToolResultView(
+        search: display.webSearch,
+        fetch: display.webFetch,
+      );
+    }
+
+    // 6. HTTP 请求
+    if (record.toolName == 'http_request') {
+      return _buildHttpPanel(context, record, display);
+    }
+
+    // 7. 打开应用（open_app）
+    if (record.toolName == 'open_app') {
+      return _buildOpenAppPanel(context, record);
+    }
+
+    // 8. 截图 / 手势 / 虚拟屏
+    if (record.toolName == 'capture_screen' ||
+        record.toolName == 'perform_gestures' ||
+        record.toolName == 'shizuku_display' ||
+        record.toolName == 'root_display') {
+      return _buildDeviceVisualPanel(context, record, display, artifacts);
+    }
+
+    // 9. 记忆读写（read_memory / write_memory）
+    if (record.toolName == 'read_memory' || record.toolName == 'write_memory') {
+      return _buildMemoryPanel(context, record, display);
+    }
+
+    // 10. 依赖安装（install_packages）
+    if (record.toolName == 'install_packages') {
+      return _buildInstallPackagesPanel(context, record, display);
+    }
+
+    // 11. MCP 远程工具
+    if (record.source?.kind == ToolSourceKind.mcp) {
+      return _buildMcpPanel(context, record, display);
+    }
+
+    // 12. 通用运行占位（无输出且进行中）
+    if (inFlight &&
+        !hasOutput &&
+        (display.call == null || display.call!.isEmpty)) {
+      return _buildRunningPlaceholder(record);
+    }
+
+    // 13. 通用详情面板
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (failed) _buildErrorBanner(context, display.output ?? '执行失败'),
+        if (display.call != null && display.call!.isNotEmpty) ...[
+          _buildCodeBox(
+            context,
+            header: '参数',
+            text: display.call!,
+            language: 'json',
+            isCall: true,
+            valueKey: ValueKey('tool-arguments-${record.id}'),
+            controller: _inputController,
+            onScroll: (n) => _handleOverscroll(n, (f) => _followInput = f),
+          ),
+          if (hasOutput && !failed) const SizedBox(height: 8),
+        ],
+        if (hasOutput && !failed)
+          _buildCodeBox(
+            context,
+            header: '结果',
+            text: display.output!,
+            language: null,
+            isCall: false,
+            valueKey: ValueKey('tool-result-${record.id}'),
+            controller: _outputController,
+            onScroll: (n) => _handleOverscroll(n, (f) => _followOutput = f),
+          )
+        else if (inFlight)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: _buildRunningPlaceholder(record),
+          ),
+        if (artifacts.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _buildArtifactList(context, record, artifacts, display),
+        ],
+        if (display.metadata != null && display.metadata!.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            display.metadata!,
+            style: TextStyle(fontSize: 12, color: qy.ink2),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 深色终端面板（shell / android_shell / root_device）。
+  Widget _buildTerminalPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
+    final qy = context.qy;
+    final cmd =
+        (record.arguments['command'] as String?) ??
+        (display.call?.replaceFirst(RegExp(r'^\$\s*'), '') ?? '');
+    final cwd = (record.arguments['cwd'] as String?) ?? '~';
+    final output = display.output ?? '';
+    final lines = output.isEmpty ? 0 : '\n'.allMatches(output).length + 1;
+    final inFlight = ToolPresentation.isInFlight(record.status);
+
+    final (pillText, pillColor) = switch (record.status) {
+      ToolCallStatus.executing => ('运行中', qy.termPrompt),
+      ToolCallStatus.prepared => ('待执行', qy.termDim),
+      ToolCallStatus.awaitingConfirmation => ('待确认', qy.termPrompt),
+      ToolCallStatus.succeeded => ('退出码 0', qy.ready),
+      ToolCallStatus.failed => ('执行失败', qy.err),
+      ToolCallStatus.rejected => ('未执行', qy.termDim),
+      ToolCallStatus.cancelled => ('已取消', qy.termDim),
+    };
+
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.term,
+        borderRadius: AppRadius.innerAll,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: qy.termLine)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    cwd,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11.5,
+                      height: 16,
+                      color: qy.termDim,
                     ),
                   ),
                 ),
-              ),
-            ),
-            AppExpansionBody(
-              key: ValueKey('tool-expansion-${record.id}'),
-              expanded: _expanded,
-              builder: (context) {
-                final display = _ensureDisplay(record);
-                if (display == null) return const SizedBox.shrink();
-                final hasDiff = display.diff != null;
-                final hasCall =
-                    display.call != null && display.call!.isNotEmpty;
-                final hasInput = hasDiff || hasCall;
-                final hasOutput = display.output != null;
-                final artifacts = generatedImage || generatedVideo
-                    ? mediaArtifacts
-                    : _resolveArtifacts(record);
-                final imagePreviews = generatedImage
-                    ? const <Widget>[]
-                    : _buildImagePreviews(
-                        record,
-                        artifacts,
-                        generatedImage: false,
-                        showScreenshots: display.showScreenshots,
-                      );
-
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Divider(
-                      height: 1,
-                      thickness: 1,
-                      color: colors.outlineVariant.withValues(
-                        alpha: isDark ? 0.20 : 0.35,
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(AppSpacing.m),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // 严重存储错误说明横幅
-                          if (record.errorCode == 'storageError' &&
-                              display.output !=
-                                  ToolPresentation.storageFailureMessage) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.m,
-                                vertical: AppSpacing.s,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.errorContainer.withValues(
-                                  alpha: isDark ? 0.25 : 0.45,
-                                ),
-                                borderRadius: AppRadius.extraSmallAll,
-                                border: Border.all(
-                                  color: colors.error.withValues(
-                                    alpha: isDark ? 0.3 : 0.4,
-                                  ),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    LucideIcons.circleAlert,
-                                    size: 16,
-                                    color: colors.error,
-                                  ),
-                                  const SizedBox(width: AppSpacing.s),
-                                  Expanded(
-                                    child: Text(
-                                      ToolPresentation.storageFailureMessage,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: colors.error,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: AppSpacing.m),
-                          ],
-
-                          // 元数据标签信息
-                          if (display.metadata case final String metadata
-                              when metadata.isNotEmpty) ...[
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                bottom: AppSpacing.s,
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    LucideIcons.info,
-                                    size: 14,
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: AppSpacing.xs),
-                                  Expanded(
-                                    child: Text(
-                                      metadata,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: colors.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-
-                          // 输入/调用视窗（Diff、命令、调用参数，无多重嵌套卡片）
-                          if (hasInput) ...[
-                            // 顶部轻量操作栏（Diff 已在卡片头部展示增删统计；终端命令直接展示命令，删除该行；其他工具参数保留操作栏）
-                            if (!hasDiff && !command)
-                              Row(
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        command
-                                            ? LucideIcons.terminal
-                                            : LucideIcons.code,
-                                        size: 14,
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                                      const SizedBox(width: AppSpacing.xs),
-                                      Text(
-                                        command ? '终端命令' : '调用参数',
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: colors.onSurfaceVariant,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                  const Spacer(),
-                                  IconButton(
-                                    tooltip: display.copyLabel,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 48,
-                                      minHeight: 48,
-                                    ),
-                                    onPressed: () => _copy(
-                                      context,
-                                      display.copyText ?? display.call ?? '',
-                                      display.copyLabel,
-                                    ),
-                                    icon: const Icon(
-                                      LucideIcons.copy,
-                                      size: 18,
-                                    ),
-                                  ),
-                                ],
-                              ),
-
-                            // 内容区（支持完整语法高亮，充分利用手机屏幕宽度）
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxHeight: 240),
-                              child: Scrollbar(
-                                controller: _inputController,
-                                thumbVisibility: true,
-                                child: NotificationListener<ScrollNotification>(
-                                  onNotification: _onInputScroll,
-                                  child: SingleChildScrollView(
-                                    key: PageStorageKey(
-                                      'tool-input-${record.id}',
-                                    ),
-                                    controller: _inputController,
-                                    primary: false,
-                                    child: SelectionArea(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: AppSpacing.xs,
-                                        ),
-                                        child: hasDiff
-                                            ? (display.diff!.isEmpty
-                                                  ? const Text('（空文件）')
-                                                  : ToolDiffView(
-                                                      lines: display.diff!,
-                                                      language: () {
-                                                        if (_extractRecordPath(
-                                                              record,
-                                                            )
-                                                            case final String
-                                                                path) {
-                                                          return _detectLanguageFromPath(
-                                                            path,
-                                                          );
-                                                        }
-                                                        return null;
-                                                      }(),
-                                                    ))
-                                            : () {
-                                                final callText =
-                                                    display.call ?? '';
-                                                final baseStyle = theme
-                                                    .textTheme
-                                                    .bodySmall!
-                                                    .copyWith(
-                                                      fontFamily:
-                                                          kGptMarkdownMonoFontFamily,
-                                                      package:
-                                                          kGptMarkdownFontPackage,
-                                                      fontSize: 13,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                      height: 1.55,
-                                                      color: colors.onSurface,
-                                                    );
-                                                final span =
-                                                    _highlightedCallSpan(
-                                                      context,
-                                                      record,
-                                                      callText,
-                                                      baseStyle,
-                                                    );
-                                                return HighlightedCodeText(
-                                                  callText,
-                                                  highlightSpan: span,
-                                                  key: ValueKey(
-                                                    'tool-arguments-${record.id}',
-                                                  ),
-                                                  style: baseStyle,
-                                                );
-                                              }(),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-
-                          // 两个视窗之间的分割线
-                          if (hasInput && hasOutput)
-                            Divider(
-                              height: AppSpacing.l,
-                              thickness: 1,
-                              color: colors.outlineVariant.withValues(
-                                alpha: isDark ? 0.20 : 0.35,
-                              ),
-                            ),
-
-                          // 输出/结果视窗（无多重嵌套卡片）
-                          if (hasOutput) ...[
-                            // 输出顶部轻量操作栏
-                            if (display.webSearch == null &&
-                                display.webFetch == null)
-                              Row(
-                                children: [
-                                  Icon(
-                                    record.status == ToolCallStatus.failed
-                                        ? LucideIcons.circleAlert
-                                        : LucideIcons.cornerDownRight,
-                                    size: 14,
-                                    color:
-                                        record.status == ToolCallStatus.failed
-                                        ? colors.error
-                                        : colors.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: AppSpacing.xs),
-                                  Text(
-                                    record.status == ToolCallStatus.failed
-                                        ? '错误输出'
-                                        : (record.toolName == 'read_file'
-                                              ? '文件内容'
-                                              : '执行结果'),
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color:
-                                          record.status == ToolCallStatus.failed
-                                          ? colors.error
-                                          : colors.onSurfaceVariant,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  IconButton(
-                                    tooltip: '复制输出',
-                                    constraints: const BoxConstraints(
-                                      minWidth: 48,
-                                      minHeight: 48,
-                                    ),
-                                    onPressed: () =>
-                                        _copy(context, display.output!, '复制输出'),
-                                    icon: const Icon(
-                                      LucideIcons.copy,
-                                      size: 18,
-                                    ),
-                                  ),
-                                ],
-                              ),
-
-                            // 输出内容区（支持语法高亮，去嵌套卡片）
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxHeight: 240),
-                              child: Scrollbar(
-                                controller: _outputController,
-                                thumbVisibility: true,
-                                child: NotificationListener<ScrollNotification>(
-                                  onNotification: _onOutputScroll,
-                                  child: SingleChildScrollView(
-                                    key: PageStorageKey(
-                                      'tool-output-${record.id}',
-                                    ),
-                                    controller: _outputController,
-                                    primary: false,
-                                    child: SelectionArea(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: AppSpacing.xs,
-                                        ),
-                                        child:
-                                            display.webSearch != null ||
-                                                display.webFetch != null
-                                            ? WebToolResultView(
-                                                search: display.webSearch,
-                                                fetch: display.webFetch,
-                                              )
-                                            : () {
-                                                final outText = display.output!;
-                                                final baseStyle = theme
-                                                    .textTheme
-                                                    .bodySmall!
-                                                    .copyWith(
-                                                      fontFamily:
-                                                          kGptMarkdownMonoFontFamily,
-                                                      package:
-                                                          kGptMarkdownFontPackage,
-                                                      fontSize: 13,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                      height: 1.55,
-                                                      color:
-                                                          record.status ==
-                                                              ToolCallStatus
-                                                                  .failed
-                                                          ? colors.error
-                                                          : colors.onSurface,
-                                                    );
-                                                final span =
-                                                    _highlightedOutputSpan(
-                                                      context,
-                                                      record,
-                                                      outText,
-                                                      baseStyle,
-                                                    );
-                                                return HighlightedCodeText(
-                                                  outText,
-                                                  highlightSpan: span,
-                                                  key: ValueKey(
-                                                    'tool-result-${record.id}',
-                                                  ),
-                                                  style: baseStyle,
-                                                );
-                                              }(),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-
-                          if (!generatedImage) ...imagePreviews,
-
-                          // 文件/非图片附件按钮组
-                          if (!generatedVideo &&
-                              artifacts.any(
-                                (entry) =>
-                                    !display.showScreenshots ||
-                                    !entry.artifact.isImage,
-                              )) ...[
-                            const SizedBox(height: AppSpacing.m),
-                            Wrap(
-                              spacing: AppSpacing.s,
-                              runSpacing: AppSpacing.xs,
-                              children: [
-                                for (final (:artifact, :label) in artifacts)
-                                  if (!display.showScreenshots ||
-                                      !artifact.isImage)
-                                    FilledButton.tonalIcon(
-                                      key: ValueKey(
-                                        'tool-artifact-${artifact.id}',
-                                      ),
-                                      style: AppControlStyle.compact.copyWith(
-                                        textStyle: WidgetStatePropertyAll(
-                                          theme.textTheme.bodySmall,
-                                        ),
-                                        padding: const WidgetStatePropertyAll(
-                                          EdgeInsets.symmetric(
-                                            horizontal: AppSpacing.m,
-                                            vertical: AppSpacing.s,
-                                          ),
-                                        ),
-                                      ),
-                                      icon: Icon(
-                                        artifact.isImage
-                                            ? LucideIcons.image
-                                            : LucideIcons.paperclip,
-                                        size: 18,
-                                      ),
-                                      label: Text(
-                                        label,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      onPressed: widget.onOpenArtifact == null
-                                          ? null
-                                          : () => widget.onOpenArtifact!(
-                                              artifact,
-                                            ),
-                                    ),
-                              ],
-                            ),
-                          ],
-                          if (display.output case final String output
-                              when !inFlight &&
-                                  output.trim().isNotEmpty &&
-                                  display.copyText == null &&
-                                  !generatedImage &&
-                                  !generatedVideo)
-                            ContentToolbox(text: output),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-            if (generatedImage && generatedImagePreviews.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.m,
-                  0,
-                  AppSpacing.m,
-                  AppSpacing.m,
+                const SizedBox(width: 8),
+                Text(
+                  pillText,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 11.5,
+                    height: 16,
+                    fontWeight: FontWeight.w600,
+                    color: pillColor,
+                  ),
                 ),
+                const SizedBox(width: 6),
+                InkWell(
+                  onTap: () => _copy(
+                    context,
+                    output.isNotEmpty ? '$cmd\n$output' : cmd,
+                    '复制终端内容',
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(LucideIcons.copy, size: 13, color: qy.termDim),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240),
+            child: SingleChildScrollView(
+              key: PageStorageKey('tool-output-${record.id}'),
+              controller: _outputController,
+              primary: false,
+              padding: const EdgeInsets.all(12),
+              child: SelectionArea(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ...generatedImagePreviews,
-                    for (final (:artifact, label: _) in mediaArtifacts)
-                      if (artifact.isImage)
-                        ContentToolbox(attachment: artifact),
+                    if (cmd.isNotEmpty)
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: r'$ ',
+                              style: QiaoyueTypography.mono(
+                                fontSize: 12,
+                                height: 18,
+                                fontWeight: FontWeight.w600,
+                                color: qy.termPrompt,
+                              ),
+                            ),
+                            TextSpan(
+                              text: cmd,
+                              style: QiaoyueTypography.mono(
+                                fontSize: 12,
+                                height: 18,
+                                fontWeight: FontWeight.w500,
+                                color: qy.termInk,
+                              ),
+                            ),
+                          ],
+                        ),
+                        key: ValueKey('tool-arguments-${record.id}'),
+                      ),
+                    if (output.isNotEmpty) ...[
+                      if (cmd.isNotEmpty) const SizedBox(height: 6),
+                      Text(
+                        output,
+                        key: ValueKey('tool-result-${record.id}'),
+                        style: QiaoyueTypography.mono(
+                          fontSize: 12,
+                          height: 18,
+                          color: record.status == ToolCallStatus.failed
+                              ? qy.err
+                              : qy.termInk.withValues(alpha: 0.9),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
-            if (generatedVideo)
-              for (final (:artifact, :label) in mediaArtifacts)
-                ListTile(
-                  key: ValueKey('tool-artifact-${artifact.id}'),
-                  leading: const Icon(LucideIcons.video),
-                  title: Text(
-                    label,
+            ),
+          ),
+          if (inFlight && lines > 0)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: qy.termLine)),
+              ),
+              child: Text(
+                '已输出 $lines 行',
+                style: QiaoyueTypography.mono(
+                  fontSize: 11,
+                  height: 16,
+                  color: qy.termDim,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 文件读写与 Diff 面板（read_file / write_file / edit_file）。
+  Widget _buildFilePanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+    List<({Attachment artifact, String label})> artifacts,
+  ) {
+    final qy = context.qy;
+    final path = _extractRecordPath(record) ?? '';
+    final segments = path.split('/');
+    final fileName = segments.isNotEmpty ? segments.last : path;
+    final dirPath = segments.length > 1
+        ? segments.sublist(0, segments.length - 1).join('/')
+        : '';
+    final hasDiff = display.diff != null;
+    final lang = path.isEmpty ? null : _detectLanguageFromPath(path);
+    final failed = record.status == ToolCallStatus.failed;
+    final output = display.output ?? '';
+
+    if (failed) {
+      return _buildErrorBanner(context, output.isEmpty ? '文件操作失败' : output);
+    }
+
+    final imageArtifacts = artifacts.where((e) => e.artifact.isImage).toList();
+    if (record.toolName == 'read_file' && imageArtifacts.isNotEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final entry in imageArtifacts)
+            ToolScreenshotPreview(
+              key: ValueKey('tool-artifact-${entry.artifact.id}'),
+              attachment: entry.artifact,
+              semanticsLabel: '查看图片',
+              onOpen: widget.onOpenArtifact == null
+                  ? null
+                  : () => widget.onOpenArtifact!(entry.artifact),
+              onOpenImage: widget.onOpenImage == null
+                  ? null
+                  : (tag) => widget.onOpenImage!(entry.artifact, tag),
+            ),
+        ],
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.code,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: fileName,
+                          style: QiaoyueTypography.mono(
+                            fontSize: 12,
+                            height: 18,
+                            fontWeight: FontWeight.w600,
+                            color: qy.ink,
+                          ),
+                        ),
+                        if (dirPath.isNotEmpty)
+                          TextSpan(
+                            text: '  $dirPath',
+                            style: QiaoyueTypography.mono(
+                              fontSize: 11.5,
+                              height: 18,
+                              color: qy.ink2,
+                            ),
+                          ),
+                      ],
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: ContentToolbox(attachment: artifact),
-                  onTap: widget.onOpenArtifact == null
-                      ? null
-                      : () => widget.onOpenArtifact!(artifact),
                 ),
+                if (hasDiff && (_diffAdded > 0 || _diffRemoved > 0)) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    '+$_diffAdded −$_diffRemoved',
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11.5,
+                      height: 16,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: () => _copy(
+                    context,
+                    display.copyText ?? output,
+                    display.copyLabel,
+                  ),
+                  child: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                ),
+              ],
+            ),
+          ),
+          const QiaoyueDashedDivider(),
+          if (hasDiff)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: SingleChildScrollView(
+                key: PageStorageKey('tool-input-${record.id}'),
+                controller: _inputController,
+                primary: false,
+                child: display.diff!.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          '（空文件）',
+                          style: TextStyle(fontSize: 12, color: qy.ink2),
+                        ),
+                      )
+                    : ToolDiffView(lines: display.diff!, language: lang),
+              ),
+            )
+          else if (output.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: SingleChildScrollView(
+                key: PageStorageKey('tool-output-${record.id}'),
+                controller: _outputController,
+                primary: false,
+                padding: const EdgeInsets.all(12),
+                child: SelectionArea(
+                  child: () {
+                    final style = QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 19,
+                      color: qy.ink,
+                    );
+                    final span = _highlightedSpan(
+                      context,
+                      text: output,
+                      language: lang,
+                      baseStyle: style,
+                      isCall: false,
+                    );
+                    return HighlightedCodeText(
+                      output,
+                      key: ValueKey('tool-result-${record.id}'),
+                      highlightSpan: span,
+                      style: style,
+                    );
+                  }(),
+                ),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: _buildRunningPlaceholder(record),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 目录浏览面板（list_files）。
+  Widget _buildListFilesPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
+    final qy = context.qy;
+    final dir = (record.arguments['path'] as String?) ?? '.';
+    final output = display.output ?? '';
+    if (record.status == ToolCallStatus.failed) {
+      return _buildErrorBanner(context, output.isEmpty ? '无法列出目录' : output);
+    }
+    final lines = output
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty && ToolPresentation.isInFlight(record.status)) {
+      return _buildRunningPlaceholder(record);
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.surface,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: qy.code,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Icon(LucideIcons.folderOpen, size: 14, color: qy.ink2),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    dir,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 18,
+                      color: qy.ink,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${lines.length} 项',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: qy.ink2,
+                    fontFeatures: QiaoyueTypography.tabularFeatures,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240),
+            child: ListView.separated(
+              shrinkWrap: true,
+              primary: false,
+              itemCount: lines.length,
+              separatorBuilder: (_, _) =>
+                  const QiaoyueDashedDivider(indent: 36, endIndent: 12),
+              itemBuilder: (_, i) {
+                final line = lines[i];
+                final isDir = line.endsWith('/') || line.startsWith('d ');
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isDir ? LucideIcons.folder : LucideIcons.file,
+                        size: 15,
+                        color: qy.ink2,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          line,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: QiaoyueTypography.mono(
+                            fontSize: 12.5,
+                            height: 18,
+                            color: qy.ink,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 正则与文件搜索面板（grep / find）。
+  Widget _buildSearchPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
+    final qy = context.qy;
+    final pattern = (record.arguments['pattern'] as String?) ?? '';
+    final scope = (record.arguments['path'] as String?) ?? '.';
+    final output = display.output ?? '';
+    if (record.status == ToolCallStatus.failed) {
+      return _buildErrorBanner(context, output.isEmpty ? '搜索失败' : output);
+    }
+    if (output.isEmpty && ToolPresentation.isInFlight(record.status)) {
+      return _buildRunningPlaceholder(record);
+    }
+    final lines = output
+        .split('\n')
+        .where((l) => l.trim().isNotEmpty)
+        .take(40)
+        .toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (pattern.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: qy.halo,
+                  borderRadius: AppRadius.tagAll,
+                ),
+                child: Text(
+                  pattern,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 16,
+                    fontWeight: FontWeight.w600,
+                    color: qy.accent,
+                  ),
+                ),
+              ),
+            Text(
+              '$scope · ${lines.length} 处匹配',
+              style: TextStyle(
+                fontSize: 12,
+                color: qy.ink2,
+                fontFeatures: QiaoyueTypography.tabularFeatures,
+              ),
+            ),
           ],
         ),
+        if (lines.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: qy.code,
+              borderRadius: AppRadius.innerAll,
+              border: Border.all(color: qy.line),
+            ),
+            constraints: const BoxConstraints(maxHeight: 240),
+            child: ListView.separated(
+              shrinkWrap: true,
+              primary: false,
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              itemCount: lines.length,
+              separatorBuilder: (_, _) => const QiaoyueDashedDivider(),
+              itemBuilder: (_, i) => Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                child: _highlightPatternText(
+                  lines[i],
+                  pattern,
+                  QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 18,
+                    color: qy.ink,
+                  ),
+                  qy,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _highlightPatternText(
+    String line,
+    String pattern,
+    TextStyle baseStyle,
+    QiaoyueColors qy,
+  ) {
+    if (pattern.isEmpty) return Text(line, style: baseStyle);
+    final idx = line.toLowerCase().indexOf(pattern.toLowerCase());
+    if (idx < 0) return Text(line, style: baseStyle);
+    return Text.rich(
+      TextSpan(
+        style: baseStyle,
+        children: [
+          if (idx > 0) TextSpan(text: line.substring(0, idx)),
+          TextSpan(
+            text: line.substring(idx, idx + pattern.length),
+            style: baseStyle.copyWith(
+              backgroundColor: qy.halo,
+              color: qy.accent,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (idx + pattern.length < line.length)
+            TextSpan(text: line.substring(idx + pattern.length)),
+        ],
       ),
+    );
+  }
+
+  /// HTTP 请求面板（http_request）。
+  Widget _buildHttpPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
+    final qy = context.qy;
+    final method = (record.arguments['method'] as String? ?? 'GET')
+        .toUpperCase();
+    final url = (record.arguments['url'] as String?) ?? '';
+    final output = display.output ?? '';
+    final failed = record.status == ToolCallStatus.failed;
+    final statusMatch = RegExp(r'\b([1-5]\d\d)\b').firstMatch(output);
+    final statusCode = int.tryParse(statusMatch?.group(1) ?? '');
+    final okStatus = statusCode != null && statusCode < 400;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.surface,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: qy.code,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: qy.inkBtn,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    method,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11,
+                      height: 15,
+                      fontWeight: FontWeight.w600,
+                      color: qy.onInkBtn,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    url,
+                    key: ValueKey('tool-arguments-${record.id}'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 17,
+                      color: qy.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (statusCode != null || failed) ...[
+            const QiaoyueDashedDivider(),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: Row(
+                children: [
+                  QiaoyueStatusPill(
+                    label: statusCode != null ? 'HTTP $statusCode' : '请求失败',
+                    tone: failed || !okStatus
+                        ? QiaoyuePillTone.warning
+                        : QiaoyuePillTone.ready,
+                  ),
+                  const Spacer(),
+                  if (output.isNotEmpty)
+                    InkWell(
+                      onTap: () => _copy(context, output, '复制响应'),
+                      child: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (output.isNotEmpty) ...[
+            const QiaoyueDashedDivider(),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: SingleChildScrollView(
+                key: PageStorageKey('tool-output-${record.id}'),
+                controller: _outputController,
+                primary: false,
+                padding: const EdgeInsets.all(10),
+                child: SelectionArea(
+                  child: Text(
+                    output,
+                    key: ValueKey('tool-result-${record.id}'),
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 18,
+                      color: failed ? qy.err : qy.ink,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ] else if (ToolPresentation.isInFlight(record.status))
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: _buildRunningPlaceholder(record),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 打开应用面板（open_app）：纯色圆角字块（不仿绘第三方图标）+ 应用名 + 包名。
+  Widget _buildOpenAppPanel(BuildContext context, ToolCallRecord record) {
+    final qy = context.qy;
+    final pkg =
+        (record.arguments['packageName'] as String?) ?? (record.target ?? '');
+    final name = widget.appName ?? pkg;
+    final letter = name.trim().isEmpty ? 'A' : name.trim().substring(0, 1);
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: qy.code,
+        borderRadius: AppRadius.controlAll,
+        border: Border.all(color: qy.line),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: qy.track,
+              borderRadius: AppRadius.innerAll,
+              border: Border.all(color: qy.line),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              letter.toUpperCase(),
+              style: QiaoyueTypography.serif(
+                fontSize: 18,
+                height: 22,
+                fontWeight: FontWeight.w600,
+                color: qy.ink,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 20 / 14,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
+                  ),
+                ),
+                if (pkg.isNotEmpty)
+                  Text(
+                    pkg,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11.5,
+                      height: 16,
+                      color: qy.ink2,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          QiaoyueStatusPill(
+            label: ToolPresentation.statusLabel(record.status),
+            tone: record.status == ToolCallStatus.failed
+                ? QiaoyuePillTone.warning
+                : record.status == ToolCallStatus.succeeded
+                ? QiaoyuePillTone.ready
+                : QiaoyuePillTone.progress,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 截图与手势面板（capture_screen / perform_gestures / virtual display）。
+  Widget _buildDeviceVisualPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+    List<({Attachment artifact, String label})> artifacts,
+  ) {
+    final qy = context.qy;
+    final images = artifacts.where((e) => e.artifact.isImage).toList();
+    final actions = record.arguments['actions'] as List?;
+
+    if (record.status == ToolCallStatus.failed) {
+      return _buildErrorBanner(context, display.output ?? '设备操作失败');
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (images.isNotEmpty)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 118,
+                decoration: BoxDecoration(
+                  borderRadius: AppRadius.panelAll,
+                  border: Border.all(color: qy.ink, width: 2.5),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: ToolScreenshotPreview(
+                  key: ValueKey('tool-artifact-${images.first.artifact.id}'),
+                  attachment: images.first.artifact,
+                  semanticsLabel: '查看截图',
+                  onOpen: widget.onOpenArtifact == null
+                      ? null
+                      : () => widget.onOpenArtifact!(images.first.artifact),
+                  onOpenImage: widget.onOpenImage == null
+                      ? null
+                      : (tag) =>
+                            widget.onOpenImage!(images.first.artifact, tag),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _buildGestureStepList(context, record, actions, display),
+              ),
+            ],
+          )
+        else
+          _buildGestureStepList(context, record, actions, display),
+      ],
+    );
+  }
+
+  Widget _buildGestureStepList(
+    BuildContext context,
+    ToolCallRecord record,
+    List<dynamic>? actions,
+    ToolCallDisplay display,
+  ) {
+    final qy = context.qy;
+    if (actions != null && actions.isNotEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < actions.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: qy.halo,
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '${i + 1}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: qy.accent,
+                        fontFeatures: QiaoyueTypography.tabularFeatures,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      actions[i] is Map
+                          ? const JsonEncoder().convert(actions[i])
+                          : '${actions[i]}',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 18 / 12.5,
+                        color: qy.ink3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
+    if (display.output != null && display.output!.isNotEmpty) {
+      return Text(
+        display.output!,
+        key: ValueKey('tool-result-${record.id}'),
+        style: TextStyle(fontSize: 12.5, height: 19 / 12.5, color: qy.ink3),
+      );
+    }
+    if (ToolPresentation.isInFlight(record.status)) {
+      return _buildRunningPlaceholder(record);
+    }
+    return const SizedBox.shrink();
+  }
+
+  /// 记忆读写面板（read_memory / write_memory）。
+  Widget _buildMemoryPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
+    final qy = context.qy;
+    final scope = (record.arguments['scope'] as String?) ?? '全局';
+    final content =
+        (record.arguments['content'] as String?) ?? (display.output ?? '');
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: qy.code,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: qy.tag,
+              borderRadius: AppRadius.tagAll,
+            ),
+            child: Text(
+              scope == 'project' ? '项目' : (scope == 'global' ? '全局' : scope),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: qy.ink3,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            content.isEmpty ? '（无内容）' : content,
+            key: ValueKey('tool-result-${record.id}'),
+            style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 依赖安装面板（install_packages）。
+  Widget _buildInstallPackagesPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
+    final qy = context.qy;
+    final rawPackages = record.arguments['packages'];
+    final packages = rawPackages is List
+        ? rawPackages.map((e) => '$e').toList()
+        : <String>[];
+    final inFlight = ToolPresentation.isInFlight(record.status);
+    final done = record.status == ToolCallStatus.succeeded;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: qy.surface,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < packages.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    packages[i],
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12.5,
+                      height: 18,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
+                    ),
+                  ),
+                ),
+                Text(
+                  inFlight ? '安装中…' : (done ? '已安装' : '已停止'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: inFlight ? qy.accent : qy.ink2,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            AppLinearProgressIndicator(
+              value: done ? 1.0 : (inFlight ? null : 0.0),
+              color: inFlight ? qy.accent : qy.ink2,
+            ),
+          ],
+          if (display.output != null && display.output!.isNotEmpty) ...[
+            if (packages.isNotEmpty) const SizedBox(height: 10),
+            Text(
+              display.output!,
+              key: ValueKey('tool-result-${record.id}'),
+              maxLines: 8,
+              overflow: TextOverflow.ellipsis,
+              style: QiaoyueTypography.mono(
+                fontSize: 11.5,
+                height: 17,
+                color: qy.ink2,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// MCP 工具卡片面板（MCP 墨底标牌 + 服务名 + 工具名 + 虚线参数表 + 结果）。
+  Widget _buildMcpPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
+    final qy = context.qy;
+    final serverName = record.source?.id ?? 'MCP';
+    final toolName = record.source?.originalName ?? record.toolName;
+    final args = record.arguments;
+    final output = display.output ?? '';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.surface,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: qy.code,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: qy.inkBtn,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    'MCP',
+                    style: QiaoyueTypography.mono(
+                      fontSize: 10.5,
+                      height: 14,
+                      fontWeight: FontWeight.w600,
+                      color: qy.onInkBtn,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  serverName,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    toolName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 17,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (args.isNotEmpty)
+            for (final (i, entry) in args.entries.indexed) ...[
+              if (i > 0) const QiaoyueDashedDivider(),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 84,
+                      child: Text(
+                        entry.key,
+                        style: QiaoyueTypography.mono(
+                          fontSize: 11.5,
+                          height: 17,
+                          color: qy.ink2,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        entry.value is String
+                            ? entry.value as String
+                            : const JsonEncoder().convert(entry.value),
+                        style: QiaoyueTypography.mono(
+                          fontSize: 12,
+                          height: 17,
+                          color: qy.ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          if (output.isNotEmpty) ...[
+            const QiaoyueDashedDivider(),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 200),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(10),
+                primary: false,
+                child: Text(
+                  output,
+                  key: ValueKey('tool-result-${record.id}'),
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 18,
+                    color: record.status == ToolCallStatus.failed
+                        ? qy.err
+                        : qy.ink3,
+                  ),
+                ),
+              ),
+            ),
+          ] else if (ToolPresentation.isInFlight(record.status))
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: _buildRunningPlaceholder(record),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGeneratedImageInline(
+    BuildContext context,
+    ToolCallRecord record,
+    List<({Attachment artifact, String label})> artifacts,
+  ) {
+    final qy = context.qy;
+    final prompt = record.arguments['prompt'] as String?;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final entry in artifacts)
+          if (entry.artifact.isImage) ...[
+            ClipRRect(
+              borderRadius: AppRadius.controlAll,
+              child: ToolScreenshotPreview(
+                key: ValueKey('tool-artifact-${entry.artifact.id}'),
+                attachment: entry.artifact,
+                semanticsLabel: '查看图片',
+                onOpen: widget.onOpenArtifact == null
+                    ? null
+                    : () => widget.onOpenArtifact!(entry.artifact),
+                onOpenImage: widget.onOpenImage == null
+                    ? null
+                    : (tag) => widget.onOpenImage!(entry.artifact, tag),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                if (prompt != null && prompt.isNotEmpty)
+                  Expanded(
+                    child: Text(
+                      prompt,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 18 / 12.5,
+                        color: qy.ink2,
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                ContentToolbox(attachment: entry.artifact),
+              ],
+            ),
+          ],
+      ],
+    );
+  }
+
+  Widget _buildGeneratedVideoInline(
+    BuildContext context,
+    List<({Attachment artifact, String label})> artifacts,
+  ) {
+    final qy = context.qy;
+    return Column(
+      children: [
+        for (final (:artifact, :label) in artifacts)
+          Container(
+            key: ValueKey('tool-artifact-${artifact.id}'),
+            decoration: BoxDecoration(
+              color: qy.code,
+              borderRadius: AppRadius.innerAll,
+              border: Border.all(color: qy.line),
+            ),
+            child: ListTile(
+              dense: true,
+              leading: Icon(LucideIcons.video, size: 18, color: qy.ink),
+              title: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13.5, color: qy.ink),
+              ),
+              trailing: ContentToolbox(attachment: artifact),
+              onTap: widget.onOpenArtifact == null
+                  ? null
+                  : () => widget.onOpenArtifact!(artifact),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildRunningPlaceholder(ToolCallRecord record) {
+    final label = switch (record.toolName) {
+      'web_search' => '正在搜索网页…',
+      'web_fetch' => '正在读取网页…',
+      'generate_image' => '正在生成图片…',
+      'generate_video' => '正在生成视频…',
+      _ => '正在${ToolPresentation.recordLabel(record)}…',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        QiaoyueShimmerText(
+          label,
+          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+        ),
+        const SizedBox(height: 10),
+        const QiaoyueSkeletonBars(lines: 3),
+      ],
+    );
+  }
+
+  Widget _buildErrorBanner(BuildContext context, String message) {
+    final qy = context.qy;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: qy.errBg,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.errBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SelectableText(
+              message,
+              key: ValueKey('tool-result-${widget.record.id}'),
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 19 / 12.5,
+                color: qy.err,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCodeBox(
+    BuildContext context, {
+    required String header,
+    required String text,
+    required String? language,
+    required bool isCall,
+    required Key valueKey,
+    required ScrollController controller,
+    required bool Function(ScrollNotification) onScroll,
+  }) {
+    final qy = context.qy;
+    final style = QiaoyueTypography.mono(
+      fontSize: 12,
+      height: 18,
+      color: qy.ink,
+    );
+    final span = _highlightedSpan(
+      context,
+      text: text,
+      language: language,
+      baseStyle: style,
+      isCall: isCall,
+    );
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.code,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(
+              children: [
+                Text(
+                  header,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink2,
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  onTap: () => _copy(context, text, '复制$header'),
+                  child: Icon(LucideIcons.copy, size: 13.5, color: qy.ink2),
+                ),
+              ],
+            ),
+          ),
+          const QiaoyueDashedDivider(),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: onScroll,
+              child: SingleChildScrollView(
+                controller: controller,
+                primary: false,
+                padding: const EdgeInsets.all(10),
+                child: SelectionArea(
+                  child: HighlightedCodeText(
+                    text,
+                    key: valueKey,
+                    highlightSpan: span,
+                    style: style,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildArtifactList(
+    BuildContext context,
+    ToolCallRecord record,
+    List<({Attachment artifact, String label})> artifacts,
+    ToolCallDisplay display,
+  ) {
+    return Wrap(
+      spacing: AppSpacing.s,
+      runSpacing: AppSpacing.xs,
+      children: [
+        for (final (:artifact, :label) in artifacts)
+          OutlinedButton.icon(
+            key: ValueKey('tool-artifact-${artifact.id}'),
+            style: AppControlStyle.secondaryOutlined(context, compact: true),
+            icon: Icon(
+              artifact.isImage ? LucideIcons.image : LucideIcons.paperclip,
+              size: 15,
+            ),
+            label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            onPressed: widget.onOpenArtifact == null
+                ? null
+                : () => widget.onOpenArtifact!(artifact),
+          ),
+      ],
     );
   }
 }

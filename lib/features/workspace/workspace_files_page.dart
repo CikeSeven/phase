@@ -4,14 +4,14 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
-import '../../../core/theme/app_radius.dart';
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_control_style.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
-import '../../core/widgets/settings_list_item.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/workspace.dart';
 import '../chat/tool_artifact_viewer.dart';
 import '../projects/project_path_display.dart';
@@ -182,22 +182,19 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
     AsyncValue<List<(String, int)>> entries,
     String rootLabel,
   ) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
+    final qy = context.qy;
     return entries.when(
       loading: () => const Center(child: AppLoadingIndicator()),
-      error: (error, _) => Center(
-        child: AppEmptyState(
-          icon: LucideIcons.folderX,
-          title: '无法读取工作区文件',
-          message: error is Failure ? error.userMessage : '读取工作区文件失败，请重试',
-          action: TextButton(
-            onPressed: () => ref.invalidate(
-              workspaceEntriesProvider(widget.id, _currentPath),
-            ),
-            child: const Text('重试'),
-          ),
+      error: (error, _) => AppEmptyState(
+        icon: LucideIcons.folderX,
+        title: '无法读取工作区文件',
+        message: error is Failure ? error.userMessage : '读取工作区文件失败。',
+        action: FilledButton.icon(
+          style: AppControlStyle.inkPrimary(context, compact: true),
+          onPressed: () =>
+              ref.invalidate(workspaceEntriesProvider(widget.id, _currentPath)),
+          icon: const Icon(LucideIcons.rotateCw, size: 16),
+          label: const Text('重试'),
         ),
       ),
       data: (values) {
@@ -231,7 +228,6 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                   )
                   .toList();
 
-        // 文件夹在同类中排序。
         if (_sortMode == FileSortMode.nameDesc) {
           filteredDirs.sort(
             (a, b) => b.$1
@@ -250,7 +246,6 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
           );
         }
 
-        // 文件按选中模式排序。
         switch (_sortMode) {
           case FileSortMode.nameAsc:
             filteredFiles.sort(
@@ -310,12 +305,7 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.l,
-                AppSpacing.s,
-                AppSpacing.l,
-                AppSpacing.xs,
-              ),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: WorkspaceBreadcrumbs(
                 currentPath: _currentPath,
                 rootLabel: rootLabel,
@@ -324,58 +314,26 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.l,
-                vertical: AppSpacing.xs,
-              ),
-              child: TextField(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: QiaoyueSearchBar(
                 controller: _searchController,
-                textInputAction: TextInputAction.search,
-                style: theme.textTheme.bodyMedium,
-                decoration: InputDecoration(
-                  hintText: '搜索此目录下的文件与文件夹…',
-                  hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant.withValues(alpha: 0.7),
-                  ),
-                  prefixIcon: const Icon(LucideIcons.search, size: 18),
-                  suffixIcon: _searchQuery.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '清除搜索',
-                          icon: const Icon(LucideIcons.x, size: 16),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _searchQuery = '');
-                          },
-                        ),
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.m,
-                    vertical: AppSpacing.s,
-                  ),
-                  filled: true,
-                  fillColor: colors.surfaceContainerHigh.withValues(alpha: 0.5),
-                  border: const OutlineInputBorder(
-                    borderRadius: AppRadius.mediumAll,
-                    borderSide: BorderSide.none,
-                  ),
-                ),
+                hintText: '搜索此目录下的文件与文件夹',
+                onChanged: (_) => setState(() {}),
+                onClear: () => setState(() => _searchQuery = ''),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.l,
-                vertical: AppSpacing.xs,
-              ),
+              padding: const EdgeInsets.fromLTRB(20, 8, 12, 4),
               child: Row(
                 children: [
                   Expanded(
                     child: query.isNotEmpty
                         ? Text(
                             '找到 ${filteredDirs.length + filteredFiles.length} 项匹配',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colors.primary,
+                            style: TextStyle(
+                              fontSize: 12.5,
                               fontWeight: FontWeight.w600,
+                              color: qy.accent,
                             ),
                           )
                         : Text(
@@ -384,29 +342,32 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                                 : '${allDirectories.isNotEmpty ? "${allDirectories.length} 个文件夹" : ""}'
                                       '${allDirectories.isNotEmpty && allFiles.isNotEmpty ? " · " : ""}'
                                       '${allFiles.isNotEmpty ? "${allFiles.length} 个文件 (${formatFileSize(totalBytes)})" : ""}',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
+                            style: TextStyle(fontSize: 12.5, color: qy.ink2),
                           ),
                   ),
                   AppMenuAnchor(
                     controller: _sortMenuController,
-                    style: const MenuStyle(
+                    style: MenuStyle(
+                      backgroundColor: WidgetStatePropertyAll(qy.surface),
+                      surfaceTintColor: const WidgetStatePropertyAll(
+                        Colors.transparent,
+                      ),
+                      side: WidgetStatePropertyAll(BorderSide(color: qy.line)),
                       alignment: AlignmentDirectional.bottomEnd,
-                      minimumSize: WidgetStatePropertyAll(Size(200, 0)),
-                      maximumSize: WidgetStatePropertyAll(
+                      minimumSize: const WidgetStatePropertyAll(Size(200, 0)),
+                      maximumSize: const WidgetStatePropertyAll(
                         Size(220, double.infinity),
                       ),
                     ),
                     menuChildren: [
                       for (final mode in FileSortMode.values)
                         AppMenuItemButton(
-                          leadingIcon: Icon(mode.icon, size: 18),
+                          leadingIcon: Icon(mode.icon, size: 17, color: qy.ink),
                           trailingIcon: mode == _sortMode
                               ? Icon(
                                   LucideIcons.check,
                                   size: 16,
-                                  color: colors.primary,
+                                  color: qy.accent,
                                 )
                               : null,
                           onPressed: () => setState(() => _sortMode = mode),
@@ -414,13 +375,9 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                         ),
                     ],
                     builder: (context, controller, _) => IconButton(
-                      tooltip: '排序方式: ${_sortMode.label}',
+                      tooltip: '排序方式：${_sortMode.label}',
                       onPressed: controller.open,
-                      icon: Icon(
-                        _sortMode.icon,
-                        size: 18,
-                        color: colors.onSurfaceVariant,
-                      ),
+                      icon: Icon(_sortMode.icon, size: 18, color: qy.ink2),
                     ),
                   ),
                 ],
@@ -433,7 +390,11 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                       title: '目录为空',
                       message: '此目录中还没有任何文件或子目录。',
                       action: _currentPath == '.'
-                          ? TextButton.icon(
+                          ? FilledButton.icon(
+                              style: AppControlStyle.inkPrimary(
+                                context,
+                                compact: true,
+                              ),
                               onPressed: action.isLoading
                                   ? null
                                   : () => ref
@@ -442,7 +403,11 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                               icon: const Icon(LucideIcons.fileUp, size: 16),
                               label: const Text('导入文件'),
                             )
-                          : TextButton.icon(
+                          : OutlinedButton.icon(
+                              style: AppControlStyle.secondaryOutlined(
+                                context,
+                                compact: true,
+                              ),
                               onPressed: _goUp,
                               icon: const Icon(LucideIcons.folderUp, size: 16),
                               label: const Text('返回上一级'),
@@ -461,35 +426,25 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                         child: const Text('清除搜索'),
                       ),
                     )
-                  : SettingsListView(
+                  : ListView(
                       padding: EdgeInsets.fromLTRB(
-                        AppSpacing.l,
-                        AppSpacing.xs,
-                        AppSpacing.l,
-                        AppSpacing.l + MediaQuery.paddingOf(context).bottom,
+                        16,
+                        4,
+                        16,
+                        24 + MediaQuery.paddingOf(context).bottom,
                       ),
                       children: [
-                        if (filteredDirs.isNotEmpty && filteredFiles.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              left: AppSpacing.xs,
-                              top: AppSpacing.xs,
-                              bottom: AppSpacing.s,
-                            ),
-                            child: Text(
-                              '文件夹 (${filteredDirs.length})',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: colors.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+                        if (filteredDirs.isNotEmpty &&
+                            filteredFiles.isNotEmpty) ...[
+                          QiaoyueSectionHeader(
+                            title: '文件夹 · ${filteredDirs.length}',
                           ),
+                          const SizedBox(height: 8),
+                        ],
                         for (final dir in filteredDirs)
                           Padding(
                             key: ValueKey('dir-${dir.$1}'),
-                            padding: const EdgeInsets.only(
-                              bottom: AppSpacing.xs,
-                            ),
+                            padding: const EdgeInsets.only(bottom: 8),
                             child: WorkspaceFileTile(
                               name: dir.$1.split('/').last,
                               path: dir.$1,
@@ -499,27 +454,18 @@ class _WorkspaceFilesPageState extends ConsumerState<WorkspaceFilesPage> {
                               onTap: () => _navigateTo(dir.$1),
                             ),
                           ),
-                        if (filteredDirs.isNotEmpty && filteredFiles.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              left: AppSpacing.xs,
-                              top: AppSpacing.m,
-                              bottom: AppSpacing.s,
-                            ),
-                            child: Text(
-                              '文件 (${filteredFiles.length})',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: colors.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+                        if (filteredDirs.isNotEmpty &&
+                            filteredFiles.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          QiaoyueSectionHeader(
+                            title: '文件 · ${filteredFiles.length}',
                           ),
+                          const SizedBox(height: 8),
+                        ],
                         for (final file in filteredFiles)
                           Padding(
                             key: ValueKey('file-${file.$1}'),
-                            padding: const EdgeInsets.only(
-                              bottom: AppSpacing.xs,
-                            ),
+                            padding: const EdgeInsets.only(bottom: 8),
                             child: WorkspaceFileTile(
                               name: file.$1.split('/').last,
                               path: file.$1,

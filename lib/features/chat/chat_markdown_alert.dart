@@ -3,7 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/brand_colors.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 
 /// GitHub 风格 Callout / Alert 类型。
 enum ChatAlertType {
@@ -29,56 +29,35 @@ enum ChatAlertType {
     }
   }
 
-  String get defaultTitle {
-    switch (this) {
-      case ChatAlertType.note:
-        return '说明';
-      case ChatAlertType.tip:
-        return '提示';
-      case ChatAlertType.important:
-        return '重点';
-      case ChatAlertType.warning:
-        return '警告';
-      case ChatAlertType.caution:
-        return '注意';
-    }
-  }
+  String get defaultTitle => switch (this) {
+    ChatAlertType.note => '说明',
+    ChatAlertType.tip => '提示',
+    ChatAlertType.important => '重点',
+    ChatAlertType.warning => '警告',
+    ChatAlertType.caution => '注意',
+  };
 
-  IconData get icon {
-    switch (this) {
-      case ChatAlertType.note:
-        return LucideIcons.info;
-      case ChatAlertType.tip:
-        return LucideIcons.lightbulb;
-      case ChatAlertType.important:
-        return LucideIcons.sparkles;
-      case ChatAlertType.warning:
-        return LucideIcons.triangleAlert;
-      case ChatAlertType.caution:
-        return LucideIcons.shieldAlert;
-    }
-  }
+  IconData get icon => switch (this) {
+    ChatAlertType.note => LucideIcons.info,
+    ChatAlertType.tip => LucideIcons.lightbulb,
+    ChatAlertType.important => LucideIcons.sparkles,
+    ChatAlertType.warning => LucideIcons.triangleAlert,
+    ChatAlertType.caution => LucideIcons.shieldAlert,
+  };
 
   Color resolveColor(BuildContext context) {
-    final theme = Theme.of(context);
-    final brand = context.brandColors;
-
-    switch (this) {
-      case ChatAlertType.note:
-        return theme.colorScheme.primary;
-      case ChatAlertType.tip:
-        return brand.teal;
-      case ChatAlertType.important:
-        return brand.lavender;
-      case ChatAlertType.warning:
-        return brand.gold;
-      case ChatAlertType.caution:
-        return theme.colorScheme.error;
-    }
+    final qy = context.qy;
+    return switch (this) {
+      ChatAlertType.note => qy.ink,
+      ChatAlertType.tip => qy.ready,
+      ChatAlertType.important => qy.accent,
+      ChatAlertType.warning => qy.err,
+      ChatAlertType.caution => qy.err,
+    };
   }
 }
 
-/// GitHub 风格 Callout / 警告卡片组件。
+/// 巧月 Callout 提示卡片：实色底 + `1dp` 描边，不做左侧彩条。
 class ChatMarkdownAlert extends StatelessWidget {
   const ChatMarkdownAlert({
     required this.type,
@@ -95,68 +74,63 @@ class ChatMarkdownAlert extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final accentColor = type.resolveColor(context);
+    final qy = context.qy;
+    final fg = type.resolveColor(context);
+    final (bg, border) = switch (type) {
+      ChatAlertType.warning ||
+      ChatAlertType.caution => (qy.errBg, qy.errBorder),
+      ChatAlertType.tip => (qy.readyBg, qy.line),
+      ChatAlertType.important => (qy.halo, qy.line),
+      ChatAlertType.note => (qy.code, qy.line),
+    };
     final displayTitle = (title != null && title!.trim().isNotEmpty)
         ? title!.trim()
         : type.defaultTitle;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
-      child: Material(
-        color: accentColor.withValues(alpha: isDark ? 0.12 : 0.07),
-        shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.controlAll,
-          side: BorderSide(
-            color: accentColor.withValues(alpha: 0.25),
-            width: 1,
-          ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: AppRadius.innerAll,
+          border: Border.all(color: border),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: accentColor, width: 3.5)),
-          ),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.l,
-            vertical: AppSpacing.m,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Icon(type.icon, size: 18, color: accentColor),
-                  const SizedBox(width: AppSpacing.s),
-                  Expanded(
-                    child:
-                        titleWidget ??
-                        Text(
-                          displayTitle,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: accentColor,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.1,
-                          ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: AppSpacing.m,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(type.icon, size: 16, color: fg),
+                const SizedBox(width: AppSpacing.s),
+                Expanded(
+                  child:
+                      titleWidget ??
+                      Text(
+                        displayTitle,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 18 / 13,
+                          color: fg,
+                          fontWeight: FontWeight.w600,
                         ),
-                  ),
-                ],
-              ),
-              if (body != null) ...[
-                const SizedBox(height: AppSpacing.s),
-                body!,
+                      ),
+                ),
               ],
-            ],
-          ),
+            ),
+            if (body != null) ...[const SizedBox(height: 6), body!],
+          ],
         ),
       ),
     );
   }
 }
 
-/// 标准引用块组件。
+/// 巧月引用块：极简丝线竖边与克制留白。
 class ChatMarkdownQuote extends StatelessWidget {
   const ChatMarkdownQuote({required this.child, super.key});
 
@@ -164,36 +138,15 @@ class ChatMarkdownQuote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
+    final qy = context.qy;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
-      child: Material(
-        color: Color.alphaBlend(
-          colors.primary.withValues(alpha: 0.05),
-          colors.surfaceContainerLow,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: qy.thread, width: 2)),
         ),
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(AppRadius.control),
-          bottomRight: Radius.circular(AppRadius.control),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(
-                color: colors.primary.withValues(alpha: 0.7),
-                width: 3.5,
-              ),
-            ),
-          ),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.l,
-            vertical: AppSpacing.m,
-          ),
-          child: child,
-        ),
+        padding: const EdgeInsets.only(left: 12, top: 2, bottom: 2),
+        child: child,
       ),
     );
   }

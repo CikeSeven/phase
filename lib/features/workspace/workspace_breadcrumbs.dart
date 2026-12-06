@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../projects/project_path_display.dart';
 
-/// 工作区路径面包屑导航条；支持各级目录直达与返回上一级。
+/// 工作区路径面包屑导航条；巧月扁平宣纸底与描边。
 class WorkspaceBreadcrumbs extends StatefulWidget {
   const WorkspaceBreadcrumbs({
     required this.currentPath,
@@ -51,29 +51,27 @@ class _WorkspaceBreadcrumbsState extends State<WorkspaceBreadcrumbs> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final segments = splitProjectPath(widget.currentPath);
     final isRoot = segments.isEmpty;
 
     return Container(
       decoration: BoxDecoration(
-        color: colors.surfaceContainerLow.withValues(alpha: 0.72),
-        borderRadius: AppRadius.mediumAll,
+        color: qy.surface,
+        borderRadius: AppRadius.controlAll,
+        border: Border.all(color: qy.line),
       ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.s,
-        vertical: AppSpacing.xs,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       child: Row(
         children: [
           if (!isRoot && widget.onGoUp != null) ...[
             IconButton(
               tooltip: '返回上一级',
+              visualDensity: VisualDensity.compact,
               onPressed: widget.onGoUp,
-              icon: const Icon(LucideIcons.folderUp, size: 18),
+              icon: Icon(LucideIcons.folderUp, size: 17, color: qy.ink),
             ),
-            const SizedBox(width: AppSpacing.xs),
+            const SizedBox(width: 2),
           ],
           Expanded(
             child: SingleChildScrollView(
@@ -90,13 +88,11 @@ class _WorkspaceBreadcrumbsState extends State<WorkspaceBreadcrumbs> {
                   ),
                   for (var i = 0; i < segments.length; i++) ...[
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
                       child: Icon(
                         LucideIcons.chevronRight,
                         size: 14,
-                        color: colors.onSurfaceVariant.withValues(alpha: 0.4),
+                        color: qy.ink2.withValues(alpha: 0.6),
                       ),
                     ),
                     _crumbItem(
@@ -124,42 +120,31 @@ class _WorkspaceBreadcrumbsState extends State<WorkspaceBreadcrumbs> {
     IconData? icon,
     VoidCallback? onTap,
   }) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
+    final qy = context.qy;
     final content = Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.s,
-        vertical: AppSpacing.xs,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(
-              icon,
-              size: 16,
-              color: isActive ? colors.primary : colors.onSurfaceVariant,
-            ),
-            const SizedBox(width: AppSpacing.xs),
+            Icon(icon, size: 15, color: isActive ? qy.accent : qy.ink2),
+            const SizedBox(width: 4),
           ],
           Text(
             label,
-            style: theme.textTheme.labelMedium?.copyWith(
+            style: TextStyle(
+              fontSize: 13,
               fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
-              color: isActive ? colors.primary : colors.onSurfaceVariant,
+              color: isActive ? qy.ink : qy.ink2,
             ),
           ),
         ],
       ),
     );
 
-    if (onTap == null) {
-      return content;
-    }
-
+    if (onTap == null) return content;
     return InkWell(
-      borderRadius: AppRadius.smallAll,
+      borderRadius: AppRadius.tagAll,
       onTap: onTap,
       child: content,
     );

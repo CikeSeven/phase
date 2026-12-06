@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_motion.dart';
+import '../theme/app_radius.dart';
+import '../theme/qiaoyue_colors.dart';
 
 class AppListLoadTransition extends StatelessWidget {
   const AppListLoadTransition({
@@ -8,13 +10,15 @@ class AppListLoadTransition extends StatelessWidget {
     this.slideIn = false,
     super.key,
   });
+
   final Widget child;
   final bool slideIn;
+
   @override
   Widget build(BuildContext context) {
     if (AppMotion.reduce(context)) return child;
     return AnimatedSwitcher(
-      duration: slideIn ? const Duration(milliseconds: 360) : AppMotion.effects,
+      duration: slideIn ? AppMotion.pageOpen : AppMotion.effects,
       transitionBuilder: slideIn
           ? _slide
           : AnimatedSwitcher.defaultTransitionBuilder,
@@ -39,16 +43,19 @@ class AppListLoadTransition extends StatelessWidget {
         opacity: progress,
         child: SlideTransition(
           position: progress.drive(
-            Tween(begin: const Offset(.14, 0), end: Offset.zero),
+            Tween(begin: const Offset(.08, 0), end: Offset.zero),
           ),
           child: child,
         ),
       );
 }
 
+/// 巧月列表加载骨架：与分组卡片同构，内含虚线分隔与 1.3s 扫光。
 class AppListSkeleton extends StatefulWidget {
   const AppListSkeleton({required this.label, super.key});
+
   final String label;
+
   @override
   State<AppListSkeleton> createState() => _AppListSkeletonState();
 }
@@ -57,8 +64,9 @@ class _AppListSkeletonState extends State<AppListSkeleton>
     with SingleTickerProviderStateMixin {
   late final _sweep = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1450),
+    duration: AppMotion.skeleton,
   );
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -76,84 +84,122 @@ class _AppListSkeletonState extends State<AppListSkeleton>
   }
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: widget.label,
-    liveRegion: true,
-    child: Align(
-      alignment: Alignment.topCenter,
-      child: RepaintBoundary(
-        child: SizedBox(
-          width: double.infinity,
-          height: 224,
-          child: CustomPaint(
-            painter: _SkeletonPainter(
-              _sweep,
-              Theme.of(context).colorScheme.surfaceContainerHighest,
-              AppMotion.reduce(context),
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Semantics(
+      label: widget.label,
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: RepaintBoundary(
+            child: Container(
+              width: double.infinity,
+              height: 210,
+              decoration: BoxDecoration(
+                color: qy.surface,
+                borderRadius: AppRadius.cardAll,
+                border: Border.all(color: qy.line),
+              ),
+              child: CustomPaint(
+                painter: _SkeletonPainter(
+                  progress: _sweep,
+                  baseColor: qy.track,
+                  highlightColor: qy.code,
+                  dashedColor: qy.dashed,
+                  reduced: AppMotion.reduce(context),
+                ),
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _SkeletonPainter extends CustomPainter {
-  _SkeletonPainter(this.progress, this.color, this.reduced)
-    : super(repaint: progress);
+  _SkeletonPainter({
+    required this.progress,
+    required this.baseColor,
+    required this.highlightColor,
+    required this.dashedColor,
+    required this.reduced,
+  }) : super(repaint: progress);
+
   final Animation<double> progress;
-  final Color color;
+  final Color baseColor;
+  final Color highlightColor;
+  final Color dashedColor;
   final bool reduced;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
+    final paint = Paint()..color = baseColor;
     if (!reduced && size.width > 0) {
-      final x =
-          (1.8 * Curves.easeInOut.transform(progress.value) - .4) * size.width;
+      final x = (1.8 * progress.value - 0.4) * size.width;
       paint.shader =
-          LinearGradient(
-            colors: [
-              color,
-              Color.alphaBlend(Colors.white.withValues(alpha: .32), color),
-              color,
-            ],
-          ).createShader(
-            Rect.fromLTWH(
-              x - size.width * .25,
-              0,
-              size.width * .5,
-              size.height,
-            ),
-          );
+          LinearGradient(colors: [baseColor, highlightColor, baseColor])
+              .createShader(
+                Rect.fromLTWH(
+                  x - size.width * 0.25,
+                  0,
+                  size.width * 0.5,
+                  size.height,
+                ),
+              );
     }
+
+    final dashPaint = Paint()
+      ..color = dashedColor
+      ..strokeWidth = 1;
+
     for (var row = 0; row < 3; row++) {
-      final y = 16.0 + row * 68;
+      final top = row * 70.0;
+      final y = top + 17.0;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTWH(16, y, 44, 44),
-          const Radius.circular(12),
+          Rect.fromLTWH(16, y, 36, 36),
+          const Radius.circular(10),
         ),
         paint,
       );
-      final width = (size.width - 92).clamp(0.0, 420.0);
-      for (var line = 0; line < 2; line++) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(
-              72,
-              y + 6 + line * 20,
-              width * (line == 0 ? .52 : .85),
-              10,
-            ),
-            const Radius.circular(5),
-          ),
-          paint,
-        );
+      final width = (size.width - 84).clamp(0.0, 420.0);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(64, y + 3, width * (row == 1 ? 0.46 : 0.58), 11),
+          const Radius.circular(5),
+        ),
+        paint,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(64, y + 21, width * (row == 2 ? 0.65 : 0.82), 9),
+          const Radius.circular(4),
+        ),
+        paint,
+      );
+      if (row < 2) {
+        final lineY = top + 70.0;
+        var dx = 64.0;
+        while (dx < size.width - 16) {
+          canvas.drawLine(
+            Offset(dx, lineY),
+            Offset((dx + 3).clamp(0, size.width - 16), lineY),
+            dashPaint,
+          );
+          dx += 6;
+        }
       }
     }
   }
 
   @override
   bool shouldRepaint(_SkeletonPainter old) =>
-      old.color != color || old.reduced != reduced || old.progress != progress;
+      old.baseColor != baseColor ||
+      old.highlightColor != highlightColor ||
+      old.dashedColor != dashedColor ||
+      old.reduced != reduced ||
+      old.progress != progress;
 }

@@ -14,10 +14,10 @@ import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_background.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
-import '../../../core/widgets/app_menu_glyph.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/app_top_bar.dart';
 import '../../../data/models/chat_message.dart';
@@ -172,20 +172,25 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           );
     final selection = ref.watch(modelSelectionProvider);
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final contentGestureSettings = MediaQuery.gestureSettingsOf(context);
     final scaler = MediaQuery.textScalerOf(context);
-    final titleStyle = theme.textTheme.titleSmall?.copyWith(height: 1);
-    final modelStyle = theme.textTheme.labelMedium?.copyWith(height: 1);
-    // 顶栏保持默认高度：两行紧凑排布，只有大字号时按文字实际高度略微增高。
+    final titleStyle = QiaoyueTypography.serif(
+      fontSize: 18,
+      height: 24,
+      fontWeight: FontWeight.w600,
+      color: qy.ink,
+    );
+    final modelStyle = TextStyle(
+      fontSize: 12,
+      height: 16 / 12,
+      fontWeight: FontWeight.w400,
+      color: qy.ink2,
+    );
     final contentHeight =
-        scaler.scale(titleStyle?.fontSize ?? 16) * (titleStyle?.height ?? 1.4) +
-        scaler.scale(modelStyle?.fontSize ?? 12) *
-            (modelStyle?.height ?? 1.45) +
-        AppSpacing.xs * 2;
+        scaler.scale(18) * (24 / 18) + scaler.scale(12) * (16 / 12) + 8;
     final toolbarHeight = math.max(_defaultToolbarHeight, contentHeight);
-    // 已经有值就不再退回加载态：重新解析期间标题不闪。
     final modelLabel = selection.hasError
         ? '模型加载失败'
         : selection.value?.model ?? (selection.isLoading ? '正在读取模型…' : '未配置模型');
@@ -203,7 +208,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         if (didPop || (!_drawerOpen && !_selectionController.hasSelection)) {
           return;
         }
-        // 根页面的返回拦截按本地历史逐层关闭菜单、侧栏或消息选区。
         if (ModalRoute.of(context)?.willHandlePopInternally ?? false) {
           Navigator.of(context).pop();
         } else if (_drawerOpen) {
@@ -217,7 +221,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           backdropKey: _backdropKey,
           child: Scaffold(
             key: _scaffoldKey,
-            backgroundColor: colors.surface.withValues(alpha: 0),
+            backgroundColor: Colors.transparent,
             extendBodyBehindAppBar: true,
             drawerEnableOpenDragGesture: true,
             drawerEdgeDragWidth: screenWidth,
@@ -228,8 +232,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 settings: contentGestureSettings,
                 child: AppTopBar(
                   toolbarHeight: toolbarHeight,
-                  // 模型名用满标题槽：两侧留白收窄，长 id 在真实边界截断。
-                  titleSpacing: 0,
+                  titleSpacing: 4,
+                  showDivider: false,
                   automaticallyImplyLeading: false,
                   leading: IconButton(
                     tooltip: widget.projectId == null ? '打开侧栏' : '返回项目',
@@ -237,8 +241,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         ? _openDrawer
                         : () => context.pop(),
                     icon: widget.projectId == null
-                        ? AppMenuGlyph(open: _drawerOpen)
-                        : const Icon(LucideIcons.arrowLeft),
+                        ? QiaoyueDrawerMenuIcon(color: qy.ink)
+                        : Icon(LucideIcons.arrowLeft, size: 22, color: qy.ink),
                   ),
                   title: Tooltip(
                     message: '选择助手和模型',
@@ -246,16 +250,19 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       type: MaterialType.transparency,
                       child: InkWell(
                         key: const ValueKey('chat-model-picker'),
-                        borderRadius: AppRadius.smallAll,
+                        borderRadius: AppRadius.innerAll,
                         onTap: () => showModelPickerSheet(context),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 14),
-                              child: Row(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 4,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Flexible(
@@ -273,49 +280,44 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                   ),
                                 ],
                               ),
-                            ),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 16),
-                              child: Row(
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Flexible(
                                     child: Text(
                                       modelLabel,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: modelStyle?.copyWith(
+                                      style: modelStyle.copyWith(
                                         color: selection.hasError
-                                            ? colors.error
-                                            : colors.primary,
+                                            ? qy.err
+                                            : qy.ink2,
                                       ),
                                     ),
                                   ),
                                   if (current?.supportsReasoning == true &&
                                       current!.effort !=
                                           ReasoningEffort.off) ...[
-                                    // 推理等级仅在当前模型支持且开启时显示。
-                                    const SizedBox(width: AppSpacing.xs),
+                                    Text(' · ', style: modelStyle),
                                     Text(
                                       current.effort.label,
                                       key: const ValueKey(
                                         'chat-reasoning-effort',
                                       ),
                                       maxLines: 1,
-                                      style: modelStyle?.copyWith(
-                                        color: colors.onSurfaceVariant,
-                                      ),
+                                      style: modelStyle,
                                     ),
                                   ],
-                                  const SizedBox(width: AppSpacing.xs),
+                                  const SizedBox(width: 3),
                                   Icon(
                                     LucideIcons.chevronDown,
-                                    size: 16,
-                                    color: colors.primary,
+                                    size: 14,
+                                    color: qy.ink2,
                                   ),
                                 ],
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -325,12 +327,16 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       IconButton(
                         tooltip: '打开侧栏',
                         onPressed: _openDrawer,
-                        icon: AppMenuGlyph(open: _drawerOpen, size: 20),
+                        icon: QiaoyueDrawerMenuIcon(size: 20, color: qy.ink),
                       ),
                     if (workspaceId != null)
                       IconButton(
                         tooltip: projectId == null ? '会话工作区' : '项目文件',
-                        icon: const Icon(LucideIcons.folderOpen, size: 20),
+                        icon: Icon(
+                          LucideIcons.folderOpen,
+                          size: 20,
+                          color: qy.ink,
+                        ),
                         onPressed: () =>
                             context.push('/settings/workspaces/$workspaceId'),
                       ),
@@ -339,7 +345,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       onPressed: () => ref
                           .read(chatControllerProvider.notifier)
                           .startNewConversation(projectId: projectId),
-                      icon: const Icon(LucideIcons.squarePen, size: 20),
+                      icon: Icon(
+                        LucideIcons.squarePen,
+                        size: 20,
+                        color: qy.ink,
+                      ),
                     ),
                   ],
                 ),
@@ -349,7 +359,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               settings: contentGestureSettings,
               child: ConversationDrawer(
                 open: _drawerOpen,
-                width: math.min(screenWidth * 0.88, 400),
+                width: math.min(screenWidth * 0.85, 316),
                 onNewConversation: widget.projectId == null
                     ? null
                     : () => context.go('/'),
@@ -465,7 +475,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               top: appBarExtent,
                               child: RepaintBoundary(
                                 child: Material(
-                                  color: colors.surface,
+                                  color: qy.bg,
                                   child: _ReportSize(
                                     onChanged: _onRunBannerHeightChanged,
                                     child: const ChatRunBanner(),

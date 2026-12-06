@@ -10,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../data/models/attachment.dart';
 import 'attachment_chips.dart';
@@ -99,7 +100,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     final modeReady =
         !permissions.isLoading && !permissions.hasError && !savingMode;
     final selection = ref.watch(modelSelectionProvider);
-    final theme = Theme.of(context);
+    final qy = context.qy;
     final needsConfiguration =
         selection.hasError || (!selection.isLoading && selection.value == null);
     final field = TextField(
@@ -109,13 +110,10 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
       minLines: 1,
       maxLines: 5,
       textInputAction: TextInputAction.newline,
-      style: theme.textTheme.bodyLarge,
+      style: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink),
       decoration: InputDecoration(
         hintText: '输入消息…',
-        // 更透的玻璃上加强提示文字，避免背后内容降低对比度。
-        hintStyle: theme.textTheme.bodyLarge?.copyWith(
-          color: theme.colorScheme.onSurface,
-        ),
+        hintStyle: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink2),
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
@@ -126,6 +124,10 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
     final attachment = IconButton(
       key: const ValueKey('chat-attach'),
       tooltip: '附件',
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(44),
+        foregroundColor: qy.ink2,
+      ),
       onPressed: _submitting ? null : _showAttachmentSheet,
       icon: const Icon(LucideIcons.paperclip, size: 20),
     );
@@ -135,13 +137,13 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
             child: TextButton.icon(
               onPressed: () => context.push('/settings/providers'),
               style: TextButton.styleFrom(
-                foregroundColor: theme.colorScheme.onSurface,
+                foregroundColor: selection.hasError ? qy.err : qy.accent,
               ),
               icon: Icon(
                 selection.hasError
                     ? LucideIcons.circleAlert
                     : LucideIcons.slidersHorizontal,
-                size: 18,
+                size: 16,
               ),
               label: Text(
                 selection.hasError ? '检查配置' : '配置模型',
@@ -258,7 +260,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
           AppSpacing.m,
           AppSpacing.s,
           AppSpacing.m,
-          AppSpacing.xs,
+          AppSpacing.m,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -308,7 +310,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
           ..hideCurrentSnackBar()
           ..showSnackBar(
             buildAppSnackBar(
-              content: const Text('请先在设置中配置服务商与模型'),
+              content: const Text('尚未配置服务商与模型'),
               action: SnackBarAction(
                 label: '去配置',
                 onPressed: () => context.push('/settings/providers'),
@@ -329,7 +331,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
             attachments: attachments,
             onAccepted: () {
               if (!mounted) return;
-              // 明确的入库回执不依赖新会话 ID 接管与生成状态通知的先后。
               if (_controller.text == text) _controller.clear();
               final sentIds = attachments
                   .map((attachment) => attachment.id)
@@ -351,9 +352,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar> {
           ..hideCurrentSnackBar()
           ..showSnackBar(
             buildAppSnackBar(
-              content: Text(
-                error is Failure ? error.userMessage : '发送失败，请稍后重试',
-              ),
+              content: Text(error is Failure ? error.userMessage : '发送失败，稍后重试'),
             ),
           );
       }

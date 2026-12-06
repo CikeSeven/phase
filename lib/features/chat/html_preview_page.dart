@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -8,6 +9,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/logger.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
 
 /// 只预览打开时的代码快照，不跟随聊天流刷新或写回消息。
 class HtmlPreviewPage extends StatefulWidget {
@@ -112,7 +114,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
       if (mounted) {
         setState(() {
           _controller = null;
-          _error = '无法打开 HTML 预览，请检查系统 WebView 后重试';
+          _error = '无法打开 HTML 预览，检查系统 WebView 后重试';
           _loading = false;
         });
       }
@@ -142,18 +144,16 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
         ? Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(AppSpacing.xl),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(_error!, textAlign: TextAlign.center),
-                  if (widget.code != null) ...[
-                    const SizedBox(height: AppSpacing.l),
-                    FilledButton.tonal(
-                      onPressed: _opening ? null : _open,
-                      child: const Text('重试'),
-                    ),
-                  ],
-                ],
+              child: QiaoyueStatusBanner(
+                icon: LucideIcons.circleAlert,
+                title: _error!,
+                tone: QiaoyuePillTone.warning,
+                action: widget.code == null
+                    ? null
+                    : OutlinedButton(
+                        onPressed: _opening ? null : _open,
+                        child: const Text('重试'),
+                      ),
               ),
             ),
           )

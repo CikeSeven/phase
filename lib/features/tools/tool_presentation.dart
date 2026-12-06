@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
@@ -128,8 +129,8 @@ class ToolPresentation {
   /// 状态文案区分执行阶段与终态，不用“处理中”混淆成功和失败。
   static String statusLabel(ToolCallStatus status) => switch (status) {
     ToolCallStatus.prepared => '准备中',
-    ToolCallStatus.awaitingConfirmation => '等待确认',
-    ToolCallStatus.executing => '执行中',
+    ToolCallStatus.awaitingConfirmation => '等你确认',
+    ToolCallStatus.executing => '运行中',
     ToolCallStatus.succeeded => '已完成',
     ToolCallStatus.failed => '已失败',
     ToolCallStatus.rejected => '已拒绝',
@@ -137,14 +138,14 @@ class ToolPresentation {
   };
 
   static Color statusColor(BuildContext context, ToolCallStatus status) {
-    final colors = Theme.of(context).colorScheme;
+    final qy = context.qy;
     return switch (status) {
-      ToolCallStatus.succeeded => colors.tertiary,
-      ToolCallStatus.failed => colors.error,
-      ToolCallStatus.rejected || ToolCallStatus.cancelled => colors.outline,
+      ToolCallStatus.succeeded => qy.ink2,
+      ToolCallStatus.failed => qy.err,
+      ToolCallStatus.rejected || ToolCallStatus.cancelled => qy.ink2,
       ToolCallStatus.prepared ||
       ToolCallStatus.awaitingConfirmation ||
-      ToolCallStatus.executing => colors.primary,
+      ToolCallStatus.executing => qy.accent,
     };
   }
 

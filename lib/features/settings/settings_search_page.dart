@@ -1,0 +1,488 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_scaffold.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../chat/chat_providers.dart';
+import '../../../data/repositories/mcp_server_repository.dart';
+import '../../../data/repositories/provider_profile_repository.dart';
+import '../../../data/repositories/skill_repository.dart';
+import '../web_search/web_search_controller.dart';
+
+/// 巧月设置搜索页：跨全部设置项与动态配置项检索，支持同义词与茜色高亮。
+class SettingsSearchPage extends ConsumerStatefulWidget {
+  const SettingsSearchPage({super.key});
+
+  @override
+  ConsumerState<SettingsSearchPage> createState() => _SettingsSearchPageState();
+}
+
+class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
+  final _controller = TextEditingController();
+  String _query = '';
+
+  static const _synonymGroups = <List<String>>[
+    ['key', 'api key', 'apikey', '密钥', '令牌', '凭证', '凭据', 'token', 'bearer'],
+    ['主题', '外观', '浅色', '深色', '暗黑', '跟随系统', 'theme', 'dark', 'light'],
+    ['服务商', '模型', 'provider', 'model', 'openai', 'deepseek', 'claude', '千问'],
+    ['助手', '提示词', '人设', 'assistant', 'prompt'],
+    ['搜索', '网页搜索', '联网', '引擎', 'tavily', 'duckduckgo', 'bing', 'search'],
+    ['执行', '权限', '授权', 'shizuku', '无障碍', 'root', '命令', '设备'],
+    ['规则', '确认', '自动', '工具规则', '策略'],
+    ['通知', '提醒', '后台', '任务通知'],
+    ['工作区', '环境', 'ubuntu', 'linux', '沙盒', '依赖', '包', 'packages'],
+    ['mcp', '远程工具', 'stdio', 'http', '扩展'],
+    ['skills', '技能', '文档', '资源'],
+    ['记忆', '长期记忆', '偏好', 'memory'],
+    ['图像', '图片', '视频', '生图', '媒体', 'image', 'video'],
+    ['关于', '版本', '许可', '开源'],
+  ];
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  List<String> _expandTerms(String raw) {
+    final normalized = raw.trim().toLowerCase();
+    if (normalized.isEmpty) return const [];
+    final terms = <String>{normalized};
+    for (final group in _synonymGroups) {
+      if (group.any(
+        (token) => token.contains(normalized) || normalized.contains(token),
+      )) {
+        terms.addAll(group);
+      }
+    }
+    return terms.toList();
+  }
+
+  List<_SearchEntry> _buildEntries() {
+    final providers = ref.watch(providerProfilesProvider).value ?? const [];
+    final assistants = ref.watch(assistantsProvider).value ?? const [];
+    final mcpServers = ref.watch(mcpServersProvider).value ?? const [];
+    final skills = ref.watch(skillInstallationsProvider).value ?? const [];
+    final webSearch = ref.watch(webSearchControllerProvider).value?.settings;
+
+    final entries = <_SearchEntry>[
+      for (final p in providers) ...[
+        _SearchEntry(
+          icon: LucideIcons.cloud,
+          title: 'API Key',
+          breadcrumb: '服务商与模型 › ${p.name} › 凭证',
+          keywords: [
+            p.name,
+            p.baseUrl,
+            'api key',
+            '密钥',
+            '令牌',
+            '凭证',
+            'token',
+            '服务商',
+          ],
+          route: '/settings/providers/${p.id}',
+        ),
+        _SearchEntry(
+          icon: LucideIcons.cloud,
+          title: p.name,
+          breadcrumb: '服务商与模型 › ${p.models.length} 个模型',
+          keywords: [
+            p.name,
+            p.baseUrl,
+            '服务商',
+            '模型',
+            for (final m in p.models) m.id,
+            for (final m in p.models) m.label,
+          ],
+          route: '/settings/providers/${p.id}',
+        ),
+      ],
+      for (final m in mcpServers) ...[
+        _SearchEntry(
+          icon: LucideIcons.plug,
+          title: 'Bearer 凭据',
+          breadcrumb: 'MCP 服务 › ${m.profile.name} › 连接',
+          keywords: [
+            m.profile.name,
+            'bearer',
+            '凭据',
+            '凭证',
+            '密钥',
+            '令牌',
+            'token',
+            'mcp',
+          ],
+          route: '/settings/extensions/mcp/${m.profile.id}',
+        ),
+        _SearchEntry(
+          icon: LucideIcons.plug,
+          title: m.profile.name,
+          breadcrumb: '扩展 › MCP 服务',
+          keywords: [m.profile.name, 'mcp', '远程工具'],
+          route: '/settings/extensions/mcp/${m.profile.id}',
+        ),
+      ],
+      if (webSearch != null)
+        for (final profile in webSearch.profiles)
+          _SearchEntry(
+            icon: LucideIcons.globe,
+            title: '搜索服务密钥',
+            breadcrumb: '网页搜索 › ${profile.name}',
+            keywords: [profile.name, '密钥', '凭证', 'key', '搜索', '网页搜索'],
+            route: '/settings/web-search/${profile.id}',
+          ),
+      for (final assistant in assistants)
+        _SearchEntry(
+          icon: LucideIcons.bot,
+          title: assistant.name,
+          breadcrumb: '模型与助手 › 助手',
+          keywords: [assistant.name, '助手', '提示词'],
+          route: '/assistants/${assistant.id}',
+        ),
+      for (final skill in skills)
+        _SearchEntry(
+          icon: LucideIcons.bookOpen,
+          title: skill.snapshot.name,
+          breadcrumb: '扩展 › Skills',
+          keywords: [
+            skill.snapshot.name,
+            skill.snapshot.description,
+            'skills',
+            '技能',
+          ],
+          route: '/settings/extensions/skills/${skill.id}',
+        ),
+      const _SearchEntry(
+        icon: LucideIcons.cloud,
+        title: '服务商与模型',
+        breadcrumb: '设置 › 模型与助手',
+        keywords: ['服务商', '模型', 'api', 'base url', '密钥'],
+        route: '/settings/providers',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.bot,
+        title: '助手',
+        breadcrumb: '设置 › 模型与助手',
+        keywords: ['助手', '人设', '系统提示词'],
+        route: '/assistants',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.image,
+        title: '图像与视频',
+        breadcrumb: '设置 › 模型与助手',
+        keywords: ['图像', '图片', '视频', '生图', '媒体'],
+        route: '/settings/extensions',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.hand,
+        title: '执行与权限',
+        breadcrumb: '设置 › 执行与设备',
+        keywords: ['执行', '权限', 'shizuku', '无障碍', 'root', '通知', '任务通知'],
+        route: '/settings/execution',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.shield,
+        title: '工具规则',
+        breadcrumb: '设置 › 执行与设备',
+        keywords: ['工具规则', '确认', '自动允许', '拒绝', '策略'],
+        route: '/settings/execution/tool-rules',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.terminal,
+        title: '环境设置',
+        breadcrumb: '设置 › 工作区',
+        keywords: ['工作区', '环境', 'ubuntu', 'linux', '沙盒'],
+        route: '/settings/workspaces',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.package,
+        title: '依赖包管理',
+        breadcrumb: '设置 › 工作区 › 环境设置',
+        keywords: ['依赖', '包', '扩展包', 'python', 'node', 'packages'],
+        route: '/settings/workspaces/packages',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.plug,
+        title: 'MCP 服务',
+        breadcrumb: '设置 › 扩展',
+        keywords: ['mcp', '扩展', '工具', '服务器'],
+        route: '/settings/extensions/mcp',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.bookOpen,
+        title: 'Skills',
+        breadcrumb: '设置 › 扩展',
+        keywords: ['skills', '技能', '导入'],
+        route: '/settings/extensions/skills',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.globe,
+        title: '网页搜索',
+        breadcrumb: '设置 › 扩展',
+        keywords: ['网页搜索', '联网', '搜索引擎', '返回来源数'],
+        route: '/settings/web-search',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.bookmark,
+        title: '长期记忆',
+        breadcrumb: '设置 › 记忆',
+        keywords: ['记忆', '长期记忆', '偏好', '全局'],
+        route: '/settings/memories',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.palette,
+        title: '外观与主题',
+        breadcrumb: '设置 › 通用',
+        keywords: ['外观', '主题', '浅色', '深色', '跟随系统'],
+        route: '/settings/appearance',
+      ),
+      const _SearchEntry(
+        icon: LucideIcons.info,
+        title: '关于相月',
+        breadcrumb: '设置 › 通用 › 外观',
+        keywords: ['关于', '版本', '开源许可'],
+        route: '/settings/appearance',
+      ),
+    ];
+    return entries;
+  }
+
+  List<_SearchEntry> _filter(List<_SearchEntry> all) {
+    final trimmed = _query.trim();
+    if (trimmed.isEmpty) {
+      return all.where((e) => e.breadcrumb.startsWith('设置 ›')).take(8).toList();
+    }
+    final terms = _expandTerms(trimmed);
+    final results = <_SearchEntry>[];
+    for (final entry in all) {
+      final haystack =
+          '${entry.title} ${entry.breadcrumb} ${entry.keywords.join(' ')}'
+              .toLowerCase();
+      if (terms.any(haystack.contains)) {
+        results.add(entry);
+      }
+    }
+    return results;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final all = _buildEntries();
+    final matches = _filter(all);
+    final trimmed = _query.trim();
+
+    return AppScaffold(
+      title: '搜索设置',
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: [
+          QiaoyueSearchBar(
+            controller: _controller,
+            autofocus: true,
+            hintText: '搜索设置',
+            onChanged: (value) => setState(() => _query = value),
+            onClear: () => setState(() => _query = ''),
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              trimmed.isEmpty ? '常用入口' : '找到 ${matches.length} 项',
+              style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (matches.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+              decoration: BoxDecoration(
+                color: qy.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: qy.line),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    '未找到「$trimmed」相关设置',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '可尝试搜索「密钥」「主题」「权限」「工作区」等关键词。',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13, color: qy.ink2),
+                  ),
+                ],
+              ),
+            )
+          else
+            QiaoyueGroupedCard(
+              children: [
+                for (final item in matches)
+                  _SearchResultRow(
+                    entry: item,
+                    highlight: trimmed,
+                    onTap: () => context.push(item.route),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              '同义词也会匹配：「key」「令牌」「凭证」都能找到这些项。',
+              style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SearchEntry {
+  const _SearchEntry({
+    required this.icon,
+    required this.title,
+    required this.breadcrumb,
+    required this.keywords,
+    required this.route,
+  });
+
+  final IconData icon;
+  final String title;
+  final String breadcrumb;
+  final List<String> keywords;
+  final String route;
+}
+
+class _SearchResultRow extends StatelessWidget {
+  const _SearchResultRow({
+    required this.entry,
+    required this.highlight,
+    required this.onTap,
+  });
+
+  final _SearchEntry entry;
+  final String highlight;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: qy.user,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Icon(entry.icon, size: 18, color: qy.ink),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _HighlightedText(
+                      text: entry.title,
+                      query: highlight,
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 22 / 15,
+                        fontWeight: FontWeight.w500,
+                        color: qy.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    _HighlightedText(
+                      text: entry.breadcrumb,
+                      query: highlight,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 18 / 13,
+                        color: qy.ink2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HighlightedText extends StatelessWidget {
+  const _HighlightedText({
+    required this.text,
+    required this.query,
+    required this.style,
+  });
+
+  final String text;
+  final String query;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    if (query.isEmpty) return Text(text, style: style);
+    final qy = context.qy;
+    final lowerText = text.toLowerCase();
+    final lowerQuery = query.toLowerCase();
+    final index = lowerText.indexOf(lowerQuery);
+    if (index < 0) return Text(text, style: style);
+
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          if (index > 0) TextSpan(text: text.substring(0, index)),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                color: qy.halo,
+                borderRadius: BorderRadius.circular(3),
+              ),
+              child: Text(
+                text.substring(index, index + query.length),
+                style: style.copyWith(
+                  color: qy.accent,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          if (index + query.length < text.length)
+            TextSpan(text: text.substring(index + query.length)),
+        ],
+      ),
+    );
+  }
+}

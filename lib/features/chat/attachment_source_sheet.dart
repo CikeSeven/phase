@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-
-import '../../../core/widgets/app_option_sheet.dart';
-
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_interactive_surface.dart';
+import '../../../core/widgets/app_option_sheet.dart';
 
 enum AttachmentSource { camera, gallery, file }
 
@@ -35,8 +35,7 @@ class _AttachmentSourceSheetState extends State<AttachmentSourceSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final qy = context.qy;
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.75,
@@ -45,9 +44,9 @@ class _AttachmentSourceSheetState extends State<AttachmentSourceSheet> {
         top: false,
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(
-            AppSpacing.xl,
+            AppSpacing.page,
             0,
-            AppSpacing.xl,
+            AppSpacing.page,
             AppSpacing.xl,
           ),
           child: Column(
@@ -59,17 +58,25 @@ class _AttachmentSourceSheetState extends State<AttachmentSourceSheet> {
                   Expanded(
                     child: Semantics(
                       header: true,
-                      child: Text('添加附件', style: theme.textTheme.titleLarge),
+                      child: Text(
+                        '添加附件',
+                        style: QiaoyueTypography.serif(
+                          fontSize: 18,
+                          height: 26,
+                          fontWeight: FontWeight.w600,
+                          color: qy.ink,
+                        ),
+                      ),
                     ),
                   ),
                   IconButton(
                     tooltip: '关闭',
                     onPressed: () => _select(null),
-                    icon: const Icon(LucideIcons.x),
+                    icon: Icon(LucideIcons.x, size: 20, color: qy.ink2),
                   ),
                 ],
               ),
-              const SizedBox(height: AppSpacing.l),
+              const SizedBox(height: AppSpacing.m),
               LayoutBuilder(
                 builder: (context, constraints) {
                   final vertical =
@@ -83,7 +90,9 @@ class _AttachmentSourceSheetState extends State<AttachmentSourceSheet> {
                     ])
                       AppInteractiveSurface(
                         key: ValueKey('attach-${source.name}'),
-                        color: colors.primaryContainer.withValues(alpha: 0.55),
+                        color: qy.user,
+                        borderColor: qy.line,
+                        radius: AppRadius.card,
                         onTap: () => _select(source),
                         child: Padding(
                           padding: const EdgeInsets.all(AppSpacing.l),
@@ -91,11 +100,16 @@ class _AttachmentSourceSheetState extends State<AttachmentSourceSheet> {
                               ? Row(
                                   children: [
                                     _SourceIcon(icon),
-                                    const SizedBox(width: AppSpacing.l),
+                                    const SizedBox(width: AppSpacing.m),
                                     Expanded(
                                       child: Text(
                                         label,
-                                        style: theme.textTheme.titleSmall,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          height: 21 / 15,
+                                          fontWeight: FontWeight.w500,
+                                          color: qy.ink,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -104,11 +118,16 @@ class _AttachmentSourceSheetState extends State<AttachmentSourceSheet> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     _SourceIcon(icon),
-                                    const SizedBox(height: AppSpacing.m),
+                                    const SizedBox(height: AppSpacing.s),
                                     Text(
                                       label,
                                       textAlign: TextAlign.center,
-                                      style: theme.textTheme.titleSmall,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        height: 20 / 14,
+                                        fontWeight: FontWeight.w500,
+                                        color: qy.ink,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -145,11 +164,6 @@ class _SourceIcon extends StatelessWidget {
   final IconData icon;
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: Icon(
-      icon,
-      size: 24,
-      color: Theme.of(context).colorScheme.onPrimaryContainer,
-    ),
-  );
+  Widget build(BuildContext context) =>
+      ExcludeSemantics(child: Icon(icon, size: 22, color: context.qy.ink));
 }

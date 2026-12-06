@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../theme/app_spacing.dart';
 import '../theme/app_radius.dart';
+import '../theme/app_spacing.dart';
+import '../theme/qiaoyue_colors.dart';
 import 'app_card_dialog.dart';
 import 'app_interactive_surface.dart';
 
-/// 操作与多选列表共用的色面行；长标题、说明和大字自然增高。
+/// 巧月列表行：选中态使用 `sel` 底色与茜色勾选；未选态透明或指定底色。
 class AppListTile extends StatelessWidget {
   const AppListTile({
     required this.title,
@@ -31,24 +32,21 @@ class AppListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final fill =
-        color ??
-        (selected == true
-            ? colors.primaryContainer
-            : colors.surfaceContainerLow);
+    final qy = context.qy;
+    final fill = color ?? (selected == true ? qy.sel : qy.surface);
     final content = Padding(
-      padding: const EdgeInsets.all(AppSpacing.l),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.l,
+        vertical: AppSpacing.m,
+      ),
       child: Row(
         children: [
           if (selected != null) ...[
             ExcludeSemantics(
               child: Icon(
                 selected! ? LucideIcons.circleCheck : LucideIcons.circle,
-                color: selected!
-                    ? colors.onPrimaryContainer
-                    : colors.onSurfaceVariant,
+                size: 18,
+                color: selected! ? qy.accent : qy.outline,
               ),
             ),
             const SizedBox(width: AppSpacing.m),
@@ -63,20 +61,23 @@ class AppListTile extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 DefaultTextStyle.merge(
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: selected == true
-                        ? colors.onPrimaryContainer
-                        : colors.onSurface,
+                  style: TextStyle(
+                    fontSize: 15,
+                    height: 22 / 15,
+                    fontWeight: selected == true
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    color: qy.ink,
                   ),
                   child: title,
                 ),
                 if (subtitle != null) ...[
-                  const SizedBox(height: AppSpacing.xs),
+                  const SizedBox(height: 2),
                   DefaultTextStyle.merge(
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: selected == true
-                          ? colors.onPrimaryContainer
-                          : colors.onSurfaceVariant,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 18 / 13,
+                      color: qy.ink2,
                     ),
                     child: subtitle!,
                   ),
@@ -91,11 +92,18 @@ class AppListTile extends StatelessWidget {
         ],
       ),
     );
-    Widget surface(Widget child) => AppInteractiveSurface(
-      selected: selected,
-      onTap: onTap,
-      color: fill,
-      child: child,
+    Widget surface(Widget child) => DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: AppRadius.cardAll,
+        border: Border.all(color: qy.line),
+      ),
+      child: AppInteractiveSurface(
+        selected: selected,
+        onTap: onTap,
+        color: fill,
+        radius: AppRadius.card,
+        child: child,
+      ),
     );
     final tag = dialogTag;
     return tag == null
@@ -103,7 +111,7 @@ class AppListTile extends StatelessWidget {
         : AppCardDialogHero(
             tag: tag,
             color: fill,
-            radius: AppRadius.medium,
+            radius: AppRadius.card,
             surfaceBuilder: surface,
             child: content,
           );
