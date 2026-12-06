@@ -30,7 +30,6 @@ class AppScaffold extends StatelessWidget {
     this.maxBodyWidth = 720,
     this.showAppBarDivider = false,
     this.appBarBottom,
-    this.titleContent,
   }) : assert(maxBodyWidth > 0);
 
   final String title;
@@ -44,10 +43,6 @@ class AppScaffold extends StatelessWidget {
   final double maxBodyWidth;
   final bool showAppBarDivider;
   final PreferredSizeWidget? appBarBottom;
-
-  /// 替换顶栏默认的标题 / 副标题列（如设置首页的标题 + 搜索框）；
-  /// [title] 仍用于弹窗路由形态的标题。
-  final Widget? titleContent;
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +71,7 @@ class AppScaffold extends StatelessWidget {
     final subtitleStyle = theme.textTheme.bodySmall;
     final titleHeight =
         scaler.scale(titleStyle?.fontSize ?? 18) * (titleStyle?.height ?? 1.44);
-    final subtitleHeight = subtitle == null || titleContent != null
+    final subtitleHeight = subtitle == null
         ? 0.0
         : scaler.scale(subtitleStyle?.fontSize ?? 12) *
                   (subtitleStyle?.height ?? 1.5) +
@@ -96,29 +91,27 @@ class AppScaffold extends StatelessWidget {
           showDivider: showAppBarDivider,
           bottom: appBarBottom,
           actions: actions,
-          title:
-              titleContent ??
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: titleStyle,
-                  ),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: subtitleStyle?.copyWith(color: qy.ink2),
-                    ),
-                  ],
-                ],
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: titleStyle,
               ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: subtitleStyle?.copyWith(color: qy.ink2),
+                ),
+              ],
+            ],
+          ),
         ),
         body: SafeArea(
           top: false,

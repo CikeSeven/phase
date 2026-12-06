@@ -453,7 +453,10 @@ class QiaoyueSegmentedControl<T> extends StatelessWidget {
   }
 }
 
-/// 巧月 `code` 底搜索栏（高 44dp、圆角 12）；传入 `onTap` 时表现为按钮入口。
+/// 巧月 `track` 底搜索栏（高 44dp、圆角 12）；传入 `onTap` 时表现为按钮入口。
+///
+/// 不用 `code` 底：它与画布 `bg` 几乎同色，放在页面上辨认不出输入区域；
+/// `track` 在画布与 `surface`（侧栏、底板）上都能区分出来。
 class QiaoyueSearchBar extends StatelessWidget {
   const QiaoyueSearchBar({
     required this.hintText,
@@ -482,7 +485,7 @@ class QiaoyueSearchBar extends StatelessWidget {
         button: true,
         label: hintText,
         child: Material(
-          color: qy.code,
+          color: qy.track,
           borderRadius: AppRadius.controlAll,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -514,7 +517,7 @@ class QiaoyueSearchBar extends StatelessWidget {
     return Container(
       height: 44,
       decoration: BoxDecoration(
-        color: qy.code,
+        color: qy.track,
         borderRadius: AppRadius.controlAll,
       ),
       padding: const EdgeInsets.symmetric(horizontal: 14),

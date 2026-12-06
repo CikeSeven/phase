@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_top_bar.dart';
 import 'package:phase/features/settings/settings_page.dart';
 import 'package:phase/features/tools/tool.dart';
@@ -63,7 +64,7 @@ Future<_PushCounter> _openSettings(
 
 void main() {
   for (final dark in [false, true]) {
-    testWidgets('设置标题与搜索框位于顶栏，首页不再有就绪情况卡片 (${dark ? '深色' : '浅色'})', (
+    testWidgets('标题在顶栏，搜索框固定在顶栏下方且底色可辨认 (${dark ? '深色' : '浅色'})', (
       tester,
     ) async {
       await _openSettings(tester, dark: dark);
@@ -73,13 +74,32 @@ void main() {
         find.descendant(of: topBar, matching: find.text('设置')),
         findsOneWidget,
       );
+      expect(find.descendant(of: topBar, matching: _searchField), findsNothing);
+      final fieldRect = tester.getRect(_searchField);
       expect(
-        find.descendant(of: topBar, matching: _searchField),
-        findsOneWidget,
+        fieldRect.top,
+        greaterThanOrEqualTo(tester.getRect(topBar).bottom),
       );
       expect(find.text('就绪情况'), findsNothing);
       expect(find.textContaining('缺少的那一项'), findsNothing);
       expect(find.text('模型与助手'), findsOneWidget);
+
+      // 搜索框用 track 底，与画布、卡片表面都拉开差距，提示文字保持正文对比度。
+      final qy = tester.element(_searchField).qy;
+      final box = tester.widget<Container>(
+        find
+            .descendant(of: _searchField, matching: find.byType(Container))
+            .first,
+      );
+      expect((box.decoration! as BoxDecoration).color, qy.track);
+      expect(qy.track, isNot(qy.bg));
+      expect(_contrast(qy.ink2, qy.track), greaterThanOrEqualTo(4.5));
+
+      // 列表滚动时搜索框不跟随移走。
+      await tester.drag(find.text('模型与助手'), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_searchField), fieldRect);
+      expect(_searchField.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -88,16 +108,17 @@ void main() {
   testWidgets('点按搜索框原位进入搜索态，不推入新页面且不显示同义词提示', (tester) async {
     final observer = await _openSettings(tester);
     final pushesBefore = observer.pushes;
+    final fieldRect = tester.getRect(_searchField);
 
     await tester.tap(_searchField);
     await tester.pumpAndSettle();
 
     expect(observer.pushes, pushesBefore);
     expect(find.text('常用入口'), findsOneWidget);
-    // 分组列表离屏保留，搜索态下不可见。
+    // 分组列表离屏保留，搜索态下不可见；标题与搜索框都原位不动。
     expect(find.text('模型与助手'), findsNothing);
-    // 顶栏标题随搜索框展开完全收起。
-    expect(find.text('设置').hitTestable(), findsNothing);
+    expect(find.text('设置').hitTestable(), findsOneWidget);
+    expect(tester.getRect(_searchField), fieldRect);
 
     await tester.enterText(find.byType(TextField), '放行');
     await tester.pumpAndSettle();
@@ -150,4 +171,10 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+}
+
+double _contrast(Color foreground, Color background) {
+  final a = foreground.computeLuminance();
+  final b = background.computeLuminance();
+  return (a > b ? a + 0.05 : b + 0.05) / (a > b ? b + 0.05 : a + 0.05);
 }
