@@ -353,11 +353,13 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                     const SizedBox(height: 6),
                     Row(
                       children: [
-                        Text(
-                          '随每次请求发送给模型',
-                          style: TextStyle(fontSize: 12, color: qy.ink2),
+                        Expanded(
+                          child: Text(
+                            '随每次请求发送给模型',
+                            style: TextStyle(fontSize: 12, color: qy.ink2),
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         Text(
                           '${_promptController.text.length} 字',
                           style: TextStyle(
@@ -384,15 +386,15 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                                 onTap: _saving ? null : _pickDefaultModel,
                                 borderRadius: AppRadius.tagAll,
                                 child: Container(
-                                  height: 32,
                                   constraints: const BoxConstraints(
+                                    minHeight: 32,
                                     maxWidth: 160,
                                   ),
                                   padding: const EdgeInsets.fromLTRB(
                                     10,
-                                    0,
+                                    4,
                                     6,
-                                    0,
+                                    4,
                                   ),
                                   decoration: BoxDecoration(
                                     color: qy.code,

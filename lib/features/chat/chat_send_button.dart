@@ -69,12 +69,15 @@ class _ChatSendButtonState extends State<ChatSendButton>
     final fg = enabled ? qy.onInkBtn : qy.disFg;
     final colorDuration = _reduced ? Duration.zero : AppMotion.colorTransition;
 
-    return Tooltip(
-      message: widget.isGenerating ? '停止生成' : '发送',
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: widget.isGenerating ? '停止生成' : '发送',
+    final label = widget.isGenerating ? '停止生成' : '发送';
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
         child: AnimatedContainer(
           duration: colorDuration,
           curve: Curves.easeOut,

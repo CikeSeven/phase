@@ -21,8 +21,11 @@ class ChatInputSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final qy = context.qy;
     final reduced = AppMotion.reduce(context);
+    final duration = reduced ? Duration.zero : AppMotion.colorTransition;
+    // 聚焦时描边由 1dp 增至 1.5dp，内边距同步收缩 0.5dp 保持外框尺寸稳定不跳动。
+    final borderInset = focused ? 0.0 : 0.5;
     return AnimatedContainer(
-      duration: reduced ? Duration.zero : AppMotion.colorTransition,
+      duration: duration,
       curve: Curves.easeOut,
       decoration: BoxDecoration(
         color: qy.surface,
@@ -35,8 +38,15 @@ class ChatInputSurface extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Material(
         type: MaterialType.transparency,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(AppSpacing.m, 2, AppSpacing.m, 6),
+        child: AnimatedPadding(
+          duration: duration,
+          curve: Curves.easeOut,
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.m + borderInset,
+            2 + borderInset,
+            AppSpacing.m + borderInset,
+            6 + borderInset,
+          ),
           child: child,
         ),
       ),

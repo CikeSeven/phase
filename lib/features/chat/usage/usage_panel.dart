@@ -243,11 +243,11 @@ class RequestUsageTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return Container(
-      decoration: BoxDecoration(
-        color: qy.surface,
+    return Material(
+      color: qy.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: AppRadius.cardAll,
-        border: Border.all(color: qy.line),
+        side: BorderSide(color: qy.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: Theme(

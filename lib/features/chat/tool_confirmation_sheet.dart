@@ -347,33 +347,50 @@ class _MetaRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final largeText = MediaQuery.textScalerOf(context).scale(13) >= 20;
+    final labelText = Text(
+      label,
+      style: TextStyle(fontSize: 13, color: qy.ink2),
+    );
+    final valueStyle = mono
+        ? QiaoyueTypography.mono(fontSize: 12.5, height: 18, color: qy.ink)
+        : TextStyle(
+            fontSize: 13,
+            color: qy.ink,
+            fontFeatures: QiaoyueTypography.tabularFeatures,
+          );
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Text(label, style: TextStyle(fontSize: 13, color: qy.ink2)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              value,
-              key: valueKey,
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: mono
-                  ? QiaoyueTypography.mono(
-                      fontSize: 12.5,
-                      height: 18,
-                      color: qy.ink,
-                    )
-                  : TextStyle(
-                      fontSize: 13,
-                      color: qy.ink,
-                      fontFeatures: QiaoyueTypography.tabularFeatures,
-                    ),
-            ),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (largeText && constraints.maxWidth < 320) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                labelText,
+                const SizedBox(height: 2),
+                Text(value, key: valueKey, style: valueStyle),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Flexible(child: labelText),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  value,
+                  key: valueKey,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: valueStyle,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -653,15 +670,17 @@ class _CodeParameterBlock extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
             child: Row(
               children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: qy.ink2,
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink2,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 IconButton(
                   tooltip: '复制$label',
                   constraints: const BoxConstraints(
@@ -708,10 +727,11 @@ class _ConfirmationFooter extends StatelessWidget {
     final allowLabel = grantScope == PermissionGrantScope.run
         ? '允许本轮操作'
         : '允许一次';
+    final largeText = MediaQuery.textScalerOf(context).scale(14) >= 20;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= 340) {
+        if (constraints.maxWidth >= 340 && !largeText) {
           return Row(
             children: [
               OutlinedButton.icon(

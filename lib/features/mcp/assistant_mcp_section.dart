@@ -71,31 +71,36 @@ class AssistantMcpSection extends ConsumerWidget {
                   : QiaoyueGroupedCard(
                       children: [
                         for (final entry in servers)
-                          QiaoyueSettingsRow(
-                            key: ValueKey('mcp-enable-${entry.profile.id}'),
-                            icon: LucideIcons.plug,
-                            title: entry.profile.name,
-                            subtitle: entry.profile.deleting
-                                ? '正在删除'
-                                : !entry.profile.enabled
-                                ? '已停用'
-                                : entry.tools.isEmpty
-                                ? '尚无工具'
-                                : '${entry.tools.length} 个工具',
-                            showChevron: false,
-                            trailing: AppElasticSwitch(
-                              value: serverIds.contains(entry.profile.id),
-                              onChanged:
-                                  onChanged == null || entry.profile.deleting
-                                  ? null
-                                  : (enabled) => onChanged!({
-                                      for (final id in serverIds)
-                                        if (enabled || id != entry.profile.id)
-                                          id,
-                                      if (enabled) entry.profile.id,
-                                    }),
-                            ),
-                          ),
+                          () {
+                            final selected = serverIds.contains(
+                              entry.profile.id,
+                            );
+                            final canToggle =
+                                onChanged != null && !entry.profile.deleting;
+                            void toggle(bool enabled) => onChanged!({
+                              for (final id in serverIds)
+                                if (enabled || id != entry.profile.id) id,
+                              if (enabled) entry.profile.id,
+                            });
+                            return QiaoyueSettingsRow(
+                              key: ValueKey('mcp-enable-${entry.profile.id}'),
+                              icon: LucideIcons.plug,
+                              title: entry.profile.name,
+                              subtitle: entry.profile.deleting
+                                  ? '正在删除'
+                                  : !entry.profile.enabled
+                                  ? '已停用'
+                                  : entry.tools.isEmpty
+                                  ? '尚无工具'
+                                  : '${entry.tools.length} 个工具',
+                              showChevron: false,
+                              onTap: canToggle ? () => toggle(!selected) : null,
+                              trailing: AppElasticSwitch(
+                                value: selected,
+                                onChanged: canToggle ? toggle : null,
+                              ),
+                            );
+                          }(),
                       ],
                     ),
             ),

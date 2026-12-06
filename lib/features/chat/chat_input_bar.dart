@@ -264,21 +264,31 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                   send,
                 ],
               );
-        final actionHeight = needsConfiguration
-            ? (scaler.scale(14) * 1.25 + AppSpacing.xl).clamp(
-                AppControlStyle.mediumHeight,
-                double.infinity,
+        final usageHeight = math.max(
+          AppControlStyle.touchTarget,
+          scaler.scale(ContextUsageIndicator.diameter) + 8,
+        );
+        final modeHeight = needsConfiguration
+            ? math.max(
+                AppControlStyle.touchTarget,
+                scaler.scale(14) * 1.25 + AppSpacing.xl,
               )
-            : AppControlStyle.mediumHeight;
+            : math.max(
+                AppControlStyle.touchTarget,
+                scaler.scale(13) * (18 / 13) + 16,
+              );
+        final actionsHeight = stacked
+            ? AppControlStyle.touchTarget + math.max(modeHeight, usageHeight)
+            : math.max(
+                AppControlStyle.touchTarget,
+                math.max(modeHeight, usageHeight),
+              );
         final minimumHeight =
             math.max(
               AppControlStyle.touchTarget,
               scaler.scale(16) * 1.5 + _textPadding.vertical,
             ) +
-            actionHeight +
-            (stacked
-                ? math.max(48, scaler.scale(ContextUsageIndicator.diameter) + 8)
-                : 0);
+            actionsHeight;
         return SingleChildScrollView(
           // 极短可用高度时优先保留底部操作，输入内容仍可向上滚动。
           reverse: true,
@@ -351,12 +361,15 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                 onExpansionActiveChanged: widget.onJobsExpansionActiveChanged,
               ),
             ),
-            RepaintBoundary(
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _focused,
-                child: composerBody,
-                builder: (context, isFocused, child) =>
-                    ChatInputSurface(focused: isFocused, child: child!),
+            // 让输入表面接收外层最大高度约束，短视口或大字号键盘下由内部滚动承接不溢出。
+            Flexible(
+              child: RepaintBoundary(
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _focused,
+                  child: composerBody,
+                  builder: (context, isFocused, child) =>
+                      ChatInputSurface(focused: isFocused, child: child!),
+                ),
               ),
             ),
           ],

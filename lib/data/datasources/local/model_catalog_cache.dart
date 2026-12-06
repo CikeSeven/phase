@@ -117,11 +117,15 @@ Future<ModelCatalog> modelCatalog(Ref ref) async {
     // 缓存目录不可用或读取失败仍可使用内置快照。
   }
   try {
-    final text = await rootBundle.loadString('assets/models_catalog.json');
-    final catalog = await compute(ModelCatalog.tryParse, text);
+    final data = await rootBundle.load('assets/models_catalog.json');
+    final bytes = Uint8List.sublistView(data);
+    final catalog = await compute(_parseBundledCatalog, bytes);
     return catalog ?? ModelCatalog.empty;
   } on Object {
     // 资产缺失/损坏 → 空目录，全部走本地默认。
     return ModelCatalog.empty;
   }
 }
+
+ModelCatalog? _parseBundledCatalog(Uint8List bytes) =>
+    ModelCatalog.tryParse(utf8.decode(bytes));

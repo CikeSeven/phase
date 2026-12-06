@@ -42,7 +42,7 @@ class AppInteractiveSurface extends StatelessWidget {
       duration: reduced ? Duration.zero : AppMotion.effects,
       curve: Curves.easeOutCubic,
       builder: (context, resolvedColor, child) => Material(
-        color: resolvedColor,
+        color: reduced ? fill : resolvedColor,
         shape: borderColor == null
             ? RoundedRectangleBorder(borderRadius: borderRadius)
             : RoundedRectangleBorder(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_radius.dart';
+import '../theme/brand_colors.dart';
 import '../theme/qiaoyue_colors.dart';
 
 /// 语义色调：常规（轨道/墨）、就绪（苔）、强调（茜）、提示/危险（赭）。
@@ -81,7 +82,10 @@ class AppBadge extends StatelessWidget {
   return switch (tone) {
     AppTone.primary => (container: qy.track, onContainer: qy.ink),
     AppTone.teal => (container: qy.readyBg, onContainer: qy.ready),
-    AppTone.lavender => (container: qy.halo, onContainer: qy.accent),
+    AppTone.lavender => (
+      container: qy.halo,
+      onContainer: context.brandColors.onLavenderContainer,
+    ),
     AppTone.gold => (container: qy.errBg, onContainer: qy.err),
     AppTone.error => (container: qy.errBg, onContainer: qy.err),
   };

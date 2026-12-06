@@ -140,20 +140,51 @@ class _ProviderModelEditorState extends State<ProviderModelEditor> {
               ),
             )
           else
-            SliverToBoxAdapter(
-              child: QiaoyueGroupedCard(
-                children: [
-                  for (final model in models)
-                    _ModelRow(
-                      key: ValueKey('provider-model-${model.id}'),
-                      presetId: widget.presetId,
-                      model: model,
-                      enabled: widget.enabled,
-                      onModelChanged: widget.onModelChanged,
-                      onRemove: widget.onRemove,
+            SliverList.builder(
+              itemCount: models.length,
+              itemBuilder: (context, index) {
+                final model = models[index];
+                final isFirst = index == 0;
+                final isLast = index == models.length - 1;
+                final radius = BorderRadius.vertical(
+                  top: isFirst ? AppRadius.panelAll.topLeft : Radius.zero,
+                  bottom: isLast ? AppRadius.panelAll.bottomLeft : Radius.zero,
+                );
+                final side = BorderSide(color: qy.line);
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: qy.surface,
+                    borderRadius: radius,
+                    border: Border(
+                      left: side,
+                      right: side,
+                      top: isFirst ? side : BorderSide.none,
+                      bottom: isLast ? side : BorderSide.none,
                     ),
-                ],
-              ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: radius,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (!isFirst) const QiaoyueDashedDivider(),
+                          _ModelRow(
+                            key: ValueKey('provider-model-${model.id}'),
+                            presetId: widget.presetId,
+                            model: model,
+                            enabled: widget.enabled,
+                            onModelChanged: widget.onModelChanged,
+                            onRemove: widget.onRemove,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
           SliverToBoxAdapter(
             child: Padding(
@@ -307,8 +338,11 @@ class _ModelRowState extends ConsumerState<_ModelRow> {
                         onTap: widget.enabled ? _editLimits : null,
                         borderRadius: AppRadius.tagAll,
                         child: Container(
-                          height: 22,
-                          padding: const EdgeInsets.symmetric(horizontal: 7),
+                          constraints: const BoxConstraints(minHeight: 22),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: qy.tag,
                             borderRadius: AppRadius.tagAll,
@@ -316,13 +350,17 @@ class _ModelRowState extends ConsumerState<_ModelRow> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                windowLabel,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: qy.ink3,
-                                  fontFeatures:
-                                      QiaoyueTypography.tabularFeatures,
+                              Flexible(
+                                child: Text(
+                                  windowLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: qy.ink3,
+                                    fontFeatures:
+                                        QiaoyueTypography.tabularFeatures,
+                                  ),
                                 ),
                               ),
                               if (widget.enabled) ...[
@@ -384,24 +422,30 @@ class _MiniToggleTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return InkWell(
-      onTap: enabled ? onTap : null,
-      borderRadius: AppRadius.tagAll,
-      child: Container(
-        height: 22,
-        padding: const EdgeInsets.symmetric(horizontal: 7),
-        decoration: BoxDecoration(
-          color: active ? qy.tag : Colors.transparent,
-          borderRadius: AppRadius.tagAll,
-          border: active ? null : Border.all(color: qy.line),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: active ? FontWeight.w500 : FontWeight.w400,
-            color: active ? qy.ink3 : qy.ink2.withValues(alpha: 0.7),
+    return Semantics(
+      button: onTap != null,
+      selected: active,
+      toggled: onTap != null ? active : null,
+      enabled: enabled && onTap != null,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: AppRadius.tagAll,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 22),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: active ? qy.tag : Colors.transparent,
+            borderRadius: AppRadius.tagAll,
+            border: active ? null : Border.all(color: qy.line),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+              color: active ? qy.ink3 : qy.ink2.withValues(alpha: 0.7),
+            ),
           ),
         ),
       ),

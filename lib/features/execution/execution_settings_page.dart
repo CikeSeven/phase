@@ -387,7 +387,6 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
           data: (value) {
             final capabilities = value.capabilities.value;
             final accessibilityGranted = capabilities?.accessibilityConnected;
-            final notificationsGranted = capabilities?.notificationsAllowed;
 
             final cmdState = cmdAsync.value;
             final shizukuStatus = cmdState?.statuses
@@ -651,19 +650,44 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       title: '任务通知',
                       subtitle: '后台任务完成或需要确认时提醒',
                       showChevron: false,
-                      trailing: Semantics(
-                        key: const ValueKey('notifications-permission-status'),
-                        liveRegion: true,
-                        label: notificationsGranted == true ? '已授权' : '未授权',
-                        child: AppElasticSwitch(
-                          value: notificationsGranted ?? false,
-                          onChanged: _busy
-                              ? null
-                              : (_) => _action(
-                                  () => controller.openPermission(
-                                    PermissionScreen.notifications,
+                      trailing: value.capabilities.when(
+                        loading: () => Semantics(
+                          key: const ValueKey(
+                            'notifications-permission-status',
+                          ),
+                          liveRegion: true,
+                          child: const QiaoyueStatusPill(
+                            label: '读取中…',
+                            tone: QiaoyuePillTone.neutral,
+                            showDot: false,
+                          ),
+                        ),
+                        error: (_, _) => Semantics(
+                          key: const ValueKey(
+                            'notifications-permission-status',
+                          ),
+                          liveRegion: true,
+                          child: const QiaoyueStatusPill(
+                            label: '读取失败',
+                            tone: QiaoyuePillTone.warning,
+                          ),
+                        ),
+                        data: (caps) => Semantics(
+                          key: const ValueKey(
+                            'notifications-permission-status',
+                          ),
+                          liveRegion: true,
+                          label: caps.notificationsAllowed ? '已授权' : '未授权',
+                          child: AppElasticSwitch(
+                            value: caps.notificationsAllowed,
+                            onChanged: _busy
+                                ? null
+                                : (_) => _action(
+                                    () => controller.openPermission(
+                                      PermissionScreen.notifications,
+                                    ),
                                   ),
-                                ),
+                          ),
                         ),
                       ),
                       onTap: _busy
@@ -744,15 +768,16 @@ class _AccessibilityGuideSheet extends StatelessWidget {
               isLast: i == steps.length - 1,
             ),
           const SizedBox(height: 18),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               OutlinedButton(
                 style: AppControlStyle.secondaryOutlined(context),
                 onPressed: () => Navigator.of(context).pop(false),
                 child: const Text('稍后'),
               ),
-              const SizedBox(width: 8),
               FilledButton(
                 style: AppControlStyle.inkPrimary(context),
                 onPressed: () => Navigator.of(context).pop(true),

@@ -38,6 +38,7 @@ import '../tools/tool.dart';
 import '../tools/tool_registry.dart';
 import 'active_conversation.dart';
 import 'conversation_providers.dart';
+import 'conversation_title_generator.dart';
 import 'model_retry.dart';
 part 'chat_providers.g.dart';
 
@@ -219,5 +220,16 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
     buildProvider: ref.watch(aiProviderFactoryProvider),
     retryPolicy: ref.watch(modelRetryPolicyProvider),
     contexts: await ref.watch(chatContextCoordinatorProvider.future),
+  );
+}
+
+/// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
+@Riverpod(keepAlive: true)
+Future<ConversationTitleGenerator?> conversationTitleGenerator(Ref ref) async {
+  return ConversationTitleGenerator(
+    conversations: await ref.watch(conversationRepositoryProvider.future),
+    requests: await ref.watch(modelRequestRepositoryProvider.future),
+    keys: ref.watch(secureKeyStorageProvider),
+    buildProvider: ref.watch(aiProviderFactoryProvider),
   );
 }

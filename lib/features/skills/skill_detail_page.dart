@@ -177,6 +177,16 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                         title: '启用 Skill',
                         subtitle: '助手仍需单独选择；停用后立即停止后续读取',
                         showChevron: false,
+                        onTap: _busy || entry.deleting
+                            ? null
+                            : () => _operate(
+                                () => ref
+                                    .read(
+                                      skillControllerProvider(widget.id)
+                                          .notifier,
+                                    )
+                                    .setEnabled(!entry.enabled),
+                              ),
                         trailing: AppElasticSwitch(
                           value: entry.enabled,
                           onChanged: _busy || entry.deleting

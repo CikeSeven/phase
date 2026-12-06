@@ -38,7 +38,10 @@ abstract final class AppTheme {
       primary: qy.accent,
       onPrimary: qy.onAccent,
       primaryContainer: qy.halo,
-      onPrimaryContainer: qy.accent,
+      // 浅色茜晕底上使用略深的茜色，保证小字号标签与容器文字满足 WCAG AA ≥ 4.5:1 对比度。
+      onPrimaryContainer: brightness == Brightness.light
+          ? brandColors.onLavenderContainer
+          : qy.accent,
       secondary: qy.ink,
       onSecondary: qy.onInkBtn,
       secondaryContainer: qy.track,
@@ -340,15 +343,12 @@ abstract final class AppTheme {
           textStyle: WidgetStatePropertyAll(text.labelLarge),
         ),
       ),
-      iconButtonTheme: IconButtonThemeData(
+      iconButtonTheme: const IconButtonThemeData(
         style: ButtonStyle(
-          minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
-          padding: const WidgetStatePropertyAll(EdgeInsets.all(10)),
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) =>
-                states.contains(WidgetState.disabled) ? qy.disFg : qy.ink,
-          ),
-          shape: const WidgetStatePropertyAll(
+          minimumSize: WidgetStatePropertyAll(Size(44, 44)),
+          padding: WidgetStatePropertyAll(EdgeInsets.all(10)),
+          // 不在主题级强写 foregroundColor，以免覆盖 IconButton.filled 的 onPrimary 导致浅/深色对比度不足。
+          shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(borderRadius: AppRadius.controlAll),
           ),
           animationDuration: AppMotion.effects,

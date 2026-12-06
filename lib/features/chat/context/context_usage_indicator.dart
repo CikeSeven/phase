@@ -388,24 +388,26 @@ class _Metric extends StatelessWidget {
     final qy = context.qy;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 12.5, color: qy.ink2),
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 2,
+          children: [
+            Text(label, style: TextStyle(fontSize: 12.5, color: qy.ink2)),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: qy.ink,
+                fontFeatures: QiaoyueTypography.tabularFeatures,
+              ),
             ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: qy.ink,
-              fontFeatures: QiaoyueTypography.tabularFeatures,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
