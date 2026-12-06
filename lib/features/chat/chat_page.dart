@@ -26,6 +26,7 @@ import '../../../data/models/reasoning_effort.dart';
 import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
 import 'chat_controller.dart';
+import 'chat_drawer_push_back.dart';
 import 'chat_empty_state.dart';
 import 'chat_horizontal_drag_priority.dart';
 import 'chat_input_bar.dart';
@@ -79,6 +80,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _composerExtent = ValueNotifier<double>(0);
   final _runBannerExtent = ValueNotifier<double>(0);
   final _composerExtentSuspended = ValueNotifier<bool>(false);
+  final _drawerPushBack = ChatDrawerPushBackController();
   bool _drawerOpen = false;
   bool _drawerHasOpenedOnce = false;
   bool _drawerAnimateIntro = false;
@@ -113,6 +115,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _composerExtent.dispose();
     _runBannerExtent.dispose();
     _composerExtentSuspended.dispose();
+    _drawerPushBack.dispose();
     super.dispose();
   }
 
@@ -123,6 +126,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   void _onDrawerChanged(bool isOpen) {
     // 侧栏收起时框架会把焦点按历史恢复到输入框（键盘误弹），开关时都主动释放。
     FocusManager.instance.primaryFocus?.unfocus();
+    // 系统返回等非触摸关闭也要让推压卡片逐帧跟随侧栏复原。
+    _drawerPushBack.wake();
     if (_drawerOpen != isOpen) {
       setState(() {
         _drawerOpen = isOpen;
@@ -241,325 +246,350 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       child: AppBackground(
         child: BackdropGroup(
           backdropKey: _backdropKey,
-          child: Scaffold(
-            key: _scaffoldKey,
-            backgroundColor: Colors.transparent,
-            extendBodyBehindAppBar: true,
-            drawerEnableOpenDragGesture: true,
-            drawerEdgeDragWidth: screenWidth,
-            onDrawerChanged: _onDrawerChanged,
-            appBar: PreferredSize(
-              preferredSize: Size.fromHeight(toolbarHeight),
-              child: _ChatContentGestureSettings(
-                settings: contentGestureSettings,
-                child: AppTopBar(
-                  toolbarHeight: toolbarHeight,
-                  titleSpacing: 4,
-                  showDivider: false,
-                  automaticallyImplyLeading: false,
-                  leading: IconButton(
-                    tooltip: widget.projectId == null ? '打开侧栏' : '返回项目',
-                    onPressed: widget.projectId == null
-                        ? _openDrawer
-                        : () => context.pop(),
-                    icon: widget.projectId == null
-                        ? QiaoyueDrawerMenuIcon(color: qy.ink)
-                        : Icon(LucideIcons.arrowLeft, size: 22, color: qy.ink),
-                  ),
-                  title: Tooltip(
-                    message: '选择助手和模型',
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        key: const ValueKey('chat-model-picker'),
-                        borderRadius: AppRadius.innerAll,
-                        onTap: () => showModelPickerSheet(context),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 4,
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Row(
+          child: ChatDrawerPushBackScope(
+            controller: _drawerPushBack,
+            child: Scaffold(
+              key: _scaffoldKey,
+              backgroundColor: Colors.transparent,
+              extendBodyBehindAppBar: true,
+              drawerEnableOpenDragGesture: true,
+              drawerEdgeDragWidth: screenWidth,
+              onDrawerChanged: _onDrawerChanged,
+              appBar: PreferredSize(
+                preferredSize: Size.fromHeight(toolbarHeight),
+                child: ChatDrawerPushBackSurface.topBar(
+                  controller: _drawerPushBack,
+                  child: _ChatContentGestureSettings(
+                    settings: contentGestureSettings,
+                    child: AppTopBar(
+                      toolbarHeight: toolbarHeight,
+                      titleSpacing: 4,
+                      showDivider: false,
+                      automaticallyImplyLeading: false,
+                      leading: IconButton(
+                        tooltip: widget.projectId == null ? '打开侧栏' : '返回项目',
+                        onPressed: widget.projectId == null
+                            ? _openDrawer
+                            : () => context.pop(),
+                        icon: widget.projectId == null
+                            ? QiaoyueDrawerMenuIcon(color: qy.ink)
+                            : Icon(
+                                LucideIcons.arrowLeft,
+                                size: 22,
+                                color: qy.ink,
+                              ),
+                      ),
+                      title: Tooltip(
+                        message: '选择助手和模型',
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            key: const ValueKey('chat-model-picker'),
+                            borderRadius: AppRadius.innerAll,
+                            onTap: () => showModelPickerSheet(context),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
+                              ),
+                              child: Column(
                                 mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Flexible(
-                                    child: Text(
-                                      widget.projectId == null
-                                          ? assistantName
-                                          : project?.value?.name ?? '项目会话',
-                                      key: const ValueKey(
-                                        'chat-assistant-name',
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          widget.projectId == null
+                                              ? assistantName
+                                              : project?.value?.name ?? '项目会话',
+                                          key: const ValueKey(
+                                            'chat-assistant-name',
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: titleStyle,
+                                        ),
                                       ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: titleStyle,
-                                    ),
+                                    ],
+                                  ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          modelLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: modelStyle.copyWith(
+                                            color: selection.hasError
+                                                ? qy.err
+                                                : qy.ink2,
+                                          ),
+                                        ),
+                                      ),
+                                      if (current?.supportsReasoning == true &&
+                                          current!.effort !=
+                                              ReasoningEffort.off) ...[
+                                        Text(' · ', style: modelStyle),
+                                        Text(
+                                          current.effort.label,
+                                          key: const ValueKey(
+                                            'chat-reasoning-effort',
+                                          ),
+                                          maxLines: 1,
+                                          style: modelStyle,
+                                        ),
+                                      ],
+                                      const SizedBox(width: 3),
+                                      Icon(
+                                        LucideIcons.chevronDown,
+                                        size: 14,
+                                        color: qy.ink2,
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      modelLabel,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: modelStyle.copyWith(
-                                        color: selection.hasError
-                                            ? qy.err
-                                            : qy.ink2,
-                                      ),
-                                    ),
-                                  ),
-                                  if (current?.supportsReasoning == true &&
-                                      current!.effort !=
-                                          ReasoningEffort.off) ...[
-                                    Text(' · ', style: modelStyle),
-                                    Text(
-                                      current.effort.label,
-                                      key: const ValueKey(
-                                        'chat-reasoning-effort',
-                                      ),
-                                      maxLines: 1,
-                                      style: modelStyle,
-                                    ),
-                                  ],
-                                  const SizedBox(width: 3),
-                                  Icon(
-                                    LucideIcons.chevronDown,
-                                    size: 14,
-                                    color: qy.ink2,
-                                  ),
-                                ],
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
+                      actions: [
+                        if (widget.projectId != null)
+                          IconButton(
+                            tooltip: '打开侧栏',
+                            onPressed: _openDrawer,
+                            icon: QiaoyueDrawerMenuIcon(
+                              size: 20,
+                              color: qy.ink,
+                            ),
+                          ),
+                        if (workspaceId != null || customWorkingDir != null)
+                          IconButton(
+                            tooltip: customWorkingDir != null
+                                ? '当前工作区'
+                                : (projectId == null ? '会话工作区' : '项目文件'),
+                            icon: Icon(
+                              LucideIcons.folderOpen,
+                              size: 20,
+                              color: customWorkingDir != null
+                                  ? qy.accent
+                                  : qy.ink,
+                            ),
+                            onPressed: () {
+                              final id = workspaceId ?? 'custom';
+                              final route = customWorkingDir == null
+                                  ? '/settings/workspaces/$id'
+                                  : Uri(
+                                      path: '/settings/workspaces/$id',
+                                      queryParameters: {
+                                        'cwd': customWorkingDir,
+                                      },
+                                    ).toString();
+                              context.push(route);
+                            },
+                          ),
+                        IconButton(
+                          tooltip: '新会话',
+                          onPressed: () => ref
+                              .read(chatControllerProvider.notifier)
+                              .startNewConversation(projectId: projectId),
+                          icon: Icon(
+                            LucideIcons.squarePen,
+                            size: 20,
+                            color: qy.ink,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  actions: [
-                    if (widget.projectId != null)
-                      IconButton(
-                        tooltip: '打开侧栏',
-                        onPressed: _openDrawer,
-                        icon: QiaoyueDrawerMenuIcon(size: 20, color: qy.ink),
-                      ),
-                    if (workspaceId != null || customWorkingDir != null)
-                      IconButton(
-                        tooltip: customWorkingDir != null
-                            ? '当前工作区'
-                            : (projectId == null ? '会话工作区' : '项目文件'),
-                        icon: Icon(
-                          LucideIcons.folderOpen,
-                          size: 20,
-                          color: customWorkingDir != null ? qy.accent : qy.ink,
-                        ),
-                        onPressed: () {
-                          final id = workspaceId ?? 'custom';
-                          final route = customWorkingDir == null
-                              ? '/settings/workspaces/$id'
-                              : Uri(
-                                  path: '/settings/workspaces/$id',
-                                  queryParameters: {'cwd': customWorkingDir},
-                                ).toString();
-                          context.push(route);
-                        },
-                      ),
-                    IconButton(
-                      tooltip: '新会话',
-                      onPressed: () => ref
-                          .read(chatControllerProvider.notifier)
-                          .startNewConversation(projectId: projectId),
-                      icon: Icon(
-                        LucideIcons.squarePen,
-                        size: 20,
-                        color: qy.ink,
-                      ),
-                    ),
-                  ],
                 ),
               ),
-            ),
-            drawer: _ChatContentGestureSettings(
-              settings: contentGestureSettings,
-              child: ConversationDrawer(
-                open: _drawerOpen,
-                animateIntro: _drawerAnimateIntro,
-                width: math.min(screenWidth * 0.85, 316),
-                onNewConversation: widget.projectId == null
-                    ? null
-                    : () => context.go('/'),
-                onOpenConversation: _openOrdinaryConversation,
-                onDuplicatedConversation: widget.projectId == null
-                    ? null
-                    : (_) => context.go('/'),
-                onOpenProject: (id) async {
-                  ref
-                      .read(sidebarModeControllerProvider.notifier)
-                      .select(SidebarMode.projects);
-                  if (widget.projectId == null) {
-                    await openProjectPage(context, ref, id);
-                  } else {
-                    final router = GoRouter.of(context);
-                    router.pop();
-                    if (id != widget.projectId) {
-                      router.push<void>('/projects/$id');
-                    }
-                  }
-                },
-              ),
-            ),
-            body: _ChatContentGestureSettings(
-              settings: contentGestureSettings,
-              child: ChatHorizontalDragRegion(
-                child: SafeArea(
-                  top: false,
-                  bottom: false,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      // Scaffold 把包含系统安全区的实际顶栏高度注入 body 的 top padding。
-                      final bodyPadding = MediaQuery.paddingOf(context);
-                      final appBarExtent = bodyPadding.top;
-                      final minComposerHeight =
-                          scaler.scale(16) * 1.5 + 96 + bodyPadding.bottom;
-                      final composerWidget = _ReportSize(
-                        onChanged: _onComposerHeightChanged,
-                        suspended: _composerExtentSuspended,
-                        child: ChatInputBar(
-                          onJobsExpansionActiveChanged:
-                              _onJobsExpansionActiveChanged,
-                        ),
-                      );
-                      return MediaQuery.removePadding(
-                        context: context,
-                        removeTop: true,
-                        // 留白在滚动内容内，而非视口外；消息能经过顶栏和输入栏的磨砂底。
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: AnimatedSwitcher(
-                                duration: AppMotion.reduce(context)
-                                    ? Duration.zero
-                                    : AppMotion.contentRise,
-                                reverseDuration: Duration.zero,
-                                switchInCurve: Curves.linear,
-                                transitionBuilder: _conversationTransition,
-                                layoutBuilder: (current, _) =>
-                                    current ?? const SizedBox.shrink(),
-                                child:
-                                    project != null &&
-                                        (project.isLoading ||
-                                            project.hasError ||
-                                            project.value == null)
-                                    ? _DynamicEdgePadding(
-                                        baseTop: appBarExtent,
-                                        extraTop: _runBannerExtent,
-                                        bottom: _composerExtent,
-                                        child: project.isLoading
-                                            ? const Center(
-                                                child: AppLoadingIndicator(),
-                                              )
-                                            : AppEmptyState(
-                                                icon: LucideIcons.folder,
-                                                title: '无法读取项目',
-                                                message:
-                                                    project.error is Failure
-                                                    ? (project.error as Failure)
-                                                          .userMessage
-                                                    : '项目已不存在或暂时无法读取',
-                                                action: TextButton(
-                                                  onPressed: () =>
-                                                      ref.invalidate(
-                                                        projectProvider(
-                                                          projectId!,
-                                                        ),
-                                                      ),
-                                                  child: const Text('重试'),
-                                                ),
-                                              ),
-                                      )
-                                    : conversationId == null
-                                    ? _DynamicEmptyState(
-                                        projectName: project?.value?.name,
-                                        baseTop: appBarExtent,
-                                        extraTop: _runBannerExtent,
-                                        bottom: _composerExtent,
-                                      )
-                                    : _ConversationMessages(
-                                        key: ValueKey(conversationId),
-                                        conversationId: conversationId,
-                                        projectName: project?.value?.name,
-                                        baseTopPadding: appBarExtent,
-                                        runBannerExtent: _runBannerExtent,
-                                        composerExtent: _composerExtent,
-                                      ),
-                              ),
-                            ),
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              top: appBarExtent,
-                              child: RepaintBoundary(
-                                child: Material(
-                                  color: qy.bg,
-                                  child: _ReportSize(
-                                    onChanged: _onRunBannerHeightChanged,
-                                    child: const ChatRunBanner(),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              child: Visibility(
-                                visible:
-                                    project == null ||
-                                    (!project.isLoading &&
-                                        !project.hasError &&
-                                        project.value != null),
-                                maintainState: true,
-                                child: Center(
-                                  child: ValueListenableBuilder<double>(
-                                    valueListenable: _runBannerExtent,
-                                    child: composerWidget,
-                                    builder: (_, bannerExtent, child) {
-                                      final availableHeight = math.max(
-                                        0.0,
-                                        constraints.maxHeight -
-                                            (appBarExtent + bannerExtent),
-                                      );
-                                      final composerHeight = math.min(
-                                        availableHeight,
-                                        math.max(
-                                          minComposerHeight,
-                                          availableHeight * 0.85,
-                                        ),
-                                      );
-                                      return ConstrainedBox(
-                                        constraints: BoxConstraints(
-                                          maxWidth: _contentMaxWidth,
-                                          maxHeight: composerHeight,
-                                        ),
-                                        child: child,
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
+              drawer: _ChatContentGestureSettings(
+                settings: contentGestureSettings,
+                child: ChatDrawerPushBackProbe(
+                  controller: _drawerPushBack,
+                  child: ConversationDrawer(
+                    open: _drawerOpen,
+                    animateIntro: _drawerAnimateIntro,
+                    width: math.min(screenWidth * 0.85, 316),
+                    onNewConversation: widget.projectId == null
+                        ? null
+                        : () => context.go('/'),
+                    onOpenConversation: _openOrdinaryConversation,
+                    onDuplicatedConversation: widget.projectId == null
+                        ? null
+                        : (_) => context.go('/'),
+                    onOpenProject: (id) async {
+                      ref
+                          .read(sidebarModeControllerProvider.notifier)
+                          .select(SidebarMode.projects);
+                      if (widget.projectId == null) {
+                        await openProjectPage(context, ref, id);
+                      } else {
+                        final router = GoRouter.of(context);
+                        router.pop();
+                        if (id != widget.projectId) {
+                          router.push<void>('/projects/$id');
+                        }
+                      }
                     },
+                  ),
+                ),
+              ),
+              body: ChatDrawerPushBackSurface.body(
+                controller: _drawerPushBack,
+                child: _ChatContentGestureSettings(
+                  settings: contentGestureSettings,
+                  child: ChatHorizontalDragRegion(
+                    child: SafeArea(
+                      top: false,
+                      bottom: false,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          // Scaffold 把包含系统安全区的实际顶栏高度注入 body 的 top padding。
+                          final bodyPadding = MediaQuery.paddingOf(context);
+                          final appBarExtent = bodyPadding.top;
+                          final minComposerHeight =
+                              scaler.scale(16) * 1.5 + 96 + bodyPadding.bottom;
+                          final composerWidget = _ReportSize(
+                            onChanged: _onComposerHeightChanged,
+                            suspended: _composerExtentSuspended,
+                            child: ChatInputBar(
+                              onJobsExpansionActiveChanged:
+                                  _onJobsExpansionActiveChanged,
+                            ),
+                          );
+                          return MediaQuery.removePadding(
+                            context: context,
+                            removeTop: true,
+                            // 留白在滚动内容内，而非视口外；消息能经过顶栏和输入栏的磨砂底。
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: AnimatedSwitcher(
+                                    duration: AppMotion.reduce(context)
+                                        ? Duration.zero
+                                        : AppMotion.contentRise,
+                                    reverseDuration: Duration.zero,
+                                    switchInCurve: Curves.linear,
+                                    transitionBuilder: _conversationTransition,
+                                    layoutBuilder: (current, _) =>
+                                        current ?? const SizedBox.shrink(),
+                                    child:
+                                        project != null &&
+                                            (project.isLoading ||
+                                                project.hasError ||
+                                                project.value == null)
+                                        ? _DynamicEdgePadding(
+                                            baseTop: appBarExtent,
+                                            extraTop: _runBannerExtent,
+                                            bottom: _composerExtent,
+                                            child: project.isLoading
+                                                ? const Center(
+                                                    child:
+                                                        AppLoadingIndicator(),
+                                                  )
+                                                : AppEmptyState(
+                                                    icon: LucideIcons.folder,
+                                                    title: '无法读取项目',
+                                                    message:
+                                                        project.error is Failure
+                                                        ? (project.error
+                                                                  as Failure)
+                                                              .userMessage
+                                                        : '项目已不存在或暂时无法读取',
+                                                    action: TextButton(
+                                                      onPressed: () =>
+                                                          ref.invalidate(
+                                                            projectProvider(
+                                                              projectId!,
+                                                            ),
+                                                          ),
+                                                      child: const Text('重试'),
+                                                    ),
+                                                  ),
+                                          )
+                                        : conversationId == null
+                                        ? _DynamicEmptyState(
+                                            projectName: project?.value?.name,
+                                            baseTop: appBarExtent,
+                                            extraTop: _runBannerExtent,
+                                            bottom: _composerExtent,
+                                          )
+                                        : _ConversationMessages(
+                                            key: ValueKey(conversationId),
+                                            conversationId: conversationId,
+                                            projectName: project?.value?.name,
+                                            baseTopPadding: appBarExtent,
+                                            runBannerExtent: _runBannerExtent,
+                                            composerExtent: _composerExtent,
+                                          ),
+                                  ),
+                                ),
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: appBarExtent,
+                                  child: RepaintBoundary(
+                                    child: Material(
+                                      color: qy.bg,
+                                      child: _ReportSize(
+                                        onChanged: _onRunBannerHeightChanged,
+                                        child: const ChatRunBanner(),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  child: Visibility(
+                                    visible:
+                                        project == null ||
+                                        (!project.isLoading &&
+                                            !project.hasError &&
+                                            project.value != null),
+                                    maintainState: true,
+                                    child: Center(
+                                      child: ValueListenableBuilder<double>(
+                                        valueListenable: _runBannerExtent,
+                                        child: composerWidget,
+                                        builder: (_, bannerExtent, child) {
+                                          final availableHeight = math.max(
+                                            0.0,
+                                            constraints.maxHeight -
+                                                (appBarExtent + bannerExtent),
+                                          );
+                                          final composerHeight = math.min(
+                                            availableHeight,
+                                            math.max(
+                                              minComposerHeight,
+                                              availableHeight * 0.85,
+                                            ),
+                                          );
+                                          return ConstrainedBox(
+                                            constraints: BoxConstraints(
+                                              maxWidth: _contentMaxWidth,
+                                              maxHeight: composerHeight,
+                                            ),
+                                            child: child,
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ),
