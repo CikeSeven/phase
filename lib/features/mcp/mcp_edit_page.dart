@@ -478,8 +478,6 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text('加密保存在本机，留空保留已保存的凭据', style: helperStyle),
                       ],
                       const SizedBox(height: 16),
                       const QiaoyueFieldLabel('自定义请求头（JSON，可选）'),
@@ -499,7 +497,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '加密保存；留空保留，输入 {} 清除。'
+                        '留空保留，输入 {} 清除。'
                         '${_entry?.profile.headerRefs.isNotEmpty == true ? "已保存：${_entry!.profile.headerRefs.keys.join('、')}" : ""}',
                         style: helperStyle,
                       ),
@@ -585,7 +583,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '加密保存；留空保留，输入 {} 清除。'
+                        '留空保留，输入 {} 清除。'
                         '${_entry?.profile.command?.environmentSecretRefs.isNotEmpty == true ? "已保存：${_entry!.profile.command!.environmentSecretRefs.keys.join('、')}" : ""}',
                         style: helperStyle,
                       ),

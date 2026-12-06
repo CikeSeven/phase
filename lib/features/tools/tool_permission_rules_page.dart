@@ -405,18 +405,6 @@ class _ToolPermissionRulesPageState
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                    '「跟随模式」按当前权限模式处理：审批需要确认，放行直接执行。',
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 20 / 13,
-                      color: qy.ink2,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
                 QiaoyueSearchBar(
                   controller: _searchController,
                   hintText: '搜索工具',

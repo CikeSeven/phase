@@ -211,11 +211,6 @@ class ProviderFormSections extends StatelessWidget {
             textInputAction: TextInputAction.done,
             onChanged: (_) => onConnectionChanged(),
           ),
-          const SizedBox(height: 6),
-          Text(
-            hasSavedKey ? '仅存于本机安全存储；留空则保留原密钥' : '仅存于本机安全存储',
-            style: helperStyle,
-          ),
         ] else
           Text(
             hasSavedKey ? '无需 API Key · 原有密钥保留' : '无需 API Key',

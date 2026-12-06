@@ -507,39 +507,29 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                         ),
                         onChanged: _changed,
                       ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _hasKey
-                                  ? (_clearKey
-                                        ? '保存后将移除已存密钥'
-                                        : '仅存于本机安全存储；留空保留原密钥')
-                                  : '仅存于本机安全存储',
-                              style: TextStyle(fontSize: 12, color: qy.ink2),
-                            ),
-                          ),
-                          if (_hasKey)
-                            TextButton(
-                              onPressed: _busy || deleting
-                                  ? null
-                                  : () => setState(() {
-                                      _clearKey = !_clearKey;
-                                      if (_clearKey) _apiKey.clear();
-                                      _changed();
-                                    }),
-                              style: TextButton.styleFrom(
-                                foregroundColor: _clearKey ? qy.ink : qy.err,
-                                minimumSize: const Size(48, 32),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
+                      if (_hasKey) ...[
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: TextButton(
+                            onPressed: _busy || deleting
+                                ? null
+                                : () => setState(() {
+                                    _clearKey = !_clearKey;
+                                    if (_clearKey) _apiKey.clear();
+                                    _changed();
+                                  }),
+                            style: TextButton.styleFrom(
+                              foregroundColor: _clearKey ? qy.ink : qy.err,
+                              minimumSize: const Size(48, 32),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
                               ),
-                              child: Text(_clearKey ? '取消移除' : '移除已存密钥'),
                             ),
-                        ],
-                      ),
+                            child: Text(_clearKey ? '取消移除' : '移除已存密钥'),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
                     ],
                     if (_kind.usesModel ||

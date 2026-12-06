@@ -45,7 +45,7 @@ void main() {
     expect(find.text('POST /chat/completions'), findsOneWidget);
     expect(find.text('保留自定义兼容设置'), findsOneWidget);
     expect(find.text('API 基础地址，不含生成端点'), findsOneWidget);
-    expect(find.text('本机安全存储 · 留空保留并使用原密钥'), findsOneWidget);
+    expect(find.textContaining('本机安全存储'), findsNothing);
     await tapProviderControl(tester, keyed('choose-provider-preset'));
     expect(tester.widget<AppSheet>(find.byType(AppSheet)).subtitle, isNull);
     _expectNoTutorials();
@@ -83,7 +83,7 @@ void main() {
     expect(find.text('暂无服务商'), findsOneWidget);
     _expectNoTutorials();
     await tapProviderControl(tester, keyed('add-provider'));
-    expect(find.text('仅存于本机安全存储'), findsOneWidget);
+    expect(find.textContaining('本机安全存储'), findsNothing);
     await choosePreset(tester, 'ollama');
     expect(find.text('无需 API Key'), findsOneWidget);
     expect(find.textContaining('原有密钥保留'), findsNothing);

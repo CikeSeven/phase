@@ -6,7 +6,6 @@ import 'package:phase/core/widgets/qiaoyue_motion.dart';
 import 'package:phase/data/models/permission_mode.dart';
 import 'package:phase/features/settings/default_permission_mode_controller.dart';
 import 'package:phase/features/settings/settings_page.dart';
-import 'package:phase/features/settings/settings_search_page.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_presentation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -115,8 +114,10 @@ void main() {
     await tester.runAsync(() async {
       h = await ToolLoopHarness.create(registry: ToolRegistry([]));
     });
-    await _pumpSettings(tester, h, const SettingsSearchPage());
+    await _pumpSettings(tester, h, const SettingsPage());
 
+    await tester.tap(find.byKey(const ValueKey('settings-search-field')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '放行');
     await tester.pumpAndSettle();
     expect(find.text('默认权限'), findsOneWidget);

@@ -1,641 +1,222 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../core/theme/app_radius.dart';
-import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/app_dialog.dart';
-import '../../../core/widgets/app_elastic_switch.dart';
-import '../../../core/widgets/app_option_sheet.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/widgets/app_scaffold.dart';
-import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
-import '../../data/models/media_generation.dart';
-import '../../data/models/permission_mode.dart';
-import '../../data/repositories/image_generation_repository.dart';
-import '../../data/repositories/mcp_server_repository.dart';
-import '../../data/repositories/media_generation_repository.dart';
-import '../../data/repositories/memory_repository.dart';
-import '../../data/repositories/provider_profile_repository.dart';
-import '../../data/repositories/skill_repository.dart';
-import '../../data/repositories/video_generation_repository.dart';
-import '../chat/chat_providers.dart';
-import '../commands/command_channels_controller.dart';
-import '../execution/execution_api.g.dart';
-import '../execution/execution_setup_controller.dart';
-import '../media_generation/media_generation_settings_dialog.dart';
-import '../tools/tool_permission_rules_controller.dart';
-import '../tools/tool_presentation.dart';
-import '../web_search/web_search_controller.dart';
-import '../workspace/workspace_controller.dart';
-import 'default_permission_mode_controller.dart';
-import 'default_permission_mode_sheet.dart';
-import 'theme_mode_controller.dart';
-import 'theme_mode_dialog.dart';
+import 'settings_home_list.dart';
+import 'settings_search_results.dart';
 
-/// 巧月设置首页：衬线大标题、搜索条、丝线就绪情况总览卡、六组实值分组卡片。
-class SettingsPage extends ConsumerStatefulWidget {
+/// 设置首页：顶栏为「设置」标题与搜索框，正文为六组实值分组卡片。
+///
+/// 搜索是本页的一个状态而不是新路由：搜索框获得焦点即进入搜索态，顶栏标题
+/// 收起、搜索框向左展开占满，分组列表淡出上移、结果区轻抬淡入；返回按钮与系统
+/// 返回（含预测性返回）先退出搜索态并清空关键词，再次返回才离开页面。
+/// 分组列表在搜索态下保持挂载，退出后滚动位置不丢。
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
   @override
-  ConsumerState<SettingsPage> createState() => _SettingsPageState();
+  State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends ConsumerState<SettingsPage>
-    with WidgetsBindingObserver {
+class _SettingsPageState extends State<SettingsPage>
+    with SingleTickerProviderStateMixin {
+  final _query = TextEditingController();
+  final _focus = FocusNode(debugLabel: 'settings-search');
+  late final AnimationController _search = AnimationController(
+    vsync: this,
+    duration: AppMotion.contentRise,
+    reverseDuration: AppMotion.expansionClose,
+  );
+
+  // 顶栏宽度变化属于展开收起，用临界阻尼避免标题宽度过冲成负值。
+  late final CurvedAnimation _expand = CurvedAnimation(
+    parent: _search,
+    curve: AppMotion.criticalCurve,
+  );
+  // 正文位移用标准弹簧轻抬；透明度另用夹紧在 0–1 的缓动曲线。
+  late final CurvedAnimation _rise = CurvedAnimation(
+    parent: _search,
+    curve: AppMotion.contentRiseCurve,
+    reverseCurve: AppMotion.criticalCurve,
+  );
+  late final CurvedAnimation _fade = CurvedAnimation(
+    parent: _search,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  bool _searching = false;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    Future.microtask(() {
-      if (!mounted) return;
-      unawaited(ref.read(executionSetupControllerProvider.notifier).load());
-    });
+    _focus.addListener(_handleFocus);
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    _focus
+      ..removeListener(_handleFocus)
+      ..dispose();
+    _query.dispose();
+    _expand.dispose();
+    _rise.dispose();
+    _fade.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      unawaited(ref.read(executionSetupControllerProvider.notifier).load());
+  // 只在获得焦点时进入搜索态；收起键盘（失焦）后仍停留在结果里，由返回退出。
+  void _handleFocus() {
+    if (_focus.hasFocus && !_searching) {
+      setState(() => _searching = true);
+      _run(forward: true);
     }
   }
 
-  Future<void> _openMediaSheet() async {
-    final imageRepo = ref.read(imageGenerationRepositoryProvider);
-    final videoRepo = ref.read(videoGenerationRepositoryProvider);
-    final selected = await showAppOptionSheet<MediaGenerationRepository>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        final imageModel = imageRepo.read()?.target.modelId;
-        final videoModel = videoRepo.read()?.target.modelId;
-        return AppSheet(
-          title: '图像与视频',
-          scrollableChild: false,
-          fitContent: true,
-          child: QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: LucideIcons.image,
-                title: MediaGenerationKind.image.label,
-                subtitle: imageModel == null ? '未设置' : '当前：$imageModel',
-                onTap: () => Navigator.of(sheetContext).pop(imageRepo),
-              ),
-              QiaoyueSettingsRow(
-                icon: LucideIcons.video,
-                title: MediaGenerationKind.video.label,
-                subtitle: videoModel == null ? '未设置' : '当前：$videoModel',
-                onTap: () => Navigator.of(sheetContext).pop(videoRepo),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-    if (selected == null || !mounted) return;
-    await showAppDialog<void>(
-      context: context,
-      builder: (_) => MediaGenerationSettingsDialog(repository: selected),
-    );
-    if (mounted) setState(() {});
+  void _exitSearch() {
+    _focus.unfocus();
+    _query.clear();
+    setState(() => _searching = false);
+    _run(forward: false);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    final themeMode = ref.watch(themeModeControllerProvider);
-    final defaultPermissionMode = ref.watch(
-      defaultPermissionModeControllerProvider,
-    );
-    final providers = ref.watch(providerProfilesProvider).value ?? const [];
-    final modelCount = providers.fold<int>(
-      0,
-      (sum, item) => sum + item.models.length,
-    );
-    final assistants = ref.watch(assistantsProvider).value ?? const [];
-    final imageModel = ref
-        .watch(imageGenerationRepositoryProvider)
-        .read()
-        ?.target
-        .modelId;
-    final videoModel = ref
-        .watch(videoGenerationRepositoryProvider)
-        .read()
-        ?.target
-        .modelId;
-
-    final execState = ref.watch(executionSetupControllerProvider).value;
-    final capabilities = execState?.capabilities.value;
-    final accessibilityOk = capabilities?.accessibilityConnected ?? false;
-    final notificationsOk = capabilities?.notificationsAllowed ?? false;
-    final cmdState = ref.watch(commandChannelsControllerProvider).value;
-    final shizukuStatus = cmdState?.statuses
-        .where((s) => s.channel == 'shizuku')
-        .firstOrNull;
-    final shizukuReady =
-        (cmdState?.settings.shizuku ?? false) &&
-        shizukuStatus?.state == 'ready';
-    final rootEnabled = cmdState?.settings.root ?? false;
-
-    final pendingPermCount =
-        (!accessibilityOk ? 1 : 0) + (!shizukuReady && !rootEnabled ? 1 : 0);
-
-    final rules =
-        ref.watch(toolPermissionRulesControllerProvider).value ?? const [];
-    final env = ref.watch(runtimeEnvironmentProvider).value;
-    final envOp = ref.watch(environmentControllerProvider);
-    final envReady = env?.ready == true;
-    final envInstalled = env?.rootPath != null;
-
-    final mcpEntries = ref.watch(mcpServersProvider).value ?? const [];
-    final mcpEnabled = mcpEntries.where((e) => e.profile.enabled).length;
-    final mcpTools = mcpEntries.fold<int>(
-      0,
-      (sum, e) => sum + (e.profile.enabled ? e.tools.length : 0),
-    );
-    final skills = ref.watch(skillInstallationsProvider).value ?? const [];
-    final skillsEnabled = skills.where((s) => s.enabled).length;
-    final webSearch = ref.watch(webSearchControllerProvider).value?.settings;
-    final memories = ref.watch(memoriesProvider).value ?? const [];
-    final globalMemories = memories.where((m) => m.assistantId == null).length;
-
-    // 实时摘要文案
-    final modelsReady = providers.isNotEmpty && modelCount > 0;
-    final modelsReadinessDesc = modelsReady
-        ? '${providers.length} 个服务商 · $modelCount 个模型可用'
-        : '尚未配置可用模型';
-
-    final execParts = <String>[
-      if (rootEnabled)
-        'Root 已开启'
-      else if (shizukuReady)
-        'Shizuku 已连接'
-      else
-        'Shizuku 未连接',
-      accessibilityOk ? '无障碍服务已授权' : '无障碍服务未授权',
-    ];
-    final execReady = accessibilityOk && (shizukuReady || rootEnabled);
-    final execReadinessDesc = execParts.join(' · ');
-
-    final workspaceReadinessDesc = envOp.busy
-        ? (envOp.uninstalling ? 'Ubuntu 24.04 · 卸载中' : 'Ubuntu 24.04 · 安装中')
-        : envReady
-        ? 'Ubuntu 24.04 · 已就绪'
-        : envInstalled
-        ? 'Ubuntu 24.04 · 未就绪'
-        : 'Ubuntu 24.04 · 未安装';
-
-    final providerSubtitle = providers.isEmpty
-        ? '尚未添加服务商'
-        : '${providers.length} 个服务商 · $modelCount 个模型';
-
-    final assistantSubtitle = assistants.isEmpty
-        ? '管理助手提示词与默认模型'
-        : '${assistants.length} 个 · 当前：${assistants.first.name}';
-
-    final mediaSubtitle =
-        '图像：${imageModel ?? '未设置'} · 视频：${videoModel ?? '未设置'}';
-
-    final rulesSubtitle = rules.isEmpty ? '使用默认执行规则' : '${rules.length} 条自定义规则';
-
-    final mcpSubtitle = mcpEntries.isEmpty
-        ? '未配置远程或本地服务'
-        : '$mcpEnabled 个已启用 · $mcpTools 个工具';
-
-    final skillsSubtitle = skills.isEmpty
-        ? '尚未导入技能'
-        : '${skills.length} 个，$skillsEnabled 个已启用';
-
-    final searchSubtitle = webSearch == null
-        ? '联网检索与搜索引擎'
-        : '默认：${webSearch.selected?.name ?? '未选择'} · 每次 ${webSearch.maxResults} 条来源';
-
-    final memorySubtitle = memories.isEmpty
-        ? '暂无长期记忆'
-        : '${memories.length} 条 · 全局 $globalMemories 条';
-
-    return AppScaffold(
-      title: '设置',
-      hideAppBarTitle: true,
-      showAppBarDivider: false,
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-            child: Text(
-              '设置',
-              style: QiaoyueTypography.serif(
-                fontSize: 30,
-                height: 40,
-                fontWeight: FontWeight.w700,
-                color: qy.ink,
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          QiaoyueSearchBar(
-            hintText: '搜索设置',
-            onTap: () => context.push('/settings/search'),
-          ),
-          const SizedBox(height: 16),
-          _ReadinessCard(
-            items: [
-              _ReadinessNode(
-                title: '模型',
-                subtitle: modelsReadinessDesc,
-                ready: modelsReady,
-                actionLabel: modelsReady ? null : '去配置',
-                onTap: () => context.push('/settings/providers'),
-              ),
-              _ReadinessNode(
-                title: '执行通道',
-                subtitle: execReadinessDesc,
-                ready: execReady,
-                actionLabel: execReady ? null : '去授权',
-                onTap: () => context.push('/settings/execution'),
-              ),
-              _ReadinessNode(
-                title: '工作区',
-                subtitle: workspaceReadinessDesc,
-                ready: envReady,
-                actionLabel: envReady ? null : (envInstalled ? '去检查' : '去安装'),
-                onTap: () => context.push('/settings/workspaces'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const QiaoyueSectionHeader(title: '模型与助手'),
-          const SizedBox(height: 8),
-          QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: LucideIcons.cloud,
-                title: '服务商与模型',
-                subtitle: providerSubtitle,
-                onTap: () => context.push('/settings/providers'),
-              ),
-              QiaoyueSettingsRow(
-                icon: LucideIcons.bot,
-                title: '助手',
-                subtitle: assistantSubtitle,
-                onTap: () => context.push('/assistants'),
-              ),
-              QiaoyueSettingsRow(
-                icon: LucideIcons.image,
-                title: '图像与视频',
-                subtitle: mediaSubtitle,
-                onTap: _openMediaSheet,
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const QiaoyueSectionHeader(title: '执行与设备'),
-          const SizedBox(height: 8),
-          QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: LucideIcons.hand,
-                title: '执行与权限',
-                subtitle: 'Shizuku · 无障碍服务 · Root',
-                trailing: pendingPermCount > 0
-                    ? QiaoyueStatusPill(
-                        label: '$pendingPermCount 项待授权',
-                        tone: QiaoyuePillTone.warning,
-                      )
-                    : null,
-                onTap: () => context.push('/settings/execution'),
-              ),
-              QiaoyueSettingsRow(
-                key: const ValueKey('settings-default-permission-mode'),
-                icon: permissionModeIcon(defaultPermissionMode),
-                title: '默认权限',
-                subtitle: defaultPermissionMode.description,
-                trailingText: defaultPermissionMode.label,
-                onTap: () =>
-                    unawaited(showDefaultPermissionModeSheet(context, ref)),
-              ),
-              QiaoyueSettingsRow(
-                icon: LucideIcons.shield,
-                title: '工具规则',
-                subtitle: rulesSubtitle,
-                onTap: () => context.push('/settings/execution/tool-rules'),
-              ),
-              QiaoyueSettingsRow(
-                icon: LucideIcons.bell,
-                title: '任务通知',
-                subtitle: '后台任务完成或需要确认时提醒',
-                showChevron: false,
-                trailing: AppElasticSwitch(
-                  value: notificationsOk,
-                  onChanged: (_) => unawaited(
-                    ref
-                        .read(executionSetupControllerProvider.notifier)
-                        .openPermission(PermissionScreen.notifications),
-                  ),
-                ),
-                onTap: () => unawaited(
-                  ref
-                      .read(executionSetupControllerProvider.notifier)
-                      .openPermission(PermissionScreen.notifications),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const QiaoyueSectionHeader(title: '工作区'),
-          const SizedBox(height: 8),
-          QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: LucideIcons.terminal,
-                title: '环境设置',
-                subtitle: 'Ubuntu 24.04 ARM64',
-                trailing: QiaoyueStatusPill(
-                  label: envOp.busy
-                      ? (envOp.uninstalling ? '卸载中' : '安装中')
-                      : envReady
-                      ? '已就绪'
-                      : envInstalled
-                      ? '未就绪'
-                      : '未安装',
-                  tone: envOp.busy
-                      ? QiaoyuePillTone.progress
-                      : envReady
-                      ? QiaoyuePillTone.ready
-                      : envInstalled
-                      ? QiaoyuePillTone.warning
-                      : QiaoyuePillTone.neutral,
-                ),
-                onTap: () => context.push('/settings/workspaces'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const QiaoyueSectionHeader(title: '扩展'),
-          const SizedBox(height: 8),
-          QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: LucideIcons.plug,
-                title: 'MCP 服务',
-                subtitle: mcpSubtitle,
-                onTap: () => context.push('/settings/extensions/mcp'),
-              ),
-              QiaoyueSettingsRow(
-                icon: LucideIcons.bookOpen,
-                title: 'Skills',
-                subtitle: skillsSubtitle,
-                onTap: () => context.push('/settings/extensions/skills'),
-              ),
-              QiaoyueSettingsRow(
-                icon: LucideIcons.globe,
-                title: '网页搜索',
-                subtitle: searchSubtitle,
-                onTap: () => context.push('/settings/web-search'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const QiaoyueSectionHeader(title: '记忆'),
-          const SizedBox(height: 8),
-          QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: LucideIcons.bookmark,
-                title: '长期记忆',
-                subtitle: memorySubtitle,
-                onTap: () => context.push('/settings/memories'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const QiaoyueSectionHeader(title: '通用'),
-          const SizedBox(height: 8),
-          QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: LucideIcons.palette,
-                title: '外观',
-                trailingText: themeModeLabel(themeMode),
-                onTap: () => context.push('/settings/appearance'),
-              ),
-              QiaoyueSettingsRow(
-                icon: LucideIcons.info,
-                title: '关于相月',
-                trailingText: '1.0.0 预览版',
-                onTap: () => context.push('/settings/appearance'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ReadinessNode {
-  const _ReadinessNode({
-    required this.title,
-    required this.subtitle,
-    required this.ready,
-    required this.onTap,
-    this.actionLabel,
-  });
-
-  final String title;
-  final String subtitle;
-  final bool ready;
-  final String? actionLabel;
-  final VoidCallback onTap;
-}
-
-class _ReadinessCard extends StatelessWidget {
-  const _ReadinessCard({required this.items});
-
-  final List<_ReadinessNode> items;
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-      decoration: BoxDecoration(
-        color: qy.surface,
-        borderRadius: AppRadius.cardAll,
-        border: Border.all(color: qy.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              '就绪情况',
-              style: QiaoyueTypography.serif(
-                fontSize: 16,
-                height: 24,
-                fontWeight: FontWeight.w600,
-                color: qy.ink,
-              ),
-            ),
-          ),
-          for (var i = 0; i < items.length; i++)
-            _ReadinessThreadRow(
-              node: items[i],
-              isFirst: i == 0,
-              isLast: i == items.length - 1,
-            ),
-          const SizedBox(height: 6),
-          Text(
-            '缺少的那一项会让相关工具停用，其余照常可用。',
-            style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ReadinessThreadRow extends StatelessWidget {
-  const _ReadinessThreadRow({
-    required this.node,
-    required this.isFirst,
-    required this.isLast,
-  });
-
-  final _ReadinessNode node;
-  final bool isFirst;
-  final bool isLast;
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return InkWell(
-      onTap: node.onTap,
-      borderRadius: AppRadius.innerAll,
-      child: CustomPaint(
-        painter: _ReadinessThreadPainter(
-          threadColor: qy.thread,
-          dotColor: node.ready ? qy.ready : qy.err,
-          surfaceColor: qy.surface,
-          ready: node.ready,
-          connectTop: !isFirst,
-          connectBottom: !isLast,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(28, 8, 0, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      node.title,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 22 / 14,
-                        fontWeight: FontWeight.w600,
-                        color: qy.ink,
-                      ),
-                    ),
-                    Text(
-                      node.subtitle,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 18 / 13,
-                        color: qy.ink2,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (node.actionLabel != null) ...[
-                const SizedBox(width: 10),
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    node.actionLabel!,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: qy.accent,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ReadinessThreadPainter extends CustomPainter {
-  const _ReadinessThreadPainter({
-    required this.threadColor,
-    required this.dotColor,
-    required this.surfaceColor,
-    required this.ready,
-    required this.connectTop,
-    required this.connectBottom,
-  });
-
-  final Color threadColor;
-  final Color dotColor;
-  final Color surfaceColor;
-  final bool ready;
-  final bool connectTop;
-  final bool connectBottom;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const cx = 10.0;
-    const cy = 20.0;
-    final r = ready ? 5.0 : 6.0;
-    final linePaint = Paint()
-      ..color = threadColor
-      ..strokeWidth = 2;
-
-    if (connectTop) {
-      canvas.drawLine(Offset(cx, 0), Offset(cx, cy - r), linePaint);
-    }
-    if (connectBottom) {
-      canvas.drawLine(Offset(cx, cy + r), Offset(cx, size.height), linePaint);
-    }
-    if (ready) {
-      canvas.drawCircle(Offset(cx, cy), 5, Paint()..color = dotColor);
+  void _run({required bool forward}) {
+    if (AppMotion.reduce(context)) {
+      _search.value = forward ? 1 : 0;
+    } else if (forward) {
+      _search.forward();
     } else {
-      canvas.drawCircle(Offset(cx, cy), 6, Paint()..color = surfaceColor);
-      canvas.drawCircle(
-        Offset(cx, cy),
-        6,
-        Paint()
-          ..color = dotColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
+      _search.reverse();
     }
   }
 
   @override
-  bool shouldRepaint(_ReadinessThreadPainter oldDelegate) =>
-      threadColor != oldDelegate.threadColor ||
-      dotColor != oldDelegate.dotColor ||
-      surfaceColor != oldDelegate.surfaceColor ||
-      ready != oldDelegate.ready ||
-      connectTop != oldDelegate.connectTop ||
-      connectBottom != oldDelegate.connectBottom;
+  Widget build(BuildContext context) {
+    // 在 build 中创建一次、动画帧里复用同一实例，逐帧只重绘透明度与位移。
+    const home = SettingsHomeList();
+    final results = SettingsSearchResults(query: _query.text);
+
+    return PopScope(
+      canPop: !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _searching) _exitSearch();
+      },
+      child: AppScaffold(
+        title: '设置',
+        titleContent: _SettingsTitleBar(
+          expand: _expand,
+          controller: _query,
+          focusNode: _focus,
+          onChanged: (_) => setState(() {}),
+        ),
+        body: AnimatedBuilder(
+          animation: _search,
+          builder: (context, _) {
+            final fade = _fade.value;
+            final rise = _rise.value;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                // 完全进入搜索态后离屏，停掉列表内动画但保留状态与滚动位置。
+                Offstage(
+                  offstage: _search.isCompleted,
+                  child: TickerMode(
+                    enabled: !_search.isCompleted,
+                    child: IgnorePointer(
+                      ignoring: _searching,
+                      child: ExcludeSemantics(
+                        excluding: _searching,
+                        child: Opacity(
+                          opacity: 1 - fade,
+                          child: Transform.translate(
+                            offset: Offset(0, -8 * rise),
+                            child: home,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (!_search.isDismissed)
+                  IgnorePointer(
+                    ignoring: !_searching,
+                    child: Opacity(
+                      opacity: fade,
+                      child: Transform.translate(
+                        offset: Offset(0, 16 * (1 - rise)),
+                        child: results,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏标题区：「设置」+ 搜索框；[expand] 推进时标题收起、搜索框占满宽度。
+class _SettingsTitleBar extends StatelessWidget {
+  const _SettingsTitleBar({
+    required this.expand,
+    required this.controller,
+    required this.focusNode,
+    required this.onChanged,
+  });
+
+  final Animation<double> expand;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = Padding(
+      padding: const EdgeInsetsDirectional.only(end: 12),
+      child: Text(
+        '设置',
+        maxLines: 1,
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+    );
+    // 顶栏 titleSpacing 只留 8dp，补足右侧 8dp 让搜索框与正文 16dp 边距对齐。
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: Row(
+        children: [
+          AnimatedBuilder(
+            animation: expand,
+            child: title,
+            builder: (context, child) {
+              final t = expand.value.clamp(0.0, 1.0);
+              return ClipRect(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  widthFactor: 1 - t,
+                  // 文字先于宽度淡出，收起后半程不再出现被裁切的半个字。
+                  child: Opacity(
+                    opacity: (1 - t * 1.6).clamp(0.0, 1.0),
+                    child: child,
+                  ),
+                ),
+              );
+            },
+          ),
+          Expanded(
+            child: QiaoyueSearchBar(
+              key: const ValueKey('settings-search-field'),
+              controller: controller,
+              focusNode: focusNode,
+              hintText: '搜索设置',
+              onChanged: onChanged,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
