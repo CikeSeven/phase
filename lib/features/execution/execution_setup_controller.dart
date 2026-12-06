@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../core/error/failure.dart';
 import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/execution_scope.dart';
+import '../../../data/models/storage_mount.dart';
 import 'channel_driver.dart';
 import 'execution_api.g.dart';
 
@@ -17,19 +18,23 @@ ExecutionSetupApi executionSetupApi(Ref ref) => ExecutionSetupApi();
 class ExecutionSetupState {
   const ExecutionSetupState({
     this.scope = const ExecutionScope(),
+    this.storageMounts = const [],
     this.grants = const AsyncLoading(),
     this.capabilities = const AsyncLoading(),
   });
   final ExecutionScope scope;
+  final List<StorageMount> storageMounts;
   final AsyncValue<List<FileGrant>> grants;
   final AsyncValue<ExecutionCapabilities> capabilities;
 
   ExecutionSetupState copyWith({
     ExecutionScope? scope,
+    List<StorageMount>? storageMounts,
     AsyncValue<List<FileGrant>>? grants,
     AsyncValue<ExecutionCapabilities>? capabilities,
   }) => ExecutionSetupState(
     scope: scope ?? this.scope,
+    storageMounts: storageMounts ?? this.storageMounts,
     grants: grants ?? this.grants,
     capabilities: capabilities ?? this.capabilities,
   );
@@ -41,22 +46,100 @@ class ExecutionSetupController extends _$ExecutionSetupController {
   Future<void>? _grantsLoading;
   Future<void>? _capabilitiesLoading;
   @override
-  FutureOr<ExecutionSetupState> build() => ExecutionSetupState(
-    scope: ref.read(settingsStorageProvider).readExecutionScope(),
-  );
+  FutureOr<ExecutionSetupState> build() {
+    final settings = ref.read(settingsStorageProvider);
+    return ExecutionSetupState(
+      scope: settings.readExecutionScope(),
+      storageMounts: settings.readStorageMounts(),
+    );
+  }
 
   Future<void> load() async {
     if (_busy) return;
     try {
-      final scope = ref.read(settingsStorageProvider).readExecutionScope();
+      final settings = ref.read(settingsStorageProvider);
       state = AsyncData(
-        (state.value ?? const ExecutionSetupState()).copyWith(scope: scope),
+        (state.value ?? const ExecutionSetupState()).copyWith(
+          scope: settings.readExecutionScope(),
+          storageMounts: settings.readStorageMounts(),
+        ),
       );
     } catch (error, stack) {
       if (ref.mounted) state = AsyncError(error, stack);
       return;
     }
     await loadCapabilities();
+  }
+
+  Future<void> addStorageMount(String input, {bool writable = true}) async {
+    if (_busy) throw const OperationFailure('请等待当前操作完成');
+    _busy = true;
+    try {
+      final sharedRoot =
+          state.value?.capabilities.value?.sharedStorageRoot ??
+          defaultSharedStorageRoot;
+      final normalized = normalizeStorageMountPath(
+        input,
+        sharedRoot: sharedRoot,
+      );
+      final settings = ref.read(settingsStorageProvider);
+      final current = settings.readStorageMounts();
+      if (current.any((mount) => mount.path == normalized)) {
+        throw const OperationFailure('该目录已在挂载列表中');
+      }
+      final next = [
+        ...current,
+        StorageMount(path: normalized, writable: writable),
+      ];
+      await settings.writeStorageMounts(next);
+      if (ref.mounted && state.value != null) {
+        state = AsyncData(
+          state.requireValue.copyWith(storageMounts: List.unmodifiable(next)),
+        );
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> setStorageMountWritable(String path, bool writable) async {
+    if (_busy) throw const OperationFailure('请等待当前操作完成');
+    _busy = true;
+    try {
+      final settings = ref.read(settingsStorageProvider);
+      final next = [
+        for (final mount in settings.readStorageMounts())
+          if (mount.path == path) mount.copyWith(writable: writable) else mount,
+      ];
+      await settings.writeStorageMounts(next);
+      if (ref.mounted && state.value != null) {
+        state = AsyncData(
+          state.requireValue.copyWith(storageMounts: List.unmodifiable(next)),
+        );
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> removeStorageMount(String path) async {
+    if (_busy) throw const OperationFailure('请等待当前操作完成');
+    _busy = true;
+    try {
+      final settings = ref.read(settingsStorageProvider);
+      final next = settings
+          .readStorageMounts()
+          .where((mount) => mount.path != path)
+          .toList();
+      await settings.writeStorageMounts(next);
+      if (ref.mounted && state.value != null) {
+        state = AsyncData(
+          state.requireValue.copyWith(storageMounts: List.unmodifiable(next)),
+        );
+      }
+    } finally {
+      _busy = false;
+    }
   }
 
   Future<void> loadGrants() => _grantsLoading ??= _loadGrants().whenComplete(

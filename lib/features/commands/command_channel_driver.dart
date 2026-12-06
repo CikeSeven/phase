@@ -35,7 +35,7 @@ class CommandChannelDriver implements CommandChannelFlutterApi {
     } on PlatformException catch (error) {
       throw CommandChannelFailure(error.code, commandErrorText(error.code));
     } on MissingPluginException {
-      throw const CommandChannelFailure('unsupported', '此设备不支持 Shizuku 虚拟屏');
+      throw const CommandChannelFailure('unsupported', '此设备不支持 Android 执行通道');
     } on TimeoutException {
       throw const CommandChannelFailure('channelTimeout', '系统能力通道未及时响应');
     }
@@ -53,6 +53,33 @@ class CommandChannelDriver implements CommandChannelFlutterApi {
   Future<void> openSettings(String channel) =>
       _boundary(() => _host.openSettings(channel));
 
+  Future<void> authorizeRoot() async {
+    final granted = await _boundary(
+      _host.authorizeRoot,
+      timeout: const Duration(seconds: 35),
+    );
+    if (!granted) {
+      throw const OperationFailure('未确认 Root 授权，请检查 Root 管理器');
+    }
+  }
+
+  Future<ShellExecutionResult> executeShell(ShellExecutionRequest request) =>
+      _boundary(
+        () => _host.executeShell(request),
+        timeout: Duration(milliseconds: request.timeoutMs + 15000),
+      );
+
+  Future<void> cancelShell(String id) async {
+    if (_disposed) return;
+    try {
+      await _host.cancelShell(id);
+    } on PlatformException {
+      // 命令可能已结束，忽略取消回执异常。
+    } on MissingPluginException {
+      // 非 Android 平台无需处理。
+    }
+  }
+
   @override
   void statusChanged() {
     if (!_disposed) _changes.add(null);
@@ -66,13 +93,15 @@ class CommandChannelDriver implements CommandChannelFlutterApi {
 }
 
 String commandErrorText(String code) => switch (code) {
-  'permissionRequired' || 'channelDisabled' => 'Shizuku 虚拟屏未启用或授权已撤销',
+  'permissionRequired' || 'channelDisabled' => 'Android 执行通道未启用或授权已撤销',
   'notInstalled' => '未安装 Shizuku',
   'notRunning' => 'Shizuku 未运行',
   'identityChanged' => 'Shizuku 执行身份或设备组件已改变，请开始新运行',
   'deviceInitializationFailed' => 'Shizuku 设备服务连接失败，请检查服务及授权',
+  'suUnavailable' => '找不到可用的 su，请确认设备已 Root',
+  'shizukuUnavailable' => 'Shizuku 服务连接失败，请检查服务状态及授权',
   'invalidChannel' => '系统能力通道无效',
-  _ => 'Shizuku 虚拟屏暂不可用，请检查授权、服务和设备支持情况',
+  _ => 'Android 执行通道暂不可用，请检查授权和服务状态',
 };
 
 @Riverpod(keepAlive: true)

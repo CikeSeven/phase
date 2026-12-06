@@ -1,7 +1,8 @@
+import '../../../core/error/failure.dart';
 import '../../../data/models/command_channel.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
-import '../commands/root_command_driver.dart';
+import '../commands/command_api.g.dart';
 import '../tools/tool.dart';
 import 'channel_driver.dart';
 import 'execution_api.g.dart';
@@ -18,9 +19,10 @@ class ShizukuDisplayTool extends Tool {
     'text',
     'close',
   ];
-  const ShizukuDisplayTool(this.binding, this.driver);
+  const ShizukuDisplayTool(this.binding, this.driver, {this.authorizeRoot});
   final CommandChannelSnapshot binding;
   final ChannelDriver Function() driver;
+  final Future<void> Function()? authorizeRoot;
 
   bool get _root => binding.channel == ExecutionChannel.root;
   String get _label => _root ? 'Root 虚拟屏' : 'Shizuku 虚拟屏';
@@ -42,7 +44,7 @@ class ShizukuDisplayTool extends Tool {
   @override
   String get description =>
       '${_root ? '通过 Root 控制本次运行专属的 Android 虚拟屏。' : '控制本次运行专属的 Android 虚拟屏（不操作主屏）。'}'
-      '先用 ${_root ? 'root_device 的 list_apps 动作' : 'list_apps'} 查询包名，launch 启动应用；capture 获取截图。'
+      '先用 list_apps 查询包名，launch 启动应用；capture 获取截图。'
       'tap/swipe/key/text 引用最新 screenshotId 执行动作并返回操作后截图。'
       'key 接受标准按键名；text 需先点击输入框聚焦。运行结束或 close 释放屏幕。';
 
@@ -180,7 +182,11 @@ class ShizukuDisplayTool extends Tool {
     }
     if (_root) {
       if (arguments['action'] != 'close') {
-        await const RootCommandDriver().authorize();
+        if (authorizeRoot case final auth?) {
+          await auth();
+        } else if (!await CommandChannelHostApi().authorizeRoot()) {
+          throw const OperationFailure('未确认 Root 授权，请检查 Root 管理器');
+        }
       }
       cancellation.throwIfCancelled();
       await context.checkPermission?.call();

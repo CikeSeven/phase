@@ -12,6 +12,8 @@ import '../../core/error/failure.dart';
 import '../../core/utils/id.dart';
 import '../../features/workspace/process_driver.dart';
 import '../datasources/local/app_database.dart';
+import '../datasources/local/settings_storage.dart';
+import '../models/storage_mount.dart';
 import '../models/workspace.dart';
 
 part 'workspace_repository.g.dart';
@@ -30,7 +32,10 @@ class WorkspaceLease {
 }
 
 class WorkspaceRepository {
-  WorkspaceRepository(this.db, this.root) : filesystem = UbuntuFilesystem(root);
+  WorkspaceRepository(this.db, this.root, {this.readStorageMounts})
+    : filesystem = UbuntuFilesystem(root);
+
+  final List<StorageMount> Function()? readStorageMounts;
 
   WorkspaceFileAccess files(WorkspaceSnapshot binding) =>
       LocalWorkspaceFileAccess(
@@ -466,6 +471,7 @@ class WorkspaceRepository {
       environmentRevision: !_mutatingEnvironment && environmentReady(env)
           ? env.revision
           : null,
+      storageMounts: readStorageMounts?.call() ?? const [],
     );
   }
 
@@ -560,7 +566,12 @@ class WorkspaceRepository {
 Future<WorkspaceRepository> workspaceRepository(Ref ref) async {
   final db = await ref.watch(appDatabaseProvider.future);
   final info = await ref.watch(processDriverProvider).info();
-  final repository = WorkspaceRepository(db, Directory(info.rootDirectory));
+  final repository = WorkspaceRepository(
+    db,
+    Directory(info.rootDirectory),
+    readStorageMounts: () =>
+        ref.read(settingsStorageProvider).readStorageMounts(),
+  );
   await repository.recoverInstallation();
   return repository;
 }

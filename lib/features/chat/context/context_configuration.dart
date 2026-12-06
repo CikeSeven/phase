@@ -4,6 +4,7 @@ import '../../../data/models/chat_request.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/provider_profile.dart';
+import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../../execution/platform_tools.dart';
@@ -35,11 +36,12 @@ List<RuntimeContextPart> contextRuntimeParts(RunConfiguration config) {
     section(
       'environment',
       '${config.workspace == null ? '当前没有会话工作区。' : workspacePrompt(config.workspace)}'
+          '${_androidShellContext(config)}'
           '${config.enabledTools.contains('root_display')
               ? '\n已启用 Root 虚拟屏控制。'
               : config.enabledTools.contains('shizuku_display')
               ? '\n已启用 Shizuku 虚拟屏控制。'
-              : '\n未开放 Shizuku 虚拟屏控制。'}'
+              : '\n未开放虚拟屏控制。'}'
           '${executionScopePrompt(config.executionScope, toolExecution: config.enabledTools.isNotEmpty, applicationOperations: config.enabledTools.any(applicationOperationTools.contains))}',
     ),
     section(
@@ -52,6 +54,17 @@ List<RuntimeContextPart> contextRuntimeParts(RunConfiguration config) {
             ),
     ),
   ];
+}
+
+String _androidShellContext(RunConfiguration config) {
+  if (!config.enabledTools.contains('android_shell')) return '';
+  final channel = config.commandChannels.firstOrNull;
+  final identity = switch (channel?.channel) {
+    ExecutionChannel.root => 'Root（UID 0）',
+    ExecutionChannel.shizuku => 'Shizuku（UID ${channel!.uid}）',
+    _ => '普通应用权限',
+  };
+  return '\nAndroid 宿主机命令（android_shell）当前通道：$identity。';
 }
 
 String toolUsagePrompt(RunConfiguration config) {

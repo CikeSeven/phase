@@ -44,7 +44,6 @@ const _fileTools = [
 const _commandTools = [
   'shell',
   'android_shell',
-  'root_device',
   'task_list',
   'task_output',
   'task_stop',
@@ -217,8 +216,7 @@ class _ToolPermissionRulesPageState
 
   String? _builtInSubtitle(String name) => switch (name) {
     'shell' => 'Ubuntu 工作区',
-    'android_shell' => 'Shizuku 通道',
-    'root_device' => 'Root 权限通道',
+    'android_shell' => 'Android 宿主机命令（Root / Shizuku / 应用）',
     _ => null,
   };
 

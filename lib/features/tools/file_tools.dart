@@ -165,7 +165,7 @@ class EditFileTool extends Tool {
   String get description =>
       '用精确文本替换编辑文件，支持多处修改一次提交；全部匹配成功才写入。'
       '同一区块或相邻修改合并成一处，不用大段未变化原文连接远处修改。'
-      '先读取文件，保留原文空格；当前环境编辑文件上限 2 MiB，授权外部文件为 128 KiB。';
+      '先读取文件，保留原文空格；单次编辑文件上限 2 MiB。';
   @override
   String get promptSnippet => '精确替换文件文本，支持一次提交多处互不重叠的修改';
   @override

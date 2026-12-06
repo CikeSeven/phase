@@ -10,7 +10,6 @@ import android.provider.Settings
 import app.xiangyue.phase.MainActivity
 import app.xiangyue.phase.bridge.*
 import app.xiangyue.phase.files.SkillDirectoryImporter
-import app.xiangyue.phase.files.AppFileDriver
 import app.xiangyue.phase.applications.ApplicationCatalog
 import app.xiangyue.phase.applications.ApplicationCatalogUnavailable
 import app.xiangyue.phase.applications.ApplicationCatalogRestricted
@@ -21,7 +20,7 @@ import java.lang.ref.WeakReference
 import java.io.File
 
 /** User-driven setup only. Picker cancellation does not change the saved selection. */
-class ExecutionSetup(private val context: Context, private val files: AppFileDriver,
+class ExecutionSetup(private val context: Context,
     private val applications: ApplicationCatalog) : ExecutionSetupApi {
     private var activity = WeakReference<MainActivity>(null)
     private var pending: CompletableDeferred<Uri?>? = null
@@ -33,11 +32,7 @@ class ExecutionSetup(private val context: Context, private val files: AppFileDri
     fun attach(value: MainActivity) { activity = WeakReference(value) }
     fun detach(value: MainActivity) { if (activity.get() === value) activity.clear() }
 
-    override suspend fun selectFile(directory: Boolean): FileGrant? {
-        val uri = pick(directory, persist = true) ?: return null
-        return files.grants().firstOrNull { it.uri == uri.toString() }
-            ?: throw FlutterError("permissionRequired", "文件授权未保留", null)
-    }
+    override suspend fun selectFile(directory: Boolean): FileGrant? = null
 
     private suspend fun pick(directory: Boolean, persist: Boolean, exportName: String? = null, exportMime: String? = null): Uri? {
         if (pending != null) throw FlutterError("unavailable", "已有文件选择器", null)
@@ -138,10 +133,8 @@ class ExecutionSetup(private val context: Context, private val files: AppFileDri
         pending?.takeUnless { it.isCompleted }?.complete(null)
     }
 
-    override suspend fun fileGrants(): List<FileGrant> = boundary { files.grants() }
-    override fun releaseFileGrant(uri: String) {
-        try { files.release(uri) } catch (_: Exception) { throw FlutterError("permissionRequired", "解除授权失败", null) }
-    }
+    override suspend fun fileGrants(): List<FileGrant> = emptyList()
+    override fun releaseFileGrant(uri: String) {}
 
     override suspend fun installedApplications(): List<InstalledApplication> = try { applications.list() }
         catch (error: CancellationException) { throw error }
@@ -156,15 +149,28 @@ class ExecutionSetup(private val context: Context, private val files: AppFileDri
             catch (_: Exception) { throw FlutterError("unavailable", "无法打开应用权限设置", null) }
             return
         }
+        if (screen == PermissionScreen.ALL_FILES_ACCESS) {
+            val intent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            }
+            try {
+                host.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    host.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                } catch (_: Exception) {
+                    throw FlutterError("unavailable", "无法打开所有文件访问权限设置", null)
+                }
+            }
+            return
+        }
         val intent = if (screen == PermissionScreen.ACCESSIBILITY) Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         else if (android.os.Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
         try { host.startActivity(intent) } catch (_: Exception) { throw FlutterError("unavailable", "无法打开系统设置", null) }
     }
-
-    private suspend fun <T> boundary(action: suspend () -> T): T = try { action() }
-        catch (_: SecurityException) { throw FlutterError("permissionRequired", "文件授权已失效", null) }
-        catch (_: Exception) { throw FlutterError("unavailable", "文件访问失败", null) }
 
     companion object { const val PICK_FILE = 7410 }
 }

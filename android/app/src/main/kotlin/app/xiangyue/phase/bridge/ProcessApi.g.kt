@@ -277,7 +277,9 @@ data class LinuxProcessSpec (
    * 停止与任务收尾终止进程）。宿主只校验为正数，不设上限。
    */
   val timeoutMs: Long? = null,
-  val outputLimitBytes: Long? = null
+  val outputLimitBytes: Long? = null,
+  /** 挂载进 PRoot 的手机共享存储目录（与宿主机同路径）。 */
+  val bindMounts: List<String>
 )
  {
   companion object {
@@ -291,7 +293,8 @@ data class LinuxProcessSpec (
       val environment = pigeonVar_list[6] as Map<String, String>
       val timeoutMs = pigeonVar_list[7] as Long?
       val outputLimitBytes = pigeonVar_list[8] as Long?
-      return LinuxProcessSpec(ownerId, processId, rootfs, executable, argv, cwd, environment, timeoutMs, outputLimitBytes)
+      val bindMounts = pigeonVar_list[9] as List<String>
+      return LinuxProcessSpec(ownerId, processId, rootfs, executable, argv, cwd, environment, timeoutMs, outputLimitBytes, bindMounts)
     }
   }
   fun toList(): List<Any?> {
@@ -305,6 +308,7 @@ data class LinuxProcessSpec (
       environment,
       timeoutMs,
       outputLimitBytes,
+      bindMounts,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -315,7 +319,7 @@ data class LinuxProcessSpec (
       return true
     }
     val other = other as LinuxProcessSpec
-    return ProcessApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && ProcessApiPigeonUtils.deepEquals(this.processId, other.processId) && ProcessApiPigeonUtils.deepEquals(this.rootfs, other.rootfs) && ProcessApiPigeonUtils.deepEquals(this.executable, other.executable) && ProcessApiPigeonUtils.deepEquals(this.argv, other.argv) && ProcessApiPigeonUtils.deepEquals(this.cwd, other.cwd) && ProcessApiPigeonUtils.deepEquals(this.environment, other.environment) && ProcessApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs) && ProcessApiPigeonUtils.deepEquals(this.outputLimitBytes, other.outputLimitBytes)
+    return ProcessApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && ProcessApiPigeonUtils.deepEquals(this.processId, other.processId) && ProcessApiPigeonUtils.deepEquals(this.rootfs, other.rootfs) && ProcessApiPigeonUtils.deepEquals(this.executable, other.executable) && ProcessApiPigeonUtils.deepEquals(this.argv, other.argv) && ProcessApiPigeonUtils.deepEquals(this.cwd, other.cwd) && ProcessApiPigeonUtils.deepEquals(this.environment, other.environment) && ProcessApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs) && ProcessApiPigeonUtils.deepEquals(this.outputLimitBytes, other.outputLimitBytes) && ProcessApiPigeonUtils.deepEquals(this.bindMounts, other.bindMounts)
   }
 
   override fun hashCode(): Int {
@@ -329,10 +333,11 @@ data class LinuxProcessSpec (
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.environment)
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.timeoutMs)
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.outputLimitBytes)
+    result = 31 * result + ProcessApiPigeonUtils.deepHash(this.bindMounts)
     return result
   }
   override fun toString(): String {
-    return "LinuxProcessSpec(ownerId=$ownerId, processId=$processId, rootfs=$rootfs, executable=$executable, argv=$argv, cwd=$cwd, environment=$environment, timeoutMs=$timeoutMs, outputLimitBytes=$outputLimitBytes)"
+    return "LinuxProcessSpec(ownerId=$ownerId, processId=$processId, rootfs=$rootfs, executable=$executable, argv=$argv, cwd=$cwd, environment=$environment, timeoutMs=$timeoutMs, outputLimitBytes=$outputLimitBytes, bindMounts=$bindMounts)"
   }
 }
 

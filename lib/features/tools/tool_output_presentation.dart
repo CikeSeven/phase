@@ -14,7 +14,7 @@ String presentToolOutput(ToolCallRecord record, String result) {
   if (record.source?.kind != ToolSourceKind.mcp &&
       decoded is Map<String, dynamic>) {
     switch (record.toolName) {
-      case 'shell':
+      case 'shell' || 'android_shell':
         if (decoded['taskId'] is String) {
           final status = decoded['status'] as String?;
           if (status == 'starting' ||

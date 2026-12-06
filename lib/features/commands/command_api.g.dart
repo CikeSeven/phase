@@ -175,6 +175,154 @@ class CommandChannelStatus {
   }
 }
 
+class ShellExecutionRequest {
+  ShellExecutionRequest({
+    required this.id,
+    required this.channel,
+    required this.command,
+    this.cwd,
+    this.timeoutMs = 60000,
+  });
+
+  String id;
+
+  /// 'root' | 'shizuku' | 'app'
+  String channel;
+
+  String command;
+
+  String? cwd;
+
+  int timeoutMs;
+
+  List<Object?> _toList() {
+    return <Object?>[id, channel, command, cwd, timeoutMs];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static ShellExecutionRequest decode(Object result) {
+    result as List<Object?>;
+    return ShellExecutionRequest(
+      id: result[0]! as String,
+      channel: result[1]! as String,
+      command: result[2]! as String,
+      cwd: result[3] as String?,
+      timeoutMs: result[4]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ShellExecutionRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) &&
+        _deepEquals(channel, other.channel) &&
+        _deepEquals(command, other.command) &&
+        _deepEquals(cwd, other.cwd) &&
+        _deepEquals(timeoutMs, other.timeoutMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'ShellExecutionRequest(id: $id, channel: $channel, command: $command, cwd: $cwd, timeoutMs: $timeoutMs)';
+  }
+}
+
+class ShellExecutionResult {
+  ShellExecutionResult({
+    required this.status,
+    this.exitCode,
+    this.stdout = '',
+    this.stderr = '',
+    this.truncated = false,
+    this.errorCode,
+    this.errorMessage,
+  });
+
+  /// 'exited' | 'cancelled' | 'timedOut' | 'error'
+  String status;
+
+  int? exitCode;
+
+  String stdout;
+
+  String stderr;
+
+  bool truncated;
+
+  String? errorCode;
+
+  String? errorMessage;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      status,
+      exitCode,
+      stdout,
+      stderr,
+      truncated,
+      errorCode,
+      errorMessage,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static ShellExecutionResult decode(Object result) {
+    result as List<Object?>;
+    return ShellExecutionResult(
+      status: result[0]! as String,
+      exitCode: result[1] as int?,
+      stdout: result[2]! as String,
+      stderr: result[3]! as String,
+      truncated: result[4]! as bool,
+      errorCode: result[5] as String?,
+      errorMessage: result[6] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ShellExecutionResult || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(status, other.status) &&
+        _deepEquals(exitCode, other.exitCode) &&
+        _deepEquals(stdout, other.stdout) &&
+        _deepEquals(stderr, other.stderr) &&
+        _deepEquals(truncated, other.truncated) &&
+        _deepEquals(errorCode, other.errorCode) &&
+        _deepEquals(errorMessage, other.errorMessage);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'ShellExecutionResult(status: $status, exitCode: $exitCode, stdout: $stdout, stderr: $stderr, truncated: $truncated, errorCode: $errorCode, errorMessage: $errorMessage)';
+  }
+}
+
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -184,6 +332,12 @@ class _PigeonCodec extends StandardMessageCodec {
       buffer.putInt64(value);
     } else if (value is CommandChannelStatus) {
       buffer.putUint8(129);
+      writeValue(buffer, value.encode());
+    } else if (value is ShellExecutionRequest) {
+      buffer.putUint8(130);
+      writeValue(buffer, value.encode());
+    } else if (value is ShellExecutionResult) {
+      buffer.putUint8(131);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -195,6 +349,10 @@ class _PigeonCodec extends StandardMessageCodec {
     switch (type) {
       case 129:
         return CommandChannelStatus.decode(readValue(buffer)!);
+      case 130:
+        return ShellExecutionRequest.decode(readValue(buffer)!);
+      case 131:
+        return ShellExecutionResult.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -308,6 +466,68 @@ class CommandChannelHostApi {
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
       <Object?>[channels],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<bool> authorizeRoot() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.CommandChannelHostApi.authorizeRoot$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<ShellExecutionResult> executeShell(
+    ShellExecutionRequest request,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.CommandChannelHostApi.executeShell$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as ShellExecutionResult;
+  }
+
+  Future<void> cancelShell(String id) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.CommandChannelHostApi.cancelShell$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[id],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 

@@ -354,6 +354,7 @@ class CommandTaskController extends _$CommandTaskController {
           environment: {},
           timeoutMs: timeoutMs,
           outputLimitBytes: null,
+          bindMounts: [for (final mount in workspace.storageMounts) mount.path],
         ),
         (stderr, bytes) async {
           (stderr ? live.stderr : live.stdout).add(bytes);

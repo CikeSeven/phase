@@ -22,7 +22,6 @@ class ShizukuDeviceHost(
         else ShizukuConnection(context, { onStatusChanged() }, ::onDisconnected)
     private val connection: DisplayConnection = shizuku ?: RootDisplayConnection(context, ::onDisconnected)
     @Volatile private var enabled = false
-    private var shellStop: CompletableDeferred<Unit>? = null
     private class Owner(val uid: Long, val applicationExists: suspend (String) -> Boolean) {
         val client = Binder()
         var target: String? = null
@@ -69,7 +68,6 @@ class ShizukuDeviceHost(
     suspend fun setEnabled(value: Boolean) = withContext(Dispatchers.Main.immediate) {
         enabled = value
         if (!value) {
-            shellStop?.complete(Unit)
             owners.keys.toList().forEach { stop(it, "channelDisabled") }
         }
     }
@@ -80,52 +78,8 @@ class ShizukuDeviceHost(
     } catch (error: CancellationException) { throw error } catch (_: Exception) { false }
     private fun cacheDirectory(owner: String) = File(context.cacheDir, "virtual-display/$backend/$owner")
 
-    internal suspend fun executeShell(request: Bundle, stop: CompletableDeferred<Unit>): Bundle = coroutineScope {
-        val uid = request.getLong("uid", -1)
-        fun identityMatches() = shizuku != null && request.getString("revision") == revision && permitted(uid)
-        fun failure(code: String) = Bundle().apply { putString("error", code) }
-        fun cancelled() = Bundle().apply {
-            putString("status", "cancelled")
-            putString("output", "")
-        }
-        if (!identityMatches()) return@coroutineScope failure("identityChanged")
-        val id = checkNotNull(request.getString("id"))
-        shellStop = stop
-        try {
-            val remote = connection.get()
-            if (stop.isCompleted) return@coroutineScope cancelled()
-            if (!identityMatches()) return@coroutineScope failure("identityChanged")
-            val result = CompletableDeferred<Bundle>()
-            val callback = object : IDeviceCallback.Stub() {
-                override fun finished(value: Bundle) { result.complete(value) }
-            }
-            withContext(Dispatchers.IO) { remote.executeShell(request, callback) }
-            val cancellation = launch(Dispatchers.IO) {
-                stop.await()
-                runCatching { remote.cancelShell(id) }
-            }
-            try {
-                withTimeoutOrNull(12000) { result.await() } ?: failure("unconfirmed")
-            } finally {
-                cancellation.cancel()
-                if (!result.isCompleted) withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { remote.cancelShell(id) }
-                }
-            }
-        } catch (_: TimeoutCancellationException) {
-            failure("shizukuUnavailable")
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            failure("shizukuUnavailable")
-        } finally {
-            shellStop = null
-            if (!enabled) disconnectIfUnused(connection.remote)
-        }
-    }
-
     private fun disconnectIfUnused(remote: IDeviceUserService?) {
-        if (owners.isEmpty() && shellStop == null && remote != null) connection.disconnect(remote)
+        if (owners.isEmpty() && remote != null) connection.disconnect(remote)
     }
 
     suspend fun execute(request: ExecutionRequest, applicationExists: suspend (String) -> Boolean, checkpoint: (Map<String, Any?>) -> Unit): ExecutionResult {

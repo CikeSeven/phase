@@ -6,15 +6,25 @@ import '../../core/theme/app_control_style.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
+import '../../core/utils/id.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_badge.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
-import 'root_command_driver.dart';
+import '../../data/models/tool_call_record.dart';
+import 'command_api.g.dart';
+import 'command_channel_driver.dart';
 
 class RootCommandDialog extends StatefulWidget {
-  const RootCommandDialog({required this.driver, super.key});
+  const RootCommandDialog({
+    required this.driver,
+    this.channel = ExecutionChannel.app,
+    this.uid,
+    super.key,
+  });
 
-  final RootCommandDriver driver;
+  final CommandChannelDriver driver;
+  final ExecutionChannel channel;
+  final int? uid;
 
   @override
   State<RootCommandDialog> createState() => _RootCommandDialogState();
@@ -22,8 +32,9 @@ class RootCommandDialog extends StatefulWidget {
 
 class _RootCommandDialogState extends State<RootCommandDialog> {
   final _command = TextEditingController();
-  RootCommandResult? _result;
+  ShellExecutionResult? _result;
   String? _error;
+  String? _activeId;
   bool _running = false;
   bool _stopping = false;
 
@@ -33,18 +44,41 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
     super.dispose();
   }
 
+  String get _channelLabel => switch (widget.channel) {
+    ExecutionChannel.root => 'Root · UID 0',
+    ExecutionChannel.shizuku =>
+      widget.uid == null ? 'Shizuku' : 'Shizuku · UID ${widget.uid}',
+    _ => 'Android · 应用权限',
+  };
+
   Future<void> _execute() async {
     final command = _command.text;
     if (_running || command.trim().isEmpty) return;
     FocusScope.of(context).unfocus();
+    final id = 'manual-${generateId()}';
     setState(() {
       _running = true;
+      _activeId = id;
       _result = null;
       _error = null;
     });
     try {
-      final result = await widget.driver.execute(command);
-      if (mounted) setState(() => _result = result);
+      final result = await widget.driver.executeShell(
+        ShellExecutionRequest(
+          id: id,
+          channel: widget.channel.name,
+          command: command,
+          timeoutMs: 60000,
+        ),
+      );
+      if (mounted) {
+        setState(() {
+          _result = result;
+          if (result.status == 'error' && result.errorMessage != null) {
+            _error = result.errorMessage;
+          }
+        });
+      }
     } on Failure catch (error) {
       if (mounted) setState(() => _error = error.userMessage);
     } finally {
@@ -52,46 +86,47 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
         setState(() {
           _running = false;
           _stopping = false;
+          _activeId = null;
         });
       }
     }
   }
 
   Future<void> _stop() async {
-    if (!_running || _stopping) return;
+    final id = _activeId;
+    if (!_running || _stopping || id == null) return;
     setState(() => _stopping = true);
-    try {
-      await widget.driver.cancel();
-    } on Failure catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = error.userMessage;
-          _stopping = false;
-        });
-      }
-    }
+    await widget.driver.cancelShell(id);
   }
 
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final isRoot = widget.channel == ExecutionChannel.root;
     final result = _result;
     final status = switch (result?.status) {
-      RootCommandStatus.cancelled => '已停止',
-      RootCommandStatus.timedOut => '授权或执行超时',
-      RootCommandStatus.unconfirmed => '未收到 Root 进程结束回执',
-      RootCommandStatus.exited => '退出码 ${result!.exitCode}',
-      null when _stopping => '正在停止…',
-      null when _running => '正在等待授权或执行命令…',
-      null => null,
+      'cancelled' => '已停止',
+      'timedOut' => '执行超时（60 秒）',
+      'error' => '执行失败',
+      'exited' => '退出码 ${result!.exitCode}',
+      _ when _stopping => '正在停止…',
+      _ when _running => '正在执行命令…',
+      _ => null,
     };
+    final combinedOutput = result == null
+        ? ''
+        : [
+            if (result.stdout.trimRight().isNotEmpty) result.stdout.trimRight(),
+            if (result.stderr.trimRight().isNotEmpty) result.stderr.trimRight(),
+          ].join('\n');
+
     return PopScope(
       canPop: !_running,
       child: AppDialog(
-        title: 'Root 模式',
-        description: '在已 Root 的 Android 设备上，以 UID 0 执行命令。',
+        title: '手动执行命令',
+        description: '当前通道：$_channelLabel',
         icon: LucideIcons.terminal,
-        tone: AppTone.error,
+        tone: isRoot ? AppTone.error : AppTone.primary,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: AppSpacing.m,
@@ -133,26 +168,31 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
               ),
             if (_error case final error?)
               Semantics(liveRegion: true, child: QiaoyueFieldError(error)),
-            if (result != null) ...[
+            if (result != null && result.status != 'error') ...[
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: qy.code,
+                  color: qy.term,
                   borderRadius: AppRadius.innerAll,
-                  border: Border.all(color: qy.line),
+                  border: Border.all(color: qy.termLine),
                 ),
-                child: SelectableText(
-                  result.output.isEmpty ? '无输出' : result.output,
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12.5,
-                    height: 18,
-                    color: qy.ink,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      combinedOutput.isEmpty ? '（无输出）' : combinedOutput,
+                      style: QiaoyueTypography.mono(
+                        fontSize: 12.5,
+                        height: 18,
+                        color: qy.termInk,
+                      ),
+                    ),
                   ),
                 ),
               ),
               if (result.truncated)
                 Text(
-                  '输出已截断（256 KiB）',
+                  '输出已截断（单流上限 256 KiB）',
                   style: TextStyle(fontSize: 12, color: qy.ink2),
                 ),
             ],
@@ -172,11 +212,13 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
           ValueListenableBuilder(
             valueListenable: _command,
             builder: (context, value, _) => FilledButton(
-              style: AppControlStyle.dangerPrimary(context, compact: true),
+              style: isRoot
+                  ? AppControlStyle.dangerPrimary(context, compact: true)
+                  : AppControlStyle.inkPrimary(context, compact: true),
               onPressed: _running || value.text.trim().isEmpty
                   ? null
                   : _execute,
-              child: const Text('以 Root 执行'),
+              child: Text(isRoot ? '以 Root 执行' : '执行'),
             ),
           ),
         ],

@@ -253,12 +253,138 @@ data class CommandChannelStatus (
     return "CommandChannelStatus(channel=$channel, state=$state, message=$message, uid=$uid, revision=$revision)"
   }
 }
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class ShellExecutionRequest (
+  val id: String,
+  /** 'root' | 'shizuku' | 'app' */
+  val channel: String,
+  val command: String,
+  val cwd: String? = null,
+  val timeoutMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): ShellExecutionRequest {
+      val id = pigeonVar_list[0] as String
+      val channel = pigeonVar_list[1] as String
+      val command = pigeonVar_list[2] as String
+      val cwd = pigeonVar_list[3] as String?
+      val timeoutMs = pigeonVar_list[4] as Long
+      return ShellExecutionRequest(id, channel, command, cwd, timeoutMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      id,
+      channel,
+      command,
+      cwd,
+      timeoutMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as ShellExecutionRequest
+    return CommandApiPigeonUtils.deepEquals(this.id, other.id) && CommandApiPigeonUtils.deepEquals(this.channel, other.channel) && CommandApiPigeonUtils.deepEquals(this.command, other.command) && CommandApiPigeonUtils.deepEquals(this.cwd, other.cwd) && CommandApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.id)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.channel)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.command)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.cwd)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.timeoutMs)
+    return result
+  }
+  override fun toString(): String {
+    return "ShellExecutionRequest(id=$id, channel=$channel, command=$command, cwd=$cwd, timeoutMs=$timeoutMs)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class ShellExecutionResult (
+  /** 'exited' | 'cancelled' | 'timedOut' | 'error' */
+  val status: String,
+  val exitCode: Long? = null,
+  val stdout: String,
+  val stderr: String,
+  val truncated: Boolean,
+  val errorCode: String? = null,
+  val errorMessage: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): ShellExecutionResult {
+      val status = pigeonVar_list[0] as String
+      val exitCode = pigeonVar_list[1] as Long?
+      val stdout = pigeonVar_list[2] as String
+      val stderr = pigeonVar_list[3] as String
+      val truncated = pigeonVar_list[4] as Boolean
+      val errorCode = pigeonVar_list[5] as String?
+      val errorMessage = pigeonVar_list[6] as String?
+      return ShellExecutionResult(status, exitCode, stdout, stderr, truncated, errorCode, errorMessage)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      status,
+      exitCode,
+      stdout,
+      stderr,
+      truncated,
+      errorCode,
+      errorMessage,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as ShellExecutionResult
+    return CommandApiPigeonUtils.deepEquals(this.status, other.status) && CommandApiPigeonUtils.deepEquals(this.exitCode, other.exitCode) && CommandApiPigeonUtils.deepEquals(this.stdout, other.stdout) && CommandApiPigeonUtils.deepEquals(this.stderr, other.stderr) && CommandApiPigeonUtils.deepEquals(this.truncated, other.truncated) && CommandApiPigeonUtils.deepEquals(this.errorCode, other.errorCode) && CommandApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.status)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.exitCode)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.stdout)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.stderr)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.truncated)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.errorCode)
+    result = 31 * result + CommandApiPigeonUtils.deepHash(this.errorMessage)
+    return result
+  }
+  override fun toString(): String {
+    return "ShellExecutionResult(status=$status, exitCode=$exitCode, stdout=$stdout, stderr=$stderr, truncated=$truncated, errorCode=$errorCode, errorMessage=$errorMessage)"
+  }
+}
 private open class CommandApiPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
       129.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           CommandChannelStatus.fromList(it)
+        }
+      }
+      130.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          ShellExecutionRequest.fromList(it)
+        }
+      }
+      131.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          ShellExecutionResult.fromList(it)
         }
       }
       else -> super.readValueOfType(type, buffer)
@@ -268,6 +394,14 @@ private open class CommandApiPigeonCodec : StandardMessageCodec() {
     when (value) {
       is CommandChannelStatus -> {
         stream.write(129)
+        writeValue(stream, value.toList())
+      }
+      is ShellExecutionRequest -> {
+        stream.write(130)
+        writeValue(stream, value.toList())
+      }
+      is ShellExecutionResult -> {
+        stream.write(131)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -283,6 +417,9 @@ interface CommandChannelHostApi {
   suspend fun initialize(channel: String)
   fun openSettings(channel: String)
   suspend fun setEnabled(channels: List<String>)
+  suspend fun authorizeRoot(): Boolean
+  suspend fun executeShell(request: ShellExecutionRequest): ShellExecutionResult
+  fun cancelShell(id: String)
 
   companion object {
     /** The codec used by CommandChannelHostApi. */
@@ -383,6 +520,60 @@ interface CommandChannelHostApi {
               }
               reply.reply(wrapped)
             }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.CommandChannelHostApi.authorizeRoot$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.authorizeRoot())
+              } catch (exception: Throwable) {
+                CommandApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.CommandChannelHostApi.executeShell$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as ShellExecutionRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.executeShell(requestArg))
+              } catch (exception: Throwable) {
+                CommandApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.CommandChannelHostApi.cancelShell$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val idArg = args[0] as String
+            val wrapped: List<Any?> = try {
+              api.cancelShell(idArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              CommandApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
           }
         } else {
           channel.setMessageHandler(null)

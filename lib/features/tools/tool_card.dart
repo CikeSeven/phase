@@ -749,7 +749,15 @@ class _ToolCardState extends State<ToolCard>
     final cmd =
         (record.arguments['command'] as String?) ??
         (display.call?.replaceFirst(RegExp(r'^\$\s*'), '') ?? '');
-    final cwd = (record.arguments['cwd'] as String?) ?? '~';
+    final cwd =
+        (record.arguments['cwd'] as String?) ??
+        (record.toolName == 'android_shell'
+            ? switch (record.channel) {
+                ExecutionChannel.root => 'Android · Root',
+                ExecutionChannel.shizuku => 'Android · Shizuku',
+                _ => 'Android · App',
+              }
+            : '~');
     final output = display.output ?? '';
     final lines = output.isEmpty ? 0 : '\n'.allMatches(output).length + 1;
     final inFlight = ToolPresentation.isInFlight(record.status);

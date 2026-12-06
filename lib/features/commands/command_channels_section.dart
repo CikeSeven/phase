@@ -11,9 +11,9 @@ import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/tool_call_record.dart';
 import 'command_channel_card.dart';
+import 'command_channel_driver.dart';
 import 'command_channels_controller.dart';
 import 'root_command_dialog.dart';
-import 'root_command_driver.dart';
 
 /// Android 命令通道分区（巧月分组卡片外观）。
 class CommandChannelsSection extends ConsumerStatefulWidget {
@@ -135,14 +135,17 @@ class _CommandChannelsSectionState
               QiaoyueSettingsRow(
                 icon: LucideIcons.squareTerminal,
                 title: '手动命令',
-                subtitle: '通过 Root 通道执行一条 Android Shell 命令',
+                subtitle: '通过当前通道执行一条 Android Shell 命令',
                 onTap: _busy || state?.busy == true
                     ? null
                     : () => showAppDialog<void>(
                         context: context,
                         barrierDismissible: false,
-                        builder: (context) => const RootCommandDialog(
-                          driver: RootCommandDriver(),
+                        builder: (context) => RootCommandDialog(
+                          driver: ref.read(commandChannelDriverProvider),
+                          channel:
+                              state?.activeShellChannel ?? ExecutionChannel.app,
+                          uid: state?.shizukuUid,
                         ),
                       ),
               ),

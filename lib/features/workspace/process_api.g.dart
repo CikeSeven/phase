@@ -183,6 +183,7 @@ class LinuxProcessSpec {
     required this.environment,
     this.timeoutMs,
     this.outputLimitBytes,
+    this.bindMounts = const [],
   });
 
   String ownerId;
@@ -205,6 +206,9 @@ class LinuxProcessSpec {
 
   int? outputLimitBytes;
 
+  /// 挂载进 PRoot 的手机共享存储目录（与宿主机同路径）。
+  List<String> bindMounts;
+
   List<Object?> _toList() {
     return <Object?>[
       ownerId,
@@ -216,6 +220,7 @@ class LinuxProcessSpec {
       environment,
       timeoutMs,
       outputLimitBytes,
+      bindMounts,
     ];
   }
 
@@ -235,6 +240,7 @@ class LinuxProcessSpec {
       environment: (result[6]! as Map<Object?, Object?>).cast<String, String>(),
       timeoutMs: result[7] as int?,
       outputLimitBytes: result[8] as int?,
+      bindMounts: (result[9]! as List<Object?>).cast<String>(),
     );
   }
 
@@ -255,7 +261,8 @@ class LinuxProcessSpec {
         _deepEquals(cwd, other.cwd) &&
         _deepEquals(environment, other.environment) &&
         _deepEquals(timeoutMs, other.timeoutMs) &&
-        _deepEquals(outputLimitBytes, other.outputLimitBytes);
+        _deepEquals(outputLimitBytes, other.outputLimitBytes) &&
+        _deepEquals(bindMounts, other.bindMounts);
   }
 
   @override
@@ -264,7 +271,7 @@ class LinuxProcessSpec {
 
   @override
   String toString() {
-    return 'LinuxProcessSpec(ownerId: $ownerId, processId: $processId, rootfs: $rootfs, executable: $executable, argv: $argv, cwd: $cwd, environment: $environment, timeoutMs: $timeoutMs, outputLimitBytes: $outputLimitBytes)';
+    return 'LinuxProcessSpec(ownerId: $ownerId, processId: $processId, rootfs: $rootfs, executable: $executable, argv: $argv, cwd: $cwd, environment: $environment, timeoutMs: $timeoutMs, outputLimitBytes: $outputLimitBytes, bindMounts: $bindMounts)';
   }
 }
 

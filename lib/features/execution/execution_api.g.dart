@@ -142,7 +142,12 @@ enum ProgressKind { stage, progress }
 
 enum ConfirmationDecision { approve, reject, stop }
 
-enum PermissionScreen { notifications, accessibility, applications }
+enum PermissionScreen {
+  notifications,
+  accessibility,
+  applications,
+  allFilesAccess,
+}
 
 enum TaskPanelPhase {
   waitingModel,
@@ -482,6 +487,8 @@ class ExecutionCapabilities {
     required this.notificationsAllowed,
     required this.activityResumed,
     this.accessibilityConnected = false,
+    this.storageAccessGranted = false,
+    this.sharedStorageRoot,
   });
 
   List<ExecutionAction> actions;
@@ -492,12 +499,18 @@ class ExecutionCapabilities {
 
   bool accessibilityConnected;
 
+  bool storageAccessGranted;
+
+  String? sharedStorageRoot;
+
   List<Object?> _toList() {
     return <Object?>[
       actions,
       notificationsAllowed,
       activityResumed,
       accessibilityConnected,
+      storageAccessGranted,
+      sharedStorageRoot,
     ];
   }
 
@@ -512,6 +525,8 @@ class ExecutionCapabilities {
       notificationsAllowed: result[1]! as bool,
       activityResumed: result[2]! as bool,
       accessibilityConnected: result[3]! as bool,
+      storageAccessGranted: result[4]! as bool,
+      sharedStorageRoot: result[5] as String?,
     );
   }
 
@@ -527,7 +542,9 @@ class ExecutionCapabilities {
     return _deepEquals(actions, other.actions) &&
         _deepEquals(notificationsAllowed, other.notificationsAllowed) &&
         _deepEquals(activityResumed, other.activityResumed) &&
-        _deepEquals(accessibilityConnected, other.accessibilityConnected);
+        _deepEquals(accessibilityConnected, other.accessibilityConnected) &&
+        _deepEquals(storageAccessGranted, other.storageAccessGranted) &&
+        _deepEquals(sharedStorageRoot, other.sharedStorageRoot);
   }
 
   @override
@@ -536,7 +553,7 @@ class ExecutionCapabilities {
 
   @override
   String toString() {
-    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected)';
+    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot)';
   }
 }
 

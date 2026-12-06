@@ -230,6 +230,7 @@ class ShellTool extends Tool {
               ? null
               : ((arguments['timeout'] as num) * 1000).ceil(),
           outputLimitBytes: ShellLimits.outputBytes,
+          bindMounts: [for (final mount in binding.storageMounts) mount.path],
         ),
         output.add,
       );

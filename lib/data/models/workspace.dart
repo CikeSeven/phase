@@ -1,3 +1,4 @@
+import 'storage_mount.dart';
 import 'ubuntu_filesystem_layout.dart';
 
 enum EnvironmentPhase {
@@ -131,6 +132,7 @@ class WorkspaceSnapshot {
     required this.environmentRoot,
     required this.environmentRevision,
     this.kind = WorkspaceKind.session,
+    this.storageMounts = const [],
   });
   final String id;
   final String name;
@@ -138,6 +140,7 @@ class WorkspaceSnapshot {
   final String? environmentRoot;
   final String? environmentRevision;
   final WorkspaceKind kind;
+  final List<StorageMount> storageMounts;
   String get executionRoot => switch (kind) {
     WorkspaceKind.session => UbuntuFilesystemLayout.sessionGuestPath(id),
     WorkspaceKind.project => UbuntuFilesystemLayout.projectGuestPath(id),
@@ -152,6 +155,8 @@ class WorkspaceSnapshot {
     'kind': kind.name,
     'environmentRoot': environmentRoot,
     'environmentRevision': environmentRevision,
+    if (storageMounts.isNotEmpty)
+      'storageMounts': [for (final mount in storageMounts) mount.toJson()],
   };
   factory WorkspaceSnapshot.fromJson(Map<String, dynamic> json) =>
       WorkspaceSnapshot(
@@ -163,5 +168,12 @@ class WorkspaceSnapshot {
         ),
         environmentRoot: json['environmentRoot'] as String?,
         environmentRevision: json['environmentRevision'] as String?,
+        storageMounts: [
+          for (final entry
+              in (json['storageMounts'] as List<dynamic>? ?? const []))
+            StorageMount.fromJson(
+              (entry as Map<dynamic, dynamic>).cast<String, dynamic>(),
+            ),
+        ],
       );
 }

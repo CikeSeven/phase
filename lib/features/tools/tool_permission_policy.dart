@@ -5,8 +5,6 @@ import '../../../data/models/tool_source.dart';
 import '../chat/context/read_history_tool.dart';
 import '../chat/planning/planning_tools.dart';
 import '../commands/android_shell_tool.dart';
-import '../commands/root_command_driver.dart';
-import '../commands/root_device_tool.dart';
 import '../execution/platform_tools.dart';
 import '../execution/shizuku_display_tool.dart';
 import '../execution/visual_tools.dart';
@@ -60,7 +58,7 @@ ToolPermissionRequest permissionRequestFor(
           null => 'GET',
           _ => 'unknown',
         }
-      : tool is ShizukuDisplayTool || tool is RootDeviceTool
+      : tool is ShizukuDisplayTool
       ? switch (arguments['action']) {
           String action => action,
           _ => 'unknown',
@@ -105,10 +103,6 @@ ToolPermissionRequest permissionRequestFor(
       action == 'capture'
           ? ToolEffect.deviceObservation
           : ToolEffect.deviceInteraction,
-    RootDeviceTool() =>
-      RootDeviceAction.parse(action)?.writesState == true
-          ? ToolEffect.deviceInteraction
-          : ToolEffect.informationRead,
     _ => ToolEffect.unknown,
   };
   return ToolPermissionRequest(

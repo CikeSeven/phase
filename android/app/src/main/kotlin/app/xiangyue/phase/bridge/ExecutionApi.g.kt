@@ -276,7 +276,8 @@ enum class ConfirmationDecision(val raw: Int) {
 enum class PermissionScreen(val raw: Int) {
   NOTIFICATIONS(0),
   ACCESSIBILITY(1),
-  APPLICATIONS(2);
+  APPLICATIONS(2),
+  ALL_FILES_ACCESS(3);
 
   companion object {
     fun ofRaw(raw: Int): PermissionScreen? {
@@ -586,7 +587,9 @@ data class ExecutionCapabilities (
   val actions: List<ExecutionAction>,
   val notificationsAllowed: Boolean,
   val activityResumed: Boolean,
-  val accessibilityConnected: Boolean
+  val accessibilityConnected: Boolean,
+  val storageAccessGranted: Boolean,
+  val sharedStorageRoot: String? = null
 )
  {
   companion object {
@@ -595,7 +598,9 @@ data class ExecutionCapabilities (
       val notificationsAllowed = pigeonVar_list[1] as Boolean
       val activityResumed = pigeonVar_list[2] as Boolean
       val accessibilityConnected = pigeonVar_list[3] as Boolean
-      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected)
+      val storageAccessGranted = pigeonVar_list[4] as Boolean
+      val sharedStorageRoot = pigeonVar_list[5] as String?
+      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot)
     }
   }
   fun toList(): List<Any?> {
@@ -604,6 +609,8 @@ data class ExecutionCapabilities (
       notificationsAllowed,
       activityResumed,
       accessibilityConnected,
+      storageAccessGranted,
+      sharedStorageRoot,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -614,7 +621,7 @@ data class ExecutionCapabilities (
       return true
     }
     val other = other as ExecutionCapabilities
-    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected)
+    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot)
   }
 
   override fun hashCode(): Int {
@@ -623,10 +630,12 @@ data class ExecutionCapabilities (
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.notificationsAllowed)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.activityResumed)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.accessibilityConnected)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.storageAccessGranted)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.sharedStorageRoot)
     return result
   }
   override fun toString(): String {
-    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected)"
+    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot)"
   }
 }
 

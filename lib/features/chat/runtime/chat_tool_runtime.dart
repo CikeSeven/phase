@@ -35,7 +35,6 @@ import '../chat_operation.dart';
 import '../planning/planning_tools.dart';
 import '../../commands/android_shell_tool.dart';
 import '../../commands/command_channel_driver.dart';
-import '../../commands/root_device_tool.dart';
 import '../../execution/channel_driver.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
@@ -181,9 +180,12 @@ class ChatToolRuntimeFactory {
 
   List<Tool> _channelTools(List<CommandChannelSnapshot> channels) => [
     for (final channel in channels)
-      if (channel.channel == ExecutionChannel.shizuku) ...[
+      if (channel.channel == ExecutionChannel.app) ...[
+        AndroidShellTool(channel, commands, () => true),
+      ] else if (channel.channel == ExecutionChannel.shizuku) ...[
         AndroidShellTool(
           channel,
+          commands,
           () => settings.readCommandChannels().enabled(channel.channel),
         ),
         ShizukuDisplayTool(channel, platform),
@@ -192,10 +194,14 @@ class ChatToolRuntimeFactory {
           channel.revision == CommandChannelSnapshot.rootDevice.revision) ...[
         AndroidShellTool(
           channel,
+          commands,
           () => settings.readCommandChannels().enabled(channel.channel),
         ),
-        RootDeviceTool(() => settings.readCommandChannels().root),
-        ShizukuDisplayTool(channel, platform),
+        ShizukuDisplayTool(
+          channel,
+          platform,
+          authorizeRoot: () => commands().authorizeRoot(),
+        ),
       ],
   ];
 
@@ -441,9 +447,7 @@ class ChatToolRuntimeFactory {
                 !tool.repository.allowed(tool.settings, fetch: true)) {
           return ToolPolicy.deny;
         }
-        if ((tool is ShizukuDisplayTool ||
-                tool is RootDeviceTool ||
-                tool is AndroidShellTool) &&
+        if ((tool is ShizukuDisplayTool || tool is AndroidShellTool) &&
             !settings.readCommandChannels().enabled(tool.channel)) {
           return ToolPolicy.deny;
         }

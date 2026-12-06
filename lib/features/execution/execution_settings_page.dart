@@ -17,11 +17,12 @@ import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/models/storage_mount.dart';
 import '../../data/models/tool_call_record.dart';
 import '../commands/command_channel_card.dart';
+import '../commands/command_channel_driver.dart';
 import '../commands/command_channels_controller.dart';
 import '../commands/root_command_dialog.dart';
-import '../commands/root_command_driver.dart';
 import '../tools/tool_permission_rules_controller.dart';
 import 'execution_api.g.dart';
 import 'execution_setup_controller.dart';
@@ -94,6 +95,176 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
             .openPermission(PermissionScreen.accessibility),
       );
     }
+  }
+
+  Future<void> _showAddStorageMountSheet(ExecutionSetupState setupState) async {
+    final sharedRoot =
+        setupState.capabilities.value?.sharedStorageRoot ??
+        defaultSharedStorageRoot;
+    final mountedPaths = {for (final m in setupState.storageMounts) m.path};
+    final presets = [
+      (label: '全部内部存储', path: sharedRoot),
+      (label: '下载（Download）', path: '$sharedRoot/Download'),
+      (label: '文档（Documents）', path: '$sharedRoot/Documents'),
+      (label: '图片（Pictures）', path: '$sharedRoot/Pictures'),
+    ];
+    final customController = TextEditingController();
+    String? inlineError;
+
+    try {
+      await showAppOptionSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (sheetContext) => StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            Future<void> addPath(String raw) async {
+              try {
+                await ref
+                    .read(executionSetupControllerProvider.notifier)
+                    .addStorageMount(raw);
+                if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+              } catch (error) {
+                setSheetState(() {
+                  inlineError = error is Failure ? error.userMessage : '添加目录失败';
+                });
+              }
+            }
+
+            return AppSheet(
+              title: '添加手机挂载目录',
+              subtitle: '文件工具与 Ubuntu shell 将使用与手机相同的真实路径',
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  QiaoyueGroupedCard(
+                    children: [
+                      for (final preset in presets)
+                        QiaoyueSettingsRow(
+                          icon: LucideIcons.folder,
+                          title: preset.label,
+                          subtitle: preset.path,
+                          showChevron: !mountedPaths.contains(preset.path),
+                          trailing: mountedPaths.contains(preset.path)
+                              ? const QiaoyueStatusPill(
+                                  label: '已挂载',
+                                  tone: QiaoyuePillTone.ready,
+                                )
+                              : null,
+                          onTap: mountedPaths.contains(preset.path)
+                              ? null
+                              : () => unawaited(addPath(preset.path)),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const QiaoyueFieldLabel('自定义目录路径'),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: customController,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          style: QiaoyueTypography.mono(
+                            fontSize: 13,
+                            height: 18,
+                            color: sheetContext.qy.ink,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: '$sharedRoot/MyFolder',
+                          ),
+                          onSubmitted: (value) {
+                            if (value.trim().isNotEmpty) {
+                              unawaited(addPath(value));
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        style: AppControlStyle.inkPrimary(sheetContext),
+                        onPressed: () {
+                          if (customController.text.trim().isNotEmpty) {
+                            unawaited(addPath(customController.text));
+                          }
+                        },
+                        child: const Text('添加'),
+                      ),
+                    ],
+                  ),
+                  if (inlineError != null) ...[
+                    const SizedBox(height: 8),
+                    QiaoyueFieldError(inlineError!),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    } finally {
+      customController.dispose();
+    }
+  }
+
+  Future<void> _showManageStorageMountSheet(StorageMount mount) async {
+    await showAppOptionSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        var writable = mount.writable;
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) => AppSheet(
+            title: '管理挂载目录',
+            subtitle: mount.path,
+            child: QiaoyueGroupedCard(
+              children: [
+                QiaoyueSettingsRow(
+                  icon: LucideIcons.pencil,
+                  title: '允许文件工具写入',
+                  subtitle: writable
+                      ? '可读取和写入（基础模式下写入仍会弹窗确认）'
+                      : '只读保护，禁止文件工具写入或编辑',
+                  showChevron: false,
+                  trailing: AppElasticSwitch(
+                    value: writable,
+                    onChanged: (next) {
+                      setSheetState(() => writable = next);
+                      unawaited(
+                        _action(
+                          () => ref
+                              .read(executionSetupControllerProvider.notifier)
+                              .setStorageMountWritable(mount.path, next),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                QiaoyueSettingsRow(
+                  icon: LucideIcons.trash2,
+                  title: '移除挂载',
+                  subtitle: '仅解除挂载映射，不会删除手机中的任何文件',
+                  danger: true,
+                  showChevron: false,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(
+                      _action(
+                        () => ref
+                            .read(executionSetupControllerProvider.notifier)
+                            .removeStorageMount(mount.path),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _showShizukuSheet(CommandChannelsState state) async {
@@ -241,6 +412,26 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   : ('未授权', QiaoyuePillTone.warning),
             );
 
+            final storageGranted = capabilities?.storageAccessGranted;
+            final (storageLabel, storageTone) = value.capabilities.when(
+              loading: () => ('读取中…', QiaoyuePillTone.neutral),
+              error: (_, _) => ('读取失败', QiaoyuePillTone.warning),
+              data: (caps) => caps.storageAccessGranted
+                  ? ('已授权', QiaoyuePillTone.ready)
+                  : ('未授权', QiaoyuePillTone.warning),
+            );
+
+            final activeChannel =
+                cmdState?.activeShellChannel ?? ExecutionChannel.app;
+            final activeChannelText = switch (activeChannel) {
+              ExecutionChannel.root => 'Root · UID 0',
+              ExecutionChannel.shizuku =>
+                cmdState?.shizukuUid == null
+                    ? 'Shizuku'
+                    : 'Shizuku · UID ${cmdState!.shizukuUid}',
+              _ => 'Android · 应用权限（默认兜底）',
+            };
+
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
@@ -281,8 +472,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   children: [
                     QiaoyueSettingsRow(
                       icon: LucideIcons.smartphone,
-                      title: 'Shizuku 虚拟屏',
-                      subtitle: shizukuStatus?.message ?? '在虚拟屏里打开和操作应用',
+                      title: 'Shizuku',
+                      subtitle: shizukuStatus?.message ?? '用于 Android 命令与虚拟屏',
                       showChevron: false,
                       trailing: QiaoyueStatusPill(
                         label: shizukuLabel,
@@ -327,8 +518,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       title: 'Root 模式',
                       subtitle: isAndroid
                           ? (rootEnabled
-                                ? '通过 Root 以 UID 0 执行 Android 命令'
-                                : '开启后优先通过 Root 执行命令和虚拟屏')
+                                ? '优先以 UID 0 运行 Android 命令和虚拟屏'
+                                : '开启后优先使用 Root；关闭时自动回退 Shizuku 或应用权限')
                           : '仅在已 Root 的 Android 设备可用',
                       showChevron: false,
                       trailing: isAndroid
@@ -359,6 +550,63 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   Semantics(
                     liveRegion: true,
                     child: QiaoyueFieldError(cmdError),
+                  ),
+                ],
+                if (isAndroid) ...[
+                  const SizedBox(height: 20),
+                  const QiaoyueSectionHeader(title: '手机文件访问'),
+                  const SizedBox(height: 8),
+                  QiaoyueGroupedCard(
+                    children: [
+                      QiaoyueSettingsRow(
+                        icon: LucideIcons.hardDrive,
+                        title: '所有文件访问权限',
+                        subtitle: storageGranted == true
+                            ? '已授权 · 可将手机目录直接挂载进工作区和 Ubuntu shell'
+                            : '授权后可挂载手机目录，由文件工具与 shell 共用真实路径',
+                        showChevron: false,
+                        trailing: QiaoyueStatusPill(
+                          label: storageLabel,
+                          tone: storageTone,
+                          showDot: storageTone != QiaoyuePillTone.neutral,
+                        ),
+                        onTap: _busy
+                            ? null
+                            : () => _action(
+                                () => controller.openPermission(
+                                  PermissionScreen.allFilesAccess,
+                                ),
+                              ),
+                      ),
+                      for (final mount in value.storageMounts)
+                        QiaoyueSettingsRow(
+                          icon: LucideIcons.folder,
+                          title: mount.path,
+                          subtitle: mount.writable
+                              ? '可读写 · 文件工具与 shell 同路径访问'
+                              : '只读 · 禁止文件工具写入',
+                          trailing: QiaoyueStatusPill(
+                            label: mount.writable ? '可读写' : '只读',
+                            tone: mount.writable
+                                ? QiaoyuePillTone.ready
+                                : QiaoyuePillTone.neutral,
+                            showDot: false,
+                          ),
+                          onTap: _busy
+                              ? null
+                              : () => _showManageStorageMountSheet(mount),
+                        ),
+                      QiaoyueSettingsRow(
+                        icon: LucideIcons.folderPlus,
+                        title: '添加手机目录',
+                        subtitle: value.storageMounts.isEmpty
+                            ? '尚未挂载手机存储目录'
+                            : '已挂载 ${value.storageMounts.length} 个目录',
+                        onTap: _busy
+                            ? null
+                            : () => _showAddStorageMountSheet(value),
+                      ),
+                    ],
                   ),
                 ],
                 const SizedBox(height: 20),
@@ -416,14 +664,16 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     QiaoyueSettingsRow(
                       icon: LucideIcons.terminal,
                       title: '手动执行命令',
-                      subtitle: '用当前通道执行一条 Android Shell 命令',
+                      subtitle: '当前通道：$activeChannelText',
                       onTap: _busy
                           ? null
                           : () => showAppDialog<void>(
                               context: context,
                               barrierDismissible: false,
-                              builder: (context) => const RootCommandDialog(
-                                driver: RootCommandDriver(),
+                              builder: (context) => RootCommandDialog(
+                                driver: ref.read(commandChannelDriverProvider),
+                                channel: activeChannel,
+                                uid: cmdState?.shizukuUid,
                               ),
                             ),
                     ),

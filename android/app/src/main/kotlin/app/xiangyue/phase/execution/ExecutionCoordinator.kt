@@ -7,11 +7,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Environment
 import app.xiangyue.phase.bridge.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import app.xiangyue.phase.files.AppFileDriver
 import app.xiangyue.phase.accessibility.PhaseAccessibilityService
 import app.xiangyue.phase.accessibility.DeviceActionQueue
 import app.xiangyue.phase.applications.ApplicationCatalog
@@ -23,9 +23,8 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val shizuku = ShizukuDeviceHost(context, ::stopFromSystem)
     val rootDisplay = ShizukuDeviceHost(context, ::stopFromSystem, rootBacked = true)
-    val files = AppFileDriver(context)
     private val applications = ApplicationCatalog(context)
-    val setup = ExecutionSetup(context, files, applications)
+    val setup = ExecutionSetup(context, applications)
     private val sessions = mutableMapOf<String, ExecutionSession>()
     private val startGate = Mutex()
     private val deviceQueue = DeviceActionQueue()
@@ -41,7 +40,11 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private val visualActions = setOf(ExecutionAction.CAPTURE_SCREEN, ExecutionAction.PERFORM_GESTURES)
     private val tasks: NativeExecutionTasks = NativeExecutionTasks(scope, ExecutionAction.entries.associateWith { action ->
         NativeAction { request, progress ->
-            if (action in fileActions) files.execute(request, sessions[request.runId]?.fileUris ?: emptyList())
+            if (action in fileActions) NativeExecutionTasks.result(
+                request.toolCallId,
+                ExecutionStatus.FAILED,
+                ChannelError.UNAVAILABLE,
+            )
             else if (action == ExecutionAction.LIST_APPS) listApplications(request)
             else if (action == ExecutionAction.CONTROL_DISPLAY) deviceQueue.withLock {
                 val display = when (request.arguments["backend"]) {
@@ -86,11 +89,18 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         val screenshots = Build.VERSION.SDK_INT >= 34 &&
             ((accessibility?.serviceInfo?.capabilities ?: 0) and
                 android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT) != 0
+        val storageAccessGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+        @Suppress("DEPRECATION")
+        val sharedStorageRoot = Environment.getExternalStorageDirectory().absolutePath
         return ExecutionCapabilities(tasks.capabilities.filter {
             (if (it == ExecutionAction.CONTROL_DISPLAY) shizuku.available() || rootDisplay.available()
                 else it in fileActions || it == ExecutionAction.LIST_APPS || connected) &&
                 (it != ExecutionAction.CAPTURE_SCREEN || screenshots)
-        }, manager.areNotificationsEnabled() && channelEnabled, resumed, connected)
+        }, manager.areNotificationsEnabled() && channelEnabled, resumed, connected, storageAccessGranted, sharedStorageRoot)
     }
 
     fun setActivityResumed(value: Boolean) {

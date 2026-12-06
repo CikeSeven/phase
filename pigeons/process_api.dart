@@ -33,6 +33,7 @@ class LinuxProcessSpec {
     required this.environment,
     required this.timeoutMs,
     required this.outputLimitBytes,
+    this.bindMounts = const [],
   });
   String ownerId;
   String processId;
@@ -46,6 +47,9 @@ class LinuxProcessSpec {
   /// 停止与任务收尾终止进程）。宿主只校验为正数，不设上限。
   int? timeoutMs;
   int? outputLimitBytes;
+
+  /// 挂载进 PRoot 的手机共享存储目录（与宿主机同路径）。
+  List<String> bindMounts;
 }
 
 enum LinuxEventKind { started, stdout, stderr, exited }

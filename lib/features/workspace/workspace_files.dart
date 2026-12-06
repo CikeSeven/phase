@@ -362,7 +362,13 @@ class WorkspaceFiles {
 
 String workspacePrompt(WorkspaceSnapshot? workspace) {
   if (workspace == null) return '';
+  final mounts = workspace.storageMounts;
+  final mountLine = mounts.isEmpty
+      ? ''
+      : '\n已挂载手机共享存储目录（与文件工具及 shell 同路径）：'
+            '${mounts.map((m) => '${m.path}（${m.writable ? '可读写' : '只读'}）').join('、')}。';
   return '\n\n<cwd>\n${workspace.executionRoot}\n</cwd>\n'
       '当前工作区目录为 <cwd>。会话文件优先使用相对路径（如 foo.txt），也可使用绝对路径；~ 指向 HOME。'
-      '${workspace.executable ? ' 附件副本位于 imports/<附件ID>/<原文件名>。' : ''}';
+      '${workspace.executable ? ' 附件副本位于 imports/<附件ID>/<原文件名>。' : ''}'
+      '$mountLine';
 }

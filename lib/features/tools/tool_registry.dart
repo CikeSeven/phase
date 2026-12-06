@@ -27,13 +27,10 @@ ToolRegistry buildBuiltInRegistry({
     const InstallTool(),
     const WorkspaceSearchTool(findFiles: false),
     const WorkspaceSearchTool(findFiles: true),
-    for (final tool in const [
-      ReadFileTool(),
-      WriteFileTool(),
-      EditFileTool(),
-      ListFilesTool(),
-    ])
-      if (platform == null) tool else ScopedFileTool(tool, platform),
+    const ReadFileTool(),
+    const WriteFileTool(),
+    const EditFileTool(),
+    const ListFilesTool(),
     if (platform != null)
       for (final action in const [
         ExecutionAction.listApps,

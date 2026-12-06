@@ -7,6 +7,8 @@ import app.xiangyue.phase.bridge.commands.CommandChannelFlutterApi
 import app.xiangyue.phase.bridge.commands.CommandChannelHostApi
 import app.xiangyue.phase.bridge.commands.CommandChannelStatus
 import app.xiangyue.phase.bridge.commands.FlutterError
+import app.xiangyue.phase.bridge.commands.ShellExecutionRequest
+import app.xiangyue.phase.bridge.commands.ShellExecutionResult
 import app.xiangyue.phase.shizuku.ShizukuDeviceHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +27,10 @@ class CommandChannelHost(
 ) : CommandChannelHostApi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val setupMutex = Mutex()
+    private val shell = AndroidShellHost(
+        isRootEnabled = rootDisplay::isEnabled,
+        isShizukuEnabled = device::isEnabled,
+    )
 
     init { device.onStatusChanged = ::changed }
 
@@ -67,7 +73,21 @@ class CommandChannelHost(
 
     override suspend fun setEnabled(channels: List<String>) {
         require(channels.all { it == "shizuku" || it == "root" })
-        device.setEnabled("shizuku" in channels)
-        rootDisplay.setEnabled("root" in channels)
+        val enableShizuku = "shizuku" in channels
+        val enableRoot = "root" in channels
+        device.setEnabled(enableShizuku)
+        rootDisplay.setEnabled(enableRoot)
+        if (!enableRoot && !enableShizuku) {
+            shell.cancelAll()
+        }
+    }
+
+    override suspend fun authorizeRoot(): Boolean = shell.authorizeRoot()
+
+    override suspend fun executeShell(request: ShellExecutionRequest): ShellExecutionResult =
+        shell.execute(request)
+
+    override fun cancelShell(id: String) {
+        shell.cancel(id)
     }
 }

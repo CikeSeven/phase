@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import '../../models/execution_scope.dart';
 import '../../models/command_channel.dart';
+import '../../models/storage_mount.dart';
 import '../../models/media_generation.dart';
 import '../../models/video_generation.dart';
 import '../../models/web_search_settings.dart';
@@ -189,6 +190,33 @@ class SettingsStorage {
       jsonEncode(value.toJson()),
     )) {
       throw const OperationFailure('命令通道设置保存失败，请重试');
+    }
+  }
+
+  static const _storageMountsKey = 'storage_mounts_v1';
+
+  List<StorageMount> readStorageMounts() {
+    final value = _prefs.getString(_storageMountsKey);
+    if (value == null) return const [];
+    try {
+      final decoded = jsonDecode(value) as List<dynamic>;
+      return List.unmodifiable([
+        for (final entry in decoded)
+          StorageMount.fromJson(
+            (entry as Map<dynamic, dynamic>).cast<String, dynamic>(),
+          ),
+      ]);
+    } on Object {
+      return const [];
+    }
+  }
+
+  Future<void> writeStorageMounts(List<StorageMount> mounts) async {
+    if (!await _prefs.setString(
+      _storageMountsKey,
+      jsonEncode([for (final mount in mounts) mount.toJson()]),
+    )) {
+      throw const OperationFailure('手机存储挂载设置保存失败，请重试');
     }
   }
 

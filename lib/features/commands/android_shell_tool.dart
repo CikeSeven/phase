@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../../core/error/failure.dart';
 import '../../data/models/command_channel.dart';
@@ -6,15 +7,15 @@ import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_policy.dart';
 import '../tools/tool.dart';
 import '../tools/tool_output_limits.dart';
-import 'root_command_driver.dart';
+import 'command_api.g.dart';
+import 'command_channel_driver.dart';
 
 class AndroidShellTool extends Tool {
-  const AndroidShellTool(this.binding, this.isEnabled);
+  const AndroidShellTool(this.binding, this.driver, this.isEnabled);
 
   final CommandChannelSnapshot binding;
+  final CommandChannelDriver Function() driver;
   final bool Function() isEnabled;
-  static const _driver = RootCommandDriver();
-  static final _command = RegExp(r'^[a-zA-Z0-9.,_\t -]{1,320}$');
 
   @override
   String get name => 'android_shell';
@@ -29,45 +30,70 @@ class AndroidShellTool extends Tool {
   ToolPolicy get defaultPolicy => ToolPolicy.ask;
 
   @override
-  String get description => '在手机的 Android 系统中执行诊断命令，返回输出和退出码。';
+  String get description =>
+      '在当前 Android 宿主机执行 shell 命令（/system/bin/sh -c），返回 stdout、stderr 与退出码。'
+      '按设备配置自动使用 Root、Shizuku 或应用自身权限。';
 
   @override
-  String get promptSnippet =>
-      '查询 Android 当前进程用 ps -A，查询已安装应用用 pm list packages。';
+  String get promptSnippet => '在 Android 宿主机执行 shell 命令';
+
+  @override
+  List<String> get promptGuidelines => const [
+    '操作 Android 系统、应用管理或宿主机路径使用 android_shell；Ubuntu 工作区开发任务使用 shell。',
+  ];
 
   @override
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',
     'additionalProperties': false,
     'properties': {
-      'command': {
-        'type': 'string',
-        'description':
-            '单条命令，可带 adb shell 前缀。支持 id、ps -A、pidof 包名、'
-            'top -b -n 1、pm list packages、pm path 包名、dumpsys battery、dumpsys meminfo、'
-            'df -h、uptime、wm size、wm density，以及 getprop 查询 '
-            'ro.build.version.release、ro.build.version.sdk、ro.product.manufacturer、ro.product.model。',
+      'command': {'type': 'string', 'description': '完整 Android shell 命令'},
+      'cwd': {'type': 'string', 'description': '可选工作目录（绝对路径）'},
+      'timeout': {
+        'type': 'number',
+        'exclusiveMinimum': 0,
+        'maximum': 300,
+        'description': '超时秒数，默认 60，最大 300',
       },
     },
     'required': ['command'],
   };
 
-  String get _identity => channel == ExecutionChannel.root
-      ? 'Root · UID ${binding.uid}'
-      : 'Shizuku · UID ${binding.uid}';
+  String get _identity => switch (channel) {
+    ExecutionChannel.root => 'Root · UID 0',
+    ExecutionChannel.shizuku => 'Shizuku · UID ${binding.uid}',
+    _ => 'Android · App',
+  };
 
   @override
-  String describeAction(Map<String, dynamic> arguments) =>
-      '$_identity\n${arguments['command']}';
+  String describeAction(Map<String, dynamic> arguments) {
+    final cwd = arguments['cwd'] as String?;
+    return '$_identity'
+        '${cwd == null || cwd.isEmpty ? '' : '\n目录：$cwd'}'
+        '\n${arguments['command']}';
+  }
 
   @override
   String? validateArguments(Map<String, dynamic> arguments) {
     final command = arguments['command'];
-    if (arguments.length != 1 ||
-        command is! String ||
-        !_command.hasMatch(command) ||
-        command.trim().isEmpty) {
-      return '请输入一条 Android Shell 命令';
+    if (command is! String ||
+        command.trim().isEmpty ||
+        command.contains('\u0000') ||
+        utf8.encode(command).length > 64 * 1024) {
+      return '请输入有效的 Android Shell 命令（不超过 64 KiB）';
+    }
+    final cwd = arguments['cwd'];
+    if (cwd != null &&
+        (cwd is! String || !cwd.startsWith('/') || cwd.contains('\u0000'))) {
+      return 'cwd 必须是有效的绝对路径';
+    }
+    final timeout = arguments['timeout'];
+    if (timeout != null &&
+        (timeout is! num ||
+            !timeout.isFinite ||
+            timeout <= 0 ||
+            timeout > 300)) {
+      return 'timeout 必须是 0–300 之间的正数秒';
     }
     return null;
   }
@@ -92,45 +118,50 @@ class AndroidShellTool extends Tool {
       );
     }
     final id = context.toolCallId;
+    final timeoutSec = (arguments['timeout'] as num?) ?? 60;
+    final timeoutMs = (timeoutSec * 1000).ceil().clamp(1000, 300000);
+    final channelDriver = driver();
     var active = true;
     try {
-      final execution = _driver.executeAndroidShell(
-        binding: binding,
-        id: id,
-        command: arguments['command'] as String,
+      final execution = channelDriver.executeShell(
+        ShellExecutionRequest(
+          id: id,
+          channel: channel.name,
+          command: arguments['command'] as String,
+          cwd: arguments['cwd'] as String?,
+          timeoutMs: timeoutMs,
+        ),
       );
       unawaited(
         cancellation.whenCancelled.then((_) async {
           if (!active) return;
-          try {
-            await _driver.cancelDeviceAction(id);
-          } on Failure {
-            // The command remains subject to the native execution deadline.
-          }
+          await channelDriver.cancelShell(id);
         }),
       );
       final result = await execution;
-      final preview = truncateToolText(result.output.trimRight());
-      final output = preview.text.isEmpty ? '' : '\n${preview.text}';
-      final limit = preview.truncated || result.truncated ? '\n输出已截断' : '';
-      final detail = '$_identity$output$limit';
+      final stdout = truncateToolText(result.stdout.trimRight());
+      final stderr = truncateToolText(result.stderr.trimRight());
+      final payload = jsonEncode({
+        'channel': channel.name,
+        'identity': _identity,
+        'status': result.status,
+        'exitCode': result.exitCode,
+        'stdout': stdout.text,
+        'stderr': stderr.text,
+        'cancelled': result.status == 'cancelled',
+        'timedOut': result.status == 'timedOut',
+        if (result.truncated || stdout.truncated || stderr.truncated)
+          'previewTruncated': true,
+        if (result.errorMessage != null) 'error': result.errorMessage,
+      });
       return switch (result.status) {
-        RootCommandStatus.exited when result.exitCode == 0 =>
-          ToolOutcome.success('退出码 0 · $detail'),
-        RootCommandStatus.exited => ToolOutcome.failure(
-          '退出码 ${result.exitCode} · $detail',
-          errorCode: 'executionFailed',
-        ),
-        RootCommandStatus.cancelled => ToolOutcome.cancelled(
-          'Android 命令已停止 · $detail',
-        ),
-        RootCommandStatus.timedOut => ToolOutcome.failure(
-          'Android 命令超时 · $detail',
-          errorCode: 'timeout',
-        ),
-        RootCommandStatus.unconfirmed => const ToolOutcome.failure(
-          '未收到 Android 命令结束回执',
-          errorCode: 'unconfirmed',
+        'exited' when result.exitCode == 0 => ToolOutcome.success(payload),
+        'exited' => ToolOutcome.failure(payload, errorCode: 'executionFailed'),
+        'cancelled' => ToolOutcome.cancelled(payload),
+        'timedOut' => ToolOutcome.failure(payload, errorCode: 'timeout'),
+        _ => ToolOutcome.failure(
+          result.errorMessage ?? 'Android 命令执行失败',
+          errorCode: result.errorCode ?? 'androidShellFailed',
         ),
       };
     } on Failure catch (error) {

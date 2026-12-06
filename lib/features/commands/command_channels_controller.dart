@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/error/failure.dart';
@@ -8,7 +9,6 @@ import '../../../data/models/command_channel.dart';
 import '../../../data/models/tool_call_record.dart';
 import 'command_api.g.dart';
 import 'command_channel_driver.dart';
-import 'root_command_driver.dart';
 
 part 'command_channels_controller.g.dart';
 
@@ -23,6 +23,21 @@ class CommandChannelsState {
   final List<CommandChannelStatus> statuses;
   final bool busy;
   final String? error;
+
+  /// 当前生效的 Android Shell 执行通道（Root > Shizuku > 普通 App sh）。
+  ExecutionChannel get activeShellChannel {
+    if (settings.root) return ExecutionChannel.root;
+    if (settings.enabled(ExecutionChannel.shizuku) &&
+        hasShizukuDevicePermission(statuses)) {
+      return ExecutionChannel.shizuku;
+    }
+    return ExecutionChannel.app;
+  }
+
+  int? get shizukuUid => statuses
+      .where((s) => s.channel == 'shizuku' && s.state == 'ready')
+      .firstOrNull
+      ?.uid;
 }
 
 @Riverpod(keepAlive: true)
@@ -155,17 +170,12 @@ class CommandChannelsController extends _$CommandChannelsController {
       root: value,
     );
     await _operate(() async {
-      const root = RootCommandDriver();
+      final driver = ref.read(commandChannelDriverProvider);
       if (value) {
-        await root.authorize();
+        await driver.authorizeRoot();
         if (!ref.mounted) return;
-        await _saveSettings(current.settings, next);
-      } else {
-        await Future.wait([
-          _saveSettings(current.settings, next),
-          root.cancelDeviceAction(),
-        ]);
       }
+      await _saveSettings(current.settings, next);
     }, settings: next);
   }
 
@@ -195,32 +205,39 @@ class CommandChannelsController extends _$CommandChannelsController {
   );
 }
 
-/// Shizuku 按服务状态绑定。Root 在每次实际调用时确认执行身份。
+/// 确定本次运行使用的 Android 命令通道：Root > Shizuku > 普通 App sh 兜底。
 Future<List<CommandChannelSnapshot>> commandSnapshots(Ref ref) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    return const [];
+  }
   final settings = ref.read(settingsStorageProvider).readCommandChannels();
-  final root = [if (settings.root) CommandChannelSnapshot.rootDevice];
-  if (settings.channels.isEmpty) return root;
   final driver = ref.read(commandChannelDriverProvider);
-  List<CommandChannelStatus> statuses;
   try {
     await driver.setEnabled(settings.channels);
-    if (settings.root) return root;
-    statuses = await driver.status();
+    if (settings.root) return const [CommandChannelSnapshot.rootDevice];
+    if (settings.enabled(ExecutionChannel.shizuku)) {
+      final statuses = await driver.status();
+      final ready = statuses
+          .where(
+            (s) =>
+                s.channel == 'shizuku' &&
+                s.state == 'ready' &&
+                s.uid != null &&
+                s.revision != null,
+          )
+          .firstOrNull;
+      if (ready != null) {
+        return [
+          CommandChannelSnapshot(
+            channel: ExecutionChannel.shizuku,
+            uid: ready.uid!,
+            revision: ready.revision!,
+          ),
+        ];
+      }
+    }
   } on CommandChannelFailure {
-    // An unavailable optional channel must not prevent an ordinary chat run.
-    return root;
+    if (settings.root) return const [CommandChannelSnapshot.rootDevice];
   }
-  return [
-    ...root,
-    for (final status in statuses)
-      if (settings.channels.contains(status.channel) &&
-          status.state == 'ready' &&
-          status.uid != null &&
-          status.revision != null)
-        CommandChannelSnapshot(
-          channel: ExecutionChannel.values.byName(status.channel),
-          uid: status.uid!,
-          revision: status.revision!,
-        ),
-  ];
+  return const [CommandChannelSnapshot.appShell];
 }

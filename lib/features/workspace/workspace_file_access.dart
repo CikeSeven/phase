@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
 import '../../../core/utils/id.dart';
+import '../../../data/models/storage_mount.dart';
 import '../../../data/models/workspace.dart';
 import '../tools/file_text.dart';
 import '../tools/tool.dart';
@@ -134,18 +135,26 @@ class LocalWorkspaceFileAccess extends WorkspaceFileAccess {
   WorkspaceFileAccess forTools() =>
       LocalWorkspaceFileAccess(binding, staging, environmentPaths: true);
 
-  Future<String> _path(String path, {bool exists = true}) async {
+  Future<String> _path(
+    String path, {
+    bool exists = true,
+    bool write = false,
+  }) async {
     if (!environmentPaths) {
       return workspacePath(binding.rootPath, path, mustExist: exists);
     }
     final guest = resolveToolExecutionPath(binding, path);
+    final mount = _matchStorageMount(binding.storageMounts, guest);
+    if (mount != null) {
+      return _mountedStoragePath(mount, guest, mustExist: exists, write: write);
+    }
     final rootfs = binding.environmentRoot;
     if (rootfs == null) {
       if (!p.posix.isWithin(binding.executionRoot, guest) &&
           guest != binding.executionRoot) {
         throw const WorkspaceFailure(
           'environmentMissing',
-          '当前环境未就绪，不能访问工作区以外的路径',
+          '当前环境未就绪，不能访问工作区或已挂载目录以外的路径',
         );
       }
       return workspacePath(
@@ -251,7 +260,7 @@ class LocalWorkspaceFileAccess extends WorkspaceFileAccess {
     RunCancellation cancellation, {
     String? expectedDigest,
   }) async {
-    final target = await _path(path, exists: false);
+    final target = await _path(path, exists: false, write: true);
     await copyWorkspacePath(
       localPath,
       target,
@@ -261,10 +270,12 @@ class LocalWorkspaceFileAccess extends WorkspaceFileAccess {
             ? await _path(
                 p.posix.join(path, p.relative(destination, from: target)),
                 exists: false,
+                write: true,
               )
             : await _path(
                 p.relative(destination, from: binding.rootPath),
                 exists: false,
+                write: true,
               );
         if (checked != destination) {
           throw const WorkspaceFailure('fileChanged', '文件路径在编辑期间已改变，请重新读取');
@@ -293,11 +304,67 @@ String resolveToolExecutionPath(WorkspaceSnapshot binding, String path) {
   final expanded = path == '~' || path.startsWith('~/')
       ? p.posix.join('/root', path == '~' ? '.' : path.substring(2))
       : path;
-  return p.posix.normalize(
+  final normalized = p.posix.normalize(
     p.posix.isAbsolute(expanded)
         ? expanded
         : p.posix.join(binding.executionRoot, expanded),
   );
+  if (binding.storageMounts.isNotEmpty) {
+    final aliased = expandStorageAliasPath(normalized);
+    if (_matchStorageMount(binding.storageMounts, aliased) != null) {
+      return aliased;
+    }
+  }
+  return normalized;
+}
+
+StorageMount? _matchStorageMount(List<StorageMount> mounts, String guestPath) {
+  StorageMount? best;
+  for (final mount in mounts) {
+    if (guestPath == mount.path || guestPath.startsWith('${mount.path}/')) {
+      if (best == null || mount.path.length > best.path.length) {
+        best = mount;
+      }
+    }
+  }
+  return best;
+}
+
+Future<String> _mountedStoragePath(
+  StorageMount mount,
+  String resolvedGuest, {
+  required bool mustExist,
+  required bool write,
+}) async {
+  if (write && !mount.writable) {
+    throw const WorkspaceFailure('readOnlyMount', '该挂载目录设为只读，请在「执行与权限」中开启写入权限');
+  }
+  final mountDir = Directory(mount.path);
+  if (!await mountDir.exists()) {
+    throw WorkspaceFailure('mountUnavailable', '挂载目录不可访问：${mount.path}');
+  }
+  final base = await mountDir.resolveSymbolicLinks();
+  if (resolvedGuest == mount.path) return base;
+  final relative = resolvedGuest.substring(mount.path.length + 1);
+  var current = base;
+  for (final segment in p.posix.split(relative)) {
+    if (segment.isEmpty || segment == '.') continue;
+    if (segment == '..') {
+      throw const WorkspaceFailure('invalidPath', '路径不能越出挂载目录');
+    }
+    current = p.join(current, segment);
+    final type = await FileSystemEntity.type(current, followLinks: false);
+    if (type == FileSystemEntityType.link) {
+      final resolved = await Link(current).resolveSymbolicLinks();
+      if (resolved != base && !p.isWithin(base, resolved)) {
+        throw const WorkspaceFailure('invalidPath', '文件链接越出挂载目录');
+      }
+      current = resolved;
+    } else if (mustExist && type == FileSystemEntityType.notFound) {
+      throw const WorkspaceFailure('fileMissing', '文件或目录已不存在');
+    }
+  }
+  return current;
 }
 
 /// Absolute symlink targets are guest paths, never Android host paths.

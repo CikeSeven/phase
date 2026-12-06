@@ -121,11 +121,15 @@ class ExecutionCapabilities {
     required this.notificationsAllowed,
     required this.activityResumed,
     this.accessibilityConnected = false,
+    this.storageAccessGranted = false,
+    this.sharedStorageRoot,
   });
   List<ExecutionAction> actions;
   bool notificationsAllowed;
   bool activityResumed;
   bool accessibilityConnected;
+  bool storageAccessGranted;
+  String? sharedStorageRoot;
 }
 
 class ExecutionSession {
@@ -171,7 +175,12 @@ class InstalledApplication {
   int? sizeBytes;
 }
 
-enum PermissionScreen { notifications, accessibility, applications }
+enum PermissionScreen {
+  notifications,
+  accessibility,
+  applications,
+  allFilesAccess,
+}
 
 class ExecutionConfirmation {
   ExecutionConfirmation({
