@@ -54,6 +54,7 @@ class ShizukuDisplayTool extends Tool {
     'additionalProperties': false,
     'properties': {
       'action': {'type': 'string', 'enum': actions},
+      'description': toolDescriptionSchemaProperty,
       'packageName': {
         'type': 'string',
         'description': '除 close 外必填；launch 指定要启动的应用，其余操作必须匹配虚拟屏实际前台应用',
@@ -107,8 +108,16 @@ class ShizukuDisplayTool extends Tool {
       'close' => {'action'},
       _ => <String>{},
     };
-    if (fields.isEmpty || arguments.keys.any((key) => !fields.contains(key))) {
+    if (fields.isEmpty ||
+        arguments.keys.any(
+          (key) => key != 'description' && !fields.contains(key),
+        )) {
       return '请仅填写当前虚拟屏动作需要的参数';
+    }
+    final description = arguments['description'];
+    if (description != null &&
+        (description is! String || description.contains('\u0000'))) {
+      return 'description 必须是有效字符串';
     }
     for (final key in fields.difference({'durationMs'})) {
       if (!arguments.containsKey(key)) return '虚拟屏动作缺少 $key';
@@ -167,7 +176,7 @@ class ShizukuDisplayTool extends Tool {
       '$_label · UID ${binding.uid}\n'
       '${arguments['action']} ${arguments['packageName'] ?? ''}'
       '${arguments['text'] == null ? '' : '\n${arguments['text']}'}'
-      '\n操作后截图会发送给所选模型；停止不撤销已发生的效果';
+      '\n操作后截图会发送给所选模型';
 
   @override
   Future<ToolOutcome> execute(
@@ -197,7 +206,7 @@ class ShizukuDisplayTool extends Tool {
         toolCallId: context.toolCallId,
         action: ExecutionAction.controlDisplay,
         arguments: {
-          ...arguments,
+          ...stripToolDescription(arguments),
           if (_root) 'backend': 'root',
           'uid': binding.uid,
           'revision': binding.revision,

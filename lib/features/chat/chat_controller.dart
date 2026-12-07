@@ -1021,17 +1021,21 @@ class ChatController extends _$ChatController {
           runningConversationId: update.conversationId,
           clearContext: true,
           clearStreaming: true,
+          clearStreamingToolCalls: true,
           attachments: attachments,
         ),
         ChatStreamingStarted(:final messageId) => session.copyWith(
           isGenerating: true,
           runningConversationId: update.conversationId,
           streamingParts: const [],
+          streamingToolCalls: const {},
           streamingMessageId: messageId,
         ),
-        ChatStreamingChanged(:final parts) => session.copyWith(
-          streamingParts: parts,
-        ),
+        ChatStreamingChanged(:final parts, :final streamingToolCalls) =>
+          session.copyWith(
+            streamingParts: parts,
+            streamingToolCalls: streamingToolCalls,
+          ),
         ChatStreamingFinished() => session.copyWith(
           isGenerating: true,
           runningConversationId: update.conversationId,

@@ -54,6 +54,7 @@ class TaskTool extends Tool {
           'type': 'string',
           'description': 'shell 或 task_list 返回的任务句柄',
         },
+        'description': toolDescriptionSchemaProperty,
         'stdoutOffset': {
           'type': 'integer',
           'minimum': 0,
@@ -82,6 +83,7 @@ class TaskTool extends Tool {
           'type': 'string',
           'description': 'shell 或 task_list 返回的任务句柄',
         },
+        'description': toolDescriptionSchemaProperty,
       },
     },
     if (action != TaskToolAction.list) 'required': ['taskId'],

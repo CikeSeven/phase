@@ -45,6 +45,7 @@ class WebSearchTool extends Tool {
         'items': {'type': 'string', 'minLength': 1, 'maxLength': 2048},
         'description': '1 至 ${settings.maxQueries} 个聚焦的搜索查询；完全相同的查询只执行一次。',
       },
+      'description': toolDescriptionSchemaProperty,
       'max_results': {
         'type': 'integer',
         'minimum': 1,
@@ -156,6 +157,7 @@ class WebFetchTool extends Tool {
         'maxLength': 4096,
         'description': '要读取的完整公网 HTTP(S) URL',
       },
+      'description': toolDescriptionSchemaProperty,
     },
     'required': ['url'],
     'additionalProperties': false,

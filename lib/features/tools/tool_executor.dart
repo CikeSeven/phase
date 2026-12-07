@@ -525,7 +525,7 @@ class ToolExecutor {
         acceptingProgress = false;
       }
     } on ToolCancelled {
-      outcome = const ToolOutcome.cancelled('本次动作在明确的取消点停止。');
+      outcome = const ToolOutcome.cancelled('操作已取消');
     } on StorageFailure {
       await _markStorageFailure(record.id);
       rethrow;

@@ -44,6 +44,7 @@ class VisualTool extends Tool {
     'properties': {
       if (!_capture) ...{
         'packageName': {'type': 'string', 'description': '当前前台的目标应用包名'},
+        'description': toolDescriptionSchemaProperty,
         'coordinateSpace': {
           'type': 'string',
           'enum': ['screen_pixels', 'image_pixels'],
@@ -89,7 +90,7 @@ class VisualTool extends Tool {
   @override
   String describeAction(Map<String, dynamic> arguments) => _capture
       ? '读取手机当前前台页面的截图并发送给所选模型'
-      : '在 ${arguments['packageName']} 执行 ${(arguments['actions'] as List?)?.length ?? 0} 步手势（${arguments['coordinateSpace'] == 'image_pixels' ? '图片' : '屏幕'}像素坐标；中断不撤销已执行操作）';
+      : '在 ${arguments['packageName']} 执行 ${(arguments['actions'] as List?)?.length ?? 0} 步手势（${arguments['coordinateSpace'] == 'image_pixels' ? '图片' : '屏幕'}像素坐标）';
 
   @override
   String? validateArguments(Map<String, dynamic> arguments) {
@@ -129,7 +130,7 @@ class VisualTool extends Tool {
         runId: context.runId,
         toolCallId: context.toolCallId,
         action: action,
-        arguments: arguments,
+        arguments: stripToolDescription(arguments),
         target: _capture
             ? ExecutionTarget()
             : ExecutionTarget(packageName: arguments['packageName'] as String?),
@@ -235,9 +236,7 @@ Future<ToolOutcome> visualResultOutcome(
       errorCode: result.error?.name,
     );
   } on ToolCancelled {
-    return ToolOutcome.cancelled(
-      jsonEncode({...details, 'reason': '任务已停止，已派发手势不代表已撤销'}),
-    );
+    return ToolOutcome.cancelled(jsonEncode({...details, 'reason': '任务已停止'}));
   } on FileSystemException {
     return _observationFailure(
       captureRequired,
@@ -350,8 +349,8 @@ String visualReason(String reason) => switch (reason) {
   'launchDenied' => 'Android 系统拒绝启动目标应用',
   'unavailable' => '当前没有可观察的目标窗口',
   'invalidArguments' => '手势参数或坐标无效，未继续执行',
-  'cancelled' => '任务已停止，已派发的手势不代表已撤销',
-  'timeout' => '手势组合或截图超时，后续步骤未执行',
+  'cancelled' => '任务已停止',
+  'timeout' => '手势组合或截图超时',
   _ => reason,
 };
 

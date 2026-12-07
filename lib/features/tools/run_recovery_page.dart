@@ -106,10 +106,7 @@ class _RunRecoveryPageState extends ConsumerState<RunRecoveryPage> {
           ),
         ),
         data: (items) => items.isEmpty
-            ? const AppEmptyState(
-                title: '没有待处理的中断任务',
-                message: '已保存的执行结果不会自动重做。',
-              )
+            ? const AppEmptyState(title: '没有待处理的中断任务', message: '中断的任务会显示在这里。')
             : ListView.builder(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 itemCount: items.length,
@@ -137,7 +134,7 @@ class _RunRecoveryPageState extends ConsumerState<RunRecoveryPage> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '任务已中断。继续后由 AI 处理已有结果，不会自动重发已派发的动作。',
+                          '任务已中断。继续后由 AI 基于已有结果接着处理。',
                           style: TextStyle(
                             fontSize: 13,
                             height: 19 / 13,

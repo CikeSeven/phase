@@ -157,7 +157,9 @@ void main() {
     final records = await h.recordsByCall();
     expect(records['handoff']!.status, ToolCallStatus.succeeded);
     expect(records['after']!.status, ToolCallStatus.succeeded);
-    expect(await h.resultTextOf(records['handoff']!), contains('不表示之前的操作一定成功'));
+    final handoffResult = await h.resultTextOf(records['handoff']!);
+    expect(handoffResult, contains('请重新观察当前界面后再决定下一步'));
+    expect(handoffResult, isNot(contains('不表示')));
     expect(h.provider.requests, hasLength(2));
     expect((await h.latestRun()).status, RunStatus.completed);
     expect(h.container.read(executionControllerProvider).userAction, isNull);

@@ -298,7 +298,7 @@ void main() {
         'previewTruncated': false,
         'artifactIds': ['internal-artifact-id'],
         'importedFiles': [],
-        'knownEffects': '已收集输出；工作区中的文件变化保留，失败或停止不代表撤销',
+        'knownEffects': '已收集输出，文件变化已保留',
       }),
     );
     await pumpCard(tester, stored: stored, expanded: true);

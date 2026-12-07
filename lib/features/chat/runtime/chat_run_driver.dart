@@ -637,7 +637,7 @@ class ChatRunDriver implements AgentLoopHost {
         parts: [
           TextPart(
             text:
-                '应用已达到本次运行的 ${run.maxTurns} 轮上限，任务已停止，并不代表工作已完成。'
+                '应用已达到本次运行的 ${run.maxTurns} 轮上限，任务已停止。'
                 '已执行的工具结果已保留，可发送“继续”接着处理。',
           ),
         ],
