@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -20,6 +21,7 @@ import 'attachment_chips.dart';
 import 'attachment_picker.dart';
 import 'background_tasks_chip.dart';
 import 'chat_controller.dart';
+import 'chat_editing_banner.dart';
 import 'chat_input_surface.dart';
 import 'chat_send_button.dart';
 import 'context/context_usage_indicator.dart';
@@ -31,7 +33,15 @@ enum _ComposerAction { camera, gallery, file, workspace }
 
 /// 文本与动作分层的输入栏；由页面 Scaffold 处理键盘位移。
 class ChatInputBar extends ConsumerStatefulWidget {
-  const ChatInputBar({super.key});
+  const ChatInputBar({
+    this.editingTargetListenable,
+    this.onCancelEditing,
+    super.key,
+  });
+
+  /// 当前编辑重发目标监听源；非空时在输入栏上方伸出单行引用栏并回填旧消息。
+  final ValueListenable<ChatEditingTarget?>? editingTargetListenable;
+  final VoidCallback? onCancelEditing;
 
   @override
   ConsumerState<ChatInputBar> createState() => _ChatInputBarState();
@@ -59,6 +69,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   bool _submitting = false;
   bool _accepting = false;
   List<Attachment> _attachments = const [];
+  int? _appliedEditRevision;
+  bool _clearingEditLocally = false;
 
   @override
   void initState() {
@@ -75,6 +87,83 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       curve: AppMotion.criticalCurve,
       reverseCurve: AppMotion.criticalCurve,
     );
+    widget.editingTargetListenable?.addListener(_onEditingTargetChanged);
+    final initialTarget = widget.editingTargetListenable?.value;
+    if (initialTarget != null) {
+      _applyEditingTarget(initialTarget, requestFocus: false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatInputBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.editingTargetListenable != widget.editingTargetListenable) {
+      oldWidget.editingTargetListenable?.removeListener(
+        _onEditingTargetChanged,
+      );
+      widget.editingTargetListenable?.addListener(_onEditingTargetChanged);
+      _onEditingTargetChanged();
+    }
+  }
+
+  void _onEditingTargetChanged() {
+    if (!mounted) return;
+    final target = widget.editingTargetListenable?.value;
+    if (target == null) {
+      final hadApplied = _appliedEditRevision != null;
+      _appliedEditRevision = null;
+      if (hadApplied && !_clearingEditLocally) {
+        _controller.clear();
+        setState(() {
+          _attachments = const [];
+          _canSend = false;
+        });
+      }
+      return;
+    }
+    if (target.revision == _appliedEditRevision) return;
+    _applyEditingTarget(target, requestFocus: true);
+  }
+
+  void _applyEditingTarget(
+    ChatEditingTarget target, {
+    required bool requestFocus,
+  }) {
+    _appliedEditRevision = target.revision;
+    if (_panelOpen) _setPanelOpen(false);
+    final text = target.message.text;
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    final nextAttachments = List<Attachment>.of(target.attachments);
+    final nextCanSend = text.trim().isNotEmpty || nextAttachments.isNotEmpty;
+    if (mounted) {
+      setState(() {
+        _attachments = nextAttachments;
+        _canSend = nextCanSend;
+      });
+    } else {
+      _attachments = nextAttachments;
+      _canSend = nextCanSend;
+    }
+    if (requestFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNode.requestFocus();
+      });
+    }
+  }
+
+  void _cancelEditing() {
+    _clearingEditLocally = true;
+    _appliedEditRevision = null;
+    _controller.clear();
+    setState(() {
+      _attachments = const [];
+      _canSend = false;
+    });
+    widget.onCancelEditing?.call();
+    _clearingEditLocally = false;
   }
 
   void _onFocusChanged() {
@@ -124,6 +213,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
 
   @override
   void dispose() {
+    widget.editingTargetListenable?.removeListener(_onEditingTargetChanged);
     _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();
     _focused.dispose();
@@ -370,6 +460,16 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       },
     );
 
+    final editingListenable = widget.editingTargetListenable;
+    final inputSurface = RepaintBoundary(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _focused,
+        child: composerBody,
+        builder: (context, isFocused, child) =>
+            ChatInputSurface(focused: isFocused, child: child!),
+      ),
+    );
+
     return SafeArea(
       top: false,
       child: Padding(
@@ -380,14 +480,23 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           AppSpacing.m,
         ),
         // 让输入表面接收外层最大高度约束，短视口或大字号键盘下由内部滚动承接不溢出。
-        child: RepaintBoundary(
-          child: ValueListenableBuilder<bool>(
-            valueListenable: _focused,
-            child: composerBody,
-            builder: (context, isFocused, child) =>
-                ChatInputSurface(focused: isFocused, child: child!),
-          ),
-        ),
+        child: editingListenable == null
+            ? inputSurface
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ValueListenableBuilder<ChatEditingTarget?>(
+                    valueListenable: editingListenable,
+                    builder: (context, target, _) => ChatEditingBanner(
+                      target: target,
+                      disabled: _submitting,
+                      onCancel: _cancelEditing,
+                    ),
+                  ),
+                  Flexible(child: inputSurface),
+                ],
+              ),
       ),
     );
   }
@@ -396,6 +505,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     if (_panelOpen) _setPanelOpen(false);
     final text = _controller.text;
     final attachments = List<Attachment>.unmodifiable(_attachments);
+    final editingTarget = widget.editingTargetListenable?.value;
     final activeId = ref.read(activeConversationProvider).conversationId;
     final isCurrentGenerating = activeId == null
         ? (ref.read(chatControllerProvider).activeConversationId == null &&
@@ -432,29 +542,47 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                 ref.read(chatControllerProvider).isGenerating)
           : ref.read(chatControllerProvider).isConversationRunning(activeId);
       if (isStillGenerating) return;
-      await ref
-          .read(chatControllerProvider.notifier)
-          .send(
-            text,
-            attachments: attachments,
-            onAccepted: () {
-              if (!mounted) return;
-              if (_controller.text == text) _controller.clear();
-              final sentIds = attachments
-                  .map((attachment) => attachment.id)
-                  .toSet();
-              setState(() {
-                _accepting = false;
-                _attachments = [
-                  for (final attachment in _attachments)
-                    if (!sentIds.contains(attachment.id)) attachment,
-                ];
-                _canSend =
-                    _controller.text.trim().isNotEmpty ||
-                    _attachments.isNotEmpty;
-              });
-            },
-          );
+      void handleAccepted({required bool clearEdit}) {
+        if (!mounted) return;
+        if (_controller.text == text) _controller.clear();
+        final sentIds = attachments.map((attachment) => attachment.id).toSet();
+        if (clearEdit) {
+          _clearingEditLocally = true;
+          _appliedEditRevision = null;
+          widget.onCancelEditing?.call();
+          _clearingEditLocally = false;
+        }
+        setState(() {
+          _accepting = false;
+          _attachments = [
+            for (final attachment in _attachments)
+              if (!sentIds.contains(attachment.id)) attachment,
+          ];
+          _canSend =
+              _controller.text.trim().isNotEmpty || _attachments.isNotEmpty;
+        });
+      }
+
+      if (editingTarget != null &&
+          editingTarget.message.conversationId == activeId) {
+        await ref
+            .read(chatControllerProvider.notifier)
+            .editAndResend(
+              targetMessageId: editingTarget.message.id,
+              text: text,
+              attachments: attachments,
+              onAccepted: () => handleAccepted(clearEdit: true),
+            );
+      } else {
+        if (editingTarget != null) _cancelEditing();
+        await ref
+            .read(chatControllerProvider.notifier)
+            .send(
+              text,
+              attachments: attachments,
+              onAccepted: () => handleAccepted(clearEdit: false),
+            );
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)

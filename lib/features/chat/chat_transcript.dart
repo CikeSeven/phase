@@ -16,6 +16,7 @@ import '../../../data/models/message_part.dart';
 import 'chat_markdown_blocks.dart';
 import 'chat_retry_message.dart';
 import 'chat_return_to_bottom_button.dart';
+import 'chat_selection_area.dart';
 import 'chat_turn_tail_spacer.dart';
 import 'message_bubble.dart';
 
@@ -35,6 +36,10 @@ class _CachedMessageEntries {
     required this.showFailure,
     required this.canRegenerate,
     required this.onRegenerate,
+    required this.userActionsExpanded,
+    required this.isEditing,
+    required this.canEdit,
+    required this.onEditUserMessage,
     required this.entries,
   });
 
@@ -44,6 +49,11 @@ class _CachedMessageEntries {
   final bool showFailure;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
+  final bool userActionsExpanded;
+  final bool isEditing;
+  final bool canEdit;
+  final void Function(ChatMessage message, List<Attachment> attachments)?
+  onEditUserMessage;
   final List<_TranscriptEntry> entries;
 }
 
@@ -58,6 +68,8 @@ class ChatTranscript extends StatefulWidget {
     super.key,
     this.attachments = const {},
     this.onRegenerate,
+    this.editingMessageId,
+    this.onEditUserMessage,
     this.isGenerating = false,
     this.topPadding = 0,
     this.bottomPadding = 0,
@@ -73,6 +85,13 @@ class ChatTranscript extends StatefulWidget {
 
   /// 从原用户消息重新生成最后一整轮回答；生成中时不提供。
   final Future<void> Function()? onRegenerate;
+
+  /// 当前处于输入框编辑重发状态的用户消息 ID。
+  final String? editingMessageId;
+
+  /// 点按用户消息左侧「编辑」按钮时触发；生成中时不提供。
+  final void Function(ChatMessage message, List<Attachment> attachments)?
+  onEditUserMessage;
 
   /// 当前会话的整轮运行仍活动；工具轮收口或请求间隙不代表运行已结束。
   final bool isGenerating;
@@ -153,6 +172,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
   bool _touchedBottomDuringScroll = false;
   ({BuildContext context, double y})? _readingAnchor;
 
+  /// 当前展开左侧编辑/复制按钮的用户消息 ID（同一时间最多展开一条）。
+  String? _selectedUserMessageId;
+  ChatSelectionController? _selectionController;
+
   @override
   void initState() {
     super.initState();
@@ -184,6 +207,12 @@ class _ChatTranscriptState extends State<ChatTranscript>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final selectionController = ChatSelectionScope.maybeOf(context);
+    if (_selectionController != selectionController) {
+      _selectionController?.removeListener(_onTextSelectionChanged);
+      _selectionController = selectionController;
+      _selectionController?.addListener(_onTextSelectionChanged);
+    }
     if (AppMotion.reduce(context)) {
       _stopFollowTicker();
     }
@@ -192,6 +221,48 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _followTail = true;
       _scheduleReconcile();
     }
+  }
+
+  void _onTextSelectionChanged() {
+    if (_selectionController?.hasSelection == true &&
+        _selectedUserMessageId != null) {
+      _dismissUserActions();
+    }
+  }
+
+  void _toggleUserActions(String messageId) {
+    final next = _selectedUserMessageId == messageId ? null : messageId;
+    if (next == _selectedUserMessageId) return;
+    _setSelectedUserMessageId(next);
+  }
+
+  void _dismissUserActions() {
+    if (_selectedUserMessageId == null) return;
+    _setSelectedUserMessageId(null);
+  }
+
+  void _setSelectedUserMessageId(String? next) {
+    if (!mounted) return;
+    setState(() {
+      _selectedUserMessageId = next;
+      _rebuildEntriesPreservingAnchor();
+    });
+  }
+
+  void _rebuildEntriesPreservingAnchor() {
+    final oldAnchor = _anchorIndex;
+    final oldReverseHead = _tailAnchored ? _snapshotReversePrefix() : null;
+    _rebuildEntries();
+    if (_tailAnchored && _anchorIndex > _entries.length) {
+      _anchorIndex = _entries.length;
+    }
+    final reverseUnchanged =
+        _tailAnchored &&
+        oldAnchor == _anchorIndex &&
+        oldReverseHead != null &&
+        _sameReversePrefix(oldReverseHead);
+    _rebuildIndexMaps(reuseReverse: reverseUnchanged);
+    _syncTurnTailMetrics();
   }
 
   @override
@@ -218,7 +289,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
         !identical(oldWidget.messages, widget.messages) ||
         !identical(oldWidget.attachments, widget.attachments) ||
         oldWidget.isGenerating != widget.isGenerating ||
-        oldWidget.onRegenerate != widget.onRegenerate;
+        oldWidget.onRegenerate != widget.onRegenerate ||
+        oldWidget.editingMessageId != widget.editingMessageId ||
+        oldWidget.onEditUserMessage != widget.onEditUserMessage;
 
     String? newPinnedUserId;
     if (conversationChanged) {
@@ -229,6 +302,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
         ..clear()
         ..addAll(widget.messages.map((m) => m.id));
       _newlySentUserIds.clear();
+      _selectedUserMessageId = null;
       _initPinnedTurnForInitialState();
       _pendingPinNewTurn = false;
       _readingAnchor = null;
@@ -238,6 +312,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _scrollingTowardLatest = false;
       _resetDragTracking();
     } else {
+      if (_selectedUserMessageId != null &&
+          !widget.messages.any((m) => m.id == _selectedUserMessageId)) {
+        _selectedUserMessageId = null;
+      }
       if (!identical(oldWidget.messages, widget.messages)) {
         // 同会话新发出的用户消息启用 420ms 标准弹簧抬升入场，历史消息不重播。
         ChatMessage? latestNewUser;
@@ -460,6 +538,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   @override
   void dispose() {
+    _selectionController?.removeListener(_onTextSelectionChanged);
     _followTicker?.dispose();
     widget.extraTopPaddingListenable?.removeListener(_onDynamicPaddingChanged);
     widget.bottomPaddingListenable?.removeListener(_onDynamicPaddingChanged);
@@ -509,6 +588,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
         !identical(oldWidget.attachments, widget.attachments) ||
         oldWidget.isGenerating != widget.isGenerating ||
         oldWidget.onRegenerate != widget.onRegenerate ||
+        oldWidget.editingMessageId != widget.editingMessageId ||
+        oldWidget.onEditUserMessage != widget.onEditUserMessage ||
         (widget.isGenerating && newMsgs.last.role == ChatRole.user) ||
         _entries.isEmpty) {
       return false;
@@ -624,6 +705,12 @@ class _ChatTranscriptState extends State<ChatTranscript>
         message.role == ChatRole.assistant &&
         index == messages.length - 1;
     final effectiveOnRegenerate = canRegenerate ? widget.onRegenerate : null;
+    final isUser = message.role == ChatRole.user;
+    final userActionsExpanded = isUser && _selectedUserMessageId == message.id;
+    final isEditing = isUser && widget.editingMessageId == message.id;
+    final canEdit =
+        isUser && widget.onEditUserMessage != null && !widget.isGenerating;
+    final effectiveOnEdit = canEdit ? widget.onEditUserMessage : null;
 
     final cached = _messageCache[message.id];
     if (cached != null &&
@@ -632,7 +719,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
         cached.isRunning == isRunning &&
         cached.showFailure == showFailure &&
         cached.canRegenerate == canRegenerate &&
-        cached.onRegenerate == effectiveOnRegenerate) {
+        cached.onRegenerate == effectiveOnRegenerate &&
+        cached.userActionsExpanded == userActionsExpanded &&
+        cached.isEditing == isEditing &&
+        cached.canEdit == canEdit &&
+        cached.onEditUserMessage == effectiveOnEdit) {
       return cached.entries;
     }
 
@@ -642,6 +733,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: effectiveOnRegenerate,
+      userActionsExpanded: userActionsExpanded,
+      isEditing: isEditing,
+      onEditUserMessage: effectiveOnEdit,
     );
     _messageCache[message.id] = _CachedMessageEntries(
       message: message,
@@ -650,6 +744,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: effectiveOnRegenerate,
+      userActionsExpanded: userActionsExpanded,
+      isEditing: isEditing,
+      canEdit: canEdit,
+      onEditUserMessage: effectiveOnEdit,
       entries: built,
     );
     return built;
@@ -661,6 +759,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
     required bool showFailure,
     required bool canRegenerate,
     required Future<void> Function()? onRegenerate,
+    required bool userActionsExpanded,
+    required bool isEditing,
+    required void Function(ChatMessage message, List<Attachment> attachments)?
+    onEditUserMessage,
   }) {
     final isError = showFailure && message.status == MessageStatus.failed;
     final hasTools = message.parts.any(
@@ -760,6 +862,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
 
     final bubbleKey = ValueKey(message.id);
+    final isUser = message.role == ChatRole.user;
     return [
       _TranscriptEntry(
         key: bubbleKey,
@@ -769,9 +872,19 @@ class _ChatTranscriptState extends State<ChatTranscript>
           attachments: widget.attachments,
           isRunning: isRunning,
           showFailure: showFailure,
-          animateUserEntrance:
-              message.role == ChatRole.user &&
-              _newlySentUserIds.contains(message.id),
+          animateUserEntrance: isUser && _newlySentUserIds.contains(message.id),
+          userActionsExpanded: isUser ? userActionsExpanded : null,
+          isEditing: isEditing,
+          onToggleUserActions: isUser
+              ? () => _toggleUserActions(message.id)
+              : null,
+          onDismissUserActions: isUser ? _dismissUserActions : null,
+          onEditUserMessage: isUser && onEditUserMessage != null
+              ? () => onEditUserMessage(
+                  message,
+                  resolveMessageAttachments(message, widget.attachments),
+                )
+              : null,
           onRegenerate: onRegenerate,
         ),
       ),
@@ -1242,16 +1355,24 @@ class _ChatTranscriptState extends State<ChatTranscript>
                     child: Listener(
                       // 手指按下即撤销续滚，避免 animateTo 完成后再次抢走手势。
                       onPointerDown: (_) => _cancelReturnToBottom(),
-                      child: RepaintBoundary(
-                        child: CustomScrollView(
-                          key: ValueKey('transcript-${widget.conversationId}'),
-                          controller: _scrollController,
-                          scrollCacheExtent: const ScrollCacheExtent.pixels(
-                            _cacheExtent,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: _selectedUserMessageId == null
+                            ? null
+                            : _dismissUserActions,
+                        child: RepaintBoundary(
+                          child: CustomScrollView(
+                            key: ValueKey(
+                              'transcript-${widget.conversationId}',
+                            ),
+                            controller: _scrollController,
+                            scrollCacheExtent: const ScrollCacheExtent.pixels(
+                              _cacheExtent,
+                            ),
+                            anchor: _tailAnchored ? 1.0 : 0.0,
+                            center: _tailAnchored ? _centerKey : null,
+                            slivers: _buildSlivers(),
                           ),
-                          anchor: _tailAnchored ? 1.0 : 0.0,
-                          center: _tailAnchored ? _centerKey : null,
-                          slivers: _buildSlivers(),
                         ),
                       ),
                     ),

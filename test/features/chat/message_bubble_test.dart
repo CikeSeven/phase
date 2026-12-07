@@ -5,9 +5,10 @@ import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
-import 'package:phase/features/chat/message_actions_sheet.dart';
+import 'package:phase/features/chat/chat_selection_area.dart';
 import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/chat/thinking_panel.dart';
+import 'package:phase/features/content/content_toolbox.dart';
 
 ChatMessage _aiMessage(String content, MessageStatus status) {
   return ChatMessage(
@@ -515,8 +516,9 @@ void main() {
     }
   }
 
-  testWidgets('助手结尾操作栏直接复制正文，用户消息长按直接复制正文', (tester) async {
+  testWidgets('助手结尾操作栏仅保留紧凑的复制与重试按钮，移除更多按钮', (tester) async {
     final copied = <String>[];
+    var regenerated = 0;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
       (call) async {
@@ -532,61 +534,140 @@ void main() {
         null,
       ),
     );
-    await pumpBubble(tester, _aiMessage('需要复制的正文', MessageStatus.completed));
-
-    await tester.tap(find.byKey(const ValueKey('copy-message')));
-    await tester.pumpAndSettle();
-    expect(copied, ['需要复制的正文']);
-    expect(find.text('已复制'), findsOneWidget);
-
-    await pumpBubble(
-      tester,
-      ChatMessage(
-        id: 'u1',
-        conversationId: 'c1',
-        role: ChatRole.user,
-        parts: const [TextPart(text: '用户输入正文')],
-        createdAt: DateTime(2026),
-      ),
-    );
-    await tester.longPress(find.text('用户输入正文'));
-    await tester.pumpAndSettle();
-    expect(copied, ['需要复制的正文', '用户输入正文']);
-  });
-
-  testWidgets('消息操作面板紧凑展开并响应返回关闭', (tester) async {
-    MessageAction? action;
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light(),
         home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async {
-                action = await showMessageActionsSheet(
-                  context,
-                  canCopy: true,
-                  canRegenerate: false,
-                );
-              },
-              child: const Text('打开面板'),
+          body: ListView(
+            children: [
+              MessageBubble(
+                message: _aiMessage('需要复制的正文', MessageStatus.completed),
+                onRegenerate: () async {
+                  regenerated++;
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final copyFinder = find.byKey(const ValueKey('copy-message'));
+    final regenFinder = find.byKey(const ValueKey('regenerate-message'));
+    expect(copyFinder, findsOneWidget);
+    expect(regenFinder, findsOneWidget);
+    expect(find.byKey(const ValueKey('more-message-actions')), findsNothing);
+
+    final copyRect = tester.getRect(copyFinder);
+    final regenRect = tester.getRect(regenFinder);
+    // 32dp 紧凑按钮且无额外间缝，中心距恰等于按钮宽（不再因 48dp padded 扩张拉远）。
+    expect(
+      regenRect.center.dx - copyRect.center.dx,
+      closeTo(ContentToolbox.buttonWidth, 0.5),
+    );
+
+    await tester.tap(copyFinder);
+    await tester.pumpAndSettle();
+    expect(copied, ['需要复制的正文']);
+    expect(find.text('已复制'), findsOneWidget);
+
+    await tester.tap(regenFinder);
+    await tester.pumpAndSettle();
+    expect(regenerated, 1);
+  });
+
+  testWidgets('用户消息长按选中正文而非直接复制，点按在左侧展开编辑与复制按钮', (tester) async {
+    final copied = <String>[];
+    var edited = 0;
+    final selectionController = ChatSelectionController();
+    addTearDown(selectionController.dispose);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final userMsg = ChatMessage(
+      id: 'u1',
+      conversationId: 'c1',
+      role: ChatRole.user,
+      parts: const [TextPart(text: '用户输入正文用于长按选区测试')],
+      createdAt: DateTime(2026),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: ChatSelectionScope(
+          controller: selectionController,
+          child: Scaffold(
+            body: ListView(
+              children: [
+                MessageBubble(
+                  message: userMsg,
+                  onEditUserMessage: () => edited++,
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
-    await tester.tap(find.text('打开面板'));
     await tester.pumpAndSettle();
-    expect(find.byType(MessageActionsSheet), findsOneWidget);
-    expect(find.byType(MenuAnchor), findsNothing);
-    expect(find.byType(MenuItemButton), findsNothing);
-    final sheetRect = tester.getRect(find.byType(BottomSheet));
-    expect(sheetRect.height, lessThan(240));
-    expect(find.text('重新生成'), findsNothing);
-    await tester.binding.handlePopRoute();
+
+    // 默认隐藏左侧按钮。
+    expect(find.byKey(const ValueKey('edit-user-message-u1')), findsNothing);
+    expect(find.byKey(const ValueKey('copy-user-message-u1')), findsNothing);
+
+    // 长按选中文本，不触发直接复制。
+    await tester.longPress(find.text('用户输入正文用于长按选区测试'));
     await tester.pumpAndSettle();
-    expect(find.byType(MessageActionsSheet), findsNothing);
-    expect(action, isNull);
+    expect(copied, isEmpty);
+    expect(selectionController.hasSelection, isTrue);
+
+    // 有选区时点按气泡先清除选区，不立即展开操作按钮。
+    await tester.tap(find.byKey(const ValueKey('user-message-bubble-u1')));
+    await tester.pumpAndSettle();
+    expect(selectionController.hasSelection, isFalse);
+    expect(find.byKey(const ValueKey('edit-user-message-u1')), findsNothing);
+
+    // 再次点按用户消息，在气泡左侧展开编辑与复制按钮。
+    await tester.tap(find.byKey(const ValueKey('user-message-bubble-u1')));
+    await tester.pumpAndSettle();
+    final editFinder = find.byKey(const ValueKey('edit-user-message-u1'));
+    final copyFinder = find.byKey(const ValueKey('copy-user-message-u1'));
+    final bubbleFinder = find.byKey(const ValueKey('user-message-bubble-u1'));
+    expect(editFinder, findsOneWidget);
+    expect(copyFinder, findsOneWidget);
+
+    final editRect = tester.getRect(editFinder);
+    final copyRect = tester.getRect(copyFinder);
+    final bubbleRect = tester.getRect(bubbleFinder);
+    expect(editRect.right, lessThanOrEqualTo(copyRect.left + 0.5));
+    expect(copyRect.right, lessThan(bubbleRect.left));
+
+    // 点按复制按钮复制正文并收起左侧按钮。
+    await tester.tap(copyFinder);
+    await tester.pumpAndSettle();
+    expect(copied, ['用户输入正文用于长按选区测试']);
+    expect(find.byKey(const ValueKey('copy-user-message-u1')), findsNothing);
+
+    // 再次点按并点击编辑按钮触发编辑回调并收起左侧按钮。
+    await tester.tap(bubbleFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(editFinder);
+    await tester.pumpAndSettle();
+    expect(edited, 1);
+    expect(find.byKey(const ValueKey('edit-user-message-u1')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

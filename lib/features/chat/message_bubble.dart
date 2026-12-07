@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_control_style.dart';
-import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
@@ -18,14 +17,12 @@ import '../../data/repositories/tool_call_repository.dart';
 import '../content/content_toolbox.dart';
 import '../tools/tool_card.dart';
 import 'activity_card_group.dart';
-import 'attachment_chips.dart';
 import 'chat_controller.dart';
 import 'chat_markdown.dart';
 import 'chat_retry_message.dart';
 import 'chat_retry_message_bubble.dart';
 import 'chat_selection_area.dart';
 import 'choreography_primitives.dart';
-import 'message_actions_sheet.dart';
 import 'model_picker_sheet.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
@@ -37,7 +34,7 @@ import 'turn_choreography.dart';
 import 'turn_choreography_providers.dart';
 import 'turn_section_widgets.dart';
 import 'turn_stitch_and_outcome.dart';
-import 'usage/usage_panel.dart';
+import 'user_message_bubble.dart';
 
 /// 判断消息是否包含非空正文文本，不触发整条文本拼接分配。
 bool messageHasText(ChatMessage message) {
@@ -59,6 +56,26 @@ int messageTextLength(ChatMessage message) {
 /// 复制整条消息正文并展示统一提示。
 Future<void> copyMessageText(BuildContext context, ChatMessage message) =>
     copyContentText(context, message.text);
+
+/// 从会话附件索引中按消息 Part 顺序还原该条消息引用的附件。
+List<Attachment> resolveMessageAttachments(
+  ChatMessage message,
+  Map<String, Attachment> attachments,
+) {
+  if (attachments.isEmpty) return const [];
+  List<Attachment>? found;
+  for (final part in message.parts) {
+    final Attachment? attachment = switch (part) {
+      ImagePart(:final attachmentId) => attachments[attachmentId],
+      DocumentPart(:final attachmentId) => attachments[attachmentId],
+      _ => null,
+    };
+    if (attachment != null) {
+      (found ??= <Attachment>[]).add(attachment);
+    }
+  }
+  return found ?? const [];
+}
 
 /// 渲染分段：连续的同类内容、或单个工具调用。
 sealed class MessageContentSegment {
@@ -395,6 +412,11 @@ class MessageBubble extends StatelessWidget {
     this.isRunning = false,
     this.showFailure = true,
     this.animateUserEntrance = false,
+    this.userActionsExpanded,
+    this.isEditing = false,
+    this.onToggleUserActions,
+    this.onDismissUserActions,
+    this.onEditUserMessage,
     this.toolRecordsOverride,
     this.streamingToolsOverride,
     this.runTimingOverride,
@@ -410,6 +432,16 @@ class MessageBubble extends StatelessWidget {
   /// 新发送的用户消息启用 420ms 标准弹簧上移淡入（`.um` `msgIn`）。
   final bool animateUserEntrance;
 
+  /// 用户消息左侧编辑/复制按钮的受控展开态；未传时由气泡独立开关。
+  final bool? userActionsExpanded;
+
+  /// 该条用户消息正处于输入框的编辑重发目标态。
+  final bool isEditing;
+
+  final VoidCallback? onToggleUserActions;
+  final VoidCallback? onDismissUserActions;
+  final VoidCallback? onEditUserMessage;
+
   /// 可选注入（测试或预加载路径），绕过 Riverpod 订阅直接编译编排模型。
   final Map<String, ToolCallRecord>? toolRecordsOverride;
   final Map<String, StreamingToolCall>? streamingToolsOverride;
@@ -423,22 +455,6 @@ class MessageBubble extends StatelessWidget {
 
   bool get _isUser => message.role == ChatRole.user;
 
-  List<Attachment> _resolveMessageAttachments() {
-    if (attachments.isEmpty) return const [];
-    List<Attachment>? found;
-    for (final part in message.parts) {
-      final Attachment? attachment = switch (part) {
-        ImagePart(:final attachmentId) => attachments[attachmentId],
-        DocumentPart(:final attachmentId) => attachments[attachmentId],
-        _ => null,
-      };
-      if (attachment != null) {
-        (found ??= <Attachment>[]).add(attachment);
-      }
-    }
-    return found ?? const [];
-  }
-
   @override
   Widget build(BuildContext context) {
     if (message case final ChatRetryMessage retryMessage) {
@@ -448,11 +464,16 @@ class MessageBubble extends StatelessWidget {
       return SystemMessageBubble(message: message);
     }
     if (_isUser) {
-      return _UserMessageBubble(
+      return UserMessageBubble(
         message: message,
-        attachments: _resolveMessageAttachments(),
+        attachments: resolveMessageAttachments(message, attachments),
         isError: showFailure && message.status == MessageStatus.failed,
         animateEntrance: animateUserEntrance || isRunning,
+        actionsExpanded: userActionsExpanded,
+        isEditing: isEditing,
+        onToggleActions: onToggleUserActions,
+        onDismissActions: onDismissUserActions,
+        onEdit: onEditUserMessage,
       );
     }
 
@@ -466,143 +487,6 @@ class MessageBubble extends StatelessWidget {
       toolRecordsOverride: toolRecordsOverride,
       streamingToolsOverride: streamingToolsOverride,
       runTimingOverride: runTimingOverride,
-    );
-  }
-}
-
-class _UserMessageBubble extends StatefulWidget {
-  const _UserMessageBubble({
-    required this.message,
-    required this.attachments,
-    required this.isError,
-    required this.animateEntrance,
-  });
-
-  final ChatMessage message;
-  final List<Attachment> attachments;
-  final bool isError;
-  final bool animateEntrance;
-
-  @override
-  State<_UserMessageBubble> createState() => _UserMessageBubbleState();
-}
-
-class _UserMessageBubbleState extends State<_UserMessageBubble>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: AppMotion.userMsgIn,
-    value: widget.animateEntrance ? 0 : 1,
-  );
-  bool _started = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!widget.animateEntrance || AppMotion.reduce(context)) {
-      _controller.value = 1;
-      _started = true;
-    } else if (!_started) {
-      _started = true;
-      _controller.forward();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    final hasText = messageHasText(widget.message);
-    final userText = hasText ? widget.message.text : '';
-
-    final bubble = Semantics(
-      customSemanticsActions: !hasText
-          ? null
-          : {
-              CustomSemanticsAction(label: '复制消息'): () =>
-                  copyMessageText(context, widget.message),
-            },
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.page,
-          AppSpacing.s,
-          AppSpacing.page,
-          AppSpacing.s,
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) => Align(
-            alignment: Alignment.centerRight,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: constraints.maxWidth * 0.78,
-              ),
-              child: Material(
-                color: widget.isError ? qy.errBg : qy.user,
-                borderRadius: AppRadius.controlAll,
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onLongPress: !hasText
-                      ? null
-                      : () => copyMessageText(context, widget.message),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (widget.attachments.isNotEmpty) ...[
-                          MessageAttachments(attachments: widget.attachments),
-                          if (userText.isNotEmpty)
-                            const SizedBox(height: AppSpacing.s),
-                        ],
-                        if (userText.isNotEmpty)
-                          Text(
-                            userText,
-                            style: TextStyle(
-                              fontSize: 15,
-                              height: 24 / 15,
-                              color: widget.isError ? qy.err : qy.ink,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-
-    if (!widget.animateEntrance || AppMotion.reduce(context)) return bubble;
-
-    return AnimatedBuilder(
-      animation: _controller,
-      child: bubble,
-      builder: (context, child) {
-        final raw = _controller.value;
-        final settled = raw >= 1;
-        final opacity = settled
-            ? 1.0
-            : Curves.easeOut.transform((raw * 1.8).clamp(0.0, 1.0));
-        final t = settled ? 1.0 : AppMotion.userMsgCurve.transform(raw);
-        return Opacity(
-          opacity: opacity,
-          child: Transform.translate(
-            offset: settled ? Offset.zero : Offset(0, 14 * (1 - t)),
-            child: child,
-          ),
-        );
-      },
     );
   }
 }
@@ -678,9 +562,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     super.build(context);
     final toolIds = _extractToolIds();
     final hasTools = toolIds.isNotEmpty;
-    final hasIncomplete = widget.message.parts.any(
-      (p) => p is IncompleteToolCallPart,
-    );
     final needsWatchers =
         (hasTools || widget.message.runId != null) &&
         widget.toolRecordsOverride == null &&
@@ -734,7 +615,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
             records: records,
             streamingCalls: streamingCalls,
             timing: timing,
-            hasToolProcess: hasTools || hasIncomplete,
             hasProviderScope: true,
           );
         },
@@ -746,7 +626,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       records: widget.toolRecordsOverride ?? const {},
       streamingCalls: widget.streamingToolsOverride ?? const {},
       timing: widget.runTimingOverride,
-      hasToolProcess: hasTools || hasIncomplete,
       hasProviderScope: _hasProviderScope(context),
     );
   }
@@ -756,7 +635,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     required Map<String, ToolCallRecord> records,
     required Map<String, StreamingToolCall> streamingCalls,
     required TurnRunTiming? timing,
-    required bool hasToolProcess,
     required bool hasProviderScope,
   }) {
     final qy = context.qy;
@@ -769,10 +647,13 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     final streaming = message.status == MessageStatus.streaming;
     final activeTurn = widget.isRunning || streaming;
     final hasText = messageHasText(message);
+    final hasCopyableText = message.parts.any(
+      (part) => part is TextPart && part.text.trim().isNotEmpty,
+    );
     final showEndActions =
         !widget.isRunning &&
         !streaming &&
-        (hasText || widget.canRegenerate || hasToolProcess);
+        (hasCopyableText || widget.canRegenerate);
 
     final choreography = compileTurnChoreography(
       message: message,
@@ -803,7 +684,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         showEndActions: showEndActions,
         timing: timing,
         copyableText: copyableText,
-        hasProviderScope: hasProviderScope,
       );
     }
 
@@ -956,11 +836,9 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                   contentStart: AppSpacing.turnEndStart,
                   animateEntrance: false,
                   child: _AssistantActionBar(
-                    message: message,
                     copyText: copyableText,
                     canRegenerate: widget.canRegenerate,
                     onRegenerate: widget.onRegenerate,
-                    canViewUsage: hasProviderScope && message.runId != null,
                   ),
                 ),
             ],
@@ -1091,7 +969,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     required bool showEndActions,
     required TurnRunTiming? timing,
     required String copyableText,
-    required bool hasProviderScope,
   }) {
     final message = widget.message;
     final segments = splitMessageContentSegments(message);
@@ -1235,11 +1112,9 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                   knotY: 20,
                   contentStart: AppSpacing.turnEndStart,
                   child: _AssistantActionBar(
-                    message: message,
                     copyText: copyableText,
                     canRegenerate: widget.canRegenerate,
                     onRegenerate: widget.onRegenerate,
-                    canViewUsage: hasProviderScope && message.runId != null,
                   ),
                 ),
             ],
@@ -1444,6 +1319,10 @@ class MessageFooterSlice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final copyText = messageHasText(message) ? message.text : '';
+    if (copyText.trim().isEmpty && !canRegenerate) {
+      return const SizedBox.shrink();
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 0, AppSpacing.page, AppSpacing.s),
       child: QiaoyueThreadRow(
@@ -1453,11 +1332,9 @@ class MessageFooterSlice extends StatelessWidget {
         knotY: 20,
         contentStart: AppSpacing.turnEndStart,
         child: _AssistantActionBar(
-          message: message,
-          copyText: messageHasText(message) ? message.text : '',
+          copyText: copyText,
           canRegenerate: canRegenerate,
           onRegenerate: onRegenerate,
-          canViewUsage: message.runId != null,
         ),
       ),
     );
@@ -1466,66 +1343,24 @@ class MessageFooterSlice extends StatelessWidget {
 
 class _AssistantActionBar extends StatelessWidget {
   const _AssistantActionBar({
-    required this.message,
     required this.copyText,
     required this.canRegenerate,
     required this.onRegenerate,
-    required this.canViewUsage,
   });
 
-  final ChatMessage message;
   final String copyText;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
-  final bool canViewUsage;
-
-  Future<void> _openMore(BuildContext context) async {
-    final action = await showMessageActionsSheet(
-      context,
-      canCopy: copyText.trim().isNotEmpty,
-      canRegenerate: canRegenerate,
-      canViewUsage: canViewUsage,
-    );
-    if (!context.mounted || action == null) return;
-    switch (action) {
-      case MessageAction.copy:
-        await copyContentText(context, copyText);
-      case MessageAction.regenerate:
-        await onRegenerate?.call();
-      case MessageAction.usage:
-        if (message.runId case final String runId) {
-          await showUsageSheet(
-            context,
-            conversationId: message.conversationId,
-            runId: runId,
-          );
-        }
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
-    final qy = context.qy;
     final hasCopy = copyText.trim().isNotEmpty;
-    if (!hasCopy && !canRegenerate && !canViewUsage) {
+    if (!hasCopy && !canRegenerate) {
       return const SizedBox.shrink();
     }
     return ContentToolbox(
       text: hasCopy ? copyText : null,
       onRegenerate: canRegenerate ? onRegenerate : null,
-      extraAction: IconButton(
-        key: const ValueKey('more-message-actions'),
-        tooltip: '更多',
-        style: IconButton.styleFrom(
-          minimumSize: const Size.square(40),
-          maximumSize: const Size.square(40),
-          padding: EdgeInsets.zero,
-          foregroundColor: qy.ink2,
-          shape: const RoundedRectangleBorder(borderRadius: AppRadius.innerAll),
-        ),
-        onPressed: () => _openMore(context),
-        icon: const Icon(LucideIcons.ellipsis, size: 17),
-      ),
     );
   }
 }
