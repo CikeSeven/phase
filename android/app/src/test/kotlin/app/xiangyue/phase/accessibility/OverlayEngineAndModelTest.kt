@@ -108,31 +108,18 @@ class OverlayEngineAndModelTest {
         assertEquals(44, collapsed.targetFrame.height)
     }
 
-    @Test fun modelBuilderFoldsMoreThanFiveStepsAndAppliesQiaoyueThreadColors() {
-        val steps = (1..7).map { i ->
-            TaskPanelStep(
-                id = "tool/$i",
-                kind = TaskPanelStepKind.TOOL,
-                label = if (i % 2 == 0) "点击控件" else "截图观察",
-                toolName = if (i % 2 == 0) "click_node" else "capture_screen",
-                detail = "条目 $i",
-                status = if (i == 7) TaskPanelStepStatus.RUNNING else TaskPanelStepStatus.SUCCEEDED,
-                startedAtMs = 1000L * i,
-                durationMs = if (i == 7) null else 600L,
-                hasScreenshot = i % 2 == 1,
-            )
-        }
+    @Test fun modelBuilderFoldsFinishedPhasesIntoStitchRowAndAppliesQiaoyueThreadColors() {
         val snapshot = TaskPanelSnapshot(
             runId = "run-1",
             phase = TaskPanelPhase.EXECUTING_TOOL,
-            status = "正在点击控件",
-            messages = listOf(TaskPanelMessage("m1", TaskPanelMessageKind.TEXT, "相月", "点开评分最高的详情页")),
+            status = "正在输入文本",
+            messages = emptyList(),
             taskTitle = "在示例商城搜索 500ml 保温杯，把评分最高的加入购物车",
             targetPackageName = "com.example.mall",
             targetAppName = "示例商城",
-            stepCount = 7L,
+            stepCount = 4L,
             startedAtMs = 1_000L,
-            steps = steps,
+            steps = phoneRunSteps(lastInputStatus = TaskPanelStepStatus.RUNNING),
             terminalState = TaskPanelTerminalState.RUNNING,
             observingCapture = false,
         )
@@ -148,21 +135,36 @@ class OverlayEngineAndModelTest {
 
         assertEquals(OverlayScene.RUNNING, model.scene)
         assertEquals("运行中", model.badgeText)
-        assertEquals("7 步 · 01:24", model.headerMeta)
-        assertEquals(5, model.rows.size)
-        assertEquals("前 3 步", model.rows.first().label)
-        assertEquals(KnotKind.START, model.rows.first().knot)
-        assertEquals(KnotKind.RUN, model.rows.last().knot)
-        assertTrue(model.rows.last().breathe)
-        // 连向活跃末节点的线段呈茜色，更早段为丝线色
-        assertEquals(ThreadSegmentStyle.ACCENT, model.rows.last().topLine)
-        assertEquals(ThreadSegmentStyle.ACCENT, model.rows[3].bottomLine)
-        assertEquals(ThreadSegmentStyle.THREAD, model.rows[0].bottomLine)
-        assertEquals("运行中 · 截图观察", model.announcement)
+        assertEquals("第 4 步 · 1:24", model.headerMeta)
+        val items = model.timeline.items
+        assertEquals(
+            listOf("stitch", "head/think/m2/r0", "tool/3", "head/think/m3/r0", "tool/4"),
+            items.map { it.id },
+        )
+        val stitch = items.first() as StitchSummaryItem
+        assertEquals("已完成 1 段", stitch.title)
+        assertEquals("· 2 步 · 4 秒", stitch.meta)
+        assertEquals(
+            listOf(StitchKind.THINK, StitchKind.ACT, StitchKind.ACT, StitchKind.CUR),
+            stitch.stitches.map { it.kind },
+        )
+        val running = items.last() as StepItem
+        assertEquals(KnotKind.RUN, running.knot)
+        assertTrue(running.breathe)
+        // 连向活跃末结的线段呈茜色、末结之下不画线，更早段为丝线色。
+        assertEquals(ThreadSegmentStyle.ACCENT, running.topLine)
+        assertEquals(ThreadSegmentStyle.NONE, running.bottomLine)
+        assertEquals(ThreadSegmentStyle.ACCENT, items[3].bottomLine)
+        assertEquals(ThreadSegmentStyle.THREAD, stitch.bottomLine)
+        // 段内补充思考呈紧凑行，已完成工具退为丝线色菱形。
+        assertTrue((items[3] as PhaseHeadItem).compact)
+        assertEquals(KnotKind.TOOL_DONE, (items[2] as StepItem).knot)
+        assertEquals("运行中 · 输入文本", model.announcement)
+        assertEquals("输入月白 500ml", model.pillLabel)
     }
 
     @Test fun modelBuilderCoversConfirmHandoffObservingAndAllTerminalStates() {
-        // 1. 等你确认：参数块 + 倒计时胶囊 + 自动展开 + 贴边倒计时数字
+        // 1. 等你确认：参数块 + 等你确认胶囊 + 自动展开 + 贴边倒计时数字
         val confirm = ExecutionConfirmation(
             runId = "run-1",
             toolCallId = "call-12",
@@ -201,12 +203,21 @@ class OverlayEngineAndModelTest {
         assertTrue(confirmModel.requiresAutoExpand)
         assertTrue(confirmModel.confirmCanApproveForRun)
         assertEquals("42", confirmModel.edgeTabCountdown)
-        assertEquals(MetaTone.COUNTDOWN_PILL, confirmModel.rows.last().metaTone)
-        assertEquals("剩余 42 秒", confirmModel.rows.last().meta)
+        val confirmRow = confirmModel.timeline.items.last() as StepItem
+        assertEquals(KnotKind.RING, confirmRow.knot)
+        assertEquals(MetaTone.COUNTDOWN_PILL, confirmRow.metaTone)
+        assertEquals("等你确认 · 42 秒", confirmRow.meta)
+        assertEquals(ThreadSegmentStyle.ACCENT, confirmRow.topLine)
+        assertEquals(ThreadSegmentStyle.NONE, confirmRow.bottomLine)
+        // 快照只带最近步骤时，更早的 11 步以针脚行计数呈现。
+        assertEquals(listOf("stitch", "head/t1", "tool/call-12"), confirmModel.timeline.items.map { it.id })
+        assertEquals("已完成 11 步", (confirmModel.timeline.items.first() as StitchSummaryItem).title)
+        assertEquals("已思考 1 秒", (confirmModel.timeline.items[1] as PhaseHeadItem).thinkingLabel)
+        assertEquals("等你确认 · 点击控件", confirmModel.announcement)
         assertEquals(listOf("应用", "控件", "坐标"), confirmModel.confirmParams.map { it.key })
         assertEquals("812, 2216", confirmModel.confirmParams[2].value)
 
-        // 2. 截图观察看图态：徽章「观察中」+ 扫光「正在看图…」
+        // 2. 截图观察看图态：徽章「观察中」+ 段内紧凑思考行扫光「正在看图…」；被截掉的早期步骤计入针脚行
         val observeModel = OverlayStateModelBuilder.build(
             snapshot = TaskPanelSnapshot(
                 runId = "run-1",
@@ -229,27 +240,36 @@ class OverlayEngineAndModelTest {
         )
         assertEquals(OverlayScene.OBSERVING, observeModel.scene)
         assertEquals("观察中", observeModel.badgeText)
-        assertEquals("前 7 步", observeModel.rows[0].label)
-        assertTrue(observeModel.rows[1].showThumb)
-        assertEquals("正在看图…", observeModel.rows.last().label)
-        assertTrue(observeModel.rows.last().labelShimmer)
+        val observeItems = observeModel.timeline.items
+        val hidden = observeItems.first() as StitchSummaryItem
+        assertEquals("已完成 7 步", hidden.title)
+        assertTrue((observeItems[1] as StepItem).showThumb)
+        val looking = observeItems.last() as PhaseHeadItem
+        assertTrue(looking.thinkingLive)
+        assertEquals("正在看图… 0 秒", looking.thinkingLabel)
+        assertEquals(KnotKind.THINK_LIVE, looking.knot)
+        // 读屏播报不含逐秒计时。
+        assertEquals("观察中 · 正在看图…", observeModel.announcement)
 
-        // 3. 已中断：失败节点前丝线变为虚线，强制展开并展示赭色错误卡
+        // 3. 已中断：前段收进针脚行，末段保持展开，失败结之下延出虚线引向中断说明；用时停在结束时刻
         val failModel = OverlayStateModelBuilder.build(
             snapshot = TaskPanelSnapshot(
                 runId = "run-1",
                 phase = TaskPanelPhase.EXECUTING_TOOL,
                 status = "截图观察失败",
                 messages = emptyList(),
-                stepCount = 14L,
-                startedAtMs = 0L,
+                stepCount = 3L,
+                startedAtMs = 1_000L,
                 steps = listOf(
-                    TaskPanelStep("s1", TaskPanelStepKind.TOOL, "点击控件", toolName = "click_node", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 0L, durationMs = 600L, hasScreenshot = false),
-                    TaskPanelStep("s2", TaskPanelStepKind.TOOL, "截图观察", toolName = "capture_screen", detail = "前台不是示例商城", status = TaskPanelStepStatus.FAILED, startedAtMs = 1000L, hasScreenshot = false),
+                    TaskPanelStep("think/a", TaskPanelStepKind.THINKING, "已思考", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 1_000L, durationMs = 900L, hasScreenshot = false),
+                    TaskPanelStep("s1", TaskPanelStepKind.TOOL, "点击控件", toolName = "click_node", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 2_000L, durationMs = 600L, hasScreenshot = false),
+                    TaskPanelStep("s2", TaskPanelStepKind.TOOL, "截图观察", toolName = "capture_screen", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 3_000L, durationMs = 300L, hasScreenshot = true),
+                    TaskPanelStep("think/b", TaskPanelStepKind.THINKING, "已思考", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 4_000L, durationMs = 900L, hasScreenshot = false),
+                    TaskPanelStep("s3", TaskPanelStepKind.TOOL, "截图观察", toolName = "capture_screen", detail = "前台不是示例商城", status = TaskPanelStepStatus.FAILED, startedAtMs = 6_000L, hasScreenshot = false),
                 ),
                 terminalState = TaskPanelTerminalState.FAILED,
                 failureTitle = "前台切到了「电话」",
-                failureDetail = "来电打断了操作，剩余步骤未执行，已完成的 13 步结果保留。回到相月可重试。",
+                failureDetail = "来电打断了操作，剩余步骤未执行，已完成的 2 步结果保留。回到相月可重试。",
                 observingCapture = false,
             ),
             confirmation = null,
@@ -257,25 +277,37 @@ class OverlayEngineAndModelTest {
             continuing = false,
             submitting = false,
             nowMs = 156_000L,
+            finishedAtMs = 13_000L,
         )
         assertEquals(OverlayScene.FAILED, failModel.scene)
         assertTrue(failModel.requiresAutoExpand)
-        assertEquals(KnotKind.FAIL, failModel.rows.last().knot)
-        assertEquals(ThreadSegmentStyle.DASH, failModel.rows.last().topLine)
+        assertEquals("3 步 · 用时 12 秒", failModel.headerMeta)
         assertEquals("前台切到了「电话」", failModel.failureTitle)
+        val failItems = failModel.timeline.items
+        assertEquals(listOf("stitch", "head/think/b", "s3"), failItems.map { it.id })
+        val failStitch = failItems.first() as StitchSummaryItem
+        assertEquals("已中断", failStitch.title)
+        assertEquals("1 项执行失败", failStitch.failureNote)
+        val failRow = failItems.last() as StepItem
+        assertEquals(KnotKind.FAIL, failRow.knot)
+        assertEquals(ThreadSegmentStyle.THREAD, failRow.topLine)
+        assertEquals(ThreadSegmentStyle.DASH, failRow.bottomLine)
 
-        // 4. 已完成：末尾带「本轮结束」结、苔色徽章与结扣、整条线退为丝线色
+        // 4. 已完成：全部阶段收进针脚行，最终回答落结束结，苔色徽章与结扣；用时停在结束时刻
+        val doneSteps = phoneRunSteps(lastInputStatus = TaskPanelStepStatus.SUCCEEDED) + TaskPanelStep(
+            "text/m4/t0", TaskPanelStepKind.TEXT, "相月",
+            detail = "已加入购物车。\n- 月白 500ml · 评分 4.9",
+            status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 0L, hasScreenshot = false,
+        )
         val doneModel = OverlayStateModelBuilder.build(
             snapshot = TaskPanelSnapshot(
                 runId = "run-1",
                 phase = TaskPanelPhase.RESPONDING,
                 status = "已完成",
-                messages = listOf(TaskPanelMessage("t1", TaskPanelMessageKind.TEXT, "相月", "已加入购物车。")),
-                stepCount = 16L,
-                startedAtMs = 0L,
-                steps = listOf(
-                    TaskPanelStep("s1", TaskPanelStepKind.TOOL, "点击控件", toolName = "click_node", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 0L, durationMs = 600L, hasScreenshot = false),
-                ),
+                messages = emptyList(),
+                stepCount = 4L,
+                startedAtMs = 1_000L,
+                steps = doneSteps,
                 terminalState = TaskPanelTerminalState.COMPLETED,
                 observingCapture = false,
             ),
@@ -283,13 +315,39 @@ class OverlayEngineAndModelTest {
             finished = true,
             continuing = false,
             submitting = false,
-            nowMs = 168_000L,
+            nowMs = 900_000L,
+            finishedAtMs = 43_000L,
         )
         assertEquals(OverlayScene.DONE, doneModel.scene)
         assertEquals(BadgeTone.READY, doneModel.badgeTone)
-        assertEquals(KnotKind.END, doneModel.rows.last().knot)
+        assertEquals("4 步 · 用时 42 秒", doneModel.headerMeta)
         assertEquals(KnotKind.DONE_DOT, doneModel.pillKnot)
         assertEquals("继续追问…", doneModel.composerPlaceholder)
-        assertEquals(ThreadSegmentStyle.THREAD, doneModel.rows.last().topLine)
+        val doneStitch = doneModel.timeline.items.first() as StitchSummaryItem
+        assertEquals("工作了 42 秒", doneStitch.title)
+        assertEquals("· 4 步", doneStitch.meta)
+        assertEquals("打开 1 个应用 · 截图 1 次 · 点击 1 次 · 输入 1 次", doneStitch.summary)
+        val answer = doneModel.timeline.items.last() as AnswerItem
+        assertEquals("已加入购物车。\n- 月白 500ml · 评分 4.9", answer.text)
+        assertTrue(answer.ended)
+        assertEquals(ThreadSegmentStyle.THREAD, answer.topLine)
+        assertFalse(doneModel.timeline.items.any { it is StepItem })
     }
+
+    /** 手机任务典型序列：思考 → 旁白 → 打开应用 → 截图 → 思考 → 点击 → 段内思考 → 输入。 */
+    private fun phoneRunSteps(lastInputStatus: TaskPanelStepStatus) = listOf(
+        TaskPanelStep("think/m1/r0", TaskPanelStepKind.THINKING, "已思考", detail = "先打开商城", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 1_000L, durationMs = 1_400L, hasScreenshot = false),
+        TaskPanelStep("text/m1/t0", TaskPanelStepKind.TEXT, "相月", detail = "我先打开示例商城。", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 0L, hasScreenshot = false),
+        TaskPanelStep("tool/1", TaskPanelStepKind.TOOL, "打开应用", toolName = "open_app", detail = "示例商城", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 3_000L, durationMs = 900L, hasScreenshot = false),
+        TaskPanelStep("tool/2", TaskPanelStepKind.TOOL, "截图观察", toolName = "capture_screen", detail = "整屏", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 5_000L, durationMs = 400L, hasScreenshot = true),
+        TaskPanelStep("think/m2/r0", TaskPanelStepKind.THINKING, "已思考", detail = "搜索框在顶部", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 6_000L, durationMs = 2_000L, hasScreenshot = false),
+        TaskPanelStep("tool/3", TaskPanelStepKind.TOOL, "点击控件", toolName = "click_node", detail = "搜索框", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 9_000L, durationMs = 600L, hasScreenshot = false),
+        TaskPanelStep("think/m3/r0", TaskPanelStepKind.THINKING, "已思考", detail = "输入关键词", status = TaskPanelStepStatus.SUCCEEDED, startedAtMs = 10_000L, durationMs = 800L, hasScreenshot = false),
+        TaskPanelStep(
+            "tool/4", TaskPanelStepKind.TOOL, "输入文本", toolName = "input_text", detail = "月白 500ml",
+            status = lastInputStatus, startedAtMs = 80_000L,
+            durationMs = if (lastInputStatus == TaskPanelStepStatus.RUNNING) null else 700L,
+            hasScreenshot = false,
+        ),
+    )
 }

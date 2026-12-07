@@ -12,10 +12,10 @@ import android.widget.TextView
 import kotlin.math.min
 
 /**
- * 24dp 丝线轨道与 12 种巧月结的高精度 Canvas 绘制视图：
- * - 丝线中心 x = 11dp，线宽 2dp；节点中心 y = 18dp（或视图垂直中点）
- * - 支持 1.5s halo 呼吸晕（1dp ↔ 5dp）
- * - 支持新节点 420ms 回弹弹簧弹出 + 190ms 丝线生长
+ * 24dp 丝线轨道与巧月结的高精度 Canvas 绘制视图：
+ * - 丝线中心 x = 11dp，线宽 2dp；节点中心默认取视图垂直中点，多行内容可用 [KnotAnchor] 钉在首行或底部；
+ * - 支持 1.5s halo 呼吸晕（1dp ↔ 5dp）；
+ * - 支持新节点 420ms 回弹弹簧弹出 + 190ms 丝线生长。
  */
 class ThreadRailView(context: Context) : View(context) {
     private val density = context.resources.displayMetrics.density
@@ -30,6 +30,7 @@ class ThreadRailView(context: Context) : View(context) {
     private var bottomLine = ThreadSegmentStyle.NONE
     private var breathe = false
     private var reducedMotion = false
+    private var anchor: KnotAnchor = KnotAnchor.CENTER
 
     private var breatheProgress = 0f
     private var knotScale = 1f
@@ -53,6 +54,7 @@ class ThreadRailView(context: Context) : View(context) {
         reducedMotion: Boolean,
         animateIn: Boolean = false,
         rowId: String? = null,
+        anchor: KnotAnchor = KnotAnchor.CENTER,
     ) {
         val rowChanged = rowId != null && rowId != boundRowId
         val changed = this.palette != palette ||
@@ -61,6 +63,7 @@ class ThreadRailView(context: Context) : View(context) {
             this.bottomLine != bottomLine ||
             this.breathe != breathe ||
             this.reducedMotion != reducedMotion ||
+            this.anchor != anchor ||
             rowChanged
 
         this.palette = palette
@@ -69,6 +72,7 @@ class ThreadRailView(context: Context) : View(context) {
         this.bottomLine = bottomLine
         this.breathe = breathe
         this.reducedMotion = reducedMotion
+        this.anchor = anchor
         if (rowId != null) boundRowId = rowId
 
         updateBreatheAnimation()
@@ -138,14 +142,19 @@ class ThreadRailView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = resolveSize(dp(24f).toInt(), widthMeasureSpec)
-        val h = resolveSize(dp(36f).toInt(), heightMeasureSpec)
+        // 高度由所在行决定（编排行以 MATCH_PARENT 撑满），自身不抬高紧凑行。
+        val h = resolveSize(0, heightMeasureSpec)
         setMeasuredDimension(w, h)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cx = dp(11f)
-        val cy = height / 2f
+        val cy = when (val anchor = anchor) {
+            KnotAnchor.CENTER -> height / 2f
+            is KnotAnchor.Top -> dp(anchor.yDp).coerceAtMost(height.toFloat())
+            is KnotAnchor.Bottom -> (height - dp(anchor.yDp)).coerceAtLeast(0f)
+        }
 
         if (topLine != ThreadSegmentStyle.NONE) {
             drawSegment(canvas, cx, 0f, cy * lineProgress, topLine)
@@ -197,7 +206,18 @@ class ThreadRailView(context: Context) : View(context) {
             KnotKind.TOOL_MUTED -> drawDiamondKnot(canvas, cx, cy, dp(8f), dp(2f), palette.surface, dp(2f), palette.thread, 0f)
             KnotKind.RUN -> drawDiamondKnot(canvas, cx, cy, dp(12f), dp(3f), palette.accent, 0f, 0, haloSpread)
             KnotKind.FAIL -> drawFailKnot(canvas, cx, cy)
+            KnotKind.STACK -> drawStackKnot(canvas, cx, cy)
+            KnotKind.NONE -> Unit
         }
+    }
+
+    /** 针脚汇总 / 查阅完成的双叠菱形结：上下两枚 8dp 菱形，下方一枚带 2dp 表面色隔边。 */
+    private fun drawStackKnot(canvas: Canvas, cx: Float, cy: Float) {
+        val upper = cy - dp(4f)
+        val lower = cy + dp(3f)
+        drawDiamondKnot(canvas, cx, upper, dp(8f), dp(2f), palette.thread, 0f, 0, 0f)
+        drawDiamondKnot(canvas, cx, lower, dp(12f), dp(3f), palette.surface, 0f, 0, 0f)
+        drawDiamondKnot(canvas, cx, lower, dp(8f), dp(2f), palette.thread, 0f, 0, 0f)
     }
 
     private fun drawCircleKnot(
@@ -292,8 +312,15 @@ class ThreadRailView(context: Context) : View(context) {
     private fun dp(value: Float): Float = value * density
 }
 
+/** 结在轨道内的纵向定位：单行居中、多行钉在首行中线，或在正文底部收尾。 */
+sealed class KnotAnchor {
+    object CENTER : KnotAnchor()
+    data class Top(val yDp: Float) : KnotAnchor()
+    data class Bottom(val yDp: Float) : KnotAnchor()
+}
+
 /**
- * 思考中 / 正在看图 的 1.6s 线性扫光文字视图；减少动态效果时退回静态 ink2。
+ * 思考中 / 正在看图 / 查阅中 的 1.6s 线性扫光文字视图；减少动态效果时退回静态底色。
  */
 class ShimmerTextView(context: Context) : TextView(context) {
     private var shimmerEnabled = false

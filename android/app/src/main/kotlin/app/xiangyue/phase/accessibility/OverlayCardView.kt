@@ -21,12 +21,14 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 
 /**
  * 悬浮窗三种形态（展开线卡 / 结扣 / 贴边半隐小签）的纯巧月原生视图装配。
- * 所有尺寸、间距、圆角、色彩与字体严格对照设计稿，绝无渐变、毛玻璃或按压缩放。
+ *
+ * 展开线卡按「小窗」组织：顶栏与底部操作（确认 / 交还 / 中断 / 输入）常驻，
+ * 中间正文区（任务指令 + 编排条目）封顶高度并可滚动，生成中自动贴底跟随。
+ * 所有尺寸、间距、圆角、色彩与字体对照 DESIGN.md，无渐变、毛玻璃或按压缩放。
  */
 class OverlayCardView(
     private val context: Context,
@@ -47,6 +49,7 @@ class OverlayCardView(
         fun onEditStart()
         fun onEditFinish()
         fun onOutsideTouch()
+        fun onToggleProcess()
     }
 
     private val density = context.resources.displayMetrics.density
@@ -59,7 +62,6 @@ class OverlayCardView(
     private var lastChromeEditing: Boolean? = null
 
     // 三种形态根容器
-    val cardScrollView: ScrollView
     val cardContainer: LinearLayout
     val dragHandleArea: LinearLayout
     val pillContainer: LinearLayout
@@ -75,10 +77,12 @@ class OverlayCardView(
     private val openAppButton: ImageButton
     private val collapseButton: ImageButton
     private val closeButton: ImageButton
-    private val taskTitleText: TextView
-    private val taskTitleDivider: DashedDividerView
-    private val stepsContainer: LinearLayout
-    private val liveTextView: TextView
+    private val bodyScroll: OverlayBodyScrollView
+    private val taskBubble: TextView
+    private val timelineView: OverlayTimelineView
+    private var taskBubbleExpanded = false
+    private var taskBubblePalette: QiaoyueOverlayPalette? = null
+    private var readingMode = false
 
     // 等你确认区
     private val confirmSection: LinearLayout
@@ -126,7 +130,6 @@ class OverlayCardView(
     // 读屏 polite 播报隐藏视图
     private val liveAnnouncer: TextView
     private var lastAnnouncement: String? = null
-    private val rowPool = mutableListOf<StepRowHolder>()
 
     init {
         clipChildren = false
@@ -143,10 +146,12 @@ class OverlayCardView(
         }
         addView(liveAnnouncer)
 
-        // ===== 1. 展开线卡 =====
+        // ===== 1. 展开线卡（小窗：顶栏常驻 / 正文滚动 / 底部操作常驻）=====
         cardContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(6), dp(14), dp(14))
+            clipToOutline = true
+            elevation = dp(8).toFloat()
         }
 
         dragHandleArea = LinearLayout(context).apply {
@@ -205,33 +210,40 @@ class OverlayCardView(
         dragHandleArea.addView(headerRow, LinearLayout.LayoutParams(-1, -2))
         cardContainer.addView(dragHandleArea, LinearLayout.LayoutParams(-1, -2))
 
-        // 任务标题行（Serif 15/22 w600，最多 2 行，底部 1dp 虚线）
-        taskTitleText = TextView(context).apply {
-            textSize = 15f
-            typeface = QiaoyueOverlayTypography.serifSemibold()
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            setLineSpacing(dp(2f), 1f)
-            setPadding(0, 0, 0, dp(8))
-        }
-        taskTitleDivider = DashedDividerView(context)
-        cardContainer.addView(taskTitleText, LinearLayout.LayoutParams(-1, -2))
-        cardContainer.addView(taskTitleDivider, LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(4) })
-
-        // 步骤线与结容器（最多 5 行）
-        stepsContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        cardContainer.addView(stepsContainer, LinearLayout.LayoutParams(-1, -2))
-
-        // 实时正文/思考摘要（左缩进 24dp，最多 3 行）
-        liveTextView = TextView(context).apply {
+        // 正文区：任务指令气泡 + 编排条目，封顶高度后滚动并在生成中平滑贴底。
+        taskBubble = TextView(context).apply {
             textSize = 13f
             typeface = QiaoyueOverlayTypography.sansRegular()
+            includeFontPadding = false
+            applyLineHeight(this, dp(20))
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
-            setLineSpacing(dp(2f), 1f)
-            setPadding(dp(24), dp(2), 0, dp(2))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isClickable = true
+            isFocusable = true
+            // 指令较长时点按展开全文，再次点按收起。
+            setOnClickListener {
+                taskBubbleExpanded = !taskBubbleExpanded
+                maxLines = if (taskBubbleExpanded) Int.MAX_VALUE else 3
+            }
         }
-        cardContainer.addView(liveTextView, LinearLayout.LayoutParams(-1, -2))
+        timelineView = OverlayTimelineView(context) { callbacks.onToggleProcess() }
+        val bodyColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(
+                taskBubble,
+                LinearLayout.LayoutParams(-2, -2).apply {
+                    gravity = Gravity.END
+                    topMargin = dp(2)
+                    bottomMargin = dp(8)
+                },
+            )
+            addView(timelineView, LinearLayout.LayoutParams(-1, -2))
+        }
+        bodyScroll = OverlayBodyScrollView(context).apply {
+            addView(bodyColumn, LayoutParams(-1, -2))
+        }
+        cardContainer.addView(bodyScroll, LinearLayout.LayoutParams(-1, -2))
 
         // 等你确认区
         confirmSection = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -438,15 +450,7 @@ class OverlayCardView(
         composerSection.addView(composerErrorText, LinearLayout.LayoutParams(-1, -2))
         cardContainer.addView(composerSection, LinearLayout.LayoutParams(-1, -2))
 
-        cardScrollView = ScrollView(context).apply {
-            isVerticalScrollBarEnabled = false
-            overScrollMode = OVER_SCROLL_NEVER
-            isFillViewport = false
-            clipToOutline = true
-            elevation = dp(8).toFloat()
-            addView(cardContainer, LayoutParams(-1, -2))
-        }
-        addView(cardScrollView, LayoutParams(-1, -2))
+        addView(cardContainer, LayoutParams(-1, -2))
 
         // ===== 2. 收起结扣（高 44dp，圆角 14dp，最宽 240dp）=====
         pillContainer = LinearLayout(context).apply {
@@ -507,6 +511,32 @@ class OverlayCardView(
         lastAnnouncement = null
     }
 
+    /** 展开历史过程时暂停贴底跟随（保持针脚行在视野内），收起后恢复跟随最新内容。 */
+    fun setBodyFollowing(following: Boolean) {
+        bodyScroll.setFollowing(following)
+    }
+
+    /**
+     * 按小窗规则测量线卡高度：正文区封顶为可用高度的 42%（阅读回答或展开过程时放宽到 60%），
+     * 并保证顶栏与底部操作完整可见；可用高度不足（如软键盘弹出）时优先压缩正文区。
+     */
+    fun measureCard(widthPx: Int, availableHeightPx: Int): Int {
+        val inner = (widthPx - cardContainer.paddingLeft - cardContainer.paddingRight).coerceAtLeast(1)
+        taskBubble.maxWidth = (inner * 0.86f).toInt()
+        val fraction = if (readingMode) 0.60f else 0.42f
+        val cap = (availableHeightPx * fraction).toInt().coerceIn(dp(180), dp(if (readingMode) 520 else 360))
+        val widthSpec = MeasureSpec.makeMeasureSpec(widthPx, MeasureSpec.EXACTLY)
+        val heightSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        bodyScroll.maxHeightPx = cap
+        cardContainer.measure(widthSpec, heightSpec)
+        val overflow = cardContainer.measuredHeight - availableHeightPx
+        if (overflow > 0) {
+            bodyScroll.maxHeightPx = (cap - overflow).coerceAtLeast(dp(72))
+            cardContainer.measure(widthSpec, heightSpec)
+        }
+        return cardContainer.measuredHeight.coerceAtMost(availableHeightPx)
+    }
+
     fun setDraftText(text: String, selStart: Int = text.length, selEnd: Int = text.length) {
         if (composerInput.text?.toString() == text) return
         suppressTextWatcher = true
@@ -538,7 +568,7 @@ class OverlayCardView(
         }
 
         // 切换三种形态的可见性
-        cardScrollView.visibility = if (mode == OverlayMode.CARD) VISIBLE else GONE
+        cardContainer.visibility = if (mode == OverlayMode.CARD) VISIBLE else GONE
         pillContainer.visibility = if (mode == OverlayMode.PILL) VISIBLE else GONE
         edgeTabContainer.visibility = if (mode == OverlayMode.EDGE_TAB) VISIBLE else GONE
 
@@ -561,7 +591,7 @@ class OverlayCardView(
         lastChromeDockRight = dockRight
         lastChromeEditing = editing
         val strokeColor = if (editing) palette.ink else palette.line
-        cardScrollView.background = QiaoyueOverlayDrawables.rounded(
+        cardContainer.background = QiaoyueOverlayDrawables.rounded(
             fillColor = palette.surface,
             radiusPx = dp(16).toFloat(),
             strokeWidthPx = dp(1),
@@ -588,8 +618,8 @@ class OverlayCardView(
             0,
         )
         if (Build.VERSION.SDK_INT >= 28) {
-            cardScrollView.outlineAmbientShadowColor = palette.shadow
-            cardScrollView.outlineSpotShadowColor = palette.shadow
+            cardContainer.outlineAmbientShadowColor = palette.shadow
+            cardContainer.outlineSpotShadowColor = palette.shadow
             pillContainer.outlineAmbientShadowColor = palette.shadow
             pillContainer.outlineSpotShadowColor = palette.shadow
             edgeTabContainer.outlineAmbientShadowColor = palette.shadow
@@ -597,7 +627,6 @@ class OverlayCardView(
         }
 
         dragBar.background = QiaoyueOverlayDrawables.rounded(palette.outline, dp(2).toFloat())
-        taskTitleDivider.setColor(palette.dashed)
 
         val iconTint = ColorStateList.valueOf(palette.ink2)
         listOf(openAppButton, collapseButton, closeButton).forEach { btn ->
@@ -636,30 +665,29 @@ class OverlayCardView(
         collapseButton.visibility = if (model.active) VISIBLE else GONE
         closeButton.visibility = if (model.ended) VISIBLE else GONE
 
-        // 任务标题行
+        // 正文区：任务指令气泡（用户消息色块）+ 编排条目
         val title = model.taskTitle
         if (title.isNullOrBlank()) {
-            taskTitleText.visibility = GONE
-            taskTitleDivider.visibility = GONE
+            taskBubble.visibility = GONE
         } else {
-            taskTitleText.visibility = VISIBLE
-            taskTitleDivider.visibility = VISIBLE
-            taskTitleText.text = title
-            taskTitleText.setTextColor(palette.ink)
+            taskBubble.visibility = VISIBLE
+            if (taskBubble.text?.toString() != title) {
+                taskBubble.text = title
+                taskBubbleExpanded = false
+                taskBubble.maxLines = 3
+            }
+            if (taskBubblePalette != palette) {
+                taskBubblePalette = palette
+                taskBubble.setTextColor(palette.ink)
+                taskBubble.background = QiaoyueOverlayDrawables.pressableRounded(
+                    palette.track, palette.pressOverlay, dp(12).toFloat(),
+                )
+            }
         }
-
-        // 步骤线与结行（原位复用，新节点回弹弹出）
-        renderStepRows(model.rows, latestThumbnail, seenRowIds)
-
-        // 实时正文/思考摘要
-        val live = model.liveText
-        if (live.isNullOrBlank()) {
-            liveTextView.visibility = GONE
-        } else {
-            liveTextView.visibility = VISIBLE
-            liveTextView.text = live
-            liveTextView.setTextColor(if (model.liveMuted) palette.ink2 else palette.ink3)
-        }
+        readingMode = model.timeline.items.any { it is StitchSummaryItem && it.expanded } ||
+            (model.ended && model.timeline.items.any { it is AnswerItem })
+        bodyScroll.reducedMotion = reducedMotion
+        timelineView.render(model.timeline, palette, reducedMotion, latestThumbnail, seenRowIds)
 
         // 等你确认区
         val isConfirm = model.scene == OverlayScene.CONFIRM
@@ -789,97 +817,6 @@ class OverlayCardView(
         }
     }
 
-    private fun renderStepRows(
-        rows: List<OverlayStepRow>,
-        latestThumbnail: Bitmap?,
-        seenRowIds: MutableSet<String>,
-    ) {
-        while (rowPool.size < rows.size) {
-            val holder = createStepRow()
-            rowPool.add(holder)
-            stepsContainer.addView(holder.root, LinearLayout.LayoutParams(-1, -2))
-        }
-        val lastThumbIndex = rows.indexOfLast { it.showThumb }
-        for (index in rowPool.indices) {
-            val holder = rowPool[index]
-            if (index >= rows.size) {
-                holder.root.visibility = GONE
-                continue
-            }
-            val row = rows[index]
-            val isNew = seenRowIds.add(row.id) && seenRowIds.size > 1
-            holder.root.visibility = VISIBLE
-            holder.rail.bind(
-                palette = palette,
-                knot = row.knot,
-                topLine = row.topLine,
-                bottomLine = row.bottomLine,
-                breathe = row.breathe,
-                reducedMotion = reducedMotion,
-                animateIn = isNew,
-                rowId = row.id,
-            )
-
-            holder.label.text = row.label
-            holder.label.typeface = if (row.labelBold) {
-                QiaoyueOverlayTypography.sansSemibold()
-            } else {
-                QiaoyueOverlayTypography.sansMedium()
-            }
-            if (row.labelShimmer) {
-                holder.label.setShimmer(true, palette.ink2, palette.ink, reducedMotion)
-            } else {
-                val color = if (row.labelMuted) palette.ink2 else palette.ink
-                holder.label.setShimmer(false, color, color, reducedMotion)
-            }
-
-            if (row.showThumb) {
-                holder.thumb.visibility = VISIBLE
-                holder.thumb.bind(palette, if (index == lastThumbIndex) latestThumbnail else null)
-            } else {
-                holder.thumb.visibility = GONE
-            }
-
-            holder.detail.text = row.detail
-            holder.detail.setTextColor(palette.ink2)
-            // 始终保留弹性占位，保证右侧等宽计时/倒计时紧贴最右端对齐。
-            holder.detail.visibility = VISIBLE
-
-            if (row.meta.isBlank()) {
-                holder.meta.visibility = GONE
-            } else {
-                holder.meta.visibility = VISIBLE
-                holder.meta.text = row.meta
-                when (row.metaTone) {
-                    MetaTone.INK2 -> {
-                        holder.meta.typeface = QiaoyueOverlayTypography.monoRegular()
-                        holder.meta.setTextColor(palette.ink2)
-                        holder.meta.background = null
-                        holder.meta.setPadding(0, 0, 0, 0)
-                    }
-                    MetaTone.ACCENT -> {
-                        holder.meta.typeface = QiaoyueOverlayTypography.monoSemibold()
-                        holder.meta.setTextColor(palette.accent)
-                        holder.meta.background = null
-                        holder.meta.setPadding(0, 0, 0, 0)
-                    }
-                    MetaTone.ERR -> {
-                        holder.meta.typeface = QiaoyueOverlayTypography.monoSemibold()
-                        holder.meta.setTextColor(palette.err)
-                        holder.meta.background = null
-                        holder.meta.setPadding(0, 0, 0, 0)
-                    }
-                    MetaTone.COUNTDOWN_PILL -> {
-                        holder.meta.typeface = QiaoyueOverlayTypography.monoSemibold()
-                        holder.meta.setTextColor(palette.accent)
-                        holder.meta.background = QiaoyueOverlayDrawables.rounded(palette.halo, dp(8).toFloat())
-                        holder.meta.setPadding(dp(8), dp(2), dp(8), dp(2))
-                    }
-                }
-            }
-        }
-    }
-
     private fun renderConfirmParams(params: List<ConfirmationParamRow>) {
         confirmParamsCard.background = QiaoyueOverlayDrawables.rounded(palette.code, dp(10).toFloat())
         confirmParamsCard.removeAllViews()
@@ -937,7 +874,7 @@ class OverlayCardView(
             QiaoyueOverlayTypography.sansMedium()
         }
         if (model.pillLabelShimmer) {
-            pillLabelText.setShimmer(true, palette.ink2, palette.ink, reducedMotion)
+            pillLabelText.setShimmer(true, palette.accent, palette.shimmerHighlight, reducedMotion)
         } else {
             pillLabelText.setShimmer(false, labelColor, labelColor, reducedMotion)
         }
@@ -984,45 +921,6 @@ class OverlayCardView(
         BadgeTone.ERR -> palette.errBg to palette.err
     }
 
-    private fun createStepRow(): StepRowHolder {
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(36)
-        }
-        val rail = ThreadRailView(context)
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val label = ShimmerTextView(context).apply {
-            textSize = 13f
-            typeface = QiaoyueOverlayTypography.sansMedium()
-            maxLines = 1
-        }
-        val thumb = MiniScreenshotView(context).apply { visibility = GONE }
-        val detail = TextView(context).apply {
-            textSize = 13f
-            typeface = QiaoyueOverlayTypography.sansRegular()
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        val meta = TextView(context).apply {
-            textSize = 12f
-            typeface = QiaoyueOverlayTypography.monoRegular()
-            fontFeatureSettings = "tnum"
-            maxLines = 1
-        }
-        content.addView(label, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
-        content.addView(thumb, LinearLayout.LayoutParams(dp(16), dp(28)).apply { marginEnd = dp(8) })
-        content.addView(detail, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
-        content.addView(meta, LinearLayout.LayoutParams(-2, -2))
-
-        root.addView(rail, LinearLayout.LayoutParams(dp(24), dp(36)))
-        root.addView(content, LinearLayout.LayoutParams(0, -2, 1f))
-        return StepRowHolder(root, rail, label, thumb, detail, meta)
-    }
-
     private fun headerIconButton(resId: Int, label: String, onClick: () -> Unit): ImageButton =
         ImageButton(context).apply {
             setImageResource(resId)
@@ -1046,15 +944,6 @@ class OverlayCardView(
 
     private fun dp(value: Int): Int = (value * density).toInt()
     private fun dp(value: Float): Float = value * density
-
-    private data class StepRowHolder(
-        val root: LinearLayout,
-        val rail: ThreadRailView,
-        val label: ShimmerTextView,
-        val thumb: MiniScreenshotView,
-        val detail: TextView,
-        val meta: TextView,
-    )
 
     class OverlayEditText(context: Context, private val dismiss: () -> Unit) : EditText(context) {
         override fun onKeyPreIme(keyCode: Int, event: KeyEvent?): Boolean {

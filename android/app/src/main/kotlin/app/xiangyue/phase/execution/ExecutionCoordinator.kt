@@ -780,6 +780,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 id, panel.snapshot, pending, panel.finished, panel.continuing, panelSubmission != null,
                 fallbackAppName = resolvedAppName,
                 fallbackPackageName = resolvedPkg,
+                finishedAt = panel.finishedAtMs,
                 decide = { decision -> if (pending != null) decide(id, pending.toolCallId, decision) },
                 stop = { stopFromPanel(id) },
                 resume = { callId -> continueFromPanel(id, callId) },

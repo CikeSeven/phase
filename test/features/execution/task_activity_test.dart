@@ -77,7 +77,7 @@ void main() {
 
   test('结构化步骤按稳定 ID 原位更新、累加总步数并有界截断', () {
     var activity = const TaskActivity(taskTitle: '  在示例商城\n搜索保温杯  ');
-    for (var i = 0; i < 30; i++) {
+    for (var i = 0; i < 100; i++) {
       activity = activity.upsertStep(
         TaskStep(
           id: 'tool/$i',
@@ -92,15 +92,15 @@ void main() {
         countAsStep: true,
       );
     }
-    expect(activity.stepCount, 30);
+    expect(activity.stepCount, 100);
     expect(activity.steps, hasLength(TaskActivity.maxSteps));
-    expect(activity.steps.first.id, 'tool/6');
-    expect(activity.steps.last.id, 'tool/29');
+    expect(activity.steps.first.id, 'tool/20');
+    expect(activity.steps.last.id, 'tool/99');
 
     // 同 ID 更新不重复递增步数
     activity = activity.upsertStep(
       const TaskStep(
-        id: 'tool/29',
+        id: 'tool/99',
         kind: TaskPanelStepKind.tool,
         label: '点击控件',
         toolName: 'click_node',
@@ -109,9 +109,47 @@ void main() {
       ),
       countAsStep: true,
     );
-    expect(activity.stepCount, 30);
+    expect(activity.stepCount, 100);
     expect(activity.steps.last.detail, '已更新详情');
     expect(activity.steps.last.status, TaskPanelStepStatus.failed);
     expect(panelSingleLine('  第一行\n  第二行  '), '第一行 第二行');
+  });
+
+  test('正文步骤保留换行并从头截取，其余步骤折叠为单行摘要', () {
+    final longAnswer = '${'第一段\n' * 10}${'月' * TaskStep.maxTextLength}';
+    final activity = const TaskActivity()
+        .upsertStep(
+          const TaskStep(
+            id: 'text/m1/t0',
+            kind: TaskPanelStepKind.text,
+            label: '相月',
+            detail: '先打开详情页\n- 再加入购物车',
+          ),
+        )
+        .upsertStep(
+          TaskStep(
+            id: 'text/m2/t0',
+            kind: TaskPanelStepKind.text,
+            label: '相月',
+            detail: longAnswer,
+          ),
+        )
+        .upsertStep(
+          const TaskStep(
+            id: 'think/m1/r0',
+            kind: TaskPanelStepKind.thinking,
+            label: '已思考',
+            detail: '第一行\n第二行',
+          ),
+        );
+    expect(activity.steps[0].detail, '先打开详情页\n- 再加入购物车');
+    final bounded = activity.steps[1].detail!;
+    expect(bounded, startsWith('第一段\n第一段'));
+    expect(bounded, endsWith('…'));
+    expect(bounded.length, lessThanOrEqualTo(TaskStep.maxTextLength + 1));
+    expect(activity.steps[2].detail, '第一行 第二行');
+    // 正文片段不计入操作步数。
+    expect(activity.stepCount, 0);
+    expect(panelHead('短文本'), '短文本');
   });
 }

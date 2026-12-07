@@ -317,10 +317,12 @@ enum class TaskPanelMessageKind(val raw: Int) {
   }
 }
 
+/** `text` 为助手正文片段（过程旁白或最终回答），按实际顺序与思考、工具交错，供悬浮窗分段编排。 */
 enum class TaskPanelStepKind(val raw: Int) {
   THINKING(0),
   TOOL(1),
-  WAITING_USER(2);
+  WAITING_USER(2),
+  TEXT(3);
 
   companion object {
     fun ofRaw(raw: Int): TaskPanelStepKind? {

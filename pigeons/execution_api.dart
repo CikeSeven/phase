@@ -235,7 +235,8 @@ enum TaskPanelPhase {
 
 enum TaskPanelMessageKind { reasoning, text, tool }
 
-enum TaskPanelStepKind { thinking, tool, waitingUser }
+/// `text` 为助手正文片段（过程旁白或最终回答），按实际顺序与思考、工具交错，供悬浮窗分段编排。
+enum TaskPanelStepKind { thinking, tool, waitingUser, text }
 
 enum TaskPanelStepStatus {
   running,

@@ -25,7 +25,10 @@ class TaskMessage {
       TaskPanelMessage(id: id, kind: kind, label: label, text: text);
 }
 
-/// 线卡上的一条结构化步骤节点（思考、工具动作或等你操作）。
+/// 线卡上的一条结构化步骤节点（思考、工具动作、等你操作或助手正文片段）。
+///
+/// 正文片段（[TaskPanelStepKind.text]）的 [detail] 保留换行并从头截取，
+/// 悬浮窗据此区分过程旁白与最终回答；其余步骤的 [detail] 折叠为单行摘要。
 class TaskStep {
   const TaskStep({
     required this.id,
@@ -51,12 +54,19 @@ class TaskStep {
   final bool hasScreenshot;
   final String? screenshotPath;
 
+  /// 悬浮窗正文阅读上限：覆盖绝大多数最终回答，同时限制 160ms 合批同步的桥接体积。
+  static const maxTextLength = 4000;
+
   TaskStep get bounded => TaskStep(
     id: id,
     kind: kind,
     label: panelSingleLine(label, limit: 60),
     toolName: toolName,
-    detail: detail == null ? null : panelSingleLine(detail!, limit: 140),
+    detail: detail == null
+        ? null
+        : kind == TaskPanelStepKind.text
+        ? panelHead(detail!, limit: maxTextLength)
+        : panelSingleLine(detail!, limit: 140),
     status: status,
     startedAtMs: startedAtMs,
     durationMs: durationMs,
@@ -120,7 +130,9 @@ class TaskActivity {
   });
 
   static const maxMessages = 6;
-  static const maxSteps = 24;
+
+  /// 正文片段与思考、工具同列，单轮较长的手机操作仍能保留完整的分段与针脚。
+  static const maxSteps = 80;
 
   final TaskPanelPhase phase;
   final String status;
@@ -241,6 +253,14 @@ String panelExcerpt(String value, {int limit = 800}) {
   // UTF-16 的低代理项不能独立跨越桥接边界。
   if (value.codeUnitAt(start) & 0xfc00 == 0xdc00) start++;
   return '…${value.substring(start)}';
+}
+
+/// 保留换行、从头截取，适合需要从开头阅读的正文；超出部分以省略号收尾。
+String panelHead(String value, {int limit = 4000}) {
+  if (value.length <= limit) return value;
+  var end = limit;
+  if (end > 0 && (value.codeUnitAt(end - 1) & 0xfc00) == 0xd800) end--;
+  return '${value.substring(0, end).trimRight()}…';
 }
 
 /// 折叠空白并从头截断，适合标题与步骤摘要展示。

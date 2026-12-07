@@ -1000,7 +1000,23 @@ class ModelTurnRunner {
         : null;
     var nextActivity = activity.replaceResponse(messageId, parts);
     for (final part in _liveParts) {
-      if (part.kind != PartKind.reasoning || part.buffer.isEmpty) continue;
+      if (part.buffer.isEmpty) continue;
+      if (part.kind == PartKind.text) {
+        // 正文与思考、工具按首次出现顺序同列，悬浮窗据此区分过程旁白与最终回答。
+        nextActivity = nextActivity.upsertStep(
+          TaskStep(
+            id: 'text/$messageId/${part.partId}',
+            kind: TaskPanelStepKind.text,
+            label: '相月',
+            detail: part.buffer.toString(),
+            status: phase == TaskPanelPhase.responding && identical(part, last)
+                ? TaskPanelStepStatus.running
+                : TaskPanelStepStatus.succeeded,
+          ),
+        );
+        continue;
+      }
+      if (part.kind != PartKind.reasoning) continue;
       final isThinkingNow =
           phase == TaskPanelPhase.thinking && part.thinkingDurationMs == null;
       final startedAt =
