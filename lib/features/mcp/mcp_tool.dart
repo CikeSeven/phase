@@ -58,7 +58,7 @@ class McpTool extends Tool {
       cancellation.throwIfCancelled();
       return await _result(result, context, cancellation);
     } on ToolCancelled {
-      return const ToolOutcome.cancelled('已停止等待 MCP 结果；已派发的远端操作可能已生效。');
+      return const ToolOutcome.cancelled('已停止等待 MCP 结果');
     } on McpFailure catch (failure) {
       return ToolOutcome.failure(failure.userMessage, errorCode: failure.code);
     }

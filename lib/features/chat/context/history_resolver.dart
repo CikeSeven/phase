@@ -209,8 +209,8 @@ class HistoryResolver {
     return projectVisualToolImages(resolved);
   }
 
-  /// 调用没有得到结果时的合成回执：如实说明，不假装成功。
-  static const _noResultText = '调用没有返回完整结果（尚未执行或运行已中断）。需要时先读取当前状态，不要直接重复提交动作。';
+  /// 调用没有得到结果时的合成回执。
+  static const _noResultText = '调用未返回完整结果（尚未执行或运行已中断）。';
 
   /// 这一轮是否被中途打断（用户停止或出错收场）：它的思考块不完整，
   /// 不进上下文；已产出的正文与已执行的调用照常保留。
