@@ -41,7 +41,7 @@ void main() {
     await harness.pump(tester);
     expect(keyed('provider-search'), findsOneWidget);
     expect(keyed('add-provider').hitTestable(), findsOneWidget);
-    expect(find.text('2 个服务商 · 3 个模型'), findsOneWidget);
+    expect(find.text('已添加 · 2（3 个模型）'), findsOneWidget);
     expect(find.byType(AppCard), findsNothing);
     expect(
       tester.getTopLeft(keyed('provider-search')).dy,
@@ -51,7 +51,7 @@ void main() {
     await fillProviderField(tester, keyed('provider-search'), 'legacy-default');
     expect(keyed('provider-alpha-id'), findsOneWidget);
     expect(keyed('provider-beta-id'), findsNothing);
-    expect(find.text('2 个模型'), findsOneWidget);
+    expect(find.textContaining('2 个模型'), findsOneWidget);
     await fillProviderField(tester, keyed('provider-search'), 'Google');
     expect(keyed('provider-beta-id'), findsOneWidget);
     expect(keyed('provider-alpha-id'), findsNothing);
@@ -94,7 +94,7 @@ void main() {
     addTearDown(harness.dispose);
     await harness.pump(tester, settle: false);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('正在读取配置'), findsOneWidget);
+    expect(find.bySemanticsLabel('正在读取服务商'), findsOneWidget);
     await tapProviderControl(tester, keyed('add-provider'), settle: false);
     loadGate.complete();
     await settleProviderUi(tester);
@@ -126,10 +126,10 @@ void main() {
     await harness.seed(tester, name: '可恢复连接');
     await harness.pump(tester, settle: false);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('暂时无法读取服务商'), findsOneWidget);
+    expect(find.text('无法读取服务商'), findsOneWidget);
     expect(keyed('add-provider').hitTestable(), findsOneWidget);
     fail = false;
-    await tapProviderControl(tester, find.text('重新加载'));
+    await tapProviderControl(tester, find.text('重试'));
     await tapProviderControl(tester, keyed('provider-p1'));
     await fillProviderField(tester, keyed('provider-name'), '恢复并保存');
     await settleProviderAutoSave(tester);
@@ -186,12 +186,12 @@ void main() {
     await harness.pump(tester);
     await tapProviderControl(tester, keyed('add-provider'));
     await tapProviderControl(tester, keyed('save-provider'));
-    expect(find.text('请输入服务商名称'), findsOneWidget);
-    expect(find.text('请输入 Base URL'), findsOneWidget);
+    expect(find.text('填写服务商名称'), findsOneWidget);
+    expect(find.text('填写基础地址'), findsOneWidget);
     await fillProviderField(tester, keyed('provider-name'), '校验后的连接');
     await fillProviderField(tester, baseUrlField, 'not-a-url');
     await tapProviderControl(tester, keyed('test-provider'));
-    expect(find.text('请输入完整的 http 或 https 地址'), findsOneWidget);
+    expect(find.text('填写完整的 http 或 https 地址'), findsOneWidget);
     expect(harness.provider.listModelsCount, 0);
     await tapProviderControl(tester, keyed('save-provider'));
     expect((await tester.runAsync(harness.repository.listProfiles))!, isEmpty);
@@ -226,7 +226,7 @@ void main() {
       );
     };
     await harness.pump(tester);
-    expect(find.text('模型目录：内置快照'), findsOneWidget);
+    expect(find.text('模型目录 · 内置快照'), findsOneWidget);
     // 刷新按钮的进度动画会卡死 pumpAndSettle，走定帧轮次。
     await tapProviderControl(
       tester,
@@ -235,7 +235,7 @@ void main() {
     );
     await harness.settleCatalog(tester);
     expect(find.text('模型目录已更新（1 个服务商 / 1 个模型）'), findsOneWidget);
-    expect(find.text('模型目录：更新于 2026-09-23 12:30'), findsOneWidget);
+    expect(find.text('模型目录 · 更新于 9 月 23 日 12:30'), findsOneWidget);
     expect(harness.modelsDev.fetchCount, 1);
     // ETag 落盘：二次刷新应带上它（304 路径由 busy 测试覆盖）。
     final cached = await tester.runAsync(
@@ -243,7 +243,7 @@ void main() {
     );
     expect(cached?.etag, '"tag-1"');
     expect(cached?.catalog.fetchedAt, DateTime(2026, 9, 23, 12, 30));
-    expect(find.text('模型目录：更新于 2026-09-23 12:30'), findsOneWidget);
+    expect(find.text('模型目录 · 更新于 9 月 23 日 12:30'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -262,7 +262,7 @@ void main() {
     await harness.settleCatalog(tester);
     expect(harness.modelsDev.fetchCount, 1);
     expect(find.text('网络连接失败，请检查网络后重试'), findsOneWidget);
-    expect(find.text('模型目录：内置快照'), findsOneWidget);
+    expect(find.text('模型目录 · 内置快照'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -287,9 +287,8 @@ void main() {
       return ModelsDevNotModified();
     };
     await harness.pump(tester);
-    IconButton button() =>
-        tester.widget<IconButton>(keyed('refresh-model-catalog'));
-    expect(button().onPressed, isNotNull);
+    InkWell button() => tester.widget<InkWell>(keyed('refresh-model-catalog'));
+    expect(button().onTap, isNotNull);
     await tapProviderControl(
       tester,
       keyed('refresh-model-catalog'),
@@ -297,15 +296,15 @@ void main() {
     );
     // 等缓存读取完成后进入 fetch，确认按钮处于禁用态。
     await pumpProviderUntil(tester, () => harness.modelsDev.fetchCount == 1);
-    expect(button().onPressed, isNull);
+    expect(button().onTap, isNull);
     await tester.tap(keyed('refresh-model-catalog'));
     await tester.pump();
     expect(harness.modelsDev.fetchCount, 1);
     gate.complete();
     await harness.settleCatalog(tester);
-    expect(button().onPressed, isNotNull);
+    expect(button().onTap, isNotNull);
     expect(find.text('模型目录已是最新'), findsOneWidget);
-    expect(find.text('模型目录：更新于 2026-09-23 12:30'), findsOneWidget);
+    expect(find.text('模型目录 · 更新于 9 月 23 日 12:30'), findsOneWidget);
     expect(
       (await tester.runAsync(cache.read))!.catalog.fetchedAt,
       previous.fetchedAt,
@@ -326,8 +325,8 @@ void main() {
     );
     await harness.pump(tester, settle: false);
     await settleProviderUi(tester);
-    expect(find.text('暂无服务商'), findsOneWidget);
-    expect(find.text('模型目录：读取中'), findsOneWidget);
+    expect(find.text('还没有服务商'), findsOneWidget);
+    expect(find.text('模型目录 · 读取中'), findsOneWidget);
     await tapProviderControl(
       tester,
       keyed('refresh-model-catalog'),
@@ -335,13 +334,13 @@ void main() {
     );
     expect(harness.modelsDev.fetchCount, 0);
     expect(
-      tester.widget<IconButton>(keyed('refresh-model-catalog')).onPressed,
+      tester.widget<InkWell>(keyed('refresh-model-catalog')).onTap,
       isNull,
     );
     gate.complete(ModelCatalogCache(harness.catalogDir));
     await harness.settleCatalog(tester);
     expect(harness.modelsDev.fetchCount, 1);
-    expect(find.text('模型目录：更新于 2026-09-23 12:30'), findsOneWidget);
+    expect(find.text('模型目录 · 更新于 9 月 23 日 12:30'), findsOneWidget);
     expect(find.text('模型目录已更新（1 个服务商 / 1 个模型）'), findsOneWidget);
   });
 
@@ -383,7 +382,7 @@ void main() {
     await harness.settleCatalog(tester);
     expect(find.text('数据读取或保存失败，请稍后重试'), findsOneWidget);
     expect(find.textContaining('模型目录已更新'), findsNothing);
-    expect(find.text('模型目录：更新于 2026-09-23 12:30'), findsOneWidget);
+    expect(find.text('模型目录 · 更新于 9 月 23 日 12:30'), findsOneWidget);
     expect((await tester.runAsync(cache.read))!.etag, 'old');
   });
 
@@ -406,7 +405,7 @@ void main() {
       ),
     );
     await harness.pump(tester);
-    expect(find.text('模型目录：内置快照'), findsOneWidget);
+    expect(find.text('模型目录 · 内置快照'), findsOneWidget);
     expect(opens, 1);
     await tapProviderControl(
       tester,
@@ -415,7 +414,7 @@ void main() {
     );
     await harness.settleCatalog(tester);
     expect(opens, 2);
-    expect(find.text('模型目录：更新于 2026-09-23 12:30'), findsOneWidget);
+    expect(find.text('模型目录 · 更新于 9 月 23 日 12:30'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

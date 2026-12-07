@@ -546,15 +546,22 @@ class QiaoyueSearchBar extends StatelessWidget {
             ),
           ),
           if (text.isNotEmpty)
-            GestureDetector(
-              onTap: () {
-                controller?.clear();
-                onChanged?.call('');
-                onClear?.call();
-              },
-              child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Icon(LucideIcons.x, size: 16, color: qy.ink2),
+            Tooltip(
+              message: '清除搜索',
+              child: Semantics(
+                button: true,
+                label: '清除搜索',
+                child: GestureDetector(
+                  onTap: () {
+                    controller?.clear();
+                    onChanged?.call('');
+                    onClear?.call();
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(LucideIcons.x, size: 16, color: qy.ink2),
+                  ),
+                ),
               ),
             ),
         ],
@@ -675,54 +682,52 @@ class QiaoyueSaveBar extends StatelessWidget {
                 ),
               ],
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      if (errorCount > 0) ...[
-                        Icon(LucideIcons.circleAlert, size: 16, color: qy.err),
-                        const SizedBox(width: 6),
-                      ],
-                      Flexible(
-                        child: Text(
-                          statusText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            height: 20 / 14,
-                            fontWeight: FontWeight.w500,
-                            color: qy.onInkBtn,
-                            fontFeatures: QiaoyueTypography.tabularFeatures,
-                          ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final statusRow = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (errorCount > 0) ...[
+                      Icon(LucideIcons.circleAlert, size: 16, color: qy.err),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        statusText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 20 / 14,
+                          fontWeight: FontWeight.w500,
+                          color: qy.onInkBtn,
+                          fontFeatures: QiaoyueTypography.tabularFeatures,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                if (onDiscard != null) ...[
-                  TextButton(
-                    onPressed: saving ? null : onDiscard,
-                    style: TextButton.styleFrom(
-                      foregroundColor: qy.onInkBtn.withValues(alpha: 0.8),
-                      minimumSize: const Size(44, 40),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      shape: const RoundedRectangleBorder(
-                        borderRadius: AppRadius.innerAll,
-                      ),
                     ),
-                    child: const Text(
-                      '放弃',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                Material(
+                  ],
+                );
+                final discardButton = onDiscard == null
+                    ? null
+                    : TextButton(
+                        onPressed: saving ? null : onDiscard,
+                        style: TextButton.styleFrom(
+                          foregroundColor: qy.onInkBtn.withValues(alpha: 0.8),
+                          minimumSize: const Size(44, 40),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: AppRadius.innerAll,
+                          ),
+                        ),
+                        child: const Text(
+                          '放弃',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      );
+                final saveButton = Material(
                   color: canSave
                       ? qy.surface
                       : qy.onInkBtn.withValues(alpha: 0.16),
@@ -738,6 +743,8 @@ class QiaoyueSaveBar extends StatelessWidget {
                           vertical: 10,
                         ),
                         child: Center(
+                          widthFactor: 1,
+                          heightFactor: 1,
                           child: Text(
                             saving ? '保存中…' : saveLabel,
                             style: TextStyle(
@@ -753,8 +760,41 @@ class QiaoyueSaveBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
-              ],
+                );
+                final stackActions =
+                    constraints.maxWidth < 300 ||
+                    MediaQuery.textScalerOf(context).scale(14) >= 20;
+                if (stackActions) {
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      statusRow,
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Wrap(
+                          spacing: 4,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [?discardButton, saveButton],
+                        ),
+                      ),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: statusRow),
+                    if (discardButton != null) ...[
+                      discardButton,
+                      const SizedBox(width: 4),
+                    ],
+                    saveButton,
+                  ],
+                );
+              },
             ),
           ),
         ),

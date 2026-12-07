@@ -5,8 +5,6 @@ import 'package:phase/core/widgets/app_bottom_bar.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
 import 'package:phase/data/models/profile_model.dart';
 
-import 'package:phase/features/providers_config/provider_ui.dart';
-
 import 'provider_test_harness.dart';
 
 void main() {
@@ -46,43 +44,33 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       expect(keyed('provider-model-model-219'), findsNothing);
-      expect(keyed('delete-provider').hitTestable(), findsOneWidget);
+      expect(keyed('save-provider').hitTestable(), findsOneWidget);
       expect(find.byType(AppBottomBar), findsNothing);
-      final deleteBefore = tester.getRect(keyed('delete-provider'));
+      final saveBefore = tester.getRect(keyed('save-provider'));
 
       await searchModels(tester, 'long-model-id');
       await tapProviderControl(tester, keyed('enabled-$longId'));
-      expect(tester.widget<Checkbox>(keyed('enabled-$longId')).value, isFalse);
-      expect(tester.getRect(keyed('delete-provider')), deleteBefore);
+      expect(modelEnabledValue(tester, longId), isFalse);
+      expect(tester.getRect(keyed('save-provider')), saveBefore);
       expect(tester.takeException(), isNull);
 
       await searchModels(tester, 'model-219');
       await tapProviderControl(tester, keyed('enabled-model-219'));
       // 工具能力默认开启，点击后关闭。
-      expect(
-        tester.widget<CapabilityChip>(keyed('tools-model-219')).selected,
-        isTrue,
-      );
+      expect(modelCapabilitySelected(tester, 'tools-model-219'), isTrue);
       await tapProviderControl(tester, keyed('tools-model-219'));
-      expect(
-        tester.widget<CapabilityChip>(keyed('tools-model-219')).selected,
-        isFalse,
-      );
+      expect(modelCapabilitySelected(tester, 'tools-model-219'), isFalse);
       if (scale == 2 && size.width <= 360) {
-        final temperature = keyed('temperature-model-219');
-        final output = keyed('max-output-model-219');
-        await tester.ensureVisible(temperature);
-        await tester.pumpAndSettle();
-        expect(
-          tester.getTopLeft(output).dy,
-          greaterThan(tester.getBottomLeft(temperature).dy),
-        );
+        await tapProviderControl(tester, keyed('model-limits-model-219'));
+        expect(find.byType(AppDialog), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tapProviderControl(tester, find.text('取消'));
       }
       setKeyboard(tester, keyboard);
       await settleProviderUi(tester);
       expect(tester.takeException(), isNull);
-      expect(tester.getRect(keyed('delete-provider')), deleteBefore);
-      expect(keyed('delete-provider').hitTestable(), findsOneWidget);
+      expect(tester.getRect(keyed('save-provider')), saveBefore);
+      expect(keyed('save-provider').hitTestable(), findsOneWidget);
       expect(find.byType(AppBottomBar), findsNothing);
 
       await tapProviderControl(tester, keyed('add-provider-model'));
@@ -93,12 +81,14 @@ void main() {
       await tapProviderControl(tester, keyed('confirm-add-model'));
       expect(find.byType(AppDialog), findsNothing);
       expect(tester.takeException(), isNull);
-      expect(keyed('delete-provider').hitTestable(), findsOneWidget);
+      expect(keyed('save-provider').hitTestable(), findsOneWidget);
       expect(find.byType(AppBottomBar), findsNothing);
       expect(
-        tester.getRect(keyed('delete-provider')).bottom,
+        tester.getRect(keyed('save-provider')).bottom,
         lessThanOrEqualTo(size.height - keyboard),
       );
+      await revealProviderControl(tester, keyed('delete-provider'));
+      expect(keyed('delete-provider').hitTestable(), findsOneWidget);
       await settleProviderAutoSave(tester);
       expect(tester.takeException(), isNull);
       final saved = (await tester.runAsync(harness.repository.listProfiles))!

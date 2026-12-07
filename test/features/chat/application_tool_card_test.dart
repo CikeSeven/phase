@@ -353,9 +353,9 @@ void main() {
       _record('open_app', args: {'packageName': _package}),
       api: api,
     );
-    expect(find.text('应用名称不可用'), findsOneWidget);
+    expect(find.text('应用名称不可用'), findsWidgets);
     expect(find.textContaining(_package), findsNothing);
-    expect(find.text('已完成'), findsOneWidget);
+    expect(find.text('已完成'), findsWidgets);
     expect(api.calls, 1);
   });
 

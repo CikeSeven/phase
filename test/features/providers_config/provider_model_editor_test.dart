@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/app_dialog.dart';
+import 'package:phase/core/widgets/app_dropdown.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/profile_model.dart';
@@ -89,19 +91,80 @@ void main() {
     }
   }
 
-  String? hintOf(WidgetTester tester, String key) =>
-      tester.widget<TextField>(keyed(key)).decoration?.hintText;
+  Finder dialogDropdown(String label) => find.descendant(
+    of: find.byType(AppDialog),
+    matching: find.byWidgetPredicate(
+      (widget) => widget is AppDropdown<String> && widget.label == label,
+    ),
+  );
 
-  String? helperOf(WidgetTester tester, String key) =>
-      tester.widget<TextField>(keyed(key)).decoration?.helperText;
+  Finder customInput(String label) => find.descendant(
+    of: find.byType(AppDialog),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.hintText == '输入自定义$label',
+    ),
+  );
 
-  Future<void> fillField(WidgetTester tester, String key, String text) async {
-    final field = keyed(key);
-    await tester.ensureVisible(field);
+  Future<void> openLimits(WidgetTester tester, String modelId) async {
+    final pill = keyed('model-limits-$modelId');
+    await tester.ensureVisible(pill);
     await tester.pump();
-    await tester.enterText(field, text);
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(pill);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppDialog), findsOneWidget);
+  }
+
+  Future<void> selectChoice(
+    WidgetTester tester,
+    String label,
+    String optionText,
+  ) async {
+    final dropdown = dialogDropdown(label);
+    await tester.ensureVisible(dropdown);
     await tester.pump();
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    final option = find.widgetWithText(MenuItemButton, optionText);
+    await tester.ensureVisible(option);
+    await tester.pump();
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> enterCustom(
+    WidgetTester tester,
+    String label,
+    String text, {
+    bool selectCustomFirst = true,
+  }) async {
+    if (selectCustomFirst) {
+      await selectChoice(tester, label, '自定义');
+    }
+    final input = customInput(label);
+    await tester.ensureVisible(input);
+    await tester.pump();
+    await tester.enterText(input, text);
+    await tester.pump();
+  }
+
+  Future<void> tapDialogButton(
+    WidgetTester tester,
+    String label, {
+    bool settle = true,
+  }) async {
+    final button = find.descendant(
+      of: find.byType(AppDialog),
+      matching: find.text(label),
+    );
+    await tester.ensureVisible(button);
+    await tester.pump();
+    await tester.tap(button);
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+    }
   }
 
   testWidgets('命中内置快照显示 models.dev 提示，未命中回退本地默认', (tester) async {
@@ -114,17 +177,18 @@ void main() {
       onModelChanged: (_) {},
     );
 
-    expect(
-      hintOf(tester, 'context-window-claude-haiku-4-5'),
-      'models.dev 200000',
-    );
-    expect(hintOf(tester, 'max-output-claude-haiku-4-5'), 'models.dev 64000');
-    expect(hintOf(tester, 'context-window-my-private-model'), '本地默认 128000');
-    expect(hintOf(tester, 'max-output-my-private-model'), '本地默认 4096');
-    expect(
-      helperOf(tester, 'context-window-claude-haiku-4-5'),
-      contains('models.dev 目录'),
-    );
+    expect(find.text('200K 上下文'), findsOneWidget);
+    expect(find.text('128K 上下文'), findsOneWidget);
+
+    await openLimits(tester, 'claude-haiku-4-5');
+    expect(find.text('自动 · 200,000'), findsOneWidget);
+    expect(find.text('目录输出上限 64,000 token，用于上下文预留'), findsOneWidget);
+    await tapDialogButton(tester, '取消');
+
+    await openLimits(tester, 'my-private-model');
+    expect(find.text('自动 · 128,000（本地默认）'), findsOneWidget);
+    expect(find.textContaining('目录输出上限'), findsNothing);
+    await tapDialogButton(tester, '取消');
   });
 
   testWidgets('校验按目录窗口判定边界，窗口足够时放行', (tester) async {
@@ -141,16 +205,20 @@ void main() {
       onModelChanged: changed.add,
       catalog: catalog,
     );
-    expect(hintOf(tester, 'context-window-haiku-mini'), 'models.dev 8192');
+
+    await openLimits(tester, 'haiku-mini');
+    expect(find.text('自动 · 8,192'), findsOneWidget);
 
     // 目录窗口 8192：输出上限 7168 只差 1024，不足 1024 → 报错且不落值。
-    await fillField(tester, 'max-output-haiku-mini', '7168');
-    expect(find.text('窗口至少 2048，且需大于输出预留加 1024；输出上限须为正整数'), findsOneWidget);
+    await enterCustom(tester, '输出上限', '7168');
+    await tapDialogButton(tester, '保存');
+    expect(find.text('上下文窗口须比输出预留多出 1,024 token 以上'), findsOneWidget);
     expect(changed, isEmpty);
 
     // 输出上限 1000：8192 > 2024 → 放行；窗口留空时按目录值参与校验。
-    await fillField(tester, 'max-output-haiku-mini', '1000');
-    expect(find.text('窗口至少 2048，且需大于输出预留加 1024；输出上限须为正整数'), findsNothing);
+    await enterCustom(tester, '输出上限', '1000', selectCustomFirst: false);
+    await tapDialogButton(tester, '保存');
+    expect(find.byType(AppDialog), findsNothing);
     expect(changed.single.maxOutputTokens, 1000);
     expect(changed.single.contextWindow, isNull);
   });
@@ -170,23 +238,15 @@ void main() {
       catalog: catalog,
     );
 
-    await fillField(tester, 'context-window-haiku-mini', '50000');
+    await openLimits(tester, 'haiku-mini');
+    await enterCustom(tester, '上下文窗口', '50000');
+    expect(find.text('自动 · 协议默认'), findsOneWidget);
+    expect(find.text('目录输出上限 4,096 token，用于上下文预留'), findsOneWidget);
+    await tapDialogButton(tester, '保存');
     expect(changed.single.contextWindow, 50000);
     expect(changed.single.maxOutputTokens, isNull);
-    expect(
-      tester
-          .widget<TextField>(keyed('context-window-haiku-mini'))
-          .controller!
-          .text,
-      '50000',
-    );
-    // 未填的输出上限不被目录值预填，提示仍是目录值。
-    expect(
-      tester.widget<TextField>(keyed('max-output-haiku-mini')).controller!.text,
-      '',
-    );
-    expect(hintOf(tester, 'max-output-haiku-mini'), 'models.dev 4096');
   });
+
   testWidgets('刷新目录只更新提示，不改变手填草稿或触发保存', (tester) async {
     var catalog = const ModelCatalog(
       providers: {
@@ -202,7 +262,10 @@ void main() {
       readCatalog: () => catalog,
       onModelChanged: changed.add,
     );
-    await tester.enterText(keyed('context-window-m'), '123456');
+    await openLimits(tester, 'm');
+    await enterCustom(tester, '上下文窗口', '123456');
+    expect(find.text('目录输出上限 64,000 token，用于上下文预留'), findsOneWidget);
+
     catalog = const ModelCatalog(
       providers: {
         'anthropic': {
@@ -215,25 +278,23 @@ void main() {
     );
     container.invalidate(modelCatalogProvider);
     await tester.pumpAndSettle();
-    expect(hintOf(tester, 'context-window-m'), 'models.dev 300000');
-    expect(hintOf(tester, 'max-output-m'), 'models.dev 8192');
+    expect(find.text('目录输出上限 8,192 token，用于上下文预留'), findsOneWidget);
     expect(
-      tester.widget<TextField>(keyed('context-window-m')).controller!.text,
+      tester.widget<TextField>(customInput('上下文窗口')).controller!.text,
       '123456',
-    );
-    expect(
-      tester.widget<TextField>(keyed('max-output-m')).controller!.text,
-      isEmpty,
     );
     expect(changed, isEmpty);
   });
 
-  testWidgets('自定义服务商不借用同名模型目录，默认窗口允许大于旧默认的输出', (tester) async {
+  testWidgets('自定义服务商跨目录匹配同名模型，未收录模型回退本地默认', (tester) async {
     final changed = <ProfileModel>[];
     await pumpEditor(
       tester,
       presetId: 'custom',
-      models: const [ProfileModel(id: 'claude-haiku-4-5')],
+      models: const [
+        ProfileModel(id: 'claude-haiku-4-5'),
+        ProfileModel(id: 'custom-unlisted'),
+      ],
       catalog: const ModelCatalog(
         providers: {
           'anthropic': {
@@ -246,12 +307,20 @@ void main() {
       ),
       onModelChanged: changed.add,
     );
-    expect(hintOf(tester, 'context-window-claude-haiku-4-5'), '本地默认 128000');
-    expect(hintOf(tester, 'max-output-claude-haiku-4-5'), '本地默认 4096');
-    await fillField(tester, 'max-output-claude-haiku-4-5', '64000');
+    await openLimits(tester, 'claude-haiku-4-5');
+    expect(find.text('自动 · 200,000'), findsOneWidget);
+    expect(find.text('目录输出上限 64,000 token，用于上下文预留'), findsOneWidget);
+    await enterCustom(tester, '输出上限', '64000');
+    await tapDialogButton(tester, '保存');
     expect(changed.single.contextWindow, isNull);
     expect(changed.single.maxOutputTokens, 64000);
+
+    await openLimits(tester, 'custom-unlisted');
+    expect(find.text('自动 · 128,000（本地默认）'), findsOneWidget);
+    expect(find.textContaining('目录输出上限'), findsNothing);
+    await tapDialogButton(tester, '取消');
   });
+
   testWidgets('目录加载期间提交也等待真实目录校验，不用临时默认误放行', (tester) async {
     final gate = Completer<ModelCatalog>();
     final changed = <ProfileModel>[];
@@ -262,7 +331,9 @@ void main() {
       settle: false,
       onModelChanged: changed.add,
     );
-    await fillField(tester, 'max-output-m', '10000');
+    await openLimits(tester, 'm');
+    await enterCustom(tester, '输出上限', '10000');
+    await tapDialogButton(tester, '保存', settle: false);
     expect(changed, isEmpty);
     gate.complete(
       const ModelCatalog(
@@ -274,9 +345,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('窗口至少 2048，且需大于输出预留加 1024；输出上限须为正整数'), findsOneWidget);
+    expect(find.text('上下文窗口须比输出预留多出 1,024 token 以上'), findsOneWidget);
     expect(changed, isEmpty);
-    await fillField(tester, 'max-output-m', '1000');
+    await enterCustom(tester, '输出上限', '1000', selectCustomFirst: false);
+    await tapDialogButton(tester, '保存');
     expect(changed.single.maxOutputTokens, 1000);
   });
 
@@ -303,7 +375,10 @@ void main() {
         ),
         onModelChanged: changed.add,
       );
-      await fillField(tester, 'max-output-m', '8192');
+      expect(tester.takeException(), isNull);
+      await openLimits(tester, 'm');
+      await selectChoice(tester, '输出上限', '8,192');
+      await tapDialogButton(tester, '保存');
       expect(changed.last.maxOutputTokens, 8192);
       expect(changed.last.contextWindow, isNull);
       expect(tester.takeException(), isNull);

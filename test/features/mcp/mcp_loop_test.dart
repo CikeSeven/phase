@@ -272,7 +272,7 @@ void main() {
     expect((await h.latestRun()).status, RunStatus.stopped);
     final record = (await h.recordsByCall()).values.single;
     expect(record.status, ToolCallStatus.cancelled);
-    expect(record.result, contains('可能已生效'));
+    expect(record.result, '已停止等待 MCP 结果');
     expect(h.provider.requests, hasLength(1));
   });
 }

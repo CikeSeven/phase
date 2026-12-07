@@ -275,7 +275,11 @@ void main() {
     );
 
     await conversations.deleteConversation(conversation.id);
-    expect(await conversations.attachmentsFor(conversation.id), isEmpty);
+    expect(await db.select(db.attachments).get(), isEmpty);
+    await expectLater(
+      conversations.attachmentsFor(conversation.id),
+      throwsA(isA<OperationFailure>()),
+    );
   });
 
   test('运行从创建到结束的计数与终态', () async {

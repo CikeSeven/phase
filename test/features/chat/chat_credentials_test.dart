@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:phase/data/repositories/workspace_repository.dart';
@@ -17,10 +18,14 @@ import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/model_selection.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
+import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/fake_channel_driver.dart';
+import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
 
 /// 记录读取次数、始终返回同一份凭证的密钥库。
@@ -38,6 +43,11 @@ class _Keys extends SecureKeyStorage {
 }
 
 class _Provider implements AiProvider {
+  _Provider(this.apiKey, this.onStream);
+
+  final String apiKey;
+  final void Function(String apiKey) onStream;
+
   @override
   ApiProtocol get protocol => ApiProtocol.openaiCompletions;
 
@@ -45,11 +55,14 @@ class _Provider implements AiProvider {
   Future<List<ProfileModel>> listModels() async => const [];
 
   @override
-  Stream<ChatChunk> streamChat(ChatRequest request) => Stream.fromIterable([
-    const PartStart(partId: 'text_0', kind: PartKind.text),
-    const TextDelta(partId: 'text_0', text: '回复'),
-    const ResponseEnd(),
-  ]);
+  Stream<ChatChunk> streamChat(ChatRequest request) {
+    onStream(apiKey);
+    return Stream.fromIterable([
+      const PartStart(partId: 'text_0', kind: PartKind.text),
+      const TextDelta(partId: 'text_0', text: '回复'),
+      const ResponseEnd(),
+    ]);
+  }
 }
 
 void main() {
@@ -72,9 +85,20 @@ void main() {
       );
       SharedPreferences.setMockInitialValues({});
       final preferences = await SharedPreferences.getInstance();
-      String? passedKey;
+      String? sentKey;
       final container = ProviderContainer(
         overrides: [
+          conversationTitleGeneratorProvider.overrideWith((ref) async => null),
+          channelDriverProvider.overrideWith((ref) {
+            final driver = FakeChannelDriver();
+            ref.onDispose(() => unawaited(driver.dispose()));
+            return driver;
+          }),
+          commandChannelDriverProvider.overrideWith((ref) {
+            final driver = FakeCommandChannelDriver();
+            ref.onDispose(() => unawaited(driver.dispose()));
+            return driver;
+          }),
           modelCatalogProvider.overrideWith((ref) async => ModelCatalog.empty),
           sharedPreferencesProvider.overrideWith((ref) => preferences),
           appDatabaseProvider.overrideWith((ref) => db),
@@ -88,10 +112,8 @@ void main() {
             ),
           ),
           aiProviderFactoryProvider.overrideWith(
-            (ref) => (profile, key) {
-              passedKey = key;
-              return _Provider();
-            },
+            (ref) =>
+                (profile, key) => _Provider(key, (used) => sentKey = used),
           ),
         ],
       );
@@ -103,7 +125,7 @@ void main() {
       try {
         await container.read(chatControllerProvider.notifier).send('你好');
         // 免 Key 配置不读取、也不发送任何旧凭据。
-        expect(passedKey, requiresKey ? _Keys.stored : isEmpty);
+        expect(sentKey, requiresKey ? _Keys.stored : isEmpty);
         expect(keys.reads, requiresKey ? 1 : 0);
       } finally {
         selectionSubscription.close();

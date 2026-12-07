@@ -3,10 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/frosted_surface.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_card.dart';
 
 void main() {
-  testWidgets('无 MediaQuery 时可用，blur 0 不创建滤镜', (tester) async {
+  testWidgets('无 MediaQuery 时可用，常态表面不创建毛玻璃滤镜', (tester) async {
     await tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
@@ -15,18 +16,19 @@ void main() {
           child: const FrostedSurface(
             blur: 0,
             padding: EdgeInsets.all(16),
-            child: Text('玻璃内容'),
+            child: Text('纸面内容'),
           ),
         ),
       ),
     );
     expect(find.byType(BackdropFilter), findsNothing);
-    expect(find.byType(Material), findsOneWidget);
-    expect(find.byType(ClipRRect), findsOneWidget);
+    final material = tester.widget<Material>(find.byType(Material));
+    expect(material.color, QiaoyueColors.light.surface);
+    expect(material.clipBehavior, Clip.antiAlias);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('系统减少动态或辅助导航更新后禁用模糊并变为实底', (tester) async {
+  testWidgets('巧月常态表面在普通与减少动画/辅助导航下均保持实底描边无模糊', (tester) async {
     for (final (reduced, accessible) in [
       (false, false),
       (true, false),
@@ -55,12 +57,13 @@ void main() {
           matching: find.byType(Material),
         ),
       );
-      final opaque = reduced || accessible;
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(material.color, QiaoyueColors.dark.surface);
+      expect(material.color!.a, 1);
       expect(
-        find.byType(BackdropFilter),
-        opaque ? findsNothing : findsOneWidget,
+        material.animationDuration,
+        reduced ? Duration.zero : kThemeChangeDuration,
       );
-      expect(material.color!.a, opaque ? 1 : closeTo(0.88, 0.01));
       expect(tester.takeException(), isNull);
     }
   });
@@ -91,15 +94,13 @@ void main() {
     final localMaterial = tester
         .element(find.byKey(const ValueKey('card-content')))
         .findAncestorWidgetOfExactType<Material>();
-    expect(localMaterial, same(tester.widget(surface)));
-    final clip = tester.widget<ClipRRect>(
-      find.descendant(
-        of: find.byType(AppCard),
-        matching: find.byType(ClipRRect),
-      ),
+    final material = tester.widget<Material>(surface);
+    expect(localMaterial, same(material));
+    expect(
+      (material.shape! as RoundedRectangleBorder).borderRadius,
+      AppRadius.cardAll,
     );
-    expect(clip.borderRadius, AppRadius.largeAll);
-    expect(clip.clipBehavior, isNot(Clip.none));
+    expect(material.clipBehavior, isNot(Clip.none));
     expect(find.byType(BackdropFilter), findsNothing);
     await tester.tap(find.text('可点击卡片'));
     await tester.pump();

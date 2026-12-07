@@ -4,13 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/theme/app_theme.dart';
-import 'package:phase/core/theme/brand_colors.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
+import 'package:phase/core/widgets/app_elastic_switch.dart';
 import 'package:phase/core/widgets/app_list_tile.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/execution_scope.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/features/execution/execution_settings_page.dart';
@@ -18,6 +20,7 @@ import 'package:phase/features/execution/execution_setup_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_channel_driver.dart';
+import '../../support/fake_command_channel_driver.dart';
 
 class _Driver extends FakeChannelDriver {
   int capabilityLoads = 0;
@@ -81,6 +84,7 @@ void main() {
       250,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(finder);
     await tester.pumpAndSettle();
   }
 
@@ -120,6 +124,11 @@ void main() {
         settingsStorageProvider.overrideWith((_) => settings),
         executionSetupApiProvider.overrideWith((_) => setup),
         channelDriverProvider.overrideWith((_) => channel),
+        commandChannelDriverProvider.overrideWith((ref) {
+          final cmd = FakeCommandChannelDriver();
+          ref.onDispose(() => unawaited(cmd.dispose()));
+          return cmd;
+        }),
       ],
     );
     addTearDown(() async {
@@ -184,10 +193,12 @@ void main() {
           dark: dark,
           largeText: largeText,
         );
-        final theme = dark ? AppTheme.dark() : AppTheme.light();
-        final brand = theme.extension<BrandColors>()!;
-        void expectStatus(String key, bool granted) {
-          final status = find.byKey(ValueKey(key));
+        final qy = dark ? QiaoyueColors.dark : QiaoyueColors.light;
+        Future<void> expectAccessibilityStatus(bool granted) async {
+          final status = find.byKey(
+            const ValueKey('accessibility-permission-status'),
+          );
+          await reveal(tester, status);
           expect(
             find.descendant(
               of: status,
@@ -195,21 +206,22 @@ void main() {
             ),
             findsOneWidget,
           );
-          expect(
+          final pill = tester.widget<QiaoyueStatusPill>(
             find.descendant(
               of: status,
-              matching: find.byIcon(
-                granted ? Symbols.check_circle : Symbols.error,
-              ),
+              matching: find.byType(QiaoyueStatusPill),
             ),
-            findsOneWidget,
-          );
-          final background = tester.widget<DecoratedBox>(
-            find.descendant(of: status, matching: find.byType(DecoratedBox)),
           );
           expect(
-            (background.decoration as BoxDecoration).color,
-            granted ? brand.tealContainer : theme.colorScheme.errorContainer,
+            pill.tone,
+            granted ? QiaoyuePillTone.ready : QiaoyuePillTone.warning,
+          );
+          final container = tester.widget<Container>(
+            find.descendant(of: status, matching: find.byType(Container)).first,
+          );
+          expect(
+            (container.decoration as BoxDecoration).color,
+            granted ? qy.readyBg : qy.errBg,
           );
           expect(
             tester.widget<Semantics>(status).properties.liveRegion,
@@ -217,8 +229,25 @@ void main() {
           );
         }
 
-        expectStatus('notifications-permission-status', true);
-        expectStatus('accessibility-permission-status', false);
+        Future<void> expectNotificationsStatus(bool granted) async {
+          final status = find.byKey(
+            const ValueKey('notifications-permission-status'),
+          );
+          await reveal(tester, status);
+          final semantics = tester.widget<Semantics>(status);
+          expect(semantics.properties.liveRegion, isTrue);
+          expect(semantics.properties.label, granted ? '已授权' : '未授权');
+          final toggle = tester.widget<AppElasticSwitch>(
+            find.descendant(
+              of: status,
+              matching: find.byType(AppElasticSwitch),
+            ),
+          );
+          expect(toggle.value, granted);
+        }
+
+        await expectNotificationsStatus(true);
+        await expectAccessibilityStatus(false);
         expect(find.text('截图观察'), findsNothing);
         expect(find.textContaining('模型支持图片'), findsNothing);
         expect(find.textContaining('授权文件与目录'), findsNothing);
@@ -244,9 +273,18 @@ void main() {
         );
         expect(h.api.fileLoads, 0);
         expect(h.api.appLoads, 0);
+        await reveal(tester, find.text('任务通知'));
         await tester.tap(find.text('任务通知'));
         await tester.pumpAndSettle();
+        await reveal(tester, find.text('无障碍服务'));
         await tester.tap(find.text('无障碍服务'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.text('授权无障碍服务'), findsOneWidget);
+        final openSettingsButton = find.widgetWithText(FilledButton, '打开系统设置');
+        await tester.ensureVisible(openSettingsButton);
+        await tester.pump();
+        await tester.tap(openSettingsButton);
         await tester.pumpAndSettle();
         expect(h.api.opened, [
           PermissionScreen.notifications,
@@ -260,8 +298,8 @@ void main() {
           AppLifecycleState.resumed,
         );
         await tester.pumpAndSettle();
-        expectStatus('notifications-permission-status', false);
-        expectStatus('accessibility-permission-status', true);
+        await expectNotificationsStatus(false);
+        await expectAccessibilityStatus(true);
         expect(driver.capabilityLoads, 2);
         expect(tester.takeException(), isNull);
       });
@@ -278,10 +316,11 @@ void main() {
       scope: scope,
       settle: false,
     );
-    expect(find.text('读取中…'), findsNWidgets(2));
+    expect(find.text('读取中…'), findsNWidgets(4));
     expect(find.text('未授权'), findsNothing);
     expect(h.api.fileLoads, 0);
     expect(h.api.appLoads, 0);
+    await reveal(tester, find.text('任务通知'));
     await tester.tap(find.text('任务通知'));
     await tester.pump();
     expect(h.api.opened, [PermissionScreen.notifications]);
@@ -313,18 +352,61 @@ void main() {
       const ExecutionFailure(ExecutionFailureCode.timeout),
     );
     await tester.pumpAndSettle();
-    expect(find.text('读取失败'), findsNWidgets(2));
     expect(find.text('未授权'), findsNothing);
-    expect(find.byKey(const ValueKey('capabilities-error')), findsOneWidget);
+    final errorBanner = find.byKey(const ValueKey('capabilities-error'));
+    expect(errorBanner, findsOneWidget);
+    final accessibilityFailed = find.byKey(
+      const ValueKey('accessibility-permission-status'),
+    );
+    await reveal(tester, accessibilityFailed);
+    expect(
+      find.descendant(of: accessibilityFailed, matching: find.text('读取失败')),
+      findsOneWidget,
+    );
+    final batteryFailed = find.byKey(
+      const ValueKey('battery-optimization-status'),
+    );
+    await reveal(tester, batteryFailed);
+    expect(
+      find.descendant(of: batteryFailed, matching: find.text('读取失败')),
+      findsOneWidget,
+    );
+    final notificationsFailed = find.byKey(
+      const ValueKey('notifications-permission-status'),
+    );
+    await reveal(tester, notificationsFailed);
+    expect(
+      find.descendant(of: notificationsFailed, matching: find.text('读取失败')),
+      findsOneWidget,
+    );
+    expect(find.text('未授权'), findsNothing);
     driver.capabilitiesHandler = null;
-    await reveal(tester, find.text('重试'));
-    await tester.tap(find.text('重试'));
+    final retryButton = find.descendant(
+      of: errorBanner,
+      matching: find.text('重试'),
+    );
+    await reveal(tester, retryButton);
+    await tester.tap(retryButton);
     await tester.pumpAndSettle();
     expect(driver.capabilityLoads, 2);
     expect(h.api.fileLoads, 0);
     expect(h.api.appLoads, 0);
-    expect(find.text('已授权'), findsOneWidget);
-    expect(find.text('未授权'), findsOneWidget);
+    final notificationsStatus = find.byKey(
+      const ValueKey('notifications-permission-status'),
+    );
+    await reveal(tester, notificationsStatus);
+    expect(
+      tester.widget<Semantics>(notificationsStatus).properties.label,
+      '已授权',
+    );
+    final accessibilityStatus = find.byKey(
+      const ValueKey('accessibility-permission-status'),
+    );
+    await reveal(tester, accessibilityStatus);
+    expect(
+      find.descendant(of: accessibilityStatus, matching: find.text('未授权')),
+      findsOneWidget,
+    );
     expect(
       h.settings.readExecutionScope().toJson(),
       const ExecutionScope().toJson(),
@@ -357,7 +439,22 @@ void main() {
     );
     await Future.wait(refreshes);
     await tester.pumpAndSettle();
-    expect(find.text('已授权'), findsNWidgets(2));
+    final accessibilityStatus = find.byKey(
+      const ValueKey('accessibility-permission-status'),
+    );
+    await reveal(tester, accessibilityStatus);
+    expect(
+      find.descendant(of: accessibilityStatus, matching: find.text('已授权')),
+      findsOneWidget,
+    );
+    final notificationsStatus = find.byKey(
+      const ValueKey('notifications-permission-status'),
+    );
+    await reveal(tester, notificationsStatus);
+    expect(
+      tester.widget<Semantics>(notificationsStatus).properties.label,
+      '已授权',
+    );
     expect(find.text('截图观察'), findsNothing);
     driver.capabilitiesHandler = null;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -379,7 +476,11 @@ void main() {
         message: 'private platform details',
       );
     final h = await pump(tester, api: api, scope: scope, largeText: false);
+    await reveal(tester, find.text('无障碍服务'));
     await tester.tap(find.text('无障碍服务'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.widgetWithText(FilledButton, '打开系统设置'));
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -389,6 +490,7 @@ void main() {
     );
     expect(find.textContaining('private platform details'), findsNothing);
     api.permissionSettingsHandler = null;
+    await reveal(tester, find.text('任务通知'));
     await tester.tap(find.text('任务通知'));
     await tester.pumpAndSettle();
     expect(api.opened, [

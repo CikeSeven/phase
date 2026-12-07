@@ -18,8 +18,27 @@ void main() {
     expect(mapProtocolError({'type': 'overloaded_error'}).retryable, isTrue);
     expect(mapProtocolError({'status': 'UNAVAILABLE'}).retryable, isTrue);
     expect(
-      mapProtocolError({'message': 'server error 503 please retry'}).retryable,
+      mapHttpResponseError(
+        statusCode: 400,
+        body: {'message': 'server error 503 please retry'},
+      ).retryable,
       isFalse,
+    );
+    expect(
+      mapProtocolError({
+        'type': 'invalid_request_error',
+        'message': 'server error 503 please retry',
+      }).retryable,
+      isFalse,
+    );
+    // 流内未分类错误归入 providerError，默认允许有限重试。
+    expect(
+      mapProtocolError({'message': 'server error 503 please retry'}).category,
+      ProviderErrorCategory.providerError,
+    );
+    expect(
+      mapProtocolError({'message': 'server error 503 please retry'}).retryable,
+      isTrue,
     );
     expect(
       mapProtocolError({
@@ -89,7 +108,10 @@ void main() {
     const network = ProviderError(ProviderErrorCategory.network, 'fixture');
     expect(policy.delayFor(network, 1), const Duration(seconds: 2));
     expect(policy.delayFor(network, 2), const Duration(seconds: 4));
-    expect(policy.delayFor(network, 3), isNull);
+    expect(policy.delayFor(network, 3), const Duration(seconds: 8));
+    expect(policy.delayFor(network, 4), const Duration(seconds: 16));
+    expect(policy.delayFor(network, 5), const Duration(seconds: 32));
+    expect(policy.delayFor(network, 6), isNull);
     expect(
       policy.delayFor(
         const ProviderError(

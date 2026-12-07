@@ -74,25 +74,30 @@ class AssistantSkillsSection extends ConsumerWidget {
                 return QiaoyueGroupedCard(
                   children: [
                     for (final entry in active)
-                      QiaoyueSettingsRow(
-                        key: ValueKey('skill-enable-${entry.id}'),
-                        icon: LucideIcons.bookOpen,
-                        title: entry.snapshot.name,
-                        subtitle: entry.enabled
-                            ? entry.snapshot.description
-                            : '已在扩展管理中停用',
-                        showChevron: false,
-                        trailing: AppElasticSwitch(
-                          value: ids.contains(entry.id),
-                          onChanged: onChanged == null
+                      () {
+                        final selected = ids.contains(entry.id);
+                        void toggle(bool enabled) => onChanged!({
+                          for (final id in ids)
+                            if (enabled || id != entry.id) id,
+                          if (enabled) entry.id,
+                        });
+                        return QiaoyueSettingsRow(
+                          key: ValueKey('skill-enable-${entry.id}'),
+                          icon: LucideIcons.bookOpen,
+                          title: entry.snapshot.name,
+                          subtitle: entry.enabled
+                              ? entry.snapshot.description
+                              : '已在扩展管理中停用',
+                          showChevron: false,
+                          onTap: onChanged == null
                               ? null
-                              : (enabled) => onChanged!({
-                                  for (final id in ids)
-                                    if (enabled || id != entry.id) id,
-                                  if (enabled) entry.id,
-                                }),
-                        ),
-                      ),
+                              : () => toggle(!selected),
+                          trailing: AppElasticSwitch(
+                            value: selected,
+                            onChanged: onChanged == null ? null : toggle,
+                          ),
+                        );
+                      }(),
                   ],
                 );
               },

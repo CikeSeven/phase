@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
-import 'package:material_symbols_icons/material_symbols_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
@@ -171,7 +170,7 @@ void main() {
 
     testWidgets('历史思考默认收起，展开可读全文，再次进入会话仍收起', (tester) async {
       await tester.pumpWidget(buildBubble(reasoningMessage()));
-      expect(find.byIcon(Symbols.cognition_rounded), findsOneWidget);
+      expect(find.byType(ThinkingPanel), findsOneWidget);
       expect(find.text('已思考'), findsOneWidget);
       expect(find.text('推演过程'), findsNothing);
       expect(find.text('答案', findRichText: true), findsOneWidget);
@@ -210,7 +209,6 @@ void main() {
             ).copyWith(modelLabel: 'reasoning-thinking-model'),
           ),
         );
-        expect(find.byIcon(Symbols.cognition_rounded), findsNothing);
         expect(find.byType(ThinkingPanel), findsNothing);
         expect(find.text('已思考'), findsNothing);
         expect(find.textContaining('思考中…'), findsNothing);
@@ -222,7 +220,6 @@ void main() {
         await tester.pumpWidget(
           buildBubble(reasoningMessage(reasoning: '', status: status)),
         );
-        expect(find.byIcon(Symbols.cognition_rounded), findsNothing);
         expect(find.byType(ThinkingPanel), findsNothing);
         expect(find.text('答案', findRichText: true), findsOneWidget);
       }
@@ -246,7 +243,7 @@ void main() {
         of: find.byType(ThinkingPanel),
         matching: find.byType(InkWell),
       );
-      expect(tester.getSize(header).height, 48);
+      expect(tester.getSize(header).height, 36);
     });
 
     testWidgets('思考限高内容在流式期间跟随最新底部，上翻暂停、回底恢复', (tester) async {
@@ -324,7 +321,7 @@ void main() {
           ),
         ),
       );
-      expect(find.byIcon(Symbols.cognition_rounded), findsNothing);
+      expect(find.byType(ThinkingPanel), findsNothing);
       await tester.pump(const Duration(milliseconds: 80));
       message.value = message.value.withParts(
         text: '快速回复正文',
@@ -338,7 +335,7 @@ void main() {
       expect(find.text('完整推演第一行\n完整推演第二行'), findsOneWidget);
       expect(find.text('快速回复正文', findRichText: true), findsOneWidget);
       expect(find.text('已思考'), findsOneWidget);
-      expect(find.byIcon(Symbols.cognition_rounded), findsOneWidget);
+      expect(find.byType(ThinkingPanel), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -419,13 +416,14 @@ void main() {
 
     await tester.pumpWidget(cursorApp(reduced: true, streaming: true));
     await tester.pumpAndSettle();
+    final cursor = find.byKey(const ValueKey('generation-cursor'));
     final cursorFade = find.descendant(
-      of: find.byKey(const ValueKey('generation-cursor')),
+      of: cursor,
       matching: find.byType(FadeTransition),
     );
+    expect(cursor, findsOneWidget);
     expect(tester.widget<FadeTransition>(cursorFade).opacity.value, 1);
     expect(tester.hasRunningAnimations, isFalse);
-    expect(find.text('▍'), findsOneWidget);
 
     await tester.pumpWidget(cursorApp(reduced: false, streaming: true));
     await tester.pump(const Duration(milliseconds: 300));
@@ -436,7 +434,7 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
     await tester.pumpWidget(cursorApp(reduced: true, streaming: false));
     await tester.pumpAndSettle();
-    expect(find.text('▍'), findsNothing);
+    expect(cursor, findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -499,17 +497,18 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          expect(tester.getSize(find.byType(GptMarkdown)).width, width - 32);
+          // 巧月左右页边距 20dp + 左侧 32dp 丝线轨道，正文占满剩余宽度。
+          expect(tester.getSize(find.byType(GptMarkdown)).width, width - 72);
           final label = tester.widget<Text>(find.text(modelName));
           expect(label.maxLines, 1);
           expect(label.overflow, TextOverflow.ellipsis);
-          expect(find.byIcon(Symbols.cognition_rounded), findsOneWidget);
+          expect(find.byType(ThinkingPanel), findsOneWidget);
         }
       });
     }
   }
 
-  testWidgets('长按消息从底部展开紧凑操作面板并复制正文', (tester) async {
+  testWidgets('助手结尾操作栏直接复制正文，用户消息长按直接复制正文', (tester) async {
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -528,36 +527,59 @@ void main() {
     );
     await pumpBubble(tester, _aiMessage('需要复制的正文', MessageStatus.completed));
 
-    await tester.longPress(find.text('需要复制的正文', findRichText: true));
+    await tester.tap(find.byKey(const ValueKey('copy-message')));
+    await tester.pumpAndSettle();
+    expect(copied, ['需要复制的正文']);
+    expect(find.text('已复制'), findsOneWidget);
+
+    await pumpBubble(
+      tester,
+      ChatMessage(
+        id: 'u1',
+        conversationId: 'c1',
+        role: ChatRole.user,
+        parts: const [TextPart(text: '用户输入正文')],
+        createdAt: DateTime(2026),
+      ),
+    );
+    await tester.longPress(find.text('用户输入正文'));
+    await tester.pumpAndSettle();
+    expect(copied, ['需要复制的正文', '用户输入正文']);
+  });
+
+  testWidgets('消息操作面板紧凑展开并响应返回关闭', (tester) async {
+    MessageAction? action;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                action = await showMessageActionsSheet(
+                  context,
+                  canCopy: true,
+                  canRegenerate: false,
+                );
+              },
+              child: const Text('打开面板'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开面板'));
     await tester.pumpAndSettle();
     expect(find.byType(MessageActionsSheet), findsOneWidget);
     expect(find.byType(MenuAnchor), findsNothing);
     expect(find.byType(MenuItemButton), findsNothing);
     final sheetRect = tester.getRect(find.byType(BottomSheet));
-    expect(sheetRect.left, 0);
-    expect(sheetRect.right, 800);
-    expect(sheetRect.bottom, 600);
     expect(sheetRect.height, lessThan(240));
-    expect(find.byIcon(Symbols.content_copy), findsOneWidget);
-    expect(find.byIcon(Symbols.keep), findsNothing);
     expect(find.text('重新生成'), findsNothing);
-    expect(find.text('删除'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('copy-message')));
-    await tester.pumpAndSettle();
-    expect(copied, ['需要复制的正文']);
-    expect(find.text('已复制'), findsOneWidget);
-    expect(find.byType(MessageActionsSheet), findsNothing);
-  });
-
-  testWidgets('AI 消息更多按钮也打开底部操作面板', (tester) async {
-    await pumpBubble(tester, _aiMessage('需要复制的正文', MessageStatus.completed));
-    await tester.tap(find.byTooltip('消息操作'));
-    await tester.pumpAndSettle();
-    expect(find.byType(MessageActionsSheet), findsOneWidget);
-    expect(find.byType(MenuItemButton), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(MessageActionsSheet), findsNothing);
+    expect(action, isNull);
     expect(tester.takeException(), isNull);
   });
 

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/chat_chunk.dart';
+import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/context_summary.dart';
 import 'package:phase/data/models/profile_model.dart';
@@ -18,7 +19,9 @@ Future<ToolLoopHarness> longConversation() async {
   final h = await ToolLoopHarness.create(
     registry: ToolRegistry([]),
     models: const [
-      ProfileModel(id: 'model-a', contextWindow: 14000, maxOutputTokens: 1000),
+      // 工具 Schema 新增 description 与运行态提示扩展后，18000 窗口保证第 2 轮低于
+      // 0.8 触发线、第 3 轮落在触发线与预算上限之间。
+      ProfileModel(id: 'model-a', contextWindow: 18000, maxOutputTokens: 1000),
     ],
   );
   h.provider.turns.addAll([textTurn('old ' * 1900), textTurn('recent ' * 320)]);
@@ -47,12 +50,18 @@ void main() {
     expect(h.provider.requests, hasLength(4));
     final summaryRequest = h.provider.requests[2];
     expect(summaryRequest.tools, isEmpty);
-    expect(summaryRequest.systemPrompt, contains('历史材料'));
+    expect(summaryRequest.systemPrompt, contains('历史'));
     final stored = await AgentContextRepository(h.database)
         .list(h.conversationId()!);
     expect(stored, hasLength(1));
     expect(stored.single.status, SummaryStatus.completed);
-    expect(stored.single.coveredMessageIds, before.take(2).map((m) => m.id));
+    final dialogueBefore = before
+        .where((m) => m.role != ChatRole.system)
+        .toList();
+    expect(
+      stored.single.coveredMessageIds,
+      dialogueBefore.take(2).map((m) => m.id),
+    );
     expect(stored.single.usage?.promptTokens, 2100);
     final answerRequest = h.provider.requests.last;
     final texts = answerRequest.messages

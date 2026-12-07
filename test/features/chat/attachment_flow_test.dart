@@ -239,20 +239,36 @@ void main() {
   });
 
   testWidgets('模型未标记支持图片时拦截图片入口，文件入口不受影响', (tester) async {
-    await tester.runAsync(() async {
-      picker.next = await makeAttachment(AttachmentKind.text, 'note.txt');
-    });
     final container = await pumpChat(tester, supportsImages: false);
+    // 拍照入口在打开相机前即被拦截。
+    await tester.tap(find.byTooltip('附件'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('attach-camera')));
+    await tester.pumpAndSettle();
+    expect(picker.imageCalls, 0);
+    expect(find.text('当前模型未标记支持图片输入'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // 相册入口允许选视频，选回图片时过滤并提示。
+    await tester.runAsync(() async {
+      picker.next = await makeAttachment(AttachmentKind.image, 'photo.png');
+    });
     await tester.tap(find.byTooltip('附件'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('attach-gallery')));
     await tester.pumpAndSettle();
-    expect(picker.imageCalls, 0);
+    expect(picker.imageCalls, 1);
+    expect(find.byKey(const ValueKey('attachment-chips')), findsNothing);
     expect(find.text('当前模型未标记支持图片输入'), findsOneWidget);
 
     // SnackBar 会短暂遮住底部输入栏，等它消失后再打开面板。
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      picker.next = await makeAttachment(AttachmentKind.text, 'note.txt');
+    });
     await tester.tap(find.byTooltip('附件'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('attach-file')));

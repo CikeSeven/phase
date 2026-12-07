@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -10,13 +12,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_linear_progress_indicator.dart';
 import 'package:phase/core/widgets/app_loading_indicator.dart';
 import 'package:phase/data/models/workspace.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/workspace/process_api.g.dart';
 import 'package:phase/features/workspace/workspace_controller.dart';
 import 'package:phase/features/workspace/workspaces_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/fake_command_channel_driver.dart';
 import '../tools/tool_loop_harness.dart';
 import 'local_process_driver.dart';
 
@@ -51,7 +57,9 @@ void main() {
     (const Size(320, 700), 2.0, false),
     (const Size(800, 360), 2.0, true),
   ]) {
-    testWidgets('安装进度固定在应用栏下，实时更新、取消与失败 $size/$scale/$dark', (tester) async {
+    testWidgets('安装进度在卡片与步骤区实时更新，支持取消与失败恢复 $size/$scale/$dark', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
       final operation = _ControlledEnvironment();
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -60,6 +68,12 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            sharedPreferencesProvider.overrideWithValue(preferences),
+            commandChannelDriverProvider.overrideWith((ref) {
+              final driver = FakeCommandChannelDriver();
+              ref.onDispose(() => unawaited(driver.dispose()));
+              return driver;
+            }),
             environmentControllerProvider.overrideWith(() => operation),
             runtimeEnvironmentProvider.overrideWith(
               (_) => Stream.value(const RuntimeEnvironment()),
@@ -85,10 +99,12 @@ void main() {
         ),
       );
       final indicator = find.byType(AppLinearProgressIndicator);
-      expect(indicator, findsOneWidget);
-      expect(find.byType(AppLoadingIndicator), findsNothing);
-      await tester.pumpAndSettle();
+      expect(find.text('正在读取环境状态…'), findsOneWidget);
       expect(indicator, findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppLoadingIndicator), findsNothing);
+      expect(indicator, findsNothing);
+      expect(find.text('未安装'), findsOneWidget);
 
       operation.update(
         const EnvironmentOperation(
@@ -100,10 +116,14 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      expect(indicator, findsOneWidget);
       expect(tester.widget<AppLinearProgressIndicator>(indicator).value, 0.25);
-      expect(find.text('基础环境 · 第 2 / 6 步'), findsOneWidget);
-      expect(find.text('下载中'), findsOneWidget);
+      expect(find.text('安装中'), findsOneWidget);
       expect(find.text('未安装'), findsNothing);
+      expect(find.text('已写入 5.0 / 20.0 MiB'), findsOneWidget);
+      final rect = tester.getRect(indicator);
+      expect(rect.height, 6);
+      expect(rect.top, greaterThan(tester.getBottomLeft(find.text('环境设置')).dy));
       if (capture) {
         await _saveProgress(
           tester,
@@ -112,24 +132,22 @@ void main() {
         );
       }
       await tester.scrollUntilVisible(
-        find.text('25% · 5.0 / 20.0 MiB'),
+        find.text('基础环境 · 第 2 步，共 6 步'),
         150,
         scrollable: find.byType(Scrollable),
       );
       await tester.pump();
-      expect(find.text('25% · 5.0 / 20.0 MiB'), findsOneWidget);
-      final rect = tester.getRect(indicator);
-      expect(rect.width, size.width);
-      expect(rect.height, 10);
-      expect(rect.top, greaterThan(tester.getBottomLeft(find.text('环境设置')).dy));
-      expect(
-        rect.bottom,
-        lessThanOrEqualTo(tester.getBottomLeft(find.byType(AppBar)).dy),
+      expect(find.text('基础环境 · 第 2 步，共 6 步'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('25% · 5.0 / 20.0 MiB'),
+        150,
+        scrollable: find.byType(Scrollable),
       );
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(tester.getRect(indicator), rect);
+      await tester.pump();
+      expect(find.textContaining('25% · 5.0 / 20.0 MiB'), findsOneWidget);
 
+      tester.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(0);
+      await tester.pump();
       operation.update(
         const EnvironmentOperation(
           busy: true,
@@ -151,8 +169,6 @@ void main() {
         tester.widget<AppLinearProgressIndicator>(indicator).value,
         isNull,
       );
-      tester.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(0);
-      await tester.pump();
       await tester.scrollUntilVisible(
         find.text('取消安装'),
         150,
@@ -163,15 +179,37 @@ void main() {
       await tester.pumpAndSettle();
       expect(operation.cancelled, isTrue);
       expect(indicator, findsNothing);
+      tester.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(0);
+      await tester.pump();
+      await tester.scrollUntilVisible(
+        find.text('已取消环境安装'),
+        120,
+        scrollable: find.byType(Scrollable),
+      );
+      await tester.pump();
       expect(find.text('已取消环境安装'), findsOneWidget);
 
       operation.update(const EnvironmentOperation(error: '下载失败，请重试'));
       await tester.pumpAndSettle();
       expect(indicator, findsNothing);
+      tester.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(0);
+      await tester.pump();
+      await tester.scrollUntilVisible(
+        find.text('下载失败，请重试'),
+        120,
+        scrollable: find.byType(Scrollable),
+      );
+      await tester.pump();
       expect(find.text('下载失败，请重试'), findsOneWidget);
       operation.update(const EnvironmentOperation());
       await tester.pumpAndSettle();
-      expect(find.text('安装环境'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.widgetWithText(FilledButton, '安装'),
+        120,
+        scrollable: find.byType(Scrollable),
+      );
+      await tester.pump();
+      expect(find.widgetWithText(FilledButton, '安装'), findsOneWidget);
       expect(tester.hasRunningAnimations, isFalse);
       expect(tester.takeException(), isNull);
     });
@@ -226,15 +264,12 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 500));
         expect(tester.takeException(), isNull);
-        final install = find.widgetWithText(FilledButton, '安装环境');
+        final install = find.widgetWithText(FilledButton, '安装');
         expect(tester.widget<FilledButton>(install).onPressed, isNotNull);
         final label = tester.element(
-          find.descendant(of: install, matching: find.text('安装环境')),
+          find.descendant(of: install, matching: find.text('安装')),
         );
-        expect(
-          DefaultTextStyle.of(label).style.color,
-          Theme.of(label).colorScheme.onPrimary,
-        );
+        expect(DefaultTextStyle.of(label).style.color, label.qy.onInkBtn);
         if (capture && scale == 1) {
           await tester.runAsync(() async {
             final image =
@@ -259,6 +294,8 @@ void main() {
         expect(find.text('保存'), findsNothing);
         expect(find.byTooltip('删除工作区'), findsNothing);
         expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
       },
     );
   }

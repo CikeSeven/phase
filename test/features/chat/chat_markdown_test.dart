@@ -387,8 +387,8 @@ void main() {
       final codeFinder = find.byType(ChatCodeBlock);
       expect(codeFinder, findsOneWidget);
 
-      // Should show '· 3 行', not '· 4 行'
-      expect(find.text('· 3 行'), findsOneWidget);
+      // Should show '3 行', not '4 行'
+      expect(find.text('3 行'), findsOneWidget);
 
       // Line numbers should only show 1, 2, 3
       expect(

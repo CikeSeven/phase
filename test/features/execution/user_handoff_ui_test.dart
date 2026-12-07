@@ -16,6 +16,11 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final h = await ToolLoopHarness.create();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 20));
+      });
       h.provider.turns.addAll([
         toolTurn(
           callId: 'wait',
@@ -45,7 +50,7 @@ void main() {
         () => h.container.read(executionControllerProvider).userAction != null,
       );
       await tester.pump();
-      expect(find.text('等待你操作 · AI 已暂停'), findsOneWidget);
+      expect(find.text('等待操作 · 已暂停'), findsOneWidget);
       expect(tester.takeException(), isNull);
       final button = find.byKey(const ValueKey('continue-user-action'));
       await tester.ensureVisible(button);

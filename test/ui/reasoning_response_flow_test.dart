@@ -25,16 +25,21 @@ import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/message_bubble.dart';
+import 'package:phase/features/chat/model_retry.dart';
 import 'package:phase/features/chat/model_selection.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
+import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/providers/openai_completions/openai_completions_provider.dart';
 import 'package:phase/providers/openai_responses/openai_responses_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/fake_channel_driver.dart';
+import '../support/fake_command_channel_driver.dart';
 import '../support/fake_secure_storage.dart';
 
 class _FixtureKeys extends SecureKeyStorage {
-  _FixtureKeys() : super(FakeSecureStorage({'api_key_p1': 'fixture-only'}));
+  _FixtureKeys() : super(FakeSecureStorage());
 }
 
 /// 从消息内容块取公开思考文本。
@@ -126,13 +131,15 @@ void main() {
             ? 'gpt-6-astra'
             : 'reasoning-fixture';
         await tester.runAsync(() async {
-          await ProviderProfileRepository(db, keys).createProfile(
-            name: '响应联调',
-            protocol: protocol,
-            baseUrl: 'https://example.invalid/v1',
-            defaultModel: modelId,
-            models: [ProfileModel(id: modelId, supportsReasoning: true)],
-          );
+          final profile = await ProviderProfileRepository(db, keys)
+              .createProfile(
+                name: '响应联调',
+                protocol: protocol,
+                baseUrl: 'https://example.invalid/v1',
+                defaultModel: modelId,
+                models: [ProfileModel(id: modelId, supportsReasoning: true)],
+              );
+          await keys.write(profile.id, 'fixture-only');
         });
         SharedPreferences.setMockInitialValues({
           'last_reasoning_effort': 'high',
@@ -140,6 +147,25 @@ void main() {
         final preferences = await SharedPreferences.getInstance();
         final container = ProviderContainer(
           overrides: [
+            conversationTitleGeneratorProvider.overrideWith(
+              (ref) async => null,
+            ),
+            modelRetryPolicyProvider.overrideWith(
+              (ref) => const ModelRetryPolicy(
+                maxRetries: 0,
+                baseDelay: Duration.zero,
+              ),
+            ),
+            channelDriverProvider.overrideWith((ref) {
+              final driver = FakeChannelDriver();
+              ref.onDispose(() => unawaited(driver.dispose()));
+              return driver;
+            }),
+            commandChannelDriverProvider.overrideWith((ref) {
+              final driver = FakeCommandChannelDriver();
+              ref.onDispose(() => unawaited(driver.dispose()));
+              return driver;
+            }),
             modelCatalogProvider.overrideWith(
               (ref) async => ModelCatalog.empty,
             ),
@@ -205,7 +231,9 @@ void main() {
             ]);
             expect(
               ((first.options.data as Map)['input'] as List).where(
-                (item) => item['role'] == 'user',
+                (item) =>
+                    item['role'] == 'user' &&
+                    !jsonEncode(item).contains('<phase_runtime_context'),
               ),
               hasLength(1),
             );
@@ -246,7 +274,7 @@ void main() {
           expect(_reasoningOf(_assistant(tester)), finalReasoning);
           expect(find.text(finalReasoning), findsOneWidget);
           expect(_assistant(tester).status, MessageStatus.completed);
-          var rows = (await tester.runAsync(() => _messageRows(db)))!;
+          var rows = (await tester.runAsync(() => _dialogueRows(db)))!;
           expect(rows, hasLength(2));
           expect(_reasoningOf(_messageOf(rows.last)), finalReasoning);
           expect(rows.last.partsJson, contains('正文答案'));
@@ -270,7 +298,7 @@ void main() {
               .map((part) => part.durationMs)
               .toList();
           await _settleUi(tester);
-          rows = (await tester.runAsync(() => _messageRows(db)))!;
+          rows = (await tester.runAsync(() => _dialogueRows(db)))!;
           expect(
             _messageOf(rows.last).parts
                 .whereType<ReasoningPart>()
@@ -338,7 +366,7 @@ void main() {
           expect(second.body.isClosed, isTrue);
           expect(_assistant(tester).text, '部分正文');
           expect(_assistant(tester).status, MessageStatus.cancelled);
-          rows = (await tester.runAsync(() => _messageRows(db)))!;
+          rows = (await tester.runAsync(() => _dialogueRows(db)))!;
           expect(rows, hasLength(4));
           expect(_reasoningOf(_messageOf(rows.last)), '停止前公开摘要');
           expect(
@@ -366,15 +394,21 @@ void main() {
             () => !container.read(chatControllerProvider).isGenerating,
           );
           await _settleUi(tester);
-          expect(_assistant(tester).status, MessageStatus.failed);
-          expect(_assistant(tester).text, '服务商暂时不可用，请稍后再试');
-          rows = (await tester.runAsync(() => _messageRows(db)))!;
+          expect(find.textContaining('fixture overload'), findsOneWidget);
+          rows = (await tester.runAsync(() => _dialogueRows(db)))!;
           expect(rows, hasLength(6));
           expect(_reasoningOf(_messageOf(rows.last)), isNull);
           expect(rows.last.status, MessageStatus.failed);
-          expect(rows.last.partsJson, contains('服务商暂时不可用，请稍后再试'));
-          // 网关原文只进诊断，不落库、不上屏。
-          expect(rows.last.partsJson, isNot(contains('fixture overload')));
+          final allRows = (await tester.runAsync(() => _messageRows(db)))!;
+          final failureNotices = allRows
+              .where(
+                (row) =>
+                    row.role == ChatRole.system &&
+                    row.status == MessageStatus.failed,
+              )
+              .toList();
+          expect(failureNotices, hasLength(1));
+          expect(failureNotices.single.partsJson, contains('fixture overload'));
           expect(tester.takeException(), isNull);
         } finally {
           dio.close(force: true);
@@ -416,6 +450,11 @@ Future<List<MessageRow>> _messageRows(AppDatabase db) {
   return (db.select(
     db.messages,
   )..orderBy([(t) => OrderingTerm.asc(t.createdAt)])).get();
+}
+
+Future<List<MessageRow>> _dialogueRows(AppDatabase db) async {
+  final rows = await _messageRows(db);
+  return rows.where((row) => row.role != ChatRole.system).toList();
 }
 
 ChatMessage _messageOf(MessageRow row) {

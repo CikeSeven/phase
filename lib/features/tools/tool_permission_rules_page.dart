@@ -608,11 +608,16 @@ class _RuleChoiceMenuState extends State<_RuleChoiceMenu> {
           child: child,
         ),
       ),
-      style: const MenuStyle(
+      style: MenuStyle(
         alignment: AlignmentDirectional.bottomEnd,
-        padding: WidgetStatePropertyAll(EdgeInsets.all(4)),
-        minimumSize: WidgetStatePropertyAll(Size(menuWidth, 0)),
-        maximumSize: WidgetStatePropertyAll(Size(menuWidth, 360)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
+        minimumSize: const WidgetStatePropertyAll(Size(menuWidth, 0)),
+        maximumSize: WidgetStatePropertyAll(
+          Size(
+            menuWidth,
+            (MediaQuery.sizeOf(context).height * 0.65).clamp(240.0, 520.0),
+          ),
+        ),
       ),
       menuChildren: [
         for (var i = 0; i < _RuleChoice.values.length; i++)
@@ -693,10 +698,10 @@ class _RuleChoiceMenuState extends State<_RuleChoiceMenu> {
                       ? _controller.close()
                       : _controller.open()
                 : null,
-            child: SizedBox(
-              height: 32,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 32),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 0, 6, 0),
+                padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

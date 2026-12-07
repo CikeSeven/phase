@@ -32,7 +32,7 @@ void main() {
       isNull,
     );
     _expectNoTutorials();
-    expect(find.text('1 个服务商 · 1 个模型'), findsOneWidget);
+    expect(find.text('已添加 · 1（1 个模型）'), findsOneWidget);
     await tapProviderControl(tester, keyed('provider-p1'));
     expect(
       find.descendant(
@@ -63,7 +63,7 @@ void main() {
     await tapProviderControl(tester, keyed('new-model-reasoning'));
     await tapProviderControl(tester, keyed('confirm-add-model'));
     await tapProviderControl(tester, keyed('test-provider'));
-    expect(find.text('已获取 1 个模型'), findsOneWidget);
+    expect(find.text('已连接 · 获取到 1 个模型'), findsOneWidget);
     _expectNoTutorials();
     await settleProviderAutoSave(tester);
     final saved = (await tester.runAsync(harness.repository.listProfiles))!
@@ -80,7 +80,7 @@ void main() {
     final harness = ProviderTestHarness();
     addTearDown(harness.dispose);
     await harness.pump(tester);
-    expect(find.text('暂无服务商'), findsOneWidget);
+    expect(find.text('还没有服务商'), findsOneWidget);
     _expectNoTutorials();
     await tapProviderControl(tester, keyed('add-provider'));
     expect(find.textContaining('本机安全存储'), findsNothing);
@@ -102,7 +102,6 @@ void _expectNoTutorials() {
     '你的模型入口',
     '这里记录你的',
     '让喜欢的模型',
-    '从预设开始',
     '协议与服务商独立',
     '选择服务商预设',
     '同时测试模型列表接口',

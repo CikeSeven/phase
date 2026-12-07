@@ -310,17 +310,18 @@ class _BundleRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Expanded(
-                          child: Text(
-                            bundle.label,
-                            style: TextStyle(
-                              fontSize: 15,
-                              height: 22 / 15,
-                              fontWeight: FontWeight.w500,
-                              color: qy.ink,
-                            ),
+                        Text(
+                          bundle.label,
+                          style: TextStyle(
+                            fontSize: 15,
+                            height: 22 / 15,
+                            fontWeight: FontWeight.w500,
+                            color: qy.ink,
                           ),
                         ),
                         if (isInstalled && !isInstallingThis)

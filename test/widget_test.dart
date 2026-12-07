@@ -31,8 +31,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 聊天页空状态（DESIGN.md §5.5）。
-    expect(find.text('向相月提问，或选择一个助手'), findsOneWidget);
+    // 聊天页空状态（DESIGN.md §6）。
+    expect(find.text('向相月提问'), findsOneWidget);
+    expect(find.text('或选择一个助手'), findsOneWidget);
     expect(find.text('选择助手'), findsOneWidget);
     // 输入栏与发送按钮已装配。
     expect(find.byTooltip('发送'), findsOneWidget);

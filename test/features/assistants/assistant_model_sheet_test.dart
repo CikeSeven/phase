@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
-import 'package:phase/core/widgets/app_choice_chip.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/profile_model.dart';
@@ -75,12 +75,23 @@ void main() {
         Future<void> chooseEffort() async {
           await tester.tap(find.text('选择默认模型'));
           await tester.pumpAndSettle();
-          final high = find.byKey(const ValueKey('assistant-effort-high'));
+          final segmented = find.byType(
+            QiaoyueSegmentedControl<ReasoningEffort>,
+          );
+          final high = find.descendant(
+            of: segmented,
+            matching: find.text(ReasoningEffort.high.label),
+          );
           await tester.ensureVisible(high);
           await tester.pumpAndSettle();
           await tester.tap(high);
           await tester.pumpAndSettle();
-          expect(tester.widget<AppChoiceChip>(high).selected, isTrue);
+          expect(
+            tester
+                .widget<QiaoyueSegmentedControl<ReasoningEffort>>(segmented)
+                .value,
+            ReasoningEffort.high,
+          );
           expect(tester.takeException(), isNull);
         }
 

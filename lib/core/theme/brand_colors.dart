@@ -15,7 +15,7 @@ class BrandColors extends ThemeExtension<BrandColors> {
     this.lavender = const Color(0xFFB83A4B),
     this.onLavender = const Color(0xFFFFFFFF),
     this.lavenderContainer = const Color(0xFFF3DCDF),
-    this.onLavenderContainer = const Color(0xFFB83A4B),
+    this.onLavenderContainer = const Color(0xFFAD3445),
   });
 
   final Color gold;
@@ -43,7 +43,7 @@ class BrandColors extends ThemeExtension<BrandColors> {
     lavender: Color(0xFFB83A4B),
     onLavender: Color(0xFFFFFFFF),
     lavenderContainer: Color(0xFFF3DCDF),
-    onLavenderContainer: Color(0xFFB83A4B),
+    onLavenderContainer: Color(0xFFAD3445),
   );
 
   static const dark = BrandColors(

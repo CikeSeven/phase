@@ -112,9 +112,9 @@ void main() {
       );
       final read = records.firstWhere((r) => r.toolName == 'read_skill');
       expect(await h.resultTextOf(read), contains(skill.snapshot.revision));
+      final workspace = await h.workspaceDir(h.conversationId()!);
       expect(
-        await File('${h.artifactsDir(h.conversationId()!).path}/summary.md')
-            .readAsString(),
+        await File('${workspace.path}/summary.md').readAsString(),
         '# 摘要\n月相记录：初七上弦。',
       );
       expect((await h.latestRun()).status, RunStatus.completed);

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/app_elastic_switch.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/key_store.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
@@ -176,30 +177,41 @@ class ProviderTestHarness {
     }
   }
 
-  Future<void> settleCatalog(WidgetTester tester) =>
-      pumpProviderUntil(tester, () {
-        final catalog = container.read(modelCatalogProvider);
-        final buttons = keyed('refresh-model-catalog').evaluate();
-        final busy =
-            buttons.isNotEmpty &&
-            (buttons.single.widget as IconButton).onPressed == null;
-        return !catalog.isLoading && !busy;
-      });
+  Future<void> settleCatalog(WidgetTester tester) => pumpProviderUntil(
+    tester,
+    () {
+      final catalog = container.read(modelCatalogProvider);
+      final buttons = keyed('refresh-model-catalog').evaluate();
+      final widget = buttons.isEmpty ? null : buttons.single.widget;
+      final busy = switch (widget) {
+        InkWell(:final onTap) => onTap == null,
+        IconButton(:final onPressed) => onPressed == null,
+        _ => false,
+      };
+      return !catalog.isLoading && !busy;
+    },
+    describe: () =>
+        'catalog=${container.read(modelCatalogProvider)}, '
+        'cache=${container.read(modelCatalogCacheProvider)}, '
+        'buttons=${keyed('refresh-model-catalog').evaluate().length}',
+  );
 }
 
 /// 真实 IO 与 fake-async 微任务交替推进，按完成状态等待，而不是固定帧数猜测。
 Future<void> pumpProviderUntil(
   WidgetTester tester,
-  bool Function() ready,
-) async {
-  for (var i = 0; i < 200; i++) {
+  bool Function() ready, {
+  String Function()? describe,
+}) async {
+  for (var i = 0; i < 240; i++) {
     await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
     );
     await tester.pump(const Duration(milliseconds: 20));
     if (ready()) return;
   }
-  fail('配置页面异步操作未完成');
+  final detail = describe == null ? '' : ' (${describe()})';
+  fail('配置页面异步操作未完成$detail');
 }
 
 class MemoryKeyStorage implements KeyStore {
@@ -273,7 +285,28 @@ class FakeModelsDevClient extends ModelsDevClient {
 }
 
 Finder keyed(String value) => find.byKey(ValueKey(value), skipOffstage: false);
-Finder get baseUrlField => find.widgetWithText(TextFormField, 'Base URL');
+Finder get baseUrlField => find.ancestor(
+  of: find.byWidgetPredicate(
+    (widget) =>
+        widget is InputDecorator &&
+        widget.decoration.hintText == 'https://example.com/v1',
+  ),
+  matching: find.byType(TextFormField),
+);
+
+bool modelEnabledValue(WidgetTester tester, String id) =>
+    tester.widget<AppElasticSwitch>(keyed('enabled-$id')).value;
+
+bool modelCapabilitySelected(WidgetTester tester, String key) =>
+    tester
+        .widget<Semantics>(
+          find
+              .descendant(of: keyed(key), matching: find.byType(Semantics))
+              .first,
+        )
+        .properties
+        .selected ??
+    false;
 
 Future<void> settleProviderUi(WidgetTester tester) async {
   await tester.pump();
@@ -286,8 +319,14 @@ Future<void> settleProviderUi(WidgetTester tester) async {
 Future<void> settleProviderAutoSave(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 450));
   for (var i = 0; i < 100; i++) {
-    await settleProviderUi(tester);
-    if (find.text('保存中…').evaluate().isEmpty) return;
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+    });
+    await tester.pump(const Duration(milliseconds: 40));
+    if (find.text('保存中…').evaluate().isEmpty) {
+      await settleProviderUi(tester);
+      return;
+    }
   }
   fail('服务商自动保存未完成');
 }
@@ -332,11 +371,16 @@ Future<void> tapProviderControl(
 Future<void> fillProviderField(
   WidgetTester tester,
   Finder finder,
-  String text,
-) async {
+  String text, {
+  bool settle = true,
+}) async {
   await revealProviderControl(tester, finder);
   await tester.enterText(finder, text);
-  await settleProviderUi(tester);
+  if (settle) {
+    await settleProviderUi(tester);
+  } else {
+    await tester.pump(const Duration(milliseconds: 60));
+  }
 }
 
 Future<void> choosePreset(WidgetTester tester, String id) async {
@@ -356,18 +400,14 @@ Future<void> chooseProtocol(
     settle: !pendingRequest,
   );
   if (pendingRequest) {
-    // 获取中的进度动画让 pumpAndSettle 永不稳定，手动推完菜单动画。
-    await tester.pump(const Duration(milliseconds: 400));
+    // 获取中的进度动画让 pumpAndSettle 永不稳定，手动推完 420ms 菜单展开动画。
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
   }
   await tapProviderControl(
     tester,
     find.widgetWithText(MenuItemButton, ProviderUi.protocolLabel(protocol)),
-    settle: !pendingRequest,
   );
-  if (pendingRequest) {
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pump();
-  }
   expect(currentProtocolLabel(tester), ProviderUi.protocolLabel(protocol));
 }
 
@@ -393,6 +433,7 @@ void setKeyboard(WidgetTester tester, double keyboard) {
 }
 
 Future<void> searchModels(WidgetTester tester, String query) async {
+  if (keyed('provider-model-search').evaluate().isEmpty) return;
   await fillProviderField(tester, keyed('provider-model-search'), query);
 }
 

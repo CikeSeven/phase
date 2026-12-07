@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_spacing.dart';
-import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/models/tool_call_record.dart';
-import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/models/tool_permission.dart';
-import 'package:phase/core/widgets/app_dropdown.dart';
+import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/features/chat/tool_confirmation_sheet.dart';
 import 'package:phase/features/tools/tool_executor.dart';
 
-/// 确认面板：工具、目标、真实参数、通道与剩余时间，三个动作各自返回决定。
+/// 确认面板：工具、目标、真实参数与剩余时间，三个动作各自返回决定。
 void main() {
   ToolCallRecord record({
     String toolName = 'write_file',
@@ -82,32 +81,27 @@ void main() {
   }
 
   String parameterText(WidgetTester tester, String name) {
-    return tester
-            .widget<SelectableText>(
-              find.byKey(ValueKey('tool-parameter-$name')),
-            )
-            .data ??
-        '';
+    final finder = find.byKey(ValueKey('tool-parameter-$name'));
+    final widget = tester.widget(finder);
+    if (widget is SelectableText) return widget.data ?? '';
+    if (widget is Text) return widget.data ?? '';
+    return '';
   }
 
-  testWidgets('面板展示工具名、动作摘要、真实参数、执行通道与剩余时间', (tester) async {
+  testWidgets('面板展示工具名、动作摘要、真实参数与剩余时间', (tester) async {
     await openSheet(tester, confirmation: request());
 
     expect(find.text('写入文件'), findsOneWidget);
-    expect(find.text('写入文件「summary.md」（10 字，新文件）'), findsOneWidget);
-    expect(find.textContaining('执行通道：应用内'), findsOneWidget);
-    expect(find.textContaining('策略：需要确认'), findsOneWidget);
-    expect(find.textContaining('目标：写入文件'), findsOneWidget);
+    expect(find.textContaining('summary.md'), findsWidgets);
     // 参数展示真实值，不是「某些参数」的占位说明。
     expect(parameterText(tester, 'path'), 'summary.md');
     expect(parameterText(tester, 'content'), '# 摘要\n第一条');
     expect(
-      tester
-          .widget<Text>(
-            find.byKey(const ValueKey('tool-confirmation-countdown')),
-          )
-          .data,
-      contains('剩余'),
+      find.descendant(
+        of: find.byKey(const ValueKey('tool-confirmation-countdown')),
+        matching: find.textContaining('剩余'),
+      ),
+      findsOneWidget,
     );
     expect(find.byKey(const ValueKey('tool-confirm-allow')), findsOneWidget);
     expect(find.byKey(const ValueKey('tool-confirm-reject')), findsOneWidget);
@@ -117,8 +111,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('三个动作各占一行，停止任务在最上且是红色，拖动杆只有一根', (tester) async {
-    // 多行主操作扩大 footer 高度预算，手机视口内三个动作都应完整可达。
+  testWidgets('操作栏在标准宽度横向排布，停止任务用赭色且仅有一根拖动杆', (tester) async {
     tester.view.physicalSize = const Size(400, 860);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -133,14 +126,11 @@ void main() {
     final allow = tester.getRect(
       find.byKey(const ValueKey('tool-confirm-allow')),
     );
-    // 自上而下：停止任务 → 拒绝 → 允许一次，每个各占一整行。
-    expect(stop.bottom, lessThanOrEqualTo(reject.top));
-    expect(reject.bottom, lessThanOrEqualTo(allow.top));
-    expect(reject.left, closeTo(stop.left, 0.5));
-    expect(allow.width, closeTo(stop.width, 0.5));
-    expect(stop.width, greaterThan(200));
+    // 巧月规范：左停止任务（危险赭描边）、右拒绝 + 茜色允许一次。
+    expect(stop.right, lessThanOrEqualTo(reject.left));
+    expect(reject.right, lessThanOrEqualTo(allow.left));
     for (final rect in [stop, reject, allow]) {
-      expect(rect.height, greaterThanOrEqualTo(56));
+      expect(rect.height, greaterThanOrEqualTo(48));
     }
 
     // 停止任务用错误色：这是不可撤销的收尾动作。
@@ -149,10 +139,6 @@ void main() {
         .widget<OutlinedButton>(find.byKey(const ValueKey('tool-confirm-stop')))
         .style;
     expect(style?.foregroundColor?.resolve({}), colors.error);
-
-    // 按钮再往上一截：贴着面板下沿容易误触（footer 内边距 + 这一段留白）。
-    final sheetBottom = tester.getRect(find.byType(AppSheet)).bottom;
-    expect(sheetBottom - allow.bottom, greaterThanOrEqualTo(AppSpacing.l * 2));
 
     // 拖动杆只有 AppSheet 自己画的那一根：框架再画一根会变成上下两根。
     final handles = tester
@@ -184,28 +170,19 @@ void main() {
     expect(find.text('HTTP 请求'), findsOneWidget);
     expect(parameterText(tester, 'url'), 'https://example.com/a?b=1');
     expect(parameterText(tester, 'method'), 'POST');
-    await tester.dragUntilVisible(
-      find.byKey(const ValueKey('tool-parameter-headers')),
-      find.byKey(const ValueKey('tool-confirmation-body')),
-      const Offset(0, -100),
-    );
     expect(parameterText(tester, 'headers'), contains('"X-Trace": "abc"'));
-    // 请求正文在长参数之后：滚动到底部再断言它的真实取值。
-    await tester.dragUntilVisible(
-      find.byKey(const ValueKey('tool-parameter-body')),
-      find.byKey(const ValueKey('tool-confirmation-body')),
-      const Offset(0, -120),
-    );
-    await tester.pumpAndSettle();
     expect(parameterText(tester, 'body'), '{"q":1}');
   });
 
-  testWidgets('超长正文按上限预览并说明总字数', (tester) async {
+  testWidgets('超长正文在限高滚动框内预览，通用工具按上限截断并说明总字数', (tester) async {
     final content = 'x' * 2000;
     await openSheet(
       tester,
       confirmation: request(
-        toolCall: record(arguments: {'path': 'big.md', 'content': content}),
+        toolCall: record(
+          toolName: 'custom_long_tool',
+          arguments: {'content': content},
+        ),
       ),
     );
 
@@ -249,25 +226,16 @@ void main() {
         ),
       ),
     );
-    expect(find.textContaining('确认原因：本轮应用操作需要授权'), findsOneWidget);
-    expect(find.textContaining('操作：打开应用'), findsOneWidget);
-    final selector = find.byType(AppDropdown<PermissionGrantScope>);
-    await tester.scrollUntilVisible(
-      selector,
-      120,
-      scrollable: find
-          .descendant(
-            of: find.byKey(const ValueKey('tool-confirmation-body')),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.pump();
+    expect(find.text('本轮应用操作需要授权'), findsOneWidget);
+    final selector = find.byType(QiaoyueSegmentedControl<PermissionGrantScope>);
+    expect(selector, findsOneWidget);
     expect(
-      tester.widget<AppDropdown<PermissionGrantScope>>(selector).value,
+      tester
+          .widget<QiaoyueSegmentedControl<PermissionGrantScope>>(selector)
+          .value,
       PermissionGrantScope.run,
     );
-    expect(find.text('允许本轮操作应用'), findsOneWidget);
+    expect(find.text('允许本轮操作'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('tool-confirm-allow')));
     await tester.pumpAndSettle();
     expect(
@@ -292,12 +260,7 @@ void main() {
         applicationOperationsForRun: true,
       ),
     );
-    final selector = find.byType(AppDropdown<PermissionGrantScope>);
-    await tester.ensureVisible(selector);
-    await tester.pump();
-    await tester.tap(selector);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('仅本次').last);
+    await tester.tap(find.text('仅本次'));
     await tester.pumpAndSettle();
     expect(find.text('允许一次'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('tool-confirm-allow')));
@@ -329,7 +292,10 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(AppDropdown<PermissionGrantScope>), findsNothing);
+    expect(
+      find.byType(QiaoyueSegmentedControl<PermissionGrantScope>),
+      findsNothing,
+    );
     expect(find.text('允许一次'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();

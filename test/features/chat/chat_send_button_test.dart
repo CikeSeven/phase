@@ -1,18 +1,20 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_loading_indicator/loading_indicator.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/features/chat/chat_send_button.dart';
 
 void main() {
   for (final dark in [false, true]) {
     final mode = dark ? '深色' : '浅色';
 
-    testWidgets('$mode 40dp 色面和 24dp 图标保留 56dp 触区，按压取消与边缘点击正确', (tester) async {
+    testWidgets('$mode 44dp 圆角色面和 20dp 图标，按压取消与边缘点击正确', (tester) async {
       var calls = 0;
       await _pump(
         tester,
@@ -21,32 +23,26 @@ void main() {
       );
       final button = find.byType(ChatSendButton);
       final rect = tester.getRect(button);
-      expect(rect.size, const Size.square(56));
-      expect(tester.getSize(_surface()), const Size.square(40));
+      expect(rect.size, const Size.square(44));
       expect(
         tester.getSize(find.byIcon(LucideIcons.arrowUp)),
-        const Size.square(24),
+        const Size.square(20),
       );
+      final decoration =
+          tester.widget<AnimatedContainer>(_container()).decoration!
+              as BoxDecoration;
+      expect(decoration.borderRadius, AppRadius.controlAll);
 
       final press = await tester.startGesture(rect.center);
       await tester.pump();
       await tester.pump(AppMotion.effects);
       expect(calls, 0);
       expect(tester.getRect(button), rect);
-      expect(tester.getSize(_surface()), const Size.square(40));
-      expect(
-        (tester.widget<Material>(_surface()).shape! as RoundedRectangleBorder)
-            .borderRadius,
-        AppRadius.extraSmallAll,
-      );
       await press.cancel();
       await tester.pumpAndSettle();
       expect(calls, 0);
-      expect(tester.widget<Material>(_surface()).shape, isA<StadiumBorder>());
 
-      // 色面之外的留白仍由原生按钮命中，不只让中心 40dp 可点。
-      final edge = Offset(rect.left + 1, rect.center.dy);
-      expect(tester.getRect(_surface()).contains(edge), isFalse);
+      final edge = Offset(rect.left + 2, rect.center.dy);
       await tester.tapAt(edge);
       await tester.pumpAndSettle();
       expect(calls, 1);
@@ -54,7 +50,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('$mode 发送与生成指示双向过渡，动画中立即响应停止且触区稳定', (tester) async {
+    testWidgets('$mode 发送箭头与停止方块双向旋缩过渡，动画中立即响应停止且触区稳定', (tester) async {
       var generating = false;
       var sends = 0;
       var stops = 0;
@@ -82,34 +78,10 @@ void main() {
       expect(sends, 1);
       expect(stops, 0);
       expect(find.byTooltip('停止生成'), findsOneWidget);
-      expect(tester.getSemantics(find.byType(IconButton)).tooltip, '停止生成');
-      expect(
-        tester.widget<IconButton>(find.byType(IconButton)).isSelected,
-        isNull,
-      );
-      await tester.pump(const Duration(milliseconds: 60));
-      expect(find.byIcon(LucideIcons.arrowUp), findsOneWidget);
-      expect(find.byType(LoadingIndicator), findsOneWidget);
-      expect(find.byIcon(LucideIcons.square), findsNothing);
-      expect(
-        tester.getSize(find.byType(LoadingIndicator)),
-        const Size.square(40),
-      );
-      final fades = tester.widgetList<FadeTransition>(
-        find.descendant(of: button, matching: find.byType(FadeTransition)),
-      );
-      expect(fades, hasLength(2));
-      for (final fade in fades) {
-        expect(fade.opacity.value, inExclusiveRange(0, 1));
-      }
-      final scales = tester.widgetList<ScaleTransition>(
-        find.descendant(of: button, matching: find.byType(ScaleTransition)),
-      );
-      expect(scales, hasLength(2));
-      expect(
-        scales.any((scale) => (scale.scale.value - 1).abs() > 0.001),
-        isTrue,
-      );
+      await tester.pump(const Duration(milliseconds: 80));
+      // 透明度 200ms 交叉期间发送箭头与停止方块同时可见。
+      expect(find.byKey(const ValueKey(false)), findsOneWidget);
+      expect(find.byKey(const ValueKey(true)), findsOneWidget);
       expect(tester.getRect(button), rect);
 
       // 无需等待箭头退场就能停止，不重放发送回调。
@@ -117,10 +89,10 @@ void main() {
       await tester.pump();
       expect(sends, 1);
       expect(stops, 1);
-      expect(tester.getSemantics(find.byType(IconButton)).tooltip, '发送');
+      expect(find.byTooltip('发送'), findsOneWidget);
       await tester.pumpAndSettle();
-      expect(find.byIcon(LucideIcons.arrowUp), findsOneWidget);
-      expect(find.byType(LoadingIndicator), findsNothing);
+      expect(find.byKey(const ValueKey(false)), findsOneWidget);
+      expect(find.byKey(const ValueKey(true)), findsNothing);
       expect(tester.getRect(button), rect);
       expect(tester.binding.transientCallbackCount, 0);
 
@@ -133,7 +105,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('$mode 生成图案随主题明暗变化，容器反衬且停止后恢复发送配色', (tester) async {
+    testWidgets('$mode 发送与停止采用巧月墨底高对比配色，停止后恢复发送图标', (tester) async {
       var generating = false;
       await _pump(
         tester,
@@ -145,34 +117,39 @@ void main() {
           ),
         ),
       );
-      final sendBackground = tester.widget<Material>(_surface()).color;
-      final sendForeground = IconTheme.of(
-        tester.element(find.byIcon(LucideIcons.arrowUp)),
-      ).color;
-      await tester.tap(find.byTooltip('发送'));
-      await tester.pump();
-      await tester.pump(AppMotion.effects);
+      final qy = tester.element(find.byType(ChatSendButton)).qy;
+      final sendBg =
+          (tester.widget<AnimatedContainer>(_container()).decoration!
+                  as BoxDecoration)
+              .color!;
+      final sendFg = tester
+          .widget<Icon>(find.byIcon(LucideIcons.arrowUp))
+          .color!;
+      expect(sendBg, qy.inkBtn);
+      expect(sendFg, qy.onInkBtn);
+      final sendLums = [sendBg.computeLuminance(), sendFg.computeLuminance()]
+        ..sort();
+      expect(
+        (sendLums.last + 0.05) / (sendLums.first + 0.05),
+        greaterThanOrEqualTo(4.5),
+      );
 
-      final background = tester.widget<Material>(_surface()).color!;
-      final foreground = tester
-          .widget<LoadingIndicator>(find.byType(LoadingIndicator))
-          .activeIndicatorColor!;
-      final colors = Theme.of(tester.element(find.byType(ChatSendButton)))
-          .colorScheme;
-      expect(background, dark ? colors.primary : colors.onPrimaryContainer);
-      expect(foreground, dark ? colors.onPrimary : colors.primaryContainer);
-      expect(foreground, isNot(Colors.white));
-      final light = (dark ? background : foreground).computeLuminance();
-      final deep = (dark ? foreground : background).computeLuminance();
-      expect(light, greaterThan(deep));
-      expect((light + 0.05) / (deep + 0.05), greaterThanOrEqualTo(4.5));
+      await tester.tap(find.byTooltip('发送'));
+      await tester.pumpAndSettle();
+      final stopBox = tester.widget<Container>(
+        find.byKey(const ValueKey(true)),
+      );
+      final stopFg = (stopBox.decoration! as BoxDecoration).color!;
+      expect(stopFg, qy.onInkBtn);
 
       await tester.tap(find.byTooltip('停止生成'));
       await tester.pumpAndSettle();
-      expect(tester.widget<Material>(_surface()).color, sendBackground);
+      expect(find.byIcon(LucideIcons.arrowUp), findsOneWidget);
       expect(
-        IconTheme.of(tester.element(find.byIcon(LucideIcons.arrowUp))).color,
-        sendForeground,
+        (tester.widget<AnimatedContainer>(_container()).decoration!
+                as BoxDecoration)
+            .color,
+        sendBg,
       );
       expect(tester.takeException(), isNull);
     });
@@ -201,25 +178,19 @@ void main() {
           },
         ),
       );
-      final buttonElement = tester.element(find.byType(IconButton));
+      final inkWellElement = tester.element(find.byType(InkWell));
       await tester.tap(find.byTooltip('发送'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 40));
-      expect(find.byIcon(LucideIcons.arrowUp), findsOneWidget);
+      expect(find.byKey(const ValueKey(false)), findsOneWidget);
       update(() => reduced = true);
       await tester.pump();
-      expect(find.byType(AnimatedSwitcher), findsNothing);
-      expect(find.byIcon(LucideIcons.arrowUp), findsNothing);
-      expect(find.byType(LoadingIndicator), findsOneWidget);
-      expect(tester.element(find.byType(IconButton)), same(buttonElement));
+      expect(find.byKey(const ValueKey(false)), findsNothing);
+      expect(find.byKey(const ValueKey(true)), findsOneWidget);
+      expect(tester.element(find.byType(InkWell)), same(inkWellElement));
       expect(
-        tester.widget<Material>(_surface()).animationDuration,
+        tester.widget<AnimatedContainer>(_container()).duration,
         Duration.zero,
-      );
-      expect(
-        TickerMode.valuesOf(tester.element(find.byType(LoadingIndicator)))
-            .enabled,
-        isFalse,
       );
       await tester.pumpAndSettle();
       expect(tester.binding.transientCallbackCount, 0);
@@ -227,64 +198,16 @@ void main() {
       await tester.tap(find.byTooltip('停止生成'));
       await tester.pump();
       expect(generating, isFalse);
-      expect(find.byType(LoadingIndicator), findsNothing);
-      expect(find.byIcon(LucideIcons.arrowUp), findsOneWidget);
+      expect(find.byKey(const ValueKey(true)), findsNothing);
+      expect(find.byKey(const ValueKey(false)), findsOneWidget);
       update(() => reduced = false);
       await tester.pumpAndSettle();
-      expect(tester.element(find.byType(IconButton)), same(buttonElement));
+      expect(tester.element(find.byType(InkWell)), same(inkWellElement));
       expect(tester.takeException(), isNull);
     });
   }
 
-  testWidgets('生成指示持续运动，离屏暂停、返回恢复，停止后释放 ticker', (tester) async {
-    var generating = false;
-    var visible = true;
-    late StateSetter update;
-    await _pump(
-      tester,
-      child: StatefulBuilder(
-        builder: (context, setState) {
-          update = setState;
-          return TickerMode(
-            enabled: visible,
-            child: ChatSendButton(
-              isGenerating: generating,
-              onPressed: () => setState(() => generating = !generating),
-            ),
-          );
-        },
-      ),
-    );
-    expect(find.byType(LoadingIndicator), findsNothing);
-    await tester.tap(find.byTooltip('发送'));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    final indicatorState = tester.state(find.byType(LoadingIndicator));
-    expect(tester.binding.transientCallbackCount, greaterThan(0));
-    update(() => visible = false);
-    await tester.pumpAndSettle();
-    expect(
-      TickerMode.valuesOf(tester.element(find.byType(LoadingIndicator)))
-          .enabled,
-      isFalse,
-    );
-    expect(tester.binding.transientCallbackCount, 0);
-    expect(tester.state(find.byType(LoadingIndicator)), same(indicatorState));
-
-    update(() => visible = true);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 120));
-    expect(tester.binding.transientCallbackCount, greaterThan(0));
-    expect(tester.state(find.byType(LoadingIndicator)), same(indicatorState));
-    await tester.tap(find.byTooltip('停止生成'));
-    await tester.pumpAndSettle();
-    expect(generating, isFalse);
-    expect(find.byType(LoadingIndicator), findsNothing);
-    expect(tester.binding.transientCallbackCount, 0);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('键盘激活与禁用语义保留，禁用时没有按压形变或动作', (tester) async {
+  testWidgets('键盘激活与禁用语义保留，禁用态配色正确且不触发动作', (tester) async {
     var enabled = true;
     var calls = 0;
     late StateSetter update;
@@ -304,27 +227,31 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
     expect(calls, 1);
+
     update(() => enabled = false);
     await tester.pumpAndSettle();
+    final qy = tester.element(find.byType(ChatSendButton)).qy;
     expect(
-      tester.getSemantics(find.byType(IconButton)),
-      matchesSemantics(tooltip: '发送', isButton: true, hasEnabledState: true),
+      (tester.widget<AnimatedContainer>(_container()).decoration!
+              as BoxDecoration)
+          .color,
+      qy.disBg,
     );
-    final press = await tester.startGesture(
-      tester.getCenter(find.byType(ChatSendButton)),
-    );
-    await tester.pump(AppMotion.effects);
-    expect(tester.widget<Material>(_surface()).shape, isA<StadiumBorder>());
-    await press.up();
+    final semantics = tester.getSemantics(find.byType(ChatSendButton));
+    expect(semantics.label, contains('发送'));
+    expect(semantics.flagsCollection.isButton, isTrue);
+    expect(semantics.flagsCollection.isEnabled, isNot(Tristate.isTrue));
+
+    await tester.tap(find.byType(ChatSendButton));
     await tester.pumpAndSettle();
     expect(calls, 1);
     expect(tester.takeException(), isNull);
   });
 }
 
-Finder _surface() => find.descendant(
+Finder _container() => find.descendant(
   of: find.byType(ChatSendButton),
-  matching: find.byType(Material),
+  matching: find.byType(AnimatedContainer),
 );
 
 Future<void> _pump(

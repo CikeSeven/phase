@@ -132,13 +132,19 @@ void main() {
     expect(find.text('已创建「summary.md」（8 字）'), findsNothing);
     expect(
       tester
-          .widget<Text>(find.byKey(const ValueKey('tool-status-tool-1')))
+          .widget<Text>(find.byKey(const ValueKey('tool-diff-added-tool-1')))
           .data,
-      '已完成',
+      '+1',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('tool-diff-removed-tool-1')))
+          .data,
+      '−0',
     );
     final toggle = find.byKey(const ValueKey('tool-toggle-tool-1'));
     final collapsedHeight = tester.getSize(find.byType(ToolCard)).height;
-    expect(tester.getSize(toggle).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(toggle).height, greaterThanOrEqualTo(36));
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.text('写入文件「summary.md」（8 字，新文件）'), findsNothing);
@@ -147,7 +153,13 @@ void main() {
       tester.getSize(find.byType(ToolCard)).height,
       greaterThan(collapsedHeight),
     );
-    expect(find.text('summary.md'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('tool-expansion-tool-1')),
+        matching: find.text('summary.md', findRichText: true),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('输入参数'), findsNothing);
     expect(find.text('输出内容'), findsNothing);
     expect(find.textContaining('+ # 摘要'), findsOneWidget);
@@ -188,7 +200,13 @@ void main() {
         ),
         expanded: true,
       );
-      expect(find.text('config.py'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('tool-expansion-tool-1')),
+          matching: find.text('config.py', findRichText: true),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('- value = 1'), findsOneWidget);
       expect(find.text('+ value = 2'), findsOneWidget);
       expect(find.text('  start'), findsOneWidget);
@@ -303,8 +321,11 @@ void main() {
     );
     await pumpCard(tester, stored: stored, expanded: true);
     expect(
-      find.text(r'$ printf "first\nsecond\n"; missing-command'),
-      findsOneWidget,
+      tester
+          .widget<Text>(find.byKey(const ValueKey('tool-arguments-tool-1')))
+          .textSpan!
+          .toPlainText(),
+      r'$ printf "first\nsecond\n"; missing-command',
     );
     expect(
       find.text(
@@ -412,14 +433,12 @@ void main() {
       ),
       expanded: true,
     );
-    final call = tester
-        .widget<Text>(find.byKey(const ValueKey('tool-arguments-tool-1')))
-        .data!;
-    expect(jsonDecode(call), {
-      'empty': '',
-      'unset': null,
-      'options': {'enabled': false, 'limit': 0},
-    });
+    expect(find.text('MCP'), findsOneWidget);
+    expect(find.text('empty'), findsOneWidget);
+    expect(find.text('unset'), findsOneWidget);
+    expect(find.text('null'), findsOneWidget);
+    expect(find.text('options'), findsOneWidget);
+    expect(find.text('{"enabled":false,"limit":0}'), findsOneWidget);
     final output = tester
         .widget<Text>(find.byKey(const ValueKey('tool-result-tool-1')))
         .data!;
@@ -654,13 +673,25 @@ void main() {
           ),
         ),
       );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      // 运行中为不可收起抬升卡片并展示实时耗时。
+      expect(find.byType(ToolDiffView), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('tool-status-tool-1')))
+            .data,
+        endsWith('秒'),
+      );
+      // 完成后收起为单行，支持用户手动展开/收起并在后续更新与滚动回看中保留。
+      updates.add(record());
       await tester.pumpAndSettle();
       final toggle = find.byKey(const ValueKey('tool-toggle-tool-1'));
       final before = tester.getTopLeft(toggle).dy;
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(toggle).dy, closeTo(before, 0.5));
-      expect(find.text('执行中'), findsOneWidget);
+      expect(find.byType(ToolDiffView), findsOneWidget);
       if (!expanded) {
         await tester.tap(toggle);
         await tester.pumpAndSettle();
@@ -669,13 +700,25 @@ void main() {
       final state = tester.state(find.byType(ToolCard));
       await tester.dragFrom(const Offset(180, 120), const Offset(0, 1800));
       await tester.pumpAndSettle();
+      // 巧月回到底部按钮在用户朝最新消息方向滚动时浮现。
+      await tester.dragFrom(const Offset(180, 300), const Offset(0, -120));
+      await tester.pumpAndSettle();
       expect(find.byTooltip('回到底部'), findsOneWidget);
-      updates.add(record());
+      updates.add(
+        record(
+          arguments: const {'path': 'summary.md', 'content': '# 摘要\n补充一行'},
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('回到底部'));
       await tester.pumpAndSettle();
       expect(tester.state(find.byType(ToolCard)), same(state));
-      expect(find.text('已完成'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('tool-diff-added-tool-1')))
+            .data,
+        '+2',
+      );
       expect(
         find.byType(ToolDiffView),
         expanded ? findsOneWidget : findsNothing,
@@ -825,7 +868,8 @@ void main() {
 
     await tester.tap(find.byKey(ValueKey('tool-artifact-${stored.id}')));
     await _settle(tester);
-    expect(find.text('这是二进制文件，不能按文本预览。'), findsOneWidget);
+    expect(find.text('application/octet-stream · 4 B'), findsOneWidget);
+    expect(find.text('data.bin'), findsWidgets);
     expect(find.byKey(const ValueKey('tool-artifact-content')), findsNothing);
   });
 }

@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
-import 'package:phase/core/widgets/app_dropdown.dart';
 import 'package:phase/core/widgets/app_menu_anchor.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/mcp_server_profile.dart';
@@ -64,20 +63,46 @@ void main() {
     return container;
   }
 
-  Finder field(String label) => find.byWidgetPredicate(
-    (widget) => widget is AppDropdown && widget.label == label,
-  );
-  Future<void> choose(WidgetTester tester, String label, String choice) async {
-    final finder = field(label);
-    await tester.scrollUntilVisible(
-      finder,
-      150,
-      scrollable: find.byType(Scrollable).first,
+  Finder ruleMenu(String label) {
+    final row = find.ancestor(
+      of: find.text(label),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is ConstrainedBox && widget.constraints.minHeight == 56,
+      ),
     );
+    return find.descendant(of: row, matching: find.byType(AppMenuAnchor));
+  }
+
+  Future<void> scrollToRule(WidgetTester tester, String label) async {
+    final scrollable = find.byType(Scrollable).first;
+    final position = tester.state<ScrollableState>(scrollable).position;
+    if (find.text(label).evaluate().isEmpty) {
+      position.jumpTo(0);
+      await tester.pump();
+      await tester.scrollUntilVisible(
+        find.text(label),
+        300,
+        maxScrolls: 120,
+        scrollable: scrollable,
+      );
+    }
+    await tester.ensureVisible(ruleMenu(label));
     await tester.pumpAndSettle();
-    await tester.tap(finder);
+  }
+
+  Future<void> choose(WidgetTester tester, String label, String choice) async {
+    await scrollToRule(tester, label);
+    final trigger = find.descendant(
+      of: ruleMenu(label),
+      matching: find.byType(InkWell),
+    );
+    await tester.tap(trigger);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(AppMenuItemButton, choice));
+    final item = find.widgetWithText(AppMenuItemButton, choice);
+    await tester.ensureVisible(item);
+    await tester.pumpAndSettle();
+    await tester.tap(item);
     await tester.pumpAndSettle();
   }
 
@@ -91,14 +116,10 @@ void main() {
     expect(saved.action, 'POST');
     expect(saved.policy, ToolPolicy.deny);
     expect(saved.sourceKind, ToolSourceKind.builtIn);
-    await tester.scrollUntilVisible(
-      field('HTTP · GET'),
-      -120,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await scrollToRule(tester, 'HTTP · GET');
     expect(
-      tester.widget<AppDropdown>(field('HTTP · GET')).options.values,
-      contains('跟随模式'),
+      find.descendant(of: ruleMenu('HTTP · GET'), matching: find.text('跟随模式')),
+      findsOneWidget,
     );
     await choose(tester, 'HTTP · POST', '每次确认');
     expect(
@@ -173,7 +194,10 @@ void main() {
         McpServerEntry(profile: profile, tools: [tool]),
       ],
     );
-    await choose(tester, 'Fixture · read_sample', '直接允许');
+    await scrollToRule(tester, 'read_sample');
+    expect(find.text('MCP · Fixture'), findsOneWidget);
+    expect(find.text('工具定义已更新，旧允许规则不再生效'), findsOneWidget);
+    await choose(tester, 'read_sample', '直接允许');
     expect(find.textContaining('此版本 MCP 工具的所有参数调用'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '直接允许'));
     await tester.pumpAndSettle();
@@ -194,14 +218,15 @@ void main() {
       container.read(toolPermissionRulesControllerProvider).error,
       isNotNull,
     );
-    expect(find.byType(AppDropdown), findsNothing);
+    expect(find.byType(AppMenuAnchor), findsNothing);
     await container
         .read(sharedPreferencesProvider)
         .setString('tool_permission_rules_v1', '[]');
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
     expect(find.text('无法读取工具规则'), findsNothing);
-    expect(field('时间与时区'), findsOneWidget);
+    await scrollToRule(tester, '时间与时区');
+    expect(ruleMenu('时间与时区'), findsOneWidget);
   });
 
   for (final dark in [false, true]) {
@@ -213,7 +238,7 @@ void main() {
       );
       await choose(tester, 'HTTP · DELETE', '禁止执行');
       expect(tester.takeException(), isNull);
-      await choose(tester, '虚拟屏 · 关闭虚拟屏', '每次确认');
+      await choose(tester, '控制虚拟屏 · 关闭虚拟屏', '每次确认');
       expect(tester.takeException(), isNull);
     });
   }

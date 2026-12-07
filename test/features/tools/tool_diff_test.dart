@@ -59,8 +59,13 @@ void main() {
     expect(toolWriteDiff(''), isEmpty);
   });
 
-  testWidgets('ToolDiffView 在指定语言下能正确生成语法高亮 span', (tester) async {
-    final diff = toolWriteDiff('class Foo {\n  final int x = 1;\n}\n');
+  testWidgets('ToolDiffView 在指定语言下对上下文行生成语法高亮 span，新增行保留语义色', (tester) async {
+    final diff = toolEditDiff([
+      {
+        'oldText': 'class Foo {\n  final int x = 1;\n}\n',
+        'newText': 'class Foo {\n  final int x = 2;\n}\n',
+      },
+    ]);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -70,9 +75,14 @@ void main() {
     );
     final highlightedFinder = find.byType(HighlightedCodeText);
     expect(highlightedFinder, findsWidgets);
-    final widget = tester.widget<HighlightedCodeText>(highlightedFinder.first);
-    expect(widget.highlightSpan, isA<TextSpan>());
-    final span = widget.highlightSpan as TextSpan;
+    final contextWidget = tester.widget<HighlightedCodeText>(
+      find.descendant(
+        of: find.byKey(const ValueKey('diff-context-0')),
+        matching: highlightedFinder,
+      ),
+    );
+    expect(contextWidget.highlightSpan, isA<TextSpan>());
+    final span = contextWidget.highlightSpan as TextSpan;
     expect(span.children, isNotEmpty);
     final hasColor = span.children!.any((c) => c.style?.color != null);
     expect(hasColor, isTrue);

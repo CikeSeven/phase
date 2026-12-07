@@ -146,8 +146,10 @@ class _RunRecoveryPageState extends ConsumerState<RunRecoveryPage> {
                           ResolvedToolCard(record: call),
                         ],
                         const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             OutlinedButton(
                               key: ValueKey('stop-run-${entry.run.id}'),
@@ -160,7 +162,6 @@ class _RunRecoveryPageState extends ConsumerState<RunRecoveryPage> {
                                   : () => _stop(entry.run.id),
                               child: const Text('停止任务'),
                             ),
-                            const SizedBox(width: 8),
                             FilledButton(
                               key: ValueKey('resume-run-${entry.run.id}'),
                               style: AppControlStyle.inkPrimary(

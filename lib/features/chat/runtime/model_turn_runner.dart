@@ -927,7 +927,10 @@ class ModelTurnRunner {
 
   void _finishThinking() {
     for (final part in _liveParts) {
-      part.finishThinking();
+      if (part.thinkingStartedAt != null && part.thinkingDurationMs == null) {
+        part.finishThinking();
+        _displayPartsRevision++;
+      }
     }
   }
 

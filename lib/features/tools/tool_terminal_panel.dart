@@ -383,32 +383,44 @@ class _TerminalSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final hasCopy = onCopy != null && copyTooltip != null;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        hasCopy ? 0 : 6,
+        hasCopy ? 2 : 8,
+        hasCopy ? 0 : 4,
+      ),
       child: Row(
         children: [
-          Text(
-            label,
-            style: QiaoyueTypography.mono(
-              fontSize: 11,
-              height: 16,
-              fontWeight: FontWeight.w600,
-              color: labelColor,
+          Expanded(
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  label,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 11,
+                    height: 16,
+                    fontWeight: FontWeight.w600,
+                    color: labelColor,
+                  ),
+                ),
+                if (meta != null)
+                  Text(
+                    '· $meta',
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11,
+                      height: 16,
+                      color: qy.termDim,
+                    ),
+                  ),
+              ],
             ),
           ),
-          if (meta != null) ...[
-            const SizedBox(width: 6),
-            Text(
-              '· $meta',
-              style: QiaoyueTypography.mono(
-                fontSize: 11,
-                height: 16,
-                color: qy.termDim,
-              ),
-            ),
-          ],
-          const Spacer(),
-          if (onCopy != null && copyTooltip != null)
+          if (hasCopy)
             Tooltip(
               message: copyTooltip!,
               child: InkWell(
@@ -417,25 +429,32 @@ class _TerminalSectionHeader extends StatelessWidget {
                 highlightColor: qy.termInk.withValues(alpha: 0.06),
                 hoverColor: qy.termInk.withValues(alpha: 0.05),
                 onTap: onCopy,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 3,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(LucideIcons.copy, size: 12, color: qy.termDim),
-                      const SizedBox(width: 4),
-                      Text(
-                        '复制',
-                        style: TextStyle(
-                          fontSize: 11,
-                          height: 15 / 11,
-                          color: qy.termDim,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(LucideIcons.copy, size: 12, color: qy.termDim),
+                        const SizedBox(width: 4),
+                        Text(
+                          '复制',
+                          style: TextStyle(
+                            fontSize: 11,
+                            height: 15 / 11,
+                            color: qy.termDim,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

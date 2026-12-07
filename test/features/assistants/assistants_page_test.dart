@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_symbols_icons/symbols.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_scaffold.dart';
@@ -124,6 +124,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      container.dispose();
+      var closed = false;
+      unawaited(db.close().then((_) => closed = true));
+      for (var i = 0; i < 40 && !closed; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    });
     return (container: container, router: router);
   }
 
@@ -143,8 +154,23 @@ void main() {
     expect(closed, isTrue, reason: '数据库未在预期时间内关闭');
   }
 
-  testWidgets('列出真实助手：名称、系统提示词与默认模型，并标记当前', (tester) async {
+  Future<void> scrollEditTo(WidgetTester tester, Finder finder) async {
+    await tester.scrollUntilVisible(
+      finder,
+      160,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const ValueKey('assistant-edit-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('列出真实助手：名称、系统提示词状态与默认模型，并标记当前', (tester) async {
     await seedAssistant();
+    final emptyAssistant = await seedAssistant(name: '空白助手', prompt: '');
     final seeded = await seedAssistant(
       name: '写作助手',
       prompt: '',
@@ -156,11 +182,17 @@ void main() {
     final host = await pumpHost(tester);
 
     expect(find.text('代码助手'), findsOneWidget);
-    expect(find.text('只回答与代码有关的问题。'), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byKey(ValueKey('assistant-${seeded.id}')),
-        matching: find.text('未设置系统提示词'),
+        of: find.byKey(const ValueKey('assistant-a-代码助手')),
+        matching: find.text('默认模型：跟随当前选择'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('assistant-${emptyAssistant.id}')),
+        matching: find.text('还没有系统提示词'),
       ),
       findsOneWidget,
     );
@@ -182,25 +214,24 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('assistant-a-代码助手')));
     await tester.pumpAndSettle();
     expect(find.byType(AssistantEditPage), findsOneWidget);
-    expect(find.text('编辑助手'), findsOneWidget);
-    expect(find.byKey(const ValueKey('delete-assistant')), findsOneWidget);
     final topBar = find.byType(AppTopBar);
-    for (final (key, tooltip) in [
-      ('delete-assistant', '删除助手'),
-      ('save-assistant', '保存助手'),
-    ]) {
-      final action = find.descendant(
-        of: topBar,
-        matching: find.byKey(ValueKey(key)),
-      );
-      expect(action.hitTestable(), findsOneWidget);
-      expect(tester.widget<IconButton>(action).tooltip, tooltip);
-      expect(tester.getSize(action).shortestSide, greaterThanOrEqualTo(48));
-    }
+    expect(
+      find.descendant(of: topBar, matching: find.text('代码助手')),
+      findsOneWidget,
+    );
+    final saveAction = find.descendant(
+      of: topBar,
+      matching: find.byKey(const ValueKey('save-assistant')),
+    );
+    expect(saveAction.hitTestable(), findsOneWidget);
+    expect(tester.widget<IconButton>(saveAction).tooltip, '保存助手');
+    expect(tester.getSize(saveAction).shortestSide, greaterThanOrEqualTo(48));
     expect(
       tester.widget<AppScaffold>(find.byType(AppScaffold)).bottomBar,
       isNull,
     );
+    await scrollEditTo(tester, find.byKey(const ValueKey('delete-assistant')));
+    expect(find.byKey(const ValueKey('delete-assistant')), findsOneWidget);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -247,7 +278,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('add-assistant')), findsOneWidget);
-    expect(find.byIcon(Symbols.add), findsWidgets);
+    expect(find.byIcon(LucideIcons.plus), findsWidgets);
 
     await closeHost(tester, host.container);
   });
@@ -258,14 +289,16 @@ void main() {
 
     await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('delete-assistant')));
+    final deleteRow = find.byKey(const ValueKey('delete-assistant'));
+    await scrollEditTo(tester, deleteRow);
+    await tester.tap(deleteRow);
     await tester.pumpAndSettle();
-    expect(find.text('删除助手'), findsOneWidget);
+    expect(find.text('删除助手？'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('cancel-delete-assistant')));
     await tester.pumpAndSettle();
     expect(await AssistantRepository(db).getById(assistant.id), isNotNull);
-    await tester.tap(find.byKey(const ValueKey('delete-assistant')));
+    await tester.tap(deleteRow);
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('confirm-delete-assistant')));
@@ -281,17 +314,7 @@ void main() {
 
   Future<void> changeMemoryScope(WidgetTester tester, String label) async {
     final field = find.byType(AppDropdown<MemoryScope>);
-    await tester.scrollUntilVisible(
-      field,
-      160,
-      scrollable: find
-          .descendant(
-            of: find.byKey(const ValueKey('assistant-edit-scroll')),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.pumpAndSettle();
+    await scrollEditTo(tester, field);
     await tester.tap(field);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(MenuItemButton, label));
@@ -312,6 +335,12 @@ void main() {
       MemoryScope.disabled,
     );
     await tester.pageBack();
+    await tester.pumpAndSettle();
+    // 有未保存改动时返回先确认放弃。
+    expect(find.text('放弃未保存的更改？'), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: find.byType(Dialog), matching: find.text('放弃')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
     await tester.pumpAndSettle();

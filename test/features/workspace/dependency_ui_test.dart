@@ -1,27 +1,40 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
-import 'package:phase/core/widgets/app_icon_badge.dart';
 import 'package:phase/core/widgets/app_linear_progress_indicator.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
+import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/workspace.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/workspace/dependency_controller.dart';
 import 'package:phase/features/workspace/dependency_profiles.dart';
 import 'package:phase/features/workspace/installation_progress.dart';
 import 'package:phase/features/workspace/process_api.g.dart';
 import 'package:phase/features/workspace/workspace_controller.dart';
+import 'package:phase/features/workspace/workspace_packages_page.dart';
 import 'package:phase/features/workspace/workspaces_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/fake_command_channel_driver.dart';
 
 void main() {
+  Future<SharedPreferences> initPreferences() async {
+    SharedPreferences.setMockInitialValues({});
+    return SharedPreferences.getInstance();
+  }
+
   for (final (size, scale, dark) in [
     (const Size(360, 800), 1.0, false),
     (const Size(360, 800), 1.0, true),
     (const Size(320, 700), 2.0, false),
     (const Size(800, 360), 2.0, true),
   ]) {
-    testWidgets('依赖安装条目、确认、进度与取消 $size/$scale/$dark', (tester) async {
+    testWidgets('核心工具状态、修复安装、进度、取消与重试 $size/$scale/$dark', (tester) async {
+      final preferences = await initPreferences();
       final operation = _ControlledDependency();
       final environment = _ControlledEnvironment();
       tester.view.physicalSize = size;
@@ -30,6 +43,12 @@ void main() {
       Future<void> pump() => tester.pumpWidget(
         ProviderScope(
           overrides: [
+            sharedPreferencesProvider.overrideWithValue(preferences),
+            commandChannelDriverProvider.overrideWith((ref) {
+              final driver = FakeCommandChannelDriver();
+              ref.onDispose(() => unawaited(driver.dispose()));
+              return driver;
+            }),
             environmentControllerProvider.overrideWith(() => environment),
             dependencyControllerProvider.overrideWith(() => operation),
             runtimeEnvironmentProvider.overrideWith(
@@ -68,37 +87,28 @@ void main() {
         ),
       );
       await pump();
+      await tester.pumpAndSettle();
 
-      // Ready environment shows the merged dependency tile; a partially
-      // installed environment names what is already present.
-      await tester.scrollUntilVisible(
-        find.text('环境依赖'),
-        200,
-        scrollable: find.byType(Scrollable),
-      );
-      await tester.pump();
-      expect(find.text('环境依赖'), findsOneWidget);
-      expect(find.text('开发依赖'), findsOneWidget);
-      expect(find.text('已安装 Git 与搜索工具，重新安装可补齐其余依赖'), findsOneWidget);
+      // 部分安装时展示待修复状态、核心工具清单与修复入口。
+      expect(find.text('待修复'), findsOneWidget);
+      await _dragUntilTappable(tester, find.text('核心工具'));
+      expect(find.text('核心工具'), findsOneWidget);
+      expect(find.text('Python'), findsOneWidget);
+      expect(find.text('Node.js'), findsOneWidget);
+      expect(find.text('Git 与搜索工具'), findsOneWidget);
+      expect(find.text('git version 2.43.0'), findsOneWidget);
       expect(find.byType(AppLinearProgressIndicator), findsNothing);
 
-      // Tapping the tile asks for confirmation with every package.
-      await _dragUntilTappable(tester, find.text('开发依赖'));
-      await tester.tap(find.text('开发依赖'));
-      await tester.pumpAndSettle();
-      expect(find.text('安装环境依赖？'), findsOneWidget);
-      expect(
-        find.textContaining('python3、python3-pip、python3-venv'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('nodejs、npm'), findsOneWidget);
-      // Actions stay fixed at the dialog bottom even at large text scales.
-      await tester.tap(find.text('安装'));
-      await tester.pumpAndSettle();
+      await _dragUntilTappable(tester, find.text('软件包管理'));
+      expect(find.text('核心环境需要修复'), findsOneWidget);
+
+      await _dragUntilTappable(tester, find.text('修复环境'));
+      await tester.tap(find.text('修复环境'));
+      await tester.pump();
       expect(operation.installed, 1);
       expect(operation.cancelled, isFalse);
 
-      // Busy install shows an indeterminate bar and step log lines.
+      // 安装进行中展示不确定进度条、步骤位置与最近输出，并支持取消。
       operation.update(
         const DependencyOperation(
           busy: true,
@@ -107,40 +117,40 @@ void main() {
         ),
       );
       await tester.pump();
+      await _scrollToTop(tester);
       final indicator = find.byType(AppLinearProgressIndicator);
       expect(indicator, findsOneWidget);
       expect(
         tester.widget<AppLinearProgressIndicator>(indicator).value,
         isNull,
       );
-      expect(find.text('安装依赖'), findsOneWidget);
-      expect(find.text('开发依赖 · 第 3 / 4 步'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('解压 python3'),
-        150,
-        scrollable: find.byType(Scrollable),
-      );
-      await tester.pump();
+      expect(find.text('配置中'), findsOneWidget);
+      await _dragUntilTappable(tester, find.text('开发依赖 · 第 3 步，共 4 步'));
+      expect(find.text('开发依赖 · 第 3 步，共 4 步'), findsOneWidget);
+      await _dragUntilTappable(tester, find.text('解压 python3'));
       expect(find.text('解压 python3'), findsOneWidget);
       await _dragUntilTappable(tester, find.text('取消安装'));
       await tester.tap(find.text('取消安装'));
       await tester.pump();
       expect(operation.cancelled, isTrue);
 
+      // 失败后保留错误信息并可通过维护区“修复环境”重新发起。
       operation.update(
-        const DependencyOperation(error: '软件源更新失败，请检查网络后重试', failed: true),
+        const DependencyOperation(
+          error: '软件源更新失败，请检查网络后重试',
+          failed: true,
+          step: DependencyStep.updating,
+        ),
       );
       await tester.pumpAndSettle();
-
-      // Failures keep the retry button resubmitting the same full install;
-      // scroll first because the row may sit outside the build cache.
-      await _dragUntilTappable(tester, find.text('重试'));
+      await _scrollToTop(tester);
       expect(find.text('软件源更新失败，请检查网络后重试'), findsOneWidget);
-      await tester.tap(find.text('重试'));
+      await _dragUntilTappable(tester, find.text('修复环境'));
+      await tester.tap(find.text('修复环境'));
       await tester.pump();
       expect(operation.installed, 2);
 
-      // Environment-level operations hide the dependency section.
+      // 环境级操作进行中时隐藏依赖分组。
       operation.update(const DependencyOperation());
       environment.update(
         const EnvironmentOperation(
@@ -149,19 +159,36 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('环境依赖', skipOffstage: false), findsNothing);
+      expect(find.text('核心工具', skipOffstage: false), findsNothing);
+      expect(find.text('扩展包', skipOffstage: false), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
 
-  testWidgets('全部安装后展示成功标记与概览，重装走独立确认', (tester) async {
+  testWidgets('全部安装后状态就绪，扩展包页支持安装确认与重装确认', (tester) async {
+    final preferences = await initPreferences();
     final operation = _ControlledDependency();
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+
+    final allInstalled = {
+      for (final profile in DependencyProfile.managed)
+        profile.id: InstalledDependency(
+          installedAt: DateTime.utc(2024, 5, 1),
+          version: '${profile.label} 1.0',
+        ),
+    };
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          sharedPreferencesProvider.overrideWithValue(preferences),
+          commandChannelDriverProvider.overrideWith((ref) {
+            final driver = FakeCommandChannelDriver();
+            ref.onDispose(() => unawaited(driver.dispose()));
+            return driver;
+          }),
           dependencyControllerProvider.overrideWith(() => operation),
           runtimeEnvironmentProvider.overrideWith(
             (_) => Stream.value(
@@ -169,13 +196,7 @@ void main() {
                 phase: EnvironmentPhase.ready,
                 rootPath: '/fixture/root',
                 revision: 'fixture',
-                installedDependencies: {
-                  for (final profile in DependencyProfile.all)
-                    profile.id: InstalledDependency(
-                      installedAt: DateTime.utc(2024, 5, 1),
-                      version: '${profile.label} 1.0',
-                    ),
-                },
+                installedDependencies: allInstalled,
               ),
             ),
           ),
@@ -195,53 +216,100 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('环境依赖'),
-      200,
-      scrollable: find.byType(Scrollable),
-    );
-    await tester.pump();
 
-    // A fully installed tile carries the success badge, a reinstall button
-    // and no download icon.
-    final installedBadge = find.descendant(
-      of: find.byType(AppIconBadge),
-      matching: find.byIcon(Symbols.check_circle),
+    // 全部安装时展示已就绪、3 项核心工具均已安装、不显示修复入口。
+    expect(find.text('已就绪'), findsOneWidget);
+    await _dragUntilTappable(tester, find.text('核心工具'));
+    expect(find.text('Python 1.0'), findsOneWidget);
+    expect(find.text('Node.js 1.0'), findsOneWidget);
+    expect(find.text('Git 与搜索工具 1.0'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is QiaoyueStatusPill && w.label == '已安装'),
+      findsNWidgets(DependencyProfile.base.length),
     );
-    expect(installedBadge, findsOneWidget);
-    expect(find.byIcon(Symbols.refresh), findsOneWidget);
-    expect(find.byIcon(Symbols.download), findsNothing);
-    expect(find.text('全部已安装 · 2024-05-01'), findsOneWidget);
-
-    // Tapping the installed tile opens the info overview, not install consent.
-    await _dragUntilTappable(tester, find.text('开发依赖'));
-    await tester.tap(find.text('开发依赖'));
-    await tester.pumpAndSettle();
-    expect(find.text('Python：Python 1.0'), findsOneWidget);
-    expect(find.text('Node.js：Node.js 1.0'), findsOneWidget);
-    expect(find.text('Git 与搜索工具：Git 与搜索工具 1.0'), findsOneWidget);
-    expect(find.text('安装环境依赖？'), findsNothing);
-
-    // The tile's reinstall IconButton also exposes a tooltip with the same
-    // text, so target the action button inside the open dialog only.
-    final confirmReinstall = find.descendant(
-      of: find.byType(AppDialog),
-      matching: find.widgetWithText(FilledButton, '重新安装'),
+    await _dragUntilTappable(tester, find.text('软件包管理'));
+    expect(
+      find.text('已安装全部 ${DependencyBundle.optionalBundles.length} 组可选扩展包'),
+      findsOneWidget,
     );
-    await tester.tap(confirmReinstall);
+    expect(find.text('修复环境', skipOffstage: false), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // 软件包管理页：已安装扩展包走独立重装确认弹窗，取消不触发，确认后触发。
+    final firstBundle = DependencyBundle.optionalBundles.first;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(preferences),
+          commandChannelDriverProvider.overrideWith((ref) {
+            final driver = FakeCommandChannelDriver();
+            ref.onDispose(() => unawaited(driver.dispose()));
+            return driver;
+          }),
+          dependencyControllerProvider.overrideWith(() => operation),
+          runtimeEnvironmentProvider.overrideWith(
+            (_) => Stream.value(
+              RuntimeEnvironment(
+                phase: EnvironmentPhase.ready,
+                rootPath: '/fixture/root',
+                revision: 'fixture',
+                installedDependencies: allInstalled,
+              ),
+            ),
+          ),
+          linuxPlatformInfoProvider.overrideWith(
+            (_) async => LinuxPlatformInfo(
+              rootDirectory: '/test',
+              abi: 'arm64-v8a',
+              available: true,
+              freeBytes: 1024 * 1024 * 1024,
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const WorkspacePackagesPage(),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('重新安装环境依赖？'), findsOneWidget);
-    // Confirming the reinstall dialog dispatches the full install again.
-    await tester.tap(confirmReinstall);
+    await _dragUntilTappable(tester, find.text('重装').first);
+    await tester.tap(find.text('重装').first);
     await tester.pumpAndSettle();
-    expect(operation.installed, 1);
+    expect(find.byType(AppDialog), findsOneWidget);
+    expect(find.text('重新安装${firstBundle.label}？'), findsOneWidget);
+    for (final profile in firstBundle.profiles) {
+      expect(find.textContaining(profile.packages.join('、')), findsOneWidget);
+    }
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(operation.selectedCalls, 0);
+
+    await tester.tap(find.text('重装').first);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AppDialog),
+        matching: find.widgetWithText(FilledButton, '重新安装'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(operation.selectedCalls, 1);
+    expect(operation.lastTitle, firstBundle.label);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('未安装环境时不显示依赖区', (tester) async {
+    final preferences = await initPreferences();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          sharedPreferencesProvider.overrideWithValue(preferences),
+          commandChannelDriverProvider.overrideWith((ref) {
+            final driver = FakeCommandChannelDriver();
+            ref.onDispose(() => unawaited(driver.dispose()));
+            return driver;
+          }),
           dependencyControllerProvider.overrideWith(_ControlledDependency.new),
           runtimeEnvironmentProvider.overrideWith(
             (_) => Stream.value(const RuntimeEnvironment()),
@@ -262,7 +330,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('环境依赖', skipOffstage: false), findsNothing);
+    expect(find.text('核心工具', skipOffstage: false), findsNothing);
+    expect(find.text('扩展包', skipOffstage: false), findsNothing);
+    expect(find.text('修复环境', skipOffstage: false), findsNothing);
   });
 
   testWidgets('软件源阶段展示整体位置、等待时间与新输出，不将静默判断为网络故障', (tester) async {
@@ -285,8 +355,8 @@ void main() {
           ),
         );
     await show(started, ['Get: 1 http://fixture/ubuntu noble InRelease']);
-    expect(find.text('开发依赖 · 第 2 / 4 步'), findsOneWidget);
-    expect(find.textContaining('尚未安装 Python'), findsOneWidget);
+    expect(find.text('开发依赖 · 第 2 步，共 4 步'), findsOneWidget);
+    expect(find.text(DependencyStep.updating.description), findsOneWidget);
     // Test time is passed explicitly because DateTime.now is not fake_async's clock.
     await show(started.subtract(const Duration(seconds: 25)), [
       'Get: 1 http://fixture/ubuntu noble InRelease',
@@ -300,6 +370,17 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+}
+
+Future<void> _scrollToTop(WidgetTester tester) async {
+  final position = tester
+      .state<ScrollableState>(find.byType(Scrollable))
+      .position;
+  for (var i = 0; i < 10; i++) {
+    position.jumpTo(0);
+    await tester.pump();
+    if (position.pixels == 0 && i >= 1) break;
+  }
 }
 
 /// Cached offscreen list items still build, so scrollUntilVisible can stop
@@ -339,9 +420,20 @@ class _ControlledDependency extends DependencyController {
   void cancel() => cancelled = true;
   bool cancelled = false;
   int installed = 0;
+  int selectedCalls = 0;
+  String? lastTitle;
   @override
   Future<void> install() async {
     installed++;
+  }
+
+  @override
+  Future<void> installSelected({
+    required List<DependencyProfile> profiles,
+    required String title,
+  }) async {
+    selectedCalls++;
+    lastTitle = title;
   }
 }
 

@@ -86,8 +86,7 @@ void main() {
     expect(h.provider.requests, hasLength(1));
     expect(h.provider.requests.single.temperature, 0.4);
     expect(h.provider.requests.single.maxOutputTokens, 300);
-    expect(h.provider.requests.single.systemPrompt, startsWith('saved prompt'));
-    expect(h.provider.requests.single.systemPrompt, contains('工具响应和错误由你处理'));
+    expect(h.provider.requests.single.systemPrompt, 'saved prompt');
     final stored = (await (await h.runs()).getById(run.id))!;
     expect(stored.status, RunStatus.completed);
     expect(stored.turnCount, 2);
@@ -132,7 +131,8 @@ void main() {
 
     expect(echo.executions, isEmpty);
     expect(h.provider.requests, hasLength(1));
-    final result = h.provider.requests.single.messages.last.parts
+    final result = h.provider.requests.single.messages
+        .expand((message) => message.parts)
         .whereType<ResolvedToolResult>()
         .single;
     expect(result.callId, 'call-0');
@@ -172,7 +172,7 @@ void main() {
       expect(stored.modelAttemptCount, spent + expectedRequests);
       expect(stored.activeToolCallId, isNull);
       final branch = await h.branch();
-      expect(branch.last.role, ChatRole.assistant);
+      expect(branch.last.role, ChatRole.system);
       expect(branch.last.status, MessageStatus.failed);
       expect(branch.last.text, contains('应用已达到本次运行的 2 轮上限，任务已停止'));
       expect(branch.last.text, isNot(contains('并不代表')));

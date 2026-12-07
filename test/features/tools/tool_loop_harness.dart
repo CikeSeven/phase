@@ -45,14 +45,15 @@ import 'package:phase/features/chat/model_selection.dart';
 import 'package:phase/features/chat/model_retry.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_executor.dart';
-import 'package:phase/features/commands/command_api.g.dart';
 import 'package:phase/features/commands/command_channel_driver.dart';
+import 'package:phase/features/execution/application_names.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_controller.dart';
 import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
 import '../../support/fake_channel_driver.dart';
 
@@ -249,8 +250,16 @@ class ToolLoopHarness {
       baseDelay: Duration.zero,
     ),
     List<ToolPermissionRule> permissionRules = const [],
+    bool enableAutoTitle = false,
   }) async {
+    final previousHttpOverrides = HttpOverrides.current;
     TestWidgetsFlutterBinding.ensureInitialized();
+    // TestWidgetsFlutterBinding 首次初始化会安装拦截全部 HTTP 的覆盖，
+    // 阻断本地回环（127.0.0.1）协议测试；在非 widget 测试或自定义 factory 时放行。
+    if (previousHttpOverrides == null || factory != null) {
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = previousHttpOverrides);
+    }
     // 旧循环测试的 RecordingTool 明确声明预期 allow；由显式规则模拟，
     // 不把未知实现自动当成宿主只读工具。
     final rules = [
@@ -300,9 +309,13 @@ class ToolLoopHarness {
 
     await AssistantRepository(database).ensureDefault();
     final container = ProviderContainer(
+      retry: (_, _) => null,
       overrides: [
+        applicationNamesProvider.overrideWith((ref) async => const {}),
         if (controllerFactory != null)
           chatControllerProvider.overrideWith(controllerFactory),
+        if (!enableAutoTitle)
+          conversationTitleGeneratorProvider.overrideWith((ref) async => null),
         if (processes != null)
           processDriverProvider.overrideWith((ref) => processes),
         workspaceRepositoryProvider.overrideWith(
@@ -320,7 +333,7 @@ class ToolLoopHarness {
           return driver;
         }),
         commandChannelDriverProvider.overrideWith((ref) {
-          final driver = _FakeCommandChannelDriver();
+          final driver = FakeCommandChannelDriver();
           ref.onDispose(() => unawaited(driver.dispose()));
           return driver;
         }),
@@ -408,9 +421,18 @@ class ToolLoopHarness {
   String? conversationId() =>
       container.read(activeConversationProvider).conversationId;
 
-  /// 会话产物目录（工具写入的位置）。
+  /// 会话产物目录（旧路径，附件与暂存目录位于此下）。
   Directory artifactsDir(String conversationId) =>
       Directory(p.join(tempDir.path, 'files', 'artifacts', conversationId));
+
+  /// 会话工作区根目录（文件工具与 shell 的真实工作目录）。
+  Future<Directory> workspaceDir(String conversationId) async {
+    final thread = await (await conversations()).getThread(conversationId);
+    final workspaceId = thread!.conversation.workspaceId!;
+    final workspaces = await container.read(workspaceRepositoryProvider.future);
+    final snapshot = await workspaces.snapshot(workspaceId);
+    return Directory(snapshot.rootPath);
+  }
 
   Future<ConversationRepository> conversations() =>
       container.read(conversationRepositoryProvider.future);
@@ -487,24 +509,4 @@ class _GatedConversations extends ConversationRepository {
     await beforeSave();
     await super.setPermissionMode(id, mode);
   }
-}
-
-class _FakeCommandChannelDriver extends CommandChannelDriver {
-  @override
-  Future<void> setEnabled(List<String> channels) async {}
-
-  @override
-  Future<List<CommandChannelStatus>> status() async => const [];
-
-  @override
-  Future<void> authorize(String channel) async {}
-
-  @override
-  Future<void> initialize(String channel) async {}
-
-  @override
-  Future<void> openSettings(String channel) async {}
-
-  @override
-  Future<void> authorizeRoot() async {}
 }

@@ -168,7 +168,7 @@ void main() {
   for (final entry in partialCalls.entries) {
     test('${entry.key.name} EOF 不能派发参数已经完整的工具调用', () async {
       final echo = RecordingTool(name: 'echo');
-      final gateway = await Gateway.start(List.filled(3, entry.value));
+      final gateway = await Gateway.start(List.filled(6, entry.value));
       final h = await ToolLoopHarness.create(
         registry: ToolRegistry([echo]),
         factory: (p, k) => gateway.factory(p, k, entry.key),
@@ -177,7 +177,7 @@ void main() {
       await h.controller().send('review');
       expect(echo.executions, isEmpty);
       expect((await h.latestRun()).finishReason, RunFinishReason.modelError);
-      expect(gateway.requests, hasLength(3));
+      expect(gateway.requests, hasLength(6));
     });
   }
 
@@ -245,14 +245,14 @@ void main() {
         ],
       },
     });
-    final gateway = await Gateway.start(List.filled(3, incomplete));
+    final gateway = await Gateway.start(List.filled(6, incomplete));
     final h = await ToolLoopHarness.create(
       registry: ToolRegistry([echo]),
       factory: (p, k) => gateway.factory(p, k, ApiProtocol.openaiResponses),
     );
     await h.controller().send('review');
     expect(echo.executions, isEmpty);
-    expect(gateway.requests, hasLength(3));
+    expect(gateway.requests, hasLength(6));
     expect((await h.latestRun()).finishReason, RunFinishReason.modelError);
   });
 
@@ -445,7 +445,9 @@ void main() {
   test(
     'artifact persistence failure after file write must stop the run',
     () async {
+      final artifactWriter = _ArtifactWriterTool();
       final h = await ToolLoopHarness.create(
+        registry: ToolRegistry([artifactWriter]),
         saveArtifact: (_) async {
           throw const UnknownFailure('injected artifact persistence failure');
         },
@@ -454,8 +456,8 @@ void main() {
       h.provider.turns.addAll([
         toolTurn(
           callId: 'call_1',
-          toolName: 'write_file',
-          arguments: '{"path":"summary.md","content":"fake summary"}',
+          toolName: artifactWriter.name,
+          arguments: '{}',
         ),
         textTurn('done'),
       ]);
@@ -517,16 +519,23 @@ void main() {
       ]);
       final sending = h.controller().send('review');
       await h.waitUntil(() => echo.executions.isNotEmpty);
+      final originalId = h.conversationId()!;
       h.controller().startNewConversation();
+      // 切到新会话后，原会话仍在后台运行列表里且可直接按会话 ID 停止，
+      // 切回原会话也恢复当前视图的停止控制。
+      final stillTracked = h.state().isConversationRunning(originalId);
+      await h.controller().openConversation(originalId);
       final controlStillActive = h.state().isGenerating;
       h.controller().stop();
       gate.complete();
       await sending;
+      expect(stillTracked, isTrue, reason: '切换到新会话后，原会话的运行状态必须保留在后台运行集合中');
       expect(
         controlStillActive,
         isTrue,
-        reason: '切换视图不能把运行中的根任务标为空闲，否则 stop() 直接返回',
+        reason: '切回运行中的会话必须恢复停止控制，否则 stop() 直接返回',
       );
+      expect((await h.latestRun()).status, RunStatus.stopped);
     },
   );
 
@@ -565,4 +574,47 @@ void main() {
       reason: '文本流已收口，旧 streamingParts 仍覆盖持久化工具引用',
     );
   });
+}
+
+class _ArtifactWriterTool extends Tool {
+  @override
+  String get name => 'save_summary_artifact';
+
+  @override
+  String get description => '测试工具：写入并登记会话产物';
+
+  @override
+  Map<String, dynamic> get inputSchema => const {
+    'type': 'object',
+    'properties': <String, dynamic>{},
+    'additionalProperties': false,
+  };
+
+  @override
+  Set<String> get requiredCapabilities => const {};
+
+  @override
+  ToolPolicy get defaultPolicy => ToolPolicy.ask;
+
+  @override
+  String describeAction(Map<String, dynamic> arguments) => '登记测试产物';
+
+  @override
+  Future<ToolOutcome> execute(
+    Map<String, dynamic> arguments,
+    ToolContext context,
+    RunCancellation cancellation, {
+    ToolProgress? onProgress,
+  }) async {
+    final artifact = await context.storage.registerBytes(
+      conversationId: context.conversationId,
+      name: 'summary.md',
+      mimeType: 'text/markdown',
+      bytes: utf8.encode('fake summary'),
+    );
+    return ToolOutcome.success(
+      '已登记 ${artifact.name}',
+      artifacts: [artifact.id],
+    );
+  }
 }

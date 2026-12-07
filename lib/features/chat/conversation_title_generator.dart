@@ -35,10 +35,14 @@ class ConversationTitleGenerator {
   Future<void> generate({
     required AgentRun run,
     required ChatModelSelection selection,
+    RunCancellation? cancellation,
   }) async {
+    final ownsCancellation = cancellation == null;
+    final activeCancellation = cancellation ?? RunCancellation();
     try {
+      if (activeCancellation.isCancelled) return;
       final thread = await conversations.getThread(run.conversationId);
-      if (thread == null) return;
+      if (thread == null || activeCancellation.isCancelled) return;
       final input = _firstTurnMessages(thread.branch, run.inputMessageId);
       if (input == null || input.$1.text.trim().isEmpty) return;
 
@@ -50,6 +54,7 @@ class ConversationTitleGenerator {
       final apiKey = selection.profile.requiresKey
           ? await keys.read(selection.profile.id) ?? ''
           : '';
+      if (activeCancellation.isCancelled) return;
       final provider = buildProvider(selection.profile, apiKey);
       final requestId = generateId();
       final request = ChatRequest(
@@ -91,7 +96,6 @@ class ConversationTitleGenerator {
         ),
       );
 
-      final cancellation = RunCancellation();
       TokenUsage? usage;
       String? responseModel;
       var revision = 0;
@@ -99,8 +103,9 @@ class ConversationTitleGenerator {
         final response = await requestSummary(
           provider,
           request,
-          cancellation,
+          activeCancellation,
           onStart: () async {
+            if (activeCancellation.isCancelled) return false;
             await requests.start(requestId);
             return true;
           },
@@ -159,7 +164,7 @@ class ConversationTitleGenerator {
         }
         rethrow;
       } finally {
-        cancellation.cancel();
+        if (ownsCancellation) activeCancellation.cancel();
       }
     } on Object {
       AppLogger.warning('自动生成会话标题失败');

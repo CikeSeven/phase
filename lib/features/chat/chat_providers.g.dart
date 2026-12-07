@@ -547,3 +547,51 @@ final class ModelTurnRunnerFactoryProvider
 
 String _$modelTurnRunnerFactoryHash() =>
     r'0113352033071a69df1dacebad7bf0eb041c982e';
+
+/// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
+
+@ProviderFor(conversationTitleGenerator)
+final conversationTitleGeneratorProvider =
+    ConversationTitleGeneratorProvider._();
+
+/// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
+
+final class ConversationTitleGeneratorProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<ConversationTitleGenerator?>,
+          ConversationTitleGenerator?,
+          FutureOr<ConversationTitleGenerator?>
+        >
+    with
+        $FutureModifier<ConversationTitleGenerator?>,
+        $FutureProvider<ConversationTitleGenerator?> {
+  /// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
+  ConversationTitleGeneratorProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'conversationTitleGeneratorProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$conversationTitleGeneratorHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<ConversationTitleGenerator?> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<ConversationTitleGenerator?> create(Ref ref) {
+    return conversationTitleGenerator(ref);
+  }
+}
+
+String _$conversationTitleGeneratorHash() =>
+    r'8dd72a90f1849945f15ebc488118a851350b8b74';

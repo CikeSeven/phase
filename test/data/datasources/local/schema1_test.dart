@@ -231,7 +231,11 @@ void main() {
     )..where((t) => t.id.equals('conv_1'))).go();
 
     expect(await db.select(db.messages).get(), isEmpty);
-    expect(await db.select(db.attachments).get(), isEmpty);
+    // Attachments.conversationId 使用 ON DELETE SET NULL 以保留项目资料归属，
+    // 普通会话附件的删除由 ConversationRepository.deleteConversation 事务负责。
+    final remainingAttachments = await db.select(db.attachments).get();
+    expect(remainingAttachments, hasLength(1));
+    expect(remainingAttachments.single.conversationId, isNull);
     expect(await db.select(db.agentRuns).get(), isEmpty);
     expect(await db.select(db.toolCalls).get(), isEmpty);
   });

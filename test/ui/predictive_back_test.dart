@@ -18,6 +18,7 @@ import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/features/assistants/assistants_page.dart';
 import 'package:phase/features/chat/chat_controller.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/features/execution/execution_setup_controller.dart';
@@ -25,6 +26,7 @@ import 'package:phase/features/settings/settings_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_channel_driver.dart';
+import '../support/fake_command_channel_driver.dart';
 
 class _NoopSetupApi extends ExecutionSetupApi {
   @override
@@ -648,13 +650,16 @@ Future<GoRouter> _pumpPhaseApp(WidgetTester tester) async {
   SharedPreferences.setMockInitialValues({});
   final preferences = await SharedPreferences.getInstance();
   final driver = FakeChannelDriver();
+  final commandDriver = FakeCommandChannelDriver();
   addTearDown(driver.dispose);
+  addTearDown(commandDriver.dispose);
 
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWith((ref) => preferences),
         channelDriverProvider.overrideWith((ref) => driver),
+        commandChannelDriverProvider.overrideWith((ref) => commandDriver),
         executionSetupApiProvider.overrideWith((ref) => _NoopSetupApi()),
         conversationsProvider.overrideWith(
           (ref) => Stream.value(const <Conversation>[]),

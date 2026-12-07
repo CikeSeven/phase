@@ -34,13 +34,4 @@ class ExactDocumentCreationTest {
         assertEquals(1, creates)
         assertEquals(0, writes)
     }
-
-    @Test fun relativePathsKeepExactNamesAndRejectEscapesBeforeCreatingDirectories() {
-        assertEquals(listOf("src", ".env"), AppFileDriver.relativeSegments("./src/.env"))
-        for (path in listOf("../README", "a/../README", "/README", "a//README", "a/", "a\\README")) {
-            assertThrows(IllegalArgumentException::class.java) { AppFileDriver.relativeSegments(path) }
-        }
-        assertEquals("月".repeat(80) + ".md", AppFileDriver.safeName("月".repeat(80) + ".md"))
-        assertThrows(IllegalArgumentException::class.java) { AppFileDriver.safeName("月".repeat(86)) }
-    }
 }

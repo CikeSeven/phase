@@ -149,13 +149,14 @@ void main() {
       );
       expect((await read('data', offset: 3)).content, '第三行\n\n[第 3–3 行；已到结尾]');
       expect((await read('data', offset: 4)).errorCode, 'offsetOutOfRange');
+      // 50 KiB 上限下每行 3000 UTF-8 字节加换行共 3001 字节，最多容纳 17 完整行。
       await write('data', List.filled(20, '月' * 1000).join('\n'));
       final page = await readFilePage(workspaceFile('data'), {}, cancellation);
-      expect(page.text.split('\n'), hasLength(5));
-      expect(page.toJson()['nextOffset'], 6);
+      expect(page.text.split('\n'), hasLength(17));
+      expect(page.toJson()['nextOffset'], 18);
       expect(page.text, isNot(contains('\ufffd')));
       expect(
-        (await read('data', offset: 6, limit: 1)).content,
+        (await read('data', offset: 18, limit: 1)).content,
         startsWith('月' * 1000),
       );
     },

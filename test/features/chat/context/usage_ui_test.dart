@@ -2,11 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
-import 'package:phase/data/models/model_request_record.dart';
-import 'package:phase/data/models/chat_message.dart';
-import 'package:phase/data/models/message_part.dart';
-import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/core/widgets/app_sheet.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
+import 'package:phase/data/models/model_request_record.dart';
 import 'package:phase/data/models/token_usage.dart';
 import 'package:phase/data/repositories/model_request_repository.dart';
 import 'package:phase/features/chat/usage/usage_panel.dart';
@@ -57,28 +55,27 @@ void main() {
         child: MaterialApp(
           theme: AppTheme.light(),
           home: Scaffold(
-            body: ListView(
-              children: [
-                MessageBubble(
-                  message: ChatMessage(
-                    id: 'reply',
-                    conversationId: 'c',
-                    runId: 'run',
-                    role: ChatRole.assistant,
-                    parts: const [TextPart(text: '回答正文')],
-                    createdAt: DateTime(2026),
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  const Text('回答正文'),
+                  FilledButton(
+                    onPressed: () => showUsageSheet(
+                      context,
+                      conversationId: 'c',
+                      runId: 'run',
+                    ),
+                    child: const Text('查看用量'),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('消息操作'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('用量'));
+    await tester.tap(find.text('查看用量'));
     await tester.pumpAndSettle();
     expect(find.byType(AppSheet), findsOneWidget);
     expect(find.byType(UsagePanel), findsOneWidget);
@@ -88,7 +85,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(AppSheet), findsNothing);
-    expect(find.text('回答正文', findRichText: true), findsOneWidget);
+    expect(find.text('回答正文'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -162,13 +159,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           tester
-              .widget<ChoiceChip>(
-                find.ancestor(
-                  of: find.text('整个会话'),
-                  matching: find.byType(ChoiceChip),
-                ),
+              .widget<QiaoyueSegmentedControl<bool>>(
+                find.byType(QiaoyueSegmentedControl<bool>),
               )
-              .selected,
+              .value,
           isTrue,
         );
         expect(find.textContaining('已报告用量 · 2 次实际请求'), findsOneWidget);

@@ -5,13 +5,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:phase/core/error/failure.dart';
-import 'package:phase/core/theme/app_spacing.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/frosted_surface.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_card.dart';
 import 'package:phase/core/widgets/app_sheet.dart';
+import 'package:phase/core/widgets/qiaoyue_motion.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/assistant.dart';
@@ -56,44 +57,42 @@ const _initialValues = <String, Object>{
 };
 
 void main() {
-  testWidgets('模型面板移除底部操作行，切换模型与推理后自动保存', (tester) async {
+  testWidgets('模型面板无确认按钮行，选中高亮并切换模型与推理后自动保存', (tester) async {
     final host = await _pumpHost(tester);
     await _openPicker(tester);
+    expect(find.text('选择助手和模型'), findsOneWidget);
     expect(find.text('取消'), findsNothing);
     expect(find.text('确认选择'), findsNothing);
     expect(_confirm, findsNothing);
-    expect(tester.widget<AppSheet>(find.byType(AppSheet)).footer, isNull);
     expect(tester.widget<AppSheet>(find.byType(AppSheet)).subtitle, isNull);
     expect(find.byType(AppCard), findsNothing);
-    expect(find.byIcon(Symbols.radio_button_unchecked), findsNothing);
     expect(
-      find.byKey(const ValueKey(('provider-tab', 'daily'))),
+      find.byKey(const ValueKey(('provider-group', 'daily'))),
       findsOneWidget,
     );
-    final selectedSurface = tester.widget<Material>(
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
+    final selectedContainer = tester.widget<AnimatedContainer>(
       find.descendant(
         of: _option('daily', 'chat-basic'),
-        matching: find.byType(Material),
+        matching: find.byType(AnimatedContainer),
       ),
     );
-    final colors = Theme.of(tester.element(_option('daily', 'chat-basic')))
-        .colorScheme;
+    final qy = tester.element(_option('daily', 'chat-basic')).qy;
+    expect((selectedContainer.decoration! as BoxDecoration).color, qy.sel);
     expect(
-      selectedSurface.color,
-      colors.primaryContainer.withValues(alpha: 0.72),
+      tester
+          .widget<QiaoyueBounceCheck>(
+            find.descendant(
+              of: _option('daily', 'chat-basic'),
+              matching: find.byType(QiaoyueBounceCheck),
+            ),
+          )
+          .selected,
+      isTrue,
     );
     for (final phrase in ['确认后用于对话', '确认前不会更改', '先选择一个模型']) {
       expect(find.textContaining(phrase), findsNothing);
     }
-    final summary = find.byKey(const ValueKey('model-selection-summary'));
-    expect(
-      find.descendant(of: summary, matching: find.text('chat-basic')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: summary, matching: find.text('当前')),
-      findsOneWidget,
-    );
     final optionHeight = tester.getSize(_option('daily', 'think-model')).height;
     await _chooseModel(tester, 'daily', 'think-model');
     expect(
@@ -109,18 +108,18 @@ void main() {
     final host = await _pumpHost(tester);
     await _openPicker(tester);
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('model-selection-summary')),
-        matching: find.text('当前'),
-      ),
-      findsOneWidget,
+      tester
+          .widget<Semantics>(_option('daily', 'chat-basic'))
+          .properties
+          .selected,
+      isTrue,
     );
-    expect(find.byType(Slider), findsNothing);
+    expect(_effortSlider, findsNothing);
 
     await _chooseModel(tester, 'daily', 'think-model');
     expect(find.byType(ModelPickerSheet), findsOneWidget);
     expect(host.preferences.getString('last_model'), 'think-model');
-    expect(_sliderValue(tester), ReasoningEffort.low.index.toDouble());
+    expect(_selectedEffort(tester), ReasoningEffort.low);
     await _setEffort(tester, ReasoningEffort.high);
     expect(host.preferences.getString('last_reasoning_effort'), 'high');
     expect(
@@ -138,7 +137,7 @@ void main() {
     expect(host.preferences.getString('last_reasoning_effort'), 'high');
 
     await _openPicker(tester);
-    expect(_sliderValue(tester), ReasoningEffort.high.index.toDouble());
+    expect(_selectedEffort(tester), ReasoningEffort.high);
     await _chooseModel(tester, 'workspace', 'think-model');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -189,7 +188,7 @@ void main() {
     expect(host.preferences.getString('last_profile_id'), 'workspace');
     await _tapVisible(tester, find.byTooltip('关闭'));
     await _openPicker(tester);
-    expect(_sliderValue(tester), ReasoningEffort.high.index.toDouble());
+    expect(_selectedEffort(tester), ReasoningEffort.high);
     await _tapVisible(tester, find.byTooltip('关闭'));
     expect(tester.takeException(), isNull);
   });
@@ -221,32 +220,29 @@ void main() {
     );
 
     await _openPicker(tester);
-    // 滑杆统一提供 关+五个等级：最左关、最右最高。
-    expect(_sliderValue(tester), ReasoningEffort.high.index.toDouble());
+    // 分段器统一提供 关+五个等级。
+    expect(_selectedEffort(tester), ReasoningEffort.high);
     expect(tester.widget<Text>(_effortLabel).data, ReasoningEffort.high.label);
-    final slider = tester.widget<Slider>(_effortSlider);
-    expect(slider.min, 0);
-    expect(slider.max, (ReasoningEffort.values.length - 1).toDouble());
-    expect(slider.divisions, ReasoningEffort.values.length - 1);
+    final control = tester.widget<QiaoyueSegmentedControl<ReasoningEffort>>(
+      _effortSlider,
+    );
+    expect(
+      control.options.map((option) => option.value).toList(),
+      ReasoningEffort.values,
+    );
 
-    final rect = tester.getRect(_effortSlider);
-    final gesture = await tester.startGesture(rect.center);
-    await tester.pump();
-    await gesture.moveTo(Offset(rect.left + 12, rect.center.dy));
-    await tester.pump();
-    expect(_sliderValue(tester), ReasoningEffort.off.index.toDouble());
-    expect(host.preferences.getString('last_reasoning_effort'), 'high');
-    await gesture.moveTo(Offset(rect.right - 12, rect.center.dy));
-    await tester.pump();
-    expect(_sliderValue(tester), ReasoningEffort.max.index.toDouble());
-    expect(host.preferences.getString('last_reasoning_effort'), 'high');
-    await gesture.up();
-    await tester.pumpAndSettle();
+    await _setEffort(tester, ReasoningEffort.off);
+    expect(_selectedEffort(tester), ReasoningEffort.off);
+    expect(tester.widget<Text>(_effortLabel).data, ReasoningEffort.off.label);
+    expect(host.preferences.getString('last_reasoning_effort'), 'off');
+
+    await _setEffort(tester, ReasoningEffort.max);
+    expect(_selectedEffort(tester), ReasoningEffort.max);
     expect(tester.widget<Text>(_effortLabel).data, ReasoningEffort.max.label);
     expect(host.preferences.getString('last_reasoning_effort'), 'max');
   });
 
-  testWidgets('标题右侧的当前模型名在空间足够时不提前截断', (tester) async {
+  testWidgets('当前选中模型在列表中清晰展示且空间足够时不提前截断', (tester) async {
     await _pumpHost(
       tester,
       profiles: [
@@ -262,22 +258,23 @@ void main() {
       values: const {'last_profile_id': 'daily', 'last_model': 'gpt-5-mini'},
     );
     await _openPicker(tester);
-    final summary = find.byKey(const ValueKey('model-selection-summary'));
     final idText = find.descendant(
-      of: summary,
+      of: _option('daily', 'gpt-5-mini'),
       matching: find.text('gpt-5-mini'),
     );
     expect(idText, findsOneWidget);
     final paragraph = tester.renderObject<RenderParagraph>(idText);
     expect(paragraph.didExceedMaxLines, isFalse);
-    // 摘要占满标题与关闭按钮之间的全部剩余宽度，不再对半分。
     expect(
-      tester.getRect(summary).right,
-      closeTo(tester.getRect(find.byTooltip('关闭')).left - AppSpacing.s, 0.1),
+      tester
+          .widget<Semantics>(_option('daily', 'gpt-5-mini'))
+          .properties
+          .selected,
+      isTrue,
     );
   });
 
-  testWidgets('未勾选启用的模型不出现在选择列表，标签计数同步', (tester) async {
+  testWidgets('未勾选启用的模型不出现在选择列表，搜索也不返回', (tester) async {
     await _pumpHost(
       tester,
       profiles: [
@@ -299,10 +296,6 @@ void main() {
     await _openPicker(tester);
     expect(_option('daily', 'enabled-model'), findsOneWidget);
     expect(_option('daily', 'disabled-model'), findsNothing);
-    expect(
-      find.descendant(of: _providerTab('daily'), matching: find.text('1')),
-      findsOneWidget,
-    );
 
     // 搜索也搜不到未启用的模型。
     await tester.enterText(_search, 'disabled');
@@ -335,7 +328,7 @@ void main() {
     );
   });
 
-  testWidgets('点击服务商标签滚动定位到对应分组，不改变选择', (tester) async {
+  testWidgets('多服务商在同一分组列表中惰性滚动，点选模型后才保存选择', (tester) async {
     final host = await _pumpHost(
       tester,
       profiles: [
@@ -367,15 +360,19 @@ void main() {
     expect(_option('daily', 'daily-000'), findsOneWidget);
     expect(_option('workspace', 'work-pro').hitTestable(), findsNothing);
 
-    await _tapVisible(tester, _providerTab('workspace'));
+    await tester.scrollUntilVisible(
+      _option('workspace', 'work-pro'),
+      300,
+      scrollable: _modelScrollable,
+      maxScrolls: 30,
+    );
     await tester.pumpAndSettle();
-    // 列表滚动到工作空间分组，仍保留原模型。
-    expect(_option('workspace', 'work-pro').hitTestable(), findsOneWidget);
-    final summary = find.byKey(const ValueKey('model-selection-summary'));
+    // 滚动到工作空间分组但未点击，仍保留原模型。
     expect(
-      find.descendant(of: summary, matching: find.text('daily-000')),
+      find.byKey(const ValueKey(('provider-group', 'workspace'))),
       findsOneWidget,
     );
+    expect(_option('workspace', 'work-pro').hitTestable(), findsOneWidget);
     expect(host.preferences.getString('last_model'), 'daily-000');
 
     // 直接点模型才保存选择。
@@ -417,10 +414,10 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
-    expect(_sliderValue(tester), ReasoningEffort.off.index.toDouble());
+    expect(_selectedEffort(tester), ReasoningEffort.off);
     await _setEffort(tester, ReasoningEffort.medium);
     await _chooseModel(tester, 'daily', 'chat-basic');
-    expect(find.byType(Slider), findsNothing);
+    expect(_effortSlider, findsNothing);
     expect(host.preferences.getString('last_model'), 'chat-basic');
     expect(host.preferences.getString('last_reasoning_effort'), 'medium');
     expect(tester.takeException(), isNull);
@@ -447,9 +444,15 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'manual', manualId);
-    expect(find.textContaining('当前手动模型'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: _option('manual', manualId),
+        matching: find.text('手动'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('暂无模型'), findsNothing);
-    expect(_sliderValue(tester), ReasoningEffort.off.index.toDouble());
+    expect(_selectedEffort(tester), ReasoningEffort.off);
     await _setEffort(tester, ReasoningEffort.medium);
     expect(host.preferences.getString('last_model'), manualId);
     expect(host.preferences.getString('last_reasoning_effort'), 'medium');
@@ -644,7 +647,7 @@ void main() {
       await _chooseModel(tester, 'workspace', 'think-model');
       await _setEffort(tester, ReasoningEffort.high);
       expect(find.byType(ModelPickerSheet), findsOneWidget);
-      expect(find.text('未能完整保存选择，请重试。'), findsOneWidget);
+      expect(find.text('未能完整保存选择，重试。'), findsOneWidget);
       expect(find.textContaining('private diagnostic'), findsNothing);
       expect(host.preferences.getString('last_reasoning_effort'), 'low');
       if (failingPart == 'model') {
@@ -655,7 +658,7 @@ void main() {
         ..failEffort = false;
       await _tapVisible(tester, find.text('重试'));
       expect(find.byType(ModelPickerSheet), findsOneWidget);
-      expect(find.text('未能完整保存选择，请重试。'), findsNothing);
+      expect(find.text('未能完整保存选择，重试。'), findsNothing);
       expect(host.preferences.getString('last_profile_id'), 'workspace');
       expect(host.preferences.getString('last_model'), 'think-model');
       expect(host.preferences.getString('last_reasoning_effort'), 'high');
@@ -679,32 +682,19 @@ void main() {
     await _openPicker(tester);
     final landmarks = [
       find.byTooltip('关闭'),
-      find.byKey(const ValueKey('model-selection-summary')),
       _search,
-      _providerTab('daily'),
       find.byKey(const ValueKey('model-list')),
       _effortSlider,
     ];
     final before = landmarks.map(tester.getRect).toList();
-    final tab = find.descendant(
-      of: _providerTab('daily'),
-      matching: find.byType(FilledButton),
-    );
-    final tabColor = tester
-        .widget<FilledButton>(tab)
-        .style!
-        .backgroundColor!
-        .resolve({});
-    final sliderColor = tester.widget<Slider>(_effortSlider).activeColor;
     await _setEffort(tester, ReasoningEffort.high);
     expect(landmarks.map(tester.getRect).toList(), before);
-    expect(tester.widget<FilledButton>(tab).onPressed, isNotNull);
     expect(
-      tester.widget<FilledButton>(tab).style!.backgroundColor!.resolve({}),
-      tabColor,
+      tester
+          .widget<QiaoyueSegmentedControl<ReasoningEffort>>(_effortSlider)
+          .onChanged,
+      isNotNull,
     );
-    expect(tester.widget<Slider>(_effortSlider).onChanged, isNotNull);
-    expect(tester.widget<Slider>(_effortSlider).activeColor, sliderColor);
     expect(
       tester
           .widget<TextField>(
@@ -720,7 +710,7 @@ void main() {
     await _chooseModel(tester, 'workspace', 'think-model');
     await _setEffort(tester, ReasoningEffort.max);
     expect(storage.modelWrites, 1);
-    expect(_sliderValue(tester), ReasoningEffort.max.index.toDouble());
+    expect(_selectedEffort(tester), ReasoningEffort.max);
     expect(
       tester
           .widget<Semantics>(_option('workspace', 'think-model'))
@@ -746,7 +736,7 @@ void main() {
     expect(host.preferences.getString('last_reasoning_effort'), 'max');
     expect((await selection)!.effort, ReasoningEffort.max);
     await _openPicker(tester);
-    expect(_sliderValue(tester), ReasoningEffort.max.index.toDouble());
+    expect(_selectedEffort(tester), ReasoningEffort.max);
     expect(tester.takeException(), isNull);
   });
 
@@ -787,7 +777,7 @@ void main() {
     expect(find.byType(ModelPickerSheet), findsNothing);
     gate.complete();
     await tester.pumpAndSettle();
-    expect(find.text('未能完整保存选择，请重试。'), findsOneWidget);
+    expect(find.text('未能完整保存选择，重试。'), findsOneWidget);
     expect(find.textContaining('private diagnostic'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -889,27 +879,23 @@ Finder get _modelScrollable => find
     .first;
 Finder _option(String profileId, String modelId) =>
     find.byKey(ValueKey(('model-option', profileId, modelId)));
-Finder _providerTab(String profileId) =>
-    find.byKey(ValueKey(('provider-tab', profileId)));
 Finder get _effortSlider =>
     find.byKey(const ValueKey('reasoning-effort-slider'));
 Finder get _effortLabel => find.byKey(const ValueKey('reasoning-effort-label'));
 
-double _sliderValue(WidgetTester tester) =>
-    tester.widget<Slider>(_effortSlider).value;
+ReasoningEffort _selectedEffort(WidgetTester tester) => tester
+    .widget<QiaoyueSegmentedControl<ReasoningEffort>>(_effortSlider)
+    .value;
 
-/// 点滑杆轨道对应档位（档位 0..5，两端留出圆角余量）。
+/// 点击推理分段器中的目标档位。
 Future<void> _setEffort(WidgetTester tester, ReasoningEffort effort) async {
-  await tester.ensureVisible(_effortSlider);
-  await tester.pumpAndSettle();
-  final rect = tester.getRect(_effortSlider);
-  final last = ReasoningEffort.values.length - 1;
-  final fraction = effort.index / last;
-  final dx = (rect.left + fraction * rect.width).clamp(
-    rect.left + 12,
-    rect.right - 12,
+  final target = find.descendant(
+    of: _effortSlider,
+    matching: find.text(effort.label),
   );
-  await tester.tapAt(Offset(dx, rect.center.dy));
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
   await tester.pumpAndSettle();
 }
 

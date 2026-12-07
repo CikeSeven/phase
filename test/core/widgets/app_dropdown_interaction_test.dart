@@ -100,7 +100,7 @@ void main() {
             final rect = tester.getRect(find.byWidget(element.widget));
             expect(rect.left, greaterThanOrEqualTo(0));
             expect(rect.right, lessThanOrEqualTo(320));
-            expect(rect.height, greaterThanOrEqualTo(56));
+            expect(rect.height, greaterThanOrEqualTo(44));
           }
           final selectedMaterial = find
               .descendant(of: current, matching: find.byType(Material))
@@ -109,18 +109,20 @@ void main() {
             (tester.widget<Material>(selectedMaterial).shape!
                     as RoundedRectangleBorder)
                 .borderRadius,
-            AppRadius.largeAll,
+            AppRadius.innerAll,
           );
           final press = await tester.startGesture(tester.getCenter(current));
           await tester.pump(AppMotion.effects);
+          // 巧月按压不改变菜单项圆角，取消手势也不提交变更。
           expect(
             (tester.widget<Material>(selectedMaterial).shape!
                     as RoundedRectangleBorder)
                 .borderRadius,
-            AppRadius.smallAll,
+            AppRadius.innerAll,
           );
           await press.cancel();
           await tester.pumpAndSettle();
+          expect(changes, isEmpty);
           final size = find.widgetWithText(MenuItemButton, '安装包大小（大到小）');
           await tester.ensureVisible(size);
           await tester.tap(size);

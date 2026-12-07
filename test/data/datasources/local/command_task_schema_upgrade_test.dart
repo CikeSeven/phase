@@ -54,7 +54,7 @@ void main() {
                   .data
                   .values
                   .single,
-              14,
+              db.schemaVersion,
             );
             expect(
               await db.customSelect('PRAGMA foreign_key_check').get(),

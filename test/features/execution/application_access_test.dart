@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/execution_scope.dart';
 import 'package:phase/data/models/permission_mode.dart';
 import 'package:phase/data/models/tool_policy.dart';
@@ -36,7 +37,13 @@ void main() {
     final apps = registry.tools.where(
       (tool) => tool.policyKey == applicationOperationsPolicyKey,
     );
-    expect(apps.map((t) => t.name).toSet(), applicationOperationTools);
+    expect(
+      apps.map((t) => t.name).toSet(),
+      applicationOperationTools.difference(const {
+        'shizuku_display',
+        'root_display',
+      }),
+    );
     for (final tool in apps) {
       expect(policyForMode(PermissionMode.basic, tool), ToolPolicy.ask);
       expect(policyForMode(PermissionMode.fullAccess, tool), ToolPolicy.allow);
@@ -90,7 +97,13 @@ void main() {
       (await h.recordsByCall())['apps']!.result,
       contains('com.android.settings'),
     );
-    expect(h.provider.requests.first.systemPrompt, contains('list_apps'));
+    final runtimeContextText = h.provider.requests.first.messages
+        .where((message) => message.isRuntimeContext)
+        .expand((message) => message.parts)
+        .whereType<ResolvedText>()
+        .map((part) => part.text)
+        .join('\n');
+    expect(runtimeContextText, contains('list_apps'));
     final prompt = executionScopePrompt(
       const ExecutionScope(),
       applicationOperations: true,

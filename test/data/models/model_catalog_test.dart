@@ -27,7 +27,7 @@ void main() {
         },
       },
     },
-    // 无映射的服务商不进目录。
+    // 非内置预设的服务商（如 deepinfra）同样保留有效上限，支持跨服务商匹配。
     'deepinfra': {
       'models': {
         'tencent/Hy3': {
@@ -38,10 +38,12 @@ void main() {
   };
 
   group('slimFromModelsDevJson', () {
-    test('只保留映射服务商与有上限的模型', () {
+    test('保留所有服务商中有有效上限的模型并丢弃无上限模型', () {
       final catalog = ModelCatalog.slimFromModelsDevJson(apiJson);
-      expect(catalog.providers.keys, containsAll(['anthropic', 'openrouter']));
-      expect(catalog.providers.keys, isNot(contains('deepinfra')));
+      expect(
+        catalog.providers.keys,
+        containsAll(['anthropic', 'openrouter', 'deepinfra']),
+      );
       expect(
         catalog.providers['anthropic']!.keys,
         contains('claude-haiku-4-5'),
@@ -104,9 +106,16 @@ void main() {
       expect(entry?.maxOutputTokens, 64000);
     });
 
-    test('未映射 preset 返回 null', () {
-      expect(catalog.lookup('custom', 'claude-haiku-4-5'), isNull);
-      expect(catalog.lookup('ollama', 'claude-haiku-4-5'), isNull);
+    test('未映射 preset（custom / ollama）也可跨服务商按模型名匹配', () {
+      expect(
+        catalog.lookup('custom', 'claude-haiku-4-5')?.contextWindow,
+        200000,
+      );
+      expect(
+        catalog.lookup('ollama', 'claude-haiku-4-5')?.maxOutputTokens,
+        64000,
+      );
+      expect(catalog.lookup('custom', 'Hy3')?.contextWindow, 131072);
     });
 
     test('裸 id 匹配命名空间目录条目', () {
@@ -141,7 +150,7 @@ void main() {
     });
 
     test('未知模型返回 null', () {
-      expect(catalog.lookup('anthropic', 'gpt-5'), isNull);
+      expect(catalog.lookup('anthropic', 'nonexistent-model'), isNull);
     });
   });
 

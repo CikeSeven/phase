@@ -37,7 +37,6 @@ import 'chat_operation.dart';
 import 'chat_providers.dart';
 import 'chat_state.dart';
 import 'context/context_configuration.dart';
-import 'conversation_title_generator.dart';
 import 'conversation_providers.dart';
 import 'model_selection.dart';
 import 'runtime/chat_run_driver.dart';
@@ -73,6 +72,7 @@ class ChatController extends _$ChatController {
   final Map<String, ChatOperation> _conversationOperations = {};
   final Map<ChatOperation, ChatRunDriver> _drivers = {};
   final Set<String> _titleGenerationConversations = {};
+  final Set<RunCancellation> _titleCancellations = {};
   final Set<String> _deletingConversations = {};
   int _viewRevision = 0;
   bool _taskContinuationsInitialized = false;
@@ -88,6 +88,9 @@ class ChatController extends _$ChatController {
     ref.onDispose(() {
       for (final timer in _completionTimers.values) {
         timer.cancel();
+      }
+      for (final cancellation in _titleCancellations) {
+        cancellation.cancel();
       }
       for (final operation in _operations) {
         operation.cancel();
@@ -969,13 +972,7 @@ class ChatController extends _$ChatController {
         panelCancellation: panelCancellation,
         onPanelAccepted: onPanelAccepted,
       );
-      _scheduleConversationTitle(
-        run: run,
-        selection: selection,
-        conversations: repository,
-        runs: runs,
-        requests: requests,
-      );
+      _scheduleConversationTitle(run: run, selection: selection, runs: runs);
     } finally {
       if (identical(_drivers[operation], driver)) _drivers.remove(operation);
     }
@@ -984,24 +981,35 @@ class ChatController extends _$ChatController {
   void _scheduleConversationTitle({
     required AgentRun run,
     required ChatModelSelection selection,
-    required ConversationRepository conversations,
     required AgentRunRepository runs,
-    required ModelRequestRepository requests,
   }) {
+    if (!ref.mounted) return;
     if (!_titleGenerationConversations.add(run.conversationId)) return;
+    final cancellation = RunCancellation();
+    _titleCancellations.add(cancellation);
     unawaited(() async {
       try {
+        final generator = await ref.read(
+          conversationTitleGeneratorProvider.future,
+        );
+        if (generator == null || !ref.mounted || cancellation.isCancelled) {
+          return;
+        }
         final completedRun = await runs.getById(run.id);
-        if (completedRun?.status != RunStatus.completed) return;
-        await ConversationTitleGenerator(
-          conversations: conversations,
-          requests: requests,
-          keys: ref.read(secureKeyStorageProvider),
-          buildProvider: ref.read(aiProviderFactoryProvider),
-        ).generate(run: completedRun!, selection: selection);
+        if (completedRun?.status != RunStatus.completed ||
+            !ref.mounted ||
+            cancellation.isCancelled) {
+          return;
+        }
+        await generator.generate(
+          run: completedRun!,
+          selection: selection,
+          cancellation: cancellation,
+        );
       } on Object {
         AppLogger.warning('自动生成会话标题失败');
       } finally {
+        _titleCancellations.remove(cancellation);
         _titleGenerationConversations.remove(run.conversationId);
       }
     }());
@@ -1091,9 +1099,7 @@ class ChatController extends _$ChatController {
       _scheduleConversationTitle(
         run: run,
         selection: selection,
-        conversations: repository,
         runs: await ref.read(agentRunRepositoryProvider.future),
-        requests: await ref.read(modelRequestRepositoryProvider.future),
       );
       operation.throwIfCleanupFailed();
     } finally {

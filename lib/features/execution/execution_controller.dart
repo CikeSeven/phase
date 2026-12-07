@@ -218,7 +218,7 @@ class ExecutionController extends _$ExecutionController {
   }
 
   Future<void> endRun(String runId) async {
-    if (!state.activeRunIds.contains(runId)) return;
+    if (!ref.mounted || !state.activeRunIds.contains(runId)) return;
     _stoppedRuns.add(runId);
     final isDeviceRun = state.runId == runId;
     if (isDeviceRun) {
@@ -248,7 +248,9 @@ class ExecutionController extends _$ExecutionController {
     try {
       if (_nativeRuns.contains(runId)) {
         await _nativeUpdates;
-        await ref.read(channelDriverProvider).endRun(runId);
+        if (ref.mounted) {
+          await ref.read(channelDriverProvider).endRun(runId);
+        }
       }
     } finally {
       _nativeRuns.remove(runId);

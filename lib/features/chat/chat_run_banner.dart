@@ -79,12 +79,14 @@ class ChatRunBanner extends ConsumerWidget {
                           children: [
                             Icon(LucideIcons.hand, size: 15, color: qy.accent),
                             const SizedBox(width: 6),
-                            Text(
-                              '等待操作 · 已暂停',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: qy.accent,
+                            Expanded(
+                              child: Text(
+                                '等待操作 · 已暂停',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: qy.accent,
+                                ),
                               ),
                             ),
                           ],

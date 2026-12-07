@@ -174,47 +174,56 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
                   padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
                   child: Row(
                     children: [
-                      Text(
-                        _langDisplay,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 18 / 12,
-                          color: qy.ink2,
-                          fontWeight: FontWeight.w600,
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                _langDisplay,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 18 / 12,
+                                  color: qy.ink2,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (_lineCount > 1) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                '$_lineCount 行',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 18 / 12,
+                                  color: qy.ink2,
+                                  fontFeatures:
+                                      QiaoyueTypography.tabularFeatures,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                      if (_lineCount > 1) ...[
-                        const SizedBox(width: 6),
-                        Text(
-                          '$_lineCount 行',
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 18 / 12,
-                            color: qy.ink2,
-                            fontFeatures: QiaoyueTypography.tabularFeatures,
-                          ),
-                        ),
-                      ],
-                      const Spacer(),
                       if (_isHtml)
                         IconButton(
                           tooltip: '预览 HTML',
-                          visualDensity: VisualDensity.compact,
-                          constraints: const BoxConstraints(
-                            minWidth: 36,
-                            minHeight: 36,
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(36),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: EdgeInsets.zero,
                           ),
                           onPressed: _previewOpen ? null : _preview,
                           icon: Icon(LucideIcons.eye, size: 16, color: qy.ink2),
                         ),
                       IconButton(
                         tooltip: _wrapLines ? '单行横滚' : '自动折行',
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(
-                          minWidth: 36,
-                          minHeight: 36,
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size.square(36),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: EdgeInsets.zero,
                         ),
                         onPressed: () =>
                             setState(() => _wrapLines = !_wrapLines),
@@ -230,10 +239,10 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
                         liveRegion: _copied,
                         child: IconButton(
                           tooltip: _copied ? '代码已复制' : '复制代码',
-                          visualDensity: VisualDensity.compact,
-                          constraints: const BoxConstraints(
-                            minWidth: 36,
-                            minHeight: 36,
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(36),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: EdgeInsets.zero,
                           ),
                           onPressed: _copy,
                           icon: ExcludeSemantics(
