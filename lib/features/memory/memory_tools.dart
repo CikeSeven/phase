@@ -65,6 +65,7 @@ class MemoryTool extends Tool {
               'type': 'string',
               'enum': ['assistant', 'global'],
             },
+            'description': toolDescriptionSchemaProperty,
           },
           'required': ['content', 'scope'],
           'additionalProperties': false,
@@ -73,6 +74,7 @@ class MemoryTool extends Tool {
           'type': 'object',
           'properties': {
             'query': {'type': 'string', 'minLength': 0, 'maxLength': 200},
+            'description': toolDescriptionSchemaProperty,
           },
           'required': ['query'],
           'additionalProperties': false,

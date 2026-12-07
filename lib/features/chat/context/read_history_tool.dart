@@ -40,6 +40,7 @@ class ReadHistoryTool extends Tool {
     'type': 'object',
     'properties': {
       'sourceId': {'type': 'string'},
+      'description': toolDescriptionSchemaProperty,
       'cursor': {'type': 'string'},
       'maxBytes': {'type': 'integer', 'minimum': 512, 'maximum': 8192},
     },

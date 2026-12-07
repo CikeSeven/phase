@@ -158,7 +158,7 @@ class ScopedFileTool extends Tool {
           'write_file' => ExecutionAction.writeFile,
           _ => ExecutionAction.listFiles,
         },
-        arguments: arguments,
+        arguments: stripToolDescription(arguments),
         target: ExecutionTarget(
           uri: (arguments['directory'] ?? arguments['path']) as String?,
         ),
@@ -484,6 +484,7 @@ class ApplicationTool extends Tool {
       if (_nodeAction) ...{
         'snapshotId': {'type': 'string'},
         'nodeId': {'type': 'string'},
+        'description': toolDescriptionSchemaProperty,
       },
       if (action == ExecutionAction.scroll)
         'direction': {
@@ -528,7 +529,7 @@ class ApplicationTool extends Tool {
           runId: context.runId,
           toolCallId: context.toolCallId,
           action: action,
-          arguments: arguments,
+          arguments: stripToolDescription(arguments),
           target: ExecutionTarget(
             packageName: arguments['packageName'] as String?,
             snapshotId: arguments['snapshotId'] as String?,

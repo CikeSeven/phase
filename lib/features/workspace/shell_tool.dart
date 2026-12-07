@@ -53,6 +53,7 @@ class ShellTool extends Tool {
     'type': 'object',
     'properties': {
       'command': {'type': 'string', 'description': '完整 shell 命令'},
+      'description': toolDescriptionSchemaProperty,
       'cwd': {'type': 'string', 'description': '工作目录，默认为当前会话工作区'},
       'timeout': {
         'type': 'number',
@@ -155,12 +156,20 @@ class ShellTool extends Tool {
         );
       }
       final imported = await _importAttachments(binding, context, cancellation);
+      final fallbackTitle = readToolDescription(arguments);
+      final taskTitle =
+          arguments['title'] as String? ??
+          (fallbackTitle == null
+              ? null
+              : (fallbackTitle.length <= 120
+                    ? fallbackTitle
+                    : fallbackTitle.substring(0, 120)));
       final task = await manager.start(
         conversationId: context.conversationId,
         workspace: binding,
         command: arguments['command'] as String,
         cwd: arguments['cwd'] as String?,
-        title: arguments['title'] as String?,
+        title: taskTitle,
         timeoutMs: arguments['timeout'] == null
             ? null
             : ((arguments['timeout'] as num) * 1000).ceil(),

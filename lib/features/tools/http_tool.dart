@@ -36,6 +36,7 @@ class HttpRequestTool extends Tool {
     'type': 'object',
     'properties': {
       'url': {'type': 'string', 'description': '完整 URL，含协议'},
+      'description': toolDescriptionSchemaProperty,
       'method': {'type': 'string', 'enum': methods, 'description': '默认 GET'},
       'headers': {'type': 'object', 'description': '附加请求头，键值都为字符串'},
       'body': {'type': 'string', 'description': '请求正文（POST/PUT 使用）'},
