@@ -20,6 +20,7 @@ import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/app_top_bar.dart';
+import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/conversation.dart';
 import '../../../data/models/reasoning_effort.dart';
@@ -27,6 +28,7 @@ import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
 import 'chat_controller.dart';
 import 'chat_drawer_push_back.dart';
+import 'chat_editing_banner.dart';
 import 'chat_empty_state.dart';
 import 'chat_horizontal_drag_priority.dart';
 import 'chat_input_bar.dart';
@@ -89,7 +91,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _selectionController = ChatSelectionController();
   final _composerExtent = ValueNotifier<double>(0);
   final _runBannerExtent = ValueNotifier<double>(0);
+  final _editingTarget = ValueNotifier<ChatEditingTarget?>(null);
   final _drawerPushBack = ChatDrawerPushBackController();
+  int _editRevision = 0;
   bool _drawerOpen = false;
   bool _drawerHasOpenedOnce = false;
   bool _drawerAnimateIntro = false;
@@ -123,8 +127,27 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _selectionController.dispose();
     _composerExtent.dispose();
     _runBannerExtent.dispose();
+    _editingTarget.dispose();
     _drawerPushBack.dispose();
     super.dispose();
+  }
+
+  void _beginEditUserMessage(
+    ChatMessage message,
+    List<Attachment> attachments,
+  ) {
+    _selectionController.clearSelection();
+    _editingTarget.value = ChatEditingTarget(
+      message: message,
+      attachments: attachments,
+      revision: ++_editRevision,
+    );
+  }
+
+  void _cancelEditUserMessage() {
+    if (_editingTarget.value != null) {
+      _editingTarget.value = null;
+    }
   }
 
   void _openDrawer() {
@@ -185,6 +208,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(
+      activeConversationProvider.select((s) => s.conversationId),
+      (previous, next) {
+        final target = _editingTarget.value;
+        if (target != null && target.message.conversationId != next) {
+          _editingTarget.value = null;
+        }
+      },
+    );
     final active = ref.watch(activeConversationProvider);
     final conversationId = active.conversationId;
     final projectId = active.projectId;
@@ -460,7 +492,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               scaler.scale(16) * 1.5 + 96 + bodyPadding.bottom;
                           final composerWidget = _ReportSize(
                             onChanged: _onComposerHeightChanged,
-                            child: const ChatInputBar(),
+                            child: ChatInputBar(
+                              editingTargetListenable: _editingTarget,
+                              onCancelEditing: _cancelEditUserMessage,
+                            ),
                           );
                           return MediaQuery.removePadding(
                             context: context,
@@ -535,6 +570,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                             baseTopPadding: appBarExtent,
                                             runBannerExtent: _runBannerExtent,
                                             composerExtent: _composerExtent,
+                                            editingTargetListenable:
+                                                _editingTarget,
+                                            onEditUserMessage:
+                                                _beginEditUserMessage,
                                           ),
                                   ),
                                 ),
@@ -781,6 +820,8 @@ class _ConversationMessages extends ConsumerStatefulWidget {
     required this.baseTopPadding,
     required this.runBannerExtent,
     required this.composerExtent,
+    required this.editingTargetListenable,
+    required this.onEditUserMessage,
     this.projectName,
     super.key,
   });
@@ -789,6 +830,9 @@ class _ConversationMessages extends ConsumerStatefulWidget {
   final double baseTopPadding;
   final ValueListenable<double> runBannerExtent;
   final ValueListenable<double> composerExtent;
+  final ValueListenable<ChatEditingTarget?> editingTargetListenable;
+  final void Function(ChatMessage message, List<Attachment> attachments)
+  onEditUserMessage;
   final String? projectName;
 
   @override
@@ -809,6 +853,13 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
         buildAppSnackBar(content: Text(error.userMessage)),
       );
     }
+  }
+
+  void _handleEditUserMessage(
+    ChatMessage message,
+    List<Attachment> attachments,
+  ) {
+    widget.onEditUserMessage(message, attachments);
   }
 
   @override
@@ -851,16 +902,26 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             bottom: widget.composerExtent,
           );
         }
-        return ChatTranscript(
-          key: ValueKey(widget.conversationId),
-          conversationId: widget.conversationId,
-          messages: messages,
-          attachments: state.$2,
-          isGenerating: state.$3 && state.$4 == widget.conversationId,
-          onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
-          topPadding: widget.baseTopPadding,
-          extraTopPaddingListenable: widget.runBannerExtent,
-          bottomPaddingListenable: widget.composerExtent,
+        return ValueListenableBuilder<ChatEditingTarget?>(
+          valueListenable: widget.editingTargetListenable,
+          builder: (_, editingTarget, _) => ChatTranscript(
+            key: ValueKey(widget.conversationId),
+            conversationId: widget.conversationId,
+            messages: messages,
+            attachments: state.$2,
+            isGenerating: state.$3 && state.$4 == widget.conversationId,
+            onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
+            editingMessageId:
+                editingTarget?.message.conversationId == widget.conversationId
+                ? editingTarget?.message.id
+                : null,
+            onEditUserMessage: state.$5 || state.$3
+                ? null
+                : _handleEditUserMessage,
+            topPadding: widget.baseTopPadding,
+            extraTopPaddingListenable: widget.runBannerExtent,
+            bottomPaddingListenable: widget.composerExtent,
+          ),
         );
       },
       loading: () => ValueListenableBuilder<double>(

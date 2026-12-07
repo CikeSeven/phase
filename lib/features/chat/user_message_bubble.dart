@@ -1,0 +1,418 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_radius.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/qiaoyue_colors.dart';
+import '../../data/models/attachment.dart';
+import '../../data/models/chat_message.dart';
+import '../../data/models/message_part.dart';
+import '../content/content_toolbox.dart';
+import 'attachment_chips.dart';
+import 'chat_selection_area.dart';
+
+/// 巧月用户消息气泡：
+/// - 输入：用户消息、解析后的附件、错误态、入场动画开关及左侧操作栏受控状态。
+/// - 输出：右对齐最大 78% 宽色块，支持长按选中文本（与助手消息一致）与点按在左侧展开编辑/复制按钮。
+/// - 副作用：触发剪贴板复制、编辑重发回调或清理页面文本选区。
+class UserMessageBubble extends StatefulWidget {
+  const UserMessageBubble({
+    required this.message,
+    required this.attachments,
+    required this.isError,
+    required this.animateEntrance,
+    this.actionsExpanded,
+    this.isEditing = false,
+    this.onToggleActions,
+    this.onDismissActions,
+    this.onEdit,
+    super.key,
+  });
+
+  final ChatMessage message;
+  final List<Attachment> attachments;
+  final bool isError;
+  final bool animateEntrance;
+
+  /// 由消息列表统一协调的左侧按钮展开态；为 null 时退回气泡内部独立开关（便于单测与独立挂载）。
+  final bool? actionsExpanded;
+
+  /// 该条消息当前正处于输入框的编辑重发目标态。
+  final bool isEditing;
+
+  final VoidCallback? onToggleActions;
+  final VoidCallback? onDismissActions;
+  final VoidCallback? onEdit;
+
+  @override
+  State<UserMessageBubble> createState() => _UserMessageBubbleState();
+}
+
+class _UserMessageBubbleState extends State<UserMessageBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: AppMotion.userMsgIn,
+    value: widget.animateEntrance ? 0 : 1,
+  );
+  bool _started = false;
+  bool _localExpanded = false;
+
+  bool get _isExpanded => widget.actionsExpanded ?? _localExpanded;
+
+  bool get _hasText {
+    for (final part in widget.message.parts) {
+      if (part is TextPart && part.text.isNotEmpty) return true;
+    }
+    return false;
+  }
+
+  bool get _hasCopyableText {
+    for (final part in widget.message.parts) {
+      if (part is TextPart && part.text.trim().isNotEmpty) return true;
+    }
+    return false;
+  }
+
+  bool get _hasAnyAction => _hasCopyableText || widget.onEdit != null;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!widget.animateEntrance || AppMotion.reduce(context)) {
+      _controller.value = 1;
+      _started = true;
+    } else if (!_started) {
+      _started = true;
+      _controller.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant UserMessageBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.message.id != widget.message.id && _localExpanded) {
+      _localExpanded = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _dismissActions() {
+    if (widget.actionsExpanded != null) {
+      widget.onDismissActions?.call();
+    } else if (_localExpanded) {
+      setState(() => _localExpanded = false);
+    }
+  }
+
+  void _handleBubbleTap() {
+    final selection = ChatSelectionScope.maybeOf(context);
+    if (selection != null && selection.hasSelection) {
+      selection.clearSelection();
+      return;
+    }
+    if (!_hasAnyAction) return;
+    if (widget.actionsExpanded != null) {
+      widget.onToggleActions?.call();
+    } else {
+      setState(() => _localExpanded = !_localExpanded);
+    }
+  }
+
+  void _handleEdit() {
+    _dismissActions();
+    ChatSelectionScope.maybeOf(context)?.clearSelection();
+    widget.onEdit?.call();
+  }
+
+  void _handleCopy() {
+    _dismissActions();
+    copyContentText(context, widget.message.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final reduced = AppMotion.reduce(context);
+    final hasText = _hasText;
+    final hasCopyableText = _hasCopyableText;
+    final userText = hasText ? widget.message.text : '';
+    final showActions = _isExpanded && _hasAnyAction;
+    final showOutline = showActions || widget.isEditing;
+    final outlineColor = widget.isError ? qy.errBorder : qy.outline;
+
+    final customActions = <CustomSemanticsAction, VoidCallback>{
+      if (widget.onEdit != null)
+        const CustomSemanticsAction(label: '编辑消息'): _handleEdit,
+      if (hasCopyableText)
+        const CustomSemanticsAction(label: '复制消息'): _handleCopy,
+    };
+
+    Widget bubbleMaterial = Material(
+      color: widget.isError ? qy.errBg : qy.user,
+      animationDuration: reduced ? Duration.zero : AppMotion.colorTransition,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.controlAll,
+        side: BorderSide(
+          color: showOutline ? outlineColor : Colors.transparent,
+          width: 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: ValueKey('user-message-bubble-${widget.message.id}'),
+        borderRadius: AppRadius.controlAll,
+        onTap: _hasAnyAction ? _handleBubbleTap : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.attachments.isNotEmpty) ...[
+                SelectionContainer.disabled(
+                  child: MessageAttachments(attachments: widget.attachments),
+                ),
+                if (userText.isNotEmpty) const SizedBox(height: AppSpacing.s),
+              ],
+              if (userText.isNotEmpty)
+                Text(
+                  userText,
+                  style: TextStyle(
+                    fontSize: 15,
+                    height: 24 / 15,
+                    color: widget.isError ? qy.err : qy.ink,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    // ChatSelectionArea 放在 InkWell 外层：短按由内层 InkWell 胜出展开操作按钮，
+    // 长按因 InkWell 未注册长按识别器，直接交由 SelectionArea 选中文本。
+    if (userText.isNotEmpty) {
+      bubbleMaterial = ChatSelectionArea(child: bubbleMaterial);
+    }
+
+    final bubble = Semantics(
+      customSemanticsActions: customActions.isEmpty ? null : customActions,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.page,
+          AppSpacing.s,
+          AppSpacing.page,
+          AppSpacing.s,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              _UserMessageActionCluster(
+                messageId: widget.message.id,
+                visible: showActions,
+                canEdit: widget.onEdit != null,
+                canCopy: hasCopyableText,
+                onEdit: _handleEdit,
+                onCopy: _handleCopy,
+              ),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 0.78,
+                  ),
+                  child: bubbleMaterial,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!widget.animateEntrance || reduced) return bubble;
+
+    return AnimatedBuilder(
+      animation: _controller,
+      child: bubble,
+      builder: (context, child) {
+        final raw = _controller.value;
+        final settled = raw >= 1;
+        final opacity = settled
+            ? 1.0
+            : Curves.easeOut.transform((raw * 1.8).clamp(0.0, 1.0));
+        final t = settled ? 1.0 : AppMotion.userMsgCurve.transform(raw);
+        return Opacity(
+          opacity: opacity,
+          child: Transform.translate(
+            offset: settled ? Offset.zero : Offset(0, 14 * (1 - t)),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 用户消息左侧的编辑/复制操作按钮组，沿临界弹簧自气泡左缘滑出。
+class _UserMessageActionCluster extends StatefulWidget {
+  const _UserMessageActionCluster({
+    required this.messageId,
+    required this.visible,
+    required this.canEdit,
+    required this.canCopy,
+    required this.onEdit,
+    required this.onCopy,
+  });
+
+  final String messageId;
+  final bool visible;
+  final bool canEdit;
+  final bool canCopy;
+  final VoidCallback onEdit;
+  final VoidCallback onCopy;
+
+  @override
+  State<_UserMessageActionCluster> createState() =>
+      _UserMessageActionClusterState();
+}
+
+class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: AppMotion.expansionOpen,
+    reverseDuration: AppMotion.menuClose,
+    value: widget.visible ? 1 : 0,
+  );
+  bool _reduced = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addStatusListener(_onStatusChanged);
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = AppMotion.reduce(context);
+    if (_reduced) {
+      _controller.value = widget.visible ? 1 : 0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _UserMessageActionCluster oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible) {
+      if (_reduced) {
+        _controller.value = widget.visible ? 1 : 0;
+      } else if (widget.visible) {
+        _controller.forward();
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatusChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.visible && _controller.isDismissed) {
+      return const SizedBox.shrink();
+    }
+    final buttonStyle = ContentToolbox.compactButtonStyle(context);
+    final buttons = Padding(
+      padding: const EdgeInsets.only(right: AppSpacing.xs),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.canEdit)
+            IconButton(
+              key: ValueKey('edit-user-message-${widget.messageId}'),
+              tooltip: '编辑消息',
+              style: buttonStyle,
+              onPressed: widget.onEdit,
+              icon: const Icon(
+                LucideIcons.pencil,
+                size: ContentToolbox.iconSize,
+              ),
+            ),
+          if (widget.canCopy)
+            IconButton(
+              key: ValueKey('copy-user-message-${widget.messageId}'),
+              tooltip: '复制文本',
+              style: buttonStyle,
+              onPressed: widget.onCopy,
+              icon: const Icon(LucideIcons.copy, size: ContentToolbox.iconSize),
+            ),
+        ],
+      ),
+    );
+
+    if (_reduced) {
+      return widget.visible ? buttons : const SizedBox.shrink();
+    }
+
+    return ExcludeFocus(
+      excluding: !widget.visible,
+      child: IgnorePointer(
+        ignoring: !widget.visible,
+        child: ExcludeSemantics(
+          excluding: !widget.visible,
+          child: AnimatedBuilder(
+            animation: _controller,
+            child: buttons,
+            builder: (context, child) {
+              final raw = _controller.value;
+              final reversing = _controller.status == AnimationStatus.reverse;
+              final t =
+                  (reversing
+                          ? AppMotion.criticalFastCurve.transform(raw)
+                          : AppMotion.criticalCurve.transform(raw))
+                      .clamp(0.0, 1.0);
+              final opacity = Curves.easeOut.transform(
+                (raw * 1.8).clamp(0.0, 1.0),
+              );
+              return ClipRect(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  widthFactor: t,
+                  child: Opacity(
+                    opacity: opacity,
+                    child: Transform.translate(
+                      offset: Offset(6 * (1 - t), 0),
+                      child: child,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}

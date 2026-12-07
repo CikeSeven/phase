@@ -718,6 +718,148 @@ class ChatController extends _$ChatController {
     }
   }
 
+  /// 编辑指定历史用户消息并从其父节点分叉重发。
+  ///
+  /// 仅在用户确认发送后才写入新用户消息并切换当前分支指针，原消息及其后的回答与工具轮
+  /// 退出当前分支并保留在历史消息树；[onAccepted] 在新消息落库后立即触发。
+  Future<void> editAndResend({
+    required String targetMessageId,
+    required String text,
+    List<Attachment> attachments = const [],
+    void Function()? onAccepted,
+  }) async {
+    _checkPermissionSave();
+    final activeId = ref.read(activeConversationProvider).conversationId;
+    if (activeId == null || _busyFor(activeId)) return;
+    final operation = _beginOperation(activeId);
+    try {
+      await initializeTaskContinuations();
+      _resumeTaskReplies(activeId);
+      await ref.read(runRecoveryControllerProvider.notifier).initialize();
+      await _editAndResend(
+        targetMessageId: targetMessageId,
+        text: text,
+        operation: operation,
+        attachments: attachments,
+        onAccepted: onAccepted,
+      );
+    } finally {
+      _releaseOperation(operation);
+    }
+  }
+
+  Future<void> _editAndResend({
+    required String targetMessageId,
+    required String text,
+    required ChatOperation operation,
+    List<Attachment> attachments = const [],
+    void Function()? onAccepted,
+  }) async {
+    final trimmed = text.trim();
+    final conversationId = operation.conversationId;
+    if (conversationId == null || (trimmed.isEmpty && attachments.isEmpty)) {
+      return;
+    }
+    _checkRecoveredConversation(conversationId);
+
+    final revision = _viewRevision;
+    final selection = await ref.refresh(modelSelectionProvider.future);
+    if (selection == null) {
+      throw const UnknownFailure('尚未选择服务商与模型');
+    }
+
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    final assistant = await awaitAssistantContext(ref);
+    if (revision != _viewRevision) {
+      throw const OperationFailure('会话已切换，请重新发送');
+    }
+
+    final thread = await repository.getThread(conversationId);
+    if (thread == null) {
+      throw const OperationFailure('会话已不存在');
+    }
+    final targetMessage = thread.branch
+        .where(
+          (message) =>
+              message.id == targetMessageId && message.role == ChatRole.user,
+        )
+        .firstOrNull;
+    if (targetMessage == null) {
+      throw const OperationFailure('要编辑的消息不在当前分支中');
+    }
+
+    final existingAttachments = {
+      for (final item in await repository.availableAttachmentsFor(
+        conversationId,
+      ))
+        item.id: item,
+    };
+    final newlyClaimed = <Attachment>[];
+    final resolvedAttachments = <Attachment>[];
+    for (final attachment in attachments) {
+      final stored = existingAttachments[attachment.id];
+      if (stored != null) {
+        resolvedAttachments.add(stored);
+        continue;
+      }
+      final claimed = attachment.withConversation(conversationId);
+      await repository.saveAttachment(claimed);
+      if (claimed.isDocument) {
+        await repository.updateAttachmentExtraction(
+          claimed.id,
+          extractedTextPath: claimed.extractedTextPath,
+          error: claimed.extractionError,
+        );
+      }
+      newlyClaimed.add(claimed);
+      resolvedAttachments.add(claimed);
+    }
+
+    final attachmentIndex = {
+      ...existingAttachments,
+      for (final attachment in newlyClaimed) attachment.id: attachment,
+    };
+    state = state.updateConversation(
+      conversationId,
+      (session) => session.copyWith(attachments: attachmentIndex),
+    );
+
+    final parentId = targetMessage.parentId;
+    final userMessage = ChatMessage(
+      id: generateId(),
+      conversationId: conversationId,
+      parentId: parentId,
+      role: ChatRole.user,
+      status: MessageStatus.completed,
+      parts: [
+        for (final attachment in resolvedAttachments)
+          if (attachment.isImage)
+            ImagePart(attachmentId: attachment.id)
+          else
+            DocumentPart(attachmentId: attachment.id),
+        if (trimmed.isNotEmpty) TextPart(text: trimmed),
+      ],
+      createdAt: DateTime.now(),
+    );
+    final shouldUpdateTitle =
+        parentId == null &&
+        thread.conversation.title ==
+            ConversationRepository.defaultTitleForMessage(targetMessage);
+    await repository.appendMessage(userMessage, updateTitle: shouldUpdateTitle);
+
+    _claimOperation(operation, conversationId);
+    onAccepted?.call();
+    await _startRun(
+      operation: operation,
+      repository: repository,
+      conversationId: conversationId,
+      inputMessageId: userMessage.id,
+      selection: selection,
+      assistant: assistant,
+      mode: thread.conversation.permissions.mode,
+    );
+  }
+
   Future<void> _regenerate(ChatOperation operation) async {
     final revision = _viewRevision;
     final conversationId = operation.conversationId;
