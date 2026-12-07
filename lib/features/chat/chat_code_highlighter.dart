@@ -32,6 +32,7 @@ import 'package:re_highlight/languages/xml.dart';
 import 'package:re_highlight/languages/yaml.dart';
 import 'package:re_highlight/re_highlight.dart';
 
+import '../../../core/theme/qiaoyue_syntax.dart';
 import '../../../core/utils/logger.dart';
 
 class _HighlightCacheKey {
@@ -63,29 +64,23 @@ class _HighlightCacheEntry {
 class _RenderCacheKey {
   _RenderCacheKey({
     required this.result,
-    required this.dark,
+    required this.palette,
     required this.baseColor,
-    required this.onSurfaceVariant,
-    required this.error,
     required this.fontSize,
     required this.fontWeightIndex,
     required this.height,
   }) : hashCode = Object.hash(
          identityHashCode(result),
-         dark,
+         identityHashCode(palette),
          baseColor,
-         onSurfaceVariant,
-         error,
          fontSize,
          fontWeightIndex,
          height,
        );
 
   final HighlightResult result;
-  final bool dark;
+  final QiaoyueSyntaxPalette palette;
   final int baseColor;
-  final int onSurfaceVariant;
-  final int error;
   final double? fontSize;
   final int? fontWeightIndex;
   final double? height;
@@ -99,10 +94,8 @@ class _RenderCacheKey {
       other is _RenderCacheKey &&
           other.hashCode == hashCode &&
           identical(other.result, result) &&
-          other.dark == dark &&
+          identical(other.palette, palette) &&
           other.baseColor == baseColor &&
-          other.onSurfaceVariant == onSurfaceVariant &&
-          other.error == error &&
           other.fontSize == fontSize &&
           other.fontWeightIndex == fontWeightIndex &&
           other.height == height;
@@ -123,7 +116,9 @@ abstract final class ChatCodeHighlighter {
   static final _renderCache = <_RenderCacheKey, TextSpan>{};
   static const int _maxRenderCacheEntries = 160;
 
-  static final _themeCache = <(bool, int, int), Map<String, TextStyle>>{};
+  /// 色板均为 const 单例，按身份缓存对应的作用域样式表。
+  static final _themeCache =
+      Map<QiaoyueSyntaxPalette, Map<String, TextStyle>>.identity();
 
   static final _highlight = Highlight()
     ..registerLanguages({
@@ -394,7 +389,13 @@ abstract final class ChatCodeHighlighter {
     return null;
   }
 
-  static HighlightResult? parse(String? language, String code) {
+  /// [cache] 为 false 时既不读也不写解析缓存：流式尾部预览每帧都是新文本，
+  /// 写入只会挤掉聊天代码块的有效缓存。
+  static HighlightResult? parse(
+    String? language,
+    String code, {
+    bool cache = true,
+  }) {
     if (code.isEmpty || code.length > _maxHighlightChars) return null;
 
     String? resolved;
@@ -410,7 +411,7 @@ abstract final class ChatCodeHighlighter {
     if (resolved == null) return null;
 
     final key = _HighlightCacheKey(resolved, code);
-    final cached = _parseCache.remove(key);
+    final cached = cache ? _parseCache.remove(key) : null;
     if (cached != null) {
       _parseCache[key] = cached;
       return cached.result;
@@ -425,7 +426,7 @@ abstract final class ChatCodeHighlighter {
       return null;
     }
 
-    _putCache(key, result, code.length);
+    if (cache) _putCache(key, result, code.length);
     return result;
   }
 
@@ -444,124 +445,99 @@ abstract final class ChatCodeHighlighter {
     }
   }
 
-  static Map<String, TextStyle> _syntaxTheme(
-    bool dark,
-    Color onSurfaceVariant,
-    Color error,
-  ) {
-    final cacheKey = (dark, onSurfaceVariant.toARGB32(), error.toARGB32());
-    final existing = _themeCache[cacheKey];
-    if (existing != null) return existing;
-    if (_themeCache.length >= 8) _themeCache.clear();
+  static Map<String, TextStyle> _syntaxTheme(QiaoyueSyntaxPalette palette) =>
+      _themeCache[palette] ??= palette.buildHighlightTheme();
 
-    // 语法色独立于柔和的品牌色面，在代码卡片底色上保持对比与色相区分。
-    final keyword = TextStyle(
-      color: dark ? const Color(0xFFC792EA) : const Color(0xFF8A269D),
-      fontWeight: FontWeight.w600,
-    );
-    final string = TextStyle(
-      color: dark ? const Color(0xFF8FDBA2) : const Color(0xFF19713B),
-    );
-    final number = TextStyle(
-      color: dark ? const Color(0xFFFFB86B) : const Color(0xFFAC4B16),
-    );
-    final type = TextStyle(
-      color: dark ? const Color(0xFFF4D17C) : const Color(0xFF875600),
-    );
-    final title = TextStyle(
-      color: dark ? const Color(0xFF82AAFF) : const Color(0xFF145BBD),
-      fontWeight: FontWeight.w600,
-    );
-    final property = TextStyle(
-      color: dark ? const Color(0xFF79DCE8) : const Color(0xFF086D83),
-    );
-    final comment = TextStyle(
-      color: dark ? const Color(0xFF91A4BE) : const Color(0xFF586B84),
-      fontStyle: FontStyle.italic,
-    );
-    return _themeCache[cacheKey] = {
-      'keyword': keyword,
-      'selector-tag': keyword,
-      'selector-id': title,
-      'selector-class': title,
-      'selector-attr': property,
-      'selector-pseudo': keyword,
-      'tag': keyword,
-      'name': keyword,
-      'meta': keyword,
-      'doctag': keyword,
-      'string': string,
-      'regexp': string,
-      'addition': string,
-      'number': number,
-      'literal': number,
-      'symbol': number,
-      'type': type,
-      'built_in': type,
-      'title': title,
-      'title.class': type,
-      'title.class.inherited': type,
-      'title.function': title,
-      'title.function.invoke': title,
-      'attr': property,
-      'attribute': property,
-      'property': property,
-      'variable': property,
-      'variable.language': keyword,
-      'variable.constant': number,
-      'operator': keyword,
-      'punctuation': TextStyle(color: onSurfaceVariant),
-      'comment': comment,
-      'quote': comment,
-      'deletion': TextStyle(color: error),
-      'strong': const TextStyle(fontWeight: FontWeight.w700),
-      'emphasis': const TextStyle(fontStyle: FontStyle.italic),
+  /// 按文件路径推断高亮语言；无扩展名的常见构建文件单独识别。
+  static String? languageForPath(String path) {
+    final cleanPath = path.split('?').first.split('#').first;
+    final filename = cleanPath.split('/').last.toLowerCase();
+    if (filename.isEmpty) return null;
+    if (filename == 'dockerfile') return 'dockerfile';
+    if (filename == 'makefile' || filename == 'cmakelists.txt') {
+      return 'makefile';
+    }
+    if (filename == '.gitignore' ||
+        filename == '.env' ||
+        filename.startsWith('.env.') ||
+        filename == '.bashrc' ||
+        filename == '.zshrc' ||
+        filename == '.profile') {
+      return 'bash';
+    }
+    final dot = filename.lastIndexOf('.');
+    if (dot == -1 || dot == filename.length - 1) return null;
+    final ext = filename.substring(dot + 1);
+    return switch (ext) {
+      'py' || 'pyw' => 'python',
+      'js' || 'mjs' || 'cjs' || 'jsx' => 'javascript',
+      'ts' || 'mts' || 'cts' || 'tsx' => 'typescript',
+      'yaml' || 'yml' || 'lock' => 'yaml',
+      'sh' || 'bash' || 'zsh' => 'bash',
+      'html' || 'htm' || 'xml' || 'svg' || 'xhtml' || 'plist' => 'xml',
+      'md' || 'markdown' => 'markdown',
+      'gradle' => 'java',
+      'txt' || 'log' || 'csv' || 'tsv' => null,
+      _ => _aliases[ext] ?? ext,
     };
   }
 
+  /// 渲染已解析结果；[palette] 缺省按当前主题明暗取素绢 / 墨纸色板，
+  /// 终端等固定深色底的容器显式传入 [QiaoyueSyntaxPalette.terminal]。
   static TextSpan render(
     BuildContext context,
     HighlightResult? result,
     String code,
-    TextStyle style,
-  ) {
+    TextStyle style, {
+    QiaoyueSyntaxPalette? palette,
+    bool cache = true,
+  }) {
     if (result == null) return TextSpan(text: code, style: style);
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
+    final resolvedPalette = palette ?? QiaoyueSyntaxPalette.of(context);
     final renderKey = _RenderCacheKey(
       result: result,
-      dark: dark,
+      palette: resolvedPalette,
       baseColor: style.color?.toARGB32() ?? 0,
-      onSurfaceVariant: colors.onSurfaceVariant.toARGB32(),
-      error: colors.error.toARGB32(),
       fontSize: style.fontSize,
       fontWeightIndex: style.fontWeight?.value,
       height: style.height,
     );
-    final cached = _renderCache.remove(renderKey);
+    final cached = cache ? _renderCache.remove(renderKey) : null;
     if (cached != null) {
       _renderCache[renderKey] = cached;
       return cached;
     }
 
-    final syntaxTheme = _syntaxTheme(
-      dark,
-      colors.onSurfaceVariant,
-      colors.error,
-    );
     try {
-      final renderer = TextSpanRenderer(style, syntaxTheme);
+      final renderer = TextSpanRenderer(style, _syntaxTheme(resolvedPalette));
       result.render(renderer);
       final span = renderer.span ?? TextSpan(text: code, style: style);
+      if (!cache) return span;
       _renderCache[renderKey] = span;
       if (_renderCache.length > _maxRenderCacheEntries) {
         _renderCache.remove(_renderCache.keys.first);
       }
       return span;
     } catch (_) {
-      AppLogger.warning('Markdown code coloring failed.');
+      AppLogger.warning('Code coloring failed.');
       return TextSpan(text: code, style: style);
     }
   }
+
+  /// 解析并渲染的便捷入口：无法识别语言或超出上限时返回纯文本 span。
+  static TextSpan highlight(
+    BuildContext context, {
+    required String? language,
+    required String code,
+    required TextStyle style,
+    QiaoyueSyntaxPalette? palette,
+    bool cache = true,
+  }) => render(
+    context,
+    parse(language, code, cache: cache),
+    code,
+    style,
+    palette: palette,
+    cache: cache,
+  );
 }

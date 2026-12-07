@@ -366,10 +366,9 @@ void main() {
       'summary.md',
     );
     expect(
+      // 写入内容以带语法着色的代码视图展示，原文保留在 Text.data。
       tester
-          .widget<SelectableText>(
-            find.byKey(const ValueKey('tool-parameter-content')),
-          )
+          .widget<Text>(find.byKey(const ValueKey('tool-parameter-content')))
           .data,
       '# 摘要\n第一条',
     );
@@ -412,7 +411,9 @@ void main() {
     expect(find.textContaining('已写入「summary.md」'), findsNothing);
     await tester.tap(find.byKey(ValueKey('tool-toggle-${record.id}')));
     await _settle(tester);
-    expect(find.textContaining('+ # 摘要\n+ 第一条'), findsOneWidget);
+    // 符号列与代码列分离：代码列只含原文，符号列逐行一个 +。
+    expect(find.textContaining('# 摘要\n第一条'), findsOneWidget);
+    expect(find.text('+\n+\n'), findsOneWidget);
     expect(find.byKey(const ValueKey('diff-added-0')), findsOneWidget);
     expect(find.textContaining('已写入「summary.md」'), findsNothing);
     expect(find.textContaining('{"path"'), findsNothing);

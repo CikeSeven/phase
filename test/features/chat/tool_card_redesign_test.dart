@@ -8,6 +8,7 @@ import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/core/widgets/highlighted_code_text.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_diff_view.dart';
 import 'package:phase/features/tools/tool_presentation.dart';

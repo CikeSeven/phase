@@ -6,7 +6,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/theme/qiaoyue_syntax.dart';
+import '../../../core/widgets/highlighted_code_text.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../chat/chat_code_highlighter.dart';
+import 'shell_command_highlighter.dart';
 import 'tool_call_display.dart';
 import 'tool_presentation.dart';
 
@@ -15,6 +19,8 @@ import 'tool_presentation.dart';
 /// 输入：单条 [ToolCallRecord]、展示投影 [ToolCallDisplay]、展开可见态 [open] 与复制回调。
 /// 输出：分为顶栏（目录与状态）、上半部分完整输入命令区（不裁切不滚动）、
 /// 下半部分独立可滚动输出区（展开时默认滚到最底部）以及运行中行数状态栏。
+/// 输入命令按「墨韵」终端色板做 Shell 词法着色；已结束的输出若可识别为
+/// JSON / Diff / XML 等结构化文本也按终端色板着色，运行中的流式输出保持纯文本。
 /// 副作用：维护独立的输出滚动控制器与底部跟随态，并将越界滚动透传给外层列表。
 class ToolTerminalPanel extends StatefulWidget {
   const ToolTerminalPanel({
@@ -269,9 +275,10 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
                               tabular: false,
                             ),
                           ),
-                          TextSpan(
-                            text: cmd,
-                            style: QiaoyueTypography.mono(
+                          ShellCommandHighlighter.render(
+                            context,
+                            cmd,
+                            QiaoyueTypography.mono(
                               fontSize: 12,
                               height: 18,
                               fontWeight: FontWeight.w500,
@@ -321,8 +328,9 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
                         primary: false,
                         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                         child: SelectionArea(
-                          child: Text(
-                            outputText,
+                          child: _buildOutputText(
+                            context,
+                            text: outputText,
                             key: ValueKey('tool-result-${record.id}'),
                             style: QiaoyueTypography.mono(
                               fontSize: 12,
@@ -334,6 +342,9 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
                                   : qy.termInk.withValues(alpha: 0.9),
                               tabular: false,
                             ),
+                            // 流式输出逐帧变化，失败输出需保持赭色警示，二者都不着色。
+                            highlight:
+                                !inFlight && !failed && !isPlaceholderOutput,
                           ),
                         ),
                       ),
@@ -362,6 +373,32 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
       ),
     );
   }
+}
+
+/// 结构化输出（`cat x.json`、`git diff` 等）按启发式识别语言后着色；
+/// 普通日志识别不到语言时退回纯文本，不做逐行猜测。
+Widget _buildOutputText(
+  BuildContext context, {
+  required String text,
+  required Key key,
+  required TextStyle style,
+  required bool highlight,
+}) {
+  if (!highlight) return Text(text, key: key, style: style);
+  final parsed = ChatCodeHighlighter.parse(null, text);
+  if (parsed == null) return Text(text, key: key, style: style);
+  return HighlightedCodeText(
+    text,
+    key: key,
+    style: style,
+    highlightSpan: ChatCodeHighlighter.render(
+      context,
+      parsed,
+      text,
+      style,
+      palette: QiaoyueSyntaxPalette.terminal,
+    ),
+  );
 }
 
 /// 终端输入 / 输出分区小栏：左侧分区标签与行数，右侧复制动作。

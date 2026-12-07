@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phase/features/tools/tool_card.dart';
+import 'package:phase/core/theme/qiaoyue_syntax.dart';
+import 'package:phase/core/widgets/highlighted_code_text.dart';
 import 'package:phase/features/tools/tool_diff.dart';
 import 'package:phase/features/tools/tool_diff_view.dart';
 
@@ -59,7 +60,23 @@ void main() {
     expect(toolWriteDiff(''), isEmpty);
   });
 
-  testWidgets('ToolDiffView 在指定语言下对上下文行生成语法高亮 span，新增行保留语义色', (tester) async {
+  Iterable<TextSpan> leaves(InlineSpan span) sync* {
+    if (span is! TextSpan) return;
+    if (span.text != null && span.text!.isNotEmpty) yield span;
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      yield* leaves(child);
+    }
+  }
+
+  HighlightedCodeText groupCode(WidgetTester tester, String groupKey) =>
+      tester.widget<HighlightedCodeText>(
+        find.descendant(
+          of: find.byKey(ValueKey(groupKey)),
+          matching: find.byType(HighlightedCodeText),
+        ),
+      );
+
+  testWidgets('ToolDiffView 按语言为上下文、删除与新增行统一着色，符号列承担增删语义', (tester) async {
     final diff = toolEditDiff([
       {
         'oldText': 'class Foo {\n  final int x = 1;\n}\n',
@@ -73,18 +90,60 @@ void main() {
         ),
       ),
     );
-    final highlightedFinder = find.byType(HighlightedCodeText);
-    expect(highlightedFinder, findsWidgets);
-    final contextWidget = tester.widget<HighlightedCodeText>(
-      find.descendant(
-        of: find.byKey(const ValueKey('diff-context-0')),
-        matching: highlightedFinder,
+
+    const palette = QiaoyueSyntaxPalette.light;
+    final context = groupCode(tester, 'diff-context-0');
+    expect(context.data, 'class Foo {');
+    expect(
+      leaves(context.highlightSpan)
+          .any((s) => s.style?.color == palette.keyword),
+      isTrue,
+    );
+
+    final removed = groupCode(tester, 'diff-removed-1');
+    final added = groupCode(tester, 'diff-added-2');
+    expect(removed.data, '  final int x = 1;');
+    expect(added.data, '  final int x = 2;');
+    // 增删行同样按语法着色：数字字面量取琥珀色，而非整行统一的增删前景色。
+    for (final (widget, literal) in [(removed, '1'), (added, '2')]) {
+      final number = leaves(widget.highlightSpan)
+          .singleWhere((s) => s.text == literal);
+      expect(number.style?.color, palette.number);
+    }
+    expect(find.text('+'), findsOneWidget);
+    expect(find.text('−'), findsOneWidget);
+  });
+
+  testWidgets('整文件写入显示新文件行号，缺少末尾换行时追加附注行', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ToolDiffView(
+            lines: toolWriteDiff('a: 1\nb: 2'),
+            language: 'yaml',
+            showLineNumbers: true,
+          ),
+        ),
       ),
     );
-    expect(contextWidget.highlightSpan, isA<TextSpan>());
-    final span = contextWidget.highlightSpan as TextSpan;
-    expect(span.children, isNotEmpty);
-    final hasColor = span.children!.any((c) => c.style?.color != null);
-    expect(hasColor, isTrue);
+    expect(find.text('1\n2\n'), findsOneWidget);
+    expect(groupCode(tester, 'diff-added-0').data, 'a: 1\nb: 2\n\\ 无末尾换行');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('无法识别语言时同组行合并为单个纯文本片段，不逐行着色', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ToolDiffView(lines: toolWriteDiff('第一行\n第二行\n第三行\n')),
+        ),
+      ),
+    );
+    final added = groupCode(tester, 'diff-added-0');
+    expect(added.data, '第一行\n第二行\n第三行');
+    final plain = leaves(added.highlightSpan).toList();
+    expect(plain, hasLength(1));
+    expect(plain.single.text, '第一行\n第二行\n第三行');
+    expect(plain.single.style, isNull);
   });
 }

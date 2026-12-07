@@ -162,7 +162,12 @@ void main() {
     );
     expect(find.text('输入参数'), findsNothing);
     expect(find.text('输出内容'), findsNothing);
-    expect(find.textContaining('+ # 摘要'), findsOneWidget);
+    // 增删符号位于独立符号列，代码列只含原文。
+    expect(find.textContaining('# 摘要'), findsOneWidget);
+    // 整文件写入按新文件顺序编号；缺少末尾换行的附注行不编号、不带符号。
+    expect(find.text('1\n'), findsOneWidget);
+    expect(find.text('+\n'), findsOneWidget);
+    expect(find.textContaining('无末尾换行'), findsOneWidget);
     expect(find.byKey(const ValueKey('tool-result-tool-1')), findsNothing);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
@@ -207,10 +212,12 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('- value = 1'), findsOneWidget);
-      expect(find.text('+ value = 2'), findsOneWidget);
-      expect(find.text('  start'), findsOneWidget);
-      expect(find.text('  end'), findsOneWidget);
+      expect(find.text('value = 1'), findsOneWidget);
+      expect(find.text('value = 2'), findsOneWidget);
+      expect(find.text('start'), findsOneWidget);
+      expect(find.text('end'), findsOneWidget);
+      expect(find.text('−'), findsOneWidget);
+      expect(find.text('+'), findsOneWidget);
       expect(find.text('+1 −1'), findsOneWidget);
       expect(
         find.text('原文未匹配，文件未写入'),
