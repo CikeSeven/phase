@@ -89,7 +89,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _selectionController = ChatSelectionController();
   final _composerExtent = ValueNotifier<double>(0);
   final _runBannerExtent = ValueNotifier<double>(0);
-  final _composerExtentSuspended = ValueNotifier<bool>(false);
   final _drawerPushBack = ChatDrawerPushBackController();
   bool _drawerOpen = false;
   bool _drawerHasOpenedOnce = false;
@@ -124,7 +123,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _selectionController.dispose();
     _composerExtent.dispose();
     _runBannerExtent.dispose();
-    _composerExtentSuspended.dispose();
     _drawerPushBack.dispose();
     super.dispose();
   }
@@ -159,11 +157,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   void _onComposerHeightChanged(double height) {
     if (!mounted || _composerExtent.value == height) return;
     _composerExtent.value = height;
-  }
-
-  void _onJobsExpansionActiveChanged(bool active) {
-    if (!mounted || _composerExtentSuspended.value == active) return;
-    _composerExtentSuspended.value = active;
   }
 
   Future<void> _openOrdinaryConversation(Conversation conversation) async {
@@ -467,11 +460,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               scaler.scale(16) * 1.5 + 96 + bodyPadding.bottom;
                           final composerWidget = _ReportSize(
                             onChanged: _onComposerHeightChanged,
-                            suspended: _composerExtentSuspended,
-                            child: ChatInputBar(
-                              onJobsExpansionActiveChanged:
-                                  _onJobsExpansionActiveChanged,
-                            ),
+                            child: const ChatInputBar(),
                           );
                           return MediaQuery.removePadding(
                             context: context,
@@ -907,35 +896,27 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
 
 /// 把运行提示和输入栏的实测高度回传，供滚动内容预留避让空间。
 class _ReportSize extends SingleChildRenderObjectWidget {
-  const _ReportSize({
-    required this.onChanged,
-    required super.child,
-    this.suspended,
-  });
+  const _ReportSize({required this.onChanged, required super.child});
 
   final ValueChanged<double> onChanged;
-  final ValueListenable<bool>? suspended;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderReportSize(onChanged, suspended);
+      _RenderReportSize(onChanged);
 
   @override
   void updateRenderObject(
     BuildContext context,
     covariant _RenderReportSize renderObject,
   ) {
-    renderObject
-      ..onChanged = onChanged
-      ..suspended = suspended;
+    renderObject.onChanged = onChanged;
   }
 }
 
 class _RenderReportSize extends RenderProxyBox {
-  _RenderReportSize(this._onChanged, this._suspended);
+  _RenderReportSize(this._onChanged);
 
   ValueChanged<double> _onChanged;
-  ValueListenable<bool>? _suspended;
   double? _reported;
   double? _pending;
   bool _postFrameScheduled = false;
@@ -944,39 +925,12 @@ class _RenderReportSize extends RenderProxyBox {
     _onChanged = value;
   }
 
-  set suspended(ValueListenable<bool>? value) {
-    if (_suspended == value) return;
-    if (attached) _suspended?.removeListener(_onSuspendedChanged);
-    _suspended = value;
-    if (attached) _suspended?.addListener(_onSuspendedChanged);
-    _onSuspendedChanged();
-  }
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _suspended?.addListener(_onSuspendedChanged);
-  }
-
-  @override
-  void detach() {
-    _suspended?.removeListener(_onSuspendedChanged);
-    super.detach();
-  }
-
-  void _onSuspendedChanged() {
-    if (!attached || _suspended?.value == true) return;
-    final pending = _pending;
-    if (pending == null || pending == _reported) return;
-    _scheduleFlush();
-  }
-
   void _scheduleFlush() {
     if (_postFrameScheduled) return;
     _postFrameScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _postFrameScheduled = false;
-      if (!attached || _suspended?.value == true) return;
+      if (!attached) return;
       final height = _pending;
       if (height == null || height == _reported) return;
       _reported = height;
@@ -989,7 +943,6 @@ class _RenderReportSize extends RenderProxyBox {
     super.performLayout();
     final height = size.height;
     _pending = height;
-    if (_suspended?.value == true) return;
     if (_reported == height) return;
     // 布局阶段不能触发状态变更，推迟到帧末回调。
     _scheduleFlush();

@@ -371,6 +371,86 @@ void main() {
       expect(messages.first['role'], 'developer');
       expect(messages.first['content'], '补充规则');
     });
+
+    test('后台任务完成通知按 user 角色下发，避免思考模式跨轮校验上一轮纯文本回复的 reasoning_content', () async {
+      final payload = await buildCompletionsPayload(
+        request(
+          systemPrompt: '系统提示',
+          effort: ReasoningEffort.low,
+          messages: const [
+            ResolvedMessage(
+              role: ChatRole.user,
+              parts: [ResolvedText('跑后台任务')],
+            ),
+            ResolvedMessage(
+              role: ChatRole.assistant,
+              parts: [
+                ResolvedReasoning(
+                  '启动后台任务',
+                  providerData: {'field': 'reasoning_content'},
+                ),
+                ResolvedToolCall(
+                  callId: 'call_1',
+                  toolName: 'shell',
+                  arguments: {'command': 'sleep 60', 'background': true},
+                ),
+              ],
+            ),
+            ResolvedMessage(
+              role: ChatRole.tool,
+              parts: [ResolvedToolResult(callId: 'call_1', content: '已转入后台')],
+            ),
+            ResolvedMessage(
+              role: ChatRole.assistant,
+              parts: [
+                ResolvedReasoning(
+                  '告知用户已启动',
+                  providerData: {'field': 'reasoning_content'},
+                ),
+                ResolvedText('任务已在后台运行。'),
+              ],
+            ),
+            ResolvedMessage(
+              role: ChatRole.system,
+              runtimeContextSections: {'task_completion'},
+              parts: [
+                ResolvedText(
+                  '<phase_runtime_context section="task_completion">{}</phase_runtime_context>',
+                ),
+              ],
+            ),
+            ResolvedMessage(
+              role: ChatRole.system,
+              runtimeContextSections: {'tasks'},
+              parts: [
+                ResolvedText(
+                  '<phase_runtime_context section="tasks">[]</phase_runtime_context>',
+                ),
+              ],
+            ),
+          ],
+        ),
+        compat: const OpenAiCompat(
+          maxTokensField: 'max_tokens',
+          supportsDeveloperRole: false,
+          thinkingFormat: ThinkingFormat.deepseek,
+        ),
+      );
+      final messages = (payload['messages'] as List)
+          .cast<Map<String, dynamic>>();
+      final completionIndex = messages.indexWhere(
+        (m) => (m['content'] as String).contains('section="task_completion"'),
+      );
+      expect(completionIndex, greaterThan(0));
+      expect(messages[completionIndex]['role'], 'user');
+      // 最后一条 user 之后不再包含无 reasoning_content 的 assistant 消息。
+      final trailingAssistants = messages
+          .skip(completionIndex + 1)
+          .where((m) => m['role'] == 'assistant');
+      expect(trailingAssistants, isEmpty);
+      // 其他运行时上下文仍保持 system 角色。
+      expect(messages[completionIndex + 1]['role'], 'system');
+    });
   });
 }
 

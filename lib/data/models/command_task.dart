@@ -4,6 +4,9 @@ import 'workspace.dart';
 
 enum TaskCompletionDelivery { none, pending, delivered, suppressed }
 
+/// 后台任务进入 `cancelled` 终态时的触发来源。
+enum TaskStopSource { user, model, system }
+
 enum CommandTaskStatus {
   starting,
   running,
@@ -49,6 +52,7 @@ class CommandTask {
     this.exitCode,
     this.signal,
     this.error,
+    this.stoppedBy,
     this.stdoutBytes = 0,
     this.stderrBytes = 0,
     this.notifyOnCompletion = true,
@@ -71,6 +75,7 @@ class CommandTask {
   final int? exitCode;
   final int? signal;
   final String? error;
+  final TaskStopSource? stoppedBy;
   final int stdoutBytes;
   final int stderrBytes;
   final bool notifyOnCompletion;
@@ -83,6 +88,7 @@ class CommandTask {
     int? exitCode,
     int? signal,
     String? error,
+    TaskStopSource? stoppedBy,
     int? stdoutBytes,
     int? stderrBytes,
     TaskCompletionDelivery? completionDelivery,
@@ -103,6 +109,7 @@ class CommandTask {
     exitCode: exitCode ?? this.exitCode,
     signal: signal ?? this.signal,
     error: error ?? this.error,
+    stoppedBy: stoppedBy ?? this.stoppedBy,
     stdoutBytes: stdoutBytes ?? this.stdoutBytes,
     stderrBytes: stderrBytes ?? this.stderrBytes,
     notifyOnCompletion: notifyOnCompletion,
@@ -126,6 +133,7 @@ class CommandTask {
     'exitCode': exitCode,
     'signal': signal,
     'error': error,
+    if (stoppedBy != null) 'stoppedBy': stoppedBy!.name,
     'stdoutBytes': stdoutBytes,
     'stderrBytes': stderrBytes,
     'notifyOnCompletion': notifyOnCompletion,
@@ -155,6 +163,7 @@ class CommandTask {
     exitCode: json['exitCode'] as int?,
     signal: json['signal'] as int?,
     error: json['error'] as String?,
+    stoppedBy: _stopSourceFromName(json['stoppedBy'] as String?),
     stdoutBytes: json['stdoutBytes'] as int,
     stderrBytes: json['stderrBytes'] as int,
     // Tasks recorded before completion delivery was introduced stay quiet.
@@ -163,6 +172,14 @@ class CommandTask {
       json['completionDelivery'] as String? ?? 'none',
     ),
   );
+
+  static TaskStopSource? _stopSourceFromName(String? name) {
+    if (name == null) return null;
+    for (final value in TaskStopSource.values) {
+      if (value.name == name) return value;
+    }
+    return null;
+  }
 
   Map<String, dynamic> summary({
     bool fullCommand = false,
@@ -186,6 +203,7 @@ class CommandTask {
     'exitCode': ?exitCode,
     'signal': ?signal,
     'error': ?error,
+    if (stoppedBy != null) 'stoppedBy': stoppedBy!.name,
     'stdoutBytes': stdoutBytes,
     'stderrBytes': stderrBytes,
     'notifyOnCompletion': notifyOnCompletion,

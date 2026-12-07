@@ -116,7 +116,7 @@ Future<List<Map<String, dynamic>>> _completionsMessages(
       calls.isNotEmpty ||
       message.role == ChatRole.system) {
     messages.add({
-      'role': _roleFor(message.role, compat),
+      'role': _roleFor(message, compat),
       'content': _completionsContent(blocks),
       ...?reasoning,
       if (calls.isNotEmpty)
@@ -201,12 +201,19 @@ Object _completionsContent(List<Object> blocks) {
 String _systemRole(OpenAiCompat compat) =>
     compat.supportsDeveloperRole ? 'developer' : 'system';
 
-String _roleFor(ChatRole role, OpenAiCompat compat) => switch (role) {
-  ChatRole.system => _systemRole(compat),
-  ChatRole.user => 'user',
-  ChatRole.assistant => 'assistant',
-  ChatRole.tool => 'tool',
-};
+/// 后台任务完成通知用于唤醒新一轮续答，按 `user` 角色下发（与 Anthropic / Google 适配层一致）。
+/// 若沿用 `system` 角色，DeepSeek 等思考模式端点不会重置回合边界，会校验上一轮不含
+/// `tool_calls` 的最终 `assistant` 回复是否携带 `reasoning_content` 并返回 400。
+String _roleFor(ResolvedMessage message, OpenAiCompat compat) =>
+    switch (message.role) {
+      ChatRole.system =>
+        message.runtimeContextSections.contains('task_completion')
+            ? 'user'
+            : _systemRole(compat),
+      ChatRole.user => 'user',
+      ChatRole.assistant => 'assistant',
+      ChatRole.tool => 'tool',
+    };
 
 void _applyReasoningEffort(
   Map<String, dynamic> payload,

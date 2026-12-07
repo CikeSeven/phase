@@ -39,6 +39,7 @@ import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/context/context_preview.dart';
 import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/tasks/command_task_controller.dart';
+import 'package:phase/features/tasks/task_output_buffer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_secure_storage.dart';
@@ -350,6 +351,35 @@ class _PerfCommandTaskController extends CommandTaskController {
       ]),
       initialized: true,
       outputRevision: state.outputRevision + 1,
+    );
+  }
+
+  @override
+  Future<CommandTaskOutput> output(
+    String id, {
+    String? conversationId,
+    int? stdoutOffset,
+    int? stderrOffset,
+    int maxBytes = 12 * 1024,
+  }) async {
+    final current = state.tasks.firstWhere((task) => task.id == id);
+    const text = 'step 1/4 ok\nstep 2/4 compiling\nstep 3/4 linking';
+    return CommandTaskOutput(
+      current,
+      const TaskOutputPage(
+        text: text,
+        nextOffset: 47,
+        oldestOffset: 0,
+        totalBytes: 47,
+        truncated: false,
+      ),
+      const TaskOutputPage(
+        text: '',
+        nextOffset: 0,
+        oldestOffset: 0,
+        totalBytes: 0,
+        truncated: false,
+      ),
     );
   }
 }
@@ -768,9 +798,9 @@ void main() {
     container.read(activeConversationProvider.notifier).open(convId);
     await tester.pumpAndSettle();
 
-    // 确认后台任务折叠栏可见
-    final multiBar = find.byKey(const ValueKey('running-jobs-compact-multi'));
-    expect(multiBar, findsOneWidget);
+    // 确认工具条后台任务入口可见
+    final chip = find.byKey(const ValueKey('chat-background-tasks-chip'));
+    expect(chip, findsOneWidget);
 
     // 统计动画期间 ChatPage / ChatTranscript / MessageBubble 的 rebuild 次数
     var chatPageRebuilds = 0;
@@ -786,43 +816,40 @@ void main() {
     };
     addTearDown(() => debugOnRebuildDirtyWidget = previousOnBuild);
 
-    // 1) 点击展开后台任务并按 120Hz (8ms) 步进 30 帧测量
+    // 1) 点击入口弹出底板并按 120Hz (8ms) 步进 48 帧测量（覆盖 380ms 标准弹簧）
     final expandFrames = <double>[];
-    await tester.tap(multiBar);
-    for (var frame = 0; frame < 30; frame++) {
+    await tester.tap(chip);
+    for (var frame = 0; frame < 48; frame++) {
       final sw = Stopwatch()..start();
       await tester.pump(const Duration(milliseconds: 8));
       sw.stop();
       expandFrames.add(sw.elapsedMicroseconds / 1000.0);
     }
-    expect(find.text('后台任务 (6)'), findsOneWidget);
+    expect(find.text('6 个运行中'), findsOneWidget);
 
-    // 2) 点击收起并按 120Hz 步进 30 帧测量
-    final collapseFrames = <double>[];
-    await tester.tap(
-      find.byKey(const ValueKey('running-jobs-collapse-button')),
-    );
-    for (var frame = 0; frame < 30; frame++) {
-      final sw = Stopwatch()..start();
-      await tester.pump(const Duration(milliseconds: 8));
-      sw.stop();
-      collapseFrames.add(sw.elapsedMicroseconds / 1000.0);
-    }
-
-    // 2b) 二次展开 + 收起（验证复用离屏列表后无首次挂载尖峰）
+    // 2) 展开与收起首行并测量 120Hz 帧耗时
     final warmExpandFrames = <double>[];
-    await tester.tap(multiBar);
-    for (var frame = 0; frame < 30; frame++) {
+    await tester.tap(
+      find.byKey(const ValueKey('background-task-row-bg-task-0')),
+    );
+    for (var frame = 0; frame < 36; frame++) {
       final sw = Stopwatch()..start();
       await tester.pump(const Duration(milliseconds: 8));
       sw.stop();
       warmExpandFrames.add(sw.elapsedMicroseconds / 1000.0);
     }
-    await tester.tap(
-      find.byKey(const ValueKey('running-jobs-collapse-button')),
+    expect(
+      find.byKey(const ValueKey('background-task-terminal-bg-task-0')),
+      findsOneWidget,
     );
-    for (var frame = 0; frame < 30; frame++) {
+
+    final collapseFrames = <double>[];
+    await tester.tap(find.byTooltip('关闭'));
+    for (var frame = 0; frame < 36; frame++) {
+      final sw = Stopwatch()..start();
       await tester.pump(const Duration(milliseconds: 8));
+      sw.stop();
+      collapseFrames.add(sw.elapsedMicroseconds / 1000.0);
     }
 
     // 3) 模拟后台任务持续输出（20次 500ms flush），测量重建与帧耗时
@@ -831,7 +858,7 @@ void main() {
     debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
       if (builtOnce) {
         if (e.widget is MessageBubble) outputBubbleRebuilds++;
-        if (e.widget.runtimeType.toString().contains('RunningJobs')) {
+        if (e.widget.runtimeType.toString().contains('BackgroundTasks')) {
           outputPanelRebuilds++;
         }
       }
