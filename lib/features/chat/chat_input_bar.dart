@@ -15,11 +15,12 @@ import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
+import '../tasks/command_task_controller.dart';
 import 'attachment_chips.dart';
 import 'attachment_picker.dart';
+import 'background_tasks_chip.dart';
 import 'chat_controller.dart';
 import 'chat_input_surface.dart';
-import 'chat_running_jobs_panel.dart';
 import 'chat_send_button.dart';
 import 'context/context_usage_indicator.dart';
 import 'model_selection.dart';
@@ -30,10 +31,7 @@ enum _ComposerAction { camera, gallery, file, workspace }
 
 /// 文本与动作分层的输入栏；由页面 Scaffold 处理键盘位移。
 class ChatInputBar extends ConsumerStatefulWidget {
-  const ChatInputBar({this.onJobsExpansionActiveChanged, super.key});
-
-  /// 后台任务面板处于展开或过渡动画中时通知页面，暂停回传输入栏高度避免重排消息列表。
-  final ValueChanged<bool>? onJobsExpansionActiveChanged;
+  const ChatInputBar({super.key});
 
   @override
   ConsumerState<ChatInputBar> createState() => _ChatInputBarState();
@@ -109,6 +107,11 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       FocusScope.of(context).unfocus();
       _setPanelOpen(true);
     }
+  }
+
+  void _prepareBackgroundTasksSheet() {
+    FocusScope.of(context).unfocus();
+    if (_panelOpen) _setPanelOpen(false);
   }
 
   void _onDraftChanged() {
@@ -191,30 +194,53 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         child: const Icon(LucideIcons.plus, size: 21),
       ),
     );
+    final hasActiveTasks = ref.watch(
+      commandTaskControllerProvider.select(
+        (state) =>
+            countActiveConversationTasks(state.tasks, conversationId) > 0,
+      ),
+    );
+    final tasksChip = BackgroundTasksChip(
+      conversationId: conversationId,
+      onBeforeOpen: _prepareBackgroundTasksSheet,
+    );
     final mode = needsConfiguration
-        ? Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => context.push('/settings/providers'),
-              style: TextButton.styleFrom(
-                foregroundColor: selection.hasError ? qy.err : qy.accent,
+        ? Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: () => context.push('/settings/providers'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: selection.hasError ? qy.err : qy.accent,
+                    ),
+                    icon: Icon(
+                      selection.hasError
+                          ? LucideIcons.circleAlert
+                          : LucideIcons.slidersHorizontal,
+                      size: 16,
+                    ),
+                    label: Text(
+                      selection.hasError ? '检查配置' : '配置模型',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
               ),
-              icon: Icon(
-                selection.hasError
-                    ? LucideIcons.circleAlert
-                    : LucideIcons.slidersHorizontal,
-                size: 16,
-              ),
-              label: Text(
-                selection.hasError ? '检查配置' : '配置模型',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+              tasksChip,
+            ],
           )
         : Align(
             alignment: AlignmentDirectional.centerEnd,
-            child: PermissionModeMenu(submitting: _accepting),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                tasksChip,
+                Flexible(child: PermissionModeMenu(submitting: _accepting)),
+              ],
+            ),
           );
     final usage = ContextUsageIndicator(
       key: _contextUsageKey,
@@ -233,10 +259,14 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     final composerBody = LayoutBuilder(
       builder: (context, constraints) {
         final scaler = MediaQuery.textScalerOf(context);
+        final chipReserve = hasActiveTasks
+            ? math.max(44.0, 39 + scaler.scale(13) * 1.4)
+            : 0.0;
         // 大字窄屏将模式和圆环移到单独一行，不挤压发送与更多触区。
         final stacked =
             constraints.maxWidth <
             scaler.scale(14) * 5 +
+                chipReserve +
                 math.max(48, scaler.scale(ContextUsageIndicator.diameter) + 8) +
                 128 +
                 AppSpacing.s;
@@ -349,30 +379,14 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           AppSpacing.m,
           AppSpacing.m,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ValueListenableBuilder<bool>(
-              valueListenable: _focused,
-              builder: (context, isFocused, _) => ChatRunningJobsPanel(
-                conversationId: conversationId,
-                isInputFocused: isFocused,
-                onExpansionActiveChanged: widget.onJobsExpansionActiveChanged,
-              ),
-            ),
-            // 让输入表面接收外层最大高度约束，短视口或大字号键盘下由内部滚动承接不溢出。
-            Flexible(
-              child: RepaintBoundary(
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: _focused,
-                  child: composerBody,
-                  builder: (context, isFocused, child) =>
-                      ChatInputSurface(focused: isFocused, child: child!),
-                ),
-              ),
-            ),
-          ],
+        // 让输入表面接收外层最大高度约束，短视口或大字号键盘下由内部滚动承接不溢出。
+        child: RepaintBoundary(
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _focused,
+            child: composerBody,
+            builder: (context, isFocused, child) =>
+                ChatInputSurface(focused: isFocused, child: child!),
+          ),
         ),
       ),
     );
