@@ -46,7 +46,18 @@ class UbuntuFilesystemLayoutTest {
 
     @Test fun shellAndMcpKeepRawArgvAndArbitraryGuestCwdWithoutWorkspaceBind() {
         for (cwd in listOf("/sessions/a", "/sessions/b", "/root", "/services/mcp/server", "/missing")) {
-            val spec = LinuxProcessSpec("owner", "process", "/fixed/rootfs", "/bin/sh", listOf("-c", "cd /tmp && pwd"), cwd, emptyMap())
+            val spec = LinuxProcessSpec(
+                ownerId = "owner",
+                processId = "process",
+                rootfs = "/fixed/rootfs",
+                executable = "/bin/sh",
+                argv = listOf("-c", "cd /tmp && pwd"),
+                cwd = cwd,
+                environment = emptyMap(),
+                bindMounts = emptyList(),
+                useRootChroot = false,
+                enableAndroidBridge = false,
+            )
             val args = LinuxProcessHost.commandArguments(File("/libs"), File("/receipt"), File(spec.rootfs), spec)
             assertEquals(listOf("-b", "/dev", "-b", "/proc", "-w", cwd), args.subList(args.indexOf("-b"), args.indexOf("/usr/bin/env")))
             assertEquals(listOf("-i", "-C", cwd), args.subList(args.indexOf("/usr/bin/env") + 1, args.indexOf("/usr/bin/env") + 4))

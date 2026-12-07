@@ -86,7 +86,7 @@ class NativeExecutionTasksTest {
         started.await()
         tasks.end("run")
         assertEquals(ExecutionStatus.CANCELLED, result.await().status)
-        assertNull(tasks.runId)
+        assertFalse(tasks.contains("run"))
         assertEquals(ExecutionStatus.CANCELLED, tasks.execute(request()).status)
     }
 }

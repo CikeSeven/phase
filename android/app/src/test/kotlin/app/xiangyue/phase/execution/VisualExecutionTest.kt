@@ -112,7 +112,7 @@ class VisualExecutionTest {
             var sent = 0
             lateinit var tasks: NativeExecutionTasks
             tasks = NativeExecutionTasks(this, mapOf(ExecutionAction.PERFORM_GESTURES to NativeAction { request, _ ->
-                val batch = GestureBatch { tasks.checkpoint(request.toolCallId, it) }
+                val batch = GestureBatch { tasks.checkpoint(request.runId, request.toolCallId, it) }
                 batch.execute(plan(List(3) { tap }), {}, {
                     if (++sent == 2) { entered.complete(Unit); awaitCancellation() }
                     true
