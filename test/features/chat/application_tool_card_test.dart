@@ -385,10 +385,13 @@ void main() {
       tester.view.physicalSize = Size(width, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      // 失败后的补充思考会作为段内紧凑思考行（ThinkingPanel）与工具卡片同处一段；
+      // 段首思考只渲染为段头的「思考」链接，无法用来比对面板边缘。
       final stored = _record(
         'shell',
         args: {'command': 'echo done'},
-        result: {'stdout': 'done', 'stderr': '', 'exitCode': 0},
+        result: {'stdout': '', 'stderr': 'denied', 'exitCode': 1},
+        status: ToolCallStatus.failed,
       );
       await tester.pumpWidget(
         ProviderScope(
@@ -408,8 +411,8 @@ void main() {
                       role: ChatRole.assistant,
                       createdAt: DateTime(2026),
                       parts: const [
-                        ReasoningPart(publicText: '先执行命令'),
                         ToolCallPart(toolCallId: 'call'),
+                        ReasoningPart(publicText: '命令失败，换个办法'),
                       ],
                     ),
                   ),
@@ -419,6 +422,9 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      // 已收口的轮次默认把过程收进针脚行，展开后再比对。
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
       await tester.pumpAndSettle();
       final thinking = tester.getRect(find.byType(ThinkingPanel));
       final card = tester.getRect(find.byKey(const ValueKey('tool-card-call')));

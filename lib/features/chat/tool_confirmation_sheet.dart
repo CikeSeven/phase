@@ -12,15 +12,19 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/highlighted_code_text.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
+import '../tools/shell_command_highlighter.dart';
 import '../tools/tool_call_display.dart';
+import '../tools/tool_code_view.dart';
 import '../tools/tool_diff.dart';
 import '../tools/tool_diff_view.dart';
 import '../tools/tool_executor.dart';
 import '../tools/tool_presentation.dart';
+import 'chat_code_highlighter.dart';
 
 /// 确认面板的结果。
 enum ToolConfirmationOutcome {
@@ -283,9 +287,10 @@ class _ShellCommandCard extends StatelessWidget {
                                 color: qy.termPrompt,
                               ),
                             ),
-                            TextSpan(
-                              text: command,
-                              style: QiaoyueTypography.mono(
+                            ShellCommandHighlighter.render(
+                              context,
+                              command,
+                              QiaoyueTypography.mono(
                                 fontSize: 12.5,
                                 height: 19,
                                 color: qy.termInk,
@@ -464,14 +469,12 @@ class _FileOperationCard extends StatelessWidget {
               constraints: const BoxConstraints(maxHeight: 220),
               child: SingleChildScrollView(
                 primary: false,
-                padding: const EdgeInsets.all(12),
-                child: SelectableText(
-                  content,
-                  key: const ValueKey('tool-parameter-content'),
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12,
-                    height: 18,
-                    color: qy.ink,
+                child: SelectionArea(
+                  child: ToolCodeView(
+                    code: content,
+                    language: ChatCodeHighlighter.languageForPath(path),
+                    startLine: 1,
+                    textKey: const ValueKey('tool-parameter-content'),
                   ),
                 ),
               ),
@@ -490,6 +493,7 @@ class _FileOperationCard extends StatelessWidget {
                   primary: false,
                   child: ToolDiffView(
                     lines: toolEditDiff(edits.cast<Map<String, dynamic>>()),
+                    language: ChatCodeHighlighter.languageForPath(path),
                   ),
                 ),
               )
@@ -707,14 +711,26 @@ class _CodeParameterBlock extends StatelessWidget {
             child: SingleChildScrollView(
               primary: false,
               padding: const EdgeInsets.all(12),
-              child: SelectableText(
-                value,
-                key: ValueKey('tool-parameter-$name'),
-                style: QiaoyueTypography.mono(
-                  fontSize: 12,
-                  height: 18,
-                  color: qy.ink,
-                ),
+              child: SelectionArea(
+                child: () {
+                  final style = QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 18,
+                    color: qy.ink,
+                  );
+                  // 请求头 / 正文多为 JSON，按内容识别着色；识别不到保持纯文本。
+                  return HighlightedCodeText(
+                    value,
+                    key: ValueKey('tool-parameter-$name'),
+                    style: style,
+                    highlightSpan: ChatCodeHighlighter.highlight(
+                      context,
+                      language: null,
+                      code: value,
+                      style: style,
+                    ),
+                  );
+                }(),
               ),
             ),
           ),

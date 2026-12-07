@@ -15,6 +15,7 @@ import '../../../core/widgets/app_expansion.dart';
 import '../../../core/widgets/app_linear_progress_indicator.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/content_expansion_notification.dart';
+import '../../../core/widgets/highlighted_code_text.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
@@ -25,33 +26,13 @@ import '../chat/tool_confirmation_host.dart';
 import '../content/content_toolbox.dart';
 import '../web_search/web_tool_result_view.dart';
 import 'tool_call_display.dart';
+import 'tool_code_view.dart';
 import 'tool_diff.dart';
 import 'tool_diff_view.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
+import 'tool_search_panel.dart';
 import 'tool_terminal_panel.dart';
-
-/// 包装带高亮 TextSpan 的 Text 组件，同时保留 Text.data 满足无障碍访问。
-class HighlightedCodeText extends Text {
-  const HighlightedCodeText(
-    super.data, {
-    required this.highlightSpan,
-    super.key,
-    super.style,
-  });
-
-  final InlineSpan highlightSpan;
-
-  @override
-  Widget build(BuildContext context) {
-    return RichText(
-      text: highlightSpan,
-      textScaler: MediaQuery.textScalerOf(context),
-      selectionRegistrar: SelectionContainer.maybeOf(context),
-      selectionColor: DefaultSelectionStyle.of(context).selectionColor,
-    );
-  }
-}
 
 /// 巧月工具卡片：支持收起单行（36dp）、行内展开、抬升运行/确认卡（圆角 14）三种形态，
 /// 按 18+ 工具类型渲染对应专用面板。
@@ -336,41 +317,6 @@ class _ToolCardState extends State<ToolCard>
       }
     }
     return null;
-  }
-
-  static String _detectLanguageFromPath(String path) {
-    final cleanPath = path.split('?').first.split('#').first;
-    final filename = cleanPath.split('/').last.toLowerCase();
-    if (filename == 'dockerfile') return 'dockerfile';
-    if (filename == 'makefile' || filename == 'cmakelists.txt') {
-      return 'makefile';
-    }
-    if (filename == '.gitignore' || filename == '.env') return 'bash';
-    final dot = cleanPath.lastIndexOf('.');
-    if (dot != -1 && dot < cleanPath.length - 1) {
-      final ext = cleanPath.substring(dot + 1).toLowerCase();
-      return switch (ext) {
-        'py' || 'pyw' => 'python',
-        'dart' => 'dart',
-        'js' || 'mjs' || 'cjs' || 'jsx' => 'javascript',
-        'ts' || 'mts' || 'cts' || 'tsx' => 'typescript',
-        'json' || 'jsonc' || 'json5' => 'json',
-        'yaml' || 'yml' || 'lock' => 'yaml',
-        'sh' || 'bash' || 'zsh' => 'bash',
-        'rs' => 'rust',
-        'go' => 'go',
-        'c' || 'h' => 'c',
-        'cpp' || 'cc' || 'cxx' || 'hpp' => 'cpp',
-        'java' || 'gradle' => 'java',
-        'kt' || 'kts' => 'kotlin',
-        'sql' => 'sql',
-        'html' || 'htm' || 'xml' || 'svg' => 'xml',
-        'md' => 'markdown',
-        'css' || 'scss' => 'css',
-        _ => ext,
-      };
-    }
-    return 'shell';
   }
 
   String _rightStatusText(
@@ -1044,10 +990,15 @@ class _ToolCardState extends State<ToolCard>
         ? segments.sublist(0, segments.length - 1).join('/')
         : '';
     final hasDiff = display.diff != null;
-    final lang = path.isEmpty ? null : _detectLanguageFromPath(path);
+    final lang = path.isEmpty
+        ? null
+        : ChatCodeHighlighter.languageForPath(path);
     final failed = record.status == ToolCallStatus.failed;
     final isStorageError = record.errorCode == 'storageError';
     final output = display.output ?? '';
+    final readPage = record.toolName == 'read_file' && !hasDiff
+        ? _ReadFilePage.parse(output, record.arguments['offset'])
+        : null;
 
     if (failed && !hasDiff) {
       return Container(
@@ -1167,8 +1118,31 @@ class _ToolCardState extends State<ToolCard>
                 ),
                 if (hasDiff && (_diffAdded > 0 || _diffRemoved > 0)) ...[
                   const SizedBox(width: 8),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '+$_diffAdded',
+                          style: TextStyle(color: qy.addInk),
+                        ),
+                        const TextSpan(text: ' '),
+                        TextSpan(
+                          text: '−$_diffRemoved',
+                          style: TextStyle(color: qy.delInk),
+                        ),
+                      ],
+                    ),
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11.5,
+                      height: 16,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ] else if (readPage?.rangeLabel case final range?) ...[
+                  const SizedBox(width: 8),
                   Text(
-                    '+$_diffAdded −$_diffRemoved',
+                    range,
                     style: QiaoyueTypography.mono(
                       fontSize: 11.5,
                       height: 16,
@@ -1207,7 +1181,11 @@ class _ToolCardState extends State<ToolCard>
                             style: TextStyle(fontSize: 12, color: qy.ink2),
                           ),
                         )
-                      : ToolDiffView(lines: display.diff!, language: lang),
+                      : ToolDiffView(
+                          lines: display.diff!,
+                          language: lang,
+                          showLineNumbers: record.toolName == 'write_file',
+                        ),
                 ),
               ),
             )
@@ -1221,28 +1199,22 @@ class _ToolCardState extends State<ToolCard>
                   key: PageStorageKey('tool-output-${record.id}'),
                   controller: _outputController,
                   primary: false,
-                  padding: const EdgeInsets.all(12),
                   child: SelectionArea(
-                    child: () {
-                      final style = QiaoyueTypography.mono(
-                        fontSize: 12,
-                        height: 19,
-                        color: qy.ink,
-                      );
-                      final span = _highlightedSpan(
-                        context,
-                        text: output,
-                        language: lang,
-                        baseStyle: style,
-                        isCall: false,
-                      );
-                      return HighlightedCodeText(
-                        output,
-                        key: ValueKey('tool-result-${record.id}'),
-                        highlightSpan: span,
-                        style: style,
-                      );
-                    }(),
+                    child: readPage != null && readPage.content.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(
+                              '（空文件）',
+                              key: ValueKey('tool-result-${record.id}'),
+                              style: TextStyle(fontSize: 12, color: qy.ink2),
+                            ),
+                          )
+                        : ToolCodeView(
+                            code: readPage?.content ?? output,
+                            language: lang,
+                            startLine: readPage?.startLine,
+                            textKey: ValueKey('tool-result-${record.id}'),
+                          ),
                   ),
                 ),
               ),
@@ -1418,9 +1390,6 @@ class _ToolCardState extends State<ToolCard>
     ToolCallRecord record,
     ToolCallDisplay display,
   ) {
-    final qy = context.qy;
-    final pattern = (record.arguments['pattern'] as String?) ?? '';
-    final scope = (record.arguments['path'] as String?) ?? '.';
     final output = display.output ?? '';
     if (record.status == ToolCallStatus.failed) {
       return _buildErrorBanner(context, output.isEmpty ? '搜索失败' : output);
@@ -1428,111 +1397,14 @@ class _ToolCardState extends State<ToolCard>
     if (output.isEmpty && ToolPresentation.isInFlight(record.status)) {
       return _buildRunningPlaceholder(record);
     }
-    final lines = output
-        .split('\n')
-        .where((l) => l.trim().isNotEmpty)
-        .take(40)
-        .toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (pattern.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: qy.halo,
-                  borderRadius: AppRadius.tagAll,
-                ),
-                child: Text(
-                  pattern,
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12,
-                    height: 16,
-                    fontWeight: FontWeight.w600,
-                    color: qy.accent,
-                  ),
-                ),
-              ),
-            Text(
-              '$scope · ${lines.length} 处匹配',
-              style: TextStyle(
-                fontSize: 12,
-                color: qy.ink2,
-                fontFeatures: QiaoyueTypography.tabularFeatures,
-              ),
-            ),
-          ],
-        ),
-        if (lines.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Container(
-            decoration: BoxDecoration(
-              color: qy.code,
-              borderRadius: AppRadius.innerAll,
-              border: Border.all(color: qy.line),
-            ),
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: ListView.separated(
-              shrinkWrap: true,
-              primary: false,
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              itemCount: lines.length,
-              separatorBuilder: (_, _) => const QiaoyueDashedDivider(),
-              itemBuilder: (_, i) => Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                child: _highlightPatternText(
-                  lines[i],
-                  pattern,
-                  QiaoyueTypography.mono(
-                    fontSize: 12,
-                    height: 18,
-                    color: qy.ink,
-                  ),
-                  qy,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _highlightPatternText(
-    String line,
-    String pattern,
-    TextStyle baseStyle,
-    QiaoyueColors qy,
-  ) {
-    if (pattern.isEmpty) return Text(line, style: baseStyle);
-    final idx = line.toLowerCase().indexOf(pattern.toLowerCase());
-    if (idx < 0) return Text(line, style: baseStyle);
-    return Text.rich(
-      TextSpan(
-        style: baseStyle,
-        children: [
-          if (idx > 0) TextSpan(text: line.substring(0, idx)),
-          TextSpan(
-            text: line.substring(idx, idx + pattern.length),
-            style: baseStyle.copyWith(
-              backgroundColor: qy.halo,
-              color: qy.accent,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          if (idx + pattern.length < line.length)
-            TextSpan(text: line.substring(idx + pattern.length)),
-        ],
-      ),
+    final args = record.arguments;
+    return ToolSearchPanel(
+      findFiles: record.toolName == 'find',
+      pattern: (args['pattern'] as String?) ?? '',
+      scope: (args['path'] as String?) ?? '.',
+      output: output,
+      ignoreCase: args['ignoreCase'] == true,
+      literal: args['literal'] == true,
     );
   }
 
@@ -1635,15 +1507,7 @@ class _ToolCardState extends State<ToolCard>
                 primary: false,
                 padding: const EdgeInsets.all(10),
                 child: SelectionArea(
-                  child: Text(
-                    output,
-                    key: ValueKey('tool-result-${record.id}'),
-                    style: QiaoyueTypography.mono(
-                      fontSize: 12,
-                      height: 18,
-                      color: failed ? qy.err : qy.ink,
-                    ),
-                  ),
+                  child: _buildHttpBody(context, record, output, failed),
                 ),
               ),
             ),
@@ -1652,6 +1516,52 @@ class _ToolCardState extends State<ToolCard>
               padding: const EdgeInsets.all(12),
               child: _buildRunningPlaceholder(record),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// 响应回执首行是 `HTTP 200…` 状态摘要，其余为正文：正文按内容识别
+  /// JSON / XML / HTML 并着色，状态行退为次要色（失败时为赭色）。
+  Widget _buildHttpBody(
+    BuildContext context,
+    ToolCallRecord record,
+    String output,
+    bool failed,
+  ) {
+    final qy = context.qy;
+    final style = QiaoyueTypography.mono(
+      fontSize: 12,
+      height: 18,
+      color: qy.ink,
+    );
+    final key = ValueKey('tool-result-${record.id}');
+    final newline = output.indexOf('\n');
+    if (!output.startsWith('HTTP ') || newline < 0) {
+      return Text(
+        output,
+        key: key,
+        style: style.copyWith(color: failed ? qy.err : qy.ink),
+      );
+    }
+    final body = output.substring(newline + 1);
+    return HighlightedCodeText(
+      output,
+      key: key,
+      style: style,
+      highlightSpan: TextSpan(
+        style: style,
+        children: [
+          TextSpan(
+            text: output.substring(0, newline + 1),
+            style: TextStyle(color: failed ? qy.err : qy.ink2),
+          ),
+          ChatCodeHighlighter.highlight(
+            context,
+            language: null,
+            code: body,
+            style: style,
+          ),
         ],
       ),
     );
@@ -2464,4 +2374,36 @@ Future<void> _copy(BuildContext context, String text, String label) async {
   ScaffoldMessenger.maybeOf(context)
     ?..hideCurrentSnackBar()
     ..showSnackBar(buildAppSnackBar(content: Text(feedback)));
+}
+
+/// read_file 文本回执的展示投影：正文与 `[第 a–b 行；…]` 页脚分离，
+/// 页脚折算为顶栏行范围，正文按首行行号显示行号列。
+class _ReadFilePage {
+  const _ReadFilePage(this.content, this.startLine, this.rangeLabel);
+
+  static final _footer = RegExp(r'\n\n\[第 (\d+)–(\d+) 行；([^\]\n]*)\]$');
+
+  final String content;
+  final int startLine;
+  final String? rangeLabel;
+
+  /// 无页脚（旧记录或非文本结果）时整段视为正文，行号取调用参数 `offset`。
+  static _ReadFilePage parse(String output, Object? offset) {
+    final match = _footer.firstMatch(output);
+    if (match == null) {
+      return _ReadFilePage(
+        output,
+        offset is int && offset > 0 ? offset : 1,
+        null,
+      );
+    }
+    final first = int.parse(match.group(1)!);
+    final last = int.parse(match.group(2)!);
+    final more = !match.group(3)!.startsWith('已到结尾');
+    return _ReadFilePage(
+      output.substring(0, match.start),
+      first,
+      last < first ? null : '$first–$last 行${more ? ' · 未完' : ''}',
+    );
+  }
 }

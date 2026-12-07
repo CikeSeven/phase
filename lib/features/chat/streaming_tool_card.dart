@@ -7,9 +7,12 @@ import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_expansion.dart';
+import '../../core/widgets/highlighted_code_text.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/message_part.dart';
+import '../tools/tool_code_view.dart';
 import '../tools/tool_presentation.dart';
+import 'chat_code_highlighter.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
 
@@ -344,19 +347,41 @@ class _StreamingToolCardState extends State<StreamingToolCard> {
                   horizontal: 12,
                   vertical: 10,
                 ),
-                child: Text(
-                  call.previewText,
-                  key: ValueKey('streaming-tool-preview-${call.id}'),
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12,
-                    height: 19,
-                    color: qy.ink,
-                  ),
-                ),
+                child: _buildPreviewText(context, call),
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 文件写入 / 编辑的尾部预览按目标路径语言着色；自然语言长文本保持纯文本。
+  /// 预览文本逐帧变化，着色不写入共享缓存。
+  Widget _buildPreviewText(BuildContext context, StreamingToolCall call) {
+    final qy = context.qy;
+    final key = ValueKey('streaming-tool-preview-${call.id}');
+    if (!StreamingToolCall.isFileWriteTool(call.toolName)) {
+      return Text(
+        call.previewText,
+        key: key,
+        style: QiaoyueTypography.mono(fontSize: 12, height: 19, color: qy.ink),
+      );
+    }
+    final style = ToolCodeView.codeStyle(qy);
+    final target = call.target;
+    return HighlightedCodeText(
+      call.previewText,
+      key: key,
+      style: style,
+      highlightSpan: ChatCodeHighlighter.highlight(
+        context,
+        language: target == null || target.isEmpty
+            ? null
+            : ChatCodeHighlighter.languageForPath(target),
+        code: call.previewText,
+        style: style,
+        cache: false,
       ),
     );
   }
