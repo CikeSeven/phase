@@ -1,8 +1,8 @@
-/// 聊天输入框「穿针」动效物理与稀疏编辑状态引擎。
+/// 聊天输入框「穿针 / 剪线」动效物理与稀疏编辑状态引擎。
 ///
 /// 输入：文本与选区快照（[TextEditingValue]）、聚焦状态、帧步长 `dt`、
-/// 视口量测坐标（光标落点、自然高度、针脚与拆线起点）及减少动态效果偏好。
-/// 输出：活跃入场字列表、退场抽线残影列表、光标/高度/针脚/尾迹弹簧位置、
+/// 视口量测坐标（光标落点、自然高度与针脚起点）及减少动态效果偏好。
+/// 输出：活跃入场字列表、剪线退场残影列表、光标/高度/针脚/尾迹弹簧位置、
 /// 光标闪烁透明度与占位提示插值进度。
 /// 副作用：无；不持有 Ticker、Timer 或 BuildContext，由外层组件统一驱动生命周期。
 library;
@@ -50,6 +50,7 @@ final class ChatInputMotionEngine {
 
   double _clockMs = 0;
   int _nextId = 1;
+  int _nextGhostSeq = 1;
 
   // 连续输入（一针）实线丝线状态。
   bool _burstOn = false;
@@ -57,10 +58,6 @@ final class ChatInputMotionEngine {
   int? _burstStartGhostId;
   bool _threadRetracting = false;
   bool _burstTimerNeedsReset = false;
-
-  // 回针拆线（虚线）状态。
-  bool _ripOn = false;
-  double _ripLeft = 0;
 
   // 占位文案线性渐隐与右移进度（1 = 完全显示，0 = 隐藏）。
   double _placeholder = 1.0;
@@ -91,8 +88,6 @@ final class ChatInputMotionEngine {
   int? get burstStartOffset => _burstStartOffset;
   int? get burstStartGhostId => _burstStartGhostId;
   bool get threadRetracting => _threadRetracting;
-  bool get ripOn => _ripOn;
-  double get ripLeft => _ripLeft;
   double get placeholderOpacity => _placeholder;
   double get placeholderOffsetX =>
       (1 - _placeholder) * StitchInputMotionSpec.placeholderSlideOffset;
@@ -138,7 +133,6 @@ final class ChatInputMotionEngine {
       _burstStartOffset = null;
       _burstStartGhostId = null;
       _threadRetracting = false;
-      _ripOn = false;
       _dirty = false;
       caretX.snap(caretX.target);
       caretY.snap(caretY.target);
@@ -262,7 +256,6 @@ final class ChatInputMotionEngine {
       _entering.clear();
       _ghosts.clear();
       _heldComposing = TextRange.empty;
-      _ripOn = false;
       endBurst();
       if (_reducedMotion) {
         _placeholder = next.text.isEmpty ? 1.0 : 0.0;
@@ -362,8 +355,6 @@ final class ChatInputMotionEngine {
   void applyMeasuredGeometry({
     required double targetCaretX,
     required double targetCaretY,
-    required bool ripActive,
-    required double ripStartX,
     double? burstStartX,
     bool burstMissing = false,
   }) {
@@ -396,9 +387,6 @@ final class ChatInputMotionEngine {
       caretY.target = targetCaretY;
     }
 
-    _ripOn = !_reducedMotion && ripActive;
-    _ripLeft = ripStartX;
-
     if (_burstOn) {
       if (burstMissing) {
         cancelBurstSilently();
@@ -406,16 +394,6 @@ final class ChatInputMotionEngine {
         threadX.snap(burstStartX);
       }
     }
-  }
-
-  /// 光标处紧邻左侧连续残影中最左端残影的 id（无残影返回 null）。
-  int? leftmostGhostIdBeforeCaret() {
-    if (_ghosts.isEmpty || !isSelectionCollapsed) return null;
-    final caretOff = selectionExtent;
-    for (final ghost in _ghosts) {
-      if (ghost.anchorOffset == caretOff) return ghost.id;
-    }
-    return null;
   }
 
   void _pruneExpired() {
@@ -484,50 +462,39 @@ final class ChatInputMotionEngine {
       }
     }
 
-    // 3. 为本次删除的文本生成抽线残影（有界上限，输入法替换候选不产生残影）。
+    // 3. 为本次删除的文本生成剪线残影（单次上限 24 字，自光标侧向行首侧错峰；输入法替换不产生残影）。
     final newGhosts = <StitchDeletingGhost>[];
     int? burstKilledGhostId;
     final isComposingReplace = prevComp.isValid && ins.isNotEmpty;
     if (del > 0 && !isComposingReplace) {
-      // 超大选区删除只切片末尾有界区间再拆字素，避免对上万字执行整段拆字与对象分配。
-      const fastBulkCodeUnitThreshold =
-          StitchInputMotionSpec.maxFullBulkAnimateChars * 4;
-      final bool fastBulkDelete = del > fastBulkCodeUnitThreshold;
-      final int sliceStart;
-      if (fastBulkDelete) {
-        var s = end - StitchInputMotionSpec.maxBulkDeleteGhosts * 4;
-        if (s < p) s = p;
-        if (s > p && s < end) {
-          final cu = prevText.codeUnitAt(s);
-          if (cu >= 0xDC00 && cu <= 0xDFFF) s++;
-        }
-        sliceStart = s;
-      } else {
-        sliceStart = p;
-      }
+      // 超大选区删除仅自尾部回扫有界窗口，避免对上万字整段拆字与对象分配。
+      final sliceStart = _boundedDeleteTailStart(prevText, p, end);
       final deletedSlice = prevText.substring(sliceStart, end);
       final units = _splitAnimatableUnits(deletedSlice, baseOffset: sliceStart);
-      final startIndex =
-          fastBulkDelete ||
-              units.length > StitchInputMotionSpec.maxFullBulkAnimateChars
-          ? math.max(
-              0,
-              units.length - StitchInputMotionSpec.maxBulkDeleteGhosts,
-            )
-          : 0;
-      for (var i = startIndex; i < units.length; i++) {
-        final unit = units[i];
-        if (unit.ch == '\n') continue;
+      final animatable = <_TextUnit>[];
+      for (final unit in units) {
+        if (unit.ch == '\n' || unit.ch == '\r' || unit.ch == '\r\n') continue;
         final wasHeld =
             _heldComposing.isValid &&
             unit.offset >= _heldComposing.start &&
             unit.offset < _heldComposing.end;
         if (wasHeld) continue;
+        animatable.add(unit);
+      }
+      final startIndex =
+          animatable.length > StitchInputMotionSpec.maxBulkDeleteGhosts
+          ? animatable.length - StitchInputMotionSpec.maxBulkDeleteGhosts
+          : 0;
+      final count = animatable.length - startIndex;
+      final step = stitchDeleteStaggerStep(count);
+      for (var k = 0; k < count; k++) {
+        final unit = animatable[startIndex + k];
         final ghost = StitchDeletingGhost(
           id: _nextId++,
+          seq: _nextGhostSeq++,
           anchorOffset: p,
           ch: unit.ch,
-          deadMs: _clockMs,
+          deadMs: _clockMs + step * (count - 1 - k),
         );
         if (_burstStartOffset != null && unit.offset == _burstStartOffset) {
           burstKilledGhostId = ghost.id;
@@ -846,6 +813,29 @@ final class ChatInputMotionEngine {
       return TextRange.empty;
     }
     return range;
+  }
+
+  /// 在删除区间 `[p, end)` 内自尾部回扫，确保单次拆字扫描严格 O(1) 且不因尾随换行漏掉有效字。
+  static int _boundedDeleteTailStart(String text, int p, int end) {
+    const maxNonNewlineCodeUnits =
+        StitchInputMotionSpec.maxBulkDeleteGhosts * 16;
+    const maxTotalScanCodeUnits = 4096;
+    if (end - p <= maxNonNewlineCodeUnits) return p;
+    final floor = math.max(p, end - maxTotalScanCodeUnits);
+    var nonNewline = 0;
+    var s = end;
+    while (s > floor && nonNewline < maxNonNewlineCodeUnits) {
+      s--;
+      final cu = text.codeUnitAt(s);
+      if (cu != 0x0A && cu != 0x0D) {
+        nonNewline++;
+      }
+    }
+    if (s > p && s < end) {
+      final cu = text.codeUnitAt(s);
+      if (cu >= 0xDC00 && cu <= 0xDFFF) s++;
+    }
+    return s;
   }
 
   static List<_TextUnit> _splitAnimatableUnits(

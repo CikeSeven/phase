@@ -21,8 +21,14 @@ import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/chat_input_bar.dart';
 import 'package:phase/features/chat/context/context_preview.dart';
 import 'package:phase/features/chat/model_selection.dart';
+import 'package:phase/features/settings/input_text_animation_controller.dart';
 import 'package:phase/features/tasks/command_task_controller.dart';
 import 'package:phase/features/tasks/task_output_buffer.dart';
+
+class _FixedInputTextAnimation extends InputTextAnimationController {
+  @override
+  bool build() => true;
+}
 
 class _FixedModelSelection extends ModelSelection {
   _FixedModelSelection(this._value);
@@ -676,6 +682,9 @@ void main() {
             ),
           ),
           contextPreviewProvider.overrideWith((_, _) async => null),
+          inputTextAnimationControllerProvider.overrideWith(
+            _FixedInputTextAnimation.new,
+          ),
           modelSelectionProvider.overrideWith(
             () => _FixedModelSelection(selection),
           ),
@@ -818,6 +827,9 @@ void main() {
             ),
           ),
           contextPreviewProvider.overrideWith((_, _) async => null),
+          inputTextAnimationControllerProvider.overrideWith(
+            _FixedInputTextAnimation.new,
+          ),
           modelSelectionProvider.overrideWith(
             () => _FixedModelSelection(selection),
           ),

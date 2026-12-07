@@ -259,6 +259,24 @@ class SettingsStorage {
     return _prefs.setString(_themeModeKey, mode.name);
   }
 
+  static const _inputTextAnimationKey = 'input_text_animation_v1';
+
+  /// 聊天输入框文字输入与删除动效开关；默认开启。
+  bool readInputTextAnimationEnabled() =>
+      _prefs.getBool(_inputTextAnimationKey) ?? true;
+
+  Future<void> writeInputTextAnimationEnabled(bool enabled) async {
+    try {
+      if (!await _prefs.setBool(_inputTextAnimationKey, enabled)) {
+        throw const StorageFailure('输入框文字动画设置保存失败');
+      }
+    } on Failure {
+      rethrow;
+    } on Object {
+      throw const StorageFailure('输入框文字动画设置保存失败');
+    }
+  }
+
   static const _lastProfileIdKey = 'last_profile_id';
   static const _lastModelKey = 'last_model';
   static const _lastReasoningEffortKey = 'last_reasoning_effort';

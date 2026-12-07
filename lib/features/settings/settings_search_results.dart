@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/error/failure.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_elastic_switch.dart';
+import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../chat/chat_providers.dart';
 import '../../../data/models/permission_mode.dart';
@@ -16,6 +19,7 @@ import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
 import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
+import 'input_text_animation_controller.dart';
 
 /// 设置搜索态的结果区：跨全部设置项与动态配置项检索，支持同义词与茜色高亮。
 ///
@@ -52,8 +56,32 @@ class SettingsSearchResults extends ConsumerWidget {
     ['skills', '技能', '文档', '资源'],
     ['记忆', '长期记忆', '偏好', 'memory'],
     ['图像', '图片', '视频', '生图', '媒体', 'image', 'video'],
+    ['动画', '动效', '文字动画', '输入框', '输入', '删除', '穿针', '剪线', 'animation', 'motion'],
     ['关于', '版本', '许可', '开源'],
   ];
+
+  Future<void> _toggleInputTextAnimation(
+    BuildContext context,
+    WidgetRef ref,
+    bool next,
+  ) async {
+    try {
+      await ref
+          .read(inputTextAnimationControllerProvider.notifier)
+          .setEnabled(next);
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '输入框文字动画设置保存失败',
+            ),
+          ),
+        );
+    }
+  }
 
   List<String> _expandTerms(String raw) {
     final normalized = raw.trim().toLowerCase();
@@ -77,6 +105,9 @@ class SettingsSearchResults extends ConsumerWidget {
     final webSearch = ref.watch(webSearchControllerProvider).value?.settings;
     final defaultPermissionMode = ref.watch(
       defaultPermissionModeControllerProvider,
+    );
+    final inputTextAnimationEnabled = ref.watch(
+      inputTextAnimationControllerProvider,
     );
 
     final entries = <_SearchEntry>[
@@ -258,6 +289,31 @@ class SettingsSearchResults extends ConsumerWidget {
         keywords: ['外观', '主题', '浅色', '深色', '跟随系统'],
         route: '/settings/appearance',
       ),
+      _SearchEntry(
+        icon: LucideIcons.textCursorInput,
+        title: '输入框文字动画',
+        breadcrumb: '设置 › 通用 · 当前：${inputTextAnimationEnabled ? '已开启' : '已关闭'}',
+        keywords: const [
+          '输入框文字动画',
+          '文字动画',
+          '输入框',
+          '输入',
+          '删除',
+          '动画',
+          '动效',
+          '穿针',
+          '剪线',
+          '通用',
+        ],
+        trailing: AppElasticSwitch(
+          value: inputTextAnimationEnabled,
+          onChanged: (next) =>
+              unawaited(_toggleInputTextAnimation(context, ref, next)),
+        ),
+        onTap: () => unawaited(
+          _toggleInputTextAnimation(context, ref, !inputTextAnimationEnabled),
+        ),
+      ),
       const _SearchEntry(
         icon: LucideIcons.info,
         title: '关于相月',
@@ -364,6 +420,7 @@ class _SearchEntry {
     required this.breadcrumb,
     required this.keywords,
     this.route,
+    this.trailing,
     this.onTap,
   }) : assert(route != null || onTap != null);
 
@@ -372,6 +429,7 @@ class _SearchEntry {
   final String breadcrumb;
   final List<String> keywords;
   final String? route;
+  final Widget? trailing;
   final VoidCallback? onTap;
 }
 
@@ -437,7 +495,8 @@ class _SearchResultRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
+              entry.trailing ??
+                  Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
             ],
           ),
         ),
