@@ -109,22 +109,25 @@ void main() {
     expect(keys.values, isEmpty);
   });
 
-  test('拒绝在 URL 和普通配置中写入鉴权，以及覆盖协议头', () async {
-    for (final endpoint in [
-      'https://user:secret@mcp.test',
-      'https://mcp.test/?token=secret',
-    ]) {
-      await expectLater(
-        repository.save(profile.copyWith(endpoint: endpoint)),
-        throwsA(isA<OperationFailure>()),
-      );
-    }
+  test('拒绝在 URL userinfo 写入鉴权及覆盖协议头；允许查询参数并在展示脱敏', () async {
+    await expectLater(
+      repository.save(
+        profile.copyWith(endpoint: 'https://user:secret@mcp.test'),
+      ),
+      throwsA(isA<OperationFailure>()),
+    );
     await expectLater(
       repository.save(profile, headers: {'Authorization': 'secret'}),
       throwsA(isA<OperationFailure>()),
     );
     expect(keys.values, isEmpty);
     expect(await repository.list(), isEmpty);
+
+    final withQuery = await repository.save(
+      profile.copyWith(endpoint: 'https://mcp.test/sse?api_key=abc&region=cn'),
+    );
+    expect(withQuery.endpoint, 'https://mcp.test/sse?api_key=abc&region=cn');
+    expect(redactedMcpEndpoint(withQuery.endpoint), 'https://mcp.test/sse');
   });
 
   McpServerProfile stdioProfile({McpStdioCommand? command}) => McpServerProfile(
@@ -211,13 +214,15 @@ void main() {
     expect(McpServerProfile.fromJson(reset.toJson()).command!.cwd, isNull);
   });
 
-  test('stdio 校验拒绝相对路径、非法环境名与同名双份变量', () async {
-    await expectLater(
-      repository.save(
-        stdioProfile(command: const McpStdioCommand(executable: 'node')),
+  test('stdio 允许命令名（如 npx/node），但拒绝非法环境名与同名双份变量', () async {
+    final bare = await repository.save(
+      stdioProfile(
+        command: const McpStdioCommand(executable: 'npx', args: ['-y', 'demo']),
       ),
-      throwsA(isA<OperationFailure>()),
     );
+    expect(bare.command?.executable, 'npx');
+    await repository.delete(bare.id);
+
     await expectLater(
       repository.save(
         stdioProfile(

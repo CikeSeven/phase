@@ -1,22 +1,28 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/memory_entry.dart';
+import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/permission_mode.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/models/tool_permission.dart';
 import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
+import 'package:phase/data/repositories/mcp_server_repository.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
 import 'package:phase/data/repositories/skill_repository.dart';
-import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/context/read_history_tool.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
+import 'package:phase/features/mcp/manage_mcp_tool.dart';
+import 'package:phase/features/mcp/mcp_connections.dart';
+import 'package:phase/features/mcp/mcp_management_service.dart';
+import 'package:phase/features/mcp/mcp_proxy_tools.dart';
+import 'package:phase/features/mcp/mcp_runtime.dart';
 import 'package:phase/features/memory/memory_tools.dart';
+import 'package:phase/features/skills/manage_skill_tool.dart';
 import 'package:phase/features/skills/read_skill_tool.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_permission_policy.dart';
 import 'package:phase/features/tools/tool_registry.dart';
-import 'package:phase/features/workspace/prepare_skill_tool.dart';
-import 'package:phase/features/workspace/workspace_files.dart';
 
 import '../../support/fake_channel_driver.dart';
 import 'tool_loop_harness.dart';
@@ -139,31 +145,63 @@ void main() {
     expect(full.reason, contains('放行'));
   });
 
-  test('Skill 复制按文件写入确认；读取与记忆遵循模式，不能遗留助手 ask', () async {
+  test('Skill 与 MCP 管理工具按 action 分级判定；只读工具放行、写操作在审批模式询问', () async {
     final h = await ToolLoopHarness.create(registry: ToolRegistry([]));
     final assistants = await h.container.read(
       assistantRepositoryProvider.future,
     );
     final assistant = await assistants.ensureDefault();
     final skills = await h.container.read(skillRepositoryProvider.future);
-    final workspaceRepo = await h.container.read(
-      workspaceRepositoryProvider.future,
+    final mcpRepo = await h.container.read(mcpServerRepositoryProvider.future);
+    final connections = McpConnections();
+    addTearDown(connections.close);
+    final mcpService = McpManagementService(
+      repository: mcpRepo,
+      assistants: assistants,
+      connections: connections,
     );
-    final workspace = await workspaceRepo.create('fixture');
+
     final reader = ReadSkillTool(
-      skills: const [],
-      repository: skills,
+      loadRepository: () async => skills,
       assistants: assistants,
       assistantId: assistant.id,
     );
-    final copy = PrepareSkillTool(
-      reader,
-      await workspaceRepo.snapshot(workspace.id),
-      WorkspaceFiles(workspaceRepo),
+    final manageSkill = ManageSkillTool(
+      loadRepository: () async => skills,
+      assistants: assistants,
+      assistantId: assistant.id,
+    );
+    final manageMcp = ManageMcpTool(
+      loadService: () async => mcpService,
+      assistantId: assistant.id,
+    );
+    final mcpSearch = McpSearchTool(
+      McpRunRuntime(
+        run: AgentRun(
+          id: 'run',
+          conversationId: 'conv',
+          inputMessageId: 'msg',
+          assistantId: assistant.id,
+          createdAt: DateTime(2026),
+          configuration: const RunConfiguration(
+            connection: RunConnection(
+              profileId: 'p',
+              protocol: 'openaiCompletions',
+              baseUrl: 'https://example.test',
+              requiresKey: false,
+            ),
+            modelSelection: ModelSelection(profileId: 'p', modelId: 'm'),
+            systemPrompt: '',
+          ),
+        ),
+        repository: mcpRepo,
+        assistants: assistants,
+        connections: connections,
+      ),
     );
     final tools = [
       reader,
-      copy,
+      mcpSearch,
       ReadHistoryTool(
         await h.conversations(),
         await h.container.read(toolCallRepositoryProvider.future),
@@ -179,12 +217,71 @@ void main() {
         ),
     ];
     for (final tool in tools) {
-      final mutating = tool == copy || (tool is MemoryTool && tool.write);
+      final mutating = tool is MemoryTool && tool.write;
       expect(
         policyForMode(PermissionMode.basic, tool),
         mutating ? ToolPolicy.ask : ToolPolicy.allow,
       );
       expect(policyForMode(PermissionMode.fullAccess, tool), ToolPolicy.allow);
+    }
+
+    // manage_skill: list 在审批模式自动放行，create/delete/import_github 询问。
+    expect(
+      evaluateToolPermission(
+        mode: PermissionMode.basic,
+        tool: manageSkill,
+        arguments: const {'action': 'list'},
+        snapshotPolicy: ToolPolicy.ask,
+      ).policy,
+      ToolPolicy.allow,
+    );
+    for (final action in ['create', 'update', 'delete', 'import_github']) {
+      expect(
+        evaluateToolPermission(
+          mode: PermissionMode.basic,
+          tool: manageSkill,
+          arguments: {'action': action, 'name': 'demo'},
+          snapshotPolicy: ToolPolicy.ask,
+        ).policy,
+        ToolPolicy.ask,
+        reason: 'manage_skill $action in basic',
+      );
+      expect(
+        evaluateToolPermission(
+          mode: PermissionMode.fullAccess,
+          tool: manageSkill,
+          arguments: {'action': action, 'name': 'demo'},
+          snapshotPolicy: ToolPolicy.allow,
+        ).policy,
+        ToolPolicy.allow,
+        reason: 'manage_skill $action in fullAccess',
+      );
+    }
+
+    // manage_mcp: list/test/request_secrets 在审批模式放行（request_secrets 自带交互安全底板），写操作询问。
+    for (final action in ['list', 'test', 'request_secrets']) {
+      expect(
+        evaluateToolPermission(
+          mode: PermissionMode.basic,
+          tool: manageMcp,
+          arguments: {'action': action},
+          snapshotPolicy: ToolPolicy.ask,
+        ).policy,
+        ToolPolicy.allow,
+        reason: 'manage_mcp $action in basic',
+      );
+    }
+    for (final action in ['add', 'update', 'remove', 'import_json']) {
+      expect(
+        evaluateToolPermission(
+          mode: PermissionMode.basic,
+          tool: manageMcp,
+          arguments: {'action': action, 'name': 'srv'},
+          snapshotPolicy: ToolPolicy.ask,
+        ).policy,
+        ToolPolicy.ask,
+        reason: 'manage_mcp $action in basic',
+      );
     }
   });
 }

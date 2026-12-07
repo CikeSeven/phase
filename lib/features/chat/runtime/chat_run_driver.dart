@@ -177,6 +177,7 @@ class ChatRunDriver implements AgentLoopHost {
         cancellation: _cancellation,
         confirm: _confirmToolCall,
         waitForUser: _waitForUser,
+        requestMcpSecrets: _execution.requestSecretInput,
         onConfirmationRelaxed: _execution.approvePending,
       );
       if (_permissionMode != _run.configuration.mode) {
@@ -420,13 +421,29 @@ class ChatRunDriver implements AgentLoopHost {
       }
     }
     await _modeSync.catchError((Object _) {});
-    final permissionChanges = RuntimeContextPart.changes(
+    final refreshedRun = await _tools?.refreshExtensionsIfNeeded(
+      _run,
+      _permissionMode,
+    );
+    if (refreshedRun != null) {
+      _run = await _runs.updateConfiguration(
+        _run.id,
+        refreshedRun.configuration,
+      );
+      _models?.updateRun(_run);
+    }
+    final runtimeChanges = RuntimeContextPart.changes(
       thread.branch
           .where((message) => message.role == ChatRole.system)
           .expand((message) => message.parts),
-      [permissionRuntimeContextPart(_permissionMode)],
+      [
+        permissionRuntimeContextPart(_permissionMode),
+        if (refreshedRun != null)
+          ...contextRuntimeParts(_run.configuration)
+              .where((part) => part.section == 'skills'),
+      ],
     );
-    if (permissionChanges.isNotEmpty) {
+    if (runtimeChanges.isNotEmpty) {
       _cancellation.throwIfCancelled();
       final message = ChatMessage(
         id: generateId(),
@@ -434,7 +451,7 @@ class ChatRunDriver implements AgentLoopHost {
         parentId: thread.currentMessageId,
         runId: _run.id,
         role: ChatRole.system,
-        parts: permissionChanges,
+        parts: runtimeChanges,
         createdAt: DateTime.now(),
       );
       await _repository.appendMessage(message);

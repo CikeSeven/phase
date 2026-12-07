@@ -47,6 +47,10 @@ class McpStdioClient extends McpClient {
   bool _leaseReleased = false;
   Future<void>? _ownerRelease;
 
+  /// 最近捕获的 stderr 尾部（有界），供连接测试和 AI 自排查展示。
+  String get stderrTail =>
+      utf8.decode(_stderrTail, allowMalformed: true).trim();
+
   @override
   Future<Map<String, dynamic>> exchange(
     int id,
@@ -138,13 +142,18 @@ class McpStdioClient extends McpClient {
           unawaited(_terminate());
         }
       });
+      final rawExe = command.executable.trim();
+      final launchExecutable = rawExe.startsWith('/') ? rawExe : '/usr/bin/env';
+      final launchArgv = rawExe.startsWith('/')
+          ? command.args
+          : [rawExe, ...command.args];
       final process = await driver.start(
         LinuxProcessSpec(
           ownerId: owner,
           processId: generateId(),
           rootfs: rootfs,
-          executable: command.executable,
-          argv: command.args,
+          executable: launchExecutable,
+          argv: launchArgv,
           cwd: command.cwd ?? UbuntuFilesystemLayout.mcpGuestPath(profile.id),
           environment: environment,
           // 长连接不设累计时限与总输出上限；帧级限制由本客户端执行。

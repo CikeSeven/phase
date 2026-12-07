@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:convert';
 
+import '../tools/extension_tool_presentation.dart';
 import 'streaming_tool_call.dart';
 
 /// 增量式工具 JSON 参数扫描器：在流式接收期间均摊 O(1) 提取展示所需的轻量信息。
@@ -29,6 +30,11 @@ class StreamingToolArgumentScanner {
   final StringBuffer _method = StringBuffer();
   final StringBuffer _pattern = StringBuffer();
   final StringBuffer _skillId = StringBuffer();
+  final StringBuffer _name = StringBuffer();
+  final StringBuffer _action = StringBuffer();
+  final StringBuffer _server = StringBuffer();
+  final StringBuffer _tool = StringBuffer();
+  final StringBuffer _query = StringBuffer();
   final StringBuffer _relativePath = StringBuffer();
   final StringBuffer _firstQuery = StringBuffer();
 
@@ -121,8 +127,14 @@ class StreamingToolArgumentScanner {
     final method = _normalizeSingleLine(_method);
     final pattern = _normalizeSingleLine(_pattern);
     final skillId = _normalizeSingleLine(_skillId);
+    final name = _normalizeSingleLine(_name);
+    final action = _normalizeSingleLine(_action);
+    final server = _normalizeSingleLine(_server);
+    final tool = _normalizeSingleLine(_tool);
+    final query = _normalizeSingleLine(_query);
     final relativePath = _normalizeSingleLine(_relativePath);
     final firstQuery = _normalizeSingleLine(_firstQuery);
+    final skillTarget = name ?? skillId;
     return switch (toolName) {
       'write_file' || 'edit_file' || 'read_file' || 'list_files' => path,
       'grep' || 'find' => pattern,
@@ -134,12 +146,27 @@ class StreamingToolArgumentScanner {
       },
       'web_fetch' => url,
       'web_search' => firstQuery,
-      'read_skill' => switch ((skillId, relativePath)) {
-        (final String id, final String rel) => '$id / $rel',
-        (final String id, null) => id,
+      'read_skill' => switch ((skillTarget, relativePath)) {
+        (final String id, final String rel) when rel != 'SKILL.md' =>
+          '$id / $rel',
+        (final String id, _) => id,
         _ => null,
       },
-      'prepare_skill' => skillId,
+      'manage_skill' => _formatStreamingActionTarget(
+        action == null ? null : manageSkillActionShortLabel(action),
+        name ?? (url == null ? null : shortenGitHubUrl(url)) ?? path,
+      ),
+      'manage_mcp' => _formatStreamingActionTarget(
+        action == null ? null : manageMcpActionShortLabel(action),
+        name ?? server,
+      ),
+      'mcp_search' => query ?? server,
+      'mcp_call' => switch ((server, tool)) {
+        (final String s, final String t) => '$s · $t',
+        (final String s, null) => s,
+        (null, final String t) => t,
+        _ => null,
+      },
       _ => null,
     };
   }
@@ -213,6 +240,11 @@ class StreamingToolArgumentScanner {
         'method' => _TrackedField.method,
         'pattern' => _TrackedField.pattern,
         'skillId' => _TrackedField.skillId,
+        'name' => _TrackedField.name,
+        'action' => _TrackedField.action,
+        'server' => _TrackedField.server,
+        'tool' => _TrackedField.tool,
+        'query' => _TrackedField.query,
         'relativePath' => _TrackedField.relativePath,
         'content' => _TrackedField.content,
         'prompt' => _TrackedField.prompt,
@@ -329,6 +361,26 @@ class StreamingToolArgumentScanner {
         if (_skillId.length < _maxShortFieldChars) {
           _skillId.writeCharCode(codeUnit);
         }
+      case _TrackedField.name:
+        if (_name.length < _maxShortFieldChars) {
+          _name.writeCharCode(codeUnit);
+        }
+      case _TrackedField.action:
+        if (_action.length < 64) {
+          _action.writeCharCode(codeUnit);
+        }
+      case _TrackedField.server:
+        if (_server.length < _maxShortFieldChars) {
+          _server.writeCharCode(codeUnit);
+        }
+      case _TrackedField.tool:
+        if (_tool.length < _maxShortFieldChars) {
+          _tool.writeCharCode(codeUnit);
+        }
+      case _TrackedField.query:
+        if (_query.length < _maxShortFieldChars) {
+          _query.writeCharCode(codeUnit);
+        }
       case _TrackedField.relativePath:
         if (_relativePath.length < _maxShortFieldChars) {
           _relativePath.writeCharCode(codeUnit);
@@ -369,6 +421,11 @@ class StreamingToolArgumentScanner {
     return -1;
   }
 
+  static String? _formatStreamingActionTarget(String? action, String? target) {
+    if (action != null && target != null) return '$action · $target';
+    return action ?? target;
+  }
+
   static String? _normalizeSingleLine(StringBuffer buffer) {
     if (buffer.isEmpty) return null;
     final normalized = buffer
@@ -407,6 +464,11 @@ enum _TrackedField {
   method,
   pattern,
   skillId,
+  name,
+  action,
+  server,
+  tool,
+  query,
   relativePath,
   firstQuery,
   content,

@@ -23,7 +23,10 @@ import '../tools/tool_code_view.dart';
 import '../tools/tool_diff.dart';
 import '../tools/tool_diff_view.dart';
 import '../tools/tool_executor.dart';
+import '../tools/tool_manage_mcp_panel.dart';
+import '../tools/tool_mcp_proxy_panel.dart';
 import '../tools/tool_presentation.dart';
+import '../tools/tool_skill_panel.dart';
 import 'chat_code_highlighter.dart';
 
 /// 确认面板的结果。
@@ -212,6 +215,19 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
       ),
       'write_file' || 'edit_file' => _FileOperationCard(record: record),
       'http_request' => _HttpRequestCard(record: record),
+      'manage_skill' => ToolManageSkillPanel(
+        record: record,
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'manage_mcp' => ToolManageMcpPanel(
+        record: record,
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'mcp_call' => ToolMcpCallPanel(
+        record: record,
+        output: '',
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
       _ => _GenericParameterList(record: record),
     };
   }

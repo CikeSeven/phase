@@ -4,68 +4,88 @@ import 'dart:convert';
 import '../../../core/error/failure.dart';
 import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
+import '../../../data/models/chat_request.dart';
 import '../../../data/models/command_channel.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/memory_entry.dart';
+import '../../../data/models/model_selection.dart';
 import '../../../data/models/permission_mode.dart';
-import '../../../data/models/tool_permission.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
+import '../../../data/models/web_search_settings.dart';
 import '../../../data/models/workspace.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
-import '../../../data/repositories/mcp_server_repository.dart';
-import '../../../data/repositories/memory_repository.dart';
 import '../../../data/repositories/image_generation_repository.dart';
+import '../../../data/repositories/mcp_server_repository.dart';
 import '../../../data/repositories/media_generation_repository.dart';
-import '../../../data/repositories/video_generation_repository.dart';
+import '../../../data/repositories/memory_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
-import '../../../data/repositories/workspace_repository.dart';
+import '../../../data/repositories/video_generation_repository.dart';
 import '../../../data/repositories/web_search_repository.dart';
-import '../../../data/models/web_search_settings.dart';
-import '../../web_search/web_tools.dart';
-import '../context/context_configuration.dart';
-import '../context/read_history_tool.dart';
-import '../chat_operation.dart';
+import '../../../data/repositories/workspace_repository.dart';
 import '../../commands/android_shell_tool.dart';
 import '../../commands/command_channel_driver.dart';
 import '../../execution/channel_driver.dart';
-import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
+import '../../execution/execution_controller.dart';
 import '../../execution/platform_tools.dart';
 import '../../execution/shizuku_display_tool.dart';
 import '../../execution/task_activity.dart';
 import '../../execution/visual_tools.dart';
 import '../../execution/wait_for_user_tool.dart';
 import '../../image_generation/image_generation_tool.dart';
-import '../../video_generation/video_generation_tool.dart';
+import '../../mcp/manage_mcp_tool.dart';
 import '../../mcp/mcp_connections.dart';
+import '../../mcp/mcp_management_service.dart';
+import '../../mcp/mcp_proxy_tools.dart';
 import '../../mcp/mcp_runtime.dart';
 import '../../memory/memory_tools.dart';
+import '../../skills/manage_skill_tool.dart';
 import '../../skills/read_skill_tool.dart';
+import '../../tasks/command_task_controller.dart';
+import '../../tasks/task_tools.dart';
+import '../../tools/search_tools.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_executor.dart';
 import '../../tools/tool_permission_policy.dart';
 import '../../tools/tool_presentation.dart';
-import '../../tools/search_tools.dart';
+import '../../video_generation/video_generation_tool.dart';
+import '../../web_search/web_tools.dart';
 import '../../workspace/install_tool.dart';
-import '../../workspace/prepare_skill_tool.dart';
 import '../../workspace/process_driver.dart';
 import '../../workspace/shell_tool.dart';
 import '../../workspace/workspace_files.dart';
 import '../../workspace/workspace_search.dart';
-import '../../tasks/command_task_controller.dart';
-import '../../tasks/task_tools.dart';
-import '../../../data/models/chat_request.dart';
+import '../chat_operation.dart';
+import '../context/context_configuration.dart';
+import '../context/read_history_tool.dart';
 
 const _environmentTools = {'shell', 'install_packages', 'grep', 'find'};
 
 bool workspaceToolAvailable(String name, WorkspaceSnapshot? workspace) =>
     workspace?.linuxAvailable == true;
+
+bool shouldUseMcpProxy(
+  McpToolExposureMode mode,
+  List<McpServerEntry> activeEntries,
+) {
+  final totalTools = activeEntries.fold<int>(
+    0,
+    (sum, entry) => sum + entry.tools.length,
+  );
+  if (totalTools == 0) return false;
+  return switch (mode) {
+    McpToolExposureMode.proxy => true,
+    McpToolExposureMode.direct => false,
+    McpToolExposureMode.auto => totalTools > mcpAutoProxyThreshold,
+  };
+}
 
 String toolActivity(Tool tool, Map<String, dynamic> arguments) {
   if (tool.source.kind != ToolSourceKind.mcp) {
@@ -142,6 +162,7 @@ class ChatToolCatalog {
     this.webSearch,
     this.permissionRules = const [],
   });
+
   final ToolRegistry registry;
   final List<ToolSnapshot> snapshots;
   final Set<String> enabledTools;
@@ -153,7 +174,8 @@ class ChatToolCatalog {
   List<ToolDefinition> get definitions => [
     ...registry.definitionsFor(enabledTools, policies, includeDenied: true),
     for (final snapshot in snapshots)
-      if (snapshot.source.kind == ToolSourceKind.mcp)
+      if (snapshot.source.kind == ToolSourceKind.mcp &&
+          enabledTools.contains(snapshot.name))
         SnapshotToolDefinition(snapshot),
   ]..sort((a, b) => a.name.compareTo(b.name));
 }
@@ -181,6 +203,7 @@ class ChatToolRuntimeFactory {
     this.videoGeneration,
     this.tasks,
   });
+
   final ToolRegistry builtIns;
   final WebSearchRepository? web;
   final ImageGenerationRepository? imageGeneration;
@@ -201,12 +224,38 @@ class ChatToolRuntimeFactory {
   final McpConnections Function() connections;
   final Future<List<CommandChannelSnapshot>> Function() commandSnapshots;
 
+  Future<McpManagementService> _loadMcpService() async => McpManagementService(
+    repository: await loadMcpServers(),
+    assistants: assistants,
+    connections: connections(),
+    loadWorkspaces: loadWorkspaces,
+  );
+
+  bool get _includeExtensionManagement =>
+      builtIns.byName('system_info') != null;
+
   List<Tool> _agentTools({
     required String? assistantId,
     required MemoryScope scope,
     required String inputMessageId,
+    RequestMcpSecrets? requestMcpSecrets,
+    void Function()? onExtensionsMutated,
   }) => [
     ReadHistoryTool(conversations, calls),
+    if (_includeExtensionManagement) ...[
+      ManageSkillTool(
+        loadRepository: loadSkills,
+        assistants: assistants,
+        assistantId: assistantId,
+        onMutated: onExtensionsMutated,
+      ),
+      ManageMcpTool(
+        loadService: _loadMcpService,
+        assistantId: assistantId,
+        requestSecrets: requestMcpSecrets,
+        onMutated: onExtensionsMutated,
+      ),
+    ],
     if (scope != MemoryScope.disabled)
       for (final write in [false, true])
         MemoryTool(
@@ -219,15 +268,14 @@ class ChatToolRuntimeFactory {
         ),
   ];
 
-  Future<ReadSkillTool?> _skillTool(
+  ReadSkillTool? _skillTool(
     List<SkillSnapshot> snapshots,
     String? assistantId,
     WorkspaceSnapshot? workspace,
-  ) async {
+  ) {
     if (snapshots.isEmpty) return null;
     return ReadSkillTool(
-      skills: snapshots,
-      repository: await loadSkills(),
+      loadRepository: loadSkills,
       assistants: assistants,
       assistantId: assistantId,
       linuxAvailable: workspace?.executable == true,
@@ -297,6 +345,33 @@ class ChatToolRuntimeFactory {
       ?await _generationTool(videoGeneration, VideoGenerationTool.new),
   ];
 
+  List<ToolSnapshot> _dedupDirectMcpSnapshots(
+    List<McpServerEntry> activeEntries,
+  ) {
+    final used = <String>{};
+    final result = <ToolSnapshot>[];
+    for (final entry in activeEntries) {
+      for (final raw in entry.tools) {
+        var snap = raw;
+        if (!used.add(snap.name)) {
+          final fallback = mcpToolName(
+            entry.profile.id,
+            snap.source.originalName,
+          );
+          used.add(fallback);
+          snap = ToolSnapshot(
+            name: fallback,
+            description: snap.description,
+            inputSchema: snap.inputSchema,
+            source: snap.source,
+          );
+        }
+        result.add(snap);
+      }
+    }
+    return result;
+  }
+
   Future<ChatToolCatalog> catalog({
     required String? assistantId,
     required String inputMessageId,
@@ -316,9 +391,51 @@ class ChatToolRuntimeFactory {
             VideoGenerationTool.toolName,
           })
         : const <Tool>[];
-    final workspaces = workspace == null ? null : await loadWorkspaces();
     final skill = supportsTools
-        ? await _skillTool(skillSnapshots, assistantId, workspace)
+        ? _skillTool(skillSnapshots, assistantId, workspace)
+        : null;
+    final entries = supportsTools && mcpServerIds.isNotEmpty
+        ? await (await loadMcpServers()).list()
+        : const <McpServerEntry>[];
+    final activeMcpEntries = [
+      for (final entry in entries)
+        if (mcpServerIds.contains(entry.profile.id) &&
+            entry.profile.enabled &&
+            !entry.profile.deleting &&
+            entry.tools.isNotEmpty)
+          entry,
+    ];
+    final useProxy = shouldUseMcpProxy(
+      settings.readMcpToolExposureMode(),
+      activeMcpEntries,
+    );
+    final proxyPreviewRuntime = useProxy
+        ? McpRunRuntime(
+            run: AgentRun(
+              id: 'preview',
+              conversationId: 'preview',
+              assistantId: assistantId,
+              inputMessageId: inputMessageId,
+              configuration: RunConfiguration(
+                connection: const RunConnection(
+                  profileId: 'preview',
+                  protocol: 'openai',
+                  baseUrl: '',
+                  requiresKey: false,
+                ),
+                modelSelection: const ModelSelection(
+                  profileId: 'preview',
+                  modelId: 'preview',
+                ),
+                systemPrompt: '',
+              ),
+              createdAt: DateTime.now(),
+            ),
+            repository: await loadMcpServers(),
+            assistants: assistants,
+            connections: connections(),
+            initialEntries: activeMcpEntries,
+          )
         : null;
     final registry = ToolRegistry([
       if (supportsTools)
@@ -338,8 +455,10 @@ class ChatToolRuntimeFactory {
         else
           tool,
       ?skill,
-      if (skill != null && workspace?.executable == true)
-        PrepareSkillTool(skill, workspace!, WorkspaceFiles(workspaces!)),
+      if (proxyPreviewRuntime != null) ...[
+        McpSearchTool(proxyPreviewRuntime),
+        McpCallTool(proxyPreviewRuntime),
+      ],
     ]);
     final enabled = supportsTools
         ? {for (final tool in registry.tools) tool.name}
@@ -351,17 +470,13 @@ class ChatToolRuntimeFactory {
           (!supportsImages &&
               (name == 'capture_screen' || virtualDisplayTools.contains(name))),
     );
-    final entries = supportsTools && mcpServerIds.isNotEmpty
-        ? await (await loadMcpServers()).list()
-        : const <McpServerEntry>[];
+    final directMcpSnapshots = useProxy
+        ? const <ToolSnapshot>[]
+        : _dedupDirectMcpSnapshots(activeMcpEntries);
     final snapshots = <ToolSnapshot>[
       for (final tool in registry.tools)
         if (enabled.contains(tool.name)) tool.snapshot,
-      for (final entry in entries)
-        if (mcpServerIds.contains(entry.profile.id) &&
-            entry.profile.enabled &&
-            !entry.profile.deleting)
-          ...entry.tools,
+      ...directMcpSnapshots,
     ];
     final fixedEnabled = {for (final snapshot in snapshots) snapshot.name};
     return ChatToolCatalog(
@@ -373,22 +488,13 @@ class ChatToolRuntimeFactory {
       policies: supportsTools
           ? {
               ...policiesForMode(mode, registry.tools),
-              for (final snapshot in snapshots)
-                if (snapshot.source.kind == ToolSourceKind.mcp)
-                  snapshot.name: mode == PermissionMode.basic
-                      ? ToolPolicy.ask
-                      : ToolPolicy.allow,
+              for (final snapshot in directMcpSnapshots)
+                snapshot.name: mode == PermissionMode.basic
+                    ? ToolPolicy.ask
+                    : ToolPolicy.allow,
             }
           : const {},
-      mcpServers: [
-        for (final entry in entries)
-          if (snapshots.any(
-            (tool) =>
-                tool.source.kind == ToolSourceKind.mcp &&
-                tool.source.id == entry.profile.id,
-          ))
-            entry.profile,
-      ],
+      mcpServers: [for (final entry in activeMcpEntries) entry.profile],
     );
   }
 
@@ -399,6 +505,7 @@ class ChatToolRuntimeFactory {
     required Future<ToolDecision> Function(ToolConfirmationRequest) confirm,
     required Future<void> Function(ToolContext, String, RunCancellation)
     waitForUser,
+    RequestMcpSecrets? requestMcpSecrets,
     void Function(String runId, String toolCallId)? onConfirmationRelaxed,
   }) async {
     final config = run.configuration;
@@ -413,29 +520,54 @@ class ChatToolRuntimeFactory {
     final generationTools = await _generationTools(
       generationRevisions.keys.toSet(),
     );
-    final mcp = config.mcpServers.isEmpty
-        ? null
-        : McpRunRuntime(
-            run: run,
-            repository: await loadMcpServers(),
-            assistants: assistants,
-            connections: connections(),
-          );
+
+    final useProxyInitially = config.enabledTools.contains(
+      McpSearchTool.toolName,
+    );
+    McpRunRuntime? mcp;
+    if (config.mcpServers.isNotEmpty) {
+      final mcpRepo = await loadMcpServers();
+      List<McpServerEntry>? initialEntries;
+      if (useProxyInitially) {
+        final serverIds = {for (final s in config.mcpServers) s.id};
+        initialEntries = [
+          for (final entry in await mcpRepo.list())
+            if (serverIds.contains(entry.profile.id) &&
+                entry.profile.enabled &&
+                !entry.profile.deleting)
+              entry,
+        ];
+      }
+      mcp = McpRunRuntime(
+        run: run,
+        repository: mcpRepo,
+        assistants: assistants,
+        connections: connections(),
+        initialEntries: initialEntries,
+      );
+    }
+
     final binding = config.workspace;
     final workspaces = binding == null ? null : await loadWorkspaces();
     final files = workspaces == null ? null : WorkspaceFiles(workspaces);
-    final skill = await _skillTool(config.skills, run.assistantId, binding);
+    final skill = _skillTool(config.skills, run.assistantId, binding);
     final commandDriver = config.commandChannels.isEmpty ? null : commands();
     if (commandDriver != null) {
       await commandDriver.setEnabled(settings.readCommandChannels().channels);
     }
     final processDriver = binding?.executable != true ? null : processes();
-    final registry = ToolRegistry([
+
+    late final ChatToolRuntime runtime;
+    void markDirty() => runtime.markExtensionsDirty();
+
+    final baseTools = <Tool>[
       if (config.supportsTools)
         ..._agentTools(
           assistantId: run.assistantId,
           scope: config.memoryScope,
           inputMessageId: run.inputMessageId,
+          requestMcpSecrets: requestMcpSecrets,
+          onExtensionsMutated: markDirty,
         ),
       ..._channelTools(config.commandChannels, workspace: binding),
       for (final tool in generationTools)
@@ -471,11 +603,18 @@ class ChatToolRuntimeFactory {
           repository: workspaces,
           driver: processDriver,
         ),
-      if (binding?.executable == true && skill != null)
-        PrepareSkillTool(skill, binding!, files!),
-      ...?mcp?.tools(),
+    ];
+
+    final registry = ToolRegistry([
+      ...baseTools,
+      if (mcp != null && useProxyInitially) ...[
+        McpSearchTool(mcp),
+        McpCallTool(mcp),
+      ] else if (mcp != null)
+        ...mcp.tools(),
       ?skill,
     ]);
+
     final executor = ToolExecutor(
       permissionMode: config.mode,
       permissionRules: config.permissionRules,
@@ -542,19 +681,13 @@ class ChatToolRuntimeFactory {
             await tool.currentPolicy() == ToolPolicy.deny) {
           return ToolPolicy.deny;
         }
-        if (tool is ReadSkillTool &&
-            await tool.currentPolicy() == ToolPolicy.deny) {
-          return ToolPolicy.deny;
-        }
-        if (tool is PrepareSkillTool &&
-            await tool.currentPolicy() == ToolPolicy.deny) {
-          return ToolPolicy.deny;
-        }
         if (tool.source.kind != ToolSourceKind.mcp) {
           return ToolPolicy.allow;
         }
-        await mcp!.checkAvailable(tool.snapshot);
-        return mcp.currentPolicy(tool.snapshot);
+        final activeMcp = runtime.mcp;
+        if (activeMcp == null) return ToolPolicy.deny;
+        await activeMcp.checkAvailable(tool.snapshot);
+        return activeMcp.currentPolicy(tool.snapshot);
       },
       prepareChannel: (tool, arguments) async {
         execution.updateActivity(
@@ -583,37 +716,164 @@ class ChatToolRuntimeFactory {
         }
       },
     );
-    return ChatToolRuntime(
-      run,
-      registry,
-      executor,
-      mcp,
-      processDriver,
-      workspaces,
-      tasks?.call(),
+
+    runtime = ChatToolRuntime(
+      run: run,
+      registry: registry,
+      executor: executor,
+      baseTools: baseTools,
+      factory: this,
+      mcp: mcp,
+      processDriver: processDriver,
+      workspaces: workspaces,
+      tasks: tasks?.call(),
     );
+    return runtime;
   }
 }
 
-/// 每次驱动独立持有连接、停止监听及执行器；批准不会跨驱动继承。
+/// 每次驱动独立持有连接、停止监听及执行器；支持同轮热刷新 Skill 与 MCP 扩展。
 class ChatToolRuntime {
-  ChatToolRuntime(
-    this.run,
-    this.registry,
-    this.executor,
+  ChatToolRuntime({
+    required this.run,
+    required this.registry,
+    required this.executor,
+    List<Tool> baseTools = const [],
+    this._factory,
     this.mcp,
     this.processDriver,
-    this.workspaces, [
+    this.workspaces,
     this.tasks,
-  ]);
-  final AgentRun run;
-  final ToolRegistry registry;
+  }) : _baseTools = List.unmodifiable(baseTools);
+
+  AgentRun run;
+  ToolRegistry registry;
   final ToolExecutor executor;
-  final McpRunRuntime? mcp;
+  final List<Tool> _baseTools;
+  final ChatToolRuntimeFactory? _factory;
+  McpRunRuntime? mcp;
   final ProcessDriver? processDriver;
   final WorkspaceRepository? workspaces;
   final CommandTaskController? tasks;
   StreamSubscription<String>? _processStops;
+  bool _extensionsDirty = false;
+
+  void markExtensionsDirty() {
+    _extensionsDirty = true;
+  }
+
+  /// 若本轮执行过 `manage_skill` / `manage_mcp`，在下一步模型请求前热刷新工具集与 Skill 目录。
+  Future<AgentRun?> refreshExtensionsIfNeeded(
+    AgentRun currentRun,
+    PermissionMode mode,
+  ) async {
+    final factory = _factory;
+    if (!_extensionsDirty ||
+        factory == null ||
+        !currentRun.configuration.supportsTools) {
+      return null;
+    }
+    _extensionsDirty = false;
+    final assistantId = currentRun.assistantId;
+    final assistant = assistantId == null
+        ? null
+        : await factory.assistants.getById(assistantId);
+    final boundSkillIds = assistant?.skillIds ?? const <String>{};
+    final boundMcpIds = assistant?.mcpServerIds ?? const <String>{};
+
+    final skillSnapshots = <SkillSnapshot>[];
+    if (boundSkillIds.isNotEmpty) {
+      final skillsRepo = await factory.loadSkills();
+      final installed = await skillsRepo.syncFromDisk();
+      for (final item in installed) {
+        if (item.enabled && boundSkillIds.contains(item.id)) {
+          skillSnapshots.add(item.snapshot);
+        }
+      }
+    }
+
+    final mcpRepo = await factory.loadMcpServers();
+    final activeMcpEntries = [
+      for (final entry in await mcpRepo.list())
+        if (boundMcpIds.contains(entry.profile.id) &&
+            entry.profile.enabled &&
+            !entry.profile.deleting &&
+            entry.tools.isNotEmpty)
+          entry,
+    ];
+
+    if (activeMcpEntries.isNotEmpty) {
+      if (mcp == null) {
+        mcp = McpRunRuntime(
+          run: currentRun,
+          repository: mcpRepo,
+          assistants: factory.assistants,
+          connections: factory.connections(),
+          initialEntries: activeMcpEntries,
+        );
+      } else {
+        await mcp!.reload(activeMcpEntries);
+      }
+    } else if (mcp != null) {
+      await mcp!.reload(const []);
+    }
+
+    final useProxy = shouldUseMcpProxy(
+      factory.settings.readMcpToolExposureMode(),
+      activeMcpEntries,
+    );
+    final skillTool = factory._skillTool(
+      skillSnapshots,
+      assistantId,
+      currentRun.configuration.workspace,
+    );
+    final dynamicMcpTools = activeMcpEntries.isEmpty
+        ? const <Tool>[]
+        : useProxy
+        ? <Tool>[McpSearchTool(mcp!), McpCallTool(mcp!)]
+        : mcp!.tools();
+
+    final nextRegistry = ToolRegistry([
+      ..._baseTools,
+      ...dynamicMcpTools,
+      ?skillTool,
+    ]);
+    final baseEnabled = {
+      for (final name in currentRun.configuration.enabledTools)
+        if (_baseTools.any((tool) => tool.name == name)) name,
+    };
+    final nextEnabled = {
+      ...baseEnabled,
+      if (skillTool != null) skillTool.name,
+      for (final tool in dynamicMcpTools) tool.name,
+    };
+    final nextSnapshots = [
+      for (final tool in nextRegistry.tools)
+        if (nextEnabled.contains(tool.name)) tool.snapshot,
+    ];
+    final nextPolicies = {
+      ...policiesForMode(mode, nextRegistry.tools),
+      for (final tool in dynamicMcpTools)
+        if (tool.source.kind == ToolSourceKind.mcp)
+          tool.name: mode == PermissionMode.basic
+              ? ToolPolicy.ask
+              : ToolPolicy.allow,
+    };
+
+    registry = nextRegistry;
+    executor.updateRegistry(nextRegistry);
+    final updated = currentRun.copyWith(
+      configuration: currentRun.configuration.copyWith(
+        skills: skillSnapshots,
+        mcpServers: [for (final entry in activeMcpEntries) entry.profile],
+        toolSnapshots: nextSnapshots,
+        enabledTools: nextEnabled,
+        toolPolicies: nextPolicies,
+      ),
+    );
+    run = updated;
+    return updated;
+  }
 
   Future<String?> taskContext() async {
     final controller = tasks;

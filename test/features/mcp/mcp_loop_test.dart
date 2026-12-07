@@ -162,8 +162,8 @@ void main() {
     }
   }
 
-  for (final change in ['disable', 'revoke', 'definition', 'allowLater']) {
-    test('模型输出期间 $change 不能扩大旧运行或执行已失效定义', () async {
+  for (final change in ['disable', 'revoke', 'allowLater']) {
+    test('模型输出期间 $change 遵循最新授权边界', () async {
       final transport = McpMemoryTransport();
       final connections = McpConnections(
         createClient: (profile, bearer, headers) => McpHttpClient(
@@ -204,8 +204,6 @@ void main() {
             await repository.save(saved.copyWith(enabled: false));
           case 'revoke':
             await assistants.save(assistant);
-          case 'definition':
-            transport.description = '定义发生了变化';
           case 'allowLater':
             await assistants.save(assistant.copyWith(mcpServerIds: {saved.id}));
         }
@@ -214,15 +212,10 @@ void main() {
 
       h.provider.turns.addAll([changedTurn(), textTurn('已处理')]);
       await h.controller().send('读取');
-      expect(confirmations, change == 'definition' ? 1 : 0);
+      expect(confirmations, 0);
       final record = (await h.recordsByCall()).values.single;
       expect(transport.calls, 0);
-      expect(
-        record.status,
-        change == 'definition'
-            ? ToolCallStatus.failed
-            : ToolCallStatus.rejected,
-      );
+      expect(record.status, ToolCallStatus.rejected);
       expect(
         (await h.latestRun()).configuration.toolPolicies[name],
         change == 'allowLater' ? isNull : ToolPolicy.ask,

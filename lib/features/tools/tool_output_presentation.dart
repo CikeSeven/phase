@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
+import 'extension_tool_presentation.dart';
 
 /// 只解释已知内置工具的结果封装；原始记录与模型回填内容保持不变。
 String presentToolOutput(ToolCallRecord record, String result) {
@@ -88,27 +89,9 @@ String presentToolOutput(ToolCallRecord record, String result) {
         if (listing != null) return listing;
         if (decoded['reason'] case final String reason) return reason;
         if (decoded['error'] case final String error) return error;
-      case 'read_skill':
-        if (decoded['content'] case final String content) {
-          return _contentWithDetails(content, decoded, const {
-            'content',
-            'skillId',
-            'name',
-            'revision',
-            'source',
-            'relativePath',
-            'execution',
-          });
-        }
-      case 'prepare_skill':
-        if (decoded['executionPath'] case final String path) {
-          return _contentWithDetails(path, decoded, const {
-            'executionPath',
-            'skillId',
-            'revision',
-            'instruction',
-          });
-        }
+      case 'read_skill' || 'manage_skill' || 'manage_mcp' || 'mcp_search':
+        final formatted = presentExtensionToolOutput(record, decoded);
+        if (formatted != null) return formatted;
     }
   }
   // 第三方工具和其他结构化结果不猜测字段含义，不丢弃返回值。

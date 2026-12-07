@@ -113,21 +113,23 @@ void main() {
     expect(server.calls, 1);
   });
 
-  test('schema/说明修订变化阻止已确认调用', () async {
+  test('工具调用不再前置多余 tools/list，直接执行 tools/call', () async {
     final tools = await client.connect(RunCancellation());
-    server.description = '已变更的说明';
-    await expectLater(
-      client.callTool(
-        tools.first,
-        {},
-        RunCancellation(),
-        beforeDispatch: () async {},
-      ),
-      throwsA(
-        isA<McpFailure>().having((e) => e.code, 'code', 'definitionChanged'),
-      ),
+    final listCountBefore = server.requests
+        .where((r) => r['method'] == 'tools/list')
+        .length;
+    final result = await client.callTool(
+      tools.first,
+      {},
+      RunCancellation(),
+      beforeDispatch: () async {},
     );
-    expect(server.calls, 0);
+    expect(result['structuredContent']['title'], '月相记录');
+    expect(server.calls, 1);
+    final listCountAfter = server.requests
+        .where((r) => r['method'] == 'tools/list')
+        .length;
+    expect(listCountAfter, listCountBefore);
   });
 
   test('tools/list_changed 与未实现的服务器请求', () async {

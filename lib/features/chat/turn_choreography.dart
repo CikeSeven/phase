@@ -84,6 +84,7 @@ enum InspectKind {
   memory,
   history,
   skill,
+  mcpSearch,
   tasks,
   apps,
 }
@@ -448,6 +449,29 @@ StitchKind stitchKindForTool(
       toolName == 'write_file' ||
       toolName == 'write_memory') {
     return StitchKind.edit;
+  }
+  if (toolName == 'manage_skill') {
+    final action = record?.arguments['action'] as String?;
+    if (action == 'list') return StitchKind.read;
+    if (action == 'create' ||
+        action == 'update' ||
+        action == 'delete' ||
+        action == 'import_dir' ||
+        action == 'import_github') {
+      return StitchKind.edit;
+    }
+    return StitchKind.act;
+  }
+  if (toolName == 'manage_mcp') {
+    final action = record?.arguments['action'] as String?;
+    if (action == 'list') return StitchKind.read;
+    if (action == 'add' ||
+        action == 'update' ||
+        action == 'remove' ||
+        action == 'import_json') {
+      return StitchKind.edit;
+    }
+    return StitchKind.act;
   }
   if (_inspectKindFor(toolName) != null ||
       toolName == 'web_search' ||
@@ -1043,7 +1067,10 @@ bool _hasSubstantiveWork(
             rec.toolName == 'android_shell' ||
             rec.toolName == 'root_device' ||
             rec.toolName == 'edit_file' ||
-            rec.toolName == 'write_file') {
+            rec.toolName == 'write_file' ||
+            rec.toolName == 'mcp_call' ||
+            ((rec.toolName == 'manage_skill' || rec.toolName == 'manage_mcp') &&
+                rec.arguments['action'] != 'list')) {
           return true;
         }
       }
@@ -1230,6 +1257,7 @@ InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
   'read_memory' => InspectKind.memory,
   'read_history' => InspectKind.history,
   'read_skill' => InspectKind.skill,
+  'mcp_search' => InspectKind.mcpSearch,
   'task_list' => InspectKind.tasks,
   'list_apps' => InspectKind.apps,
   _ => null,
@@ -1248,7 +1276,8 @@ String _inspectTarget(
     'list_files' => (args['path'] as String?) ?? '.',
     'grep' || 'find' => (args['pattern'] as String?) ?? '',
     'read_memory' => (args['query'] as String?) ?? '',
-    'read_skill' => (args['skillId'] as String?) ?? '',
+    'read_skill' => ((args['name'] ?? args['skillId']) as String?) ?? '',
+    'mcp_search' => ((args['query'] ?? args['server']) as String?) ?? '',
     _ => '',
   };
 }
@@ -1289,6 +1318,7 @@ String _inspectLabel(
     InspectKind.memory => target.isEmpty ? '检索记忆' : '检索「$target」',
     InspectKind.history => '读取历史详情',
     InspectKind.skill => target.isEmpty ? '读取 Skill' : '读取 Skill $target',
+    InspectKind.mcpSearch => target.isEmpty ? '搜索 MCP 工具' : '搜索 MCP「$target」',
     InspectKind.tasks => '查看后台任务',
     InspectKind.apps => '获取应用列表',
   };
@@ -1360,6 +1390,30 @@ String? _inspectMetric(ToolCallRecord record) {
         // 忽略
       }
       return null;
+    case 'read_skill':
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic> && decoded['content'] is String) {
+          final content = (decoded['content'] as String).trimRight();
+          if (content.isEmpty) return null;
+          final lineCount = '\n'.allMatches(content).length + 1;
+          return '$lineCount 行';
+        }
+      } on FormatException {
+        // 忽略
+      }
+      return null;
+    case 'mcp_search':
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic> && decoded['totalMatches'] is num) {
+          final count = (decoded['totalMatches'] as num).toInt();
+          return count == 0 ? '无匹配' : '$count 个';
+        }
+      } on FormatException {
+        // 忽略
+      }
+      return null;
   }
   return null;
 }
@@ -1424,6 +1478,9 @@ String buildClusterSummary(List<InspectClusterItem> items) {
   }
   if (source.any((it) => it.kind == InspectKind.skill)) {
     parts.add('读取 Skill');
+  }
+  if (source.any((it) => it.kind == InspectKind.mcpSearch)) {
+    parts.add('搜索 MCP');
   }
   if (source.any((it) => it.kind == InspectKind.tasks)) {
     parts.add('查看任务');
@@ -1641,7 +1698,7 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
     switch (rec.toolName) {
       case 'read_file':
         filesRead++;
-      case 'grep' || 'find' || 'web_search':
+      case 'grep' || 'find' || 'web_search' || 'mcp_search':
         searches++;
       case 'shell' || 'android_shell' || 'root_device':
         commands++;

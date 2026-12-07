@@ -236,6 +236,16 @@ class AgentRunRepository {
     });
   }
 
+  /// 运行中途热刷新扩展（Skills / MCP）后持久化最新运行配置。
+  Future<AgentRun> updateConfiguration(
+    String runId,
+    RunConfiguration configuration,
+  ) {
+    return _update(runId, '更新运行配置失败', (run) {
+      return run.copyWith(configuration: configuration);
+    });
+  }
+
   /// 每次实际发出的模型请求（含重试）计入尝试数。
   Future<AgentRun> countModelAttempt(String runId) {
     return _update(runId, '记录模型尝试失败', (run) {

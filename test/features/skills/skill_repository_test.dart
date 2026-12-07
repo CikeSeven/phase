@@ -1,17 +1,35 @@
 import 'dart:io';
 
-import 'package:phase/data/repositories/workspace_repository.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:phase/core/error/failure.dart';
-import 'package:phase/data/models/agent_run.dart';
-import 'package:phase/data/models/model_selection.dart';
-import 'package:phase/data/models/skill_installation.dart';
-import 'package:phase/data/repositories/agent_run_repository.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
-import 'package:phase/data/repositories/conversation_repository.dart';
+import 'package:phase/data/repositories/skill_repository.dart';
 import 'package:phase/features/tools/tool.dart';
 
 import 'skill_test_support.dart';
+
+class _FakeAssetBundle extends CachingAssetBundle {
+  _FakeAssetBundle(this.assets);
+  final Map<String, String> assets;
+
+  @override
+  Future<ByteData> load(String key) async {
+    final content = assets[key];
+    if (content == null) throw FlutterError('Missing asset $key');
+    final bytes = Uint8List.fromList(content.codeUnits);
+    return ByteData.sublistView(bytes);
+  }
+
+  @override
+  Future<String> loadString(String key, {bool cache = true}) async {
+    final content = assets[key];
+    if (content == null) throw FlutterError('Missing asset $key');
+    return content;
+  }
+}
 
 void main() {
   late SkillFixture fixture;
@@ -20,14 +38,19 @@ void main() {
   });
   tearDown(() => fixture.close());
 
-  test('初版记录持久化，安装不自动加入助手，同名不能覆盖', () async {
+  test('扁平目录安装、持久化与同名冲突保护，安装不自动绑定助手', () async {
     final assistants = AssistantRepository(fixture.database);
     final assistant = await assistants.ensureDefault();
     final skill = await fixture.install();
     expect((await assistants.getById(assistant.id))!.skillIds, isEmpty);
     expect(
-      (await fixture.repository.get(skill.id))!.snapshot.revision,
-      skill.snapshot.revision,
+      skill.snapshot.installedPath,
+      p.join(fixture.repository.root.path, skill.slug),
+    );
+    expect(skill.snapshot.guestPath, '/skills/${skill.slug}');
+    expect(
+      await File(p.join(skill.snapshot.installedPath, 'SKILL.md')).exists(),
+      isTrue,
     );
     await expectLater(
       fixture.install(),
@@ -39,65 +62,170 @@ void main() {
     expect((await assistants.getById(assistant.id))!.skillIds, {skill.id});
   });
 
-  test('更新固定运行版本，活跃引用释放后清理旧文件', () async {
-    final first = await fixture.install();
-    final lease = await fixture.repository.acquire({first.id});
-    final second = await fixture.install(
-      text: '$sampleSkill\n新版',
-      replaceId: first.id,
-    );
-    await fixture.repository.collectGarbage();
-    expect(lease.skills.single.revision, first.snapshot.revision);
-    expect(second.snapshot.revision, isNot(first.snapshot.revision));
-    expect(await Directory(first.snapshot.installedPath).exists(), isTrue);
-    await lease.close();
-    expect(await Directory(first.snapshot.installedPath).exists(), isFalse);
-    expect(await Directory(second.snapshot.installedPath).exists(), isTrue);
-  });
+  test(
+    'createOrUpdate、writeResource、readResourceText 与 deleteResource 协同工作',
+    () async {
+      final created = await fixture.repository.createOrUpdate(
+        name: 'note-helper',
+        description: '整理笔记的规范',
+        body: '# 步骤\n\n保持简洁。',
+        files: {'references/style.md': '使用短句'},
+      );
+      expect(created.slug, 'note-helper');
+      expect(
+        created.snapshot.resources.keys,
+        containsAll(['SKILL.md', 'references/style.md']),
+      );
 
-  test('持久化运行也保留旧版本，重建仓储不会丢失引用', () async {
-    final first = await fixture.install();
-    final conversation = await ConversationRepository(
-      fixture.database,
-      workspaces: WorkspaceRepository(fixture.database, fixture.directory),
-    ).createConversation(title: '版本固定');
-    final runs = AgentRunRepository(fixture.database);
-    await runs.create(
-      AgentRun(
-        id: 'active',
-        conversationId: conversation.id,
-        inputMessageId: 'input',
-        createdAt: DateTime.now(),
-        configuration: RunConfiguration(
-          connection: const RunConnection(
-            profileId: 'p',
-            protocol: 'openaiCompletions',
-            baseUrl: 'https://example.test',
-            requiresKey: false,
+      final loaded = await fixture.repository.readResourceText(
+        created.id,
+        'references/style.md',
+      );
+      expect(loaded.content, '使用短句');
+      expect(loaded.editable, isTrue);
+
+      await fixture.repository.writeResource(
+        created.id,
+        'references/style.md',
+        '使用短句与项目符号',
+      );
+      expect(
+        (await fixture.repository.readResourceText(
+          created.id,
+          'references/style.md',
+        )).content,
+        '使用短句与项目符号',
+      );
+
+      // 修改 SKILL.md 时同步更新 description。
+      await fixture.repository.writeResource(
+        created.id,
+        'SKILL.md',
+        '---\nname: note-helper\ndescription: 更新后的描述\n---\n新正文',
+      );
+      expect(
+        (await fixture.repository.get(created.id))!.snapshot.description,
+        '更新后的描述',
+      );
+
+      await expectLater(
+        fixture.repository.deleteResource(created.id, 'SKILL.md'),
+        throwsA(
+          isA<SkillFailure>().having(
+            (e) => e.code,
+            'code',
+            'cannotDeleteEntry',
           ),
-          modelSelection: const ModelSelection(profileId: 'p', modelId: 'm'),
-          systemPrompt: '',
-          skills: [first.snapshot],
         ),
-      ),
+      );
+      final afterDelete = await fixture.repository.deleteResource(
+        created.id,
+        'references/style.md',
+      );
+      expect(afterDelete.snapshot.resources.keys, ['SKILL.md']);
+    },
+  );
+
+  test('syncFromDisk 自动发现外部写入、更新与移除的 Skill 目录', () async {
+    final extDir = Directory(
+      p.join(fixture.repository.root.path, 'shell-skill'),
     );
-    await fixture.install(text: '$sampleSkill\n更新', replaceId: first.id);
-    await fixture.repository.collectGarbage();
-    expect(await Directory(first.snapshot.installedPath).exists(), isTrue);
+    await extDir.create(recursive: true);
+    await File(
+      p.join(extDir.path, 'SKILL.md'),
+    ).writeAsString('---\nname: shell-skill\ndescription: 外部写入的技能\n---\n内容 A');
+
+    final synced = await fixture.repository.syncFromDisk();
+    expect(synced.map((e) => e.slug), contains('shell-skill'));
     expect(
-      (await runs.getById('active'))!.configuration.skills.single.revision,
-      first.snapshot.revision,
+      (await fixture.repository.findByNameOrId('SHELL-SKILL'))?.slug,
+      'shell-skill',
     );
-    await runs.finish(
-      'active',
-      status: RunStatus.stopped,
-      finishReason: RunFinishReason.cancelled,
+
+    // 外部修改 frontmatter 后同步更新。
+    await File(
+      p.join(extDir.path, 'SKILL.md'),
+    ).writeAsString('---\nname: shell-skill\ndescription: 外部修改后的描述\n---\n内容 B');
+    await fixture.repository.syncFromDisk();
+    expect(
+      (await fixture.repository.get('shell-skill'))!.snapshot.description,
+      '外部修改后的描述',
     );
-    await fixture.repository.collectGarbage();
+
+    // 外部删除目录后同步清理 DB 索引。
+    await extDir.delete(recursive: true);
+    await fixture.repository.syncFromDisk();
+    expect(await fixture.repository.get('shell-skill'), isNull);
+  });
+
+  test('内置 skill-creator 仅首次引导，用户删除后不会重复创建', () async {
+    final bundle = _FakeAssetBundle({
+      'assets/skills/skill-creator/SKILL.md':
+          '---\nname: skill-creator\ndescription: 创建新技能的指南\n---\n# 指南',
+    });
+    final repo = SkillRepository(
+      fixture.database,
+      Directory(p.join(fixture.directory.path, 'seeded-skills')),
+      bundledAssets: bundle,
+    );
+    await repo.initialize();
+    final seeded = await repo.get('skill-creator');
+    expect(seeded, isNotNull);
+    expect(seeded!.snapshot.builtin, isTrue);
+
+    await repo.delete('skill-creator');
+    expect(await repo.get('skill-creator'), isNull);
+
+    // 再次初始化不应重新写入。
+    await repo.initialize();
+    expect(await repo.get('skill-creator'), isNull);
+  });
+
+  test('旧版 versions/ 目录在初始化时自动迁移至扁平目录', () async {
+    final legacyRoot = Directory(p.join(fixture.directory.path, 'legacy'));
+    final oldVersionDir = Directory(
+      p.join(legacyRoot.path, 'versions', 'old-id', 'rev1'),
+    );
+    await oldVersionDir.create(recursive: true);
+    await File(p.join(oldVersionDir.path, 'SKILL.md')).writeAsString(
+      '---\nname: migrated-skill\ndescription: 旧版迁移技能\n---\n旧版正文',
+    );
+    await File(p.join(oldVersionDir.path, 'notes.txt')).writeAsString('附注');
+
+    final newRoot = Directory(p.join(fixture.directory.path, 'flat'));
+    final repo = SkillRepository(
+      fixture.database,
+      newRoot,
+      legacyRoot: legacyRoot,
+    );
+    await repo.initialize();
+    final migrated = await repo.findByNameOrId('migrated-skill');
+    expect(migrated, isNotNull);
+    expect(migrated!.slug, 'migrated-skill');
+    expect(
+      await File(p.join(newRoot.path, 'migrated-skill', 'notes.txt'))
+          .readAsString(),
+      '附注',
+    );
+  });
+
+  test('删除立即解绑助手并删除目录；停用保留助手绑定', () async {
+    final first = await fixture.install();
+    final assistants = AssistantRepository(fixture.database);
+    final assistant = await assistants.ensureDefault();
+    await assistants.save(assistant.copyWith(skillIds: {first.id}));
+
+    await fixture.repository.setEnabled(first.id, false);
+    expect((await fixture.repository.get(first.id))!.enabled, isFalse);
+    expect((await assistants.getById(assistant.id))!.skillIds, {first.id});
+
+    await fixture.repository.delete(first.id);
+    expect(await fixture.repository.get(first.id), isNull);
+    expect((await assistants.getById(assistant.id))!.skillIds, isEmpty);
     expect(await Directory(first.snapshot.installedPath).exists(), isFalse);
   });
 
-  test('取消更新保留旧安装与助手选择', () async {
+  test('取消更新保留原目录与助手绑定', () async {
     final first = await fixture.install();
     final assistants = AssistantRepository(fixture.database);
     final assistant = (await assistants.ensureDefault()).copyWith(
@@ -115,91 +243,10 @@ void main() {
     );
     await prepared.discard();
     expect(
-      (await fixture.repository.get(first.id))!.snapshot.revision,
-      first.snapshot.revision,
-    );
-    expect((await assistants.getById(assistant.id))!.skillIds, {first.id});
-  });
-
-  test('删除立即撤销选择，引用版本延迟清理；释放重复调用安全', () async {
-    final first = await fixture.install();
-    final assistants = AssistantRepository(fixture.database);
-    final assistant = await assistants.ensureDefault();
-    await assistants.save(assistant.copyWith(skillIds: {first.id}));
-    final lease = await fixture.repository.acquire({first.id});
-    await fixture.repository.delete(first.id);
-    expect((await fixture.repository.get(first.id))!.deleting, isTrue);
-    expect((await assistants.getById(assistant.id))!.skillIds, isEmpty);
-    final disabled = await fixture.repository.acquire({first.id});
-    expect(disabled.skills, isEmpty);
-    await disabled.close();
-    expect(await Directory(first.snapshot.installedPath).exists(), isTrue);
-    await lease.close();
-    await lease.close();
-    expect(await fixture.repository.get(first.id), isNull);
-    expect(await Directory(first.snapshot.installedPath).exists(), isFalse);
-  });
-
-  test('停用不改变助手选择，但不能加入新运行', () async {
-    final skill = await fixture.install();
-    await fixture.repository.setEnabled(skill.id, false);
-    final lease = await fixture.repository.acquire({skill.id});
-    expect(lease.skills, isEmpty);
-    await lease.close();
-    final view = await fixture.repository.acquire({
-      skill.id,
-    }, enabledOnly: false);
-    expect(view.skills.single, isA<SkillSnapshot>());
-    await view.close();
-  });
-  test('记录提交失败还原 staging，可重试且不破坏旧版本', () async {
-    final first = await fixture.install();
-    final package = await fixture.prepare(text: '$sampleSkill\n新版本');
-    await fixture.database.customStatement(
-      "CREATE TRIGGER reject_skill BEFORE INSERT ON skill_installations BEGIN SELECT RAISE(ABORT, 'test failure'); END",
-    );
-    await expectLater(
-      fixture.repository.install(
-        package,
-        RunCancellation(),
-        replaceId: first.id,
-      ),
-      throwsA(isA<StorageFailure>()),
-    );
-    expect(await package.directory.exists(), isTrue);
-    expect(
-      (await fixture.repository.get(first.id))!.snapshot.revision,
-      first.snapshot.revision,
-    );
-    await fixture.database.customStatement('DROP TRIGGER reject_skill');
-    final updated = await fixture.repository.install(
-      package,
-      RunCancellation(),
-      replaceId: first.id,
-    );
-    expect(updated.snapshot.revision, package.revision);
-  });
-
-  test('重新导入相同内容修复损坏原件，启动清理中断副本', () async {
-    final first = await fixture.install();
-    await File('${first.snapshot.installedPath}/SKILL.md').writeAsString('损坏');
-    final repaired = await fixture.install(replaceId: first.id);
-    expect(repaired.snapshot.revision, first.snapshot.revision);
-    expect(
-      repaired.snapshot.installedPath,
-      isNot(first.snapshot.installedPath),
-    );
-    expect(
-      await File('${repaired.snapshot.installedPath}/SKILL.md').readAsString(),
+      await File(p.join(first.snapshot.installedPath, 'SKILL.md'))
+          .readAsString(),
       sampleSkill,
     );
-    final partial = Directory(
-      '${fixture.repository.packages.stagingRoot.path}/interrupted',
-    );
-    await partial.create(recursive: true);
-    await fixture.repository.initialize();
-    expect(await partial.exists(), isFalse);
-    expect(await Directory(first.snapshot.installedPath).exists(), isFalse);
-    expect(await Directory(repaired.snapshot.installedPath).exists(), isTrue);
+    expect((await assistants.getById(assistant.id))!.skillIds, {first.id});
   });
 }

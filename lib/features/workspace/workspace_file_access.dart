@@ -129,11 +129,17 @@ class LocalWorkspaceFileAccess extends WorkspaceFileAccess {
     super.binding,
     super.staging, {
     this.environmentPaths = false,
+    this.skillsRoot,
   });
   final bool environmentPaths;
+  final String? skillsRoot;
   @override
-  WorkspaceFileAccess forTools() =>
-      LocalWorkspaceFileAccess(binding, staging, environmentPaths: true);
+  WorkspaceFileAccess forTools() => LocalWorkspaceFileAccess(
+    binding,
+    staging,
+    environmentPaths: true,
+    skillsRoot: skillsRoot,
+  );
 
   Future<String> _path(
     String path, {
@@ -150,6 +156,16 @@ class LocalWorkspaceFileAccess extends WorkspaceFileAccess {
     }
     final rootfs = binding.environmentRoot;
     if (rootfs == null) {
+      final skills = skillsRoot;
+      if (skills != null &&
+          (guest == '/skills' || guest.startsWith('/skills/'))) {
+        final dir = Directory(skills);
+        if (!await dir.exists()) await dir.create(recursive: true);
+        final relative = guest == '/skills'
+            ? '.'
+            : p.posix.relative(guest, from: '/skills');
+        return workspacePath(skills, relative, mustExist: exists);
+      }
       if (!p.posix.isWithin(binding.defaultExecutionRoot, guest) &&
           guest != binding.defaultExecutionRoot) {
         throw const WorkspaceFailure(
