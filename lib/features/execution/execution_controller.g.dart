@@ -45,7 +45,7 @@ final class ExecutionControllerProvider
 }
 
 String _$executionControllerHash() =>
-    r'b6a499d80b9606f242eeb90f683f492e3ec55298';
+    r'869b807a340c6781ea5cc50097ace985989d8a1b';
 
 /// 根任务的用户控制，与页面/Activity 的挂接无关。决定由 ToolExecutor 落库。
 

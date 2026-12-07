@@ -574,7 +574,6 @@ class ChatToolRuntimeFactory {
             run.id,
             tool is ShellTool ? '工作区命令' : '文件搜索',
           );
-          await execution.showAvailablePanel(run.id);
         }
         if (tool.usesPlatform(arguments)) {
           await execution.ensureDeviceHost(

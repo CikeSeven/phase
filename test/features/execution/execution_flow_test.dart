@@ -1,16 +1,23 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/models/workspace.dart';
+import 'package:phase/data/repositories/assistant_repository.dart';
+import 'package:phase/data/repositories/conversation_repository.dart';
+import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_controller.dart';
 import 'package:phase/features/tools/tool.dart';
 
 import '../../support/fake_channel_driver.dart';
 import '../tools/tool_loop_harness.dart';
+import '../workspace/local_process_driver.dart';
 
 void main() {
   test('原生停止进入真实 Loop 取消与落库，工具结果保留且不启动下一轮', () async {
@@ -33,6 +40,7 @@ void main() {
     await entered.future;
     final run = await h.latestRun();
     expect(driver.starts, [run.id]);
+    expect(driver.deviceTasks, [true]);
     driver.eventsController.add(NativeStop(run.id));
     await sending;
     final record = (await h.recordsByCall())['provider-call']!;
@@ -109,5 +117,65 @@ void main() {
     expect(driver.starts, hasLength(1));
     expect(driver.ends, driver.starts);
     expect((await h.recordsByCall())['ask']!.status, ToolCallStatus.rejected);
+  });
+
+  test('工作区 shell 与搜索工具在已授权无障碍或悬浮窗时也不挂载设备悬浮窗', () async {
+    final processes = LocalProcessDriver();
+    addTearDown(processes.dispose);
+    final h = await ToolLoopHarness.create(processes: processes);
+    final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
+    driver
+      ..accessibilityConnected = true
+      ..overlayAllowed = true;
+    final repository = await h.container.read(
+      workspaceRepositoryProvider.future,
+    );
+    await repository.saveEnvironment(
+      RuntimeEnvironment(
+        phase: EnvironmentPhase.ready,
+        rootPath: repository.filesystem.layout.rootfs,
+        revision: 'fixture',
+      ),
+    );
+    final assistants = await h.container.read(
+      assistantRepositoryProvider.future,
+    );
+    final assistant = await assistants.ensureDefault();
+    final chats = await h.container.read(conversationRepositoryProvider.future);
+    final chat = await chats.createConversation(assistantId: assistant.id);
+    final workspace = (await repository.get(chat.workspaceId!))!;
+    await File('${workspace.rootPath}/note.txt').writeAsString('hello phase\n');
+    await h.controller().openConversation(chat.id);
+    h.onConfirmation = (_) async => ToolDecision.approved;
+    h.provider.turns.addAll([
+      toolTurn(
+        callId: 'shell-call',
+        toolName: 'shell',
+        arguments: jsonEncode({'command': 'printf ok'}),
+      ),
+      toolTurn(
+        callId: 'find-call',
+        toolName: 'find',
+        arguments: jsonEncode({'pattern': '*.txt'}),
+      ),
+      toolTurn(
+        callId: 'grep-call',
+        toolName: 'grep',
+        arguments: jsonEncode({'pattern': 'hello'}),
+      ),
+      textTurn('工作区命令和搜索都已完成'),
+    ]);
+
+    await h.controller().send('查看工作区文件并运行命令');
+
+    final records = await h.recordsByCall();
+    expect(records['shell-call']!.status, ToolCallStatus.succeeded);
+    expect(records['find-call']!.status, ToolCallStatus.succeeded);
+    expect(records['grep-call']!.status, ToolCallStatus.succeeded);
+    expect(processes.calls, hasLength(3));
+    expect(driver.deviceTasks.where((isDevice) => isDevice), isEmpty);
+    expect(driver.starts, isEmpty);
+    expect(h.container.read(executionControllerProvider).runId, isNull);
+    expect((await h.latestRun()).status, RunStatus.completed);
   });
 }

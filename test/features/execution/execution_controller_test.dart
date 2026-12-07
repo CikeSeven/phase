@@ -167,16 +167,6 @@ void main() {
     expect(controller.continueRun('run', 'call'), isFalse);
   });
 
-  test('命令只在已有无障碍权限时附带面板，缺权限不阻塞命令', () async {
-    await controller.showAvailablePanel('run');
-    expect(driver.starts, isEmpty);
-    driver.accessibilityConnected = true;
-    await controller.showAvailablePanel('run');
-    expect(driver.starts, ['run']);
-    await controller.showAvailablePanel('run');
-    expect(driver.starts, ['run']);
-  });
-
   test('普通任务不启动服务；设备宿主只启动一次并随任务结束释放', () async {
     expect(driver.starts, isEmpty);
     await controller.ensureDeviceHost('run');
@@ -419,18 +409,5 @@ void main() {
     final result = controller.confirm(request(), cancellation);
     expect(await result, ToolDecision.expired);
     expect(stopped, 1);
-  });
-
-  test('未开启无障碍但已授权应用悬浮窗时，showAvailablePanel 可挂载任务面板', () async {
-    driver
-      ..accessibilityConnected = false
-      ..overlayAllowed = false;
-    await controller.showAvailablePanel('run');
-    expect(driver.starts, isEmpty);
-
-    driver.overlayAllowed = true;
-    await controller.showAvailablePanel('run');
-    expect(driver.starts, ['run']);
-    expect(driver.deviceTasks, [true]);
   });
 }

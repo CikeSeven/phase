@@ -45,9 +45,27 @@ class TaskPanelSession {
     }
 
     /**
-     * 结束本轮时保留有界终态摘要（已完成 / 已停止 / 已中断），供线卡呈现结果并支持继续追问，
-     * 直至用户主动关闭或返回相月（dismiss）或开启新任务（begin）才清空。
+     * 结束本轮时按调用方指示决定是否保留终态摘要（已完成 / 已停止 / 已中断）：
+     * - 应用在后台或正在悬浮窗追问时保留终态，供线卡呈现结果并支持继续追问；
+     * - 应用已处于前台且无待提交追问时直接清空，避免后续切到其他应用时误弹旧任务悬浮窗。
      */
+    fun finishOrClear(
+        id: String,
+        retainTerminal: Boolean,
+        terminalState: TaskPanelTerminalState? = null,
+        failureTitle: String? = null,
+        failureDetail: String? = null,
+    ): Boolean {
+        if (id != runId) return false
+        if (!retainTerminal) {
+            clear()
+            return true
+        }
+        finish(id, terminalState, failureTitle, failureDetail)
+        return false
+    }
+
+    /** 结束本轮并保留有界终态摘要，直至用户关闭、回到相月前台或开启新设备任务时清空。 */
     fun finish(
         id: String,
         terminalState: TaskPanelTerminalState? = null,
@@ -110,6 +128,13 @@ class TaskPanelSession {
 
     fun dismiss(id: String): Boolean {
         if (runId != id || !finished) return false
+        clear()
+        return true
+    }
+
+    /** 清理已结束的终态面板（运行中任务不受影响），供回到相月前台时统一收口。 */
+    fun dismissFinished(): Boolean {
+        if (runId == null || !finished) return false
         clear()
         return true
     }

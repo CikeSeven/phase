@@ -72,6 +72,49 @@ class TaskPanelSessionTest {
         assertEquals("next", panel.runId)
     }
 
+    @Test fun foregroundFinishClearsSessionWithoutRetainingTerminalPanel() {
+        val panel = TaskPanelSession()
+        panel.begin("run"); panel.update(snapshot())
+        // 非当前 runId 调用不产生副作用
+        assertFalse(panel.finishOrClear("other", retainTerminal = false))
+        assertEquals("run", panel.runId)
+        assertFalse(panel.finished)
+        // 在相月前台结束时直接清空，避免切到其他应用时误弹终态悬浮窗
+        assertTrue(panel.finishOrClear("run", retainTerminal = false))
+        assertNull(panel.runId)
+        assertNull(panel.snapshot)
+        assertFalse(panel.finished)
+        assertFalse(panel.dismissFinished())
+    }
+
+    @Test fun backgroundFinishRetainsTerminalUntilDismissedOnResume() {
+        val panel = TaskPanelSession()
+        panel.begin("run"); panel.update(snapshot())
+        // 运行中回到前台不应误清当前任务
+        assertFalse(panel.dismissFinished())
+        assertEquals("run", panel.runId)
+        // 后台结束保留终态摘要
+        assertFalse(
+            panel.finishOrClear(
+                "run",
+                retainTerminal = true,
+                terminalState = TaskPanelTerminalState.FAILED,
+                failureTitle = "设备已锁屏",
+                failureDetail = "屏幕锁定打断了操作",
+            ),
+        )
+        assertEquals("run", panel.runId)
+        assertTrue(panel.finished)
+        assertEquals(TaskPanelTerminalState.FAILED, panel.snapshot!!.terminalState)
+        assertEquals("设备已锁屏", panel.snapshot!!.failureTitle)
+        // 用户通过任意途径回到相月前台时收口清理
+        assertTrue(panel.dismissFinished())
+        assertNull(panel.runId)
+        assertNull(panel.snapshot)
+        assertFalse(panel.finished)
+        assertFalse(panel.dismissFinished())
+    }
+
     @Test fun messageListIsBoundedAndKeepsItsOrder() {
         val panel = TaskPanelSession()
         panel.begin("run")
