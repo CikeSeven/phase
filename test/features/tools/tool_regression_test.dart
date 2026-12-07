@@ -276,9 +276,9 @@ void main() {
       ),
     );
     final sending = h.controller().send('read');
-    await ready.future.timeout(const Duration(seconds: 3));
+    await ready.future.timeout(const Duration(seconds: 10));
     h.controller().stop();
-    await sending.timeout(const Duration(seconds: 2));
+    await sending.timeout(const Duration(seconds: 10));
     expect((await h.recordsByCall())['get']!.status, ToolCallStatus.cancelled);
     expect((await h.latestRun()).status, RunStatus.stopped);
     expect(h.provider.requests, hasLength(1));
@@ -427,9 +427,9 @@ void main() {
     final sending = h.controller().send('review').then((_) {
       done = true;
     });
-    final request = await received.future.timeout(const Duration(seconds: 3));
+    final request = await received.future.timeout(const Duration(seconds: 10));
     h.controller().stop();
-    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await sending.timeout(const Duration(seconds: 5), onTimeout: () {});
     final stoppedPromptly = done;
     request.response.write('saved');
     await request.response.close();

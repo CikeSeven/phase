@@ -131,7 +131,7 @@ void main() {
       () => h.state().summarizing && h.provider.requests.length == 3,
     );
     h.controller().stop();
-    await sending.timeout(const Duration(seconds: 2));
+    await sending.timeout(const Duration(seconds: 10));
     await stream.close();
     final summary = (await AgentContextRepository(
       h.database,

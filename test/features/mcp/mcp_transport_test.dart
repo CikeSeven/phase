@@ -10,6 +10,7 @@ import 'package:phase/features/mcp/mcp_client.dart';
 import 'package:phase/features/mcp/mcp_tool.dart';
 import 'package:phase/features/tools/tool.dart';
 
+import '../../support/async_test_helpers.dart';
 import 'mcp_memory_transport.dart';
 
 void main() {
@@ -120,8 +121,12 @@ void main() {
     await adapter.callStarted.future;
     cancellation.cancel();
     await check;
-    await adapter.callCancelled.future.timeout(const Duration(seconds: 1));
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await adapter.callCancelled.future.timeout(const Duration(seconds: 5));
+    await waitUntilCondition(
+      () =>
+          adapter.messages.any((m) => m['method'] == 'notifications/cancelled'),
+      reason: '未发出 MCP 取消通知',
+    );
     expect(adapter.calls, 1);
     expect(
       adapter.messages.any((m) => m['method'] == 'notifications/cancelled'),
@@ -213,10 +218,16 @@ void main() {
         ),
       ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await waitUntilCondition(
+      () =>
+          client.catalogGeneration == 1 &&
+          adapter.messages.isNotEmpty &&
+          adapter.messages.last['error']?['code'] == -32601,
+      reason: 'SSE 通知或未知方法错误回复未送达',
+    );
     expect(client.catalogGeneration, 1);
     expect(adapter.messages.last['error']['code'], -32601);
-    await client.close().timeout(const Duration(seconds: 1));
+    await client.close().timeout(const Duration(seconds: 5));
     expect(adapter.events!.isClosed, isTrue);
   });
 

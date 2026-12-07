@@ -9,6 +9,7 @@ import 'package:phase/data/models/workspace.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../tools/tool_loop_harness.dart';
 import 'local_process_driver.dart';
 
@@ -47,13 +48,15 @@ void main() {
       ),
     );
     final send = h.controller().send('开始可停止任务');
-    for (
-      var i = 0;
-      i < 200 && !await File('${workspace.rootPath}/started').exists();
-      i++
-    ) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await waitUntilCondition(
+      () async =>
+          await File('${workspace.rootPath}/started').exists() &&
+          processes.active.values.any(
+            (process) => process.received >= 'partial'.length,
+          ),
+      reason: '子进程尚未创建 started 标记并产出 partial',
+      pollInterval: const Duration(milliseconds: 5),
+    );
     expect(await File('${workspace.rootPath}/started').exists(), isTrue);
     h.controller().stop();
     await send;

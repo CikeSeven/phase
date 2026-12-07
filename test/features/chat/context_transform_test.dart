@@ -240,11 +240,20 @@ void main() {
     await harness.waitUntil(() => harness.provider.requests.isNotEmpty);
 
     stream.add(const TextDelta(partId: 'text_0', text: '第一'));
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await Future<void>.delayed(Duration.zero);
     // 增量刚到，还没到发布节拍：界面保持上一拍的内容。
     expect(harness.state().streamingParts, isEmpty);
 
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await harness.waitUntil(
+      () =>
+          harness
+              .state()
+              .streamingParts
+              .whereType<TextPart>()
+              .firstOrNull
+              ?.text ==
+          '第一',
+    );
     expect(
       harness.state().streamingParts.whereType<TextPart>().single.text,
       '第一',

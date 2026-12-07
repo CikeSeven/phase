@@ -25,6 +25,7 @@ import 'package:phase/features/settings/theme_mode_dialog.dart';
 import 'package:phase/features/settings/theme_preview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/fake_channel_driver.dart';
 import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
@@ -385,12 +386,7 @@ _pumpSettings(
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     router.dispose();
-    var closed = false;
-    unawaited(db.close().then((_) => closed = true));
-    for (var i = 0; i < 40 && !closed; i++) {
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await closeDatabaseInWidgetTest(tester, db);
   });
   return (preferences: preferences, container: container, router: router);
 }

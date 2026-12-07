@@ -22,6 +22,7 @@ import 'package:phase/features/workspace/workspace_controller.dart';
 import 'package:phase/features/workspace/workspaces_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/fake_command_channel_driver.dart';
 import '../tools/tool_loop_harness.dart';
 import 'local_process_driver.dart';
@@ -255,16 +256,15 @@ void main() {
             ),
           ),
         );
-        for (var i = 0; i < 10; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
-          await tester.pump();
-        }
+        final install = find.widgetWithText(FilledButton, '安装');
+        await pumpUntil(
+          tester,
+          () => install.evaluate().isNotEmpty,
+          reason: '环境安装按钮未加载',
+        );
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 500));
         expect(tester.takeException(), isNull);
-        final install = find.widgetWithText(FilledButton, '安装');
         expect(tester.widget<FilledButton>(install).onPressed, isNotNull);
         final label = tester.element(
           find.descendant(of: install, matching: find.text('安装')),

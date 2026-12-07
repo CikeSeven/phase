@@ -5,6 +5,7 @@ import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/features/chat/chat_run_banner.dart';
 import 'package:phase/features/execution/execution_controller.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../tools/tool_loop_harness.dart';
 
 void main() {
@@ -70,11 +71,5 @@ void main() {
   }
 }
 
-Future<void> _until(WidgetTester tester, bool Function() ready) async {
-  for (var i = 0; i < 120; i++) {
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump(const Duration(milliseconds: 30));
-    if (ready()) return;
-  }
-  fail('等待用户操作界面切换超时');
-}
+Future<void> _until(WidgetTester tester, bool Function() ready) =>
+    pumpUntil(tester, ready, reason: '等待用户操作界面切换超时');

@@ -12,6 +12,7 @@ import 'package:phase/features/workspace/process_api.g.dart';
 import 'package:phase/features/workspace/shell_tool.dart';
 import 'package:phase/features/workspace/workspace_files.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/test_database.dart';
 import 'local_process_driver.dart';
 
@@ -89,10 +90,13 @@ void main() {
         cancel,
       );
       if (scenario == 'stop') {
-        while (driver.active.isEmpty) {
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await waitUntilCondition(
+          () => driver.active.values.any(
+            (process) => process.received >= 'partial'.length,
+          ),
+          reason: '子进程尚未产出 partial 输出',
+          pollInterval: const Duration(milliseconds: 5),
+        );
         cancel.cancel();
       }
       final result = await pending;

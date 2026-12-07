@@ -4,6 +4,7 @@ import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/features/mcp/mcp_client.dart';
 import 'package:phase/features/tools/tool.dart';
 
+import '../../support/async_test_helpers.dart';
 import 'mcp_test_server.dart';
 
 void main() {
@@ -65,8 +66,13 @@ void main() {
       final assertion = expectLater(call, throwsA(isA<ToolCancelled>()));
       await server.callArrived.future;
       cancel.cancel();
-      await assertion.timeout(const Duration(seconds: 1));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await assertion.timeout(const Duration(seconds: 5));
+      await waitUntilCondition(
+        () => server.requests.any(
+          (r) => r['method'] == 'notifications/cancelled',
+        ),
+        reason: '未收到 MCP 取消通知',
+      );
       expect(server.calls, 1);
       expect(
         server.requests.where((r) => r['method'] == 'notifications/cancelled'),

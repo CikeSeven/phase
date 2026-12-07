@@ -21,6 +21,8 @@ import 'package:phase/features/chat/tool_call_card.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_diff_view.dart';
 
+import '../../support/async_test_helpers.dart';
+
 /// 聊天流里的工具卡片：记录从仓储读，产物按文件真实内容查看。
 void main() {
   late Directory tempDir;
@@ -292,6 +294,14 @@ void main() {
       expect(find.text('完整命令输出'), truncated ? findsOneWidget : findsNothing);
       if (truncated) {
         await tester.tap(find.byKey(ValueKey('tool-artifact-${log.id}')));
+        await pumpUntil(
+          tester,
+          () => find
+              .byKey(const ValueKey('tool-artifact-content'))
+              .evaluate()
+              .isNotEmpty,
+          reason: '完整命令输出面板未打开',
+        );
         await _settle(tester);
         expect(find.text('完整输出'), findsOneWidget);
       }
@@ -802,6 +812,14 @@ void main() {
     );
 
     await tester.tap(find.byKey(ValueKey('tool-artifact-${stored.id}')));
+    await pumpUntil(
+      tester,
+      () => find
+          .byKey(const ValueKey('tool-artifact-content'))
+          .evaluate()
+          .isNotEmpty,
+      reason: '文本产物面板未打开',
+    );
     await _settle(tester);
     final content = find.descendant(
       of: find.byKey(const ValueKey('tool-artifact-content')),
@@ -834,6 +852,11 @@ void main() {
     );
 
     await tester.tap(find.byKey(ValueKey('tool-artifact-${stored.id}')));
+    await pumpUntil(
+      tester,
+      () => find.byType(InteractiveViewer).evaluate().isNotEmpty,
+      reason: '图片产物预览页未打开',
+    );
     await _settle(tester);
     expect(find.byType(Image), findsOneWidget);
     expect(find.text('shot.png'), findsWidgets);
@@ -853,6 +876,11 @@ void main() {
     );
 
     await tester.tap(find.byKey(ValueKey('tool-artifact-${stored.id}')));
+    await pumpUntil(
+      tester,
+      () => find.text('产物文件不存在，可能已被删除或移动。').evaluate().isNotEmpty,
+      reason: '缺失产物提示对话框未打开',
+    );
     await _settle(tester);
     expect(find.text('产物文件不存在，可能已被删除或移动。'), findsOneWidget);
     expect(find.text('gone.md'), findsWidgets);
@@ -876,6 +904,11 @@ void main() {
     );
 
     await tester.tap(find.byKey(ValueKey('tool-artifact-${stored.id}')));
+    await pumpUntil(
+      tester,
+      () => find.text('application/octet-stream · 4 B').evaluate().isNotEmpty,
+      reason: '二进制产物信息对话框未打开',
+    );
     await _settle(tester);
     expect(find.text('application/octet-stream · 4 B'), findsOneWidget);
     expect(find.text('data.bin'), findsWidgets);
