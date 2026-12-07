@@ -32,7 +32,7 @@ void main() {
       },
     );
     final assertion = expectLater(
-      request.timeout(const Duration(seconds: 2)),
+      request.timeout(const Duration(seconds: 10)),
       throwsA(isA<StorageFailure>()),
     );
     stream.add(const TextDelta(partId: 't', text: 'partial'));

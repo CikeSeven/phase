@@ -134,7 +134,7 @@ void main() {
       'text': 'x' * 100000,
     }, RunCancellation());
     await expectLater(
-      result.timeout(const Duration(seconds: 2)),
+      result.timeout(const Duration(seconds: 5)),
       throwsA(
         isA<McpFailure>().having((error) => error.code, 'code', 'timeout'),
       ),

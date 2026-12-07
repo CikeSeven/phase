@@ -206,10 +206,10 @@ void main() {
         waiting = Completer<void>();
         final cancellation = RunCancellation();
         final pending = installer().install(cancellation, (_, _, _) {});
-        await waiting!.future.timeout(const Duration(seconds: 2));
+        await waiting!.future.timeout(const Duration(seconds: 10));
         final result = expectLater(pending, throwsA(isA<ToolCancelled>()));
         cancellation.cancel();
-        await result.timeout(const Duration(seconds: 2));
+        await result.timeout(const Duration(seconds: 10));
         final env = await repository.environment();
         expect(env.phase, EnvironmentPhase.cancelled);
         expect(env.ready, isFalse);

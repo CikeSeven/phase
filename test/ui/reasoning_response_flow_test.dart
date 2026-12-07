@@ -34,6 +34,7 @@ import 'package:phase/providers/openai_responses/openai_responses_provider.dart'
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/async_test_helpers.dart';
 import '../support/fake_channel_driver.dart';
 import '../support/fake_command_channel_driver.dart';
 import '../support/fake_secure_storage.dart';
@@ -544,11 +545,5 @@ Future<void> _settleUi(WidgetTester tester) async {
   }
 }
 
-Future<void> _until(WidgetTester tester, bool Function() condition) async {
-  for (var attempt = 0; attempt < 100; attempt++) {
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump(const Duration(milliseconds: 30));
-    if (condition()) return;
-  }
-  fail('真实 SSE 到界面/数据库的状态未按预期完成');
-}
+Future<void> _until(WidgetTester tester, bool Function() condition) =>
+    pumpUntil(tester, condition, reason: '真实 SSE 到界面/数据库的状态未按预期完成');

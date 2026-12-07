@@ -28,6 +28,7 @@ import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/model_picker_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/async_test_helpers.dart';
 import '../support/fake_secure_storage.dart';
 
 const _capture = bool.fromEnvironment('CAPTURE_UI');
@@ -321,14 +322,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       container.dispose();
-      var databaseClosed = false;
-      final closing = db.close().then((_) => databaseClosed = true);
-      for (var i = 0; !databaseClosed && i < 80; i++) {
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(milliseconds: 30));
-      }
-      expect(databaseClosed, isTrue);
-      await closing;
+      await closeDatabaseInWidgetTest(tester, db);
     }, skip: !_capture);
   }
 }

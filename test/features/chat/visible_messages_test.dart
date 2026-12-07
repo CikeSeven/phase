@@ -24,6 +24,7 @@ import 'package:phase/features/chat/tool_call_card.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_card.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../tools/tool_loop_harness.dart';
 
 /// 一次运行的连续助手消息合并为一个回答区：数据层仍是一轮一条消息，
@@ -777,11 +778,4 @@ Future<void> _until(
   WidgetTester tester,
   FutureOr<bool> Function() condition, {
   required String reason,
-}) async {
-  for (var i = 0; i < 120; i++) {
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump(const Duration(milliseconds: 30));
-    if (await tester.runAsync(() async => await condition()) ?? false) return;
-  }
-  fail('等待超时：$reason');
-}
+}) => pumpUntil(tester, condition, reason: reason);

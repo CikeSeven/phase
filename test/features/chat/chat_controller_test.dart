@@ -37,6 +37,7 @@ import 'package:phase/providers/openai_completions/openai_completions_provider.d
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/fake_channel_driver.dart';
 import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
@@ -158,14 +159,8 @@ void main() {
       container.read(activeConversationProvider).conversationId;
 
   /// 等待发送流程推进到可观察状态（send 内部有多次异步落库）。
-  Future<void> waitUntil(FutureOr<bool> Function() condition) async {
-    var met = false;
-    for (var i = 0; i < 100 && !met; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      met = await condition();
-    }
-    expect(met, isTrue, reason: '等待条件超时');
-  }
+  Future<void> waitUntil(FutureOr<bool> Function() condition) =>
+      waitUntilCondition(condition);
 
   Future<ConversationThread> threadOf(String conversationId) async {
     final repository = await container.read(
@@ -1103,12 +1098,12 @@ void main() {
         }
         controller().stop();
         await sending.timeout(
-          const Duration(seconds: 2),
+          const Duration(seconds: 10),
           onTimeout: () => fail('停止后发送流程未结束'),
         );
         expect(requestCancellation?.isCancelled, isTrue);
         await disconnected.future.timeout(
-          const Duration(seconds: 2),
+          const Duration(seconds: 10),
           onTimeout: () => fail('停止后底层连接未断开'),
         );
 

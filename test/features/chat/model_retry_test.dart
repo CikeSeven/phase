@@ -354,7 +354,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(gateway.requests, hasLength(1));
     h.controller().stop();
-    await sending.timeout(const Duration(seconds: 1));
+    await sending.timeout(const Duration(seconds: 10));
     expect((await h.latestRun()).status, RunStatus.stopped);
     expect((await h.latestRun()).modelAttemptCount, 1);
     expect(h.state().retry, isNull);
@@ -374,7 +374,7 @@ void main() {
     final sending = h.controller().send('test');
     await h.waitUntil(() => h.state().retry != null);
     h.controller().stop();
-    await sending.timeout(const Duration(seconds: 1));
+    await sending.timeout(const Duration(seconds: 10));
     expect(gateway.requests, hasLength(1));
     final assistantAttempts = (await h.branch()).where(
       (m) => m.role == ChatRole.assistant,

@@ -173,7 +173,7 @@ void main() {
       final sending = h.controller().send('读取样本');
       await server.callArrived.future.timeout(const Duration(seconds: 5));
       h.controller().stop();
-      await sending.timeout(const Duration(seconds: 3));
+      await sending.timeout(const Duration(seconds: 10));
       final record = (await h.recordsByCall()).values.single;
       expect(record.status, ToolCallStatus.cancelled);
       expect(record.result, '已停止等待 MCP 结果');

@@ -20,6 +20,7 @@ import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/data/models/tool_permission.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/fake_channel_driver.dart';
 
 import '../tools/tool_loop_harness.dart';
@@ -77,12 +78,7 @@ void main() {
       await tester.pump();
       router.dispose();
       harness.container.dispose();
-      var closed = false;
-      unawaited(harness.database.close().then((_) => closed = true));
-      for (var i = 0; i < 40 && !closed; i++) {
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await closeDatabaseInWidgetTest(tester, harness.database);
     });
     await _settle(tester);
     return harness;
@@ -518,11 +514,4 @@ Future<void> _until(
   WidgetTester tester,
   FutureOr<bool> Function() condition, {
   required String reason,
-}) async {
-  for (var i = 0; i < 120; i++) {
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump(const Duration(milliseconds: 30));
-    if (await tester.runAsync(() async => await condition()) ?? false) return;
-  }
-  fail('等待超时：$reason');
-}
+}) => pumpUntil(tester, condition, reason: reason);

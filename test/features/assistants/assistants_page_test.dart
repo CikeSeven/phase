@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -22,6 +21,7 @@ import 'package:phase/features/assistants/assistant_edit_page.dart';
 import 'package:phase/features/assistants/assistants_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/fake_secure_storage.dart';
 
 void main() {
@@ -128,12 +128,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       container.dispose();
-      var closed = false;
-      unawaited(db.close().then((_) => closed = true));
-      for (var i = 0; i < 40 && !closed; i++) {
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await closeDatabaseInWidgetTest(tester, db);
     });
     return (container: container, router: router);
   }
@@ -145,13 +140,7 @@ void main() {
   ) async {
     await tester.pumpWidget(const SizedBox.shrink());
     container.dispose();
-    var closed = false;
-    unawaited(db.close().then((_) => closed = true));
-    for (var i = 0; i < 40 && !closed; i++) {
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    expect(closed, isTrue, reason: '数据库未在预期时间内关闭');
+    await closeDatabaseInWidgetTest(tester, db);
   }
 
   Future<void> scrollEditTo(WidgetTester tester, Finder finder) async {

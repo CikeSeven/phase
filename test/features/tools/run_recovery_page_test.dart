@@ -8,6 +8,7 @@ import 'package:phase/features/settings/theme_mode_controller.dart';
 import 'package:phase/features/tools/run_recovery_page.dart';
 import 'package:phase/features/tools/tool.dart';
 
+import '../../support/async_test_helpers.dart';
 import 'run_recovery_fixture.dart';
 import 'tool_loop_harness.dart';
 
@@ -42,9 +43,22 @@ void main() {
           child: const PhaseApp(),
         ),
       );
+      await pumpUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey('open-recovered-runs'))
+            .evaluate()
+            .isNotEmpty,
+        reason: '中断任务恢复入口未出现',
+      );
       await settleRecovery(tester);
       expect(h.provider.requests, isEmpty);
       await tester.tap(find.byKey(const ValueKey('open-recovered-runs')));
+      await pumpUntil(
+        tester,
+        () => find.byType(RunRecoveryPage).evaluate().isNotEmpty,
+        reason: '中断任务恢复页未打开',
+      );
       await settleRecovery(tester);
       expect(find.byType(RunRecoveryPage), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -58,9 +72,11 @@ void main() {
       final resume = find.byKey(ValueKey('resume-run-${run.id}'));
       await tester.ensureVisible(resume);
       await tester.tap(resume);
-      for (var i = 0; i < 40 && h.state().isGenerating; i++) {
-        await settleRecovery(tester);
-      }
+      await pumpUntil(
+        tester,
+        () => h.provider.requests.isNotEmpty && !h.state().isGenerating,
+        reason: '恢复运行未在预期时间内结束',
+      );
       await settleRecovery(tester);
       expect(h.state().isGenerating, isFalse);
       expect(echo.executions, isEmpty);
@@ -70,9 +86,7 @@ void main() {
           .runs()
           .then((repository) => repository.getById(run.id))
           .then((value) => stored = value);
-      for (var i = 0; i < 20 && stored == null; i++) {
-        await settleRecovery(tester);
-      }
+      await pumpUntil(tester, () => stored != null, reason: '恢复后的运行记录未读出');
       expect(stored?.status, RunStatus.completed);
       await reading;
       expect(tester.takeException(), isNull);

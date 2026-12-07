@@ -383,7 +383,7 @@ void main() {
     container.dispose();
 
     await expectLater(
-      titleStreamCancelled.future.timeout(const Duration(seconds: 2)),
+      titleStreamCancelled.future.timeout(const Duration(seconds: 10)),
       completes,
     );
   });

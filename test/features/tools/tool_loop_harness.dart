@@ -53,6 +53,7 @@ import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
 import '../../support/fake_channel_driver.dart';
@@ -484,14 +485,8 @@ class ToolLoopHarness {
   }
 
   /// 等待条件成立：发送、停止与工具执行都有多次异步落库。
-  Future<void> waitUntil(FutureOr<bool> Function() condition) async {
-    var met = false;
-    for (var attempt = 0; attempt < 200 && !met; attempt++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      met = await condition();
-    }
-    expect(met, isTrue, reason: '等待条件超时');
-  }
+  Future<void> waitUntil(FutureOr<bool> Function() condition) =>
+      waitUntilCondition(condition);
 }
 
 class _GatedConversations extends ConversationRepository {

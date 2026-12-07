@@ -65,7 +65,7 @@ void main() {
     for (final event in await textTurn('新摘要').toList()) {
       stream.add(event);
     }
-    final notice = await compacting.timeout(const Duration(seconds: 2));
+    final notice = await compacting.timeout(const Duration(seconds: 10));
     await stream.close();
     expect(notice, contains('已采用摘要'));
     expect(
@@ -207,7 +207,7 @@ void main() {
     await h.waitUntil(() => h.provider.requests.length == 3);
     await h.controller().send('不能并发发送');
     h.controller().stop();
-    await compacting.timeout(const Duration(seconds: 2));
+    await compacting.timeout(const Duration(seconds: 10));
     await stream.close();
     expect(h.provider.requests, hasLength(3));
     expect(

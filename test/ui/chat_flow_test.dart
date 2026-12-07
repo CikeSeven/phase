@@ -33,6 +33,7 @@ import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/async_test_helpers.dart';
 import '../support/fake_channel_driver.dart';
 import '../support/fake_command_channel_driver.dart';
 import '../support/fake_secure_storage.dart';
@@ -273,9 +274,7 @@ void main() {
     unawaited(provider.response!.close());
     await tester.pumpWidget(const SizedBox.shrink());
     container.dispose();
-    var databaseClosed = false;
-    unawaited(db.close().then((_) => databaseClosed = true));
-    await _until(tester, () => databaseClosed);
+    await closeDatabaseInWidgetTest(tester, db);
   });
 }
 
@@ -291,11 +290,9 @@ Future<void> _until(
   WidgetTester tester,
   bool Function() condition, {
   bool failOnTimeout = true,
-}) async {
-  for (var i = 0; i < 80; i++) {
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump(const Duration(milliseconds: 30));
-    if (condition()) return;
-  }
-  if (failOnTimeout) fail('界面与流式状态未在预期时间内完成');
-}
+}) => pumpUntil(
+  tester,
+  condition,
+  reason: '界面与流式状态未在预期时间内完成',
+  failOnTimeout: failOnTimeout,
+);

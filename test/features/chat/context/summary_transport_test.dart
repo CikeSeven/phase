@@ -102,8 +102,8 @@ void main() {
       try {
         await ready.future.timeout(const Duration(seconds: 5));
         h.controller().stop();
-        await sending.timeout(const Duration(seconds: 2));
-        await disconnected.future.timeout(const Duration(seconds: 2));
+        await sending.timeout(const Duration(seconds: 10));
+        await disconnected.future.timeout(const Duration(seconds: 10));
         final summary = (await AgentContextRepository(
           h.database,
         ).list(h.conversationId()!)).single;

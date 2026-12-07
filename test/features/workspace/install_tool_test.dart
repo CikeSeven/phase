@@ -11,6 +11,7 @@ import 'package:phase/features/workspace/dependency_installer.dart';
 import 'package:phase/features/workspace/dependency_profiles.dart';
 import 'package:phase/features/workspace/install_tool.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/test_database.dart';
 import 'local_process_driver.dart';
 
@@ -107,9 +108,11 @@ void main() {
     final cancellation = RunCancellation();
     final pending = tool(scripts: {DependencyStep.verifying: 'sleep 30'})
         .execute({}, _context('c', 'r', 't'), cancellation);
-    while (driver.active.isEmpty) {
-      await Future<void>.delayed(const Duration(milliseconds: 1));
-    }
+    await waitUntilCondition(
+      () => driver.active.isNotEmpty,
+      reason: '依赖安装工具子进程未启动',
+      pollInterval: const Duration(milliseconds: 5),
+    );
     cancellation.cancel();
     final outcome = await pending;
     expect(outcome.cancelled, isTrue);

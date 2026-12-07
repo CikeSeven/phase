@@ -9,6 +9,7 @@ import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/workspace/dependency_installer.dart';
 import 'package:phase/features/workspace/dependency_profiles.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/test_database.dart';
 import 'local_process_driver.dart';
 
@@ -159,9 +160,11 @@ void main() {
     final cancellation = RunCancellation();
     final pending = installer(scripts: {DependencyStep.verifying: 'sleep 30'})
         .install(cancellation, (_, _) {});
-    while (driver.active.isEmpty) {
-      await Future<void>.delayed(const Duration(milliseconds: 1));
-    }
+    await waitUntilCondition(
+      () => driver.active.isNotEmpty,
+      reason: '依赖安装子进程未启动',
+      pollInterval: const Duration(milliseconds: 5),
+    );
     cancellation.cancel();
     await expectLater(pending, throwsA(isA<ToolCancelled>()));
     final env = await repository.environment();

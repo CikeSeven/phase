@@ -62,6 +62,7 @@ import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/fake_channel_driver.dart';
 import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
@@ -629,12 +630,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();
       await conversations.close();
-      var closed = false;
-      unawaited(db.close().then((_) => closed = true));
-      for (var i = 0; i < 40 && !closed; i++) {
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await closeDatabaseInWidgetTest(tester, db);
     });
     return _Harness(conversations, ai, container, router);
   }

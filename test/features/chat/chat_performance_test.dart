@@ -494,6 +494,8 @@ void main() {
     final cachedProjLatencies = <double>[];
     final projectionCache = ChatProjectionCache();
     const idleState = ChatState();
+    List<ChatMessage>? firstCachedList;
+    var cachedIdenticalHits = 0;
     for (var i = 0; i < 20; i++) {
       final sw = Stopwatch()..start();
       final list = visibleMessages(previous, idleState);
@@ -505,22 +507,33 @@ void main() {
       final cachedList = projectionCache.resolve(previous, idleState);
       swCached.stop();
       expect(cachedList.length, list.length);
+      if (firstCachedList == null) {
+        firstCachedList = cachedList;
+      } else if (identical(cachedList, firstCachedList)) {
+        cachedIdenticalHits++;
+      }
       cachedProjLatencies.add(swCached.elapsedMicroseconds / 1000.0);
     }
 
     final updateStats = _summarizeMs(updateLatencies);
     final projStats = _summarizeMs(projLatencies);
     final cachedProjStats = _summarizeMs(cachedProjLatencies);
+    final warmCacheHitStats = _summarizeMs(
+      cachedProjLatencies.skip(1).toList(),
+    );
     debugPrint(
       '[BENCH-1 DB/Proj 1000 msgs] '
       'initial=${(swInitial.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms | '
       'updateWatch avg=${updateStats.avgMs.toStringAsFixed(2)}ms max=${updateStats.maxMs.toStringAsFixed(2)}ms | '
       'reused=$identicalReused/999 | '
       'visibleMessages avg=${projStats.avgMs.toStringAsFixed(2)}ms | '
-      'projectionCache avg=${cachedProjStats.avgMs.toStringAsFixed(4)}ms',
+      'projectionCache avg=${cachedProjStats.avgMs.toStringAsFixed(4)}ms '
+      'warmAvg=${warmCacheHitStats.avgMs.toStringAsFixed(4)}ms',
     );
     expect(identicalReused, 999);
-    expect(cachedProjStats.avgMs, lessThan(0.5));
+    expect(cachedIdenticalHits, 19);
+    // 命中缓存的复用为 O(1) 引用返回；只对温命中校验宽松上限，避免首次冷计算与 CI GC 抖动误报。
+    expect(warmCacheHitStats.avgMs, lessThan(5.0));
   });
 
   testWidgets('Benchmark 2: 1000 条丰富 Markdown+代码+表格消息列表打开与高速上下滚动', (

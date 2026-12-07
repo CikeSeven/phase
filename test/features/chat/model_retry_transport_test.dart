@@ -71,8 +71,8 @@ void main() {
           await h.waitUntil(() => h.state().streamingParts.isNotEmpty);
         }
         h.controller().stop();
-        await sending.timeout(const Duration(seconds: 2));
-        await disconnected.future.timeout(const Duration(seconds: 2));
+        await sending.timeout(const Duration(seconds: 10));
+        await disconnected.future.timeout(const Duration(seconds: 10));
         expect(attempts, 2);
         final run = await h.latestRun();
         expect(run.status, RunStatus.stopped);

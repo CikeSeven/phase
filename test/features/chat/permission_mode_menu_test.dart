@@ -17,6 +17,7 @@ import 'package:phase/features/chat/chat_input_bar.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_presentation.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../tools/tool_loop_harness.dart';
 
 const _capture = bool.fromEnvironment('CAPTURE_PERMISSIONS');
@@ -254,7 +255,13 @@ void main() {
       expect(_option(PermissionMode.fullAccess), findsOneWidget);
       await tester.tap(_option(PermissionMode.fullAccess));
       await tester.pump();
-      await _settleIo(tester);
+      await pumpUntil(
+        tester,
+        () =>
+            h.container.read(conversationPermissionsProvider).value?.mode ==
+            PermissionMode.fullAccess,
+        reason: '权限模式未切换并落库为放行',
+      );
       await _settleIo(tester);
       expect(
         h.container.read(conversationPermissionsProvider).value!.mode,

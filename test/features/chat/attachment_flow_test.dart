@@ -27,6 +27,7 @@ import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/async_test_helpers.dart';
 import '../../support/fake_secure_storage.dart';
 
 /// 预制附件的选择器：返回测试临时目录里的文件，不触发平台选择器。
@@ -115,13 +116,7 @@ void main() {
   ) async {
     await tester.pumpWidget(const SizedBox.shrink());
     container.dispose();
-    var closed = false;
-    unawaited(db.close().then((_) => closed = true));
-    for (var i = 0; i < 40 && !closed; i++) {
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    expect(closed, isTrue, reason: '数据库未在预期时间内关闭');
+    await closeDatabaseInWidgetTest(tester, db);
   }
 
   Future<ProviderContainer> pumpChat(
