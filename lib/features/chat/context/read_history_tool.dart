@@ -86,6 +86,18 @@ class ReadHistoryTool extends Tool {
               ) => {'attachmentId': attachmentId},
               ToolCallPart(:final toolCallId) ||
               ToolResultPart(:final toolCallId) => {'sourceId': toolCallId},
+              IncompleteToolCallPart(
+                :final toolName,
+                :final reason,
+                :final description,
+                :final target,
+              ) =>
+                {
+                  'tool': toolName,
+                  'status': reason.name,
+                  'description': ?description,
+                  'target': ?target,
+                },
               ProviderPart() => const <String, dynamic>{},
             },
         ],

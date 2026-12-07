@@ -32,11 +32,11 @@ class ReadFileTool extends Tool {
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',
     'properties': {
+      'description': toolDescriptionSchemaProperty,
       'path': {
         'type': 'string',
         'description': '$fileToolPathDescription 附件可用 attachment:<ID> 或唯一文件名。',
       },
-      'description': toolDescriptionSchemaProperty,
       'offset': {
         'type': 'integer',
         'minimum': 1,
@@ -127,13 +127,13 @@ class WriteFileTool extends Tool {
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',
     'properties': {
+      'description': toolDescriptionSchemaProperty,
       'path': {'type': 'string', 'description': fileToolPathDescription},
       'content': {
         'type': 'string',
         'minLength': 0,
         'description': '完整内容；空字符串创建空文件或清空文件',
       },
-      'description': toolDescriptionSchemaProperty,
     },
     'required': ['path', 'content'],
     'additionalProperties': false,
@@ -180,8 +180,8 @@ class EditFileTool extends Tool {
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',
     'properties': {
-      'path': {'type': 'string', 'description': fileToolPathDescription},
       'description': toolDescriptionSchemaProperty,
+      'path': {'type': 'string', 'description': fileToolPathDescription},
       'edits': {
         'type': 'array',
         'minItems': 1,
@@ -262,11 +262,11 @@ class ListFilesTool extends Tool {
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',
     'properties': {
+      'description': toolDescriptionSchemaProperty,
       'path': {
         'type': 'string',
         'description': '$fileToolPathDescription 默认 .（本会话目录）',
       },
-      'description': toolDescriptionSchemaProperty,
       'offset': {'type': 'integer', 'minimum': 0, 'description': '跳过的条目数，默认 0'},
       'limit': {
         'type': 'integer',

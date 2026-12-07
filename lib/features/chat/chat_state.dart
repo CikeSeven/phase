@@ -2,11 +2,13 @@ import '../../data/models/attachment.dart';
 import '../../data/models/message_part.dart';
 import 'context/context_builder.dart';
 import 'model_retry.dart';
+import 'streaming_tool_call.dart';
 
 /// 聊天页的当前会话投影，以及其他会话各自保留的运行展示状态。
 class ChatState {
   const ChatState({
     this.streamingParts = const [],
+    this.streamingToolCalls = const {},
     this.attachments = const {},
     this.isGenerating = false,
     this.runningConversationId,
@@ -22,6 +24,7 @@ class ChatState {
   });
 
   final List<MessagePart> streamingParts;
+  final Map<String, StreamingToolCall> streamingToolCalls;
   final Map<String, Attachment> attachments;
   final bool isGenerating;
   final String? runningConversationId;
@@ -81,6 +84,19 @@ class ChatState {
     );
   }
 
+  /// 读取指定会话中正在流式接收的工具调用快照；用于工具卡片局部订阅与无闪烁过渡。
+  StreamingToolCall? streamingToolCallFor(
+    String? conversationId,
+    String toolCallId,
+  ) {
+    if (conversationId != null) {
+      final session = sessions[conversationId];
+      if (session != null) return session.streamingToolCalls[toolCallId];
+      if (activeConversationId != conversationId) return null;
+    }
+    return streamingToolCalls[toolCallId];
+  }
+
   ChatState forConversation(String? conversationId) {
     if (conversationId == null) {
       return ChatState(
@@ -92,6 +108,7 @@ class ChatState {
     final session = sessions[conversationId];
     return ChatState(
       streamingParts: session?.streamingParts ?? const [],
+      streamingToolCalls: session?.streamingToolCalls ?? const {},
       attachments: session?.attachments ?? const {},
       isGenerating: session?.isGenerating ?? false,
       runningConversationId: session?.runningConversationId,
@@ -145,11 +162,13 @@ class ChatState {
 
   ChatState copyWith({
     List<MessagePart>? streamingParts,
+    Map<String, StreamingToolCall>? streamingToolCalls,
     Map<String, Attachment>? attachments,
     bool? isGenerating,
     String? runningConversationId,
     String? streamingMessageId,
     bool clearStreaming = false,
+    bool clearStreamingToolCalls = false,
     bool clearRun = false,
     ModelRetryState? retry,
     bool clearRetry = false,
@@ -165,6 +184,9 @@ class ChatState {
       streamingParts: clearStreaming
           ? const []
           : streamingParts ?? this.streamingParts,
+      streamingToolCalls: (clearStreamingToolCalls || clearRun)
+          ? const {}
+          : streamingToolCalls ?? this.streamingToolCalls,
       attachments: attachments ?? this.attachments,
       isGenerating: isGenerating ?? this.isGenerating,
       runningConversationId:
@@ -196,6 +218,7 @@ class ChatState {
 
   ChatState _copyRaw({
     List<MessagePart>? streamingParts,
+    Map<String, StreamingToolCall>? streamingToolCalls,
     Map<String, Attachment>? attachments,
     bool? isGenerating,
     String? runningConversationId,
@@ -214,6 +237,7 @@ class ChatState {
     Set<String>? completedConversationIds,
   }) => ChatState(
     streamingParts: streamingParts ?? this.streamingParts,
+    streamingToolCalls: streamingToolCalls ?? this.streamingToolCalls,
     attachments: attachments ?? this.attachments,
     isGenerating: isGenerating ?? this.isGenerating,
     runningConversationId: clearRun
@@ -241,6 +265,7 @@ class ChatState {
 class ChatSessionState {
   const ChatSessionState({
     required this.streamingParts,
+    this.streamingToolCalls = const {},
     required this.attachments,
     required this.isGenerating,
     required this.runningConversationId,
@@ -253,6 +278,7 @@ class ChatSessionState {
   });
 
   final List<MessagePart> streamingParts;
+  final Map<String, StreamingToolCall> streamingToolCalls;
   final Map<String, Attachment> attachments;
   final bool isGenerating;
   final String? runningConversationId;
@@ -265,6 +291,7 @@ class ChatSessionState {
 
   factory ChatSessionState.fromState(ChatState state) => ChatSessionState(
     streamingParts: state.streamingParts,
+    streamingToolCalls: state.streamingToolCalls,
     attachments: state.attachments,
     isGenerating: state.isGenerating,
     runningConversationId: state.runningConversationId,

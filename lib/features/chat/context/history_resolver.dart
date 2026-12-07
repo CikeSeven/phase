@@ -142,8 +142,9 @@ class HistoryResolver {
             // 结果由所在消息自己回填（协议要求它与调用分属不同角色）。
             final result = results[toolCallId];
             if (result != null) parts.add(result);
+          case IncompleteToolCallPart():
           case ProviderPart():
-            // 协议块不进入请求。
+            // 未完成流式调用与协议块均不进入请求。
             break;
         }
       }

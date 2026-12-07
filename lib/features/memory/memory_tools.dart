@@ -60,12 +60,12 @@ class MemoryTool extends Tool {
       ? const {
           'type': 'object',
           'properties': {
-            'content': {'type': 'string', 'maxLength': 2000},
+            'description': toolDescriptionSchemaProperty,
             'scope': {
               'type': 'string',
               'enum': ['assistant', 'global'],
             },
-            'description': toolDescriptionSchemaProperty,
+            'content': {'type': 'string', 'maxLength': 2000},
           },
           'required': ['content', 'scope'],
           'additionalProperties': false,
@@ -73,8 +73,8 @@ class MemoryTool extends Tool {
       : const {
           'type': 'object',
           'properties': {
-            'query': {'type': 'string', 'minLength': 0, 'maxLength': 200},
             'description': toolDescriptionSchemaProperty,
+            'query': {'type': 'string', 'minLength': 0, 'maxLength': 200},
           },
           'required': ['query'],
           'additionalProperties': false,

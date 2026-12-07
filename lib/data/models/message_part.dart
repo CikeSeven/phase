@@ -197,6 +197,68 @@ class ToolResultPart extends MessagePart {
       ToolResultPart(toolCallId: json['toolResultId'] as String);
 }
 
+/// 流式生成工具调用未完成的原因。
+enum IncompleteToolCallReason { cancelled, interrupted }
+
+/// 流式生成中途取消或中断的工具调用记录。
+///
+/// 仅用于消息区保留未完成痕迹，不写入 tool_calls 表，也不进入后续模型上下文。
+class IncompleteToolCallPart extends MessagePart {
+  const IncompleteToolCallPart({
+    required this.toolName,
+    required this.reason,
+    this.partId,
+    this.displayLabel,
+    this.description,
+    this.target,
+    this.lineCount = 0,
+    this.charCount = 0,
+    this.rawBytes = 0,
+  });
+
+  final String? partId;
+  final String toolName;
+  final IncompleteToolCallReason reason;
+  final String? displayLabel;
+  final String? description;
+  final String? target;
+  final int lineCount;
+  final int charCount;
+  final int rawBytes;
+
+  @override
+  String get type => 'incompleteToolCall';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    if (partId != null) 'partId': partId,
+    'toolName': toolName,
+    'reason': reason.name,
+    if (displayLabel != null) 'displayLabel': displayLabel,
+    if (description != null) 'description': description,
+    if (target != null) 'target': target,
+    if (lineCount > 0) 'lineCount': lineCount,
+    if (charCount > 0) 'charCount': charCount,
+    if (rawBytes > 0) 'rawBytes': rawBytes,
+  };
+
+  factory IncompleteToolCallPart.fromJson(Map<String, dynamic> json) =>
+      IncompleteToolCallPart(
+        partId: json['partId'] as String?,
+        toolName: json['toolName'] as String? ?? '',
+        reason: json['reason'] == IncompleteToolCallReason.interrupted.name
+            ? IncompleteToolCallReason.interrupted
+            : IncompleteToolCallReason.cancelled,
+        displayLabel: json['displayLabel'] as String?,
+        description: json['description'] as String?,
+        target: json['target'] as String?,
+        lineCount: (json['lineCount'] as num?)?.toInt() ?? 0,
+        charCount: (json['charCount'] as num?)?.toInt() ?? 0,
+        rawBytes: (json['rawBytes'] as num?)?.toInt() ?? 0,
+      );
+}
+
 /// 协议要求保存的不透明内容（服务端搜索块、签名等），不作为思考展示。
 class ProviderPart extends MessagePart {
   const ProviderPart({
@@ -250,6 +312,7 @@ MessagePart _partFromJson(Map<String, dynamic> json) {
     'document' => DocumentPart.fromJson(json),
     'toolCall' => ToolCallPart.fromJson(json),
     'toolResult' => ToolResultPart.fromJson(json),
+    'incompleteToolCall' => IncompleteToolCallPart.fromJson(json),
     'provider' => ProviderPart.fromJson(json),
     final unknown => throw FormatException('未定义的内容块类型：$unknown'),
   };

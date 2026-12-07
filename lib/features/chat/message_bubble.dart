@@ -22,6 +22,7 @@ import 'chat_retry_message_bubble.dart';
 import 'chat_selection_area.dart';
 import 'model_picker_sheet.dart';
 import 'qiaoyue_thread_rail.dart';
+import 'streaming_tool_card.dart';
 import 'system_message_bubble.dart';
 import 'thinking_panel.dart';
 import 'tool_call_card.dart';
@@ -73,6 +74,12 @@ class MessageToolSegment extends MessageContentSegment {
   final String toolCallId;
 }
 
+class MessageIncompleteToolSegment extends MessageContentSegment {
+  const MessageIncompleteToolSegment(this.part);
+
+  final IncompleteToolCallPart part;
+}
+
 /// 一组连续的活动卡片（思考与工具调用）描述，供整条气泡或虚拟化切片共用。
 class MessageActivityGroupSpec {
   const MessageActivityGroupSpec({
@@ -117,6 +124,13 @@ class MessageToolItemSpec extends MessageActivityItemSpec {
 
   final Key key;
   final String toolCallId;
+}
+
+class MessageIncompleteToolItemSpec extends MessageActivityItemSpec {
+  const MessageIncompleteToolItemSpec({required this.key, required this.part});
+
+  final Key key;
+  final IncompleteToolCallPart part;
 }
 
 /// 正文、思考与工具卡片按 Part 顺序分段。
@@ -171,6 +185,9 @@ List<MessageContentSegment> splitMessageContentSegments(ChatMessage message) {
       case ToolCallPart(:final toolCallId):
         flush();
         segments.add(MessageToolSegment(toolCallId));
+      case IncompleteToolCallPart():
+        flush();
+        segments.add(MessageIncompleteToolSegment(part));
       default:
         break;
     }
@@ -203,12 +220,14 @@ List<Object> groupMessageRenderBlocks({
   }
   final onlyThinking = thinkingCount == 1;
   var thinkingOrdinal = 0;
+  var incompleteToolOrdinal = 0;
 
   void flushGroup() {
     if (items.isEmpty) return;
     final firstKey = switch (items.first) {
       MessageThinkingItemSpec(:final key) => key,
       MessageToolItemSpec(:final key) => key,
+      MessageIncompleteToolItemSpec(:final key) => key,
     };
     blocks.add(
       MessageActivityGroupSpec(
@@ -261,6 +280,15 @@ List<Object> groupMessageRenderBlocks({
           MessageToolItemSpec(
             key: ValueKey('tool-$toolCallId'),
             toolCallId: toolCallId,
+          ),
+        );
+      case MessageIncompleteToolSegment(:final part):
+        items.add(
+          MessageIncompleteToolItemSpec(
+            key: ValueKey(
+              'incomplete-tool-${message.id}-${part.partId ?? incompleteToolOrdinal++}',
+            ),
+            part: part,
           ),
         );
     }
@@ -319,6 +347,16 @@ Widget _buildActivityGroupWidget({
             conversationId: conversationId,
             toolCallId: item.toolCallId,
             attachments: attachments,
+          ),
+        );
+      case MessageIncompleteToolItemSpec():
+        cards.add(
+          IncompleteToolCallRow(
+            key: item.key,
+            part: item.part,
+            topLine: QiaoyueLineTone.thread,
+            bottomLine: bottomLine,
+            activeTurn: activeTurn,
           ),
         );
     }
@@ -470,13 +508,18 @@ class MessageBubble extends StatelessWidget {
     );
     final showEndActions =
         !isRunning && !streaming && (hasText || canRegenerate);
+    // 末尾已是流式工具节点时，工具卡片自身承载活跃茜色呼吸结，不再重复绘制生成光标。
+    final showStreamingTail =
+        streaming && (segments.isEmpty || segments.last is! MessageToolSegment);
     final hasBodyOrTail =
-        blocks.isNotEmpty || isError || streaming || showEndActions;
+        blocks.isNotEmpty || isError || showStreamingTail || showEndActions;
     final headerBottomLine = !hasBodyOrTail
         ? QiaoyueLineTone.none
         : isError && blocks.isEmpty
         ? QiaoyueLineTone.dashed
-        : activeTurn && blocks.isEmpty
+        : activeTurn &&
+              (blocks.isEmpty ||
+                  (segments.isNotEmpty && segments.first is MessageToolSegment))
         ? QiaoyueLineTone.accent
         : QiaoyueLineTone.thread;
 
@@ -484,7 +527,8 @@ class MessageBubble extends StatelessWidget {
         .where(
           (segment) =>
               segment is MessageThinkingSegment ||
-              segment is MessageToolSegment,
+              segment is MessageToolSegment ||
+              segment is MessageIncompleteToolSegment,
         )
         .length;
     final metaLabel = _metaLabel(
@@ -542,7 +586,7 @@ class MessageBubble extends StatelessWidget {
                               index: i,
                               total: blocks.length,
                               isError: isError,
-                              streaming: streaming,
+                              streaming: showStreamingTail,
                               showEndActions: showEndActions,
                             ),
                             knot: QiaoyueKnotKind.none,
@@ -571,7 +615,7 @@ class MessageBubble extends StatelessWidget {
                             hasNextRow:
                                 i < blocks.length - 1 ||
                                 isError ||
-                                streaming ||
+                                showStreamingTail ||
                                 showEndActions,
                           ),
                       ],
@@ -591,7 +635,7 @@ class MessageBubble extends StatelessWidget {
                     onRetry: canRegenerate ? onRegenerate : null,
                   ),
                 ),
-              if (streaming)
+              if (showStreamingTail)
                 QiaoyueThreadRow(
                   topLine: QiaoyueLineTone.accent,
                   bottomLine: QiaoyueLineTone.none,

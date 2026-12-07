@@ -301,7 +301,7 @@ class _ResponsesStreamDecoder {
         if (value is Map<String, dynamic>) {
           _readToolCall(item, value, snapshot: false);
         }
-        return const [];
+        return _drain();
       case 'response.function_call_arguments.delta':
         _readToolArguments(_item(decoded), decoded['delta'], snapshot: false);
       case 'response.function_call_arguments.done':
