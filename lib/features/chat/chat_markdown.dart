@@ -7,10 +7,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/utils/external_web_link.dart';
+import '../../../data/models/attachment.dart';
 import 'chat_code_block.dart';
 import 'chat_markdown_alert.dart';
 import 'chat_markdown_blocks.dart';
+import 'chat_markdown_media.dart';
 import 'chat_markdown_scroll_view.dart';
 import 'chat_markdown_table.dart';
 
@@ -423,12 +424,24 @@ class ChatMarkdown extends StatefulWidget {
     required this.text,
     this.streaming = false,
     this.textColor,
+    this.attachments,
+    this.workingDirectory,
+    this.allowedLocalRoots,
     super.key,
   });
 
   final String text;
   final bool streaming;
   final Color? textColor;
+
+  /// 可选覆盖附件索引；省略时自动继承祖先 [ChatMarkdownMediaScope]。
+  final Map<String, Attachment>? attachments;
+
+  /// 可选覆盖工作目录；省略时自动继承祖先 [ChatMarkdownMediaScope]。
+  final String? workingDirectory;
+
+  /// 可选覆盖允许读取的本地根目录列表；省略时自动继承祖先 [ChatMarkdownMediaScope]。
+  final List<String>? allowedLocalRoots;
 
   @override
   State<ChatMarkdown> createState() => _ChatMarkdownState();
@@ -712,7 +725,7 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     InlineSpan text,
     String url,
     TextStyle style,
-  ) => _ChatMarkdownLink(span: text, url: url);
+  ) => ChatMarkdownLink(span: text, url: url);
 
   static Widget _buildCodeBlock(
     BuildContext context,
@@ -727,6 +740,23 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     TextStyle style,
     GptMarkdownConfig config,
   ) => ChatMarkdownTable(rows: rows, config: config);
+
+  Widget _wrapMediaScope(BuildContext context, Widget child) {
+    if (widget.attachments == null &&
+        widget.workingDirectory == null &&
+        widget.allowedLocalRoots == null) {
+      return child;
+    }
+    final inherited = ChatMarkdownMediaScope.maybeOf(context);
+    return ChatMarkdownMediaScope(
+      attachments: widget.attachments ?? inherited?.attachments ?? const {},
+      workingDirectory: widget.workingDirectory ?? inherited?.workingDirectory,
+      allowedLocalRoots:
+          widget.allowedLocalRoots ?? inherited?.allowedLocalRoots ?? const [],
+      allowAndroidSharedStorage: inherited?.allowAndroidSharedStorage ?? true,
+      child: child,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -776,24 +806,30 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
             ),
           );
         }
-        return GptMarkdownTheme(
-          gptThemeData: _markdownTheme,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
+        return _wrapMediaScope(
+          context,
+          GptMarkdownTheme(
+            gptThemeData: _markdownTheme,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
           ),
         );
       }
     }
 
     final renderText = _processMarkdown(widget.text);
-    return GptMarkdownTheme(
-      gptThemeData: _markdownTheme,
-      child: _buildGptMarkdown(
-        context,
-        renderText,
-        streaming: widget.streaming,
+    return _wrapMediaScope(
+      context,
+      GptMarkdownTheme(
+        gptThemeData: _markdownTheme,
+        child: _buildGptMarkdown(
+          context,
+          renderText,
+          streaming: widget.streaming,
+        ),
       ),
     );
   }
@@ -803,96 +839,7 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     String url,
     double? width,
     double? height,
-  ) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final maxCacheHeight = (360 * dpr).round().clamp(360, 1440);
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
-      child: Material(
-        color: colors.surfaceContainerLowest,
-        shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.controlAll,
-          side: BorderSide(
-            color: colors.outlineVariant.withValues(alpha: 0.4),
-            width: 1,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 360),
-          child: Image.network(
-            url,
-            width: width,
-            height: height,
-            cacheHeight: maxCacheHeight,
-            fit: BoxFit.contain,
-            loadingBuilder: (context, child, loadingProgress) {
-              if (loadingProgress == null) return child;
-              return Container(
-                height: 160,
-                color: colors.surfaceContainerLow,
-                alignment: Alignment.center,
-                child: SizedBox.square(
-                  dimension: 24,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.5,
-                    value: loadingProgress.expectedTotalBytes != null
-                        ? loadingProgress.cumulativeBytesLoaded /
-                              loadingProgress.expectedTotalBytes!
-                        : null,
-                  ),
-                ),
-              );
-            },
-            errorBuilder: (context, error, stackTrace) => Container(
-              height: 100,
-              color: colors.surfaceContainerLow,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.all(AppSpacing.m),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    LucideIcons.imageOff,
-                    size: 20,
-                    color: colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: AppSpacing.s),
-                  Text(
-                    '图片加载失败',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ChatMarkdownLink extends StatelessWidget {
-  const _ChatMarkdownLink({required this.span, required this.url});
-
-  final InlineSpan span;
-  final String url;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: () => openExternalWebLink(context, url),
-        child: Text.rich(span),
-      ),
-    );
-  }
+  ) => ChatMarkdownImage(url: url, width: width, height: height);
 }
 
 class _ParagraphBreak extends NewLines {

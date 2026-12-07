@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
@@ -14,6 +15,7 @@ import '../../../data/models/attachment.dart';
 import '../content/attachment_image_frame.dart';
 import '../content/content_toolbox.dart';
 import 'artifact_text_sheet.dart';
+import 'chat_markdown_media.dart';
 
 /// 查看一份工具产物：文本直接显示内容，图片显示缩略图。
 ///
@@ -53,15 +55,25 @@ Future<void> showToolArtifact(
             : AppMotion.pageClose,
         pageBuilder: (context, _, _) {
           final qy = context.qy;
-          final image = Image.file(
-            file,
-            frameBuilder: attachmentImageFrame,
-            width: double.infinity,
-            height: double.infinity,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) =>
-                Text('图片文件已丢失', style: TextStyle(color: qy.ink2)),
-          );
+          final svg = isSvgMedia(attachment.mimeType, attachment.localPath);
+          final image = svg
+              ? SvgPicture.file(
+                  file,
+                  width: double.infinity,
+                  height: double.infinity,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) =>
+                      Text('图片文件无法预览', style: TextStyle(color: qy.ink2)),
+                )
+              : Image.file(
+                  file,
+                  frameBuilder: attachmentImageFrame,
+                  width: double.infinity,
+                  height: double.infinity,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) =>
+                      Text('图片文件已丢失', style: TextStyle(color: qy.ink2)),
+                );
           return AppScaffold(
             title: attachment.name,
             maxBodyWidth: double.infinity,
