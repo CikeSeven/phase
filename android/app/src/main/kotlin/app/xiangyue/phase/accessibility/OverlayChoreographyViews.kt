@@ -1,5 +1,8 @@
 package app.xiangyue.phase.accessibility
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -10,6 +13,7 @@ import android.os.SystemClock
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
@@ -181,58 +185,309 @@ class StitchBarView(context: Context) : View(context) {
     }
 }
 
+internal data class OverlayThinkingSlice(
+    val heading: String?,
+    val body: String,
+    val sectionIndex: Int,
+)
+
+private val markdownHeadingRegex = Regex("""^#{1,6}\s+(.+?)(?:\s+#+)?$""")
+private val boldHeadingRegex = Regex("""^\*\*(?!\s)(.+?)(?<!\s)\*\*\s*[:：]?$""")
+private val trailingColonRegex = Regex("""[:：]\s*$""")
+
+private fun extractOverlayThinkingHeading(line: String): String? {
+    val trimmed = line.trim()
+    if (trimmed.isEmpty()) return null
+    markdownHeadingRegex.matchEntire(trimmed)?.let { match ->
+        var title = match.groupValues[1].trim()
+        boldHeadingRegex.matchEntire(title)?.let { inner ->
+            if (!inner.groupValues[1].contains("**")) {
+                title = inner.groupValues[1].trim()
+            }
+        }
+        title = title.replaceFirst(trailingColonRegex, "").trim()
+        return title.takeIf { it.isNotEmpty() && it.length <= 80 }
+    }
+    boldHeadingRegex.matchEntire(trimmed)?.let { match ->
+        val inner = match.groupValues[1].trim()
+        if (inner.contains("**")) return null
+        val title = inner.replaceFirst(trailingColonRegex, "").trim()
+        return title.takeIf { it.isNotEmpty() && it.length <= 80 }
+    }
+    return null
+}
+
+internal fun parseOverlayThinkingSlice(raw: String): OverlayThinkingSlice {
+    if (raw.isEmpty()) return OverlayThinkingSlice(null, "", 0)
+    var lastHeading: String? = null
+    var lastBodyStart = 0
+    var headingCount = 0
+    var lineStart = 0
+    while (lineStart < raw.length) {
+        val nl = raw.indexOf('\n', lineStart)
+        if (nl < 0) break
+        val heading = extractOverlayThinkingHeading(raw.substring(lineStart, nl))
+        if (heading != null) {
+            lastHeading = heading
+            lastBodyStart = nl + 1
+            headingCount++
+        }
+        lineStart = nl + 1
+    }
+    if (headingCount == 0) {
+        return OverlayThinkingSlice(null, raw, 0)
+    }
+    val body = if (lastBodyStart < raw.length) raw.substring(lastBodyStart).trimStart() else ""
+    return OverlayThinkingSlice(lastHeading, body, headingCount)
+}
+
 /**
- * 思考进行中的 3 行实时预览窗（60dp，顶缘 20dp 渐隐）：新思考到达时按帧指数插值平滑上滚
- * （等效 60Hz 下每帧 0.14 阻尼），始终露出最新三行；不响应触摸，减少动态效果时直接跳到底。
+ * 思考进行中的 4 行实时预览窗（封顶 80dp，顶缘 20dp 渐隐）：
+ * 识别到小节标题时首行固定锚定标题（20dp）、下方 3 行（60dp）展示正文；无标题时 4 行全部用于正文。
+ * 正文溢出后以 1100ms 静止停留 + 240ms 临界阻尼离散步进滚行，避免高速输出持续滑屏。
  */
-class LiveThinkingView(context: Context) : ScrollView(context) {
+class LiveThinkingView(context: Context) : LinearLayout(context) {
     private val density = context.resources.displayMetrics.density
+    private val linePx = (20 * density).roundToInt()
+    private val maxTotalPx = linePx * MAX_LINES
+
+    private val headingView = TextView(context).apply {
+        textSize = 12f
+        typeface = QiaoyueOverlayTypography.sansMedium()
+        includeFontPadding = false
+        applyLineHeight(this, linePx)
+        singleLineEllipsized()
+        visibility = GONE
+    }
+
     private val textView = TextView(context).apply {
         textSize = 12f
         typeface = QiaoyueOverlayTypography.sansRegular()
         includeFontPadding = false
-        applyLineHeight(this, (20 * density).roundToInt())
+        applyLineHeight(this, linePx)
         ellipsize = null
     }
-    private val follower = SmoothFollower(this, damping = 0.14f)
-    private var reducedMotion = false
-    private var pendingFollow = false
-    private var hasLaidOut = false
 
-    init {
+    private val bodyScroll = object : ScrollView(context) {
+        var maxHeightPx: Int = maxTotalPx
+        var minHeightPx: Int = 0
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val mode = MeasureSpec.getMode(heightMeasureSpec)
+            val size = MeasureSpec.getSize(heightMeasureSpec)
+            val cap = if (mode == MeasureSpec.UNSPECIFIED) maxHeightPx else min(size, maxHeightPx)
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST))
+            if (measuredHeight < minHeightPx) {
+                setMeasuredDimension(measuredWidth, min(minHeightPx, cap))
+            }
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            onBodyLaidOut()
+        }
+
+        override fun getBottomFadingEdgeStrength(): Float = 0f
+        override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
+        override fun onTouchEvent(ev: MotionEvent?): Boolean = false
+    }.apply {
         isVerticalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
         isVerticalFadingEdgeEnabled = true
-        setFadingEdgeLength((20 * density).roundToInt())
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        setFadingEdgeLength(linePx)
         addView(textView, LayoutParams(-1, -2))
     }
 
-    fun bind(text: String, color: Int, reducedMotion: Boolean) {
-        this.reducedMotion = reducedMotion
-        textView.setTextColor(color)
-        if (textView.text?.toString() != text) {
-            textView.text = text
-            pendingFollow = true
-        }
+    private var reducedMotion = false
+    private var hasLaidOut = false
+    private var floorPx = 0
+    private var lastSectionIndex = -1
+    private var lastHeading: String? = null
+    private var lastRawText: String? = null
+    private var dwellScheduled = false
+    private var stepAnimator: ValueAnimator? = null
+    private var resetScrollOnNextLayout = false
+
+    private val stepRunnable = Runnable {
+        dwellScheduled = false
+        performStep()
     }
 
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        super.onLayout(changed, l, t, r, b)
-        if (pendingFollow || !hasLaidOut) {
-            pendingFollow = false
-            follower.followToBottom(animate = hasLaidOut && !reducedMotion)
+    init {
+        orientation = VERTICAL
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        addView(headingView, LayoutParams(LayoutParams.MATCH_PARENT, linePx))
+        addView(bodyScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    fun reset() {
+        cancelStep()
+        headingView.animate().cancel()
+        headingView.alpha = 1f
+        headingView.text = ""
+        headingView.visibility = GONE
+        textView.text = ""
+        floorPx = 0
+        bodyScroll.minHeightPx = 0
+        bodyScroll.maxHeightPx = maxTotalPx
+        bodyScroll.scrollTo(0, 0)
+        lastSectionIndex = -1
+        lastHeading = null
+        lastRawText = null
+        hasLaidOut = false
+        resetScrollOnNextLayout = false
+    }
+
+    fun bind(text: String, headingColor: Int, bodyColor: Int, reducedMotion: Boolean) {
+        this.reducedMotion = reducedMotion
+        headingView.setTextColor(headingColor)
+        textView.setTextColor(bodyColor)
+        if (lastRawText == text) {
+            if (reducedMotion) jumpToBottomImmediate()
+            return
+        }
+        lastRawText = text
+        val slice = parseOverlayThinkingSlice(text)
+        val sectionChanged =
+            lastSectionIndex >= 0 &&
+                (slice.sectionIndex != lastSectionIndex || slice.heading != lastHeading)
+        lastSectionIndex = slice.sectionIndex
+
+        val hasHeading = slice.heading != null
+        if (hasHeading) {
+            headingView.visibility = VISIBLE
+            if (slice.heading != lastHeading) {
+                headingView.text = slice.heading
+                if (!reducedMotion && lastHeading != null) {
+                    headingView.animate().cancel()
+                    headingView.alpha = 0f
+                    headingView.animate().alpha(1f).setDuration(HEADING_FADE_MS).start()
+                } else {
+                    headingView.alpha = 1f
+                }
+            }
+        } else {
+            headingView.visibility = GONE
+        }
+        lastHeading = slice.heading
+
+        val headingPx = if (hasHeading) linePx else 0
+        bodyScroll.maxHeightPx = max(linePx, maxTotalPx - headingPx)
+        bodyScroll.minHeightPx = max(0, floorPx - headingPx)
+
+        if (sectionChanged) {
+            cancelStep()
+            resetScrollOnNextLayout = true
+        }
+        if (textView.text?.toString() != slice.body) {
+            textView.text = slice.body
+        }
+        bodyScroll.requestLayout()
+    }
+
+    private fun onBodyLaidOut() {
+        val totalHeight = (if (headingView.visibility == VISIBLE) linePx else 0) + bodyScroll.height
+        val clampedTotal = totalHeight.coerceIn(0, maxTotalPx)
+        if (clampedTotal > floorPx) {
+            floorPx = clampedTotal
+            val headingPx = if (headingView.visibility == VISIBLE) linePx else 0
+            bodyScroll.minHeightPx = max(0, floorPx - headingPx)
+        }
+
+        if (resetScrollOnNextLayout) {
+            resetScrollOnNextLayout = false
+            bodyScroll.scrollTo(0, 0)
+        }
+        if (reducedMotion || !hasLaidOut) {
+            hasLaidOut = true
+            jumpToBottomImmediate()
+            return
         }
         hasLaidOut = true
+        scheduleStepIfNeeded()
     }
 
-    override fun getBottomFadingEdgeStrength(): Float = 0f
-    override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
-    override fun onTouchEvent(ev: MotionEvent?): Boolean = false
+    private fun maxScrollY(): Int {
+        val child = bodyScroll.getChildAt(0) ?: return 0
+        val viewport = bodyScroll.height - bodyScroll.paddingTop - bodyScroll.paddingBottom
+        return max(0, child.height - viewport)
+    }
+
+    private fun jumpToBottomImmediate() {
+        cancelStep()
+        bodyScroll.scrollTo(0, maxScrollY())
+    }
+
+    private fun scheduleStepIfNeeded() {
+        if (!isAttachedToWindow || reducedMotion) return
+        if (stepAnimator?.isRunning == true) return
+        val overflow = maxScrollY() - bodyScroll.scrollY
+        if (overflow > 1) {
+            if (!dwellScheduled) {
+                dwellScheduled = true
+                postDelayed(stepRunnable, STEP_DWELL_MS)
+            }
+        } else if (dwellScheduled) {
+            removeCallbacks(stepRunnable)
+            dwellScheduled = false
+        }
+    }
+
+    private fun performStep() {
+        if (!isAttachedToWindow || reducedMotion) return
+        val target = maxScrollY()
+        val overflow = target - bodyScroll.scrollY
+        if (overflow <= 1) return
+
+        val viewport = bodyScroll.height - bodyScroll.paddingTop - bodyScroll.paddingBottom
+        if (viewport > 0 && overflow > (viewport * 1.5f).roundToInt()) {
+            bodyScroll.scrollTo(0, (target - viewport).coerceAtLeast(0))
+        }
+        val startY = bodyScroll.scrollY
+        if (target - startY <= 1) return
+
+        stepAnimator?.cancel()
+        var cancelled = false
+        stepAnimator = ValueAnimator.ofInt(startY, target).apply {
+            duration = STEP_ANIM_MS
+            interpolator = OverlaySpring.CRITICAL
+            addUpdateListener { anim ->
+                bodyScroll.scrollTo(0, anim.animatedValue as Int)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    if (stepAnimator === animation) stepAnimator = null
+                    if (!cancelled) scheduleStepIfNeeded()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun cancelStep() {
+        if (dwellScheduled) {
+            removeCallbacks(stepRunnable)
+            dwellScheduled = false
+        }
+        stepAnimator?.cancel()
+        stepAnimator = null
+    }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        follower.cancel()
+        cancelStep()
+        headingView.animate().cancel()
+    }
+
+    private companion object {
+        const val MAX_LINES = 4
+        const val STEP_DWELL_MS = 1100L
+        const val STEP_ANIM_MS = 240L
+        const val HEADING_FADE_MS = 200L
     }
 }
 

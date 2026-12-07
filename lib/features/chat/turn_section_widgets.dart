@@ -16,6 +16,7 @@ import '../../data/models/attachment.dart';
 import '../tools/resolved_tool_card.dart';
 import 'choreography_primitives.dart';
 import 'qiaoyue_thread_rail.dart';
+import 'thinking_panel.dart';
 import 'tool_artifact_viewer.dart';
 import 'turn_choreography.dart';
 
@@ -184,8 +185,8 @@ class _TurnHeaderRowState extends State<TurnHeaderRow> {
 }
 
 /// 编排段落抬头（对标原型 `.r-hdr` + `.hdr`）：
-/// 思考中显示微光「思考中… X.X 秒」与 3 行平滑滚动预览窗；
-/// 旁白到达后以 14px 三级墨色逐词淡入，思考收起为可点开的「已思考 N 秒 ›」。
+/// 思考中显示微光「思考中… X.X 秒」与 4 行标题锚定步进预览窗（标题整行与预览区均可点按展开）；
+/// 旁白到达后以 14px 三级墨色逐词淡入，思考收起为与工具卡片同宽可点击的「已思考 N 秒」行。
 class ChoreographySectionHeader extends StatefulWidget {
   const ChoreographySectionHeader({
     required this.section,
@@ -202,9 +203,11 @@ class ChoreographySectionHeader extends StatefulWidget {
 }
 
 class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
+  final _thinkingHeaderKey = GlobalKey();
   final _clock = ValueNotifier<DateTime>(DateTime.now());
   Timer? _ticker;
   bool _thinkingOpen = false;
+  bool _userToggled = false;
 
   bool get _thinkingLive => widget.section.thinkingStreaming;
 
@@ -219,6 +222,7 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.section.stableId != widget.section.stableId) {
       _thinkingOpen = false;
+      _userToggled = false;
     }
     _syncTicker();
   }
@@ -237,6 +241,17 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
     _clock.value = DateTime.now();
     _ticker ??= Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (mounted) _clock.value = DateTime.now();
+    });
+  }
+
+  void _toggleThinking() {
+    final ctx = _thinkingHeaderKey.currentContext;
+    if (ctx != null) {
+      ContentExpansionNotification(anchor: ctx).dispatch(context);
+    }
+    setState(() {
+      _thinkingOpen = !_thinkingOpen;
+      _userToggled = true;
     });
   }
 
@@ -267,13 +282,29 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final reduced = AppMotion.reduce(context);
     final section = widget.section;
     final hasNarration =
         section.narration != null && section.narration!.trim().isNotEmpty;
     final hasThinking =
         section.thinking != null && section.thinking!.trim().isNotEmpty;
-    final showShimmerHeadline = !hasNarration && _thinkingLive;
-    final showThinkingLink = hasThinking && !_thinkingLive;
+    final showThinkingHeader = hasThinking || (!hasNarration && _thinkingLive);
+    final showLivePeek =
+        _thinkingLive && !_thinkingOpen && !_userToggled && hasThinking;
+
+    final compactThinking = hasNarration;
+    final headerHeight = compactThinking ? 28.0 : 36.0;
+    final labelSize = compactThinking ? 12.0 : 13.0;
+    final labelLineHeight = compactThinking ? 18.0 : 20.0;
+    final labelStyle = TextStyle(
+      fontSize: labelSize,
+      height: labelLineHeight / labelSize,
+      fontWeight: _thinkingLive && !compactThinking
+          ? FontWeight.w500
+          : FontWeight.w400,
+      color: _thinkingLive ? qy.accent : qy.ink2,
+      fontFeatures: QiaoyueTypography.tabularFeatures,
+    );
 
     return QiaoyueThreadRow(
       topLine: section.headerTopLine,
@@ -284,7 +315,10 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
       knotY: 19,
       animateEntrance: widget.animateEntrance,
       child: Padding(
-        padding: const EdgeInsets.only(top: 8, bottom: 4),
+        padding: EdgeInsets.only(
+          top: hasNarration ? 8 : 1,
+          bottom: hasNarration ? 4 : 3,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -294,61 +328,46 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
                 text: section.narration!,
                 streaming: section.narrationStreaming,
                 style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink3),
-              )
-            else if (showShimmerHeadline)
-              ValueListenableBuilder<DateTime>(
-                valueListenable: _clock,
-                builder: (_, now, _) => QiaoyueShimmerText(
-                  _liveThinkingLabel(now),
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 20 / 13,
-                    fontWeight: FontWeight.w500,
-                    color: qy.accent,
-                    fontFeatures: QiaoyueTypography.tabularFeatures,
-                  ),
-                ),
               ),
-            if (hasThinking)
-              QiaoyueCollapsible.thinkingPreview(
-                expanded: _thinkingLive,
-                builder: (context) => Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: LiveThinkingWindow(
-                    text: section.thinking!,
-                    streaming: _thinkingLive,
-                  ),
-                ),
-              ),
-            QiaoyueCollapsible(
-              expanded: showThinkingLink,
-              builder: (context) => Align(
-                alignment: Alignment.centerLeft,
-                child: Semantics(
-                  button: true,
-                  expanded: _thinkingOpen,
-                  child: InkWell(
-                    borderRadius: AppRadius.tagAll,
-                    onTap: () => setState(() => _thinkingOpen = !_thinkingOpen),
+            if (showThinkingHeader)
+              Semantics(
+                key: _thinkingHeaderKey,
+                button: hasThinking,
+                expanded: _thinkingOpen,
+                child: InkWell(
+                  key: ValueKey('section-thinking-toggle-${section.stableId}'),
+                  borderRadius: AppRadius.tagAll,
+                  onTap: hasThinking ? _toggleThinking : null,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: headerHeight),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      padding: EdgeInsets.symmetric(
+                        vertical: compactThinking ? 4 : 6,
+                      ),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            _doneThinkingLabel,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 18 / 12,
-                              color: qy.ink2,
-                              fontFeatures: QiaoyueTypography.tabularFeatures,
-                            ),
+                          Expanded(
+                            child: _thinkingLive
+                                ? ValueListenableBuilder<DateTime>(
+                                    valueListenable: _clock,
+                                    builder: (_, now, _) => QiaoyueShimmerText(
+                                      _liveThinkingLabel(now),
+                                      style: labelStyle,
+                                    ),
+                                  )
+                                : Text(_doneThinkingLabel, style: labelStyle),
                           ),
-                          const SizedBox(width: 2),
-                          AppExpansionArrow(
-                            expanded: _thinkingOpen,
-                            color: qy.ink2,
-                            size: 12,
+                          const SizedBox(width: 8),
+                          AnimatedOpacity(
+                            opacity: hasThinking ? 1 : 0,
+                            duration: reduced
+                                ? Duration.zero
+                                : AppMotion.lineColorFade,
+                            child: AppExpansionArrow(
+                              expanded: _thinkingOpen,
+                              color: _thinkingLive ? qy.accent : qy.ink2,
+                              size: compactThinking ? 14 : 16,
+                            ),
                           ),
                         ],
                       ),
@@ -356,20 +375,22 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
                   ),
                 ),
               ),
-            ),
             if (hasThinking)
-              QiaoyueCollapsible(
-                expanded: showThinkingLink && _thinkingOpen,
-                builder: (context) => Padding(
-                  padding: const EdgeInsets.only(top: 2, bottom: 8),
-                  child: Text(
-                    section.thinking!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 19 / 12,
-                      color: qy.ink2,
-                    ),
-                  ),
+              QiaoyueCollapsible.thinkingPreview(
+                expanded: showLivePeek,
+                builder: (context) => LiveThinkingWindow(
+                  text: section.thinking!,
+                  streaming: _thinkingLive,
+                  onTap: _toggleThinking,
+                ),
+              ),
+            if (hasThinking)
+              QiaoyueCollapsible.toolBody(
+                expanded: _thinkingOpen,
+                builder: (context) => ExpandedThinkingBody(
+                  reasoning: section.thinking!,
+                  streaming: _thinkingLive,
+                  expanded: _thinkingOpen,
                 ),
               ),
           ],
