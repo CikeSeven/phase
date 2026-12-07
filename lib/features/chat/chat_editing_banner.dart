@@ -61,6 +61,17 @@ class _ChatEditingBannerState extends State<ChatEditingBanner>
     reverseDuration: AppMotion.menuClose,
     value: widget.target != null ? 1 : 0,
   );
+  // 收起用翻转令牌起手即收；CurvedAnimation 锁定本轮方向，中途反向不跳变。
+  late final CurvedAnimation _height = CurvedAnimation(
+    parent: _controller,
+    curve: AppMotion.criticalCurve,
+    reverseCurve: AppMotion.criticalFastReverseCurve,
+  );
+  late final CurvedAnimation _fade = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0, 1 / 2.2, curve: Curves.easeOut),
+    reverseCurve: const Interval(1 - 1 / 2.2, 1, curve: Curves.easeIn),
+  );
   ChatEditingTarget? _displayedTarget;
   bool _reduced = false;
 
@@ -110,6 +121,8 @@ class _ChatEditingBannerState extends State<ChatEditingBanner>
   @override
   void dispose() {
     _controller.removeStatusListener(_onStatusChanged);
+    _height.dispose();
+    _fade.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -141,7 +154,8 @@ class _ChatEditingBannerState extends State<ChatEditingBanner>
               child: AnimatedSwitcher(
                 duration: _reduced ? Duration.zero : AppMotion.effects,
                 switchInCurve: Curves.easeOut,
-                switchOutCurve: Curves.easeOut,
+                // switchOutCurve 被倒放：easeIn 倒放即起手即淡的 easeOut 淡出。
+                switchOutCurve: Curves.easeIn,
                 layoutBuilder: (currentChild, previousChildren) => Stack(
                   alignment: AlignmentDirectional.centerStart,
                   children: [...previousChildren, ?currentChild],
@@ -241,16 +255,8 @@ class _ChatEditingBannerState extends State<ChatEditingBanner>
               animation: _controller,
               child: row,
               builder: (context, child) {
-                final raw = _controller.value;
-                final reversing = _controller.status == AnimationStatus.reverse;
-                final heightFactor =
-                    (reversing
-                            ? AppMotion.criticalFastCurve.transform(raw)
-                            : AppMotion.criticalCurve.transform(raw))
-                        .clamp(0.0, 1.0);
-                final opacity = Curves.easeOut.transform(
-                  (raw * 2.2).clamp(0.0, 1.0),
-                );
+                final heightFactor = _height.value.clamp(0.0, 1.0);
+                final opacity = _fade.value;
                 return Opacity(
                   opacity: opacity,
                   child: Stack(

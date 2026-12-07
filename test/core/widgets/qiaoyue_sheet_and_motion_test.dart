@@ -10,6 +10,7 @@ import 'package:phase/core/widgets/app_bottom_bar.dart';
 import 'package:phase/core/widgets/app_choice_chip.dart';
 import 'package:phase/core/widgets/app_menu_anchor.dart';
 import 'package:phase/core/widgets/app_option_sheet.dart';
+import 'package:phase/core/widgets/app_popup_transition.dart';
 import 'package:phase/core/widgets/app_scaffold.dart';
 import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/core/widgets/qiaoyue_motion.dart';
@@ -101,6 +102,81 @@ void main() {
       expect(peakOf(AppMotion.criticalFastCurve), lessThanOrEqualTo(1.0005));
     });
 
+    test('反向令牌倒放后起手即动、末尾缓停，且为稳定单例', () {
+      // 反向动画按 reverseCurve.transform(t)（t 由 1 到 0）求值；已流逝比例 p 对应 t = 1 - p。
+      final reverseTokens = <Curve, Curve>{
+        AppMotion.criticalReverseCurve: AppMotion.criticalCurve,
+        AppMotion.criticalFastReverseCurve: AppMotion.criticalFastCurve,
+        AppMotion.bounceReverseCurve: AppMotion.bounceCurve,
+        AppMotion.sheetCloseReverseCurve: AppMotion.pageExitCurve,
+      };
+      for (final MapEntry(key: reverse, value: forward)
+          in reverseTokens.entries) {
+        for (var i = 0; i <= 20; i++) {
+          final p = i / 20;
+          expect(
+            reverse.transform(1 - p),
+            closeTo(1 - forward.transform(p), 1e-9),
+          );
+        }
+        // 前 20% 时长内至少走完 40% 位移；直接倒放减速曲线时此处几乎不动。
+        expect(reverse.transform(0.8), lessThan(0.6));
+      }
+      expect(
+        AppMotion.menuReverseCurve,
+        same(AppMotion.criticalFastReverseCurve),
+      );
+      // 底板 didUpdateWidget 断言 reverseCurve 为同一实例：令牌不能是每次新建的 getter。
+      expect(
+        AppMotion.criticalReverseCurve,
+        same(AppMotion.criticalReverseCurve),
+      );
+    });
+
+    testWidgets('浮层关闭起手即退，中途重新打开不跳变', (tester) async {
+      final progress = AnimationController(
+        vsync: tester,
+        duration: AppMotion.cardBounce,
+        reverseDuration: AppMotion.menuClose,
+        value: 1,
+      );
+      addTearDown(progress.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppPopupTransition(
+            progress: progress,
+            child: const SizedBox(width: 100, height: 100),
+          ),
+        ),
+      );
+      double slideOf() => tester
+          .widget<Transform>(
+            find
+                .descendant(
+                  of: find.byType(AppPopupTransition),
+                  matching: find.byType(Transform),
+                )
+                .first,
+          )
+          .transform
+          .getTranslation()
+          .y;
+      expect(slideOf(), 0);
+
+      progress.reverse();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      // 240ms 退场的前 20%：倒放减速曲线时位移仍接近 0，翻转令牌应已退出 40% 以上。
+      final closing = slideOf();
+      expect(closing, greaterThan(12 * 0.4));
+
+      progress.forward();
+      await tester.pump();
+      expect(slideOf(), closeTo(closing, 0.01));
+      await tester.pumpAndSettle();
+      expect(slideOf(), closeTo(0, 0.01));
+    });
+
     testWidgets('减少动画模式下 sheetStyle 返回无动画', (tester) async {
       late AnimationStyle normalStyle;
       late AnimationStyle reducedStyle;
@@ -133,7 +209,7 @@ void main() {
       expect(normalStyle.duration, AppMotion.sheetOpen);
       expect(normalStyle.reverseDuration, AppMotion.sheetClose);
       expect(normalStyle.curve, AppMotion.sheetOpenCurve);
-      expect(normalStyle.reverseCurve, AppMotion.criticalCurve);
+      expect(normalStyle.reverseCurve, same(AppMotion.sheetCloseReverseCurve));
       expect(reducedStyle, AnimationStyle.noAnimation);
     });
   });

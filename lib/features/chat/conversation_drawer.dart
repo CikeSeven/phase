@@ -804,6 +804,12 @@ class _DrawerDarkModeRowState extends State<_DrawerDarkModeRow>
     reverseDuration: AppMotion.toggleBounce,
     value: widget.isDark ? 1 : 0,
   );
+  // 双向沿用回弹弹簧；CurvedAnimation 锁定本轮方向，连点开关不跳变。
+  late final CurvedAnimation _moonSpring = CurvedAnimation(
+    parent: _moon,
+    curve: AppMotion.bounceCurve,
+    reverseCurve: AppMotion.bounceReverseCurve,
+  );
   bool _reduced = false;
 
   @override
@@ -828,6 +834,7 @@ class _DrawerDarkModeRowState extends State<_DrawerDarkModeRow>
 
   @override
   void dispose() {
+    _moonSpring.dispose();
     _moon.dispose();
     super.dispose();
   }
@@ -856,14 +863,7 @@ class _DrawerDarkModeRowState extends State<_DrawerDarkModeRow>
                   animation: _moon,
                   child: Icon(LucideIcons.moon, size: 18, color: qy.ink),
                   builder: (context, child) {
-                    final t = _reduced
-                        ? _moon.value
-                        : (_moon.status == AnimationStatus.reverse
-                              ? 1 -
-                                    AppMotion.bounceCurve.transform(
-                                      1 - _moon.value,
-                                    )
-                              : AppMotion.bounceCurve.transform(_moon.value));
+                    final t = _reduced ? _moon.value : _moonSpring.value;
                     final angle = -30 * math.pi / 180 * t;
                     final scale = 1.0 + 0.08 * t;
                     return Transform.rotate(

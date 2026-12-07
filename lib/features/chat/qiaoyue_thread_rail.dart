@@ -336,6 +336,8 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
   AnimationController? _morph;
   AnimationController? _lineFade;
   AnimationController? _stackPop;
+  CurvedAnimation? _stackScale;
+  CurvedAnimation? _stackFade;
   AnimationController? _failShake;
   Timer? _staggerTimer;
   Timer? _shakeDelayTimer;
@@ -358,13 +360,28 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
       );
     }
     if (widget.stacked) {
-      _stackPop = AnimationController(
-        vsync: this,
-        duration: AppMotion.knotPop,
-        reverseDuration: AppMotion.lineColorFade,
-        value: widget.animateEntrance ? 0 : 1,
-      );
+      _createStackPop(widget.animateEntrance ? 0 : 1);
     }
+  }
+
+  // 次结 420ms 回弹显现；取消叠放时以翻转令牌起手即缩、透明度起手即淡，不倒放回弹弹簧。
+  void _createStackPop(double value) {
+    final pop = _stackPop = AnimationController(
+      vsync: this,
+      duration: AppMotion.knotPop,
+      reverseDuration: AppMotion.lineColorFade,
+      value: value,
+    );
+    _stackScale = CurvedAnimation(
+      parent: pop,
+      curve: AppMotion.bounceCurve,
+      reverseCurve: AppMotion.criticalFastReverseCurve,
+    );
+    _stackFade = CurvedAnimation(
+      parent: pop,
+      curve: const Interval(0, 1 / 2.1, curve: Curves.easeOut),
+      reverseCurve: const Interval(1 - 1 / 2.1, 1, curve: Curves.easeIn),
+    );
   }
 
   void _syncBreathe() {
@@ -459,12 +476,7 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
     }
 
     if (oldWidget.stacked != widget.stacked) {
-      _stackPop ??= AnimationController(
-        vsync: this,
-        duration: AppMotion.knotPop,
-        reverseDuration: AppMotion.lineColorFade,
-        value: oldWidget.stacked ? 1 : 0,
-      );
+      if (_stackPop == null) _createStackPop(oldWidget.stacked ? 1 : 0);
       if (_reduced) {
         _stackPop!.value = widget.stacked ? 1 : 0;
       } else if (widget.stacked) {
@@ -506,6 +518,8 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
     _entrance?.dispose();
     _morph?.dispose();
     _lineFade?.dispose();
+    _stackScale?.dispose();
+    _stackFade?.dispose();
     _stackPop?.dispose();
     _failShake?.dispose();
     super.dispose();
@@ -581,7 +595,8 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
           entrance: _entrance,
           morph: _morph,
           lineFade: _lineFade,
-          stackPop: _stackPop,
+          stackScale: _stackScale,
+          stackFade: _stackFade,
           failShake: _failShake,
           reduced: _reduced,
         ),
@@ -637,7 +652,8 @@ class _QiaoyueThreadPainter extends CustomPainter {
     required this.entrance,
     required this.morph,
     required this.lineFade,
-    required this.stackPop,
+    required this.stackScale,
+    required this.stackFade,
     required this.failShake,
     required this.reduced,
   }) : super(repaint: repaint);
@@ -658,7 +674,8 @@ class _QiaoyueThreadPainter extends CustomPainter {
   final Animation<double>? entrance;
   final Animation<double>? morph;
   final Animation<double>? lineFade;
-  final Animation<double>? stackPop;
+  final Animation<double>? stackScale;
+  final Animation<double>? stackFade;
   final Animation<double>? failShake;
   final bool reduced;
 
@@ -813,16 +830,14 @@ class _QiaoyueThreadPainter extends CustomPainter {
     }
 
     // 双叠菱形结次结（`.k2`）：位于基线 +3dp，带 2dp 画布色描边间隔，420ms 回弹显现。
-    final stackRaw = reduced
+    final stackAlpha = reduced
         ? (stacked ? 1.0 : 0.0)
-        : (stackPop?.value ?? (stacked ? 1.0 : 0.0));
-    if (stackRaw > 0.001 && knot != QiaoyueKnotKind.none) {
-      final secondAlpha =
-          Curves.easeOut.transform((stackRaw * 2.1).clamp(0.0, 1.0)) *
-          knotAlpha;
+        : (stackFade?.value ?? (stacked ? 1.0 : 0.0));
+    if (stackAlpha > 0.001 && knot != QiaoyueKnotKind.none) {
+      final secondAlpha = stackAlpha * knotAlpha;
       final secondScale = reduced
           ? 1.0
-          : (0.3 + 0.7 * AppMotion.bounceCurve.transform(stackRaw));
+          : (0.3 + 0.7 * (stackScale?.value ?? 1.0));
       final secondY = (baseKnotY + 3).clamp(0.0, size.height);
       final secondCenter = Offset(centerX, secondY);
       canvas.save();
@@ -999,7 +1014,8 @@ class _QiaoyueThreadPainter extends CustomPainter {
       old.entrance != entrance ||
       old.morph != morph ||
       old.lineFade != lineFade ||
-      old.stackPop != stackPop ||
+      old.stackScale != stackScale ||
+      old.stackFade != stackFade ||
       old.failShake != failShake ||
       old.reduced != reduced;
 }

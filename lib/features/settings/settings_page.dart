@@ -39,12 +39,13 @@ class _SettingsPageState extends State<SettingsPage>
   late final CurvedAnimation _move = CurvedAnimation(
     parent: _search,
     curve: AppMotion.criticalCurve,
+    reverseCurve: AppMotion.criticalReverseCurve,
   );
   // 正文位移用标准弹簧轻抬；透明度另用夹紧在 0–1 的缓动曲线。
   late final CurvedAnimation _rise = CurvedAnimation(
     parent: _search,
     curve: AppMotion.contentRiseCurve,
-    reverseCurve: AppMotion.criticalCurve,
+    reverseCurve: AppMotion.criticalReverseCurve,
   );
   late final CurvedAnimation _fade = CurvedAnimation(
     parent: _search,

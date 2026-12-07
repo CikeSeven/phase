@@ -180,6 +180,17 @@ class _QiaoyueBounceCheckState extends State<QiaoyueBounceCheck>
     reverseDuration: AppMotion.effects,
     value: widget.selected ? 1 : 0,
   );
+  // 取消勾选时 easeIn 被倒放成起手即缩的减速；CurvedAnimation 锁定本轮方向，连点不跳变。
+  late final CurvedAnimation _scale = CurvedAnimation(
+    parent: _controller,
+    curve: AppMotion.bounceCurve,
+    reverseCurve: Curves.easeIn,
+  );
+  late final CurvedAnimation _fade = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0, 1 / 2.4, curve: Curves.easeOut),
+    reverseCurve: const Interval(1 - 1 / 2.4, 1, curve: Curves.easeIn),
+  );
   bool _reduced = false;
 
   @override
@@ -204,6 +215,8 @@ class _QiaoyueBounceCheckState extends State<QiaoyueBounceCheck>
 
   @override
   void dispose() {
+    _scale.dispose();
+    _fade.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -219,17 +232,10 @@ class _QiaoyueBounceCheckState extends State<QiaoyueBounceCheck>
             child: Icon(widget.icon, size: widget.size, color: widget.color),
           ),
           builder: (context, child) {
-            final raw = _controller.value;
-            if (raw <= 0.001) return const SizedBox.shrink();
-            final opacity = Curves.easeOut.transform(
-              (raw * 2.4).clamp(0.0, 1.0),
-            );
-            final curved = _controller.status == AnimationStatus.reverse
-                ? Curves.easeOut.transform(raw)
-                : AppMotion.bounceCurve.transform(raw);
-            final scale = 0.3 + 0.7 * curved;
+            if (_controller.value <= 0.001) return const SizedBox.shrink();
+            final scale = 0.3 + 0.7 * _scale.value;
             return Opacity(
-              opacity: opacity,
+              opacity: _fade.value,
               child: Transform.scale(scale: scale, child: child),
             );
           },

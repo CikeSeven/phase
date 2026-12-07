@@ -78,7 +78,8 @@ class AppCardDialogHero extends StatelessWidget {
       tag: tag,
       createRectTween: (begin, end) => RectTween(begin: begin, end: end),
       curve: AppMotion.pageCurve,
-      reverseCurve: AppMotion.pageCurve,
+      // 关闭按临界阻尼起手即收；Hero 反向按 reverseCurve 倒放，传弹簧原曲线会先慢后快并越界胀大。
+      reverseCurve: AppMotion.criticalReverseCurve,
       flightShuttleBuilder: _flight,
       child: surface,
     );

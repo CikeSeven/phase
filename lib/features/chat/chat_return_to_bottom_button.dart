@@ -33,7 +33,7 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
   late final _transform = CurvedAnimation(
     parent: _reveal,
     curve: AppMotion.bounceCurve,
-    reverseCurve: AppMotion.criticalFastCurve,
+    reverseCurve: AppMotion.criticalFastReverseCurve,
   );
   late final _opacity = CurvedAnimation(
     parent: _reveal,

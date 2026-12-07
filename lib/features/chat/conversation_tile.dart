@@ -158,7 +158,7 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                               ? Duration.zero
                               : AppMotion.toggleBounce,
                           switchInCurve: AppMotion.bounceCurve,
-                          switchOutCurve: AppMotion.criticalFastCurve,
+                          switchOutCurve: AppMotion.criticalFastReverseCurve,
                           transitionBuilder: (child, anim) =>
                               ScaleTransition(scale: anim, child: child),
                           child: isRunning

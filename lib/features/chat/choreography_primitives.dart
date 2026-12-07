@@ -11,8 +11,8 @@ export 'live_thinking_window.dart';
 /// 巧月消息编排折展容器：对标原型 `.sec` / `.cl` / `.cl.tpw` / `.bd` 的临界阻尼高度与透明度过渡。
 ///
 /// 输入：展开态 [expanded]、延迟构建子树的 [builder] 与临界弹簧/透明度时长配置。
-/// 输出：零超调 `SizeTransition` + `FadeTransition`；收起静止后彻底 `Offstage` 并屏蔽焦点、语义与命中。
-/// 副作用：维护单个 `AnimationController`，响应系统「减少动画」偏好。
+/// 输出：零超调高度裁切 + 透明度过渡；收起静止后彻底 `Offstage` 并屏蔽焦点、语义与命中。
+/// 副作用：维护高度、透明度两个 `AnimationController`，响应系统「减少动画」偏好。
 class QiaoyueCollapsible extends StatefulWidget {
   const QiaoyueCollapsible({
     required this.expanded,
@@ -75,16 +75,30 @@ class QiaoyueCollapsible extends StatefulWidget {
 }
 
 class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
+    with TickerProviderStateMixin {
+  // 两个控制器的值直接就是可见的高度系数与透明度：展开、收起都用 animateTo / animateBack
+  // 把曲线沿正向时间套到「当前值 → 目标值」上（与原型 CSS transition 语义一致）。
+  // 若改用 reverse() 再 transform(value)，减速弹簧会被倒放成先慢后快，收起前约 200ms 几乎不动；
+  // 中途反向时也从当前值续接，既不跳变，也不会落到曲线平缓的尾段而起手停滞。
+  late final AnimationController _size = AnimationController(
     vsync: this,
     duration: widget.duration,
     reverseDuration: widget.duration,
-    value: widget.expanded && !widget.animateOnMount ? 1.0 : 0.0,
+    value: _initialValue,
   );
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    duration: widget.fadeDuration,
+    reverseDuration: widget.fadeDuration,
+    value: _initialValue,
+  );
+  late final Listenable _motion = Listenable.merge([_size, _fade]);
   late bool _mountedChild = widget.expanded;
   bool _reduced = false;
   bool _mountStarted = false;
+
+  double get _initialValue =>
+      widget.expanded && !widget.animateOnMount ? 1.0 : 0.0;
 
   Curve get _effectiveCurve {
     if (widget.curve != null) return widget.curve!;
@@ -104,7 +118,23 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
   @override
   void initState() {
     super.initState();
-    _controller.addStatusListener(_handleStatusChanged);
+    _size.addStatusListener(_handleStatusChanged);
+  }
+
+  void _jumpTo(bool expanded) {
+    final value = expanded ? 1.0 : 0.0;
+    _size.value = value;
+    _fade.value = value;
+  }
+
+  void _animateTo(bool expanded) {
+    if (expanded) {
+      _size.animateTo(1.0, curve: _effectiveCurve);
+      _fade.animateTo(1.0, curve: Curves.easeOut);
+    } else {
+      _size.animateBack(0.0, curve: _effectiveCurve);
+      _fade.animateBack(0.0, curve: Curves.easeOut);
+    }
   }
 
   void _handleStatusChanged(AnimationStatus status) {
@@ -122,7 +152,7 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
     super.didChangeDependencies();
     _reduced = AppMotion.reduce(context);
     if (_reduced) {
-      _controller.value = widget.expanded ? 1.0 : 0.0;
+      _jumpTo(widget.expanded);
       if (!widget.expanded && !widget.maintainState) {
         _mountedChild = false;
       }
@@ -133,7 +163,7 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
       _mountStarted = true;
       if (widget.expanded && widget.animateOnMount) {
         _mountedChild = true;
-        _controller.forward();
+        _animateTo(true);
       }
     }
   }
@@ -142,47 +172,46 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
   void didUpdateWidget(covariant QiaoyueCollapsible oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.duration != oldWidget.duration) {
-      _controller
+      _size
         ..duration = widget.duration
         ..reverseDuration = widget.duration;
+    }
+    if (widget.fadeDuration != oldWidget.fadeDuration) {
+      _fade
+        ..duration = widget.fadeDuration
+        ..reverseDuration = widget.fadeDuration;
     }
     if (widget.expanded) {
       _mountedChild = true;
     }
     if (widget.expanded == oldWidget.expanded) return;
     if (_reduced) {
-      _controller.value = widget.expanded ? 1.0 : 0.0;
+      _jumpTo(widget.expanded);
       if (!widget.expanded && !widget.maintainState) {
         _mountedChild = false;
       }
-    } else if (widget.expanded) {
-      _controller.forward();
     } else {
-      _controller.reverse();
+      _animateTo(widget.expanded);
     }
   }
 
   @override
   void dispose() {
-    _controller
+    _size
       ..removeStatusListener(_handleStatusChanged)
       ..dispose();
+    _fade.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_mountedChild && !widget.expanded && _controller.value <= 0) {
+    if (!_mountedChild && !widget.expanded && _size.value <= 0) {
       return const SizedBox.shrink();
     }
-    final sizeCurve = _effectiveCurve;
-    final fadeFrac =
-        (widget.fadeDuration.inMilliseconds /
-                math.max(1, widget.duration.inMilliseconds))
-            .clamp(0.15, 1.0);
 
     return AnimatedBuilder(
-      animation: _controller,
+      animation: _motion,
       child: SizedBox(
         width: double.infinity,
         child: _mountedChild
@@ -190,8 +219,7 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
             : const SizedBox.shrink(),
       ),
       builder: (context, child) {
-        final raw = _controller.value;
-        final hidden = !widget.expanded && raw <= 0.001;
+        final hidden = !widget.expanded && _size.value <= 0.001;
         if (hidden) {
           return Offstage(
             offstage: true,
@@ -203,10 +231,8 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
         }
         final sizeFactor = _reduced
             ? (widget.expanded ? 1.0 : 0.0)
-            : sizeCurve.transform(raw).clamp(0.0, 1.0);
-        final opacity = _reduced
-            ? (widget.expanded ? 1.0 : 0.0)
-            : Curves.easeOut.transform((raw / fadeFrac).clamp(0.0, 1.0));
+            : _size.value;
+        final opacity = _reduced ? (widget.expanded ? 1.0 : 0.0) : _fade.value;
         return IgnorePointer(
           ignoring: !widget.expanded,
           child: ExcludeFocus(

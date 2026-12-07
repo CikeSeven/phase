@@ -30,7 +30,7 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
   late final _sizeFactor = CurvedAnimation(
     parent: _progress,
     curve: AppMotion.criticalCurve,
-    reverseCurve: AppMotion.criticalCurve,
+    reverseCurve: AppMotion.criticalReverseCurve,
   );
   // 对齐 Prototype foldStyle：展开 40ms 后 180ms 淡入，收起 120ms 淡出。
   late final _opacity = CurvedAnimation(

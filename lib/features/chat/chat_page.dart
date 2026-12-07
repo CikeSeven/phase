@@ -53,7 +53,8 @@ Widget _conversationTransition(
     final raw = progress.value;
     final reversing = progress.status == AnimationStatus.reverse;
     if (reversing) {
-      final opacity = Curves.easeOut.transform(
+      // 退场按倒放求值：easeIn 倒放即起手即淡的 easeOut 淡出。
+      final opacity = Curves.easeIn.transform(
         ((raw - 0.35) / 0.65).clamp(0.0, 1.0),
       );
       final t = AppMotion.rowRiseCurve.transform(1 - raw);
