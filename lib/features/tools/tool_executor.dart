@@ -126,8 +126,14 @@ class ToolExecutor {
   PermissionMode permissionMode;
   final List<ToolPermissionRule> permissionRules;
   final List<ToolPermissionRule> Function()? currentRules;
-  final ToolRegistry registry;
+  ToolRegistry registry;
   final ToolCallRepository toolCalls;
+
+  /// 运行中途热刷新扩展工具后更新执行器视图。
+  void updateRegistry(ToolRegistry next) {
+    registry = next;
+  }
+
   final void Function(
     Tool tool,
     Map<String, dynamic> arguments,

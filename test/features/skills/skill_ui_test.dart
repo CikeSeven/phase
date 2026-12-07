@@ -101,7 +101,9 @@ void main() {
                 path: 'import',
                 pageBuilder: (context, state) => MaterialPage(
                   key: state.pageKey,
-                  child: const SkillImportPage(),
+                  child: SkillImportPage(
+                    initialMode: state.uri.queryParameters['mode'],
+                  ),
                 ),
               ),
               GoRoute(
@@ -149,10 +151,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       final repository = await container.read(skillRepositoryProvider.future);
-      router.push('/settings/extensions/skills/import');
+      router.push('/settings/extensions/skills/import?mode=local');
+      await tester.pumpAndSettle();
+      final dirRow = find.byKey(const ValueKey('pick-skill-directory'));
+      await tester.scrollUntilVisible(dirRow, 120);
+      await tester.ensureVisible(dirRow);
       await tester.pumpAndSettle();
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const ValueKey('pick-skill-directory')));
+        await tester.tap(dirRow);
       });
       await _pumpUntil(
         tester,
@@ -165,10 +171,14 @@ void main() {
       router.pop();
       await tester.pumpAndSettle();
       expect(await repository.list(), isEmpty);
-      router.push('/settings/extensions/skills/import');
+      router.push('/settings/extensions/skills/import?mode=local');
+      await tester.pumpAndSettle();
+      final zipRow = find.byKey(const ValueKey('pick-skill-zip'));
+      await tester.scrollUntilVisible(zipRow, 120);
+      await tester.ensureVisible(zipRow);
       await tester.pumpAndSettle();
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const ValueKey('pick-skill-zip')));
+        await tester.tap(zipRow);
       });
       await _pumpUntil(
         tester,
@@ -239,6 +249,7 @@ void main() {
       await tester.ensureVisible(enabledRow);
       await tester.pumpAndSettle();
       await tester.tap(enabledRow);
+      await _pumpIo(tester);
       await tester.pumpAndSettle();
       expect((await repository.get(skill.id))!.enabled, isFalse);
       expect(tester.takeException(), isNull);

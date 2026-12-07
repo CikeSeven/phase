@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -8,106 +6,180 @@ import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/utils/logger.dart';
+import '../../../core/widgets/app_bottom_bar.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
+import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../data/models/skill_installation.dart';
 import '../../../data/repositories/skill_repository.dart';
-import '../tools/tool.dart';
-import 'read_skill_tool.dart';
+import 'skill_controller.dart';
 
+/// Skill 资源文件查看与在线编辑页：直接读写 `/skills/<slug>/<path>`。
 class SkillResourcePage extends ConsumerStatefulWidget {
-  const SkillResourcePage({super.key, required this.id, required this.path});
+  const SkillResourcePage({
+    super.key,
+    required this.id,
+    required this.path,
+    this.initialEdit = false,
+  });
+
   final String id;
   final String path;
+  final bool initialEdit;
+
   @override
   ConsumerState<SkillResourcePage> createState() => _SkillResourcePageState();
 }
 
 class _SkillResourcePageState extends ConsumerState<SkillResourcePage> {
-  final _cancellation = RunCancellation();
-  final _scroll = ScrollController();
-  final _previous = <int>[];
-  SkillLease? _lease;
-  Map<String, dynamic>? _page;
+  final _editor = TextEditingController();
+  SkillInstallation? _entry;
+  String _content = '';
+  bool _editable = false;
+  bool _editing = false;
+  bool _loading = true;
+  bool _saving = false;
   String? _error;
-  bool _busy = true;
+
   @override
   void initState() {
     super.initState();
-    _read(0);
+    _load(enterEdit: widget.initialEdit);
   }
 
   @override
   void dispose() {
-    _cancellation.cancel();
-    _scroll.dispose();
-    final lease = _lease;
-    if (lease != null) {
-      unawaited(
-        lease.close().catchError((Object _) {
-          AppLogger.warning('Skill 查看结束后文件清理失败');
-        }),
-      );
-    }
+    _editor.dispose();
     super.dispose();
   }
 
-  Future<void> _read(int offset) async {
+  Future<void> _load({bool enterEdit = false}) async {
     setState(() {
-      _busy = true;
+      _loading = true;
       _error = null;
     });
     try {
       final repository = await ref.read(skillRepositoryProvider.future);
-      _cancellation.throwIfCancelled();
-      if (_lease == null) {
-        final lease = await repository.acquire({widget.id}, enabledOnly: false);
-        if (!mounted) {
-          await lease.close();
-          return;
-        }
-        _lease = lease;
-      }
-      final entry = await repository.get(widget.id);
-      if (entry == null || entry.deleting || _lease!.skills.isEmpty) {
-        throw const SkillFailure('deleted', 'Skill 已删除');
-      }
-      final page = await readSkillResource(
-        _lease!.skills.single,
-        widget.path,
-        offset: offset,
-        cancellation: _cancellation,
-      );
+      final loaded = await repository.readResourceText(widget.id, widget.path);
       if (!mounted) return;
+      _editor.text = loaded.content;
       setState(() {
-        _page = page;
-        _busy = false;
+        _entry = loaded.entry;
+        _content = loaded.content;
+        _editable = loaded.editable;
+        _editing = enterEdit && loaded.editable;
+        _loading = false;
       });
-      if (_scroll.hasClients) _scroll.jumpTo(0);
-    } on ToolCancelled {
-      /* 页面关闭时终止读取。 */
     } catch (error) {
       if (mounted) {
         setState(() {
           _error = error is Failure ? error.userMessage : '资源读取失败';
-          _busy = false;
+          _loading = false;
         });
       }
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(skillControllerProvider(widget.id).notifier)
+          .writeResource(widget.path, _editor.text);
+      if (!mounted) return;
+      setState(() {
+        _content = _editor.text;
+        _editing = false;
+        _saving = false;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(buildAppSnackBar(content: const Text('已保存文件修改')));
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error is Failure ? error.userMessage : '保存失败';
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  void _toggleEdit() {
+    if (_editing) {
+      _editor.text = _content;
+      setState(() {
+        _editing = false;
+        _error = null;
+      });
+    } else {
+      _editor.text = _content;
+      setState(() {
+        _editing = true;
+        _error = null;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final monoStyle = QiaoyueTypography.mono(
+      fontSize: 13,
+      height: 20,
+      color: qy.ink,
+      tabular: false,
+    );
+
     return AppScaffold(
-      title: '资源查看',
+      title: _editing ? '编辑文件' : '资源查看',
       subtitle: widget.path,
+      actions: [
+        if (!_loading && _entry != null && _editable)
+          IconButton(
+            key: const ValueKey('skill-resource-toggle-edit'),
+            tooltip: _editing ? '取消编辑' : '编辑文件',
+            onPressed: _saving ? null : _toggleEdit,
+            icon: Icon(_editing ? LucideIcons.x : LucideIcons.pencil),
+          ),
+      ],
+      bottomBar: _editing
+          ? AppBottomBar(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: AppControlStyle.secondaryOutlined(context),
+                      onPressed: _saving ? null : _toggleEdit,
+                      child: const Text('取消'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      key: const ValueKey('skill-resource-save'),
+                      style: AppControlStyle.inkPrimary(context),
+                      onPressed: _saving ? null : _save,
+                      icon: _saving
+                          ? const AppLoadingIndicator.small()
+                          : const Icon(LucideIcons.check, size: 18),
+                      label: Text(_saving ? '保存中…' : '保存'),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : null,
       body: ListView(
-        controller: _scroll,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
         children: [
-          if (_busy)
+          if (_loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),
               child: Center(child: AppLoadingIndicator()),
@@ -117,89 +189,63 @@ class _SkillResourcePageState extends ConsumerState<SkillResourcePage> {
               icon: LucideIcons.circleAlert,
               title: _error!,
               tone: QiaoyuePillTone.warning,
-              action: TextButton(
-                onPressed: () => _read(_page?['offset'] as int? ?? 0),
-                child: const Text('重试'),
-              ),
+              action: _entry == null
+                  ? TextButton(onPressed: _load, child: const Text('重试'))
+                  : null,
             ),
+            const SizedBox(height: 12),
           ],
-          if (_page != null) ...[
+          if (!_loading && _entry != null) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${_page!['name']} · 版本 ${(_page!['revision'] as String).substring(0, 12)}',
+                    _entry!.snapshot.name,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w500,
                       color: qy.ink,
                     ),
                   ),
                   Text(
-                    _page!['source'] as String,
+                    '${_entry!.snapshot.guestPath}/${widget.path}',
                     style: QiaoyueTypography.mono(
                       fontSize: 12,
                       height: 18,
                       color: qy.ink2,
+                      tabular: false,
                     ),
                   ),
-                  if (_page!['execution'] != null)
-                    Text(
-                      _page!['execution'] as String,
-                      style: TextStyle(fontSize: 12, color: qy.ink2),
-                    ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: qy.code,
-                borderRadius: AppRadius.panelAll,
-                border: Border.all(color: qy.line),
-              ),
-              child: SelectableText(
-                _page!['content'] as String,
-                style: QiaoyueTypography.mono(
-                  fontSize: 12.5,
-                  height: 20,
-                  color: qy.ink,
+            if (_editing)
+              TextField(
+                key: const ValueKey('skill-resource-editor'),
+                controller: _editor,
+                enabled: !_saving,
+                minLines: 14,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                style: monoStyle,
+                decoration: const InputDecoration(hintText: '输入文件内容…'),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: qy.code,
+                  borderRadius: AppRadius.panelAll,
+                  border: Border.all(color: qy.line),
+                ),
+                child: SelectableText(
+                  _content.isEmpty ? '（空文件）' : _content,
+                  style: monoStyle,
                 ),
               ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (_previous.isNotEmpty)
-                  OutlinedButton(
-                    style: AppControlStyle.secondaryOutlined(
-                      context,
-                      compact: true,
-                    ),
-                    onPressed: _busy
-                        ? null
-                        : () => _read(_previous.removeLast()),
-                    child: const Text('上一段'),
-                  ),
-                if (_previous.isNotEmpty && _page!['nextOffset'] != null)
-                  const SizedBox(width: 8),
-                if (_page!['nextOffset'] != null)
-                  FilledButton(
-                    style: AppControlStyle.inkPrimary(context, compact: true),
-                    onPressed: _busy
-                        ? null
-                        : () {
-                            _previous.add(_page!['offset'] as int);
-                            _read(_page!['nextOffset'] as int);
-                          },
-                    child: const Text('下一段'),
-                  ),
-              ],
-            ),
           ],
         ],
       ),

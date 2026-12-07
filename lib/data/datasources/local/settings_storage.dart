@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import '../../models/execution_scope.dart';
 import '../../models/command_channel.dart';
+import '../../models/mcp_server_profile.dart';
 import '../../models/permission_mode.dart';
 import '../../models/storage_mount.dart';
 import '../../models/media_generation.dart';
@@ -291,6 +292,17 @@ class SettingsStorage {
 
   Future<void> writeReasoningSupportMigrated() {
     return _prefs.setBool(_reasoningSupportMigratedKey, true);
+  }
+
+  static const _mcpToolExposureModeKey = 'mcp_tool_exposure_mode_v1';
+
+  McpToolExposureMode readMcpToolExposureMode() =>
+      mcpToolExposureModeFromName(_prefs.getString(_mcpToolExposureModeKey));
+
+  Future<void> writeMcpToolExposureMode(McpToolExposureMode mode) async {
+    if (!await _prefs.setString(_mcpToolExposureModeKey, mode.name)) {
+      throw const StorageFailure('MCP 工具暴露模式保存失败');
+    }
   }
 }
 

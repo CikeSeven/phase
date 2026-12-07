@@ -50,7 +50,7 @@ final class McpControllerProvider
   }
 }
 
-String _$mcpControllerHash() => r'291ab8dfebbe7e25269a1b5860dbbe596d9d6a59';
+String _$mcpControllerHash() => r'1ddf338d039c6d267f28dc1dd835a94a1540aa0e';
 
 final class McpControllerFamily extends $Family
     with

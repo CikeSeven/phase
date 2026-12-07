@@ -359,7 +359,11 @@ void main() {
           configuration: config,
           createdAt: DateTime(2026),
         );
-        return ChatToolRuntime(run, registry, executor, null, null, null);
+        return ChatToolRuntime(
+          run: run,
+          registry: registry,
+          executor: executor,
+        );
       }
 
       final rootRuntime = runtimeWith(const [

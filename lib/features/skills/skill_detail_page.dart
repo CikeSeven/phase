@@ -17,6 +17,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'skill_controller.dart';
 
+/// Skill 详情页：展示 `/skills/<slug>` 信息、全局开关、在线新增/删除资源文件及删除 Skill。
 class SkillDetailPage extends ConsumerStatefulWidget {
   const SkillDetailPage({super.key, required this.id});
   final String id;
@@ -26,6 +27,7 @@ class SkillDetailPage extends ConsumerStatefulWidget {
 
 class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
   bool _busy = false;
+
   Future<void> _operate(Future<void> Function() action) async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -44,12 +46,102 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
     }
   }
 
+  Future<void> _addFile() async {
+    final pathController = TextEditingController();
+    final createdPath = await showAppDialog<String>(
+      context: context,
+      builder: (context) => AppDialog(
+        title: '新建资源文件',
+        description: '支持相对路径，如 references/guide.md 或 scripts/run.py。',
+        icon: LucideIcons.filePlus,
+        content: TextField(
+          key: const ValueKey('skill-new-file-path'),
+          controller: pathController,
+          autofocus: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          style: QiaoyueTypography.mono(
+            fontSize: 13.5,
+            height: 20,
+            color: context.qy.ink,
+            tabular: false,
+          ),
+          decoration: const InputDecoration(hintText: 'references/guide.md'),
+          onSubmitted: (v) => Navigator.pop(context, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: AppControlStyle.inkPrimary(context, compact: true),
+            onPressed: () => Navigator.pop(context, pathController.text.trim()),
+            child: const Text('创建并编辑'),
+          ),
+        ],
+      ),
+    );
+    pathController.dispose();
+    if (createdPath == null || createdPath.isEmpty || !mounted) return;
+    await _operate(() async {
+      await ref
+          .read(skillControllerProvider(widget.id).notifier)
+          .writeResource(createdPath, '');
+      if (!mounted) return;
+      context.push(
+        Uri(
+          path: '/settings/extensions/skills/${widget.id}/resource',
+          queryParameters: {'path': createdPath, 'edit': '1'},
+        ).toString(),
+      );
+    });
+  }
+
+  Future<void> _deleteResource(String path) async {
+    final yes = await showAppDialog<bool>(
+      context: context,
+      builder: (context) => AppDialog(
+        title: '删除文件？',
+        description: '将从 Skill 目录中永久移除该辅助文件。',
+        icon: LucideIcons.trash2,
+        tone: AppTone.error,
+        content: Text(
+          path,
+          style: QiaoyueTypography.mono(
+            fontSize: 13,
+            height: 18,
+            color: context.qy.ink,
+            tabular: false,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: AppControlStyle.dangerPrimary(context, compact: true),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    await _operate(
+      () => ref
+          .read(skillControllerProvider(widget.id).notifier)
+          .deleteResource(path),
+    );
+  }
+
   Future<void> _delete() async {
     final yes = await showAppDialog<bool>(
       context: context,
       builder: (context) => AppDialog(
         title: '删除 Skill？',
-        description: '从助手范围中移除并立即停止后续读取。任务引用的版本会在任务结束后清理；已有聊天和产物保留。',
+        description: '从助手范围中移除并删除本地 Skill 目录；已有聊天和产物保留。',
         icon: LucideIcons.trash2,
         tone: AppTone.error,
         content: const SizedBox.shrink(),
@@ -118,14 +210,26 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          skill.name,
-                          style: QiaoyueTypography.serif(
-                            fontSize: 19,
-                            height: 28,
-                            fontWeight: FontWeight.w600,
-                            color: qy.ink,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                skill.name,
+                                style: QiaoyueTypography.serif(
+                                  fontSize: 19,
+                                  height: 28,
+                                  fontWeight: FontWeight.w600,
+                                  color: qy.ink,
+                                ),
+                              ),
+                            ),
+                            if (skill.builtin)
+                              const QiaoyueStatusPill(
+                                label: '内置',
+                                tone: QiaoyuePillTone.neutral,
+                                showDot: false,
+                              ),
+                          ],
                         ),
                         if (skill.description.isNotEmpty) ...[
                           const SizedBox(height: 6),
@@ -140,16 +244,16 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                         ],
                         const SizedBox(height: 10),
                         Text(
-                          skill.source,
+                          '${skill.guestPath} · ${skill.source}',
                           style: QiaoyueTypography.mono(
                             fontSize: 12,
                             height: 18,
                             color: qy.ink2,
+                            tabular: false,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '版本 ${skill.revision.substring(0, 12)} · '
                           '${skill.resources.length} 个文件 · '
                           '${(skill.size / 1024).toStringAsFixed(1)} KiB',
                           style: TextStyle(
@@ -158,13 +262,6 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                             fontFeatures: QiaoyueTypography.tabularFeatures,
                           ),
                         ),
-                        if (skill.ignoredFields.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            '未使用的元数据字段：${skill.ignoredFields.join('、')}',
-                            style: TextStyle(fontSize: 12, color: qy.ink2),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -175,9 +272,9 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                         key: const ValueKey('skill-global-enabled'),
                         icon: LucideIcons.bookOpen,
                         title: '启用 Skill',
-                        subtitle: '助手仍需单独选择；停用后立即停止后续读取',
+                        subtitle: '助手仍需单独选择；停用后不再向模型提供',
                         showChevron: false,
-                        onTap: _busy || entry.deleting
+                        onTap: _busy
                             ? null
                             : () => _operate(
                                 () => ref
@@ -189,7 +286,7 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                               ),
                         trailing: AppElasticSwitch(
                           value: entry.enabled,
-                          onChanged: _busy || entry.deleting
+                          onChanged: _busy
                               ? null
                               : (value) => _operate(
                                   () => ref
@@ -203,9 +300,9 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                       ),
                       QiaoyueSettingsRow(
                         icon: LucideIcons.circleArrowUp,
-                        title: '更新版本',
-                        subtitle: '从新目录或 ZIP 替换当前 Skill 内容',
-                        onTap: _busy || entry.deleting
+                        title: '更新内容',
+                        subtitle: '从 Markdown、GitHub、目录或 ZIP 替换当前 Skill',
+                        onTap: _busy
                             ? null
                             : () => context.push(
                                 '/settings/extensions/skills/${widget.id}/update',
@@ -213,34 +310,59 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                       ),
                     ],
                   ),
-                  if (entry.deleting) ...[
-                    const SizedBox(height: 12),
-                    const QiaoyueStatusBanner(
-                      icon: LucideIcons.circleAlert,
-                      title: '已停止读取，文件等待任务结束后清理',
-                      message: '可在下方重试删除。',
-                      tone: QiaoyuePillTone.warning,
-                    ),
-                  ],
                   const SizedBox(height: 20),
-                  QiaoyueSectionHeader(title: '指导与资源 · ${paths.length}'),
+                  QiaoyueSectionHeader(
+                    title: '指导与资源 · ${paths.length}',
+                    trailing: InkWell(
+                      key: const ValueKey('skill-add-file'),
+                      onTap: _busy ? null : _addFile,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          '新建文件',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: _busy ? qy.ink2 : qy.accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   QiaoyueGroupedCard(
                     children: [
                       for (final path in paths)
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.fileText,
+                          icon: path == 'SKILL.md'
+                              ? LucideIcons.bookOpen
+                              : LucideIcons.fileText,
                           title: path,
                           subtitle: '${skill.resources[path]!.size} 字节',
-                          onTap: entry.deleting
+                          trailing: path == 'SKILL.md'
                               ? null
-                              : () => context.push(
-                                  Uri(
-                                    path:
-                                        '/settings/extensions/skills/${widget.id}/resource',
-                                    queryParameters: {'path': path},
-                                  ).toString(),
+                              : IconButton(
+                                  tooltip: '删除文件',
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _deleteResource(path),
+                                  icon: Icon(
+                                    LucideIcons.trash2,
+                                    size: 16,
+                                    color: qy.ink2,
+                                  ),
                                 ),
+                          onTap: () => context.push(
+                            Uri(
+                              path:
+                                  '/settings/extensions/skills/${widget.id}/resource',
+                              queryParameters: {'path': path},
+                            ).toString(),
+                          ),
                         ),
                     ],
                   ),
@@ -251,8 +373,8 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                     children: [
                       QiaoyueSettingsRow(
                         icon: LucideIcons.trash2,
-                        title: entry.deleting ? '重试删除' : '删除 Skill',
-                        subtitle: '从助手范围中移除并停止后续读取',
+                        title: '删除 Skill',
+                        subtitle: '从助手范围中移除并删除本地目录',
                         danger: true,
                         showChevron: false,
                         onTap: _busy ? null : _delete,

@@ -8,7 +8,9 @@ import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../execution/execution_controller.dart';
+import '../mcp/mcp_secret_request.dart';
 import '../tools/tool_executor.dart';
+import 'mcp_secret_input_sheet.dart';
 import 'tool_confirmation_sheet.dart';
 
 /// 供消息列表内工具卡片与运行状态条直接执行授权决定或打开完整详情底板。
@@ -116,6 +118,8 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     with WidgetsBindingObserver {
   ModalBottomSheetRoute<ToolConfirmationOutcome>? _route;
   ToolConfirmationRequest? _shown;
+  ModalBottomSheetRoute<McpSecretInputResult>? _secretRoute;
+  McpSecretInputRequest? _shownSecret;
   String? _dismissedId;
   bool _manualOpen = false;
   final Set<Object> _inlineSurfaces = {};
@@ -149,10 +153,15 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     WidgetsBinding.instance.removeObserver(this);
     final route = _route;
     _route = null;
+    final secretRoute = _secretRoute;
+    _secretRoute = null;
     // 不在祖先销毁过程中修改 Navigator；仍挂接时在下一帧移除这一条路由。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (route?.navigator != null && route!.isActive) {
         route.navigator!.removeRoute(route);
+      }
+      if (secretRoute?.navigator != null && secretRoute!.isActive) {
+        secretRoute.navigator!.removeRoute(secretRoute);
       }
     });
     super.dispose();
@@ -202,6 +211,11 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
 
   void _sync() {
     final state = ref.read(executionControllerProvider);
+    _syncConfirmation(state);
+    _syncSecretInput(state);
+  }
+
+  void _syncConfirmation(ExecutionState state) {
     final request = state.foreground ? state.confirmation : null;
     if (_route != null && (!identical(_shown, request) || request == null)) {
       final old = _route!;
@@ -274,6 +288,55 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     );
   }
 
+  void _syncSecretInput(ExecutionState state) {
+    final request = state.foreground ? state.secretInput : null;
+    if (_secretRoute != null &&
+        (!identical(_shownSecret, request) || request == null)) {
+      final old = _secretRoute!;
+      _secretRoute = null;
+      _shownSecret = null;
+      if (old.isCurrent) {
+        old.navigator?.pop();
+      } else if (old.isActive) {
+        old.navigator?.removeRoute(old);
+      }
+    }
+    if (request == null || _secretRoute != null) {
+      return;
+    }
+    final navigator = widget.navigatorKey.currentState;
+    if (navigator == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final route = AppOptionSheetRoute<McpSecretInputResult>(
+      backgroundColor: Colors.transparent,
+      builder: (_) => McpSecretInputSheet(request: request),
+      sheetAnimationStyle: AppMotion.sheetStyle(navigator.context),
+      barrierLabel: MaterialLocalizations.of(navigator.context)
+          .modalBarrierDismissLabel,
+    );
+    _secretRoute = route;
+    _shownSecret = request;
+    unawaited(
+      navigator.push(route).then((result) {
+        if (!mounted || !identical(_secretRoute, route)) return;
+        _secretRoute = null;
+        _shownSecret = null;
+        if (!ref.read(executionControllerProvider).foreground) return;
+        final controller = ref.read(executionControllerProvider.notifier);
+        if (result != null && result.submitted) {
+          controller.submitSecretInput(
+            request.runId,
+            request.toolCallId,
+            result,
+          );
+        } else {
+          controller.cancelSecretInput(request.runId, request.toolCallId);
+        }
+        _scheduleSync();
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeConfirmation = ref.watch(
@@ -283,6 +346,7 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
       executionControllerProvider.select(
         (state) => (
           confirmation: state.confirmation,
+          secretInput: state.secretInput,
           foreground: state.foreground,
           failure: state.failure,
         ),

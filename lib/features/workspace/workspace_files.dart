@@ -1,13 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
 import '../../../core/utils/id.dart';
 import '../../../data/models/attachment.dart';
-import '../../../data/models/skill_installation.dart';
 import '../../../data/models/workspace.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../tools/tool.dart';
@@ -76,60 +74,6 @@ class WorkspaceFiles {
       return access.executionPath(relative);
     } on FileSystemException {
       throw WorkspaceFailure('importFailed', '无法复制附件「${attachment.name}」到工作区');
-    }
-  }
-
-  Future<String> prepareSkill(
-    WorkspaceSnapshot workspace,
-    SkillSnapshot skill,
-    RunCancellation cancellation, {
-    required Future<void> Function() checkPermission,
-  }) async {
-    final access = repository.files(workspace);
-    final temporary = await access.temporary();
-    final staging = Directory(p.join(temporary.path, 'skill'));
-    final relative = '.skills/${skill.id}/${skill.revision}-${generateId()}';
-    try {
-      await checkPermission();
-      await staging.create();
-      var total = 0;
-      for (final entry in skill.resources.entries) {
-        cancellation.throwIfCancelled();
-        final source = File(
-          await workspacePath(skill.installedPath, entry.key),
-        );
-        if (await source.length() != entry.value.size ||
-            entry.value.size > 4 * 1024 * 1024) {
-          throw const WorkspaceFailure('skillChanged', 'Skill 固定版本资源大小已改变');
-        }
-        final bytes = await source.readAsBytes();
-        total += bytes.length;
-        if (bytes.length != entry.value.size ||
-            sha256.convert(bytes).toString() != entry.value.digest ||
-            total > 32 * 1024 * 1024) {
-          throw const WorkspaceFailure('skillChanged', 'Skill 固定版本资源已改变，请重新导入');
-        }
-        final file = File(p.join(staging.path, entry.key));
-        await file.parent.create(recursive: true);
-        await file.writeAsBytes(bytes);
-      }
-      await checkPermission();
-      cancellation.throwIfCancelled();
-      await access.importPath(relative, staging.path, cancellation);
-      await checkPermission();
-      await repository.recordCopy(workspace.id, relative, {
-        'kind': 'skill',
-        'id': skill.id,
-        'revision': skill.revision,
-      });
-      return access.executionPath(relative);
-    } on FileSystemException {
-      throw const WorkspaceFailure(
-        'skillCopyFailed',
-        'Skill 工作区副本保存失败，请检查可用空间',
-      );
-    } finally {
-      await temporary.delete(recursive: true);
     }
   }
 

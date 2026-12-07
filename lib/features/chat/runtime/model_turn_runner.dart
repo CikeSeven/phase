@@ -109,8 +109,14 @@ class ModelTurnRunner {
     required this._contexts,
   }) : _repository = conversations;
 
-  final AgentRun _run;
+  AgentRun _run;
   final ChatModelSelection _selection;
+
+  /// 运行中途热刷新扩展工具或权限模式后同步最新运行配置。
+  void updateRun(AgentRun next) {
+    _run = next;
+  }
+
   final ChatToolRuntime _tools;
   final RunCancellation _cancellation;
   final ChatRunObserver _observe;

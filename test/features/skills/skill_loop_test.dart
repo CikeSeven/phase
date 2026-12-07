@@ -1,11 +1,10 @@
-import 'package:phase/data/models/chat_chunk.dart';
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/agent_run.dart';
+import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/skill_repository.dart';
@@ -16,7 +15,7 @@ import 'skill_test_support.dart';
 
 void main() {
   for (final action in ['disable', 'removeScope', 'delete', 'update']) {
-    test('模型输出期间 $action：保持来源、版本和实际终态', () async {
+    test('模型输出期间 $action：实时反映最新状态并正常收口', () async {
       final h = await ToolLoopHarness.create();
       final repository = await h.container.read(skillRepositoryProvider.future);
       final folder = Directory('${h.tempDir.path}/source');
@@ -29,6 +28,7 @@ void main() {
         cancellation: RunCancellation(),
       );
       final skill = await repository.install(package, RunCancellation());
+      await package.discard();
       final assistants = await h.container.read(
         assistantRepositoryProvider.future,
       );
@@ -50,24 +50,16 @@ void main() {
           case 'delete':
             await repository.delete(skill.id);
           case 'update':
-            await File('${folder.path}/SKILL.md')
-                .writeAsString('$sampleSkill\n新版唯一标记');
-            final updated = await repository.packages.prepare(
-              folder.path,
-              zip: false,
-              cancellation: RunCancellation(),
+            await repository.writeResource(
+              skill.id,
+              'SKILL.md',
+              '$sampleSkill\n新版唯一标记',
             );
-            await repository.install(
-              updated,
-              RunCancellation(),
-              replaceId: skill.id,
-            );
-            await repository.collectGarbage();
         }
         yield* toolTurn(
           callId: 'read',
           toolName: 'read_skill',
-          arguments: jsonEncode({'skillId': skill.id}),
+          arguments: jsonEncode({'name': skill.snapshot.name}),
         );
       }
 
@@ -77,10 +69,8 @@ void main() {
       final record = (await h.recordsByCall()).values.single;
       if (action == 'update') {
         expect(record.status, ToolCallStatus.succeeded);
-        expect(record.result, contains('旧版唯一标记'));
-        expect(record.result, isNot(contains('新版唯一标记')));
-        expect(record.result, contains(skill.snapshot.revision));
-        expect(await Directory(skill.snapshot.installedPath).exists(), isFalse);
+        expect(record.result, contains('新版唯一标记'));
+        expect(record.result, isNot(contains('旧版唯一标记')));
       } else {
         expect(record.status, isNot(ToolCallStatus.succeeded));
         expect(record.result, isNot(contains('旧版唯一标记')));

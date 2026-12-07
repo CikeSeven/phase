@@ -510,15 +510,21 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         onChanged: _changed,
                         style: monoStyle,
                         decoration: const InputDecoration(
-                          hintText: '/usr/bin/node',
+                          hintText: 'npx、node、python3 或 /usr/bin/node',
                         ),
                         validator: (value) =>
-                            value == null || !value.trim().startsWith('/')
-                            ? '填写以 / 开头的程序路径'
+                            value == null ||
+                                value.trim().isEmpty ||
+                                value.contains('\n') ||
+                                value.contains('\r')
+                            ? '填写启动程序命令或路径'
                             : null,
                       ),
                       const SizedBox(height: 6),
-                      Text('Ubuntu 环境内的绝对路径', style: helperStyle),
+                      Text(
+                        '支持命令名（通过 /usr/bin/env 查找）或 Ubuntu 内绝对路径',
+                        style: helperStyle,
+                      ),
                       const SizedBox(height: 16),
                       const QiaoyueFieldLabel('启动参数（可选，每行一个）'),
                       TextFormField(
@@ -670,11 +676,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                     ],
                     if (_error != null) ...[
                       const SizedBox(height: 12),
-                      QiaoyueStatusBanner(
-                        icon: LucideIcons.circleAlert,
-                        title: _error!,
-                        tone: QiaoyuePillTone.warning,
-                      ),
+                      _McpErrorDiagnostic(error: _error!),
                     ],
                     if (_notice != null || _entry?.protocolVersion != null) ...[
                       const SizedBox(height: 12),
@@ -871,6 +873,54 @@ class _McpToolDirectory extends StatelessWidget {
                 ),
             ],
           ),
+      ],
+    );
+  }
+}
+
+class _McpErrorDiagnostic extends StatelessWidget {
+  const _McpErrorDiagnostic({required this.error});
+
+  final String error;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final split = error.indexOf('\n');
+    final headline = split < 0 ? error : error.substring(0, split).trim();
+    final detail = split < 0 ? '' : error.substring(split + 1).trim();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        QiaoyueStatusBanner(
+          icon: LucideIcons.circleAlert,
+          title: headline.isEmpty ? '连接测试失败' : headline,
+          tone: QiaoyuePillTone.warning,
+        ),
+        if (detail.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 180),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: qy.code,
+              borderRadius: AppRadius.panelAll,
+              border: Border.all(color: qy.line),
+            ),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                detail,
+                style: QiaoyueTypography.mono(
+                  fontSize: 11.5,
+                  height: 17,
+                  color: qy.ink3,
+                  tabular: false,
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

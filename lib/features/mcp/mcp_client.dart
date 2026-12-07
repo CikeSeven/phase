@@ -146,22 +146,8 @@ abstract class McpClient {
     RunCancellation cancellation, {
     required Future<void> Function() beforeDispatch,
   }) async {
-    // 每次派发前验证目录，通知不能成为唯一的定义变化检查。
-    final generation = catalogGeneration;
-    final tools = await listTools(cancellation);
-    final current = tools
-        .where((tool) => tool.name == snapshot.name)
-        .firstOrNull;
-    if (current?.source.definitionRevision !=
-            snapshot.source.definitionRevision ||
-        generation != catalogGeneration) {
-      throw const McpFailure('definitionChanged', 'MCP 工具定义已变化，请重新检查连接后开始新任务');
-    }
     await beforeDispatch();
     cancellation.throwIfCancelled();
-    if (generation != catalogGeneration) {
-      throw const McpFailure('definitionChanged', 'MCP 工具目录已变化，本次调用未派发');
-    }
     return request('tools/call', {
       'name': snapshot.source.originalName,
       'arguments': arguments,

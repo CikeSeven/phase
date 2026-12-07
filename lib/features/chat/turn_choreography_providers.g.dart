@@ -70,7 +70,7 @@ final class TurnToolCallsProvider
   }
 }
 
-String _$turnToolCallsHash() => r'259cf3801c9d2690849663decf4cbde8dacb4819';
+String _$turnToolCallsHash() => r'198690d03e100d312d200328a8e2529701136862';
 
 /// 批量订阅单轮助手消息关联的全部工具记录（以逗号拼接的有序去重 ID 作为稳定键）。
 

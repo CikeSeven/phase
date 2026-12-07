@@ -3,9 +3,8 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../core/error/failure.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
-import '../../../data/repositories/workspace_repository.dart';
 import '../tools/tool.dart';
-import 'mcp_connections.dart';
+import 'mcp_management_service.dart';
 
 part 'mcp_controller.g.dart';
 
@@ -26,85 +25,51 @@ class McpController extends _$McpController {
     Map<String, String>? headers,
     Map<String, String>? environmentSecrets,
   }) => _operate(() async {
-    final repository = await ref.read(mcpServerRepositoryProvider.future);
-    final saved = await repository.save(
+    final service = await ref.read(mcpManagementServiceProvider.future);
+    final result = await service.saveServer(
       profile,
       bearer: bearer,
       headers: headers,
       environmentSecrets: environmentSecrets,
     );
-    if (!saved.enabled) await ref.read(mcpConnectionsProvider).closeServer(id);
-    final entry = await repository.get(id);
-    if (ref.mounted) state = AsyncData(entry);
+    if (ref.mounted) state = AsyncData(result.entry);
   });
 
-  Future<void> check() => _operate(() async {
-    final repository = await ref.read(mcpServerRepositoryProvider.future);
-    final entry = await repository.get(id);
-    if (entry == null || entry.profile.deleting) {
-      throw const OperationFailure('MCP 服务已不存在');
-    }
-    final connections = ref.read(mcpConnectionsProvider);
-    final cancellation = RunCancellation();
-    _cancellation = cancellation;
-    final profile = entry.profile;
-    final bearer = profile.transport == McpTransport.streamableHttp
-        ? await repository.readBearer(profile)
-        : null;
-    final headers = profile.transport == McpTransport.streamableHttp
-        ? await repository.readHeaders(profile)
-        : const <String, String>{};
-    final secrets = profile.command == null
-        ? const <String, String>{}
-        : await repository.readEnvironmentSecrets(profile);
-    cancellation.throwIfCancelled();
-    final client = await connections.create(
-      profile,
-      bearer: bearer,
-      headers: headers,
-      environment: {...?profile.command?.environment, ...secrets},
-    );
-    try {
-      final tools = await client.connect(cancellation);
-      cancellation.throwIfCancelled();
-      await repository.saveCatalog(
-        entry.profile,
-        tools,
-        client.protocolVersion!,
-      );
-      final current = await repository.get(id);
-      if (ref.mounted) state = AsyncData(current);
-    } finally {
-      await connections.release(client);
-      _cancellation = null;
-    }
-  });
+  Future<McpTestResult> check() async {
+    late McpTestResult result;
+    await _operate(() async {
+      final service = await ref.read(mcpManagementServiceProvider.future);
+      final cancellation = RunCancellation();
+      _cancellation = cancellation;
+      try {
+        result = await service.testServer(id, cancellation);
+        if (!result.ok) {
+          final detail = [
+            result.errorMessage ?? '连接测试失败',
+            if (result.stderrTail != null && result.stderrTail!.isNotEmpty)
+              result.stderrTail!,
+          ].join('\n');
+          throw McpFailure(result.errorCode ?? 'testFailed', detail);
+        }
+        final repository = await ref.read(mcpServerRepositoryProvider.future);
+        final current = await repository.get(id);
+        if (ref.mounted) state = AsyncData(current);
+      } finally {
+        _cancellation = null;
+      }
+    });
+    return result;
+  }
 
   void cancelCheck() => _cancellation?.cancel();
 
   Future<void> delete() => _operate(() async {
-    final repository = await ref.read(mcpServerRepositoryProvider.future);
-    final entry = await repository.get(id);
-    if (entry == null) return;
-    if (!entry.profile.deleting) {
-      await repository.save(entry.profile.copyWith(enabled: false));
-    }
-    await ref.read(mcpConnectionsProvider).closeServer(id);
+    final service = await ref.read(mcpManagementServiceProvider.future);
     try {
-      if (entry.profile.transport == McpTransport.stdio) {
-        final workspaces = await ref.read(workspaceRepositoryProvider.future);
-        final release = workspaces.retainEnvironment();
-        try {
-          await workspaces.filesystem.deleteMcpService(id);
-          await repository.delete(id);
-        } finally {
-          release();
-        }
-      } else {
-        await repository.delete(id);
-      }
+      await service.deleteServer(id);
       if (ref.mounted) state = const AsyncData(null);
     } catch (_) {
+      final repository = await ref.read(mcpServerRepositoryProvider.future);
       final pending = await repository.get(id);
       if (ref.mounted) state = AsyncData(pending);
       rethrow;

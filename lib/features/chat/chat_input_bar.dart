@@ -23,11 +23,12 @@ import 'chat_controller.dart';
 import 'chat_input_surface.dart';
 import 'chat_send_button.dart';
 import 'context/context_usage_indicator.dart';
+import 'extensions_picker_sheet.dart';
 import 'model_selection.dart';
 import 'permission_mode_menu.dart';
 import 'workspace_picker_sheet.dart';
 
-enum _ComposerAction { camera, gallery, file, workspace }
+enum _ComposerAction { camera, gallery, file, workspace, extensions }
 
 /// 文本与动作分层的输入栏；由页面 Scaffold 处理键盘位移。
 class ChatInputBar extends ConsumerStatefulWidget {
@@ -135,9 +136,12 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
 
   @override
   Widget build(BuildContext context) {
-    final conversationId = ref.watch(
-      activeConversationProvider.select((s) => s.conversationId),
-    );
+    final active = ref.watch(activeConversationProvider);
+    final conversationId = active.conversationId;
+    final assistant = ref.watch(currentAssistantProvider(active));
+    final extensionCount =
+        (assistant?.skillIds.length ?? 0) +
+        (assistant?.mcpServerIds.length ?? 0);
     final customWorkingDir = ref
         .watch(conversationWorkingDirectoryProvider)
         .value;
@@ -361,6 +365,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                   workspaceLabel: customWorkingDir == null
                       ? null
                       : _shortWorkspaceLabel(customWorkingDir),
+                  extensionCount: extensionCount,
                   onSelect: _handlePanelAction,
                 ),
               ],
@@ -481,6 +486,11 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       await _openWorkspacePicker();
       return;
     }
+    if (action == _ComposerAction.extensions) {
+      FocusScope.of(context).unfocus();
+      await showExtensionsPickerSheet(context);
+      return;
+    }
     if (action == _ComposerAction.camera && !_modelSupportsImages()) {
       ScaffoldMessenger.of(context)
           .showSnackBar(buildAppSnackBar(content: const Text('当前模型未标记支持图片输入')));
@@ -493,7 +503,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         _ComposerAction.camera => [?await picker.pickCameraImage()],
         _ComposerAction.gallery => await picker.pickImages(),
         _ComposerAction.file => await picker.pickFiles(),
-        _ComposerAction.workspace => const <Attachment>[],
+        _ComposerAction.workspace ||
+        _ComposerAction.extensions => const <Attachment>[],
       };
       if (picked.isEmpty || !mounted) return;
       final supportsImages = _modelSupportsImages();
@@ -641,6 +652,7 @@ class _ComposerActionPanel extends StatelessWidget {
     required this.open,
     required this.hasCustomWorkspace,
     required this.workspaceLabel,
+    required this.extensionCount,
     required this.onSelect,
   });
 
@@ -648,6 +660,7 @@ class _ComposerActionPanel extends StatelessWidget {
   final bool open;
   final bool hasCustomWorkspace;
   final String? workspaceLabel;
+  final int extensionCount;
   final ValueChanged<_ComposerAction> onSelect;
 
   @override
@@ -673,6 +686,7 @@ class _ComposerActionPanel extends StatelessWidget {
       child: _ComposerActionPanelContent(
         hasCustomWorkspace: hasCustomWorkspace,
         workspaceLabel: workspaceLabel,
+        extensionCount: extensionCount,
         onSelect: onSelect,
       ),
     );
@@ -683,11 +697,13 @@ class _ComposerActionPanelContent extends StatelessWidget {
   const _ComposerActionPanelContent({
     required this.hasCustomWorkspace,
     required this.workspaceLabel,
+    required this.extensionCount,
     required this.onSelect,
   });
 
   final bool hasCustomWorkspace;
   final String? workspaceLabel;
+  final int extensionCount;
   final ValueChanged<_ComposerAction> onSelect;
 
   @override
@@ -722,6 +738,13 @@ class _ComposerActionPanelContent extends StatelessWidget {
         icon: LucideIcons.folderOpen,
         active: hasCustomWorkspace,
       ),
+      (
+        action: _ComposerAction.extensions,
+        key: const ValueKey('attach-extensions'),
+        label: extensionCount > 0 ? '扩展 ($extensionCount)' : '扩展',
+        icon: LucideIcons.blocks,
+        active: extensionCount > 0,
+      ),
     ];
 
     return Column(
@@ -740,7 +763,7 @@ class _ComposerActionPanelContent extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final textScale = MediaQuery.textScalerOf(context).scale(13);
-              final twoRows = constraints.maxWidth < 4 * (56 + textScale);
+              final twoRows = constraints.maxWidth < 5 * (64 + textScale);
               Widget tile(
                 ({
                   _ComposerAction action,
@@ -818,13 +841,14 @@ class _ComposerActionPanelContent extends StatelessWidget {
                       children: [
                         Expanded(child: tile(items[0])),
                         Expanded(child: tile(items[1])),
+                        Expanded(child: tile(items[2])),
                       ],
                     ),
                     Row(
                       spacing: AppSpacing.s,
                       children: [
-                        Expanded(child: tile(items[2])),
                         Expanded(child: tile(items[3])),
+                        Expanded(child: tile(items[4])),
                       ],
                     ),
                   ],

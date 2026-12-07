@@ -6,6 +6,7 @@ import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/models/web_search_result.dart';
 import 'application_tool_display.dart';
+import 'extension_tool_presentation.dart';
 import 'tool.dart';
 import 'tool_diff.dart';
 import 'tool_presentation.dart';
@@ -71,10 +72,11 @@ class ToolCallDisplay {
       'list_files' => args['path'] is String ? args['path'] as String : '.',
       'grep' ||
       'find' => args['pattern'] is String ? args['pattern'] as String : null,
-      'read_skill' =>
-        '${args['skillId']} / ${args['relativePath'] ?? 'SKILL.md'}',
-      'prepare_skill' =>
-        args['skillId'] is String ? args['skillId'] as String : null,
+      'read_skill' ||
+      'manage_skill' ||
+      'manage_mcp' ||
+      'mcp_search' ||
+      'mcp_call' => extensionToolDetail(record),
       'http_request' => '${args['method'] ?? 'GET'} ${args['url'] ?? ''}',
       'web_search' => (args['queries'] as List? ?? const []).join('；'),
       'web_fetch' => args['url'] as String?,
@@ -178,9 +180,20 @@ class ToolCallDisplay {
             showScreenshots: _isImageRead(record),
           );
         case 'list_files':
-        case 'read_skill':
-        case 'prepare_skill':
           return ToolCallDisplay(output: output);
+        case 'read_skill' ||
+            'manage_skill' ||
+            'manage_mcp' ||
+            'mcp_search' ||
+            'mcp_call':
+          final rawResult = record.result;
+          final effectiveOutput =
+              (rawResult != null && rawResult.isNotEmpty) ||
+                  record.status == ToolCallStatus.failed ||
+                  record.errorCode == 'storageError'
+              ? output
+              : null;
+          return ToolCallDisplay(output: effectiveOutput);
         case 'grep':
         case 'find':
           return ToolCallDisplay(
