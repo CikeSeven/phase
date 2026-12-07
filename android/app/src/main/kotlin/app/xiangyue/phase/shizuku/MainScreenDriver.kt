@@ -52,6 +52,7 @@ internal class MainScreenDriver(internal val privileged: Context) {
         request: Bundle,
         output: ParcelFileDescriptor,
         result: Bundle,
+        onStage: (String) -> Unit = {},
         checkpoint: suspend () -> Unit,
     ) {
         val action = request.getString("action") ?: throw MainScreenBlocked("invalidArguments")
@@ -80,13 +81,19 @@ internal class MainScreenDriver(internal val privileged: Context) {
                     arguments = arguments,
                     checkpoint = checkpoint,
                 )
-                "captureScreen" -> visual.captureScreen(ownerId, output, checkpoint)
+                "captureScreen" -> visual.captureScreen(
+                    ownerId = ownerId,
+                    output = output,
+                    checkpoint = checkpoint,
+                    onRawCaptured = { onStage("captured") },
+                )
                 "performGestures" -> visual.performGestures(
                     ownerId = ownerId,
                     target = target ?: throw MainScreenBlocked("invalidArguments"),
                     arguments = arguments,
                     output = output,
                     checkpoint = checkpoint,
+                    onRawCaptured = { onStage("captured") },
                 )
                 else -> throw MainScreenBlocked("invalidArguments")
             }

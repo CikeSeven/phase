@@ -100,9 +100,14 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
                     owner.mutex.withLock {
                         checkpoint(owner, key)
                         if (request.getString("scope") == "main") {
-                            mainScreen.dispatch(ownerId, request, screenshot, result) {
-                                checkpoint(owner, key)
-                            }
+                            mainScreen.dispatch(
+                                ownerId = ownerId,
+                                request = request,
+                                output = screenshot,
+                                result = result,
+                                onStage = { event -> runCatching { callback.stage(event) } },
+                                checkpoint = { checkpoint(owner, key) },
+                            )
                         } else {
                             dispatch(owner, key, request, screenshot, result)
                             result.putBoolean("ok", true)

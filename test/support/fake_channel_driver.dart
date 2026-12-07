@@ -29,6 +29,7 @@ class FakeChannelDriver implements ChannelDriver {
   bool shizukuAvailable = false;
   bool notificationsAllowed = true;
   bool ignoringBatteryOptimizations = true;
+  bool overlayAllowed = false;
 
   @override
   void clearSnapshot() => latestSnapshot = null;
@@ -75,6 +76,7 @@ class FakeChannelDriver implements ChannelDriver {
         rootAvailable: rootAvailable,
         shizukuAvailable: shizukuAvailable,
         ignoringBatteryOptimizations: ignoringBatteryOptimizations,
+        overlayAllowed: overlayAllowed,
       );
   @override
   Future<ExecutionResult> execute(

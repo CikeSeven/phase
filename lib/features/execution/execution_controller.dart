@@ -9,6 +9,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/execution_scope.dart';
 import '../tools/tool.dart';
 import '../tools/tool_executor.dart';
+import '../tools/tool_presentation.dart';
 import 'channel_driver.dart';
 import 'execution_api.g.dart';
 import 'task_activity.dart';
@@ -71,6 +72,8 @@ class ExecutionController extends _$ExecutionController {
   final _deviceRuns = <String>{};
   final _scopes = <String, ExecutionScope>{};
   final _stoppedRuns = <String>{};
+  final _nativeStopReasons = <String, (String title, String detail)>{};
+  int? _pausedAtMs;
   bool get _deviceTask => state.runId != null;
   Future<void> _nativeUpdates = Future.value();
   StreamSubscription<NativeExecutionEvent>? _nativeSubscription;
@@ -121,6 +124,8 @@ class ExecutionController extends _$ExecutionController {
     required void Function() stop,
     ExecutionScope scope = const ExecutionScope(),
     bool? darkTheme,
+    String? taskTitle,
+    int? startedAtMs,
     Future<void> Function(String, RunCancellation)? onPanelMessage,
   }) {
     if (state.activeRunIds.contains(runId)) {
@@ -130,10 +135,17 @@ class ExecutionController extends _$ExecutionController {
     _scopes[runId] = scope;
     if (onPanelMessage != null) _runMessageHandlers[runId] = onPanelMessage;
     _stoppedRuns.remove(runId);
+    _nativeStopReasons.remove(runId);
     _darkTheme = darkTheme;
+    final initialActivity = TaskActivity(
+      taskTitle: taskTitle == null || taskTitle.trim().isEmpty
+          ? null
+          : panelSingleLine(taskTitle, limit: 120),
+      startedAtMs: startedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
     state = state.copyWith(
       activeRunIds: {...state.activeRunIds, runId},
-      activities: {...state.activities, runId: const TaskActivity()},
+      activities: {...state.activities, runId: initialActivity},
     );
   }
 
@@ -200,7 +212,9 @@ class ExecutionController extends _$ExecutionController {
       final capabilities = await ref
           .read(channelDriverProvider)
           .queryCapabilities();
-      if (!capabilities.accessibilityConnected ||
+      final canShowOverlay =
+          capabilities.accessibilityConnected || capabilities.overlayAllowed;
+      if (!canShowOverlay ||
           !capabilities.activityResumed ||
           !ref.mounted ||
           _stoppedRuns.contains(runId)) {
@@ -217,14 +231,58 @@ class ExecutionController extends _$ExecutionController {
     }
   }
 
-  Future<void> endRun(String runId) async {
+  Future<void> endRun(
+    String runId, {
+    TaskPanelTerminalState terminalState = TaskPanelTerminalState.completed,
+    String? failureTitle,
+    String? failureDetail,
+  }) async {
     if (!ref.mounted || !state.activeRunIds.contains(runId)) return;
     _stoppedRuns.add(runId);
     final isDeviceRun = state.runId == runId;
+    final nativeStop = _nativeStopReasons.remove(runId);
+    final effectiveTerminal = nativeStop != null
+        ? TaskPanelTerminalState.failed
+        : terminalState;
+    final effectiveFailureTitle = failureTitle ?? nativeStop?.$1;
+    final effectiveFailureDetail = failureDetail ?? nativeStop?.$2;
     if (isDeviceRun) {
       _panelTimer?.cancel();
       _panelTimer = null;
-      _syncPanel();
+      final current = state.activity;
+      final finalizedSteps = [
+        for (final step in current.steps)
+          if (step.status == TaskPanelStepStatus.running ||
+              step.status == TaskPanelStepStatus.awaitingConfirmation)
+            step.copyWith(
+              status: switch (effectiveTerminal) {
+                TaskPanelTerminalState.stopped => TaskPanelStepStatus.cancelled,
+                TaskPanelTerminalState.failed => TaskPanelStepStatus.failed,
+                _ => TaskPanelStepStatus.succeeded,
+              },
+              durationMs:
+                  step.durationMs ??
+                  (step.startedAtMs > 0
+                      ? (DateTime.now().millisecondsSinceEpoch -
+                                step.startedAtMs)
+                            .clamp(0, 3600000)
+                      : null),
+            )
+          else
+            step,
+      ];
+      final terminalActivity = current.copyWith(
+        steps: finalizedSteps,
+        terminalState: effectiveTerminal,
+        failureTitle: effectiveFailureTitle,
+        failureDetail: effectiveFailureDetail,
+        observingCapture: false,
+      );
+      state = state.copyWith(
+        activity: terminalActivity,
+        activities: {...state.activities, runId: terminalActivity},
+      );
+      _syncPanel(force: true);
     }
     if (state.confirmation?.record.runId == runId) {
       _resolveActiveConfirmation(ToolDecision.expired);
@@ -255,6 +313,7 @@ class ExecutionController extends _$ExecutionController {
     } finally {
       _nativeRuns.remove(runId);
       _deviceRuns.remove(runId);
+      if (isDeviceRun) _pausedAtMs = null;
       if (_panelRunId == runId) {
         _panelRunId = null;
         _panelMessageHandler = null;
@@ -409,8 +468,41 @@ class ExecutionController extends _$ExecutionController {
           () => _resolveActiveConfirmation(ToolDecision.expired),
         );
       }
-      state = state.copyWith(confirmation: next.request);
+      var nextActivity = state.activity;
+      var nextActivities = state.activities;
+      if (runId == state.runId) {
+        final rec = next.request.record;
+        final targetMeta = _extractConfirmationTarget(
+          rec,
+          ref.read(channelDriverProvider).latestSnapshot,
+        );
+        nextActivity = nextActivity
+            .copyWith(
+              observingCapture: false,
+              targetPackageName: targetMeta.packageName,
+            )
+            .upsertStep(
+              TaskStep(
+                id: 'tool/${rec.id}',
+                kind: TaskPanelStepKind.tool,
+                label: ToolPresentation.toolLabel(rec.toolName),
+                toolName: rec.toolName,
+                detail:
+                    targetMeta.nodeLabel ?? rec.target ?? next.request.summary,
+                status: TaskPanelStepStatus.awaitingConfirmation,
+                startedAtMs: DateTime.now().millisecondsSinceEpoch,
+              ),
+              countAsStep: true,
+            );
+        nextActivities = {...nextActivities, runId: nextActivity};
+      }
+      state = state.copyWith(
+        confirmation: next.request,
+        activity: nextActivity,
+        activities: nextActivities,
+      );
       _syncNative();
+      if (runId == state.runId) _syncPanel(force: true);
       return;
     }
   }
@@ -450,6 +542,14 @@ class ExecutionController extends _$ExecutionController {
           _ => null,
         };
         if (message != null && state.activeRunIds.contains(runId)) {
+          final title = switch (reason) {
+            'locked' => '设备已锁屏',
+            'permissionRequired' => '无障碍授权已关闭',
+            'applicationUnavailable' => '目标应用已不可用',
+            'serviceStopped' => '任务服务已停止',
+            _ => '任务已中断',
+          };
+          _nativeStopReasons[runId] = (title, '$message。回到相月可重试。');
           state = state.copyWith(failure: OperationFailure(message));
         }
         stopRun(runId);
@@ -463,15 +563,16 @@ class ExecutionController extends _$ExecutionController {
             stopRun(runId);
           }
         } else {
-          decide(
-            runId,
-            toolCallId,
-            decision == ConfirmationDecision.approve
-                ? state.confirmation?.applicationOperationsForRun == true
-                      ? ToolDecision.approvedForRun
-                      : ToolDecision.approved
-                : ToolDecision.rejected,
-          );
+          final mapped = switch (decision) {
+            ConfirmationDecision.approve => ToolDecision.approved,
+            ConfirmationDecision.approveForRun =>
+              state.confirmation?.applicationOperationsForRun == true
+                  ? ToolDecision.approvedForRun
+                  : ToolDecision.approved,
+            ConfirmationDecision.reject => ToolDecision.rejected,
+            ConfirmationDecision.stop => ToolDecision.rejected,
+          };
+          decide(runId, toolCallId, mapped);
         }
       case NativeContinue(:final runId, :final toolCallId):
         // 原生已在点击时检查前后台；Activity 紧接着切回不能丢掉这个决定。
@@ -548,8 +649,26 @@ class ExecutionController extends _$ExecutionController {
     final pending = Completer<bool>();
     _continue = pending;
     ref.read(channelDriverProvider).clearSnapshot();
-    state = state.copyWith(userAction: request);
-    _syncPanel();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _pausedAtMs = nowMs;
+    final updatedActivity = state.activity
+        .copyWith(observingCapture: false)
+        .upsertStep(
+          TaskStep(
+            id: 'wait/${request.toolCallId}',
+            kind: TaskPanelStepKind.waitingUser,
+            label: '等你操作',
+            status: TaskPanelStepStatus.running,
+            startedAtMs: nowMs,
+          ),
+          countAsStep: true,
+        );
+    state = state.copyWith(
+      userAction: request,
+      activity: updatedActivity,
+      activities: {...state.activities, request.runId: updatedActivity},
+    );
+    _syncPanel(force: true);
     try {
       final resumed = await Future.any([
         pending.future,
@@ -560,8 +679,29 @@ class ExecutionController extends _$ExecutionController {
     } finally {
       if (identical(_continue, pending)) _continue = null;
       if (ref.mounted && state.runId == request.runId) {
-        state = state.copyWith(clearUserAction: true);
-        _syncPanel();
+        final durationMs = _pausedAtMs == null
+            ? null
+            : (DateTime.now().millisecondsSinceEpoch - _pausedAtMs!).clamp(
+                0,
+                3600000,
+              );
+        _pausedAtMs = null;
+        final resumedActivity = state.activity.upsertStep(
+          TaskStep(
+            id: 'wait/${request.toolCallId}',
+            kind: TaskPanelStepKind.waitingUser,
+            label: '等你操作',
+            status: TaskPanelStepStatus.succeeded,
+            startedAtMs: nowMs,
+            durationMs: durationMs,
+          ),
+        );
+        state = state.copyWith(
+          clearUserAction: true,
+          activity: resumedActivity,
+          activities: {...state.activities, request.runId: resumedActivity},
+        );
+        _syncPanel(force: true);
       }
     }
   }
@@ -585,16 +725,21 @@ class ExecutionController extends _$ExecutionController {
     }
   }
 
-  void _syncPanel() {
-    if (!_deviceTask || _panelQueued) return;
+  void _syncPanel({bool force = false}) {
+    if (!_deviceTask) return;
+    if (!force && _panelQueued) return;
     final runId = state.runId;
     if (runId == null) return;
-    _panelQueued = true;
+    if (!force) _panelQueued = true;
+    final activitySnapshot = state.activity;
+    final userActionSnapshot = state.userAction;
+    final pausedAtSnapshot = _pausedAtMs;
     _nativeUpdates = _nativeUpdates.then((_) async {
-      _panelQueued = false;
+      if (!force) _panelQueued = false;
       if (!ref.mounted || state.runId != runId) return;
-      final activity = state.activity;
-      final userAction = state.userAction;
+      final activity = force ? activitySnapshot : state.activity;
+      final userAction = force ? userActionSnapshot : state.userAction;
+      final pausedAtMs = force ? pausedAtSnapshot : _pausedAtMs;
       try {
         await ref
             .read(channelDriverProvider)
@@ -611,6 +756,17 @@ class ExecutionController extends _$ExecutionController {
                 waitingToolCallId: userAction?.toolCallId,
                 userPrompt: userAction?.prompt,
                 darkTheme: _darkTheme,
+                taskTitle: activity.taskTitle,
+                targetPackageName: activity.targetPackageName,
+                targetAppName: activity.targetAppName,
+                stepCount: activity.stepCount,
+                startedAtMs: activity.startedAtMs,
+                pausedAtMs: userAction == null ? null : pausedAtMs,
+                steps: activity.steps.map((step) => step.toBridge()).toList(),
+                terminalState: activity.terminalState,
+                failureTitle: activity.failureTitle,
+                failureDetail: activity.failureDetail,
+                observingCapture: activity.observingCapture,
               ),
             );
       } on Failure catch (failure) {
@@ -628,6 +784,10 @@ class ExecutionController extends _$ExecutionController {
     final request = !state.foreground && active?.record.runId == state.runId
         ? active
         : null;
+    final driver = ref.read(channelDriverProvider);
+    final targetMeta = request == null
+        ? null
+        : _extractConfirmationTarget(request.record, driver.latestSnapshot);
     final confirmation = request == null
         ? null
         : ExecutionConfirmation(
@@ -641,9 +801,12 @@ class ExecutionController extends _$ExecutionController {
             targetLabel: request.record.target,
             expiresAtMs: request.expiresAt?.millisecondsSinceEpoch ?? 0,
             applicationOperationsForRun: request.applicationOperationsForRun,
+            targetPackageName: targetMeta?.packageName,
+            targetNodeLabel: targetMeta?.nodeLabel,
+            targetBounds: targetMeta?.bounds,
+            targetPoint: targetMeta?.point,
           );
     final runId = state.runId;
-    final driver = ref.read(channelDriverProvider);
     _nativeUpdates = _nativeUpdates.then((_) async {
       if (!ref.mounted || state.runId != runId) return;
       try {
@@ -657,6 +820,102 @@ class ExecutionController extends _$ExecutionController {
       }
     });
   }
+
+  static _ConfirmationTargetMeta _extractConfirmationTarget(
+    ToolCallRecord record,
+    Map<String, Object?>? snapshot,
+  ) {
+    final args = record.arguments;
+    final packageName =
+        (args['packageName'] as String?) ??
+        (snapshot?['packageName'] as String?);
+    String? nodeLabel;
+    List<int>? bounds;
+    List<int>? point;
+
+    final nodeId = args['nodeId'] as String?;
+    final snapshotId = args['snapshotId'] as String?;
+    if (nodeId != null &&
+        snapshot != null &&
+        (snapshotId == null || snapshot['id'] == snapshotId)) {
+      final nodes = snapshot['nodes'];
+      if (nodes is List) {
+        for (final entry in nodes) {
+          if (entry is Map && entry['id'] == nodeId) {
+            final text = (entry['text'] as String?)?.trim();
+            final desc = (entry['description'] as String?)?.trim();
+            final cls = (entry['className'] as String?) ?? '';
+            final rawLabel = (text != null && text.isNotEmpty)
+                ? text
+                : (desc != null && desc.isNotEmpty)
+                ? desc
+                : (entry['viewId'] as String?);
+            if (rawLabel != null && rawLabel.isNotEmpty) {
+              final prefix = cls.contains('Button')
+                  ? '按钮'
+                  : cls.contains('EditText')
+                  ? '输入框'
+                  : '';
+              nodeLabel = prefix.isEmpty
+                  ? '「${panelSingleLine(rawLabel, limit: 48)}」'
+                  : '$prefix「${panelSingleLine(rawLabel, limit: 48)}」';
+            }
+            final rawBounds = entry['bounds'];
+            if (rawBounds is List && rawBounds.length == 4) {
+              final parsed = [
+                for (final value in rawBounds)
+                  if (value is num) value.round(),
+              ];
+              if (parsed.length == 4 &&
+                  parsed[2] > parsed[0] &&
+                  parsed[3] > parsed[1]) {
+                bounds = parsed;
+                point = [
+                  ((parsed[0] + parsed[2]) / 2).round(),
+                  ((parsed[1] + parsed[3]) / 2).round(),
+                ];
+              }
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    if (point == null && record.toolName == 'perform_gestures') {
+      final actions = args['actions'];
+      final space = args['coordinateSpace'] as String? ?? 'screen_pixels';
+      if (actions is List && space == 'screen_pixels') {
+        for (final step in actions) {
+          if (step is Map && step['x'] is num && step['y'] is num) {
+            point = [(step['x'] as num).round(), (step['y'] as num).round()];
+            break;
+          }
+        }
+      }
+    }
+
+    return _ConfirmationTargetMeta(
+      packageName: packageName,
+      nodeLabel: nodeLabel,
+      bounds: bounds,
+      point: point,
+    );
+  }
+}
+
+class _ConfirmationTargetMeta {
+  const _ConfirmationTargetMeta({
+    this.packageName,
+    this.nodeLabel,
+    this.bounds,
+    this.point,
+  });
+
+  final String? packageName;
+  final String? nodeLabel;
+  final List<int>? bounds;
+  final List<int>? point;
 }
 
 class _QueuedConfirmation {

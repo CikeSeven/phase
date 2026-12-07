@@ -6,7 +6,16 @@ import org.junit.Test
 
 class TaskPanelSessionTest {
     private fun snapshot(run: String = "run", call: String? = "call") = TaskPanelSnapshot(
-        run, TaskPanelPhase.WAITING_USER, "等待你操作", listOf(TaskPanelMessage("r", TaskPanelMessageKind.REASONING, "思考", "公开思考")), call, "请手动登录",
+        runId = run,
+        phase = TaskPanelPhase.WAITING_USER,
+        status = "等待你操作",
+        messages = listOf(TaskPanelMessage("r", TaskPanelMessageKind.REASONING, "思考", "公开思考")),
+        waitingToolCallId = call,
+        userPrompt = "请手动登录",
+        stepCount = 2L,
+        startedAtMs = 1000L,
+        terminalState = TaskPanelTerminalState.RUNNING,
+        observingCapture = false,
     )
 
     @Test fun continuationIsBoundToOneActiveCall() {
@@ -24,20 +33,23 @@ class TaskPanelSessionTest {
         assertFalse(panel.waitingForUser)
     }
 
-    @Test fun completionRetainsOnlyLauncherUntilClosedOrNextTask() {
+    @Test fun completionRetainsTerminalSummaryUntilClosedOrNextTask() {
         val panel = TaskPanelSession()
         panel.begin("run"); panel.update(snapshot())
         panel.finish("old")
         assertFalse(panel.finished)
-        panel.finish("run")
+        panel.finish("run", TaskPanelTerminalState.STOPPED)
         assertEquals("run", panel.runId)
         assertTrue(panel.finished)
-        assertNull(panel.snapshot)
-        panel.update(snapshot())
-        assertNull(panel.snapshot)
+        assertNotNull(panel.snapshot)
+        assertEquals(TaskPanelTerminalState.STOPPED, panel.snapshot!!.terminalState)
+        assertNull(panel.snapshot!!.waitingToolCallId)
+        // 终态后忽略迟到更新与继续请求
+        panel.update(snapshot().copy(status = "迟到状态"))
+        assertEquals("等待你操作", panel.snapshot!!.status)
         assertFalse(panel.takeContinue("run", "call"))
         panel.begin("next")
-        panel.update(snapshot())
+        panel.update(snapshot(run = "run"))
         assertFalse(panel.finished)
         assertNull(panel.snapshot)
         panel.clear()

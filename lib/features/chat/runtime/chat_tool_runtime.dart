@@ -77,6 +77,60 @@ String toolActivity(Tool tool, Map<String, dynamic> arguments) {
       : panelExcerpt(tool.describeAction(arguments), limit: 300);
 }
 
+/// 提取适合单行步骤展示的工具摘要（控件名、滑动方向、输入文本或应用名）。
+String toolStepDetail(Tool tool, Map<String, dynamic> arguments) {
+  if (tool.source.kind != ToolSourceKind.mcp) {
+    final description = readToolDescription(arguments);
+    if (description != null && description.trim().isNotEmpty) {
+      return panelSingleLine(description, limit: 48);
+    }
+  }
+  switch (tool.name) {
+    case 'capture_screen':
+      return '整屏';
+    case 'scroll':
+      return switch (arguments['direction']) {
+        'forward' => '向下滚动',
+        'backward' => '向上滚动',
+        _ => '滚动',
+      };
+    case 'input_text':
+      final text = (arguments['text'] as String?)?.trim() ?? '';
+      return text.isEmpty ? '输入内容' : '「${panelSingleLine(text, limit: 40)}」';
+    case 'open_app':
+      return (arguments['packageName'] as String?) ?? '';
+    case 'perform_gestures':
+      final actions = arguments['actions'];
+      if (actions is List && actions.isNotEmpty) {
+        if (actions.length == 1 && actions.first is Map) {
+          final type = (actions.first as Map)['type'];
+          return switch (type) {
+            'tap' => '点击坐标',
+            'double_tap' => '双击坐标',
+            'long_press' => '长按坐标',
+            'swipe' => '滑动手势',
+            'wait' => '等待界面',
+            _ => '1 步手势',
+          };
+        }
+        return '${actions.length} 步手势';
+      }
+      return '屏幕手势';
+    case 'click_node':
+      final described = tool.describeAction(arguments);
+      final dot = described.indexOf(' · ');
+      if (dot >= 0) {
+        var rest = described.substring(dot + 3);
+        final bracket = rest.lastIndexOf(' [');
+        if (bracket > 0) rest = rest.substring(0, bracket);
+        return '「${panelSingleLine(rest, limit: 40)}」';
+      }
+      return panelSingleLine(described, limit: 48);
+    default:
+      return panelSingleLine(toolActivity(tool, arguments), limit: 48);
+  }
+}
+
 /// 目录只描述可见定义，不建立 MCP 会话或启动执行宿主。
 class ChatToolCatalog {
   const ChatToolCatalog({
@@ -433,16 +487,24 @@ class ChatToolRuntimeFactory {
       onConfirmationRelaxed: onConfirmationRelaxed,
       onExecuting: (tool, arguments, callId) {
         if (cancellation.isCancelled) return;
+        final toolTitle = ToolPresentation.toolLabel(tool.name);
         final label = tool.name == 'task_output'
             ? ((arguments['waitMs'] as num? ?? 0) > 0 ? '正在等待后台任务' : '后台任务完成')
             : (tool.name == 'shell' && (arguments['yieldMs'] as num? ?? 0) > 0
                   ? '正在等待后台任务'
-                  : '正在${ToolPresentation.toolLabel(tool.name)}');
+                  : '正在$toolTitle');
+        final detail = toolStepDetail(tool, arguments);
+        final packageName = arguments['packageName'] as String?;
         execution.updateActivity(
           run.id,
           execution
               .activityFor(run.id)
-              .copyWith(phase: TaskPanelPhase.executingTool, status: label)
+              .copyWith(
+                phase: TaskPanelPhase.executingTool,
+                status: label,
+                targetPackageName: packageName,
+                observingCapture: false,
+              )
               .upsert(
                 TaskMessage(
                   id: 'tool/$callId',
@@ -450,6 +512,18 @@ class ChatToolRuntimeFactory {
                   label: label,
                   text: toolActivity(tool, arguments),
                 ),
+              )
+              .upsertStep(
+                TaskStep(
+                  id: 'tool/$callId',
+                  kind: TaskPanelStepKind.tool,
+                  label: toolTitle,
+                  toolName: tool.name,
+                  detail: detail,
+                  status: TaskPanelStepStatus.running,
+                  startedAtMs: DateTime.now().millisecondsSinceEpoch,
+                ),
+                countAsStep: true,
               ),
         );
       },

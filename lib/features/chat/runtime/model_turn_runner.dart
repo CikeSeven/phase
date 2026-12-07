@@ -998,21 +998,50 @@ class ModelTurnRunner {
     final activeStreamingTool = last?.kind == PartKind.toolCall
         ? streamingTools[last!.recordId]
         : null;
+    var nextActivity = activity.replaceResponse(messageId, parts);
+    for (final part in _liveParts) {
+      if (part.kind != PartKind.reasoning || part.buffer.isEmpty) continue;
+      final isThinkingNow =
+          phase == TaskPanelPhase.thinking && part.thinkingDurationMs == null;
+      final startedAt =
+          part.thinkingStartedAt?.millisecondsSinceEpoch ??
+          DateTime.now().millisecondsSinceEpoch;
+      final reasoningText = part.buffer.toString();
+      nextActivity = nextActivity.upsertStep(
+        TaskStep(
+          id: 'think/$messageId/${part.partId}',
+          kind: TaskPanelStepKind.thinking,
+          label: isThinkingNow
+              ? (activity.observingCapture ? '正在看图…' : '思考中…')
+              : '已思考',
+          detail: isThinkingNow
+              ? ''
+              : panelSingleLine(reasoningText, limit: 48),
+          status: isThinkingNow
+              ? TaskPanelStepStatus.running
+              : TaskPanelStepStatus.succeeded,
+          startedAtMs: startedAt,
+          durationMs: isThinkingNow ? null : part.currentThinkingDurationMs,
+        ),
+      );
+    }
     _execution.updateActivity(
       runId,
-      activity
-          .replaceResponse(messageId, parts)
-          .copyWith(
-            phase: phase,
-            status: switch (phase) {
-              TaskPanelPhase.thinking => '正在思考',
-              TaskPanelPhase.responding => '正在回复',
-              TaskPanelPhase.preparingTool => _preparingToolStatus(
-                activeStreamingTool,
-              ),
-              _ => activity.waitingStatus,
-            },
+      nextActivity.copyWith(
+        phase: phase,
+        status: switch (phase) {
+          TaskPanelPhase.thinking =>
+            activity.observingCapture ? '正在看图' : '正在思考',
+          TaskPanelPhase.responding => '正在回复',
+          TaskPanelPhase.preparingTool => _preparingToolStatus(
+            activeStreamingTool,
           ),
+          _ => activity.waitingStatus,
+        },
+        observingCapture: phase == TaskPanelPhase.preparingTool
+            ? false
+            : activity.observingCapture,
+      ),
     );
   }
 

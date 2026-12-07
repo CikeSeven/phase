@@ -133,6 +133,7 @@ internal object MainScreenHostFallback {
         request: ExecutionRequest,
         imageFile: File,
         checkpoint: suspend () -> Unit,
+        onScreenCaptured: () -> Unit = {},
     ): ExecutionResult {
         val t0 = SystemClock.uptimeMillis()
         var retained = false
@@ -156,6 +157,7 @@ internal object MainScreenHostFallback {
                 checkpoint = checkpoint,
             )
             val rawPng = MainScreenCapture.validateScreencapOutput(capOut)
+            runCatching { onScreenCaptured() }
             val frame = MainScreenCapture.encodePngToFile(
                 rawPng = rawPng,
                 target = fgBefore,

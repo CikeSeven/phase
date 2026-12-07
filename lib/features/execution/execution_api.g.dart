@@ -140,7 +140,7 @@ enum ChannelError {
 
 enum ProgressKind { stage, progress }
 
-enum ConfirmationDecision { approve, reject, stop }
+enum ConfirmationDecision { approve, approveForRun, reject, stop }
 
 enum PermissionScreen {
   notifications,
@@ -149,6 +149,7 @@ enum PermissionScreen {
   allFilesAccess,
   batteryOptimization,
   autoStart,
+  overlay,
 }
 
 enum TaskPanelPhase {
@@ -161,6 +162,19 @@ enum TaskPanelPhase {
 }
 
 enum TaskPanelMessageKind { reasoning, text, tool }
+
+enum TaskPanelStepKind { thinking, tool, waitingUser }
+
+enum TaskPanelStepStatus {
+  running,
+  awaitingConfirmation,
+  succeeded,
+  failed,
+  rejected,
+  cancelled,
+}
+
+enum TaskPanelTerminalState { running, completed, stopped, failed }
 
 /// 机器校验的目标，不使用动作摘要代替目标身份。节点只在对应快照内有效。
 class ExecutionTarget {
@@ -495,6 +509,7 @@ class ExecutionCapabilities {
     this.rootAvailable = false,
     this.shizukuAvailable = false,
     this.ignoringBatteryOptimizations = true,
+    this.overlayAllowed = false,
   });
 
   List<ExecutionAction> actions;
@@ -517,6 +532,8 @@ class ExecutionCapabilities {
 
   bool ignoringBatteryOptimizations;
 
+  bool overlayAllowed;
+
   List<Object?> _toList() {
     return <Object?>[
       actions,
@@ -529,6 +546,7 @@ class ExecutionCapabilities {
       rootAvailable,
       shizukuAvailable,
       ignoringBatteryOptimizations,
+      overlayAllowed,
     ];
   }
 
@@ -549,6 +567,7 @@ class ExecutionCapabilities {
       rootAvailable: result[7]! as bool,
       shizukuAvailable: result[8]! as bool,
       ignoringBatteryOptimizations: result[9]! as bool,
+      overlayAllowed: result[10]! as bool,
     );
   }
 
@@ -573,7 +592,8 @@ class ExecutionCapabilities {
         _deepEquals(
           ignoringBatteryOptimizations,
           other.ignoringBatteryOptimizations,
-        );
+        ) &&
+        _deepEquals(overlayAllowed, other.overlayAllowed);
   }
 
   @override
@@ -582,7 +602,7 @@ class ExecutionCapabilities {
 
   @override
   String toString() {
-    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory, rootAvailable: $rootAvailable, shizukuAvailable: $shizukuAvailable, ignoringBatteryOptimizations: $ignoringBatteryOptimizations)';
+    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory, rootAvailable: $rootAvailable, shizukuAvailable: $shizukuAvailable, ignoringBatteryOptimizations: $ignoringBatteryOptimizations, overlayAllowed: $overlayAllowed)';
   }
 }
 
@@ -791,6 +811,10 @@ class ExecutionConfirmation {
     this.targetLabel,
     required this.expiresAtMs,
     this.applicationOperationsForRun = false,
+    this.targetPackageName,
+    this.targetNodeLabel,
+    this.targetBounds,
+    this.targetPoint,
   });
 
   String runId;
@@ -809,6 +833,14 @@ class ExecutionConfirmation {
 
   bool applicationOperationsForRun;
 
+  String? targetPackageName;
+
+  String? targetNodeLabel;
+
+  List<int>? targetBounds;
+
+  List<int>? targetPoint;
+
   List<Object?> _toList() {
     return <Object?>[
       runId,
@@ -819,6 +851,10 @@ class ExecutionConfirmation {
       targetLabel,
       expiresAtMs,
       applicationOperationsForRun,
+      targetPackageName,
+      targetNodeLabel,
+      targetBounds,
+      targetPoint,
     ];
   }
 
@@ -837,6 +873,10 @@ class ExecutionConfirmation {
       targetLabel: result[5] as String?,
       expiresAtMs: result[6]! as int,
       applicationOperationsForRun: result[7]! as bool,
+      targetPackageName: result[8] as String?,
+      targetNodeLabel: result[9] as String?,
+      targetBounds: (result[10] as List<Object?>?)?.cast<int>(),
+      targetPoint: (result[11] as List<Object?>?)?.cast<int>(),
     );
   }
 
@@ -859,7 +899,11 @@ class ExecutionConfirmation {
         _deepEquals(
           applicationOperationsForRun,
           other.applicationOperationsForRun,
-        );
+        ) &&
+        _deepEquals(targetPackageName, other.targetPackageName) &&
+        _deepEquals(targetNodeLabel, other.targetNodeLabel) &&
+        _deepEquals(targetBounds, other.targetBounds) &&
+        _deepEquals(targetPoint, other.targetPoint);
   }
 
   @override
@@ -868,7 +912,7 @@ class ExecutionConfirmation {
 
   @override
   String toString() {
-    return 'ExecutionConfirmation(runId: $runId, toolCallId: $toolCallId, toolName: $toolName, summary: $summary, arguments: $arguments, targetLabel: $targetLabel, expiresAtMs: $expiresAtMs, applicationOperationsForRun: $applicationOperationsForRun)';
+    return 'ExecutionConfirmation(runId: $runId, toolCallId: $toolCallId, toolName: $toolName, summary: $summary, arguments: $arguments, targetLabel: $targetLabel, expiresAtMs: $expiresAtMs, applicationOperationsForRun: $applicationOperationsForRun, targetPackageName: $targetPackageName, targetNodeLabel: $targetNodeLabel, targetBounds: $targetBounds, targetPoint: $targetPoint)';
   }
 }
 
@@ -931,7 +975,107 @@ class TaskPanelMessage {
   }
 }
 
-/// 有界、按实际顺序排列的最近消息，不取代消息与工具记录。
+class TaskPanelStep {
+  TaskPanelStep({
+    required this.id,
+    required this.kind,
+    required this.label,
+    this.toolName,
+    this.detail,
+    this.status = TaskPanelStepStatus.running,
+    this.startedAtMs = 0,
+    this.durationMs,
+    this.hasScreenshot = false,
+    this.screenshotPath,
+  });
+
+  String id;
+
+  TaskPanelStepKind kind;
+
+  String label;
+
+  String? toolName;
+
+  String? detail;
+
+  TaskPanelStepStatus status;
+
+  int startedAtMs;
+
+  int? durationMs;
+
+  bool hasScreenshot;
+
+  String? screenshotPath;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      kind,
+      label,
+      toolName,
+      detail,
+      status,
+      startedAtMs,
+      durationMs,
+      hasScreenshot,
+      screenshotPath,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static TaskPanelStep decode(Object result) {
+    result as List<Object?>;
+    return TaskPanelStep(
+      id: result[0]! as String,
+      kind: result[1]! as TaskPanelStepKind,
+      label: result[2]! as String,
+      toolName: result[3] as String?,
+      detail: result[4] as String?,
+      status: result[5]! as TaskPanelStepStatus,
+      startedAtMs: result[6]! as int,
+      durationMs: result[7] as int?,
+      hasScreenshot: result[8]! as bool,
+      screenshotPath: result[9] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! TaskPanelStep || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) &&
+        _deepEquals(kind, other.kind) &&
+        _deepEquals(label, other.label) &&
+        _deepEquals(toolName, other.toolName) &&
+        _deepEquals(detail, other.detail) &&
+        _deepEquals(status, other.status) &&
+        _deepEquals(startedAtMs, other.startedAtMs) &&
+        _deepEquals(durationMs, other.durationMs) &&
+        _deepEquals(hasScreenshot, other.hasScreenshot) &&
+        _deepEquals(screenshotPath, other.screenshotPath);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'TaskPanelStep(id: $id, kind: $kind, label: $label, toolName: $toolName, detail: $detail, status: $status, startedAtMs: $startedAtMs, durationMs: $durationMs, hasScreenshot: $hasScreenshot, screenshotPath: $screenshotPath)';
+  }
+}
+
+/// 有界、按实际顺序排列的最近消息与步骤，不取代消息与工具记录。
 class TaskPanelSnapshot {
   TaskPanelSnapshot({
     required this.runId,
@@ -941,6 +1085,17 @@ class TaskPanelSnapshot {
     this.waitingToolCallId,
     this.userPrompt,
     this.darkTheme,
+    this.taskTitle,
+    this.targetPackageName,
+    this.targetAppName,
+    this.stepCount = 0,
+    this.startedAtMs = 0,
+    this.pausedAtMs,
+    this.steps,
+    this.terminalState = TaskPanelTerminalState.running,
+    this.failureTitle,
+    this.failureDetail,
+    this.observingCapture = false,
   });
 
   String runId;
@@ -957,6 +1112,28 @@ class TaskPanelSnapshot {
 
   bool? darkTheme;
 
+  String? taskTitle;
+
+  String? targetPackageName;
+
+  String? targetAppName;
+
+  int stepCount;
+
+  int startedAtMs;
+
+  int? pausedAtMs;
+
+  List<TaskPanelStep>? steps;
+
+  TaskPanelTerminalState terminalState;
+
+  String? failureTitle;
+
+  String? failureDetail;
+
+  bool observingCapture;
+
   List<Object?> _toList() {
     return <Object?>[
       runId,
@@ -966,6 +1143,17 @@ class TaskPanelSnapshot {
       waitingToolCallId,
       userPrompt,
       darkTheme,
+      taskTitle,
+      targetPackageName,
+      targetAppName,
+      stepCount,
+      startedAtMs,
+      pausedAtMs,
+      steps,
+      terminalState,
+      failureTitle,
+      failureDetail,
+      observingCapture,
     ];
   }
 
@@ -983,6 +1171,17 @@ class TaskPanelSnapshot {
       waitingToolCallId: result[4] as String?,
       userPrompt: result[5] as String?,
       darkTheme: result[6] as bool?,
+      taskTitle: result[7] as String?,
+      targetPackageName: result[8] as String?,
+      targetAppName: result[9] as String?,
+      stepCount: result[10]! as int,
+      startedAtMs: result[11]! as int,
+      pausedAtMs: result[12] as int?,
+      steps: (result[13] as List<Object?>?)?.cast<TaskPanelStep>(),
+      terminalState: result[14]! as TaskPanelTerminalState,
+      failureTitle: result[15] as String?,
+      failureDetail: result[16] as String?,
+      observingCapture: result[17]! as bool,
     );
   }
 
@@ -1001,7 +1200,18 @@ class TaskPanelSnapshot {
         _deepEquals(messages, other.messages) &&
         _deepEquals(waitingToolCallId, other.waitingToolCallId) &&
         _deepEquals(userPrompt, other.userPrompt) &&
-        _deepEquals(darkTheme, other.darkTheme);
+        _deepEquals(darkTheme, other.darkTheme) &&
+        _deepEquals(taskTitle, other.taskTitle) &&
+        _deepEquals(targetPackageName, other.targetPackageName) &&
+        _deepEquals(targetAppName, other.targetAppName) &&
+        _deepEquals(stepCount, other.stepCount) &&
+        _deepEquals(startedAtMs, other.startedAtMs) &&
+        _deepEquals(pausedAtMs, other.pausedAtMs) &&
+        _deepEquals(steps, other.steps) &&
+        _deepEquals(terminalState, other.terminalState) &&
+        _deepEquals(failureTitle, other.failureTitle) &&
+        _deepEquals(failureDetail, other.failureDetail) &&
+        _deepEquals(observingCapture, other.observingCapture);
   }
 
   @override
@@ -1010,7 +1220,7 @@ class TaskPanelSnapshot {
 
   @override
   String toString() {
-    return 'TaskPanelSnapshot(runId: $runId, phase: $phase, status: $status, messages: $messages, waitingToolCallId: $waitingToolCallId, userPrompt: $userPrompt, darkTheme: $darkTheme)';
+    return 'TaskPanelSnapshot(runId: $runId, phase: $phase, status: $status, messages: $messages, waitingToolCallId: $waitingToolCallId, userPrompt: $userPrompt, darkTheme: $darkTheme, taskTitle: $taskTitle, targetPackageName: $targetPackageName, targetAppName: $targetAppName, stepCount: $stepCount, startedAtMs: $startedAtMs, pausedAtMs: $pausedAtMs, steps: $steps, terminalState: $terminalState, failureTitle: $failureTitle, failureDetail: $failureDetail, observingCapture: $observingCapture)';
   }
 }
 
@@ -1271,53 +1481,65 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is TaskPanelMessageKind) {
       buffer.putUint8(136);
       writeValue(buffer, value.index);
-    } else if (value is ExecutionTarget) {
+    } else if (value is TaskPanelStepKind) {
       buffer.putUint8(137);
-      writeValue(buffer, value.encode());
-    } else if (value is ExecutionRequest) {
+      writeValue(buffer, value.index);
+    } else if (value is TaskPanelStepStatus) {
       buffer.putUint8(138);
-      writeValue(buffer, value.encode());
-    } else if (value is ExecutionArtifact) {
+      writeValue(buffer, value.index);
+    } else if (value is TaskPanelTerminalState) {
       buffer.putUint8(139);
-      writeValue(buffer, value.encode());
-    } else if (value is ExecutionResult) {
+      writeValue(buffer, value.index);
+    } else if (value is ExecutionTarget) {
       buffer.putUint8(140);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionProgress) {
+    } else if (value is ExecutionRequest) {
       buffer.putUint8(141);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionCapabilities) {
+    } else if (value is ExecutionArtifact) {
       buffer.putUint8(142);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionSession) {
+    } else if (value is ExecutionResult) {
       buffer.putUint8(143);
       writeValue(buffer, value.encode());
-    } else if (value is FileGrant) {
+    } else if (value is ExecutionProgress) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    } else if (value is InstalledApplication) {
+    } else if (value is ExecutionCapabilities) {
       buffer.putUint8(145);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionConfirmation) {
+    } else if (value is ExecutionSession) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelMessage) {
+    } else if (value is FileGrant) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelSnapshot) {
+    } else if (value is InstalledApplication) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    } else if (value is HostReply) {
+    } else if (value is ExecutionConfirmation) {
       buffer.putUint8(149);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryImport) {
+    } else if (value is TaskPanelMessage) {
       buffer.putUint8(150);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryCopy) {
+    } else if (value is TaskPanelStep) {
       buffer.putUint8(151);
       writeValue(buffer, value.encode());
-    } else if (value is PickedSharedFile) {
+    } else if (value is TaskPanelSnapshot) {
       buffer.putUint8(152);
+      writeValue(buffer, value.encode());
+    } else if (value is HostReply) {
+      buffer.putUint8(153);
+      writeValue(buffer, value.encode());
+    } else if (value is SkillDirectoryImport) {
+      buffer.putUint8(154);
+      writeValue(buffer, value.encode());
+    } else if (value is SkillDirectoryCopy) {
+      buffer.putUint8(155);
+      writeValue(buffer, value.encode());
+    } else if (value is PickedSharedFile) {
+      buffer.putUint8(156);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1352,36 +1574,47 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : TaskPanelMessageKind.values[value];
       case 137:
-        return ExecutionTarget.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TaskPanelStepKind.values[value];
       case 138:
-        return ExecutionRequest.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TaskPanelStepStatus.values[value];
       case 139:
-        return ExecutionArtifact.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TaskPanelTerminalState.values[value];
       case 140:
-        return ExecutionResult.decode(readValue(buffer)!);
+        return ExecutionTarget.decode(readValue(buffer)!);
       case 141:
-        return ExecutionProgress.decode(readValue(buffer)!);
+        return ExecutionRequest.decode(readValue(buffer)!);
       case 142:
-        return ExecutionCapabilities.decode(readValue(buffer)!);
+        return ExecutionArtifact.decode(readValue(buffer)!);
       case 143:
-        return ExecutionSession.decode(readValue(buffer)!);
+        return ExecutionResult.decode(readValue(buffer)!);
       case 144:
-        return FileGrant.decode(readValue(buffer)!);
+        return ExecutionProgress.decode(readValue(buffer)!);
       case 145:
-        return InstalledApplication.decode(readValue(buffer)!);
+        return ExecutionCapabilities.decode(readValue(buffer)!);
       case 146:
-        return ExecutionConfirmation.decode(readValue(buffer)!);
+        return ExecutionSession.decode(readValue(buffer)!);
       case 147:
-        return TaskPanelMessage.decode(readValue(buffer)!);
+        return FileGrant.decode(readValue(buffer)!);
       case 148:
-        return TaskPanelSnapshot.decode(readValue(buffer)!);
+        return InstalledApplication.decode(readValue(buffer)!);
       case 149:
-        return HostReply.decode(readValue(buffer)!);
+        return ExecutionConfirmation.decode(readValue(buffer)!);
       case 150:
-        return SkillDirectoryImport.decode(readValue(buffer)!);
+        return TaskPanelMessage.decode(readValue(buffer)!);
       case 151:
-        return SkillDirectoryCopy.decode(readValue(buffer)!);
+        return TaskPanelStep.decode(readValue(buffer)!);
       case 152:
+        return TaskPanelSnapshot.decode(readValue(buffer)!);
+      case 153:
+        return HostReply.decode(readValue(buffer)!);
+      case 154:
+        return SkillDirectoryImport.decode(readValue(buffer)!);
+      case 155:
+        return SkillDirectoryCopy.decode(readValue(buffer)!);
+      case 156:
         return PickedSharedFile.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
