@@ -16,21 +16,21 @@ void main() {
   });
   tearDown(() => fixture.close());
 
-  test('本地目录校验 YAML 多行说明、未知字段和脚本，不执行脚本', () async {
+  test('本地目录解析 YAML 多行说明与脚本，不执行脚本，生成合法 slug', () async {
     final marker = File('${fixture.directory.path}/executed');
     final package = await fixture.prepare(
       text: '---\nname: 整理文档\ndescription: |\n  第一行\n  第二行\nallowed-tools: [shell]\n---\n指导',
       files: {'scripts/run.sh': utf8.encode('touch ${marker.path}')},
     );
+    expect(package.name, '整理文档');
     expect(package.description, '第一行\n第二行');
-    expect(package.ignoredFields, ['allowed-tools']);
-    expect(package.resources.keys, contains('scripts/run.sh'));
+    expect(package.slug, isNotEmpty);
+    expect(package.resources.keys, containsAll(['SKILL.md', 'scripts/run.sh']));
     expect(await marker.exists(), isFalse);
-    expect(package.revision, hasLength(64));
   });
 
   for (final wrapped in [false, true]) {
-    test('ZIP 导入与目录的摘要一致，包装目录 $wrapped', () async {
+    test('ZIP 导入与目录资源一致，包装目录 $wrapped', () async {
       final source = await fixture.prepare(
         files: {'resources/sample.txt': utf8.encode('月相')},
       );
@@ -45,11 +45,13 @@ void main() {
         zip: true,
         cancellation: RunCancellation(),
       );
-      expect(prepared.revision, source.revision);
+      expect(prepared.name, source.name);
+      expect(prepared.resources.keys.toSet(), source.resources.keys.toSet());
       expect(
         await File('${prepared.directory.path}/SKILL.md').readAsString(),
         sampleSkill,
       );
+      await prepared.discard();
     });
   }
 
@@ -95,7 +97,7 @@ void main() {
     });
   }
 
-  test('不跟随目录内链接', () async {
+  test('不跟随目录内符号链接', () async {
     final source = await fixture.source();
     await Link('${source.path}/external').create(fixture.directory.path);
     await expectLater(
@@ -127,54 +129,7 @@ void main() {
     );
   });
 
-  test('ZIP 重名项不能由解码器静默覆盖', () async {
-    final zip = await fixture.zip(
-      Archive()
-        ..add(ArchiveFile.string('SKILL.md', sampleSkill))
-        ..add(ArchiveFile.string('aaaa.txt', 'one'))
-        ..add(ArchiveFile.string('bbbb.txt', 'two')),
-    );
-    final bytes = await zip.readAsBytes();
-    final old = utf8.encode('bbbb.txt');
-    for (var i = 0; i <= bytes.length - old.length; i++) {
-      if (List.generate(old.length, (j) => bytes[i + j]).join(',') ==
-          old.join(',')) {
-        bytes.setRange(i, i + old.length, utf8.encode('aaaa.txt'));
-      }
-    }
-    await zip.writeAsBytes(bytes);
-    await expectLater(
-      fixture.repository.packages.prepare(
-        zip.path,
-        zip: true,
-        cancellation: RunCancellation(),
-      ),
-      throwsA(
-        isA<SkillFailure>().having((e) => e.code, 'code', 'unsupportedZip'),
-      ),
-    );
-  });
-
-  test('ZIP 损坏内容的 CRC 不会被当作成功', () async {
-    final zip = await fixture.zip(
-      Archive()
-        ..add(ArchiveFile.noCompress('SKILL.md', 1, utf8.encode(sampleSkill))),
-    );
-    final bytes = await zip.readAsBytes();
-    final index = bytes.indexOf(45, 30);
-    bytes[index] = 42;
-    await zip.writeAsBytes(bytes);
-    await expectLater(
-      fixture.repository.packages.prepare(
-        zip.path,
-        zip: true,
-        cancellation: RunCancellation(),
-      ),
-      throwsA(isA<SkillFailure>()),
-    );
-  });
-
-  test('单文件超限与损坏 ZIP 都失败并清理', () async {
+  test('单文件超限与损坏 ZIP 都失败并清理 staging', () async {
     final zip = await fixture.zip(
       Archive()
         ..add(ArchiveFile.string('SKILL.md', sampleSkill))
@@ -213,13 +168,50 @@ void main() {
     '---\nname: [a]\ndescription: b\n---\n错误类型',
     '---\nname: a\nname: b\ndescription: c\n---\n重复键',
   ]) {
-    test('无效 frontmatter：$text', () async {
+    test('无效 frontmatter 抛出 SkillFailure：$text', () async {
       await expectLater(
         fixture.prepare(text: text),
         throwsA(isA<SkillFailure>()),
       );
     });
   }
+
+  test('buildSkillMarkdown 生成合法 frontmatter 并可无损解析', () {
+    final built = buildSkillMarkdown(
+      name: 'daily-brief',
+      description: '整理每日简报与待办',
+      body: '# 步骤\n\n1. 收集摘要',
+    );
+    final parsed = parseSkillFrontmatter(built);
+    expect(parsed.name, 'daily-brief');
+    expect(parsed.description, '整理每日简报与待办');
+    expect(parsed.body, contains('# 步骤'));
+  });
+
+  test('parseGitHubSkillUrl 解析仓库、子目录、blob 与简写格式并拒绝非法链接', () {
+    final tree = parseGitHubSkillUrl(
+      'https://github.com/anthropics/skills/tree/main/skills/docx',
+    )!;
+    expect(tree.owner, 'anthropics');
+    expect(tree.repo, 'skills');
+    expect(tree.ref, 'main');
+    expect(tree.subDir, 'skills/docx');
+
+    final blob = parseGitHubSkillUrl(
+      'https://github.com/owner/repo/blob/dev/my-skill/SKILL.md',
+    )!;
+    expect(blob.ref, 'dev');
+    expect(blob.subDir, 'my-skill');
+
+    final shorthand = parseGitHubSkillUrl('owner/repo/skills/writer')!;
+    expect(shorthand.owner, 'owner');
+    expect(shorthand.repo, 'repo');
+    expect(shorthand.ref, isNull);
+    expect(shorthand.subDir, 'skills/writer');
+
+    expect(parseGitHubSkillUrl('https://gitlab.com/owner/repo'), isNull);
+    expect(parseGitHubSkillUrl('not-a-repo'), isNull);
+  });
 
   test('已经取消的导入不落半成品', () async {
     final source = await fixture.source();

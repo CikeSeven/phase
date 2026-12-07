@@ -9,14 +9,16 @@ import '../execution/shizuku_display_tool.dart';
 import '../execution/visual_tools.dart';
 import '../execution/wait_for_user_tool.dart';
 import '../image_generation/image_generation_tool.dart';
-import '../video_generation/video_generation_tool.dart';
+import '../mcp/manage_mcp_tool.dart';
+import '../mcp/mcp_proxy_tools.dart';
 import '../memory/memory_tools.dart';
+import '../skills/manage_skill_tool.dart';
 import '../skills/read_skill_tool.dart';
+import '../tasks/task_tools.dart';
+import '../video_generation/video_generation_tool.dart';
 import '../web_search/web_tools.dart';
 import '../workspace/install_tool.dart';
-import '../workspace/prepare_skill_tool.dart';
 import '../workspace/shell_tool.dart';
-import '../tasks/task_tools.dart';
 import 'file_tools.dart';
 import 'http_tool.dart';
 import 'search_tools.dart';
@@ -43,6 +45,15 @@ ToolPermissionRequest permissionRequestFor(
       effects: const {ToolEffect.unknown},
     );
   }
+  if (tool is McpCallTool) {
+    final resolved = tool.resolveTarget(arguments);
+    return ToolPermissionRequest(
+      action:
+          resolved?.$2.source.originalName ??
+          (arguments['tool'] as String? ?? 'unknown'),
+      effects: const {ToolEffect.unknown},
+    );
+  }
   if (tool is ScopedFileTool) {
     return permissionRequestFor(tool.local, arguments);
   }
@@ -52,7 +63,9 @@ ToolPermissionRequest permissionRequestFor(
           null => 'GET',
           _ => 'unknown',
         }
-      : tool is ShizukuDisplayTool
+      : tool is ShizukuDisplayTool ||
+            tool is ManageSkillTool ||
+            tool is ManageMcpTool
       ? switch (arguments['action']) {
           String action => action,
           _ => 'unknown',
@@ -63,9 +76,7 @@ ToolPermissionRequest permissionRequestFor(
     ListFilesTool() ||
     WorkspaceSearchTool() ||
     ReadSkillTool() => ToolEffect.fileRead,
-    WriteFileTool() ||
-    EditFileTool() ||
-    PrepareSkillTool() => ToolEffect.fileWrite,
+    WriteFileTool() || EditFileTool() => ToolEffect.fileWrite,
     ShellTool() ||
     AndroidShellTool() ||
     InstallTool() => ToolEffect.codeExecution,
@@ -73,6 +84,15 @@ ToolPermissionRequest permissionRequestFor(
       action == TaskToolAction.stop
           ? ToolEffect.stateWrite
           : ToolEffect.informationRead,
+    ManageSkillTool() =>
+      ManageSkillTool.isReadOrDisableOnly(arguments)
+          ? ToolEffect.informationRead
+          : ToolEffect.stateWrite,
+    ManageMcpTool() =>
+      ManageMcpTool.isLowRiskAction(arguments)
+          ? ToolEffect.informationRead
+          : ToolEffect.stateWrite,
+    McpSearchTool() => ToolEffect.informationRead,
     HttpRequestTool() ||
     ImageGenerationTool() ||
     VideoGenerationTool() ||
@@ -119,6 +139,9 @@ ToolPermissionDecision evaluateToolPermission({
   List<ToolPermissionRule> rules = const [],
 }) {
   final request = permissionRequestFor(tool, arguments);
+  final effectiveSource = tool is McpCallTool
+      ? (tool.resolveTarget(arguments)?.$2.source ?? tool.source)
+      : tool.source;
   ToolPermissionDecision decision(
     ToolPolicy policy,
     String reason, {
@@ -136,7 +159,8 @@ ToolPermissionDecision evaluateToolPermission({
   }
   ToolPermissionRule? matched;
   for (final rule in rules) {
-    if (rule.matches(tool.source, request) &&
+    if ((rule.matches(effectiveSource, request) ||
+            rule.matches(tool.source, request)) &&
         (matched == null || rule.policy.index > matched.policy.index)) {
       matched = rule;
     }
@@ -148,6 +172,14 @@ ToolPermissionDecision evaluateToolPermission({
       ToolPolicy.deny => '工具规则禁止此操作',
     }, ruleKey: matched.key);
   }
+  // 复合管理工具中的只读、停用与安全输入卡动作在审批模式下直接允许，避免多余弹窗。
+  if (mode == PermissionMode.basic &&
+      ((tool is ManageSkillTool &&
+              ManageSkillTool.isReadOrDisableOnly(arguments)) ||
+          (tool is ManageMcpTool &&
+              ManageMcpTool.isLowRiskAction(arguments)))) {
+    return decision(ToolPolicy.allow, '只读或低风险管理操作默认允许');
+  }
   final policy =
       mode == PermissionMode.basic &&
           request.effects.contains(ToolEffect.unknown)
@@ -158,6 +190,6 @@ ToolPermissionDecision evaluateToolPermission({
       mode == PermissionMode.fullAccess ? '放行模式默认直接执行' : '宿主默认允许此操作',
     ToolPolicy.ask =>
       request.approvalCategory != null ? '应用操作需要批准本次或本轮范围' : '此操作需要本次确认',
-    ToolPolicy.deny => '当前权限模式禁止此操作',
+    ToolPolicy.deny => '当前模式禁止此操作',
   });
 }

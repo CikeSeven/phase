@@ -449,6 +449,7 @@ class _InspectClusterRowState extends State<InspectClusterRow>
     InspectKind.memory => LucideIcons.bookmark,
     InspectKind.history => LucideIcons.history,
     InspectKind.skill => LucideIcons.bookOpen,
+    InspectKind.mcpSearch => LucideIcons.search,
     InspectKind.tasks => LucideIcons.listChecks,
     InspectKind.apps => LucideIcons.smartphone,
   };

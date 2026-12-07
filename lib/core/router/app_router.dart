@@ -147,8 +147,12 @@ GoRouter appRouter(Ref ref) {
                 routes: [
                   GoRoute(
                     path: 'import',
-                    pageBuilder: (context, state) =>
-                        materialPage(state, const SkillImportPage()),
+                    pageBuilder: (context, state) => materialPage(
+                      state,
+                      SkillImportPage(
+                        initialMode: state.uri.queryParameters['mode'],
+                      ),
+                    ),
                   ),
                   GoRoute(
                     path: ':id',
@@ -163,6 +167,7 @@ GoRouter appRouter(Ref ref) {
                           state,
                           SkillImportPage(
                             replaceId: state.pathParameters['id']!,
+                            initialMode: state.uri.queryParameters['mode'],
                           ),
                         ),
                       ),
@@ -174,6 +179,8 @@ GoRouter appRouter(Ref ref) {
                             id: state.pathParameters['id']!,
                             path:
                                 state.uri.queryParameters['path'] ?? 'SKILL.md',
+                            initialEdit:
+                                state.uri.queryParameters['edit'] == '1',
                           ),
                         ),
                       ),

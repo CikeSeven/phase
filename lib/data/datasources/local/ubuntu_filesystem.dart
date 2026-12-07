@@ -74,6 +74,16 @@ class UbuntuFilesystem {
     () async => (await _directory(layout.mcpDirectory(id), create: true))!,
   );
 
+  Future<Directory> ensureSkillsRoot() =>
+      _files(() async => (await _directory(layout.skills, create: true))!);
+
+  Future<Directory> ensureSkill(String slug) => _files(
+    () async => (await _directory(layout.skillDirectory(slug), create: true))!,
+  );
+
+  Future<void> deleteSkill(String slug) =>
+      _files(() => _deleteOwnedDirectory(layout.skillDirectory(slug)));
+
   Future<void> _deleteOwnedDirectory(String path) async {
     if (await _directory(p.dirname(path)) == null) return;
     final type = await FileSystemEntity.type(path, followLinks: false);

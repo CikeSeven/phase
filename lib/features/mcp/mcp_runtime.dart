@@ -10,104 +10,212 @@ import 'mcp_client.dart';
 import 'mcp_connections.dart';
 import 'mcp_tool.dart';
 
-/// 连接只属于本次运行；持久化快照不保存网络 session ID 或凭据。
+/// 一次运行的 MCP 连接与工具池；支持同轮热重载（保留未变更服务的活连接）。
 class McpRunRuntime {
   McpRunRuntime({
     required this.run,
     required this.repository,
     required this.assistants,
     required this.connections,
-  });
+    List<McpServerEntry>? initialEntries,
+  }) : _entries = initialEntries ?? _entriesFromRun(run);
+
   final McpConnections connections;
   final AgentRun run;
   final McpServerRepository repository;
   final AssistantRepository assistants;
   final Map<String, McpClient> _clients = {};
+  List<McpServerEntry> _entries;
   bool _closed = false;
 
-  List<Tool> tools() => [
-    for (final snapshot in run.configuration.toolSnapshots)
-      if (snapshot.source.kind == ToolSourceKind.mcp)
-        McpTool(
-          definition: snapshot,
-          serverName: run.configuration.mcpServers
-              .where((p) => p.id == snapshot.source.id)
-              .first
-              .name,
-          supportsImages: run.configuration.supportsImages,
-          invoke: (arguments, cancellation, context) async {
-            await checkAvailable(snapshot);
-            var client = _clients[snapshot.source.id];
-            if (client == null) {
-              final profile = run.configuration.mcpServers
-                  .where((p) => p.id == snapshot.source.id)
-                  .first;
-              // stdio 不使用 HTTP 头与 Bearer；敏感环境变量在此解析为进程环境。
-              final bearer = profile.transport == McpTransport.streamableHttp
-                  ? await repository.readBearer(profile)
-                  : null;
-              final headers = profile.transport == McpTransport.streamableHttp
-                  ? await repository.readHeaders(profile)
-                  : const <String, String>{};
-              final secrets = profile.command == null
-                  ? const <String, String>{}
-                  : await repository.readEnvironmentSecrets(profile);
-              final environment = {
-                ...?profile.command?.environment,
-                ...secrets,
-              };
-              cancellation.throwIfCancelled();
-              if (_closed) throw const ToolCancelled();
-              await context.checkPermission?.call();
-              client = await connections.create(
-                profile,
-                bearer: bearer,
-                headers: headers,
-                environment: environment,
-              );
-              if (_closed || cancellation.isCancelled) {
-                await connections.release(client);
-                throw const ToolCancelled();
-              }
-              _clients[profile.id] = client;
-              await client.connect(cancellation);
-            }
-            return client.callTool(
+  static List<McpServerEntry> _entriesFromRun(AgentRun run) {
+    final byServer = <String, List<ToolSnapshot>>{};
+    for (final snapshot in run.configuration.toolSnapshots) {
+      if (snapshot.source.kind == ToolSourceKind.mcp) {
+        (byServer[snapshot.source.id] ??= []).add(snapshot);
+      }
+    }
+    return [
+      for (final profile in run.configuration.mcpServers)
+        McpServerEntry(
+          profile: profile,
+          tools: byServer[profile.id] ?? const [],
+        ),
+    ];
+  }
+
+  List<McpServerEntry> get activeEntries => List.unmodifiable(_entries);
+
+  int get totalToolCount =>
+      _entries.fold(0, (sum, entry) => sum + entry.tools.length);
+
+  /// 运行中途热重载：关闭已移除/停用/配置变化的服务连接，保留未变化服务的活连接。
+  Future<void> reload(List<McpServerEntry> nextEntries) async {
+    if (_closed) return;
+    final nextById = {for (final entry in nextEntries) entry.profile.id: entry};
+    final toClose = <String>[];
+    for (final entry in _clients.entries) {
+      final updated = nextById[entry.key];
+      if (updated == null ||
+          !updated.profile.enabled ||
+          updated.profile.deleting ||
+          updated.profile.definitionRevision !=
+              entry.value.profile.definitionRevision) {
+        toClose.add(entry.key);
+      }
+    }
+    for (final id in toClose) {
+      final client = _clients.remove(id);
+      if (client != null) await connections.release(client);
+    }
+    _entries = List.unmodifiable(nextEntries);
+  }
+
+  /// 直连模式下的全部 MCP 工具（自动防跨服务重名碰撞）。
+  List<Tool> tools() {
+    final usedNames = <String>{};
+    final result = <Tool>[];
+    for (final entry in _entries) {
+      for (final rawSnapshot in entry.tools) {
+        var snapshot = rawSnapshot;
+        if (!usedNames.add(snapshot.name)) {
+          final fallback = mcpToolName(
+            entry.profile.id,
+            snapshot.source.originalName,
+          );
+          usedNames.add(fallback);
+          snapshot = ToolSnapshot(
+            name: fallback,
+            description: snapshot.description,
+            inputSchema: snapshot.inputSchema,
+            source: snapshot.source,
+          );
+        }
+        result.add(
+          McpTool(
+            definition: snapshot,
+            serverName: entry.profile.name,
+            supportsImages: run.configuration.supportsImages,
+            invoke: (arguments, cancellation, context) => _invokeSnapshot(
+              entry.profile,
               snapshot,
               arguments,
               cancellation,
-              beforeDispatch: () async {
-                await checkAvailable(snapshot);
-                final policy = await currentPolicy(snapshot);
-                if (policy == ToolPolicy.deny ||
-                    (!context.confirmed && policy == ToolPolicy.ask)) {
-                  throw const McpFailure('policyChanged', '工具权限已收紧，本次调用未派发');
-                }
-                await context.checkPermission?.call();
-              },
-            );
-          },
-        ),
-  ];
+              context,
+            ),
+          ),
+        );
+      }
+    }
+    return result;
+  }
+
+  /// 按服务名/ID 与原始工具名定位工具，供代理模式 `mcp_call` 使用。
+  (McpServerEntry, ToolSnapshot)? resolveTool(
+    String serverQuery,
+    String originalToolName,
+  ) {
+    final serverNeedle = serverQuery.trim().toLowerCase();
+    final toolNeedle = originalToolName.trim();
+    for (final entry in _entries) {
+      if (entry.profile.id.toLowerCase() != serverNeedle &&
+          entry.profile.name.toLowerCase() != serverNeedle) {
+        continue;
+      }
+      for (final tool in entry.tools) {
+        if (tool.source.originalName == toolNeedle || tool.name == toolNeedle) {
+          return (entry, tool);
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 代理模式 `mcp_call` 的执行入口：按需懒连接、复用结果转换与附件机制。
+  Future<ToolOutcome> invokeByServerAndTool(
+    String serverQuery,
+    String originalToolName,
+    Map<String, dynamic> arguments,
+    ToolContext context,
+    RunCancellation cancellation,
+  ) async {
+    final resolved = resolveTool(serverQuery, originalToolName);
+    if (resolved == null) {
+      throw McpFailure(
+        'toolNotFound',
+        '未在已启用 MCP 服务中找到「$serverQuery / $originalToolName」，请先用 mcp_search 确认名称',
+      );
+    }
+    final (entry, snapshot) = resolved;
+    final mcpTool = McpTool(
+      definition: snapshot,
+      serverName: entry.profile.name,
+      supportsImages: run.configuration.supportsImages,
+      invoke: (args, cancel, ctx) =>
+          _invokeSnapshot(entry.profile, snapshot, args, cancel, ctx),
+    );
+    return mcpTool.execute(arguments, context, cancellation);
+  }
+
+  Future<Map<String, dynamic>> _invokeSnapshot(
+    McpServerProfile fallbackProfile,
+    ToolSnapshot snapshot,
+    Map<String, dynamic> arguments,
+    RunCancellation cancellation,
+    ToolContext context,
+  ) async {
+    await checkAvailable(snapshot);
+    var client = _clients[snapshot.source.id];
+    if (client == null) {
+      final latestEntry = await repository.get(snapshot.source.id);
+      final profile = latestEntry?.profile ?? fallbackProfile;
+      final bearer = profile.transport == McpTransport.streamableHttp
+          ? await repository.readBearer(profile)
+          : null;
+      final headers = profile.transport == McpTransport.streamableHttp
+          ? await repository.readHeaders(profile)
+          : const <String, String>{};
+      final secrets = profile.command == null
+          ? const <String, String>{}
+          : await repository.readEnvironmentSecrets(profile);
+      final environment = {...?profile.command?.environment, ...secrets};
+      cancellation.throwIfCancelled();
+      if (_closed) throw const ToolCancelled();
+      await context.checkPermission?.call();
+      client = await connections.create(
+        profile,
+        bearer: bearer,
+        headers: headers,
+        environment: environment,
+      );
+      if (_closed || cancellation.isCancelled) {
+        await connections.release(client);
+        throw const ToolCancelled();
+      }
+      _clients[profile.id] = client;
+      await client.connect(cancellation);
+    }
+    return client.callTool(
+      snapshot,
+      arguments,
+      cancellation,
+      beforeDispatch: () async {
+        await checkAvailable(snapshot);
+        final policy = await currentPolicy(snapshot);
+        if (policy == ToolPolicy.deny ||
+            (!context.confirmed && policy == ToolPolicy.ask)) {
+          throw const McpFailure('policyChanged', '工具权限已收紧，本次调用未派发');
+        }
+        await context.checkPermission?.call();
+      },
+    );
+  }
 
   Future<void> checkAvailable(ToolSnapshot snapshot) async {
     if (_closed) throw const ToolCancelled();
     final entry = await repository.get(snapshot.source.id);
     if (entry == null || !entry.profile.enabled || entry.profile.deleting) {
       throw const McpFailure('sourceDisabled', 'MCP 服务已禁用或删除，本次调用未派发');
-    }
-    // 编辑连接用于新运行；当前目录仅在同一连接修订内做撤销检查。
-    final fixed = run.configuration.mcpServers
-        .where((p) => p.id == snapshot.source.id)
-        .first;
-    if (entry.profile.definitionRevision == fixed.definitionRevision) {
-      final current = entry.tools
-          .where((t) => t.name == snapshot.name)
-          .firstOrNull;
-      if (current?.source.definitionRevision !=
-          snapshot.source.definitionRevision) {
-        throw const McpFailure('definitionChanged', 'MCP 工具定义已变化，请开始新任务');
-      }
     }
   }
 

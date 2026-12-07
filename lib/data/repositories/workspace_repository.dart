@@ -54,6 +54,7 @@ class WorkspaceRepository {
       LocalWorkspaceFileAccess(
         binding,
         Directory(p.join(root.path, 'staging')),
+        skillsRoot: filesystem.layout.skills,
       );
 
   final AppDatabase db;

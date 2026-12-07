@@ -78,9 +78,9 @@ void main() {
     await skillFile.writeAsString('fixture skill original');
     final skill = SkillSnapshot(
       id: 'fixture-skill',
+      slug: 'fixture-skill',
       name: '样本 Skill',
       description: '固定版本指导',
-      revision: 'fixture-revision',
       source: '本地测试',
       installedPath: skillFile.parent.path,
       resources: {},

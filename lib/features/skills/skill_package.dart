@@ -1,165 +1,515 @@
+import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as archive;
-import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/utils/id.dart';
 import '../../../data/models/skill_installation.dart';
-import '../../../data/models/tool_source.dart';
 import '../tools/tool.dart';
 
-/// 导入与原生目录复制共用这些上限；原生值由请求传入。
+/// 导入时的基础资源上限（只防越界与异常大包，不做 SHA-256 校验）。
 abstract final class SkillLimits {
-  static const archiveBytes = 16 * 1024 * 1024;
-  static const totalBytes = 32 * 1024 * 1024;
-  static const fileBytes = 4 * 1024 * 1024;
+  static const archiveBytes = 32 * 1024 * 1024;
+  static const totalBytes = 64 * 1024 * 1024;
+  static const fileBytes = 8 * 1024 * 1024;
   static const entries = 512;
   static const depth = 16;
   static const pathLength = 240;
 }
 
 String skillRelativePath(String path, {bool directory = false}) {
-  final value = directory && path.endsWith('/')
-      ? path.substring(0, path.length - 1)
-      : path;
+  final normalized = path.replaceAll('\\', '/');
+  final value = directory && normalized.endsWith('/')
+      ? normalized.substring(0, normalized.length - 1)
+      : normalized;
   final segments = value.split('/');
   if (value.isEmpty ||
       value.length > SkillLimits.pathLength ||
-      value.contains(RegExp(r'[\x00-\x1f\x7f\\:]')) ||
+      value.contains(RegExp(r'[\x00-\x1f\x7f:]')) ||
       segments.length > SkillLimits.depth ||
       segments.any((s) => s.isEmpty || s == '.' || s == '..')) {
-    throw const SkillFailure('invalidPath', '资源路径无效，不能使用绝对路径、越界引用或过深目录');
+    throw const SkillFailure('invalidPath', '资源路径无效，不能使用绝对路径或越界引用');
   }
   return value;
+}
+
+/// 将 Skill 名称转换为安全可读的目录名（`/skills/<slug>`）。
+String slugifySkillName(String raw) {
+  final trimmed = raw.trim().toLowerCase();
+  final cleaned = trimmed
+      .replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1f\x7f]+'), '-')
+      .replaceAll(RegExp(r'\s+'), '-')
+      .replaceAll(RegExp(r'-{2,}'), '-')
+      .replaceAll(RegExp(r'^[.-]+|[.-]+$'), '');
+  if (cleaned.isEmpty || cleaned == '.' || cleaned == '..') {
+    throw const SkillFailure('invalidName', 'Skill 名称无效，请包含字母、数字或文字');
+  }
+  return cleaned.length > 64 ? cleaned.substring(0, 64) : cleaned;
+}
+
+class ParsedSkillFrontmatter {
+  const ParsedSkillFrontmatter({
+    required this.name,
+    required this.description,
+    required this.body,
+  });
+
+  final String name;
+  final String description;
+  final String body;
+}
+
+/// 解析 `SKILL.md` 的 YAML frontmatter 与正文。
+ParsedSkillFrontmatter parseSkillFrontmatter(
+  String text, {
+  String? fallbackName,
+}) {
+  final normalized = text.replaceAll('\r\n', '\n');
+  if (!normalized.startsWith('---\n')) {
+    throw const SkillFailure(
+      'frontmatter',
+      'SKILL.md 必须以 YAML frontmatter（---）开头',
+    );
+  }
+  final end = RegExp(r'\n---(?:\n|$)')
+      .firstMatch(normalized.substring(4))
+      ?.start;
+  final boundary = end == null ? -1 : end + 4;
+  if (boundary < 0 || boundary > 16 * 1024) {
+    throw const SkillFailure('frontmatter', 'frontmatter 未闭合或超过 16 KiB');
+  }
+  final rawYaml = normalized.substring(4, boundary);
+  final Object? yaml;
+  try {
+    yaml = loadYaml(rawYaml);
+  } on YamlException catch (error) {
+    throw SkillFailure('frontmatter', 'frontmatter YAML 格式无效：${error.message}');
+  }
+  if (yaml is! YamlMap || yaml.keys.any((key) => key is! String)) {
+    throw const SkillFailure('frontmatter', 'frontmatter 必须是字段映射');
+  }
+  final rawName =
+      (yaml['name'] is String ? (yaml['name'] as String).trim() : '').ifEmpty(
+        fallbackName?.trim() ?? '',
+      );
+  final rawDesc = yaml['description'] is String
+      ? (yaml['description'] as String).trim()
+      : '';
+  if (rawName.isEmpty ||
+      rawName.length > 100 ||
+      rawName.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+    throw const SkillFailure('frontmatter', 'name 必须为 1–100 字符的名称');
+  }
+  if (rawDesc.isEmpty || rawDesc.length > 1024) {
+    throw const SkillFailure('frontmatter', 'description 必须为 1–1024 字符的说明');
+  }
+  final afterClose = normalized.indexOf('\n', boundary + 4);
+  final body = afterClose < 0
+      ? ''
+      : normalized.substring(afterClose + 1).trim();
+  return ParsedSkillFrontmatter(
+    name: rawName,
+    description: rawDesc,
+    body: body,
+  );
+}
+
+/// 生成合法转义的 `SKILL.md` 文档。
+String buildSkillMarkdown({
+  required String name,
+  required String description,
+  required String body,
+}) {
+  final cleanName = name.trim();
+  final cleanDesc = description.trim().replaceAll(RegExp(r'\r?\n+'), ' ');
+  if (cleanName.isEmpty || cleanName.length > 100) {
+    throw const SkillFailure('frontmatter', 'name 必须为 1–100 字符的名称');
+  }
+  if (cleanDesc.isEmpty || cleanDesc.length > 1024) {
+    throw const SkillFailure('frontmatter', 'description 必须为 1–1024 字符的说明');
+  }
+  final encodedName = jsonEncode(cleanName);
+  final encodedDesc = jsonEncode(cleanDesc);
+  final cleanBody = body.replaceAll('\r\n', '\n').trim();
+  return '---\nname: $encodedName\ndescription: $encodedDesc\n---\n\n'
+      '${cleanBody.isEmpty ? '# $cleanName' : cleanBody}\n';
+}
+
+class GitHubSkillTarget {
+  const GitHubSkillTarget({
+    required this.owner,
+    required this.repo,
+    this.ref,
+    this.subDir,
+  });
+
+  final String owner;
+  final String repo;
+  final String? ref;
+  final String? subDir;
+
+  String get displayLabel =>
+      subDir == null ? '$owner/$repo' : '$owner/$repo/$subDir';
+}
+
+/// 解析 GitHub 仓库/目录/文件链接（支持 `github.com`、`raw.githubusercontent.com` 及 `owner/repo[/subpath]` 简写）。
+GitHubSkillTarget? parseGitHubSkillUrl(String input) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+
+  String cleanRepo(String raw) =>
+      raw.endsWith('.git') ? raw.substring(0, raw.length - 4) : raw;
+
+  if (!trimmed.startsWith('http://') &&
+      !trimmed.startsWith('https://') &&
+      !trimmed.startsWith('github.com/') &&
+      !trimmed.startsWith('www.github.com/') &&
+      !trimmed.startsWith('raw.githubusercontent.com/')) {
+    final parts = trimmed
+        .split('#')
+        .first
+        .split('?')
+        .first
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (parts.length >= 2 &&
+        !parts[0].contains('.') &&
+        RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(parts[0]) &&
+        RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(parts[1])) {
+      final repo = cleanRepo(parts[1]);
+      if (repo.isEmpty) return null;
+      return GitHubSkillTarget(
+        owner: parts[0],
+        repo: repo,
+        subDir: parts.length > 2 ? parts.sublist(2).join('/') : null,
+      );
+    }
+    return null;
+  }
+
+  final withScheme =
+      trimmed.startsWith('http://') || trimmed.startsWith('https://')
+      ? trimmed
+      : 'https://$trimmed';
+  final uri = Uri.tryParse(withScheme.split('#').first);
+  if (uri == null || uri.host.isEmpty) return null;
+  final host = uri.host.toLowerCase();
+  final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  if (segments.length < 2) return null;
+
+  if (host == 'github.com' || host == 'www.github.com') {
+    final owner = segments[0];
+    final repo = cleanRepo(segments[1]);
+    if (owner.isEmpty || repo.isEmpty) return null;
+    String? ref;
+    String? subDir;
+    if (segments.length >= 4 &&
+        (segments[2] == 'tree' || segments[2] == 'blob')) {
+      ref = segments[3];
+      if (segments.length > 4) {
+        final rest = segments.sublist(4);
+        if (segments[2] == 'blob') {
+          subDir = rest.length > 1
+              ? rest.sublist(0, rest.length - 1).join('/')
+              : null;
+        } else {
+          subDir = rest.join('/');
+        }
+      }
+    }
+    return GitHubSkillTarget(
+      owner: owner,
+      repo: repo,
+      ref: ref,
+      subDir: subDir,
+    );
+  }
+
+  if (host == 'raw.githubusercontent.com' && segments.length >= 4) {
+    final owner = segments[0];
+    final repo = cleanRepo(segments[1]);
+    final ref = segments[2];
+    final rest = segments.sublist(3);
+    final subDir = rest.length > 1
+        ? rest.sublist(0, rest.length - 1).join('/')
+        : null;
+    return GitHubSkillTarget(
+      owner: owner,
+      repo: repo,
+      ref: ref,
+      subDir: subDir,
+    );
+  }
+  return null;
 }
 
 class PreparedSkill {
   PreparedSkill({
     required this.directory,
+    required this.slug,
     required this.name,
     required this.description,
     required this.source,
     required this.resources,
-    required this.ignoredFields,
   });
+
   final Directory directory;
+  final String slug;
   final String name;
   final String description;
   final String source;
   final Map<String, SkillResource> resources;
-  final List<String> ignoredFields;
-  String get revision => definitionDigest({
-    for (final e in resources.entries) e.key: e.value.toJson(),
-  });
+
+  int get totalBytes =>
+      resources.values.fold<int>(0, (total, item) => total + item.size);
+
   Future<void> discard() async {
-    if (await directory.exists()) await directory.delete(recursive: true);
+    if (await directory.exists()) {
+      await directory.delete(recursive: true);
+    }
   }
 }
 
-/// 只复制与校验，永不执行包内内容。失败目录与安装版本分离。
+/// 将目录、ZIP 或 GitHub 仓库整理到临时目录并校验基本结构（不执行包内脚本）。
 class SkillPackageReader {
-  SkillPackageReader(this.stagingRoot);
+  SkillPackageReader(this.stagingRoot, {Dio? dio})
+    : _dio =
+          dio ??
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 20),
+              receiveTimeout: const Duration(seconds: 60),
+              followRedirects: true,
+            ),
+          );
+
   final Directory stagingRoot;
+  final Dio _dio;
 
   Future<PreparedSkill> prepare(
     String sourcePath, {
     required bool zip,
     required RunCancellation cancellation,
     String? sourceLabel,
+    String? subDir,
   }) async {
     final staging = Directory(p.join(stagingRoot.path, generateId()));
     try {
       cancellation.throwIfCancelled();
       await staging.create(recursive: true);
       if (zip) {
-        await _zip(File(sourcePath), staging, cancellation);
+        await _extractZip(File(sourcePath), staging, cancellation);
       } else {
-        await _directory(Directory(sourcePath), staging, cancellation);
+        await _copyDirectory(Directory(sourcePath), staging, cancellation);
       }
       cancellation.throwIfCancelled();
-      // 接受入口在根目录，或 ZIP 中只有一个顶层包装目录。
-      var root = staging;
-      if (!await File(p.join(root.path, 'SKILL.md')).exists()) {
-        final children = await root.list(followLinks: false).toList();
-        if (zip && children.length == 1 && children.single is Directory) {
-          root = children.single as Directory;
-        }
-      }
-      final entry = File(p.join(root.path, 'SKILL.md'));
-      if (!await entry.exists()) {
-        throw const SkillFailure('missingEntry', '所选内容缺少 SKILL.md');
-      }
-      if (await entry.length() > 256 * 1024) {
-        throw const SkillFailure('entryTooLarge', 'SKILL.md 超过 256 KiB');
-      }
-      final text = await entry.readAsString();
-      final metadata = _frontmatter(text);
-      final resources = <String, SkillResource>{};
-      await for (final entity in root.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        cancellation.throwIfCancelled();
-        if (entity is! File) continue;
-        final bytes = await entity.readAsBytes();
-        resources[p.relative(entity.path, from: root.path)] = SkillResource(
-          size: bytes.length,
-          digest: sha256.convert(bytes).toString(),
-        );
-      }
-      // 展平包装目录，安装时目录 rename 仍然是同卷原子操作。
-      if (root.path != staging.path) {
-        final flattened = await root.rename('${staging.path}-root');
-        try {
-          await staging.delete(recursive: true);
-          await flattened.rename(staging.path);
-        } catch (_) {
-          if (await flattened.exists()) await flattened.delete(recursive: true);
-          rethrow;
-        }
-      }
-      final label = (sourceLabel ?? p.basename(sourcePath)).replaceAll(
-        RegExp(r'[\x00-\x1f\x7f]'),
-        '',
-      );
-      return PreparedSkill(
-        directory: staging,
-        name: metadata.$1,
-        description: metadata.$2,
-        ignoredFields: metadata.$3,
+      return await _finalizePrepared(
+        staging,
         source:
-            '${zip ? '本地 ZIP' : '本地目录'} · ${label.substring(0, label.length.clamp(0, 100))}',
-        resources: resources,
+            sourceLabel ??
+            '${zip ? '本地 ZIP' : '本地目录'} · ${_cleanLabel(p.basename(sourcePath))}',
+        zip: zip,
+        subDir: subDir,
+        cancellation: cancellation,
       );
     } catch (error) {
-      try {
-        if (await staging.exists()) await staging.delete(recursive: true);
-      } on FileSystemException {
-        throw const SkillFailure('cleanupFailed', '导入未完成，临时文件清理失败，请重试导入');
-      }
+      await _cleanupDir(staging);
       if (error is Failure || error is ToolCancelled) rethrow;
       if (error is FileSystemException) {
-        throw const SkillFailure(
-          'fileAccess',
-          '无法复制或读取 Skill 文件，请检查文件访问权限和可用空间',
-        );
+        throw const SkillFailure('fileAccess', '无法复制或读取 Skill 文件，请检查权限与可用空间');
       }
-      throw const SkillFailure('invalidPackage', 'Skill 包损坏或文本格式无效');
+      throw const SkillFailure('invalidPackage', 'Skill 包损坏或格式无效');
     }
   }
 
-  Future<void> _directory(
+  Future<PreparedSkill> prepareFromGitHub(
+    String url, {
+    required RunCancellation cancellation,
+  }) async {
+    final target = parseGitHubSkillUrl(url);
+    if (target == null) {
+      throw const SkillFailure(
+        'invalidUrl',
+        '请输入有效的 GitHub 仓库或子目录链接（如 github.com/owner/repo）',
+      );
+    }
+    final cancelToken = CancelToken();
+    cancellation.whenCancelled.then((_) {
+      if (!cancelToken.isCancelled) cancelToken.cancel('cancelled');
+    });
+    final staging = Directory(p.join(stagingRoot.path, generateId()));
+    try {
+      cancellation.throwIfCancelled();
+      await staging.create(recursive: true);
+      var ref = target.ref;
+      if (ref == null || ref.isEmpty) {
+        final repoInfo = await _dio.get<Map<String, dynamic>>(
+          'https://api.github.com/repos/${target.owner}/${target.repo}',
+          cancelToken: cancelToken,
+          options: Options(
+            headers: {'Accept': 'application/vnd.github.v3+json'},
+          ),
+        );
+        ref = repoInfo.data?['default_branch'] as String? ?? 'main';
+      }
+      cancellation.throwIfCancelled();
+      final zipFile = File(p.join(staging.path, '.download.zip'));
+      final zipUrl =
+          'https://codeload.github.com/${target.owner}/${target.repo}/zip/${Uri.encodeComponent(ref)}';
+      await _dio.download(
+        zipUrl,
+        zipFile.path,
+        cancelToken: cancelToken,
+        onReceiveProgress: (received, total) {
+          if (received > SkillLimits.archiveBytes ||
+              (total > 0 && total > SkillLimits.archiveBytes)) {
+            cancelToken.cancel('tooLarge');
+          }
+        },
+      );
+      cancellation.throwIfCancelled();
+      final extractDir = Directory(p.join(staging.path, 'extracted'));
+      await extractDir.create(recursive: true);
+      await _extractZip(zipFile, extractDir, cancellation);
+      await zipFile.delete();
+      final prepared = await _finalizePrepared(
+        extractDir,
+        source: 'GitHub · ${target.displayLabel}',
+        zip: true,
+        subDir: target.subDir,
+        cancellation: cancellation,
+      );
+      // 将最终目录移到顶层 staging，删除外层包装目录。
+      final finalDir = Directory(p.join(stagingRoot.path, generateId()));
+      await prepared.directory.rename(finalDir.path);
+      await _cleanupDir(staging);
+      return PreparedSkill(
+        directory: finalDir,
+        slug: prepared.slug,
+        name: prepared.name,
+        description: prepared.description,
+        source: prepared.source,
+        resources: prepared.resources,
+      );
+    } on DioException catch (error) {
+      await _cleanupDir(staging);
+      if (cancellation.isCancelled) throw const ToolCancelled();
+      if (error.error == 'tooLarge') _tooLarge();
+      final status = error.response?.statusCode;
+      throw SkillFailure(
+        'downloadFailed',
+        status == 404
+            ? '未找到该 GitHub 仓库或分支，请检查链接'
+            : '从 GitHub 下载 Skill 失败${status != null ? '（HTTP $status）' : ''}',
+      );
+    } catch (error) {
+      await _cleanupDir(staging);
+      if (error is Failure || error is ToolCancelled) rethrow;
+      throw const SkillFailure('downloadFailed', '从 GitHub 导入 Skill 失败');
+    }
+  }
+
+  Future<PreparedSkill> _finalizePrepared(
+    Directory staging, {
+    required String source,
+    required bool zip,
+    String? subDir,
+    required RunCancellation cancellation,
+  }) async {
+    var root = staging;
+    if (zip) {
+      final topEntries = await root
+          .list(followLinks: false)
+          .where(
+            (e) =>
+                !p.basename(e.path).startsWith('.') &&
+                p.basename(e.path) != '__MACOSX',
+          )
+          .toList();
+      if (topEntries.length == 1 && topEntries.single is Directory) {
+        root = topEntries.single as Directory;
+      }
+    }
+    if (subDir != null && subDir.trim().isNotEmpty) {
+      final rel = skillRelativePath(subDir.trim(), directory: true);
+      root = Directory(p.join(root.path, rel));
+      if (!await root.exists()) {
+        throw SkillFailure('missingSubDir', '包内不存在目录「$rel」');
+      }
+    }
+    final entry = await _findSkillMd(root);
+    if (entry == null) {
+      throw const SkillFailure('missingEntry', '所选内容缺少 SKILL.md');
+    }
+    root = entry.parent;
+    if (await entry.length() > 512 * 1024) {
+      throw const SkillFailure('entryTooLarge', 'SKILL.md 超过 512 KiB');
+    }
+    final parsed = parseSkillFrontmatter(
+      await entry.readAsString(),
+      fallbackName: root.path == staging.path ? null : p.basename(root.path),
+    );
+    final resources = <String, SkillResource>{};
+    await for (final entity in root.list(recursive: true, followLinks: false)) {
+      cancellation.throwIfCancelled();
+      if (entity is! File) continue;
+      final rel = p
+          .relative(entity.path, from: root.path)
+          .replaceAll('\\', '/');
+      if (rel.split('/').any((part) => part.startsWith('.'))) continue;
+      resources[rel] = SkillResource(size: await entity.length());
+    }
+    if (root.path != staging.path) {
+      final flattened = await root.rename('${staging.path}-root');
+      try {
+        await staging.delete(recursive: true);
+        await flattened.rename(staging.path);
+      } catch (_) {
+        await _cleanupDir(flattened);
+        rethrow;
+      }
+    }
+    return PreparedSkill(
+      directory: staging,
+      slug: slugifySkillName(parsed.name),
+      name: parsed.name,
+      description: parsed.description,
+      source: source,
+      resources: resources,
+    );
+  }
+
+  Future<File?> _findSkillMd(Directory root) async {
+    final direct = File(p.join(root.path, 'SKILL.md'));
+    if (await direct.exists()) return direct;
+    final lower = File(p.join(root.path, 'skill.md'));
+    if (await lower.exists()) {
+      return lower.rename(direct.path);
+    }
+    await for (final entity in root.list(recursive: true, followLinks: false)) {
+      if (entity is File &&
+          p.basename(entity.path).toLowerCase() == 'skill.md') {
+        if (p.basename(entity.path) != 'SKILL.md') {
+          return entity.rename(p.join(entity.parent.path, 'SKILL.md'));
+        }
+        return entity;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _copyDirectory(
     Directory source,
     Directory destination,
     RunCancellation cancellation,
   ) async {
-    if (await FileSystemEntity.type(source.path, followLinks: false) !=
-        FileSystemEntityType.directory) {
-      throw const SkillFailure('invalidDirectory', '请选择真实目录，不能导入目录链接');
+    if (!await source.exists()) {
+      throw const SkillFailure('invalidDirectory', '所选目录不存在');
     }
     var count = 0;
     var total = 0;
@@ -168,231 +518,95 @@ class SkillPackageReader {
       followLinks: false,
     )) {
       cancellation.throwIfCancelled();
+      final relative = p
+          .relative(entity.path, from: source.path)
+          .replaceAll('\\', '/');
+      if (relative.split('/').any((part) => part.startsWith('.'))) continue;
       if (++count > SkillLimits.entries) _tooLarge();
-      final relative = skillRelativePath(
-        p.relative(entity.path, from: source.path),
-      );
-      if (entity is Link || (entity is! File && entity is! Directory)) {
-        throw const SkillFailure('linkUnsupported', 'Skill 包不能包含链接或特殊文件');
+      final safe = skillRelativePath(relative);
+      if (entity is Link) {
+        throw const SkillFailure('linkUnsupported', 'Skill 目录不支持符号链接');
       }
-      final target = p.join(destination.path, relative);
+      final target = p.join(destination.path, safe);
       if (entity is Directory) {
         await Directory(target).create(recursive: true);
         continue;
       }
-      await File(target).parent.create(recursive: true);
-      final sink = File(target).openWrite();
-      var size = 0;
-      try {
-        await for (final bytes in File(entity.path).openRead()) {
-          cancellation.throwIfCancelled();
-          size += bytes.length;
-          total += bytes.length;
-          if (size > SkillLimits.fileBytes || total > SkillLimits.totalBytes) {
-            _tooLarge();
-          }
-          sink.add(bytes);
-          await sink.flush();
-        }
-      } finally {
-        await sink.close();
+      if (entity is! File) continue;
+      final len = await entity.length();
+      total += len;
+      if (len > SkillLimits.fileBytes || total > SkillLimits.totalBytes) {
+        _tooLarge();
       }
+      await File(target).parent.create(recursive: true);
+      await entity.copy(target);
     }
   }
 
-  Future<void> _zip(
+  Future<void> _extractZip(
     File source,
     Directory target,
     RunCancellation cancellation,
   ) async {
     if (await source.length() > SkillLimits.archiveBytes) _tooLarge();
-    // 流式有界读取，不能仅相信选取时文件大小。
-    final input = BytesBuilder(copy: false);
-    await for (final chunk in source.openRead()) {
-      cancellation.throwIfCancelled();
-      if (input.length + chunk.length > SkillLimits.archiveBytes) _tooLarge();
-      input.add(chunk);
-    }
-    final bytes = input.takeBytes();
-    _checkZipDirectory(bytes);
-    final directory = archive.ZipDirectory()
-      ..read(archive.InputMemoryStream(bytes));
-    if (directory.filePosition < 0 ||
-        directory.numberOfThisDisk != 0 ||
-        directory.diskWithTheStartOfTheCentralDirectory != 0 ||
-        directory.fileHeaders.length !=
-            directory.totalCentralDirectoryEntries) {
-      throw const SkillFailure('invalidZip', 'ZIP 目录损坏或使用了不支持的分卷格式');
-    }
-    if (directory.fileHeaders.length > SkillLimits.entries) _tooLarge();
+    final bytes = await source.readAsBytes();
+    cancellation.throwIfCancelled();
+    final decoded = archive.ZipDecoder().decodeBytes(bytes);
+    if (decoded.files.length > SkillLimits.entries) _tooLarge();
     var total = 0;
-    final paths = <String>{};
-    // 先查中央目录：ZipDecoder 会合并重名项并提前解压链接，不能用它进行此校验。
-    for (final header in directory.fileHeaders) {
-      final file = header.file!;
-      final isDirectory = file.filename.endsWith('/');
-      skillRelativePath(
-        header.filename,
-        directory: header.filename.endsWith('/'),
-      );
-      if (header.filename != file.filename) {
-        throw const SkillFailure('invalidZip', 'ZIP 文件目录与条目名称不匹配');
-      }
-      final path = skillRelativePath(file.filename, directory: isDirectory);
-      final type = (header.externalFileAttributes >> 16) & 0xf000;
-      if (!paths.add(path) ||
-          (type != 0 && type != 0x8000 && type != 0x4000) ||
-          file.flags & 1 != 0 ||
-          header.generalPurposeBitFlag & 1 != 0 ||
-          header.diskNumberStart != 0 ||
-          (header.compressionMethod != 0 && header.compressionMethod != 8) ||
-          header.uncompressedSize != file.uncompressedSize ||
-          header.crc32 != file.crc32 ||
-          (file.compressionMethod != archive.CompressionType.none &&
-              file.compressionMethod != archive.CompressionType.deflate)) {
-        throw const SkillFailure(
-          'unsupportedZip',
-          'ZIP 包含重名项、链接、特殊文件、加密或不支持的压缩格式',
-        );
-      }
-      if (file.uncompressedSize > SkillLimits.fileBytes) _tooLarge();
-      total += file.uncompressedSize;
-      if (total > SkillLimits.totalBytes) _tooLarge();
-    }
-    total = 0;
-    for (final header in directory.fileHeaders) {
+    for (final file in decoded.files) {
       cancellation.throwIfCancelled();
-      final file = header.file!;
-      final isDirectory = file.filename.endsWith('/');
-      final relative = skillRelativePath(file.filename, directory: isDirectory);
-      final destination = File(p.join(target.path, relative));
-      if (isDirectory) {
-        await Directory(destination.path).create(recursive: true);
+      if (file.name.contains('\\')) {
+        throw const SkillFailure('invalidPath', 'ZIP 路径不支持反斜杠');
+      }
+      if (file.isSymbolicLink || (file.mode & 0xF000) == 0xA000) {
+        throw const SkillFailure('linkUnsupported', 'ZIP 不支持符号链接');
+      }
+      final rawName = file.name;
+      if (rawName.isEmpty ||
+          rawName.contains('__MACOSX/') ||
+          p.basename(rawName) == '.DS_Store') {
         continue;
       }
-      await destination.parent.create(recursive: true);
-      Stream<List<int>> stream = Stream.value(
-        file.getStream(decompress: false).toUint8List(),
-      );
-      if (file.compressionMethod == archive.CompressionType.deflate) {
-        stream = ZLibDecoder(raw: true).bind(stream);
+      final relative = skillRelativePath(rawName, directory: file.isDirectory);
+      final destPath = p.join(target.path, relative);
+      if (!p.isWithin(target.path, destPath)) {
+        throw const SkillFailure('invalidPath', 'ZIP 包含越界路径');
       }
-      final sink = destination.openWrite();
-      var size = 0;
-      var crc = 0;
-      try {
-        await for (final bytes in stream) {
-          cancellation.throwIfCancelled();
-          size += bytes.length;
-          total += bytes.length;
-          if (size > SkillLimits.fileBytes || total > SkillLimits.totalBytes) {
-            _tooLarge();
-          }
-          crc = archive.getCrc32(bytes, crc);
-          sink.add(bytes);
-          await sink.flush();
-        }
-      } finally {
-        await sink.close();
+      if (file.isDirectory) {
+        await Directory(destPath).create(recursive: true);
+        continue;
       }
-      if (size != file.uncompressedSize || crc != file.crc32) {
-        throw const SkillFailure('invalidZip', 'ZIP 文件大小或校验值不匹配');
+      final content = file.content;
+      total += content.length;
+      if (content.length > SkillLimits.fileBytes ||
+          total > SkillLimits.totalBytes) {
+        _tooLarge();
       }
+      await File(destPath).parent.create(recursive: true);
+      await File(destPath).writeAsBytes(content, flush: true);
     }
   }
 
-  // 在分配条目对象前限制中央目录。小型 Skill 包无需 ZIP64 或分卷。
-  void _checkZipDirectory(Uint8List bytes) {
-    final data = ByteData.sublistView(bytes);
-    for (
-      var offset = bytes.length - 22;
-      offset >= 0 && offset >= bytes.length - 65557;
-      offset--
-    ) {
-      if (data.getUint32(offset, Endian.little) != 0x06054b50) continue;
-      if (offset + 22 + data.getUint16(offset + 20, Endian.little) !=
-          bytes.length) {
-        continue;
-      }
-      final count = data.getUint16(offset + 10, Endian.little);
-      if (count > SkillLimits.entries) _tooLarge();
-      final size = data.getUint32(offset + 12, Endian.little);
-      final start = data.getUint32(offset + 16, Endian.little);
-      if (data.getUint16(offset + 4, Endian.little) != 0 ||
-          data.getUint16(offset + 6, Endian.little) != 0 ||
-          data.getUint16(offset + 8, Endian.little) != count ||
-          size > bytes.length ||
-          start + size != offset) {
-        throw const SkillFailure('invalidZip', 'ZIP 中央目录无效，不支持 ZIP64 或分卷');
-      }
-      // 不相信 EOCD 的条目计数；逐个检查边界而不创建解压对象。
-      var cursor = start;
-      var actual = 0;
-      while (cursor < offset) {
-        if (++actual > SkillLimits.entries) _tooLarge();
-        if (cursor + 46 > offset ||
-            data.getUint32(cursor, Endian.little) != 0x02014b50) {
-          throw const SkillFailure('invalidZip', 'ZIP 中央目录损坏');
-        }
-        cursor +=
-            46 +
-            data.getUint16(cursor + 28, Endian.little) +
-            data.getUint16(cursor + 30, Endian.little) +
-            data.getUint16(cursor + 32, Endian.little);
-      }
-      if (actual != count || cursor != offset) {
-        throw const SkillFailure('invalidZip', 'ZIP 条目数量或长度不匹配');
-      }
-      return;
-    }
-    throw const SkillFailure('invalidZip', 'ZIP 缺少完整中央目录');
+  String _cleanLabel(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '');
+    return cleaned.substring(0, cleaned.length.clamp(0, 100));
   }
 
-  (String, String, List<String>) _frontmatter(String text) {
-    final normalized = text.replaceAll('\r\n', '\n');
-    if (!normalized.startsWith('---\n')) {
-      throw const SkillFailure(
-        'frontmatter',
-        'SKILL.md 必须以 YAML frontmatter 开头',
-      );
+  Future<void> _cleanupDir(Directory dir) async {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } on FileSystemException {
+      // 临时目录清理失败不掩盖主错误。
     }
-    final end = RegExp(r'\n---(?:\n|$)')
-        .firstMatch(normalized.substring(4))
-        ?.start;
-    final boundary = end == null ? -1 : end + 4;
-    if (boundary < 0 || boundary > 16 * 1024) {
-      throw const SkillFailure('frontmatter', 'frontmatter 未闭合或超过 16 KiB');
-    }
-    final yaml = loadYaml(normalized.substring(4, boundary));
-    if (yaml is! YamlMap || yaml.keys.any((key) => key is! String)) {
-      throw const SkillFailure('frontmatter', 'frontmatter 必须是字段映射');
-    }
-    final name = yaml['name'];
-    final description = yaml['description'];
-    if (name is! String ||
-        name.trim().isEmpty ||
-        name.length > 100 ||
-        name.contains(RegExp(r'[\x00-\x1f\x7f]')) ||
-        description is! String ||
-        description.trim().isEmpty ||
-        description.length > 1024) {
-      throw const SkillFailure(
-        'frontmatter',
-        'name 必须为 1–100 字符的名称，description 必须为 1–1024 字符的说明',
-      );
-    }
-    return (
-      name.trim(),
-      description.trim(),
-      [
-        for (final key in yaml.keys)
-          if (key != 'name' && key != 'description') key as String,
-      ],
-    );
   }
 
   Never _tooLarge() => throw const SkillFailure(
     'packageTooLarge',
-    'Skill 超过导入上限：ZIP 16 MiB、解压后 32 MiB、单文件 4 MiB、512 个条目',
+    'Skill 超过导入上限（ZIP 32 MiB、解压 64 MiB、单文件 8 MiB、512 个文件）',
   );
+}
+
+extension on String {
+  String ifEmpty(String fallback) => isEmpty ? fallback : this;
 }

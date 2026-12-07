@@ -50,6 +50,19 @@ class McpServerRepository {
     return row == null ? null : _entry(row);
   });
 
+  /// 按 ID 或不区分大小写的服务名称查找 MCP 服务。
+  Future<McpServerEntry?> findByNameOrId(String query) async {
+    final needle = query.trim();
+    if (needle.isEmpty) return null;
+    final direct = await get(needle);
+    if (direct != null) return direct;
+    final lower = needle.toLowerCase();
+    for (final entry in await list()) {
+      if (entry.profile.name.toLowerCase() == lower) return entry;
+    }
+    return null;
+  }
+
   Future<McpServerProfile> save(
     McpServerProfile draft, {
     String? bearer,
@@ -255,7 +268,116 @@ class McpServerRepository {
     }
   }
 
-  /// 先持久化禁用，凭据删除失败仍保留可重试条目。
+  /// 增量更新单个 MCP 服务的加密凭据（仅写入安全存储，不改动端点/命令字段）。
+  Future<McpServerProfile> updateCredentials(
+    String id, {
+    String? bearer,
+    Map<String, String> headers = const {},
+    Map<String, String> environmentSecrets = const {},
+  }) => _guard(() async {
+    final previous = await get(id);
+    if (previous == null || previous.profile.deleting) {
+      throw const OperationFailure('MCP 服务不存在');
+    }
+    final old = previous.profile;
+    var reference = old.credentialRef;
+    var requiresBearer = old.requiresBearer;
+    final references = {...old.credentialRefs};
+    final newReferences = <String>[];
+    final headerRefs = {...old.headerRefs};
+    final mergedHeaders = headers.isNotEmpty
+        ? {for (final key in headerRefs.keys) key: 'placeholder', ...headers}
+        : null;
+    if (mergedHeaders != null) _validateHeaders(mergedHeaders);
+    final mergedEnvSecrets = environmentSecrets.isNotEmpty
+        ? environmentSecrets
+        : null;
+    _validateEnvironmentSecrets(mergedEnvSecrets, old.command);
+    try {
+      if (bearer != null && bearer.trim().isNotEmpty) {
+        if (bearer.contains('\r') || bearer.contains('\n')) {
+          throw const OperationFailure('Bearer 凭据不能包含换行');
+        }
+        reference = generateId();
+        newReferences.add(reference);
+        await _keys.writeMcp(reference, bearer.trim());
+        references.add(reference);
+        requiresBearer = true;
+      }
+      for (final entry in headers.entries) {
+        final refId = generateId();
+        newReferences.add(refId);
+        await _keys.writeMcp(refId, entry.value);
+        references.add(refId);
+        headerRefs[entry.key] = refId;
+      }
+      var command = old.command;
+      if (command != null && environmentSecrets.isNotEmpty) {
+        final secretRefs = {...command.environmentSecretRefs};
+        final plainEnv = {...command.environment};
+        for (final entry in environmentSecrets.entries) {
+          plainEnv.remove(entry.key);
+          final refId = generateId();
+          newReferences.add(refId);
+          await _keys.writeMcp(refId, entry.value);
+          references.add(refId);
+          secretRefs[entry.key] = refId;
+        }
+        command = command.copyWith(
+          environment: Map.unmodifiable(plainEnv),
+          environmentSecretRefs: Map.unmodifiable(secretRefs),
+        );
+      }
+      final profile = old.copyWith(
+        command: command,
+        requiresBearer: requiresBearer,
+        credentialRef: reference,
+        credentialRefs: List.unmodifiable(references),
+        headerRefs: Map.unmodifiable(headerRefs),
+        updatedAt: DateTime.now(),
+      );
+      await (_db.update(_db.mcpServers)..where((t) => t.id.equals(id))).write(
+        McpServersCompanion(profileJson: Value(jsonEncode(profile.toJson()))),
+      );
+      return profile;
+    } catch (_) {
+      for (final refId in newReferences) {
+        await _keys.deleteMcp(refId);
+      }
+      rethrow;
+    }
+  });
+
+  /// 目的地变更时清空已保存的加密凭据，避免旧密钥被发往新地址或命令。
+  Future<List<String>> clearAllCredentials(String id) => _guard(() async {
+    final previous = await get(id);
+    if (previous == null) return const [];
+    final old = previous.profile;
+    final clearedKeys = <String>[
+      if (old.credentialRef != null) 'Authorization (Bearer)',
+      ...old.headerRefs.keys,
+      ...?old.command?.environmentSecretRefs.keys,
+    ];
+    if (clearedKeys.isEmpty && old.credentialRefs.isEmpty) return const [];
+    for (final reference in old.credentialRefs) {
+      await _keys.deleteMcp(reference);
+    }
+    final clearedProfile = old.copyWith(
+      clearCredentialRef: true,
+      credentialRefs: const [],
+      headerRefs: const {},
+      command: old.command?.withSecretRefs(const {}),
+      updatedAt: DateTime.now(),
+    );
+    await (_db.update(_db.mcpServers)..where((t) => t.id.equals(id))).write(
+      McpServersCompanion(
+        profileJson: Value(jsonEncode(clearedProfile.toJson())),
+      ),
+    );
+    return clearedKeys;
+  });
+
+  /// 先持久化禁用，凭据删除失败仍保留可重试条目；并清理所有助手的引用。
   Future<void> delete(String id) => _guard(() async {
     final entry = await get(id);
     if (entry == null) return;
@@ -271,7 +393,18 @@ class McpServerRepository {
     for (final reference in entry.profile.credentialRefs) {
       await _keys.deleteMcp(reference);
     }
-    await (_db.delete(_db.mcpServers)..where((t) => t.id.equals(id))).go();
+    await _db.transaction(() async {
+      await (_db.delete(_db.mcpServers)..where((t) => t.id.equals(id))).go();
+      for (final row in await _db.select(_db.assistants).get()) {
+        final ids = (jsonDecode(row.mcpServerIdsJson) as List).cast<String>();
+        if (!ids.remove(id)) continue;
+        await (_db.update(
+          _db.assistants,
+        )..where((t) => t.id.equals(row.id))).write(
+          AssistantsCompanion(mcpServerIdsJson: Value(jsonEncode(ids))),
+        );
+      }
+    });
   });
 
   Future<T> _guard<T>(Future<T> Function() action) async {

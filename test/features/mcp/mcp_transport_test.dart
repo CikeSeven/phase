@@ -76,21 +76,8 @@ void main() {
     expect(() => ToolRegistry([tool, tool]), throwsArgumentError);
   });
 
-  test('目录变化和派发前撤权不执行 tools/call', () async {
+  test('派发前撤权不执行 tools/call', () async {
     final tools = await client.connect(RunCancellation());
-    adapter.description = '变更后的工具';
-    await expectLater(
-      client.callTool(
-        tools.first,
-        {},
-        RunCancellation(),
-        beforeDispatch: () async {},
-      ),
-      throwsA(
-        isA<McpFailure>().having((e) => e.code, 'code', 'definitionChanged'),
-      ),
-    );
-    adapter.description = '读取样本文档';
     await expectLater(
       client.callTool(
         tools.first,

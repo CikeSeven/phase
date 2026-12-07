@@ -19,6 +19,7 @@ class SkillImportState {
     this.phase = '',
     this.error,
   });
+
   final PreparedSkill? package;
   final bool busy;
   final String phase;
@@ -40,7 +41,7 @@ class SkillImportController extends _$SkillImportController {
       if (!_working && prepared != null) {
         unawaited(
           prepared.discard().catchError((Object _) {
-            AppLogger.warning('Skill 临时文件清理失败，下次导入时重试');
+            AppLogger.warning('Skill 临时文件清理失败');
           }),
         );
       }
@@ -59,7 +60,7 @@ class SkillImportController extends _$SkillImportController {
     state = SkillImportState(
       package: _prepared,
       busy: true,
-      phase: '选择并检查 Skill',
+      phase: '选择并读取 Skill',
     );
     PreparedSkill? next;
     PickedSkill? picked;
@@ -72,13 +73,13 @@ class SkillImportController extends _$SkillImportController {
         state = SkillImportState(
           package: _prepared,
           busy: true,
-          phase: '复制并校验文件',
+          phase: '整理 Skill 文件',
         );
       }
       next = await repository.packages.prepare(
         picked.path,
         zip: picked.zip,
-        sourceLabel: picked.name,
+        sourceLabel: '${picked.zip ? '本地 ZIP' : '本地目录'} · ${picked.name}',
         cancellation: cancellation,
       );
       cancellation.throwIfCancelled();
@@ -100,20 +101,66 @@ class SkillImportController extends _$SkillImportController {
       try {
         await next?.discard();
         await picked?.close();
-      } catch (error) {
-        if (ref.mounted) {
-          state = SkillImportState(
-            package: _prepared,
-            error: error is Failure ? error.userMessage : '临时文件清理失败，请重试',
-          );
-        }
-      }
+      } catch (_) {}
       if (!ref.mounted) {
         try {
           await _prepared?.discard();
-        } catch (_) {
-          AppLogger.warning('Skill 临时文件清理失败，下次导入时重试');
-        }
+        } catch (_) {}
+        _prepared = null;
+      }
+      _working = false;
+      _cancellation = null;
+      if (ref.mounted) {
+        state = SkillImportState(
+          package: _prepared,
+          phase: state.phase,
+          error: state.error,
+        );
+      }
+    }
+  }
+
+  Future<void> fetchGitHub(String url) async {
+    if (_working) return;
+    _working = true;
+    final cancellation = RunCancellation();
+    _cancellation = cancellation;
+    state = SkillImportState(
+      package: _prepared,
+      busy: true,
+      phase: '正在从 GitHub 下载 Skill…',
+    );
+    PreparedSkill? next;
+    try {
+      final repository = await ref.read(skillRepositoryProvider.future);
+      cancellation.throwIfCancelled();
+      next = await repository.packages.prepareFromGitHub(
+        url,
+        cancellation: cancellation,
+      );
+      cancellation.throwIfCancelled();
+      await _prepared?.discard();
+      _prepared = next;
+      next = null;
+    } on ToolCancelled {
+      if (ref.mounted) {
+        state = SkillImportState(package: _prepared, phase: '已取消下载');
+      }
+    } catch (error) {
+      if (ref.mounted) {
+        state = SkillImportState(
+          package: _prepared,
+          error: error is Failure ? error.userMessage : '从 GitHub 导入失败，请重试',
+        );
+      }
+    } finally {
+      try {
+        await next?.discard();
+      } catch (_) {}
+      if (!ref.mounted) {
+        try {
+          await _prepared?.discard();
+        } catch (_) {}
         _prepared = null;
       }
       _working = false;
@@ -134,7 +181,7 @@ class SkillImportController extends _$SkillImportController {
     final package = _prepared!;
     final cancellation = RunCancellation();
     _cancellation = cancellation;
-    state = SkillImportState(package: package, busy: true, phase: '保存安装版本');
+    state = SkillImportState(package: package, busy: true, phase: '保存 Skill');
     SkillInstallation? installed;
     try {
       final repository = await ref.read(skillRepositoryProvider.future);
@@ -145,7 +192,6 @@ class SkillImportController extends _$SkillImportController {
       );
       _prepared = null;
       await package.discard();
-      await repository.collectGarbage();
     } on ToolCancelled {
       if (ref.mounted) {
         state = SkillImportState(package: _prepared, phase: '已取消安装');
@@ -154,17 +200,14 @@ class SkillImportController extends _$SkillImportController {
       if (ref.mounted) {
         state = SkillImportState(
           package: _prepared,
-          error:
-              '${installed == null ? '' : '已安装；'}${error is Failure ? error.userMessage : 'Skill 安装失败，请重试'}',
+          error: error is Failure ? error.userMessage : 'Skill 安装失败，请重试',
         );
       }
     } finally {
       if (!ref.mounted) {
         try {
           await _prepared?.discard();
-        } catch (_) {
-          AppLogger.warning('Skill 临时文件清理失败，下次导入时重试');
-        }
+        } catch (_) {}
         _prepared = null;
       }
       _working = false;
@@ -179,11 +222,39 @@ class SkillImportController extends _$SkillImportController {
     }
     return installed;
   }
+
+  Future<SkillInstallation?> importMarkdown(String rawMarkdown) async {
+    if (_working) return null;
+    _working = true;
+    state = const SkillImportState(busy: true, phase: '保存 Skill');
+    try {
+      final repository = await ref.read(skillRepositoryProvider.future);
+      final installed = await repository.importFromMarkdown(
+        rawMarkdown,
+        replaceId: replaceId,
+        source: replaceId == null ? '手动创建' : '手动更新',
+      );
+      if (ref.mounted) {
+        state = const SkillImportState(phase: '已保存');
+      }
+      return installed;
+    } catch (error) {
+      if (ref.mounted) {
+        state = SkillImportState(
+          error: error is Failure ? error.userMessage : 'Skill 保存失败，请检查格式',
+        );
+      }
+      return null;
+    } finally {
+      _working = false;
+    }
+  }
 }
 
 @riverpod
 class SkillController extends _$SkillController {
   bool _working = false;
+
   @override
   Future<SkillInstallation?> build(String id) async {
     final repository = await ref.watch(skillRepositoryProvider.future);
@@ -193,7 +264,16 @@ class SkillController extends _$SkillController {
 
   Future<void> setEnabled(bool enabled) =>
       _operate((repository) => repository.setEnabled(id, enabled));
+
+  Future<void> writeResource(String relativePath, String content) => _operate(
+    (repository) => repository.writeResource(id, relativePath, content),
+  );
+
+  Future<void> deleteResource(String relativePath) =>
+      _operate((repository) => repository.deleteResource(id, relativePath));
+
   Future<void> delete() => _operate((repository) => repository.delete(id));
+
   Future<void> _operate(Future<void> Function(SkillRepository) action) async {
     if (_working) return;
     _working = true;

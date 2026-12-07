@@ -59,7 +59,7 @@ final class SkillImportControllerProvider
 }
 
 String _$skillImportControllerHash() =>
-    r'd991d6b6d60a1621671233cae9d1b185bace63f5';
+    r'e4cce1b2aa0ec153fb9f951b4c80ad08a1e6ed78';
 
 final class SkillImportControllerFamily extends $Family
     with
@@ -148,7 +148,7 @@ final class SkillControllerProvider
   }
 }
 
-String _$skillControllerHash() => r'f8dc99dba3bd9057df03222d98067e53e104c539';
+String _$skillControllerHash() => r'7a1f71cde19a972b1e6a8774de943f3535be1e27';
 
 final class SkillControllerFamily extends $Family
     with

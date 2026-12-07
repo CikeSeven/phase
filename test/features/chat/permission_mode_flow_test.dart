@@ -29,7 +29,7 @@ import '../workspace/local_process_driver.dart';
 
 void main() {
   for (final mode in [PermissionMode.basic, PermissionMode.fullAccess]) {
-    test('${mode.label} Skill 读取无需确认，复制按文件写入策略且不执行脚本', () async {
+    test('${mode.label} Skill 读取无需确认，写入更新按模式策略且不执行脚本', () async {
       final processes = LocalProcessDriver();
       addTearDown(processes.dispose);
       final h = await ToolLoopHarness.create(processes: processes);
@@ -72,22 +72,24 @@ void main() {
           arguments: jsonEncode({'skillId': skill.id}),
         ),
         toolTurn(
-          callId: 'copy',
-          toolName: 'prepare_skill',
-          arguments: jsonEncode({'skillId': skill.id}),
+          callId: 'update',
+          toolName: 'manage_skill',
+          arguments: jsonEncode({
+            'action': 'update',
+            'name': skill.snapshot.name,
+            'body': '更新后的指导内容',
+          }),
         ),
-        textTurn('已准备'),
+        textTurn('已更新'),
       ]);
-      await h.controller().send('读取并复制 Skill');
+      await h.controller().send('读取并更新 Skill');
       expect(
         confirmed,
-        mode == PermissionMode.basic ? ['prepare_skill'] : isEmpty,
+        mode == PermissionMode.basic ? ['manage_skill'] : isEmpty,
       );
       final records = await h.recordsByCall();
       expect(records['read']!.status, ToolCallStatus.succeeded);
-      expect(records['copy']!.status, ToolCallStatus.succeeded);
-      final copied = jsonDecode(records['copy']!.result!) as Map;
-      expect(copied['executed'], isFalse);
+      expect(records['update']!.status, ToolCallStatus.succeeded);
       expect(processes.calls, isEmpty);
     });
   }

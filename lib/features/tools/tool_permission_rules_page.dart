@@ -70,7 +70,10 @@ const _deviceTools = [
 const _otherTools = [
   'system_info',
   'read_skill',
-  'prepare_skill',
+  'manage_skill',
+  'manage_mcp',
+  'mcp_search',
+  'mcp_call',
   'read_history',
   'read_memory',
   'write_memory',

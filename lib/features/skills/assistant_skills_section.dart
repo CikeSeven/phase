@@ -61,8 +61,7 @@ class AssistantSkillsSection extends ConsumerWidget {
                 ),
               ),
               data: (entries) {
-                final active = entries.where((e) => !e.deleting).toList();
-                if (active.isEmpty) {
+                if (entries.isEmpty) {
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: Text(
@@ -73,7 +72,7 @@ class AssistantSkillsSection extends ConsumerWidget {
                 }
                 return QiaoyueGroupedCard(
                   children: [
-                    for (final entry in active)
+                    for (final entry in entries)
                       () {
                         final selected = ids.contains(entry.id);
                         void toggle(bool enabled) => onChanged!({
