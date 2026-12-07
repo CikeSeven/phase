@@ -141,7 +141,7 @@ class WebFetchTool extends Tool {
   String get name => 'web_fetch';
   @override
   String get description =>
-      '读取公网 HTTP(S) URL 的 HTML、文本、JSON 或 PDF 正文。'
+      '读取 HTTP(S) URL 的 HTML、文本、JSON 或 PDF 正文。'
       '返回最终 URL、HTTP 状态、可读正文与截断标记。';
   @override
   String get promptSnippet => '读取网页原文并核实搜索来源';
@@ -155,7 +155,7 @@ class WebFetchTool extends Tool {
         'type': 'string',
         'minLength': 1,
         'maxLength': 4096,
-        'description': '要读取的完整公网 HTTP(S) URL',
+        'description': '要读取的完整 HTTP(S) URL',
       },
       'description': toolDescriptionSchemaProperty,
     },
