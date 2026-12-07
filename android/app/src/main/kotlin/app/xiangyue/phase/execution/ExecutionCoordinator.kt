@@ -67,7 +67,6 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private var privilegedNodes: Map<String, CachedPrivilegedNode> = emptyMap()
     private var launching = false
     private var overlaySuppressed = false
-    private var pendingDismissOnResumeRunId: String? = null
     private var openAppJob: Job? = null
     private val overlayPermissions = OverlayPermissionManager(context)
     private val overlayHost = OverlayHost(
@@ -190,11 +189,10 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         if (value) {
             openAppJob?.cancel()
             openAppJob = null
-            pendingDismissOnResumeRunId?.let { pendingId ->
-                pendingDismissOnResumeRunId = null
-                if (panel.finished && panelSubmission == null && panel.dismiss(pendingId)) {
-                    overlayHost.dismissAll()
-                }
+            // 无论用户通过悬浮窗、桌面还是多任务返回相月，已结束的终态悬浮窗都应立即收口，
+            // 避免下次切到其他应用时重新弹出旧任务卡片。
+            if (panelSubmission == null && panel.dismissFinished()) {
+                overlayHost.dismissAll()
             }
             clearConfirmation()
             requestPrivilegedOverlayGrantAsync()
@@ -300,7 +298,9 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     override fun endRun(runId: String) {
         if (!tasks.contains(runId)) return
         if (deviceRunId == runId) {
-            panel.finish(runId)
+            if (panel.finishOrClear(runId, retainTerminal = !resumed || panelSubmission != null)) {
+                overlayHost.dismissAll()
+            }
             deviceActive = false
             deviceRunId = null
             virtualDeviceActive = false
@@ -347,7 +347,16 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 "applicationUnavailable" -> Triple(TaskPanelTerminalState.FAILED, "目标应用不可用", "目标应用已退出或不可访问，剩余步骤未执行。回到相月可重试。")
                 else -> Triple(TaskPanelTerminalState.FAILED, "任务已中断", "任务通道中断，剩余步骤未执行，已完成的结果保留。回到相月可重试。")
             }
-            panel.finish(runId, terminal, failTitle, failDetail)
+            if (panel.finishOrClear(
+                    runId,
+                    retainTerminal = !resumed || panelSubmission != null,
+                    terminalState = terminal,
+                    failureTitle = failTitle,
+                    failureDetail = failDetail,
+                )
+            ) {
+                overlayHost.dismissAll()
+            }
         }
         if (confirmation?.runId == runId) clearConfirmation()
         refreshOverlay()
@@ -725,6 +734,9 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             panelSubmission = null
             // An accepted message remains accepted even if its new run was immediately stopped.
             (overlayHost.activeOrAttached() ?: overlay).inputFinished(text, error)
+            if (resumed && panel.dismissFinished()) {
+                overlayHost.dismissAll()
+            }
             refreshOverlay()
         }
     }
@@ -774,11 +786,10 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 send = { text -> submitFromPanel(id, text) },
                 open = {
                     if (panel.runId == id) {
-                        openPhaseApp(id, dismissIfFinished = true)
+                        openPhaseApp()
                     }
                 },
                 close = {
-                    pendingDismissOnResumeRunId = null
                     if (panelSubmission == null && panel.dismiss(id)) overlayHost.dismissAll()
                 },
             )
@@ -798,10 +809,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
      * 3. 若 140ms 后仍未进入前台（如国产 ROM 拦截后台弹出）且 Root/Shizuku 可用，走特权 `am start` 补救；
      * 4. 若无特权通道仍被系统拦截，保留悬浮卡并给 Toast 提示，避免无响应。
      */
-    private fun openPhaseApp(runId: String, dismissIfFinished: Boolean) {
-        if (dismissIfFinished && panel.finished && panelSubmission == null) {
-            pendingDismissOnResumeRunId = runId
-        }
+    private fun openPhaseApp() {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -877,7 +885,6 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 delay(350L)
             }
             if (!resumed) {
-                pendingDismissOnResumeRunId = null
                 runCatching {
                     Toast.makeText(
                         context,

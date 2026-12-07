@@ -201,36 +201,6 @@ class ExecutionController extends _$ExecutionController {
     }
   }
 
-  /// 命令本身不要求无障碍；已有权限且仍在前台时附带任务面板。
-  Future<void> showAvailablePanel(String runId) async {
-    if (_deviceTask ||
-        _stoppedRuns.contains(runId) ||
-        !state.activeRunIds.contains(runId)) {
-      return;
-    }
-    try {
-      final capabilities = await ref
-          .read(channelDriverProvider)
-          .queryCapabilities();
-      final canShowOverlay =
-          capabilities.accessibilityConnected || capabilities.overlayAllowed;
-      if (!canShowOverlay ||
-          !capabilities.activityResumed ||
-          !ref.mounted ||
-          _stoppedRuns.contains(runId)) {
-        return;
-      }
-      await ensureDeviceHost(runId);
-    } on Failure {
-      // 这是附加展示，不让它成为 Linux 命令的新权限前置。
-      if (ref.mounted && state.activeRunIds.contains(runId)) {
-        state = state.copyWith(
-          failure: const OperationFailure('悬浮面板暂不可用，仍可通过任务通知停止命令'),
-        );
-      }
-    }
-  }
-
   Future<void> endRun(
     String runId, {
     TaskPanelTerminalState terminalState = TaskPanelTerminalState.completed,
