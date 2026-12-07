@@ -225,9 +225,11 @@ void main() {
       await tester.tap(find.byKey(ValueKey('tool-toggle-${record.id}')));
       await tester.pumpAndSettle();
 
-      // 1. 分区标识完整呈现。
-      expect(find.text('输入'), findsOneWidget);
-      expect(find.text('输出'), findsOneWidget);
+      // 1. 终端面板不再展示「输入」「输出」分区文案，保留行数统计。
+      expect(find.text('输入'), findsNothing);
+      expect(find.text('输出'), findsNothing);
+      expect(find.text('错误输出'), findsNothing);
+      expect(find.text('80 行'), findsOneWidget);
 
       // 2. 上半部分输入区完整展示，不套独立滚动视口且高度自然撑开超过 240。
       final inputSection = find.byKey(
@@ -304,6 +306,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+
+      expect(find.text('输入'), findsNothing);
+      expect(find.text('输出'), findsNothing);
+      expect(find.text('已输出 40 行'), findsOneWidget);
+      expect(find.byTooltip('复制输出'), findsOneWidget);
 
       final outputScroll = find.byKey(
         const PageStorageKey('tool-output-tool-1'),
@@ -419,7 +426,9 @@ void main() {
 
         expect(find.text('/workspace/app'), findsOneWidget);
         expect(find.text('退出码 127'), findsOneWidget);
-        expect(find.text('错误输出'), findsOneWidget);
+        expect(find.text('输入'), findsNothing);
+        expect(find.text('输出'), findsNothing);
+        expect(find.text('错误输出'), findsNothing);
 
         // 深色终端内错误文本在浅色与深色模式下均使用高对比度深色错误令牌。
         final resultText = tester.widget<Text>(
@@ -464,8 +473,12 @@ void main() {
 
       expect(find.text('清理构建缓存目录'), findsOneWidget);
       expect(find.text('待确认'), findsOneWidget);
-      expect(find.text('输入'), findsOneWidget);
+      expect(find.text('输入'), findsNothing);
       expect(find.text('输出'), findsNothing);
+      expect(
+        find.byKey(ValueKey('tool-terminal-input-${record.id}')),
+        findsOneWidget,
+      );
       expect(
         find.byKey(ValueKey('tool-terminal-output-section-${record.id}')),
         findsNothing,
@@ -490,6 +503,27 @@ void main() {
 
       expect(find.text('执行命令'), findsOneWidget);
       expect(find.text('清理构建缓存目录'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('运行中尚未产生输出时仅展示占位文案，不渲染输入输出标签与空复制底栏', (tester) async {
+      final record = makeRecord(
+        id: 'tool-pending-out',
+        toolName: 'shell',
+        status: ToolCallStatus.executing,
+        arguments: const {'command': 'sleep 5'},
+        result: null,
+      );
+
+      await tester.pumpWidget(wrapCard(ToolCard(record: record)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('运行中'), findsOneWidget);
+      expect(find.text('正在执行'), findsOneWidget);
+      expect(find.text('输入'), findsNothing);
+      expect(find.text('输出'), findsNothing);
+      expect(find.byTooltip('复制命令'), findsOneWidget);
+      expect(find.byTooltip('复制输出'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
