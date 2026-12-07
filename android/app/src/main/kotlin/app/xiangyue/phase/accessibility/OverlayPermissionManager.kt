@@ -82,6 +82,32 @@ object OverlayPermissionPolicy {
         if (sdkInt < Build.VERSION_CODES.S) return null
         return (maxObscuringOpacity ?: 0.8f).coerceIn(0.1f, 0.8f)
     }
+
+    /** 构造通过特权通道将相月拉回前台的 `am start` 命令列表（规避国产 ROM 后台弹窗限制）。 */
+    fun bringToFrontCommands(
+        packageName: String,
+        activityName: String,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): List<List<String>> {
+        val component = "$packageName/$activityName"
+        val base = listOf(
+            "/system/bin/am",
+            "start",
+            "-a",
+            Intent.ACTION_MAIN,
+            "-c",
+            Intent.CATEGORY_LAUNCHER,
+            "-n",
+            component,
+            "-f",
+            "0x34020000",
+        )
+        return if (sdkInt >= Build.VERSION_CODES.O) {
+            listOf(base + listOf("--display", "0"), base)
+        } else {
+            listOf(base)
+        }
+    }
 }
 
 /**

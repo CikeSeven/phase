@@ -35,11 +35,14 @@ internal object MainScreenCapture {
         rotation: Int,
         output: ParcelFileDescriptor,
         checkpoint: suspend () -> Unit,
+        onRawCaptured: () -> Unit = {},
     ): VisualFrame {
         checkpoint()
         val capStart = SystemClock.uptimeMillis()
         val rawPng = runScreencap(checkpoint)
         val capMs = SystemClock.uptimeMillis() - capStart
+        // 原始帧缓冲区一抓取完立刻通知宿主恢复悬浮窗并播放收卷动效，避免等待后续 PNG 压缩。
+        runCatching { onRawCaptured() }
         checkpoint()
         val encStart = SystemClock.uptimeMillis()
         val (frame, encoded) = encodePng(rawPng, target, windowId, windowBounds, rotation)

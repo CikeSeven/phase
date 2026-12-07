@@ -147,6 +147,7 @@ class ShizukuDeviceHost(
                 dispatched = true
                 withContext(Dispatchers.IO) { remote.execute(spec, fd, object : IDeviceCallback.Stub() {
                     override fun finished(value: Bundle) { result.complete(value) }
+                    override fun stage(event: String?) {}
                 }, owner.client) }
             }
             val reply = withTimeout(15000) { result.await() }
@@ -198,6 +199,7 @@ class ShizukuDeviceHost(
         applicationExists: suspend (String) -> Boolean,
         launchComponent: suspend (String) -> String? = { null },
         checkpoint: (Map<String, Any?>) -> Unit,
+        onScreenCaptured: () -> Unit = {},
     ): ExecutionResult {
         if (!Regex("[a-zA-Z0-9_-]{1,100}").matches(request.runId)) {
             return mainFailure(request, ChannelError.INVALID_ARGUMENTS, "invalidArguments")
@@ -316,12 +318,21 @@ class ShizukuDeviceHost(
                 }
                 checkpoint(mapOf("packageName" to target, "dispatchRequested" to true))
                 dispatched = true
+                val notifiedCaptured = java.util.concurrent.atomic.AtomicBoolean(false)
+                val notifyCapturedOnce = {
+                    if (notifiedCaptured.compareAndSet(false, true)) {
+                        scope.launch { runCatching { onScreenCaptured() } }
+                    }
+                }
                 withContext(Dispatchers.IO) {
                     remote.execute(
                         spec,
                         fd,
                         object : IDeviceCallback.Stub() {
                             override fun finished(value: Bundle) { result.complete(value) }
+                            override fun stage(event: String?) {
+                                if (event == "captured") notifyCapturedOnce()
+                            }
                         },
                         owner.client,
                     )
@@ -369,6 +380,7 @@ class ShizukuDeviceHost(
                     directory = directory,
                     failureCode = failureCode,
                     reasonValue = details["reason"] as? String,
+                    onScreenCaptured = onScreenCaptured,
                 )
                 if (fallback != null) return fallback
                 if (emptyCapture) {
@@ -410,6 +422,7 @@ class ShizukuDeviceHost(
                 directory = directory,
                 failureCode = "timeout",
                 reasonValue = "timeout",
+                onScreenCaptured = onScreenCaptured,
             )
             return fallback ?: mainFailure(request, ChannelError.TIMEOUT, "timeout")
         } catch (error: CancellationException) {
@@ -425,6 +438,7 @@ class ShizukuDeviceHost(
                 directory = directory,
                 failureCode = "deviceUnavailable",
                 reasonValue = "deviceUnavailable",
+                onScreenCaptured = onScreenCaptured,
             )
             if (fallback != null) return fallback
             val label = if (rootBacked) "Root 主屏服务暂不可用，请检查 Root 管理器授权" else "Shizuku 主屏服务暂不可用，请检查 Shizuku 服务与授权"
@@ -445,6 +459,7 @@ class ShizukuDeviceHost(
         directory: File,
         failureCode: String?,
         reasonValue: String?,
+        onScreenCaptured: () -> Unit = {},
     ): ExecutionResult? {
         val code = failureCode ?: reasonValue
         if (code in setOf("targetChanged", "invalidArguments", "manualIntervention", "secureWindow", "locked", "permissionRequired", "cancelled")) {
@@ -465,7 +480,14 @@ class ShizukuDeviceHost(
             ExecutionAction.CAPTURE_SCREEN -> {
                 Log.w("ShizukuDeviceHost", "fallback captureScreenDirect backend=$backend")
                 val fallbackFile = File(directory, "main-fallback-${UUID.randomUUID()}.png")
-                MainScreenHostFallback.captureScreenDirect(context, rootBacked, request, fallbackFile, check)
+                MainScreenHostFallback.captureScreenDirect(
+                    context = context,
+                    rootBacked = rootBacked,
+                    request = request,
+                    imageFile = fallbackFile,
+                    checkpoint = check,
+                    onScreenCaptured = { scope.launch { runCatching { onScreenCaptured() } } },
+                )
             }
             else -> null
         }

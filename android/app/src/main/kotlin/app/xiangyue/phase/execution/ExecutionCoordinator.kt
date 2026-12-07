@@ -1,10 +1,17 @@
 package app.xiangyue.phase.execution
 
+import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Point
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.util.Log
+import android.view.Display
+import android.widget.Toast
 import app.xiangyue.phase.MainActivity
 import app.xiangyue.phase.accessibility.OverlayHost
 import app.xiangyue.phase.accessibility.OverlayLayoutEngine
@@ -15,6 +22,11 @@ import app.xiangyue.phase.accessibility.OverlayWindowMode
 import app.xiangyue.phase.accessibility.SwipeIndicatorSegment
 import app.xiangyue.phase.accessibility.TaskOverlay
 import app.xiangyue.phase.accessibility.TaskPanelSession
+import app.xiangyue.phase.shizuku.MainScreenDriver
+import app.xiangyue.phase.shizuku.PrivilegedProcess
+import app.xiangyue.phase.vision.GestureBounds
+import app.xiangyue.phase.vision.GestureCoordinates
+import app.xiangyue.phase.vision.GesturePlan
 import app.xiangyue.phase.vision.GestureStep
 import android.app.NotificationManager
 import kotlin.math.roundToInt
@@ -55,6 +67,8 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private var privilegedNodes: Map<String, CachedPrivilegedNode> = emptyMap()
     private var launching = false
     private var overlaySuppressed = false
+    private var pendingDismissOnResumeRunId: String? = null
+    private var openAppJob: Job? = null
     private val overlayPermissions = OverlayPermissionManager(context)
     private val overlayHost = OverlayHost(
         context = context,
@@ -174,6 +188,14 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     fun setActivityResumed(value: Boolean) {
         resumed = value
         if (value) {
+            openAppJob?.cancel()
+            openAppJob = null
+            pendingDismissOnResumeRunId?.let { pendingId ->
+                pendingDismissOnResumeRunId = null
+                if (panel.finished && panelSubmission == null && panel.dismiss(pendingId)) {
+                    overlayHost.dismissAll()
+                }
+            }
             clearConfirmation()
             requestPrivilegedOverlayGrantAsync()
         }
@@ -430,11 +452,22 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         }
         if (backend == MainScreenBackend.ROOT || backend == MainScreenBackend.SHIZUKU) {
             val host = if (backend == MainScreenBackend.ROOT) rootDisplay else shizuku
-            val needsCleanCapture = request.action in visualActions || request.action == ExecutionAction.OPEN_APP
+            val needsCleanCapture = request.action in visualActions
+            if (request.action == ExecutionAction.PERFORM_GESTURES) {
+                val activeOverlay = overlayHost.resolveActive()?.first
+                val steps = resolvePrivilegedGestureSteps(request.arguments)
+                if (activeOverlay != null && steps.isNotEmpty()) {
+                    val pointRadiusPx = (28f * context.resources.displayMetrics.density).roundToInt()
+                    activeOverlay.avoidTargets(buildGestureRegions(steps, pointRadiusPx))
+                    showGestureIndicators(activeOverlay, steps)
+                    val hasSwipeOrBatch = steps.size > 1 || steps.any { it.type == "swipe" }
+                    delay(if (hasSwipeOrBatch) 360L else 280L)
+                }
+            }
             if (needsCleanCapture) {
                 overlaySuppressed = true
                 overlayHost.activeOrAttached()?.hideForCapture()
-                if (request.action in visualActions) delay(16L)
+                delay(16L)
             } else if (request.action in setOf(ExecutionAction.CLICK_NODE, ExecutionAction.SCROLL, ExecutionAction.INPUT_TEXT)) {
                 val bounds = resolveNodeBounds(request.target.snapshotId, request.target.nodeId)
                 val activeOverlay = overlayHost.resolveActive()?.first
@@ -443,9 +476,12 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                         listOf(OverlayRect(bounds.left, bounds.top, bounds.right, bounds.bottom)),
                     )
                     showNodeActionIndicator(activeOverlay, request, bounds)
+                    delay(120L)
                 }
             }
-            var capturedThumb: Bitmap? = null
+            var captureRevealed = false
+            var captureSucceeded = false
+            var capturedThumbPath: String? = null
             val privilegedResult = try {
                 host.executeMainScreen(
                     request,
@@ -456,6 +492,14 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                     },
                     launchComponent = { target -> applications.launchIntent(target)?.component?.flattenToShortString() },
                     checkpoint = { tasks.checkpoint(request.runId, request.toolCallId, it) },
+                    onScreenCaptured = {
+                        if (needsCleanCapture && !captureRevealed) {
+                            captureRevealed = true
+                            overlaySuppressed = false
+                            overlayHost.resolveActive()?.first?.onCaptureCompleted(null)
+                            refreshOverlay()
+                        }
+                    },
                 ).also { res ->
                     if (res.status == ExecutionStatus.SUCCEEDED) {
                         cachePrivilegedSnapshot(res.result["snapshot"])
@@ -467,20 +511,31 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                         }
                     }
                     if (request.action in visualActions && res.status == ExecutionStatus.SUCCEEDED) {
-                        val path = res.artifacts.firstOrNull()?.localPath
-                        if (!path.isNullOrBlank()) {
-                            capturedThumb = decodeMiniThumbnail(path)
-                        }
+                        captureSucceeded = true
+                        capturedThumbPath = res.artifacts.firstOrNull()?.localPath
                     }
                 }
             } finally {
                 launching = false
                 overlaySuppressed = false
                 val activeOverlay = overlayHost.resolveActive()?.first
-                if (capturedThumb != null || (request.action == ExecutionAction.CAPTURE_SCREEN && activeOverlay != null)) {
-                    activeOverlay?.onCaptureCompleted(capturedThumb)
+                val shouldShowCapture = capturedThumbPath != null ||
+                    (captureSucceeded && request.action == ExecutionAction.CAPTURE_SCREEN && activeOverlay != null)
+                if (!captureRevealed && shouldShowCapture) {
+                    captureRevealed = true
+                    activeOverlay?.onCaptureCompleted(null)
                 }
                 refreshOverlay()
+                val thumbPath = capturedThumbPath
+                if (!thumbPath.isNullOrBlank()) {
+                    scope.launch {
+                        val thumb = withContext(Dispatchers.IO) { decodeMiniThumbnail(thumbPath) }
+                        if (thumb != null) {
+                            overlayHost.resolveActive()?.first?.updateLatestThumbnail(thumb)
+                                ?: thumb.recycle()
+                        }
+                    }
+                }
             }
             val reason = privilegedResult.result["reason"] as? String
             val canFallbackToAccessibility = accessibility != null &&
@@ -544,7 +599,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                     onBeforeGestures = { steps ->
                         val regions = buildGestureRegions(steps, pointRadiusPx)
                         accessibility.overlay.avoidTargets(regions)
-                        showGestureIndicators(accessibility, steps)
+                        showGestureIndicators(accessibility.overlay, steps)
                     },
                     onBeforeCapture = {
                         overlaySuppressed = true
@@ -555,6 +610,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                     onAfterCapture = { thumb ->
                         overlaySuppressed = false
                         accessibility.overlay.onCaptureCompleted(thumb)
+                        refreshOverlay()
                     },
                 )
             } else {
@@ -566,6 +622,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                             listOf(OverlayRect(bounds.left, bounds.top, bounds.right, bounds.bottom)),
                         )
                         showNodeActionIndicator(accessibility.overlay, request, bounds)
+                        delay(120L)
                     }
                 }
                 // No implicit launch or switch: snapshot/package/window identity is checked by the driver.
@@ -717,19 +774,117 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 send = { text -> submitFromPanel(id, text) },
                 open = {
                     if (panel.runId == id) {
-                        if (panel.finished && panelSubmission == null && panel.dismiss(id)) overlayHost.dismissAll()
-                        else overlayHost.hideAll()
-                        context.startActivity(Intent(context, MainActivity::class.java).addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                        openPhaseApp(id, dismissIfFinished = true)
                     }
                 },
-                close = { if (panelSubmission == null && panel.dismiss(id)) overlayHost.dismissAll() },
+                close = {
+                    pendingDismissOnResumeRunId = null
+                    if (panelSubmission == null && panel.dismiss(id)) overlayHost.dismissAll()
+                },
             )
         } catch (error: Exception) {
             Log.w("ExecutionCoordinator", "overlay show failed mode=$mode err=${error.javaClass.simpleName}")
             overlay.hide()
             if (mode == OverlayWindowMode.ACCESSIBILITY && activeMainScreenBackend == MainScreenBackend.ACCESSIBILITY) {
                 if (deviceActive) stopFromSystem(id, "serviceStopped") else panel.clear()
+            }
+        }
+    }
+
+    /**
+     * 将相月拉回前台：
+     * 1. 拉起前保留悬浮窗挂载以维持 Android `BAL_ALLOW_VISIBLE_WINDOW` 豁免，待 MainActivity resume 后再收起/销毁；
+     * 2. 依次尝试 AppTask.moveToFront、带后台启动豁免的 PendingIntent 与 startActivity；
+     * 3. 若 140ms 后仍未进入前台（如国产 ROM 拦截后台弹出）且 Root/Shizuku 可用，走特权 `am start` 补救；
+     * 4. 若无特权通道仍被系统拦截，保留悬浮卡并给 Toast 提示，避免无响应。
+     */
+    private fun openPhaseApp(runId: String, dismissIfFinished: Boolean) {
+        if (dismissIfFinished && panel.finished && panelSubmission == null) {
+            pendingDismissOnResumeRunId = runId
+        }
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+            )
+        }
+
+        runCatching {
+            val am = context.getSystemService(ActivityManager::class.java)
+            am?.appTasks?.firstOrNull()?.moveToFront()
+        }
+
+        val sentPending = runCatching {
+            val pending = PendingIntent.getActivity(
+                context,
+                4109,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                    )
+                    .toBundle()
+                pending.send(context, 0, null, null, null, null, options)
+            } else {
+                pending.send()
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!sentPending) {
+            runCatching { context.startActivity(launchIntent) }
+        }
+
+        openAppJob?.cancel()
+        openAppJob = scope.launch {
+            delay(140L)
+            if (resumed) return@launch
+            val rootAvailable = rootDisplay.mainScreenAvailable()
+            val shizukuAvailable = shizuku.mainScreenAvailable()
+            if (rootAvailable || shizukuAvailable) {
+                val commands = OverlayPermissionPolicy.bringToFrontCommands(
+                    packageName = context.packageName,
+                    activityName = MainActivity::class.java.name,
+                )
+                val backends = buildList {
+                    if (rootAvailable) add(true)
+                    if (shizukuAvailable) add(false)
+                }
+                outer@ for (rootBacked in backends) {
+                    for (cmd in commands) {
+                        val out = PrivilegedProcess.runDirectFromHost(
+                            rootBacked = rootBacked,
+                            command = cmd,
+                            timeoutMs = 2500L,
+                            maxStdoutBytes = 16 * 1024,
+                        )
+                        if (MainScreenDriver.isAmStartSuccess(out)) break@outer
+                    }
+                }
+                repeat(10) {
+                    if (resumed) return@launch
+                    delay(50L)
+                }
+            } else {
+                runCatching { context.startActivity(launchIntent) }
+                delay(350L)
+            }
+            if (!resumed) {
+                pendingDismissOnResumeRunId = null
+                runCatching {
+                    Toast.makeText(
+                        context,
+                        "系统拦截了后台弹出，请点击桌面或通知栏返回相月",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
         }
     }
@@ -847,7 +1002,24 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             }
         }
 
-    private fun showGestureIndicators(service: PhaseAccessibilityService, steps: List<GestureStep>) {
+    private fun resolvePrivilegedGestureSteps(arguments: Map<String, Any?>): List<GestureStep> = runCatching {
+        val bounds = displayScreenBounds() ?: return@runCatching emptyList()
+        val coordinates = GestureCoordinates.parse(arguments)
+        val parsed = GesturePlan.parse(arguments["actions"])
+        coordinates.toScreen(parsed, GestureBounds(bounds.left, bounds.top, bounds.right, bounds.bottom))
+    }.getOrDefault(emptyList())
+
+    private fun displayScreenBounds(): Rect? = runCatching {
+        val display = context.getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+            ?: return@runCatching null
+        val size = Point()
+        @Suppress("DEPRECATION")
+        display.getRealSize(size)
+        if (size.x > 0 && size.y > 0) Rect(0, 0, size.x, size.y) else null
+    }.getOrNull()
+
+    private fun showGestureIndicators(overlay: TaskOverlay, steps: List<GestureStep>) {
         val points = mutableListOf<Pair<Float, Float>>()
         val swipes = mutableListOf<SwipeIndicatorSegment>()
         for (step in steps) {
@@ -860,14 +1032,14 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 points.add(x to y)
             }
         }
-        service.overlay.indicators.showGestureBatch(points, swipes, service.overlay.dark)
+        overlay.indicators.showGestureBatch(points, swipes, overlay.dark)
     }
 
     private fun cachedAppLabel(packageName: String): String? {
         appLabelCache[packageName]?.let { return it }
         val resolved = try {
             val info = context.packageManager.getApplicationInfo(packageName, 0)
-            context.packageManager.getApplicationLabel(info)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            context.packageManager.getApplicationLabel(info).toString().trim().takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
             null
         }

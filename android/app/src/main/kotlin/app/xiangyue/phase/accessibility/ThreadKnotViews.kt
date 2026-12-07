@@ -38,6 +38,7 @@ class ThreadRailView(context: Context) : View(context) {
     private var breatheAnimator: ValueAnimator? = null
     private var popAnimator: ValueAnimator? = null
     private var lineAnimator: ValueAnimator? = null
+    private var boundRowId: String? = null
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -51,13 +52,16 @@ class ThreadRailView(context: Context) : View(context) {
         breathe: Boolean,
         reducedMotion: Boolean,
         animateIn: Boolean = false,
+        rowId: String? = null,
     ) {
+        val rowChanged = rowId != null && rowId != boundRowId
         val changed = this.palette != palette ||
             this.knot != knot ||
             this.topLine != topLine ||
             this.bottomLine != bottomLine ||
             this.breathe != breathe ||
-            this.reducedMotion != reducedMotion
+            this.reducedMotion != reducedMotion ||
+            rowChanged
 
         this.palette = palette
         this.knot = knot
@@ -65,11 +69,13 @@ class ThreadRailView(context: Context) : View(context) {
         this.bottomLine = bottomLine
         this.breathe = breathe
         this.reducedMotion = reducedMotion
+        if (rowId != null) boundRowId = rowId
 
         updateBreatheAnimation()
         if (animateIn && !reducedMotion) {
             playPopIn()
-        } else if (!animateIn) {
+        } else if (reducedMotion || rowChanged) {
+            // 仅在切换了行身份或关闭动态效果时复位；同一行常规计时刷新不打断正在播放的弹出与丝线生长动画。
             popAnimator?.cancel()
             lineAnimator?.cancel()
             knotScale = 1f

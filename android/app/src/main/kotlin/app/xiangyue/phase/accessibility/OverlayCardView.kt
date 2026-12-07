@@ -54,7 +54,9 @@ class OverlayCardView(
     private var reducedMotion = false
     private var approveForRun = false
     private var suppressTextWatcher = false
-    private val seenRowIds = mutableSetOf<String>()
+    private var lastChromePalette: QiaoyueOverlayPalette? = null
+    private var lastChromeDockRight: Boolean? = null
+    private var lastChromeEditing: Boolean? = null
 
     // 三种形态根容器
     val cardScrollView: ScrollView
@@ -501,7 +503,6 @@ class OverlayCardView(
     }
 
     fun resetSessionVisuals() {
-        seenRowIds.clear()
         approveForRun = false
         lastAnnouncement = null
     }
@@ -528,6 +529,7 @@ class OverlayCardView(
         editing: Boolean,
         latestThumbnail: Bitmap?,
         confirmChanged: Boolean,
+        seenRowIds: MutableSet<String>,
     ) {
         this.palette = palette
         this.reducedMotion = reducedMotion
@@ -541,7 +543,7 @@ class OverlayCardView(
         edgeTabContainer.visibility = if (mode == OverlayMode.EDGE_TAB) VISIBLE else GONE
 
         applyChrome(dockRight, editing)
-        renderCard(model, draft, submitting, continuing, inputError, latestThumbnail, confirmChanged)
+        renderCard(model, draft, submitting, continuing, inputError, latestThumbnail, confirmChanged, seenRowIds)
         renderPill(model)
         renderEdgeTab(model)
 
@@ -552,6 +554,12 @@ class OverlayCardView(
     }
 
     private fun applyChrome(dockRight: Boolean, editing: Boolean) {
+        if (lastChromePalette === palette && lastChromeDockRight == dockRight && lastChromeEditing == editing) {
+            return
+        }
+        lastChromePalette = palette
+        lastChromeDockRight = dockRight
+        lastChromeEditing = editing
         val strokeColor = if (editing) palette.ink else palette.line
         cardScrollView.background = QiaoyueOverlayDrawables.rounded(
             fillColor = palette.surface,
@@ -606,6 +614,7 @@ class OverlayCardView(
         inputError: String?,
         latestThumbnail: Bitmap?,
         confirmChanged: Boolean,
+        seenRowIds: MutableSet<String>,
     ) {
         // 顶栏应用字块 + 徽章 + 元信息 + 按钮
         appBadge.text = QiaoyueOverlayPalette.appGlyph(model.targetAppName, model.targetPackageName)
@@ -640,7 +649,7 @@ class OverlayCardView(
         }
 
         // 步骤线与结行（原位复用，新节点回弹弹出）
-        renderStepRows(model.rows, latestThumbnail)
+        renderStepRows(model.rows, latestThumbnail, seenRowIds)
 
         // 实时正文/思考摘要
         val live = model.liveText
@@ -780,7 +789,11 @@ class OverlayCardView(
         }
     }
 
-    private fun renderStepRows(rows: List<OverlayStepRow>, latestThumbnail: Bitmap?) {
+    private fun renderStepRows(
+        rows: List<OverlayStepRow>,
+        latestThumbnail: Bitmap?,
+        seenRowIds: MutableSet<String>,
+    ) {
         while (rowPool.size < rows.size) {
             val holder = createStepRow()
             rowPool.add(holder)
@@ -804,6 +817,7 @@ class OverlayCardView(
                 breathe = row.breathe,
                 reducedMotion = reducedMotion,
                 animateIn = isNew,
+                rowId = row.id,
             )
 
             holder.label.text = row.label
@@ -1013,10 +1027,10 @@ class OverlayCardView(
         ImageButton(context).apply {
             setImageResource(resId)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(11), dp(13), dp(11), dp(13))
+            setPadding(dp(13), dp(13), dp(13), dp(13))
             contentDescription = label
             if (Build.VERSION.SDK_INT >= 26) tooltipText = label
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(44))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
             setOnClickListener { onClick() }
         }
 

@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -57,7 +58,7 @@ class TouchIndicatorOverlay(
         if (reduced) {
             scheduleClear(420L)
         } else {
-            runProgress(650L, autoClear = true) { progress ->
+            runProgress(750L, autoClear = true) { progress ->
                 view.setProgress(progress)
             }
         }
@@ -102,6 +103,13 @@ class TouchIndicatorOverlay(
         cancelPending()
         view.setMode(IndicatorMode.ConfirmTarget(bounds, point, badgeLabel), reduced)
         view.setProgress(1f)
+    }
+
+    /** 仅在当前显示确认目标虚线框时清除，避免误杀正在播放的点击/滑动波纹动画。 */
+    fun clearConfirmTarget() {
+        if (canvasView?.isShowingConfirmTarget() == true) {
+            hideImmediate()
+        }
     }
 
     /** 截图或结束前同一帧立即同步移除，避免任何残影进入画面。 */
@@ -153,7 +161,8 @@ class TouchIndicatorOverlay(
         fadeAnimator?.cancel()
         fadeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = durationMs
-            interpolator = OverlaySpring.sweepInterpolator()
+            // 统一使用线性时间进度，半径扩散与透明度淡出各自独立映射曲线，避免过快淡出导致肉眼看不清。
+            interpolator = LinearInterpolator()
             addUpdateListener { onUpdate(it.animatedValue as Float) }
             if (autoClear) {
                 addListener(object : AnimatorListenerAdapter() {
@@ -228,6 +237,8 @@ class TouchIndicatorOverlay(
             invalidate()
         }
 
+        fun isShowingConfirmTarget(): Boolean = mode is IndicatorMode.ConfirmTarget
+
         fun setProgress(value: Float) {
             progress = value.coerceIn(0f, 1f)
             invalidate()
@@ -244,56 +255,66 @@ class TouchIndicatorOverlay(
         }
 
         private fun drawTap(canvas: Canvas, tap: IndicatorMode.Tap) {
-            val p = if (reducedMotion) 0.35f else progress
-            val ringRadius = dp(24f) * (0.45f + 1.05f * p)
-            val ringAlpha = ((1f - p).coerceIn(0f, 1f) * 255).toInt()
-            val dotAlpha = (if (p > 0.72f) ((1f - (p - 0.72f) / 0.28f).coerceIn(0f, 1f)) else 1f)
+            val t = if (reducedMotion) 0.35f else progress
+            val inv = 1f - t
+            val expand = 1f - inv * inv * inv
+            val ringRadius = dp(12f) + dp(28f) * expand
+            val ringFade = if (t < 0.28f) 1f else (1f - (t - 0.28f) / 0.72f).coerceIn(0f, 1f)
+            val dotFade = if (t < 0.62f) 1f else (1f - (t - 0.62f) / 0.38f).coerceIn(0f, 1f)
 
-            // 扩散外圈
-            if (ringAlpha > 0) {
+            // 扩散外圈（茜色半透明晕底 + 2.5dp 茜色描边，前 28% 全亮随后平滑淡出）
+            if (ringFade > 0.01f) {
                 paint.reset()
                 paint.isAntiAlias = true
                 paint.style = Paint.Style.FILL
-                paint.color = withAlphaScale(palette.haloAlpha, (1f - p).coerceIn(0f, 1f))
+                paint.color = withAlpha(palette.accent, 0.24f * ringFade)
                 canvas.drawCircle(tap.x, tap.y, ringRadius, paint)
 
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = dp(2f)
+                paint.strokeWidth = dp(2.5f)
                 paint.color = palette.accent
-                paint.alpha = ringAlpha
-                canvas.drawCircle(tap.x, tap.y, ringRadius - dp(1f), paint)
+                paint.alpha = (ringFade * 255).toInt()
+                canvas.drawCircle(tap.x, tap.y, ringRadius - dp(1.25f), paint)
             }
 
-            // 中心 10dp 茜色实心圆 + 4dp 茜晕
-            paint.reset()
-            paint.isAntiAlias = true
-            paint.style = Paint.Style.FILL
-            paint.color = withAlphaScale(palette.haloAlpha, dotAlpha)
-            canvas.drawCircle(tap.x, tap.y, dp(9f), paint)
+            // 中心 11dp 茜色实心圆 + 1.5dp 素绢描边（在任意深浅底图上都清晰可辨）+ 22dp 外晕
+            if (dotFade > 0.01f) {
+                paint.reset()
+                paint.isAntiAlias = true
+                paint.style = Paint.Style.FILL
+                paint.color = withAlpha(palette.accent, 0.30f * dotFade)
+                canvas.drawCircle(tap.x, tap.y, dp(11f), paint)
 
-            paint.color = palette.accent
-            paint.alpha = (dotAlpha * 255).toInt()
-            canvas.drawCircle(tap.x, tap.y, dp(5f), paint)
+                paint.color = palette.accent
+                paint.alpha = (dotFade * 255).toInt()
+                canvas.drawCircle(tap.x, tap.y, dp(5.5f), paint)
+
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(1.5f)
+                paint.color = palette.surface
+                paint.alpha = (dotFade * 255).toInt()
+                canvas.drawCircle(tap.x, tap.y, dp(5.5f), paint)
+            }
         }
 
-        private fun drawSwipe(canvas: Canvas, seg: SwipeIndicatorSegment, p: Float) {
-            val grow = if (reducedMotion) 1f else (p / 0.55f).coerceIn(0f, 1f)
-            val fade = if (reducedMotion) 1f else if (p > 0.68f) ((1f - (p - 0.68f) / 0.32f).coerceIn(0f, 1f)) else 1f
+        private fun drawSwipe(canvas: Canvas, seg: SwipeIndicatorSegment, t: Float) {
+            val rawGrow = if (reducedMotion) 1f else (t / 0.50f).coerceIn(0f, 1f)
+            val grow = 1f - (1f - rawGrow) * (1f - rawGrow)
+            val fade = if (reducedMotion) 1f else if (t < 0.70f) 1f else (1f - (t - 0.70f) / 0.30f).coerceIn(0f, 1f)
             val curX = seg.x1 + (seg.x2 - seg.x1) * grow
             val curY = seg.y1 + (seg.y2 - seg.y1) * grow
 
-            // 底层 10dp halo 宽轨
+            // 底层 10dp 茜晕宽轨
             paint.reset()
             paint.isAntiAlias = true
             paint.style = Paint.Style.STROKE
             paint.strokeCap = Paint.Cap.ROUND
             paint.strokeWidth = dp(10f)
-            paint.color = palette.halo
-            paint.alpha = (fade * 255).toInt()
+            paint.color = withAlpha(palette.accent, 0.32f * fade)
             canvas.drawLine(seg.x1, seg.y1, curX, curY, paint)
 
-            // 上层 2dp 茜色主轨
-            paint.strokeWidth = dp(2f)
+            // 上层 2.5dp 茜色主轨
+            paint.strokeWidth = dp(2.5f)
             paint.color = palette.accent
             paint.alpha = (fade * 255).toInt()
             canvas.drawLine(seg.x1, seg.y1, curX, curY, paint)
@@ -301,7 +322,7 @@ class TouchIndicatorOverlay(
             // 方向箭头
             if (grow > 0.15f) {
                 val angle = atan2((seg.y2 - seg.y1).toDouble(), (seg.x2 - seg.x1).toDouble())
-                val wing = dp(12f)
+                val wing = dp(13f)
                 val spread = Math.toRadians(36.0)
                 val lx = (curX - wing * cos(angle - spread)).toFloat()
                 val ly = (curY - wing * sin(angle - spread)).toFloat()
@@ -315,11 +336,16 @@ class TouchIndicatorOverlay(
                 canvas.drawPath(path, paint)
             }
 
-            // 起点 5dp 实心圆
+            // 起点 6dp 实心圆 + 1.5dp 对比边
             paint.style = Paint.Style.FILL
             paint.color = palette.accent
             paint.alpha = (fade * 255).toInt()
-            canvas.drawCircle(seg.x1, seg.y1, dp(5f), paint)
+            canvas.drawCircle(seg.x1, seg.y1, dp(5.5f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1.5f)
+            paint.color = palette.surface
+            paint.alpha = (fade * 255).toInt()
+            canvas.drawCircle(seg.x1, seg.y1, dp(5.5f), paint)
         }
 
         private fun drawBatch(canvas: Canvas, batch: IndicatorMode.GestureBatch) {
@@ -430,8 +456,8 @@ class TouchIndicatorOverlay(
             canvas.drawText(target.badgeLabel, rectF.left + dp(8f), baseline, badgeTextPaint)
         }
 
-        private fun withAlphaScale(argb: Int, scale: Float): Int {
-            val a = (Color.alpha(argb) * scale.coerceIn(0f, 1f)).toInt()
+        private fun withAlpha(argb: Int, alphaFraction: Float): Int {
+            val a = (255f * alphaFraction.coerceIn(0f, 1f)).toInt()
             return Color.argb(a, Color.red(argb), Color.green(argb), Color.blue(argb))
         }
 

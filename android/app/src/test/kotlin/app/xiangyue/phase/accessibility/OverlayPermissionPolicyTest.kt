@@ -164,4 +164,25 @@ class OverlayPermissionPolicyTest {
             0.001f,
         )
     }
+
+    @Test
+    fun bringToFrontCommandsIncludeDisplayZeroOnApi26PlusAndPlainFallback() {
+        val modern = OverlayPermissionPolicy.bringToFrontCommands(
+            packageName = "app.xiangyue.phase",
+            activityName = "app.xiangyue.phase.MainActivity",
+            sdkInt = Build.VERSION_CODES.O,
+        )
+        assertEquals(2, modern.size)
+        assertTrue(modern[0].contains("--display"))
+        assertTrue(modern[0].contains("app.xiangyue.phase/app.xiangyue.phase.MainActivity"))
+        assertFalse(modern[1].contains("--display"))
+
+        val legacy = OverlayPermissionPolicy.bringToFrontCommands(
+            packageName = "app.xiangyue.phase",
+            activityName = "app.xiangyue.phase.MainActivity",
+            sdkInt = Build.VERSION_CODES.N_MR1,
+        )
+        assertEquals(1, legacy.size)
+        assertFalse(legacy[0].contains("--display"))
+    }
 }

@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
@@ -62,6 +63,7 @@ class TaskOverlay(
     private var fallbackAppName: String? = null
     private var fallbackPackageName: String? = null
     private var latestThumbnail: Bitmap? = null
+    private val seenRowIds = mutableSetOf<String>()
 
     private var draft = ""
     private var selectionStart = 0
@@ -73,6 +75,8 @@ class TaskOverlay(
     private var imeVisible = false
     private var detaching = false
     private var returningFromCapture = false
+    private var captureHoldUntilMs = 0L
+    private var captureHoldClearRunnable: Runnable? = null
     private var ticker: Runnable? = null
 
     private var decide: (ConfirmationDecision) -> Unit = {}
@@ -105,19 +109,46 @@ class TaskOverlay(
 
     /** 截图派发前同一帧立即移除线卡、落点层与旧取景框，不做淡出避免残影入镜。 */
     fun hideForCapture() {
+        cancelCaptureHoldTimer()
+        captureHoldUntilMs = 0L
         indicators.hideImmediate()
         captureEffect.hideImmediate()
         hideInternal(keepVisualEffects = false)
     }
 
-    /** 截屏完成：保存轻量缩略图，立刻播放「收卷」扫线与取景框回弹，并保留四角取景框。 */
+    /** 截屏完成：保存轻量缩略图，立刻播放「收卷」扫线与取景框回弹，并保留宽限期避免被瞬态刷新打断。 */
     fun onCaptureCompleted(thumbnail: Bitmap?) {
         if (thumbnail != null && thumbnail !== latestThumbnail) {
             latestThumbnail?.recycle()
             latestThumbnail = thumbnail
         }
         returningFromCapture = true
+        captureHoldUntilMs = SystemClock.uptimeMillis() + CAPTURE_OBSERVE_GRACE_MS
         captureEffect.playShutterAndHold(dark)
+        cancelCaptureHoldTimer()
+        val clearTask = Runnable {
+            captureHoldClearRunnable = null
+            if (rootView != null && buildModel().scene != OverlayScene.OBSERVING && captureEffect.isHoldingFrame) {
+                captureEffect.fadeOutAndClear()
+            }
+        }
+        captureHoldClearRunnable = clearTask
+        handler.postDelayed(clearTask, CAPTURE_OBSERVE_GRACE_MS + 60L)
+    }
+
+    /** PNG 异步编码完成后就地刷新缩略图，不重新隐身或重放快门扫线。 */
+    fun updateLatestThumbnail(thumbnail: Bitmap?) {
+        if (thumbnail == null || thumbnail === latestThumbnail) return
+        latestThumbnail?.recycle()
+        latestThumbnail = thumbnail
+        if (rootView != null) {
+            render(animate = false)
+        }
+    }
+
+    private fun cancelCaptureHoldTimer() {
+        captureHoldClearRunnable?.let(handler::removeCallbacks)
+        captureHoldClearRunnable = null
     }
 
     /** 下一步落点落在悬浮窗范围内时，以标准弹簧 300ms 移到另一半屏（或收成结扣）后再派发。 */
@@ -147,6 +178,8 @@ class TaskOverlay(
     /** 常规隐藏（切回相月、锁屏、配置变化或销毁时立即移除）。 */
     fun hide() {
         returningFromCapture = false
+        cancelCaptureHoldTimer()
+        captureHoldUntilMs = 0L
         indicators.hideImmediate()
         captureEffect.hideImmediate()
         hideInternal(keepVisualEffects = false)
@@ -201,6 +234,7 @@ class TaskOverlay(
             run = runId
             lastConfirmationId = null
             latestThumbnail?.recycle(); latestThumbnail = null
+            seenRowIds.clear()
             layoutEngine.reset()
             if (!isSubmitting) {
                 draft = ""; selectionStart = 0; selectionEnd = 0; inputError = null; darkOverride = null
@@ -229,16 +263,20 @@ class TaskOverlay(
         val nextMode = layoutEngine.syncModeForScene(model.requiresAutoExpand)
         val modeChanged = prevMode != nextMode
 
-        // 退出看图观察态时平滑淡出四角取景框
-        if (model.scene != OverlayScene.OBSERVING && captureEffect.isHoldingFrame) {
+        // 退出看图观察态时平滑淡出四角取景框（截屏后宽限期内不误杀，等待 Dart 同步 observingCapture）
+        if (model.scene == OverlayScene.OBSERVING) {
+            captureEffect.cancelPendingFade()
+        } else if (captureEffect.isHoldingFrame &&
+            (model.ended || SystemClock.uptimeMillis() >= captureHoldUntilMs)
+        ) {
             captureEffect.fadeOutAndClear()
         }
 
-        // 等你确认时同步屏幕目标虚线框；其他状态若之前是确认框则清除
+        // 等你确认时同步屏幕目标虚线框；退出确认态时仅清理确认框，不误杀点击/滑动示踪
         if (model.scene == OverlayScene.CONFIRM && pending != null) {
             showConfirmIndicator(pending)
         } else if (confirmChanged) {
-            indicators.hideImmediate()
+            indicators.clearConfirmTarget()
         }
 
         if (rootView == null) {
@@ -270,6 +308,7 @@ class TaskOverlay(
         hide()
         run = null; snapshot = null; confirmation = null; lastConfirmationId = null
         latestThumbnail?.recycle(); latestThumbnail = null
+        seenRowIds.clear()
         draft = ""; selectionStart = 0; selectionEnd = 0; inputError = null; darkOverride = null
         layoutEngine.reset()
     }
@@ -415,6 +454,7 @@ class TaskOverlay(
             editing = editing != null,
             latestThumbnail = latestThumbnail,
             confirmChanged = confirmChanged,
+            seenRowIds = seenRowIds,
         )
         if (dragging == null && !skipPlace) {
             place(animate = animate, anchorFrame = anchorFrame, spring = spring, durationMs = durationMs)
@@ -779,4 +819,9 @@ class TaskOverlay(
     }
 
     private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+
+    companion object {
+        // 截屏回调到 Dart 下一轮进入 OBSERVING 之间留出宽限期，确保 480ms 扫光与取景框不被瞬态快照打断。
+        private const val CAPTURE_OBSERVE_GRACE_MS = 1600L
+    }
 }

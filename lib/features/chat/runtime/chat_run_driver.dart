@@ -640,8 +640,10 @@ class ChatRunDriver implements AgentLoopHost {
           : (record.target ?? label);
     }
     final isCaptureSuccess =
-        record.toolName == 'capture_screen' &&
-        record.status == ToolCallStatus.succeeded;
+        record.status == ToolCallStatus.succeeded &&
+        (record.toolName == 'capture_screen' ||
+            (record.toolName == 'perform_gestures' &&
+                record.artifacts.isNotEmpty));
     _execution.updateActivity(
       run.id,
       previousActivity

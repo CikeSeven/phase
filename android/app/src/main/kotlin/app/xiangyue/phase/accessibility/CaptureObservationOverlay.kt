@@ -7,6 +7,8 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.*
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -25,14 +27,29 @@ class CaptureObservationOverlay(
     private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
 ) {
     private val manager = context.getSystemService(WindowManager::class.java)
+    private val handler = Handler(Looper.getMainLooper())
     private var view: ShutterView? = null
     private var sweepAnimator: ValueAnimator? = null
     private var cornerBounceAnimator: ValueAnimator? = null
     private var colorFadeAnimator: ValueAnimator? = null
     private var exitAnimator: ValueAnimator? = null
+    private var deferredFadeRunnable: Runnable? = null
+    private var playingShutter = false
+    private var pendingFadeAfterShutter = false
+    private var fadingOut = false
 
     val isHoldingFrame: Boolean
-        get() = view?.isAttachedToWindow == true
+        get() = view != null && !fadingOut
+
+    val isPlayingShutter: Boolean
+        get() = playingShutter
+
+    /** 进入看图态后取消任何延迟退场计划，使四角取景框稳定停留。 */
+    fun cancelPendingFade() {
+        pendingFadeAfterShutter = false
+        deferredFadeRunnable?.let(handler::removeCallbacks)
+        deferredFadeRunnable = null
+    }
 
     fun playShutterAndHold(dark: Boolean) {
         hideImmediate()
@@ -61,8 +78,11 @@ class CaptureObservationOverlay(
         }
         manager.addView(shutter, layout)
         view = shutter
+        fadingOut = false
+        pendingFadeAfterShutter = false
 
         if (reduced) {
+            playingShutter = false
             shutter.showSweep = false
             shutter.cornerScale = 1f
             shutter.cornerAlpha = 1f
@@ -71,13 +91,14 @@ class CaptureObservationOverlay(
             return
         }
 
+        playingShutter = true
         shutter.showSweep = true
         shutter.sweepProgress = 0f
         shutter.cornerScale = 1.3f
         shutter.cornerAlpha = 0f
         shutter.cornerColor = palette.accent
 
-        // 1. 480ms 茜色丝线自上而下扫卷
+        // 1. 480ms 茜色丝线自上而下扫卷（播放期间绝不被瞬态 snapshot 刷新掐断）
         sweepAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = OverlaySpring.SWEEP_DURATION_MS
             interpolator = OverlaySpring.sweepInterpolator()
@@ -86,10 +107,20 @@ class CaptureObservationOverlay(
                 shutter.invalidate()
             }
             addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
                 override fun onAnimationEnd(animation: Animator) {
-                    if (view !== shutter) return
+                    if (cancelled || view !== shutter) return
+                    playingShutter = false
                     shutter.showSweep = false
                     shutter.invalidate()
+                    if (pendingFadeAfterShutter) {
+                        pendingFadeAfterShutter = false
+                        val fadeTask = Runnable { startFadeOutNow() }
+                        deferredFadeRunnable = fadeTask
+                        handler.postDelayed(fadeTask, 220L)
+                        return
+                    }
                     // 扫线完成后，取景框由茜色平滑退为丝线色留在四角
                     val eval = ArgbEvaluator()
                     colorFadeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -120,13 +151,28 @@ class CaptureObservationOverlay(
         }
     }
 
-    /** 看图结束（进入常规操作或终态）时温和淡出四角取景框。 */
+    /** 看图结束（进入常规操作或终态）时温和淡出四角取景框；若扫光仍在进行则等扫完再淡出。 */
     fun fadeOutAndClear() {
+        if (view == null || fadingOut) return
+        if (playingShutter) {
+            pendingFadeAfterShutter = true
+            return
+        }
+        startFadeOutNow()
+    }
+
+    private fun startFadeOutNow() {
         val shutter = view ?: return
+        if (fadingOut) return
+        deferredFadeRunnable?.let(handler::removeCallbacks)
+        deferredFadeRunnable = null
         if (!QiaoyueOverlayDrawables.animatorsEnabled(context)) {
             hideImmediate()
             return
         }
+        fadingOut = true
+        playingShutter = false
+        pendingFadeAfterShutter = false
         sweepAnimator?.cancel(); sweepAnimator = null
         cornerBounceAnimator?.cancel(); cornerBounceAnimator = null
         colorFadeAnimator?.cancel(); colorFadeAnimator = null
@@ -151,6 +197,11 @@ class CaptureObservationOverlay(
 
     /** 截图前同一帧同步移除，绝不残留于截图画面中。 */
     fun hideImmediate() {
+        playingShutter = false
+        pendingFadeAfterShutter = false
+        fadingOut = false
+        deferredFadeRunnable?.let(handler::removeCallbacks)
+        deferredFadeRunnable = null
         sweepAnimator?.cancel(); sweepAnimator = null
         cornerBounceAnimator?.cancel(); cornerBounceAnimator = null
         colorFadeAnimator?.cancel(); colorFadeAnimator = null

@@ -29,8 +29,9 @@ internal class MainScreenVisual(private val driver: MainScreenDriver) {
         ownerId: String,
         output: ParcelFileDescriptor,
         checkpoint: suspend () -> Unit,
+        onRawCaptured: () -> Unit = {},
     ): Map<String, Any?> = driver.withOptionalAutomation(allowCachedSkip = true) { automation ->
-        captureWithAutomation(ownerId, automation, output, checkpoint)
+        captureWithAutomation(ownerId, automation, output, checkpoint, onRawCaptured)
     }
 
     suspend fun performGestures(
@@ -39,6 +40,7 @@ internal class MainScreenVisual(private val driver: MainScreenDriver) {
         arguments: Map<String, Any?>,
         output: ParcelFileDescriptor,
         checkpoint: suspend () -> Unit,
+        onRawCaptured: () -> Unit = {},
     ): Map<String, Any?> = driver.withOptionalAutomation(allowCachedSkip = true) { automation ->
         val coordinates = GestureCoordinates.parse(arguments)
         val parsed = GesturePlan.parse(arguments["actions"])
@@ -111,7 +113,7 @@ internal class MainScreenVisual(private val driver: MainScreenDriver) {
         }
         delay(180L)
         try {
-            val captured = captureWithAutomation(ownerId, automation, output, checkpoint)
+            val captured = captureWithAutomation(ownerId, automation, output, checkpoint, onRawCaptured)
             batch.state() + captured
         } catch (error: CancellationException) {
             throw error
@@ -133,6 +135,7 @@ internal class MainScreenVisual(private val driver: MainScreenDriver) {
         automation: UiAutomation?,
         output: ParcelFileDescriptor,
         checkpoint: suspend () -> Unit,
+        onRawCaptured: () -> Unit = {},
     ): Map<String, Any?> {
         val t0 = SystemClock.uptimeMillis()
         checkpoint()
@@ -150,6 +153,7 @@ internal class MainScreenVisual(private val driver: MainScreenDriver) {
             rotation = rot,
             output = output,
             checkpoint = checkpoint,
+            onRawCaptured = onRawCaptured,
         )
         val t2 = SystemClock.uptimeMillis()
         val (afterTarget, afterWindowId, afterBounds, afterRot) = inspectForegroundWindow(
