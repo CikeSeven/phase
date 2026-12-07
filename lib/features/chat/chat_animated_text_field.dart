@@ -80,7 +80,7 @@ class ChatAnimatedInputController extends TextEditingController {
   }
 }
 
-/// 集成穿针编辑动效的多行输入框，内部始终保持真实 [TextField] 实例与状态稳定。
+/// 集成穿针入场与剪线删除动效的多行输入框，内部始终保持真实 [TextField] 实例与状态稳定。
 class ChatAnimatedTextField extends StatefulWidget {
   const ChatAnimatedTextField({
     required this.fieldKey,
@@ -94,6 +94,7 @@ class ChatAnimatedTextField extends StatefulWidget {
     this.minLines = 1,
     this.maxLines = 5,
     this.textInputAction = TextInputAction.newline,
+    this.animateText = true,
   });
 
   final Key fieldKey;
@@ -106,6 +107,9 @@ class ChatAnimatedTextField extends StatefulWidget {
   final int minLines;
   final int maxLines;
   final TextInputAction textInputAction;
+
+  /// 是否开启输入框文字输入与删除动效；关闭时退回原生输入呈现且不启动动效 Ticker。
+  final bool animateText;
 
   @override
   State<ChatAnimatedTextField> createState() => ChatAnimatedTextFieldState();
@@ -128,6 +132,7 @@ class ChatAnimatedTextFieldState extends State<ChatAnimatedTextField>
   Timer? _blinkIdleTimer;
   Timer? _blinkPeriodTimer;
   bool _reduced = false;
+  bool _systemReduced = false;
   bool _tickWakeScheduled = false;
 
   /// 仅供测试检验内部动效引擎状态，避免耦合渲染细节。
@@ -140,7 +145,9 @@ class ChatAnimatedTextFieldState extends State<ChatAnimatedTextField>
   @override
   void initState() {
     super.initState();
-    _engine = ChatInputMotionEngine();
+    _reduced = !widget.animateText;
+    _scrollController.reducedMotion = _reduced;
+    _engine = ChatInputMotionEngine(reducedMotion: _reduced);
     _engine.handleValueChange(widget.controller.value, instant: true);
     _engine.setFocused(widget.focusNode.hasFocus);
     _isEmptyNotifier = ValueNotifier<bool>(widget.controller.text.isEmpty);
@@ -148,7 +155,7 @@ class ChatAnimatedTextFieldState extends State<ChatAnimatedTextField>
     widget.controller.addListener(_onControllerChanged);
     widget.focusNode.addListener(_onFocusChanged);
     _scrollController.addListener(_onScrollChanged);
-    if (widget.focusNode.hasFocus) {
+    if (widget.focusNode.hasFocus && !_reduced) {
       _resetBlinkTimers();
     }
   }
@@ -156,20 +163,24 @@ class ChatAnimatedTextFieldState extends State<ChatAnimatedTextField>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduced = AppMotion.reduce(context);
-    if (_reduced != reduced) {
-      _reduced = reduced;
-      _scrollController.reducedMotion = reduced;
-      _engine.setReducedMotion(reduced);
-      if (reduced) {
-        _cancelTimers();
-        _stopTicking();
-      } else if (widget.focusNode.hasFocus) {
-        _resetBlinkTimers();
-      }
-      _viewportRenderObject?.markNeedsLayout();
-      _viewportRenderObject?.markNeedsPaint();
+    _systemReduced = AppMotion.reduce(context);
+    _syncEffectiveReduced();
+  }
+
+  void _syncEffectiveReduced() {
+    final reduced = _systemReduced || !widget.animateText;
+    if (_reduced == reduced) return;
+    _reduced = reduced;
+    _scrollController.reducedMotion = reduced;
+    _engine.setReducedMotion(reduced);
+    if (reduced) {
+      _cancelTimers();
+      _stopTicking();
+    } else if (widget.focusNode.hasFocus) {
+      _resetBlinkTimers();
     }
+    _viewportRenderObject?.markNeedsLayout();
+    _viewportRenderObject?.markNeedsPaint();
   }
 
   @override
@@ -185,6 +196,9 @@ class ChatAnimatedTextFieldState extends State<ChatAnimatedTextField>
       oldWidget.focusNode.removeListener(_onFocusChanged);
       widget.focusNode.addListener(_onFocusChanged);
       _onFocusChanged();
+    }
+    if (oldWidget.animateText != widget.animateText) {
+      _syncEffectiveReduced();
     }
   }
 
@@ -389,7 +403,7 @@ class ChatAnimatedTextFieldState extends State<ChatAnimatedTextField>
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final reduced = AppMotion.reduce(context);
+    final reduced = AppMotion.reduce(context) || !widget.animateText;
     final textScaler = MediaQuery.textScalerOf(context);
     final textDirection = Directionality.of(context);
 

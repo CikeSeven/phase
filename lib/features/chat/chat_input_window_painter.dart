@@ -1,8 +1,8 @@
-/// 聊天输入框「穿针」动效视口窗口化文本、针脚与光标绘制器。
+/// 聊天输入框「穿针 / 剪线」动效视口窗口化文本、针脚与光标绘制器。
 ///
 /// 输入：[ChatInputMotionEngine] 状态、[RenderEditable] 实测度量、主题色令牌与文本样式。
-/// 输出：仅在有活跃入场字/退场残影时对可见受影响行（≤ 7 行）执行局部补丁重绘与抽线裁切；
-/// 静止与导航态零文本重排，仅绘制三条丝线针脚与自定义茜色光标，并回填最新几何目标。
+/// 输出：仅在有活跃入场字/剪线残影时对可见受影响行（≤ 7 行）执行局部补丁重绘与剪线分裂；
+/// 静止与导航态零文本重排，仅绘制输入针脚/导航尾迹与自定义茜色光标，并回填最新几何目标。
 /// 副作用：复用有界字形宽度缓存（≤ 256 项）及两个 [TextPainter]，由宿主在销毁时调用 [dispose]。
 library;
 
@@ -72,6 +72,7 @@ final class ChatInputWindowPainter {
     required TextStyle hintStyle,
     required TextScaler textScaler,
     required TextDirection textDirection,
+    double contentPaddingBottom = 0,
   }) {
     if (renderEditable.size.width <= 0 || renderEditable.size.height <= 0) {
       return const StitchPaintMetrics(ghostExtraHeight: 0);
@@ -97,21 +98,26 @@ final class ChatInputWindowPainter {
 
     canvas.save();
     canvas.translate(editableOrigin.dx, editableOrigin.dy);
-    // 水平放宽到视口外缘，确保列首 -3dp 滑入与 2dp 宽光标左半边不被裁切；
-    // 垂直紧贴文本区上下界，避免滚出视口的行渗入上下内边距。
+    // 水平放宽到视口外缘，确保列首 -3dp 滑入、1dp 剪口外延与 2dp 宽光标左半边不被裁切；
+    // 垂直基准紧贴文本区上下界，剪线残影在完整可见行再单独按 8dp 外扩。
+    final viewportBottom = math.max(
+      0.0,
+      viewportSize.height - editableOrigin.dy,
+    );
+    final textAreaBottom = math.max(0.0, viewportBottom - contentPaddingBottom);
     final clipRect = Rect.fromLTRB(
       -editableOrigin.dx,
       0,
       viewportSize.width - editableOrigin.dx,
-      math.max(0.0, viewportSize.height - editableOrigin.dy),
+      viewportBottom,
     );
-    canvas.clipRect(clipRect);
 
     var ghostExtraHeight = 0.0;
     if (engine.hasActiveGlyphs && !engine.reducedMotion) {
       ghostExtraHeight = _paintActiveWindow(
         canvas: canvas,
         clipRect: clipRect,
+        textAreaBottom: textAreaBottom,
         renderEditable: renderEditable,
         engine: engine,
         colors: colors,
@@ -126,6 +132,8 @@ final class ChatInputWindowPainter {
         maxTextWidth: maxTextWidth,
       );
     } else {
+      canvas.save();
+      canvas.clipRect(clipRect);
       _paintPlaceholderIfVisible(
         canvas: canvas,
         engine: engine,
@@ -136,6 +144,7 @@ final class ChatInputWindowPainter {
         maxWidth: maxTextWidth,
         scrollOffset: scrollOffset,
       );
+      canvas.restore();
       _measureSteadyState(
         renderEditable: renderEditable,
         engine: engine,
@@ -144,6 +153,8 @@ final class ChatInputWindowPainter {
       );
     }
 
+    canvas.save();
+    canvas.clipRect(clipRect);
     _paintThreadsAndCaret(
       canvas: canvas,
       engine: engine,
@@ -151,6 +162,7 @@ final class ChatInputWindowPainter {
       scrollOffset: scrollOffset,
       lineHeight: lineHeight,
     );
+    canvas.restore();
 
     canvas.restore();
     return StitchPaintMetrics(ghostExtraHeight: ghostExtraHeight);
@@ -195,8 +207,6 @@ final class ChatInputWindowPainter {
     engine.applyMeasuredGeometry(
       targetCaretX: targetX,
       targetCaretY: targetContentY,
-      ripActive: false,
-      ripStartX: 0,
       burstStartX: burstStartX,
       burstMissing: burstMissing,
     );
@@ -206,6 +216,7 @@ final class ChatInputWindowPainter {
   double _paintActiveWindow({
     required Canvas canvas,
     required Rect clipRect,
+    required double textAreaBottom,
     required RenderEditable renderEditable,
     required ChatInputMotionEngine engine,
     required QiaoyueColors colors,
@@ -227,6 +238,8 @@ final class ChatInputWindowPainter {
       lineHeight: lineHeight,
     );
     if (windowGeom == null) {
+      canvas.save();
+      canvas.clipRect(clipRect);
       _paintPlaceholderIfVisible(
         canvas: canvas,
         engine: engine,
@@ -237,6 +250,7 @@ final class ChatInputWindowPainter {
         maxWidth: maxTextWidth,
         scrollOffset: scrollOffset,
       );
+      canvas.restore();
       _measureSteadyState(
         renderEditable: renderEditable,
         engine: engine,
@@ -297,7 +311,6 @@ final class ChatInputWindowPainter {
         ? selection.start.clamp(0, text.length)
         : 0;
     final selEnd = selection.isValid ? selection.end.clamp(0, text.length) : 0;
-    final leftmostRipId = engine.leftmostGhostIdBeforeCaret();
 
     final spans = <InlineSpan>[];
     final placeholderDims = <PlaceholderDimensions>[];
@@ -322,7 +335,6 @@ final class ChatInputWindowPainter {
     int? caretPrecedingPlaceholderIdx;
     int? selStartWin;
     int? selEndWin;
-    int? ripPlaceholderIdx;
     int? burstPlaceholderIdx;
     int? burstWindowOffset;
 
@@ -433,7 +445,6 @@ final class ChatInputWindowPainter {
       lastWasWord = word;
 
       if (ghost != null) {
-        if (ghost.id == leftmostRipId) ripPlaceholderIdx = idx;
         if (engine.burstOn && engine.burstStartGhostId == ghost.id) {
           burstPlaceholderIdx = idx;
         }
@@ -451,19 +462,12 @@ final class ChatInputWindowPainter {
     }
 
     while (cursor <= winEnd) {
-      // 1. 先放置锚定在当前偏移处的抽线残影（紧邻现存字符左侧）。
+      // 1. 先放置锚定在当前偏移处的剪线残影（紧邻现存字符左侧）。
       while (gIdx < engine.ghosts.length &&
           engine.ghosts[gIdx].anchorOffset == cursor) {
         final g = engine.ghosts[gIdx++];
-        final age = now - g.deadMs;
-        final wp =
-            (1.0 -
-                    stitchSpringStep(
-                      StitchInputMotionSpec.deleteWidthZeta,
-                      StitchInputMotionSpec.deleteWidthOmega,
-                      age,
-                    ))
-                .clamp(0.0, 1.08);
+        final age = math.max(0.0, now - g.deadMs);
+        final wp = stitchSnipWidthFactor(age);
         emitPlaceholder(
           ch: g.ch,
           width: g.width ?? _estimateFallbackWidth(g.ch),
@@ -539,6 +543,10 @@ final class ChatInputWindowPainter {
 
     final boxes = _windowPainter.inlinePlaceholderBoxes ?? const <TextBox>[];
 
+    // 1–4a. 遮罩、占位提示、选区底色、静态文本与入场字形统一裁切在文本区 clipRect 内。
+    canvas.save();
+    canvas.clipRect(clipRect);
+
     // 1. 仅用实色表面遮盖从窗口首行起向下的受影响区域（空文时原生层无字，无需遮盖）。
     // 若极端密集字符触发窗口长度保护截断，则遮罩仅覆盖窗口已绘制高度，绝不误遮下方行。
     final maskTop = math.max(clipRect.top, windowTopY);
@@ -589,10 +597,11 @@ final class ChatInputWindowPainter {
     // 3. 绘制窗口内静态文本段落。
     _windowPainter.paint(canvas, Offset(0, windowTopY));
 
-    // 4. 在精确占位盒基线处绘制每个入场字与抽线退场残影（`box.bottom` 即当前行真实基线）。
+    // 4a. 在精确占位盒基线处绘制每个入场字（`box.bottom` 即当前行真实基线）。
     final count = math.min(items.length, boxes.length);
     for (var i = 0; i < count; i++) {
       final item = items[i];
+      if (item.isGhost) continue;
       final box = boxes[i];
       final left = box.left;
       final baselineY = windowTopY + box.bottom;
@@ -602,68 +611,124 @@ final class ChatInputWindowPainter {
         continue;
       }
 
-      if (item.isGhost) {
-        final g = item.ghost!;
-        final age = now - g.deadMs;
-        final op = (0.3 + 0.7 * item.wp).clamp(0.0, 1.0);
-        final clipW = (item.wp * item.width).clamp(0.0, item.width);
-        if (op <= 0.001 || clipW <= 0.05) continue;
-        final colorT = stitchEaseOutCubic(
-          age / StitchInputMotionSpec.deleteColorMs,
-        );
-        final col = Color.lerp(colors.ink, colors.thread, colorT)!;
-        // 抽线切口：按收拢量从右侧裁切，使右切缘与光标严格重合。
-        canvas.save();
-        canvas.clipRect(Rect.fromLTWH(left, lineTopY, clipW, lineHeight));
-        _paintSingleGlyphAtBaseline(
-          canvas: canvas,
-          ch: g.ch,
-          left: left,
-          baselineY: baselineY,
-          style: textStyle.copyWith(color: col.withValues(alpha: col.a * op)),
-          textScaler: textScaler,
-          textDirection: textDirection,
-        );
-        canvas.restore();
+      final e = item.entering!;
+      final t = now - e.bornMs;
+      final op = stitchEaseOutCubic(t / StitchInputMotionSpec.enterFadeMs);
+      if (op <= 0.001) continue;
+      final slideProgress = stitchSpringStep(
+        StitchInputMotionSpec.enterSlideZeta,
+        StitchInputMotionSpec.enterSlideOmega,
+        t,
+      );
+      final tx = -StitchInputMotionSpec.enterSlideOffset * (1 - slideProgress);
+      final col = t < StitchInputMotionSpec.enterColorMs
+          ? Color.lerp(
+              colors.thread,
+              colors.ink,
+              stitchEaseOutCubic(t / StitchInputMotionSpec.enterColorMs),
+            )!
+          : colors.ink;
+      _paintSingleGlyphAtBaseline(
+        canvas: canvas,
+        ch: e.ch,
+        left: left + tx,
+        baselineY: baselineY,
+        style: textStyle.copyWith(color: col.withValues(alpha: col.a * op)),
+        textScaler: textScaler,
+        textDirection: textDirection,
+      );
+    }
+    canvas.restore();
+
+    // 4b. 绘制剪线退场残影：完整可见行上下各外扩 8dp 以保住上片抬起，部分滚出视口的行严格裁切。
+    final em = textScaler.scale(textStyle.fontSize ?? 16.0);
+    final scale = em / 16.0;
+    final overflow = StitchInputMotionSpec.snipPaintOverflow * scale;
+    var maxGhostBottom = windowTopY + _windowPainter.height;
+    for (var i = 0; i < count; i++) {
+      final item = items[i];
+      if (!item.isGhost) continue;
+      final g = item.ghost!;
+      final age = math.max(0.0, now - g.deadMs);
+      if (age >= StitchInputMotionSpec.outLifeMs) continue;
+
+      final box = boxes[i];
+      final isRtl = box.direction == TextDirection.rtl;
+      final rawOriginX = isRtl ? box.right : box.left;
+      final rawBaselineY = windowTopY + box.bottom;
+      final rawContentBaselineY = rawBaselineY + scrollOffset;
+
+      final double originX;
+      final double baselineY;
+      if (g.lockedContentBaselineY == null ||
+          age <= 0.0 ||
+          (rawContentBaselineY - g.lockedContentBaselineY!).abs() < 1.5) {
+        g.lockedOriginX = rawOriginX;
+        g.lockedContentBaselineY = rawContentBaselineY;
+        originX = rawOriginX;
+        baselineY = rawBaselineY;
       } else {
-        final e = item.entering!;
-        final t = now - e.bornMs;
-        final op = stitchEaseOutCubic(t / StitchInputMotionSpec.enterFadeMs);
-        if (op <= 0.001) continue;
-        final slideProgress = stitchSpringStep(
-          StitchInputMotionSpec.enterSlideZeta,
-          StitchInputMotionSpec.enterSlideOmega,
-          t,
-        );
-        final tx =
-            -StitchInputMotionSpec.enterSlideOffset * (1 - slideProgress);
-        final col = t < StitchInputMotionSpec.enterColorMs
-            ? Color.lerp(
-                colors.thread,
-                colors.ink,
-                stitchEaseOutCubic(t / StitchInputMotionSpec.enterColorMs),
-              )!
-            : colors.ink;
-        _paintSingleGlyphAtBaseline(
-          canvas: canvas,
-          ch: e.ch,
-          left: left + tx,
-          baselineY: baselineY,
-          style: textStyle.copyWith(color: col.withValues(alpha: col.a * op)),
-          textScaler: textScaler,
-          textDirection: textDirection,
-        );
+        // 自动折行回吸导致占位跳到上一行时，已剪开的上下片留在原行，不随回吸跳行。
+        originX = g.lockedOriginX!;
+        baselineY = g.lockedContentBaselineY! - scrollOffset;
       }
+
+      final lineTopY = baselineY - strutBaseline;
+      final lineBottomY = lineTopY + lineHeight;
+      if (lineBottomY > maxGhostBottom) {
+        maxGhostBottom = lineBottomY;
+      }
+      if (lineBottomY < clipRect.top - 4 || lineTopY > textAreaBottom + 4) {
+        continue;
+      }
+
+      final isFullyVisibleLine =
+          lineTopY >= clipRect.top - 0.5 && lineBottomY <= textAreaBottom + 0.5;
+      final ghostClip = isFullyVisibleLine
+          ? Rect.fromLTRB(
+              clipRect.left,
+              clipRect.top - overflow,
+              clipRect.right,
+              textAreaBottom + overflow,
+            )
+          : Rect.fromLTRB(
+              clipRect.left,
+              clipRect.top,
+              clipRect.right,
+              textAreaBottom,
+            );
+
+      _paintSnipGhost(
+        canvas: canvas,
+        ghost: g,
+        age: age,
+        width: item.width,
+        widthFactor: item.wp,
+        originX: originX,
+        baselineY: baselineY,
+        lineTopY: lineTopY,
+        lineHeight: lineHeight,
+        isRtl: isRtl,
+        ghostClip: ghostClip,
+        colors: colors,
+        textStyle: textStyle,
+        textScaler: textScaler,
+        textDirection: textDirection,
+        em: em,
+        scale: scale,
+      );
     }
 
-    // 5. 量测当前帧动画后精确的光标、拆线起点与实线针脚起点。
+    // 5. 量测当前帧动画后精确的光标与实线针脚起点。
     double targetCaretX;
     double targetCaretLocalY;
     if (caretPrecedingPlaceholderIdx != null &&
         caretPrecedingPlaceholderIdx! < boxes.length) {
-      // 光标紧贴前置残影或入场字右缘，纵坐标由基线反推真实行顶，杜绝垂直偏移。
+      // 光标紧贴前置残影或入场字行尾缘，纵坐标由基线反推真实行顶，杜绝垂直偏移。
       final prevBox = boxes[caretPrecedingPlaceholderIdx!];
-      targetCaretX = prevBox.right;
+      targetCaretX = prevBox.direction == TextDirection.rtl
+          ? prevBox.left
+          : prevBox.right;
       targetCaretLocalY = (windowTopY + prevBox.bottom) - strutBaseline;
     } else if (caretWindowOffset != null) {
       final off = _windowPainter.getOffsetForCaret(
@@ -685,17 +750,6 @@ final class ChatInputWindowPainter {
       targetCaretLocalY = fallback.top;
     }
     final targetCaretContentY = targetCaretLocalY + scrollOffset;
-
-    var ripActive = false;
-    var ripStartX = 0.0;
-    if (ripPlaceholderIdx != null && ripPlaceholderIdx! < boxes.length) {
-      final ripBox = boxes[ripPlaceholderIdx!];
-      final ripLocalY = (windowTopY + ripBox.bottom) - strutBaseline;
-      ripActive = true;
-      ripStartX = (ripLocalY - targetCaretLocalY).abs() < 1.5
-          ? ripBox.left
-          : 0.0;
-    }
 
     double? burstStartX;
     var burstMissing = false;
@@ -727,18 +781,202 @@ final class ChatInputWindowPainter {
     engine.applyMeasuredGeometry(
       targetCaretX: targetCaretX,
       targetCaretY: targetCaretContentY,
-      ripActive: ripActive,
-      ripStartX: ripStartX,
       burstStartX: burstStartX,
       burstMissing: burstMissing,
     );
 
     // 若退场残影让窗口暂时比现存文本多出一行，返回增量以防输入框提前收窄裁掉残影。
     if (engine.ghosts.isEmpty) return 0.0;
-    return math.max(0.0, _windowPainter.height - windowGeom.baseWindowHeight);
+    final effectiveHeight = math.max(
+      _windowPainter.height,
+      maxGhostBottom - windowTopY,
+    );
+    return math.max(0.0, effectiveHeight - windowGeom.baseWindowHeight);
   }
 
-  /// 绘制三条丝线针脚（实线输入针脚、虚线拆线、导航尾迹）与 2×20 茜色光标。
+  /// 绘制单个剪线残影：单次 layout 后分上下两片绕剪口行首端张开淡出，并绘制跟随收拢生长的剪口实线。
+  void _paintSnipGhost({
+    required Canvas canvas,
+    required StitchDeletingGhost ghost,
+    required double age,
+    required double width,
+    required double widthFactor,
+    required double originX,
+    required double baselineY,
+    required double lineTopY,
+    required double lineHeight,
+    required bool isRtl,
+    required Rect ghostClip,
+    required QiaoyueColors colors,
+    required TextStyle textStyle,
+    required TextScaler textScaler,
+    required TextDirection textDirection,
+    required double em,
+    required double scale,
+  }) {
+    final amp = stitchSnipAmplitude(ghost.seq);
+    final splitP = stitchEaseOutCubic(age / StitchInputMotionSpec.snipSplitMs);
+    final op = 1.0 - stitchClamp01(age / StitchInputMotionSpec.snipFadeMs);
+    final cutY = baselineY - StitchInputMotionSpec.snipCutBaselineRatio * em;
+    final overshoot = StitchInputMotionSpec.snipCutOvershoot * scale;
+    final cutStroke = StitchInputMotionSpec.snipCutStroke * scale;
+    final cutLen = stitchSnipCutLength(
+      width: width,
+      widthFactor: widthFactor,
+      scale: scale,
+    );
+    final cutOp = stitchSnipCutOpacity(
+      ageMs: age,
+      cutLength: cutLen,
+      scale: scale,
+    );
+    if (op <= 0.001 && cutOp <= 0.001) return;
+
+    final glyphLeft = isRtl ? originX - width : originX;
+    final hingeX = originX;
+    final cutLeft = isRtl
+        ? originX - width - overshoot
+        : originX + width + overshoot - cutLen;
+
+    canvas.save();
+    canvas.clipRect(ghostClip);
+
+    if (op > 0.001) {
+      final isEmoji = isStitchColorEmoji(ghost.ch);
+      final col = isEmoji
+          ? colors.ink
+          : Color.lerp(
+              colors.ink,
+              colors.thread,
+              stitchEaseOutCubic(age / StitchInputMotionSpec.deleteColorMs),
+            )!;
+      final glyphColor = isEmoji
+          ? colors.ink
+          : col.withValues(alpha: col.a * op);
+      // 残影字形仅 layout 一次，再分上下两个 clipRect 各画一次。
+      _glyphPainter
+        ..text = TextSpan(
+          text: ghost.ch,
+          style: textStyle.copyWith(color: glyphColor),
+        )
+        ..textScaler = textScaler
+        ..textDirection = textDirection
+        ..layout();
+      final glyphBaseline = _glyphPainter.computeDistanceToActualBaseline(
+        TextBaseline.alphabetic,
+      );
+      final glyphTop = baselineY - glyphBaseline;
+
+      if (splitP <= 0.0001) {
+        if (isEmoji && op < 0.999) {
+          final layerRect = Rect.fromLTWH(
+            glyphLeft - 4.0 * scale,
+            math.min(lineTopY, glyphTop) - 4.0 * scale,
+            math.max(width, _glyphPainter.width) + 8.0 * scale,
+            math.max(lineHeight, _glyphPainter.height) + 8.0 * scale,
+          ).intersect(ghostClip);
+          if (!layerRect.isEmpty) {
+            canvas.saveLayer(
+              layerRect,
+              Paint()..color = Color.fromRGBO(0, 0, 0, op),
+            );
+            _glyphPainter.paint(canvas, Offset(glyphLeft, glyphTop));
+            canvas.restore();
+          }
+        } else {
+          _glyphPainter.paint(canvas, Offset(glyphLeft, glyphTop));
+        }
+      } else {
+        final lift = StitchInputMotionSpec.snipLift * scale * amp * splitP;
+        final dirSign = isRtl ? -1.0 : 1.0;
+        final upperRad =
+            dirSign *
+            StitchInputMotionSpec.snipUpperTurnDeg *
+            (math.pi / 180.0) *
+            amp *
+            splitP;
+        final lowerRad =
+            dirSign *
+            StitchInputMotionSpec.snipLowerTurnDeg *
+            (math.pi / 180.0) *
+            amp *
+            splitP;
+
+        final glyphW = math.max(width, _glyphPainter.width);
+        final clipLeft = glyphLeft - glyphW * 0.5 - 4.0 * scale;
+        final clipRight = glyphLeft + glyphW * 1.5 + 4.0 * scale;
+        final upperLocalClip = Rect.fromLTRB(
+          clipLeft,
+          math.min(lineTopY, glyphTop) - lineHeight,
+          clipRight,
+          cutY,
+        );
+        final lowerLocalClip = Rect.fromLTRB(
+          clipLeft,
+          cutY,
+          clipRight,
+          math.max(lineTopY + lineHeight, glyphTop + _glyphPainter.height) +
+              lineHeight,
+        );
+
+        final useEmojiLayer = isEmoji && op < 0.999;
+        var drewLayer = false;
+        if (useEmojiLayer) {
+          final pad = lift + StitchInputMotionSpec.snipPaintOverflow * scale;
+          final layerRect = Rect.fromLTRB(
+            glyphLeft - glyphW,
+            math.min(lineTopY, glyphTop) - pad,
+            glyphLeft + glyphW * 2.0,
+            math.max(lineTopY + lineHeight, glyphTop + _glyphPainter.height) +
+                pad,
+          ).intersect(ghostClip);
+          if (!layerRect.isEmpty) {
+            canvas.saveLayer(
+              layerRect,
+              Paint()..color = Color.fromRGBO(0, 0, 0, op),
+            );
+            drewLayer = true;
+          }
+        }
+
+        if (!useEmojiLayer || drewLayer) {
+          // 上片：以剪口行首端为铰点上移并张开（LTR −8° / RTL +8°）。
+          canvas.save();
+          canvas.translate(hingeX, cutY - lift);
+          canvas.rotate(upperRad);
+          canvas.translate(-hingeX, -cutY);
+          canvas.clipRect(upperLocalClip);
+          _glyphPainter.paint(canvas, Offset(glyphLeft, glyphTop));
+          canvas.restore();
+
+          // 下片：同一铰点下移并张开（LTR +6° / RTL −6°）。
+          canvas.save();
+          canvas.translate(hingeX, cutY + lift);
+          canvas.rotate(lowerRad);
+          canvas.translate(-hingeX, -cutY);
+          canvas.clipRect(lowerLocalClip);
+          _glyphPainter.paint(canvas, Offset(glyphLeft, glyphTop));
+          canvas.restore();
+
+          if (drewLayer) {
+            canvas.restore();
+          }
+        }
+      }
+    }
+
+    if (cutOp > 0.001) {
+      canvas.drawRect(
+        Rect.fromLTWH(cutLeft, cutY - cutStroke / 2.0, cutLen, cutStroke),
+        Paint()
+          ..color = colors.stitch.withValues(alpha: colors.stitch.a * cutOp),
+      );
+    }
+
+    canvas.restore();
+  }
+
+  /// 绘制丝线针脚（实线输入针脚与导航尾迹）与 2×20 茜色光标。
   void _paintThreadsAndCaret({
     required Canvas canvas,
     required ChatInputMotionEngine engine,
@@ -752,10 +990,7 @@ final class ChatInputWindowPainter {
     final lineY = cyLocal + lineHeight - 2.0;
 
     if (collapsed && !engine.reducedMotion) {
-      // 实线（已缝）止于拆线起点，虚线（拆掉的）从拆线起点到光标，两段首尾相接。
-      final ripWidth = engine.ripOn ? cxv - engine.ripLeft : 0.0;
-      final solidRight = engine.ripOn ? math.min(cxv, engine.ripLeft) : cxv;
-      final solidWidth = solidRight - engine.threadX.x;
+      final solidWidth = cxv - engine.threadX.x;
       final trailWidth = (cxv - engine.trailX.x).abs();
 
       if ((engine.burstOn || engine.threadRetracting) && solidWidth > 0.8) {
@@ -768,19 +1003,7 @@ final class ChatInputWindowPainter {
         );
       }
 
-      if (engine.ripOn && ripWidth > 0.8) {
-        _drawDashedThread(
-          canvas: canvas,
-          left: engine.ripLeft,
-          width: ripWidth,
-          y: lineY + 0.75,
-          color: colors.thread,
-        );
-      }
-
-      if (engine.mode == StitchEditMode.nav &&
-          !engine.ripOn &&
-          trailWidth > 1.5) {
+      if (engine.mode == StitchEditMode.nav && trailWidth > 1.5) {
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(
@@ -809,29 +1032,6 @@ final class ChatInputWindowPainter {
           Paint()..color = colors.accent.withValues(alpha: op),
         );
       }
-    }
-  }
-
-  void _drawDashedThread({
-    required Canvas canvas,
-    required double left,
-    required double width,
-    required double y,
-    required Color color,
-  }) {
-    const dash = 4.0;
-    const gap = 3.0;
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 1.5
-      ..strokeCap = StrokeCap.butt
-      ..style = PaintingStyle.stroke;
-    final right = left + width;
-    var x = left;
-    while (x < right) {
-      final segEnd = math.min(x + dash, right);
-      canvas.drawLine(Offset(x, y), Offset(segEnd, y), paint);
-      x += dash + gap;
     }
   }
 

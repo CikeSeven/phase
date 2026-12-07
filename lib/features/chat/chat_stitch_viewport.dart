@@ -340,6 +340,7 @@ class RenderChatStitchViewport extends RenderProxyBox {
         canvas: innerContext.canvas,
         viewportSize: size,
         editableOrigin: editableOrigin,
+        contentPaddingBottom: _contentPadding.bottom,
         renderEditable: editable,
         engine: _engine,
         colors: _colors,

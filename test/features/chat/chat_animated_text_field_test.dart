@@ -13,15 +13,20 @@ void main() {
     bool dark = false,
     bool reduced = false,
     bool accessible = false,
+    bool animateText = true,
+    TextDirection textDirection = TextDirection.ltr,
   }) {
     return MaterialApp(
       theme: dark ? AppTheme.dark() : AppTheme.light(),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(
-          disableAnimations: reduced,
-          accessibleNavigation: accessible,
+      builder: (context, child) => Directionality(
+        textDirection: textDirection,
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: reduced,
+            accessibleNavigation: accessible,
+          ),
+          child: child!,
         ),
-        child: child!,
       ),
       home: Scaffold(
         body: Align(
@@ -37,6 +42,7 @@ void main() {
                     fieldKey: const ValueKey('chat-message-input'),
                     controller: controller,
                     focusNode: focusNode,
+                    animateText: animateText,
                     style: TextStyle(
                       fontSize: 16,
                       height: 24 / 16,
@@ -160,7 +166,7 @@ void main() {
       final cappedH = tester.getSize(fieldFinder).height;
       expect(cappedH, greaterThan(threeLineH));
 
-      // 删除一字产生抽线残影并在 240ms 后自动清理。
+      // 删除一字产生剪线残影并在 180ms 后自动清理。
       controller.value = const TextEditingValue(
         text: '1\n2\n3\n4\n5\n6\n7\n',
         selection: TextSelection.collapsed(offset: 14),
@@ -282,7 +288,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 32));
     expect(state.debugEngine.ghosts.length, 1);
 
-    // 全选清空 5 万字，残影严格受控并平稳收帧。
+    // 全选清空 5 万字：此前 32ms 的单字残影仍在场，本次新增不超过 24 字，总残影严格受预算保护。
+    controller.value = const TextEditingValue(
+      text: '',
+      selection: TextSelection.collapsed(offset: 0),
+    );
+    await tester.pump();
+    expect(
+      state.debugEngine.ghosts.length,
+      lessThanOrEqualTo(StitchInputMotionSpec.maxBulkDeleteGhosts + 1),
+    );
+    expect(
+      state.debugEngine.ghosts.length,
+      lessThanOrEqualTo(StitchInputMotionSpec.maxActiveGhosts),
+    );
+    await tester.pumpAndSettle();
+    expect(state.debugEngine.ghosts, isEmpty);
+    expect(state.debugIsTicking, isFalse);
+
+    // 静置状态下全选清空 5 万字，仅生成不超过 maxBulkDeleteGhosts (24) 个残影。
+    controller.setValueInstant(
+      TextEditingValue(
+        text: megaText,
+        selection: TextSelection.collapsed(offset: megaText.length),
+      ),
+    );
+    await tester.pump();
     controller.value = const TextEditingValue(
       text: '',
       selection: TextSelection.collapsed(offset: 0),
@@ -292,6 +323,138 @@ void main() {
       state.debugEngine.ghosts.length,
       lessThanOrEqualTo(StitchInputMotionSpec.maxBulkDeleteGhosts),
     );
+    await tester.pumpAndSettle();
+    expect(state.debugEngine.ghosts, isEmpty);
+    expect(state.debugIsTicking, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('animateText 关闭时输入与删除均不播放动效，运行中切换即时生效', (tester) async {
+    final controller = ChatAnimatedInputController();
+    final focusNode = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(focusNode.dispose);
+
+    await tester.pumpWidget(
+      buildHarness(
+        controller: controller,
+        focusNode: focusNode,
+        animateText: false,
+      ),
+    );
+    final state = tester.state<ChatAnimatedTextFieldState>(
+      find.byType(ChatAnimatedTextField),
+    );
+    final field = tester.widget<TextField>(
+      find.byKey(const ValueKey('chat-message-input')),
+    );
+    expect(field.showCursor, isTrue);
+    expect(field.decoration!.hintText, '输入消息…');
+
+    // 关闭开关后：输入与删除均不建入场字、不建剪线残影且不启动 Ticker。
+    controller.value = const TextEditingValue(
+      text: '整理会议纪要',
+      selection: TextSelection.collapsed(offset: 6),
+    );
+    await tester.pump();
+    expect(state.debugEngine.entering, isEmpty);
+    expect(state.debugIsTicking, isFalse);
+
+    controller.value = const TextEditingValue(
+      text: '整理会议纪',
+      selection: TextSelection.collapsed(offset: 5),
+    );
+    await tester.pump();
+    expect(state.debugEngine.ghosts, isEmpty);
+    expect(state.debugIsTicking, isFalse);
+
+    // 重新开启开关：输入与删除均恢复动画。
+    await tester.pumpWidget(
+      buildHarness(
+        controller: controller,
+        focusNode: focusNode,
+        animateText: true,
+      ),
+    );
+    controller.value = const TextEditingValue(
+      text: '整理会议纪要',
+      selection: TextSelection.collapsed(offset: 6),
+    );
+    await tester.pump();
+    expect(state.debugEngine.entering.length, 1);
+    expect(state.debugIsTicking, isTrue);
+
+    // 动效进行中关闭开关：立即清空活跃字形并停止 Ticker。
+    await tester.pumpWidget(
+      buildHarness(
+        controller: controller,
+        focusNode: focusNode,
+        animateText: false,
+      ),
+    );
+    expect(state.debugEngine.entering, isEmpty);
+    expect(state.debugEngine.ghosts, isEmpty);
+    expect(state.debugIsTicking, isFalse);
+
+    // 再次开启并删除，确认删除剪线残影正常生成并在 180ms 后结束。
+    await tester.pumpWidget(
+      buildHarness(
+        controller: controller,
+        focusNode: focusNode,
+        animateText: true,
+      ),
+    );
+    controller.value = const TextEditingValue(
+      text: '整理会议纪',
+      selection: TextSelection.collapsed(offset: 5),
+    );
+    await tester.pump();
+    expect(state.debugEngine.ghosts.length, 1);
+    expect(state.debugIsTicking, isTrue);
+    await tester.pumpAndSettle();
+    expect(state.debugEngine.ghosts, isEmpty);
+    expect(state.debugIsTicking, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('选区删除、彩色 Emoji 与 RTL 文本剪线退场绘制全程无异常', (tester) async {
+    final controller = ChatAnimatedInputController();
+    final focusNode = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(focusNode.dispose);
+
+    await tester.pumpWidget(
+      buildHarness(
+        controller: controller,
+        focusNode: focusNode,
+        dark: true,
+        textDirection: TextDirection.rtl,
+      ),
+    );
+    final state = tester.state<ChatAnimatedTextFieldState>(
+      find.byType(ChatAnimatedTextField),
+    );
+    await tester.tap(find.byKey(const ValueKey('chat-message-input')));
+    await tester.pumpAndSettle();
+
+    controller.setValueInstant(
+      const TextEditingValue(
+        text: 'مرحبا 😀整理这周的会议纪要',
+        selection: TextSelection.collapsed(offset: 16),
+      ),
+    );
+    await tester.pump();
+
+    // 选区删除含彩色 Emoji 与中文（共 10 个字素簇），推进多帧覆盖剪口保持、张开、淡出与移除阶段。
+    controller.value = const TextEditingValue(
+      text: 'مرحبا ',
+      selection: TextSelection.collapsed(offset: 6),
+    );
+    await tester.pump();
+    expect(state.debugEngine.ghosts.length, 10);
+    for (var i = 0; i < 16; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     await tester.pumpAndSettle();
     expect(state.debugEngine.ghosts, isEmpty);
     expect(state.debugIsTicking, isFalse);

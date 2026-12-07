@@ -16,6 +16,7 @@ import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
+import '../settings/input_text_animation_controller.dart';
 import '../tasks/command_task_controller.dart';
 import 'attachment_chips.dart';
 import 'attachment_picker.dart';
@@ -259,6 +260,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     final needsConfiguration =
         selection.hasError || (!selection.isLoading && selection.value == null);
     final reducedMotion = AppMotion.reduce(context);
+    final inputTextAnimationEnabled = ref.watch(
+      inputTextAnimationControllerProvider,
+    );
     final field = ChatAnimatedTextField(
       fieldKey: const ValueKey('chat-message-input'),
       controller: _controller,
@@ -266,6 +270,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       minLines: 1,
       maxLines: 5,
       textInputAction: TextInputAction.newline,
+      animateText: inputTextAnimationEnabled,
       style: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink),
       hintText: '输入消息…',
       hintStyle: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink2),

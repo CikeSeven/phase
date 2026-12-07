@@ -5,10 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/error/failure.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
+import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/media_generation.dart';
 import '../../data/models/permission_mode.dart';
@@ -30,6 +33,7 @@ import '../web_search/web_search_controller.dart';
 import '../workspace/workspace_controller.dart';
 import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
+import 'input_text_animation_controller.dart';
 import 'theme_mode_controller.dart';
 import 'theme_mode_dialog.dart';
 
@@ -46,6 +50,8 @@ class SettingsHomeList extends ConsumerStatefulWidget {
 
 class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     with WidgetsBindingObserver {
+  bool _savingInputTextAnimation = false;
+
   @override
   void initState() {
     super.initState();
@@ -111,9 +117,36 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     if (mounted) setState(() {});
   }
 
+  Future<void> _toggleInputTextAnimation(bool next) async {
+    if (_savingInputTextAnimation) return;
+    setState(() => _savingInputTextAnimation = true);
+    try {
+      await ref
+          .read(inputTextAnimationControllerProvider.notifier)
+          .setEnabled(next);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '输入框文字动画设置保存失败',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _savingInputTextAnimation = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeControllerProvider);
+    final inputTextAnimationEnabled = ref.watch(
+      inputTextAnimationControllerProvider,
+    );
+    final systemReducedMotion = AppMotion.reduce(context);
     final defaultPermissionMode = ref.watch(
       defaultPermissionModeControllerProvider,
     );
@@ -369,6 +402,27 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               title: '外观',
               trailingText: themeModeLabel(themeMode),
               onTap: () => context.push('/settings/appearance'),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-input-text-animation'),
+              icon: LucideIcons.textCursorInput,
+              title: '输入框文字动画',
+              subtitle: systemReducedMotion
+                  ? '系统已开启减少动态效果，当前不播放'
+                  : '输入与删除文字时的字形动效',
+              showChevron: false,
+              trailing: AppElasticSwitch(
+                key: const ValueKey('settings-input-text-animation-switch'),
+                value: inputTextAnimationEnabled,
+                onChanged: _savingInputTextAnimation
+                    ? null
+                    : (next) => unawaited(_toggleInputTextAnimation(next)),
+              ),
+              onTap: _savingInputTextAnimation
+                  ? null
+                  : () => unawaited(
+                      _toggleInputTextAnimation(!inputTextAnimationEnabled),
+                    ),
             ),
             QiaoyueSettingsRow(
               icon: LucideIcons.info,
