@@ -278,7 +278,9 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
             style: TextButton.styleFrom(
               foregroundColor: permissions.hasError ? qy.err : qy.ink,
               minimumSize: const Size(44, 40),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              // 尾部图标字形自带约 2dp 留白，尾内边距收到 6 视觉上仍与首部平衡，
+              // 也让模式与右侧上下文圆环的可见间距和圆环到发送按钮一致。
+              padding: const EdgeInsetsDirectional.fromSTEB(10, 8, 6, 8),
               shape: const RoundedRectangleBorder(
                 borderRadius: AppRadius.innerAll,
               ),

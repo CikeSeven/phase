@@ -20,7 +20,9 @@ import 'context_builder.dart';
 import 'context_meter.dart';
 import 'context_preview.dart';
 
-/// 巧月 22×22 上下文容量圆环（`ringTrack` 轨道 + `ink` 弧线，超限呈赭色）。
+/// 巧月 16×16 上下文容量圆环（`ringTrack` 轨道 + `ink` 弧线，超限呈赭色）。
+///
+/// 直径与左侧权限模式按钮的 13 / 18 文字行等高，描边内收，视觉外径即 [diameter]。
 class ContextUsageIndicator extends ConsumerStatefulWidget {
   const ContextUsageIndicator({
     required this.conversationId,
@@ -28,7 +30,8 @@ class ContextUsageIndicator extends ConsumerStatefulWidget {
     super.key,
   });
 
-  static const diameter = 22.0;
+  static const diameter = 16.0;
+  static const strokeWidth = 3.0;
   final String? conversationId;
   final bool submitting;
 
@@ -265,7 +268,10 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
                         builder: (context, value, _) =>
                             CircularProgressIndicator(
                               value: value.clamp(0.0, 1.0),
-                              strokeWidth: 2.5,
+                              strokeWidth: ContextUsageIndicator.strokeWidth,
+                              // 默认居中描边会外溢半个线宽，内收后视觉尺寸不超出 diameter。
+                              strokeAlign:
+                                  CircularProgressIndicator.strokeAlignInside,
                               strokeCap: StrokeCap.round,
                               color: strokeColor ?? qy.ink,
                               backgroundColor: qy.ringTrack,

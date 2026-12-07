@@ -248,7 +248,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                   Row(
                     children: [
                       Expanded(child: mode),
-                      const SizedBox(width: AppSpacing.s),
                       usage,
                     ],
                   ),
@@ -257,8 +256,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
             : Row(
                 children: [
                   moreButton,
+                  // 模式与圆环之间不再加间隔：模式按钮收窄的尾内边距 + 圆环触区留白
+                  // 恰与圆环到发送按钮的可见间距（14 + s）相等。
                   Expanded(child: mode),
-                  const SizedBox(width: AppSpacing.s),
                   usage,
                   const SizedBox(width: AppSpacing.s),
                   send,
