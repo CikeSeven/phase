@@ -12,7 +12,9 @@ abstract final class AppSpacing {
   /// 消息编排助手丝线轨道宽度与中心 X（对标交互原型：左缘贴近屏边，正文起始 26dp）。
   static const double turnRail = 26;
   static const double turnRailCenterX = 12;
-  static const double turnEndStart = 16;
+
+  /// 结尾操作栏起点：32dp 按钮内居中 16dp 图标，左侧恰与 26dp 正文齐平且距 8dp 结束结留 2dp。
+  static const double turnEndStart = 18;
   static const double xxxl = 40;
   static const double section = 48;
 }

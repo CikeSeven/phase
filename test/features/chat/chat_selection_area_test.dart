@@ -335,4 +335,65 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Android 用户消息支持长按选中、短按展开左侧按钮且右滑仍可打开侧栏',
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    (tester) async {
+      final userMessage = ChatMessage(
+        id: 'user-android-1',
+        conversationId: 'conv-1',
+        role: ChatRole.user,
+        parts: const [TextPart(text: '这是一条用户消息，测试 Android 长按选区、短按按钮与右滑侧栏。')],
+        createdAt: DateTime(2026),
+      );
+      final (host, selectionController) = await pumpHarness(
+        tester,
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: MessageBubble(message: userMessage, onEditUserMessage: () {}),
+        ),
+      );
+
+      // 1. 右滑可正常打开侧栏。
+      await _swipeRightFrom(
+        tester,
+        tester.getCenter(
+          find.byKey(const ValueKey('user-message-bubble-user-android-1')),
+        ),
+      );
+      expect(host.scaffold.isDrawerOpen, isTrue);
+      host.scaffold.closeDrawer();
+      await tester.pumpAndSettle();
+      expect(host.scaffold.isDrawerOpen, isFalse);
+
+      // 2. 长按可选中用户消息正文且不误触展开左侧按钮。
+      await tester.longPress(
+        find.byKey(const ValueKey('user-message-bubble-user-android-1')),
+      );
+      await tester.pumpAndSettle();
+      expect(selectionController.hasSelection, isTrue);
+      expect(
+        find.byKey(const ValueKey('edit-user-message-user-android-1')),
+        findsNothing,
+      );
+
+      // 3. 清除选区后短按可在左侧展开编辑与复制按钮。
+      selectionController.clearSelection();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('user-message-bubble-user-android-1')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('edit-user-message-user-android-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('copy-user-message-user-android-1')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -270,6 +270,136 @@ void main() {
     expect(rootOf(old), userId);
   });
 
+  test('编辑重发中间用户消息：从原父节点分叉，旧分支保留在消息树中且请求不含旧后续轮次', () async {
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答1'));
+    await controller().send('问题1');
+    final conversationId = activeConversation()!;
+
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答2'));
+    await controller().send('问题2');
+
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答3'));
+    await controller().send('问题3');
+
+    final before = await threadOf(conversationId);
+    final secondUser = dialogueOf(before.branch)[2];
+    expect(secondUser.role, ChatRole.user);
+    expect(secondUser.text, '问题2');
+
+    var accepted = false;
+    fakeProvider.streamFactory = () =>
+        Stream.fromIterable(textResponse('回答2-修订'));
+    await controller().editAndResend(
+      targetMessageId: secondUser.id,
+      text: '问题2-修订',
+      onAccepted: () => accepted = true,
+    );
+
+    expect(accepted, isTrue);
+    final after = await threadOf(conversationId);
+    final dialogue = dialogueOf(after.branch);
+    expect(dialogue.map((message) => message.text), [
+      '问题1',
+      '回答1',
+      '问题2-修订',
+      '回答2-修订',
+    ]);
+    // 修订后的新用户消息挂在原第二条用户消息的父节点（第一条回答）之下。
+    expect(dialogue[2].parentId, secondUser.parentId);
+    // 旧的「问题2」「回答2」「问题3」「回答3」仍在消息树里。
+    expect(after.messages.where((m) => m.text == '问题2'), hasLength(1));
+    expect(after.messages.where((m) => m.text == '问题3'), hasLength(1));
+    // 本次模型请求历史仅包含第一轮与修订后的第二轮。
+    final history = dialogueHistory(fakeProvider.lastRequest!);
+    expect(
+      history.map(
+        (m) => (m.role, m.parts.whereType<ResolvedText>().single.text),
+      ),
+      [
+        (ChatRole.user, '问题1'),
+        (ChatRole.assistant, '回答1'),
+        (ChatRole.user, '问题2-修订'),
+      ],
+    );
+  });
+
+  test('编辑重发首条用户消息：默认标题随新首句更新，手动改名后保留自定义标题', () async {
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答1'));
+    await controller().send('最初问题');
+    final conversationId = activeConversation()!;
+    final initial = await threadOf(conversationId);
+    expect(initial.conversation.title, '最初问题');
+    final firstUser = dialogueOf(initial.branch).first;
+
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答2'));
+    await controller().editAndResend(
+      targetMessageId: firstUser.id,
+      text: '更新后的首句',
+    );
+    final afterDefaultTitle = await threadOf(conversationId);
+    expect(afterDefaultTitle.conversation.title, '更新后的首句');
+    expect(dialogueOf(afterDefaultTitle.branch).first.parentId, isNull);
+
+    // 手动重命名会话后，再次编辑首条消息不覆盖自定义标题。
+    final repo = await container.read(conversationRepositoryProvider.future);
+    await repo.renameConversation(conversationId, '我的自定义标题');
+    final secondRoot = dialogueOf(afterDefaultTitle.branch).first;
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答3'));
+    await controller().editAndResend(
+      targetMessageId: secondRoot.id,
+      text: '第三次修改首句',
+    );
+    final afterCustomTitle = await threadOf(conversationId);
+    expect(afterCustomTitle.conversation.title, '我的自定义标题');
+  });
+
+  test('编辑重发：保留原附件并可追加新附件，目标不在当前分支时报错', () async {
+    final storage = await container.read(attachmentStorageProvider.future);
+    final firstImage = await storage.save(
+      name: 'a.png',
+      mimeType: 'image/png',
+      kind: AttachmentKind.image,
+      bytes: const [1, 2, 3],
+    );
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答1'));
+    await controller().send('看图', attachments: [firstImage]);
+    final conversationId = activeConversation()!;
+    final before = await threadOf(conversationId);
+    final firstUser = dialogueOf(before.branch).first;
+    final storedFirst = (await (await container.read(
+      conversationRepositoryProvider.future,
+    )).availableAttachmentsFor(conversationId)).single;
+
+    final secondImage = await storage.save(
+      name: 'b.png',
+      mimeType: 'image/png',
+      kind: AttachmentKind.image,
+      bytes: const [4, 5, 6],
+    );
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答2'));
+    await controller().editAndResend(
+      targetMessageId: firstUser.id,
+      text: '看两张图',
+      attachments: [storedFirst, secondImage],
+    );
+    final after = await threadOf(conversationId);
+    final editedUser = dialogueOf(after.branch).first;
+    final imageIds = editedUser.parts
+        .whereType<ImagePart>()
+        .map((p) => p.attachmentId)
+        .toList();
+    expect(imageIds, [storedFirst.id, secondImage.id]);
+
+    // 原 firstUser 已退出当前分支，再次以它为目标编辑重发应抛出 OperationFailure。
+    await expectLater(
+      () => controller().editAndResend(
+        targetMessageId: firstUser.id,
+        text: '不可能成功',
+      ),
+      throwsA(isA<OperationFailure>()),
+    );
+  });
+
   test('复制会话：副本保留全部消息与分支，原会话不变', () async {
     fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('回答'));
     await controller().send('问题');
