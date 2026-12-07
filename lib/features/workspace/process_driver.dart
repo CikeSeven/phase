@@ -51,7 +51,7 @@ class PigeonProcessDriver implements ProcessDriver, LinuxProcessFlutterApi {
       AppLogger.error('Linux 进程通道调用失败: ${error.code}', error);
       throw const WorkspaceFailure(
         'processUnavailable',
-        'Linux 进程操作失败，请检查环境和任务通知权限',
+        'Linux 进程操作失败，请检查工作区运行环境后重试',
       );
     } on MissingPluginException {
       throw const WorkspaceFailure('unsupported', '此设备未提供 Linux 运行能力');

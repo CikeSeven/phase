@@ -59,7 +59,7 @@ class ChatMessage {
       TextPart() => part.text.isNotEmpty,
       ReasoningPart() => part.publicText.isNotEmpty,
       ImagePart() || DocumentPart() => true,
-      ToolCallPart() || ToolResultPart() => true,
+      ToolCallPart() || ToolResultPart() || IncompleteToolCallPart() => true,
       ProviderPart() || RuntimeContextPart() => false,
     },
   );

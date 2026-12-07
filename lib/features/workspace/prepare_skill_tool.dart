@@ -66,7 +66,7 @@ class PrepareSkillTool extends Tool {
           'revision': skill.revision,
           'executionPath': path,
           'executed': false,
-          'instruction': '资源是工作副本，脚本需使用 shell 显式调用解释器；缺失依赖不会自动安装',
+          'instruction': '资源已复制到工作目录，脚本需通过 shell 调用解释器执行',
         }),
       );
     } on StorageFailure {

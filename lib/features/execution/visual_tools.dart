@@ -44,6 +44,7 @@ class VisualTool extends Tool {
     'properties': {
       if (!_capture) ...{
         'packageName': {'type': 'string', 'description': '当前前台的目标应用包名'},
+        'description': toolDescriptionSchemaProperty,
         'coordinateSpace': {
           'type': 'string',
           'enum': ['screen_pixels', 'image_pixels'],
@@ -89,7 +90,7 @@ class VisualTool extends Tool {
   @override
   String describeAction(Map<String, dynamic> arguments) => _capture
       ? '读取手机当前前台页面的截图并发送给所选模型'
-      : '在 ${arguments['packageName']} 执行 ${(arguments['actions'] as List?)?.length ?? 0} 步手势（${arguments['coordinateSpace'] == 'image_pixels' ? '图片' : '屏幕'}像素坐标；中断不撤销已执行操作）';
+      : '在 ${arguments['packageName']} 执行 ${(arguments['actions'] as List?)?.length ?? 0} 步手势（${arguments['coordinateSpace'] == 'image_pixels' ? '图片' : '屏幕'}像素坐标）';
 
   @override
   String? validateArguments(Map<String, dynamic> arguments) {
@@ -129,11 +130,11 @@ class VisualTool extends Tool {
         runId: context.runId,
         toolCallId: context.toolCallId,
         action: action,
-        arguments: arguments,
+        arguments: stripToolDescription(arguments),
         target: _capture
             ? ExecutionTarget()
             : ExecutionTarget(packageName: arguments['packageName'] as String?),
-        timeoutMs: _capture ? 10000 : 30000,
+        timeoutMs: _capture ? 20000 : 30000,
       ),
       cancellation,
       onProgress: (event) => onProgress?.call(event.payload),
@@ -196,7 +197,29 @@ Future<ToolOutcome> visualResultOutcome(
       ids.add(saved.id);
     }
     final reason = details['reason'];
-    if (reason is String) details['reason'] = visualReason(reason);
+    if (reason is String && reason.isNotEmpty) {
+      details['reason'] = visualReason(reason);
+    } else if (result.status == ExecutionStatus.failed &&
+        !cancellation.isCancelled) {
+      final errorCode = result.error;
+      details['reason'] = errorCode == null
+          ? '未能完成视觉操作，请重试'
+          : switch (errorCode) {
+              ChannelError.timeout => visualReason('timeout'),
+              ChannelError.permissionRequired => ExecutionFailure(
+                ExecutionFailureCode.permissionRequired,
+              ).userMessage,
+              ChannelError.targetChanged => visualReason('targetChanged'),
+              ChannelError.invalidArguments => visualReason('invalidArguments'),
+              ChannelError.unavailable => ExecutionFailure(
+                ExecutionFailureCode.unavailable,
+              ).userMessage,
+              ChannelError.cancelled => visualReason('cancelled'),
+              ChannelError.executionFailed => ExecutionFailure(
+                ExecutionFailureCode.executionFailed,
+              ).userMessage,
+            };
+    }
     final observationError = details['observationError'];
     if (observationError is String) {
       details['observationError'] = visualReason(observationError);
@@ -213,9 +236,7 @@ Future<ToolOutcome> visualResultOutcome(
       errorCode: result.error?.name,
     );
   } on ToolCancelled {
-    return ToolOutcome.cancelled(
-      jsonEncode({...details, 'reason': '任务已停止，已派发手势不代表已撤销'}),
-    );
+    return ToolOutcome.cancelled(jsonEncode({...details, 'reason': '任务已停止'}));
   } on FileSystemException {
     return _observationFailure(
       captureRequired,
@@ -319,10 +340,17 @@ String visualReason(String reason) => switch (reason) {
   'screenshotGeometryMismatch' => '截图尺寸与窗口不一致，无法可靠映射坐标',
   'screenshotTooLarge' => '截图超过 4MB，未发送图片',
   'screenshotFailed' => '未能取得窗口截图，请重新观察',
+  'screenshotStorage' => '无法创建或读取截图临时文件',
+  'uiAutomationOccupied' => '系统界面树服务已被其他自动化应用占用；可改用截图与手势、虚拟屏，或在「执行与权限」中开启无障碍服务',
+  'uiAutomationUnavailable' => '无法连接系统界面观察服务，请检查是否有其他自动化工具占用',
+  'deviceUnavailable' => '特权执行服务暂不可用，请检查 Root / Shizuku 服务与授权状态',
+  'systemOperationDenied' => 'Android 系统拒绝了该操作',
+  'permissionRequired' => '缺少所需执行权限，请在「执行与权限」中检查 Root、Shizuku 或无障碍状态',
+  'launchDenied' => 'Android 系统拒绝启动目标应用',
   'unavailable' => '当前没有可观察的目标窗口',
   'invalidArguments' => '手势参数或坐标无效，未继续执行',
-  'cancelled' => '任务已停止，已派发的手势不代表已撤销',
-  'timeout' => '手势组合或截图超时，后续步骤未执行',
+  'cancelled' => '任务已停止',
+  'timeout' => '手势组合或截图超时',
   _ => reason,
 };
 

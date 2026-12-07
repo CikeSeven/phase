@@ -18,6 +18,7 @@ import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/token_usage.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
+import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
@@ -28,6 +29,7 @@ import '../../execution/execution_api.g.dart';
 import '../../execution/task_activity.dart';
 import '../../tools/agent_loop.dart';
 import '../../tools/tool.dart';
+import '../../tools/tool_presentation.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
 import '../context/chat_context_coordinator.dart';
@@ -35,6 +37,8 @@ import '../context/context_builder.dart';
 import '../context/context_configuration.dart';
 import '../context/context_meter.dart';
 import '../model_retry.dart';
+import '../streaming_tool_argument_scanner.dart';
+import '../streaming_tool_call.dart';
 import 'chat_run_update.dart';
 import 'chat_tool_runtime.dart';
 
@@ -128,6 +132,9 @@ class ModelTurnRunner {
   ProviderError? _streamError;
   bool _acceptingChunks = false;
   final List<_LivePart> _liveParts = [];
+  List<MessagePart> _cachedDisplayParts = const [];
+  int _displayPartsRevision = 0;
+  int _publishedPartsRevision = -1;
   bool _stoppedManually = false;
   List<MessagePart> _turnParts = const [];
   TokenUsage? _turnUsage;
@@ -216,6 +223,9 @@ class ModelTurnRunner {
     _turnParts = const [];
     _attachments = const {};
     _liveParts.clear();
+    _cachedDisplayParts = const [];
+    _displayPartsRevision = 0;
+    _publishedPartsRevision = -1;
   }
 
   /// 每次模型尝试沿当前分支保存，失败说明与后续重试按发生顺序保留。
@@ -261,6 +271,9 @@ class ModelTurnRunner {
     await repository.appendMessage(assistantMessage);
 
     _liveParts.clear();
+    _cachedDisplayParts = const [];
+    _displayPartsRevision = 0;
+    _publishedPartsRevision = -1;
     _execution.updateActivity(
       run.id,
       _execution.activityFor(run.id).waitForResponse(),
@@ -280,142 +293,154 @@ class ModelTurnRunner {
     );
 
     try {
-      if (!isCancelled) {
-        await _consume(provider, request);
+      try {
+        if (!isCancelled) {
+          await _consume(provider, request);
+        }
+      } finally {
+        _finishThinking();
+        _flushTimer?.cancel();
+        _flushTimer = null;
+        await _pendingFlush;
+        _publishImmediately();
       }
-    } finally {
-      _finishThinking();
-      _flushTimer?.cancel();
-      _flushTimer = null;
-      await _pendingFlush;
-      _publishImmediately();
-      _observe(ChatStreamingFinished(_run.id, _run.conversationId));
-      _streamingMessageId = null;
-    }
-    if (_flushFailure case final error?) {
-      await _requests.interruptPending(
-        runId: run.id,
-        errorCode: 'storageError',
-      );
-      throw error;
-    }
+      if (_flushFailure case final error?) {
+        await _requests.interruptPending(
+          runId: run.id,
+          errorCode: 'storageError',
+        );
+        throw error;
+      }
 
-    final parts = _partsFromLive(_liveParts);
-    final toolCalls = _toolCallsFromLive();
-    final failure =
-        _streamError ??
-        (!_responseComplete &&
-                !isCancelled &&
-                (parts.isNotEmpty || toolCalls.isNotEmpty)
-            ? const ProviderError(
-                ProviderErrorCategory.incompleteResponse,
-                'incomplete response',
-              )
-            : null);
-    _streamError = failure;
-    _turnThinkingDurationMs = _currentThinkingDurationMs;
+      final parts = _persistablePartsFromLive(_liveParts);
+      final toolCalls = _toolCallsFromLive();
+      final failure =
+          _streamError ??
+          (!_responseComplete &&
+                  !isCancelled &&
+                  (parts.isNotEmpty || toolCalls.isNotEmpty)
+              ? const ProviderError(
+                  ProviderErrorCategory.incompleteResponse,
+                  'incomplete response',
+                )
+              : null);
+      _streamError = failure;
+      _turnThinkingDurationMs = _currentThinkingDurationMs;
 
-    if (_stoppedManually || isCancelled) {
-      // 停止保留已收内容；未执行的调用不再进入调度。
-      _turnParts = parts;
-      await _settleAttempt(ModelRequestStatus.cancelled, () async {
-        await repository.updateMessage(
+      if (_stoppedManually || isCancelled) {
+        // 停止保留已收内容与未完成工具提示；未执行的调用不落入 tool_calls 表也不调度。
+        final cancelledParts = _incompletePartsFromLive(
+          _liveParts,
+          IncompleteToolCallReason.cancelled,
+        );
+        _turnParts = cancelledParts;
+        await _settleAttempt(ModelRequestStatus.cancelled, () async {
+          await repository.updateMessage(
+            messageId: assistantMessage.id,
+            parts: cancelledParts,
+            status: MessageStatus.cancelled,
+            thinkingDurationMs: _turnThinkingDurationMs,
+          );
+        });
+        return StreamedTurn(
           messageId: assistantMessage.id,
-          parts: parts,
-          status: MessageStatus.cancelled,
+          parts: _turnParts,
+          toolCalls: const [],
+          cancelled: true,
+        );
+      }
+
+      if (failure != null) {
+        // 流内错误与连接错误都保留已收内容与未完成工具提示，按失败收口。
+        final interruptedParts = _incompletePartsFromLive(
+          _liveParts,
+          IncompleteToolCallReason.interrupted,
+        );
+        _turnFailure = switch (failure.category) {
+          ProviderErrorCategory.contextLimit => RunFinishReason.contextLimit,
+          ProviderErrorCategory.emptyResponse => RunFinishReason.emptyResponse,
+          _ => RunFinishReason.modelError,
+        };
+        return await _failAttempt(
+          assistantMessage: assistantMessage,
+          parts: interruptedParts,
+          errorText: failure.displayMessage(apiKey: apiKey),
+        );
+      }
+
+      if (parts.isEmpty && toolCalls.isEmpty) {
+        // 没有正文或工具调用的响应按可重试的空响应收口。
+        const error = ProviderError(
+          ProviderErrorCategory.emptyResponse,
+          '服务商返回了空响应，请检查模型名称与推理等级设置',
+        );
+        _streamError = error;
+        _turnFailure = RunFinishReason.emptyResponse;
+        return await _failAttempt(
+          assistantMessage: assistantMessage,
+          parts: const [],
+          errorText: error.message,
+        );
+      }
+
+      final records = [
+        for (final call in toolCalls)
+          ToolCallRecord(
+            id: call.recordId!,
+            runId: run.id,
+            assistantMessageId: assistantMessage.id,
+            providerCallId: call.callId,
+            toolName: call.toolName,
+            source: _tools.registry.byName(call.toolName)?.source,
+            arguments: call.arguments,
+            providerData: call.providerData,
+            target: _tools.registry
+                .byName(call.toolName)
+                ?.describeAction(call.arguments),
+            channel: _tools.channelFor(call.toolName, call.arguments),
+            defaultPolicy:
+                _tools.registry.byName(call.toolName)?.defaultPolicy ??
+                ToolPolicy.deny,
+            status: call.argumentsError == null
+                ? ToolCallStatus.prepared
+                : ToolCallStatus.failed,
+            result: call.argumentsError,
+            errorCode: call.argumentsError == null ? null : 'invalidArguments',
+            createdAt: DateTime.now(),
+            finishedAt: call.argumentsError == null ? null : DateTime.now(),
+          ),
+      ];
+      var callIndex = 0;
+      _turnParts = [
+        for (final part in _liveParts)
+          if (part.kind == PartKind.toolCall)
+            ToolCallPart(
+              toolCallId: records[callIndex++].id,
+              providerData: part.providerData,
+            )
+          else if (part.kind != PartKind.provider &&
+              (part.buffer.isNotEmpty || part.providerData != null))
+            part.toPart(),
+      ];
+      await _settleAttempt(ModelRequestStatus.completed, () async {
+        await repository.completeToolTurn(
+          messageId: assistantMessage.id,
+          runId: run.id,
+          parts: _turnParts,
+          calls: records,
           thinkingDurationMs: _turnThinkingDurationMs,
         );
       });
       return StreamedTurn(
         messageId: assistantMessage.id,
         parts: _turnParts,
-        toolCalls: const [],
-        cancelled: true,
+        toolCalls: toolCalls,
       );
+    } finally {
+      // 在落库事务提交后再撤掉流式投影，避免流式工具卡片与正式卡片切换时出现空窗闪烁。
+      _observe(ChatStreamingFinished(_run.id, _run.conversationId));
+      _streamingMessageId = null;
     }
-
-    if (failure != null) {
-      // 流内错误与连接错误都保留已收内容，按失败收口。
-      _turnFailure = switch (failure.category) {
-        ProviderErrorCategory.contextLimit => RunFinishReason.contextLimit,
-        ProviderErrorCategory.emptyResponse => RunFinishReason.emptyResponse,
-        _ => RunFinishReason.modelError,
-      };
-      return _failAttempt(
-        assistantMessage: assistantMessage,
-        parts: parts,
-        errorText: failure.displayMessage(apiKey: apiKey),
-      );
-    }
-
-    if (parts.isEmpty && toolCalls.isEmpty) {
-      // 没有正文或工具调用的响应按可重试的空响应收口。
-      const error = ProviderError(
-        ProviderErrorCategory.emptyResponse,
-        '服务商返回了空响应，请检查模型名称与推理等级设置',
-      );
-      _streamError = error;
-      _turnFailure = RunFinishReason.emptyResponse;
-      return _failAttempt(
-        assistantMessage: assistantMessage,
-        parts: const [],
-        errorText: error.message,
-      );
-    }
-
-    final records = [
-      for (final call in toolCalls)
-        ToolCallRecord(
-          id: call.recordId!,
-          runId: run.id,
-          assistantMessageId: assistantMessage.id,
-          providerCallId: call.callId,
-          toolName: call.toolName,
-          source: _tools.registry.byName(call.toolName)?.source,
-          arguments: call.arguments,
-          providerData: call.providerData,
-          target: _tools.registry
-              .byName(call.toolName)
-              ?.describeAction(call.arguments),
-          channel: _tools.channelFor(call.toolName, call.arguments),
-          defaultPolicy:
-              _tools.registry.byName(call.toolName)?.defaultPolicy ??
-              ToolPolicy.deny,
-          status: call.argumentsError == null
-              ? ToolCallStatus.prepared
-              : ToolCallStatus.failed,
-          result: call.argumentsError,
-          errorCode: call.argumentsError == null ? null : 'invalidArguments',
-          createdAt: DateTime.now(),
-          finishedAt: call.argumentsError == null ? null : DateTime.now(),
-        ),
-    ];
-    var callIndex = 0;
-    _turnParts = [
-      for (final part in _liveParts)
-        if (part.kind == PartKind.toolCall)
-          ToolCallPart(
-            toolCallId: records[callIndex++].id,
-            providerData: part.providerData,
-          )
-        else if (part.kind != PartKind.provider &&
-            (part.buffer.isNotEmpty || part.providerData != null))
-          part.toPart(),
-    ];
-    await _settleAttempt(ModelRequestStatus.completed, () async {
-      await repository.completeToolTurn(
-        messageId: assistantMessage.id,
-        runId: run.id,
-        parts: _turnParts,
-        calls: records,
-        thinkingDurationMs: _turnThinkingDurationMs,
-      );
-    });
-    return StreamedTurn(
-      messageId: assistantMessage.id,
-      parts: _turnParts,
-      toolCalls: toolCalls,
-    );
   }
 
   /// 回答与失败提示在请求终态事务中一起保存；系统提示继续进入后续上下文。
@@ -631,7 +656,14 @@ class ModelTurnRunner {
               ),
         );
       }
-      await waitForModelRetry(delay, _cancellation);
+      // 传输类超时/断连在回到前台或网络恢复时立即唤醒重试；限流等服务端退避仍遵守间隔。
+      final wakeSignal =
+          error.category == ProviderErrorCategory.network ||
+              error.category == ProviderErrorCategory.timeout ||
+              error.category == ProviderErrorCategory.incompleteResponse
+          ? _execution.resumeWakeStream()
+          : null;
+      await waitForModelRetry(delay, _cancellation, wakeSignal: wakeSignal);
       if (isCancelled) return turn;
       _observe(
         ChatRetryChanged(
@@ -734,7 +766,7 @@ class ModelTurnRunner {
           arguments: parsed.arguments,
           argumentsError: parsed.error,
           providerData: part.providerData,
-          recordId: generateId(),
+          recordId: part.recordId ?? generateId(),
         ),
       );
     }
@@ -767,32 +799,51 @@ class ModelTurnRunner {
       case PartStart():
         if (chunk.kind == PartKind.toolCall) {
           _finishThinking();
-          _liveParts.add(_LivePart.toolCall(chunk.partId));
+          _livePart(chunk.partId, PartKind.toolCall);
         } else if (chunk.kind == PartKind.provider) {
-          _liveParts.add(_LivePart.provider(chunk.partId));
+          _livePart(chunk.partId, PartKind.provider);
         } else {
-          final part = _LivePart(chunk.partId, chunk.kind);
+          final part = _livePart(chunk.partId, chunk.kind);
           if (chunk.initialContent?.isNotEmpty == true) {
             part.buffer.write(chunk.initialContent);
             _markProgress(part);
+            _displayPartsRevision++;
           }
-          _liveParts.add(part);
         }
       case TextDelta():
         _livePart(chunk.partId, PartKind.text).buffer.write(chunk.text);
-        if (chunk.text.isNotEmpty) _finishThinking();
+        if (chunk.text.isNotEmpty) {
+          _finishThinking();
+          _displayPartsRevision++;
+        }
       case ReasoningDelta():
         final part = _livePart(chunk.partId, PartKind.reasoning);
         part.buffer.write(chunk.text);
-        if (chunk.text.isNotEmpty) _markProgress(part);
+        if (chunk.text.isNotEmpty) {
+          _markProgress(part);
+          _displayPartsRevision++;
+        }
       case ToolCallDelta():
         _finishThinking();
         final part = _livePart(chunk.partId, PartKind.toolCall);
         part.callId = chunk.callId ?? part.callId;
-        part.toolName = chunk.toolName ?? part.toolName;
-        // 参数片段只累积；完整响应结束后才解析，不逐段解析。
-        if (chunk.argumentsFragment != null) {
-          part.buffer.write(chunk.argumentsFragment);
+        if (chunk.toolName case final String name when name.isNotEmpty) {
+          if (part.toolName != name) {
+            part.toolName = name;
+            final source = _tools.registry.byName(name)?.source;
+            part.isMcp = source?.kind == ToolSourceKind.mcp;
+            part.displayLabel = part.isMcp ? source!.originalName : null;
+            _displayPartsRevision++;
+          }
+        }
+        if (chunk.providerData != null) {
+          part.providerData = {...?part.providerData, ...chunk.providerData!};
+        }
+        // 参数片段累积并仅做轻量展示扫描；完整响应结束后才做最终 JSON 解析。
+        if (chunk.argumentsFragment case final String fragment
+            when fragment.isNotEmpty) {
+          part.buffer.write(fragment);
+          part.scanner?.addFragment(fragment);
         }
       case PartEnd():
         final part = _liveParts.where((entry) => entry.partId == chunk.partId);
@@ -804,6 +855,7 @@ class ModelTurnRunner {
               ..clear()
               ..write(text);
             if (text.isNotEmpty) _finishThinking();
+            _displayPartsRevision++;
           case ReasoningPart(:final publicText, :final providerData):
             part.first.buffer
               ..clear()
@@ -811,10 +863,12 @@ class ModelTurnRunner {
             part.first.providerData = providerData ?? part.first.providerData;
             if (publicText.isNotEmpty) _markProgress(part.first);
             part.first.finishThinking();
+            _displayPartsRevision++;
           case ToolCallPart(:final toolCallId, :final providerData):
             // 协议收口的调用 id 是回填配对的依据。
             part.first.callId = toolCallId;
             part.first.providerData = providerData ?? part.first.providerData;
+            part.first.toolEnded = true;
           default:
             break;
         }
@@ -849,7 +903,11 @@ class ModelTurnRunner {
     for (final part in _liveParts) {
       if (part.partId == partId) return part;
     }
-    final part = _LivePart(partId, kind);
+    final part = switch (kind) {
+      PartKind.toolCall => _LivePart.toolCall(partId),
+      PartKind.provider => _LivePart.provider(partId),
+      _ => _LivePart(partId, kind),
+    };
     _liveParts.add(part);
     return part;
   }
@@ -869,7 +927,10 @@ class ModelTurnRunner {
 
   void _finishThinking() {
     for (final part in _liveParts) {
-      part.finishThinking();
+      if (part.thinkingStartedAt != null && part.thinkingDurationMs == null) {
+        part.finishThinking();
+        _displayPartsRevision++;
+      }
     }
   }
 
@@ -891,16 +952,26 @@ class ModelTurnRunner {
   void _publishNow() {
     _publishTimer = null;
     if (_liveParts.isEmpty) return;
+    final streamingTools = _streamingToolCallsFromLive(_liveParts);
+    if (_publishedPartsRevision != _displayPartsRevision) {
+      _cachedDisplayParts = _displayPartsFromLive(_liveParts);
+      _publishedPartsRevision = _displayPartsRevision;
+    }
     _observe(
       ChatStreamingChanged(
         _run.id,
         _run.conversationId,
-        _partsFromLive(_liveParts),
+        _cachedDisplayParts,
+        streamingToolCalls: streamingTools,
       ),
     );
     final runId = _run.id;
     if (isCancelled) return;
-    final visible = _liveParts.where((part) => part.buffer.isNotEmpty);
+    final visible = _liveParts.where(
+      (part) => part.kind == PartKind.toolCall
+          ? (part.toolName?.isNotEmpty == true)
+          : part.buffer.isNotEmpty,
+    );
     final last = visible.lastOrNull;
     final phase = switch (last?.kind) {
       PartKind.reasoning => TaskPanelPhase.thinking,
@@ -924,6 +995,9 @@ class ModelTurnRunner {
             text: part.buffer.toString(),
           ),
     ];
+    final activeStreamingTool = last?.kind == PartKind.toolCall
+        ? streamingTools[last!.recordId]
+        : null;
     _execution.updateActivity(
       runId,
       activity
@@ -933,11 +1007,24 @@ class ModelTurnRunner {
             status: switch (phase) {
               TaskPanelPhase.thinking => '正在思考',
               TaskPanelPhase.responding => '正在回复',
-              TaskPanelPhase.preparingTool => '正在准备工具调用',
+              TaskPanelPhase.preparingTool => _preparingToolStatus(
+                activeStreamingTool,
+              ),
               _ => activity.waitingStatus,
             },
           ),
     );
+  }
+
+  static String _preparingToolStatus(StreamingToolCall? call) {
+    if (call == null) return '正在准备工具调用';
+    final base = call.description != null
+        ? '准备${call.description}'
+        : StreamingToolCall.isCommandTool(call.toolName)
+        ? '准备执行命令'
+        : '准备${call.displayLabel ?? ToolPresentation.toolLabel(call.toolName)}';
+    final metric = call.progressMetric;
+    return metric == null ? base : '$base · $metric';
   }
 
   /// 收口前把最后一批增量立即发布，界面不会停在半句话上。
@@ -951,7 +1038,7 @@ class ModelTurnRunner {
     _flushTimer = null;
     final messageId = _streamingMessageId;
     if (messageId == null) return;
-    final parts = _partsFromLive(_liveParts);
+    final parts = _persistablePartsFromLive(_liveParts);
     final thinkingDuration = _currentThinkingDurationMs;
     final requestId = _requestId;
     final usage = _turnUsage;
@@ -985,20 +1072,36 @@ class ModelTurnRunner {
 
 /// 流式期间的块缓冲；落库时转换成正式 Part。
 class _LivePart {
-  _LivePart(this.partId, this.kind);
+  _LivePart(this.partId, this.kind)
+    : recordId = null,
+      toolStartedAt = null,
+      scanner = null;
 
   _LivePart.toolCall(this.partId)
     : kind = PartKind.toolCall,
+      recordId = generateId(),
+      toolStartedAt = DateTime.now(),
+      scanner = StreamingToolArgumentScanner(),
       callId = null,
       toolName = null;
 
-  _LivePart.provider(this.partId) : kind = PartKind.provider;
+  _LivePart.provider(this.partId)
+    : kind = PartKind.provider,
+      recordId = null,
+      toolStartedAt = null,
+      scanner = null;
 
   final String partId;
   final PartKind kind;
+  final String? recordId;
+  final DateTime? toolStartedAt;
+  final StreamingToolArgumentScanner? scanner;
   final StringBuffer buffer = StringBuffer();
   String? callId;
   String? toolName;
+  String? displayLabel;
+  bool isMcp = false;
+  bool toolEnded = false;
   DateTime? thinkingStartedAt;
   int? thinkingDurationMs;
 
@@ -1016,6 +1119,35 @@ class _LivePart {
   /// 协议块收口时带回来的状态：思考签名、加密推理、工具签名等。
   /// 它必须落在消息里，否则下一轮无法原样回传（design 第五部分 §4.3）。
   Map<String, dynamic>? providerData;
+
+  StreamingToolCall? toStreamingToolCall({required bool isActive}) {
+    final name = toolName;
+    final id = recordId;
+    if (kind != PartKind.toolCall ||
+        name == null ||
+        name.isEmpty ||
+        id == null) {
+      return null;
+    }
+    final preview =
+        scanner?.snapshot(toolName: name, isMcp: isMcp) ??
+        const StreamingToolArgumentPreview();
+    return StreamingToolCall(
+      id: id,
+      partId: partId,
+      toolName: name,
+      startedAt: toolStartedAt ?? DateTime.now(),
+      displayLabel: displayLabel,
+      isMcp: isMcp,
+      description: preview.description,
+      target: preview.target,
+      lineCount: preview.lineCount,
+      charCount: preview.charCount,
+      rawBytes: preview.rawBytes,
+      previewText: preview.previewText,
+      isActive: isActive,
+    );
+  }
 
   MessagePart toPart() {
     final text = buffer.toString();
@@ -1035,11 +1167,8 @@ class _LivePart {
   }
 }
 
-/// 把流式缓冲转成消息内容块；空块不进入结果。
-///
-/// 只有协议状态的块（redacted thinking、只带回加密载荷的推理）也算内容：
-/// 它们没有可展示的文本，但缺了就没法回传。
-List<MessagePart> _partsFromLive(List<_LivePart> liveParts) {
+/// 流式节流落库用的内容块：过滤尚未收口的工具块，避免数据库写入无记录引用。
+List<MessagePart> _persistablePartsFromLive(List<_LivePart> liveParts) {
   return [
     for (final part in liveParts)
       if (part.kind != PartKind.toolCall &&
@@ -1047,4 +1176,70 @@ List<MessagePart> _partsFromLive(List<_LivePart> liveParts) {
           (part.buffer.isNotEmpty || part.providerData != null))
         part.toPart(),
   ];
+}
+
+/// 流式界面投影用的内容块：已收到工具名的工具调用以预分配 ID 保留在原位。
+List<MessagePart> _displayPartsFromLive(List<_LivePart> liveParts) {
+  return [
+    for (final part in liveParts)
+      if (part.kind == PartKind.toolCall &&
+          part.toolName?.isNotEmpty == true &&
+          part.recordId != null)
+        ToolCallPart(
+          toolCallId: part.recordId!,
+          providerData: part.providerData,
+        )
+      else if (part.kind != PartKind.toolCall &&
+          part.kind != PartKind.provider &&
+          (part.buffer.isNotEmpty || part.providerData != null))
+        part.toPart(),
+  ];
+}
+
+/// 生成当前所有已收到工具名的流式工具快照；仅最后一个未结束的块保持活跃态。
+Map<String, StreamingToolCall> _streamingToolCallsFromLive(
+  List<_LivePart> liveParts,
+) {
+  var lastVisibleIndex = -1;
+  for (var i = 0; i < liveParts.length; i++) {
+    final part = liveParts[i];
+    final hasContent = switch (part.kind) {
+      PartKind.toolCall => part.toolName?.isNotEmpty == true,
+      PartKind.text || PartKind.reasoning => part.buffer.isNotEmpty,
+      PartKind.provider => false,
+    };
+    if (hasContent) lastVisibleIndex = i;
+  }
+  final calls = <String, StreamingToolCall>{};
+  for (var i = 0; i < liveParts.length; i++) {
+    final part = liveParts[i];
+    if (part.kind != PartKind.toolCall) continue;
+    final snapshot = part.toStreamingToolCall(
+      isActive: !part.toolEnded && i == lastVisibleIndex,
+    );
+    if (snapshot != null) {
+      calls[snapshot.id] = snapshot;
+    }
+  }
+  return calls;
+}
+
+/// 取消或中断收口用的内容块：保留正文/思考，并把已出现的未完成工具固化为轻量痕迹。
+List<MessagePart> _incompletePartsFromLive(
+  List<_LivePart> liveParts,
+  IncompleteToolCallReason reason,
+) {
+  final result = <MessagePart>[];
+  for (final part in liveParts) {
+    if (part.kind == PartKind.toolCall) {
+      final snapshot = part.toStreamingToolCall(isActive: false);
+      if (snapshot != null) {
+        result.add(snapshot.toIncompletePart(reason));
+      }
+    } else if (part.kind != PartKind.provider &&
+        (part.buffer.isNotEmpty || part.providerData != null)) {
+      result.add(part.toPart());
+    }
+  }
+  return result;
 }

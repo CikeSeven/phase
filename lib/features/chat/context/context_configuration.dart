@@ -45,11 +45,11 @@ List<RuntimeContextPart> contextRuntimeParts(RunConfiguration config) {
       '${config.workspace == null ? '当前没有会话工作区。' : workspacePrompt(config.workspace)}'
           '${_androidShellContext(config)}'
           '${config.enabledTools.contains('root_display')
-              ? '\n已启用 Root 虚拟屏控制。'
+              ? '\n已启用 Root 虚拟屏控制（root_display，可在独立虚拟屏操作，与主屏应用操作共存）。'
               : config.enabledTools.contains('shizuku_display')
-              ? '\n已启用 Shizuku 虚拟屏控制。'
+              ? '\n已启用 Shizuku 虚拟屏控制（shizuku_display，可在独立虚拟屏操作，与主屏应用操作共存）。'
               : '\n未开放虚拟屏控制。'}'
-          '${executionScopePrompt(config.executionScope, toolExecution: config.enabledTools.isNotEmpty, applicationOperations: config.enabledTools.any(applicationOperationTools.contains))}',
+          '${executionScopePrompt(config.executionScope, toolExecution: config.enabledTools.isNotEmpty, applicationOperations: config.enabledTools.any(applicationOperationTools.contains), virtualDisplay: config.enabledTools.any(virtualDisplayTools.contains))}',
     ),
     section(
       'skills',

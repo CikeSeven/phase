@@ -40,6 +40,7 @@ class ReadHistoryTool extends Tool {
     'type': 'object',
     'properties': {
       'sourceId': {'type': 'string'},
+      'description': toolDescriptionSchemaProperty,
       'cursor': {'type': 'string'},
       'maxBytes': {'type': 'integer', 'minimum': 512, 'maximum': 8192},
     },
@@ -85,6 +86,18 @@ class ReadHistoryTool extends Tool {
               ) => {'attachmentId': attachmentId},
               ToolCallPart(:final toolCallId) ||
               ToolResultPart(:final toolCallId) => {'sourceId': toolCallId},
+              IncompleteToolCallPart(
+                :final toolName,
+                :final reason,
+                :final description,
+                :final target,
+              ) =>
+                {
+                  'tool': toolName,
+                  'status': reason.name,
+                  'description': ?description,
+                  'target': ?target,
+                },
               ProviderPart() => const <String, dynamic>{},
             },
         ],

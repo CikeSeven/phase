@@ -10,10 +10,16 @@ import '../../data/models/web_search_result.dart';
 
 /// 巧月网页搜索与网页抓取工具面板（严格对照 Tools-Web 规格）。
 class WebToolResultView extends StatelessWidget {
-  const WebToolResultView({this.search, this.fetch, super.key});
+  const WebToolResultView({
+    this.search,
+    this.fetch,
+    this.queries = const [],
+    super.key,
+  });
 
   final WebSearchResult? search;
   final WebFetchResult? fetch;
+  final List<String> queries;
 
   String _time(DateTime value) {
     final time = value.toLocal();
@@ -40,6 +46,9 @@ class WebToolResultView extends StatelessWidget {
     final qy = context.qy;
     final result = search;
     final page = fetch;
+    final effectiveQueries = queries.isNotEmpty
+        ? queries
+        : (result?.queries ?? const <String>[]);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -53,18 +62,39 @@ class WebToolResultView extends StatelessWidget {
               borderRadius: AppRadius.tagAll,
             ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(LucideIcons.search, size: 14, color: qy.ink2),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(LucideIcons.search, size: 14, color: qy.ink2),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    '${result.sources.length} 个来源 · ${_time(result.retrievedAt)}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 18 / 12,
-                      color: qy.ink2,
-                      fontFeatures: QiaoyueTypography.tabularFeatures,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (effectiveQueries.isNotEmpty) ...[
+                        Text(
+                          effectiveQueries.join('；'),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 18 / 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: qy.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                      ],
+                      Text(
+                        '${result.sources.length} 个来源 · ${_time(result.retrievedAt)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 18 / 12,
+                          color: qy.ink2,
+                          fontFeatures: QiaoyueTypography.tabularFeatures,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],

@@ -53,6 +53,7 @@ class WorkspaceSearchTool extends Tool {
         'type': 'string',
         'description': '$fileToolPathDescription 默认 .；grep 可指定文件或目录，find 指定目录',
       },
+      'description': toolDescriptionSchemaProperty,
       if (!findFiles) ...{
         'glob': {
           'type': 'string',

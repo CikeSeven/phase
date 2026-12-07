@@ -6,6 +6,7 @@ import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/models/web_search_result.dart';
 import 'application_tool_display.dart';
+import 'tool.dart';
 import 'tool_diff.dart';
 import 'tool_presentation.dart';
 
@@ -36,6 +37,10 @@ class ToolCallDisplay {
   static bool isBuiltIn(ToolCallRecord record) =>
       record.source?.kind != ToolSourceKind.mcp;
 
+  /// 内置工具调用时模型提供的简短目的；MCP 工具不解释其业务参数。
+  static String? description(ToolCallRecord record) =>
+      isBuiltIn(record) ? readToolDescription(record.arguments) : null;
+
   static String title(ToolCallRecord record) =>
       ApplicationToolDisplay.supports(record)
       ? ApplicationToolDisplay(record).title ??
@@ -50,15 +55,14 @@ class ToolCallDisplay {
                   record.arguments['action'] == 'close')
           ? null
           : appName ??
-                (record.toolName == 'capture_screen' && record.result == null
-                    ? '当前应用'
-                    : '应用名称不可用');
+                (record.toolName == 'capture_screen' ? '当前应用' : '应用名称不可用');
     }
     final args = record.arguments;
     return switch (record.toolName) {
       'wait_for_user' =>
         args['prompt'] is String ? args['prompt'] as String : null,
-      'shell' => args['command'] is String ? '\$ ${args['command']}' : null,
+      'shell' || 'android_shell' =>
+        args['command'] is String ? '\$ ${args['command']}' : null,
       'task_output' || 'task_stop' => null,
       'install_packages' => null,
       'write_file' ||
@@ -207,10 +211,11 @@ class ToolCallDisplay {
           );
       }
     }
+    final visibleArgs = isBuiltIn(record) ? stripToolDescription(args) : args;
     return ToolCallDisplay(
-      call: args.isEmpty
+      call: visibleArgs.isEmpty
           ? null
-          : const JsonEncoder.withIndent('  ').convert(args),
+          : const JsonEncoder.withIndent('  ').convert(visibleArgs),
       output: output,
     );
   }

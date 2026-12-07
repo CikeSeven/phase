@@ -142,7 +142,7 @@ class _InstallationProgressState extends State<InstallationProgress> {
             Padding(
               padding: const EdgeInsets.only(left: 4, top: 4),
               child: Text(
-                '暂时没有新进度，可能在等待网络或处理文件；这不代表已经完成，可取消后重试。',
+                '暂时没有新进度，可能在等待网络或处理文件，可取消后重试。',
                 style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
               ),
             ),

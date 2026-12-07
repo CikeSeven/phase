@@ -214,6 +214,8 @@ String conversationMarkdown(
           break;
         case ToolCallPart(:final toolCallId):
           _writeToolCall(buffer, toolCalls[toolCallId], attachmentsById);
+        case IncompleteToolCallPart():
+          _writeIncompleteToolCall(buffer, part);
         case ToolResultPart() || ProviderPart() || RuntimeContextPart():
           break;
       }
@@ -366,6 +368,30 @@ String _safeName(String title) {
       .trim();
   final runes = cleaned.runes.toList();
   return runes.length <= 40 ? cleaned : String.fromCharCodes(runes.take(40));
+}
+
+void _writeIncompleteToolCall(
+  StringBuffer buffer,
+  IncompleteToolCallPart part,
+) {
+  final label = part.displayLabel ?? ToolPresentation.toolLabel(part.toolName);
+  final status = part.reason == IncompleteToolCallReason.interrupted
+      ? '生成中断'
+      : '已取消生成';
+  final summary = (part.description ?? part.target ?? '').trim();
+  buffer
+    ..writeln('### 工具调用：$label（${part.toolName}）')
+    ..writeln()
+    ..writeln('- 状态：$status');
+  if (summary.isNotEmpty) {
+    buffer.writeln('- 说明：$summary');
+  }
+  if (part.lineCount > 0) {
+    buffer.writeln('- 已接收：${part.lineCount} 行');
+  } else if (part.charCount > 0) {
+    buffer.writeln('- 已接收：${part.charCount} 字');
+  }
+  buffer.writeln();
 }
 
 void _writeToolCall(

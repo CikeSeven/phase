@@ -174,8 +174,8 @@ void main() {
       final branch = await h.branch();
       expect(branch.last.role, ChatRole.system);
       expect(branch.last.status, MessageStatus.failed);
-      expect(branch.last.text, contains('应用已达到本次运行的 2 轮上限'));
-      expect(branch.last.text, contains('并不代表工作已完成'));
+      expect(branch.last.text, contains('应用已达到本次运行的 2 轮上限，任务已停止'));
+      expect(branch.last.text, isNot(contains('并不代表')));
       expect(branch.last.parentId, branch[branch.length - 2].id);
       expect(stored.currentMessageId, branch.last.id);
       final repository = await h.conversations();

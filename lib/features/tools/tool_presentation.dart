@@ -227,7 +227,12 @@ class ToolPresentation {
     }
     for (final entry in arguments.entries) {
       if (!seen.add(entry.key)) continue;
-      details.add(_detail(entry.key, entry.key, entry.value));
+      final label =
+          record.source?.kind != ToolSourceKind.mcp &&
+              entry.key == 'description'
+          ? '操作目的'
+          : entry.key;
+      details.add(_detail(entry.key, label, entry.value));
     }
     return details;
   }

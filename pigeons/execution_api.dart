@@ -124,6 +124,9 @@ class ExecutionCapabilities {
     this.storageAccessGranted = false,
     this.sharedStorageRoot,
     this.sharedExchangeDirectory,
+    this.rootAvailable = false,
+    this.shizukuAvailable = false,
+    this.ignoringBatteryOptimizations = true,
   });
   List<ExecutionAction> actions;
   bool notificationsAllowed;
@@ -132,6 +135,9 @@ class ExecutionCapabilities {
   bool storageAccessGranted;
   String? sharedStorageRoot;
   String? sharedExchangeDirectory;
+  bool rootAvailable;
+  bool shizukuAvailable;
+  bool ignoringBatteryOptimizations;
 }
 
 class ExecutionSession {
@@ -182,6 +188,8 @@ enum PermissionScreen {
   accessibility,
   applications,
   allFilesAccess,
+  batteryOptimization,
+  autoStart,
 }
 
 class ExecutionConfirmation {
@@ -250,8 +258,9 @@ class TaskPanelSnapshot {
 }
 
 class HostReply {
-  HostReply({this.error});
+  HostReply({this.error, this.message});
   ChannelError? error;
+  String? message;
 }
 
 @HostApi()

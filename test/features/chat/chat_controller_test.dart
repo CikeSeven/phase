@@ -734,11 +734,14 @@ void main() {
 
     chunks.add(const PartStart(partId: 'text_0', kind: PartKind.text));
     chunks.add(const TextDelta(partId: 'text_0', text: '你好'));
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
     chunks.add(const TextDelta(partId: 'text_0', text: '，我是'));
-    await Future<void>.delayed(const Duration(milliseconds: 200));
 
     // 节流写库后可见流式中间内容，状态为 streaming。
+    await waitUntil(() async {
+      final snapshot = dialogueOf((await threadOf(conversationId)).branch);
+      return snapshot.length == 2 && snapshot.last.text == '你好，我是';
+    });
     var thread = await threadOf(conversationId);
     final streamingDialogue = dialogueOf(thread.branch);
     expect(streamingDialogue, hasLength(2));

@@ -28,6 +28,7 @@ import 'tool_diff.dart';
 import 'tool_diff_view.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
+import 'tool_terminal_panel.dart';
 
 /// 包装带高亮 TextSpan 的 Text 组件，同时保留 Text.data 满足无障碍访问。
 class HighlightedCodeText extends Text {
@@ -429,7 +430,10 @@ class _ToolCardState extends State<ToolCard>
         record.toolName == 'edit_file' ||
         generatedImage;
     final headerDisplay = needsHeaderDisplay ? _ensureDisplay(record) : null;
-    final detail = ToolCallDisplay.detail(record, appName: widget.appName);
+    final description = ToolCallDisplay.description(record);
+    final detail = description == null
+        ? ToolCallDisplay.detail(record, appName: widget.appName)
+        : null;
     final mediaArtifacts = generatedImage || generatedVideo
         ? _resolveArtifacts(record)
         : const <({Attachment artifact, String label})>[];
@@ -482,54 +486,72 @@ class _ToolCardState extends State<ToolCard>
                   ),
                 ),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final hasDetail = detail != null && detail.isNotEmpty;
-                      final titleMaxWidth =
-                          (constraints.maxWidth - (hasDetail ? 8.0 : 0.0))
-                              .clamp(0.0, double.infinity);
-                      return Row(
-                        children: [
-                          ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: titleMaxWidth,
-                            ),
-                            child: Text(
-                              ToolCallDisplay.title(record),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                height: 18 / 13,
-                                fontWeight: elevated
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: qy.ink,
+                if (description != null)
+                  Expanded(
+                    child: Text(
+                      description,
+                      key: ValueKey('tool-description-${record.id}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 18 / 13,
+                        fontWeight: elevated
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: qy.ink,
+                      ),
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final hasDetail = detail != null && detail.isNotEmpty;
+                        final titleMaxWidth =
+                            (constraints.maxWidth - (hasDetail ? 8.0 : 0.0))
+                                .clamp(0.0, double.infinity);
+                        return Row(
+                          children: [
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: titleMaxWidth,
                               ),
-                            ),
-                          ),
-                          if (hasDetail) ...[
-                            const SizedBox(width: 8),
-                            Expanded(
                               child: Text(
-                                detail,
-                                key: ValueKey('tool-detail-${record.id}'),
+                                ToolCallDisplay.title(record),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 13,
                                   height: 18 / 13,
-                                  color: qy.ink2,
+                                  fontWeight: elevated
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: qy.ink,
                                 ),
                               ),
                             ),
+                            if (hasDetail) ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  detail,
+                                  key: ValueKey('tool-detail-${record.id}'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 18 / 13,
+                                    color: qy.ink2,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
-                ),
                 const SizedBox(width: 8),
                 if (headerDisplay?.diff != null &&
                     record.status == ToolCallStatus.succeeded &&
@@ -801,7 +823,12 @@ class _ToolCardState extends State<ToolCard>
         record.toolName == 'android_shell' ||
         record.toolName == 'root_device') {
       return wrapWithExtras(
-        _buildTerminalPanel(context, record, display),
+        ToolTerminalPanel(
+          record: record,
+          display: display,
+          open: _expanded || _isElevated,
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
         extraArtifacts: artifacts,
       );
     }
@@ -843,8 +870,19 @@ class _ToolCardState extends State<ToolCard>
 
     // 6. 网页搜索 / 抓取（web_search / web_fetch）
     if (display.webSearch != null || display.webFetch != null) {
+      final rawQueries = record.arguments['queries'];
+      final queries = rawQueries is List
+          ? rawQueries
+                .whereType<String>()
+                .where((q) => q.trim().isNotEmpty)
+                .toList()
+          : const <String>[];
       return wrapWithExtras(
-        WebToolResultView(search: display.webSearch, fetch: display.webFetch),
+        WebToolResultView(
+          search: display.webSearch,
+          fetch: display.webFetch,
+          queries: queries,
+        ),
         extraArtifacts: artifacts,
       );
     }
@@ -860,7 +898,7 @@ class _ToolCardState extends State<ToolCard>
     // 8. 打开应用（open_app）
     if (record.toolName == 'open_app') {
       return wrapWithExtras(
-        _buildOpenAppPanel(context, record),
+        _buildOpenAppPanel(context, record, display),
         extraArtifacts: artifacts,
       );
     }
@@ -965,176 +1003,6 @@ class _ToolCardState extends State<ToolCard>
           ),
         ],
       ],
-    );
-  }
-
-  /// 深色终端面板（shell / android_shell / root_device）。
-  Widget _buildTerminalPanel(
-    BuildContext context,
-    ToolCallRecord record,
-    ToolCallDisplay display,
-  ) {
-    final qy = context.qy;
-    final cmd =
-        (record.arguments['command'] as String?) ??
-        (display.call?.replaceFirst(RegExp(r'^\$\s*'), '') ?? '');
-    final cwd =
-        (record.arguments['cwd'] as String?) ??
-        (record.toolName == 'android_shell'
-            ? switch (record.channel) {
-                ExecutionChannel.root => 'Android · Root',
-                ExecutionChannel.shizuku => 'Android · Shizuku',
-                _ => 'Android · App',
-              }
-            : '~');
-    final output = display.output ?? '';
-    final lines = output.isEmpty ? 0 : '\n'.allMatches(output).length + 1;
-    final inFlight = ToolPresentation.isInFlight(record.status);
-
-    final (pillText, pillColor) = switch (record.status) {
-      ToolCallStatus.executing => ('运行中', qy.termPrompt),
-      ToolCallStatus.prepared => ('待执行', qy.termDim),
-      ToolCallStatus.awaitingConfirmation => ('待确认', qy.termPrompt),
-      ToolCallStatus.succeeded => ('退出码 0', qy.ready),
-      ToolCallStatus.failed => ('执行失败', qy.err),
-      ToolCallStatus.rejected => ('未执行', qy.termDim),
-      ToolCallStatus.cancelled => ('已取消', qy.termDim),
-    };
-
-    return Container(
-      decoration: BoxDecoration(
-        color: qy.term,
-        borderRadius: AppRadius.innerAll,
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: qy.termLine)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    cwd,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: QiaoyueTypography.mono(
-                      fontSize: 11.5,
-                      height: 16,
-                      color: qy.termDim,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  pillText,
-                  style: QiaoyueTypography.mono(
-                    fontSize: 11.5,
-                    height: 16,
-                    fontWeight: FontWeight.w600,
-                    color: pillColor,
-                  ),
-                ),
-                if (cmd.isNotEmpty)
-                  IconButton(
-                    tooltip: '复制命令',
-                    onPressed: () => _copy(context, cmd, '复制命令'),
-                    icon: Icon(LucideIcons.copy, size: 14, color: qy.termDim),
-                  ),
-                if (output.isNotEmpty)
-                  IconButton(
-                    tooltip: '复制输出',
-                    onPressed: () => _copy(context, output, '复制输出'),
-                    icon: Icon(
-                      LucideIcons.clipboardCopy,
-                      size: 14,
-                      color: qy.termDim,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (n) =>
-                  _handleOverscroll(n, (f) => _followOutput = f),
-              child: SingleChildScrollView(
-                key: PageStorageKey('tool-output-${record.id}'),
-                controller: _outputController,
-                primary: false,
-                padding: const EdgeInsets.all(12),
-                child: SelectionArea(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (cmd.isNotEmpty)
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: r'$ ',
-                                style: QiaoyueTypography.mono(
-                                  fontSize: 12,
-                                  height: 18,
-                                  fontWeight: FontWeight.w600,
-                                  color: qy.termPrompt,
-                                ),
-                              ),
-                              TextSpan(
-                                text: cmd,
-                                style: QiaoyueTypography.mono(
-                                  fontSize: 12,
-                                  height: 18,
-                                  fontWeight: FontWeight.w500,
-                                  color: qy.termInk,
-                                ),
-                              ),
-                            ],
-                          ),
-                          key: ValueKey('tool-arguments-${record.id}'),
-                        ),
-                      if (output.isNotEmpty) ...[
-                        if (cmd.isNotEmpty) const SizedBox(height: 6),
-                        Text(
-                          output,
-                          key: ValueKey('tool-result-${record.id}'),
-                          style: QiaoyueTypography.mono(
-                            fontSize: 12,
-                            height: 18,
-                            color: record.status == ToolCallStatus.failed
-                                ? qy.err
-                                : qy.termInk.withValues(alpha: 0.9),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (inFlight && lines > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: qy.termLine)),
-              ),
-              child: Text(
-                '已输出 $lines 行',
-                style: QiaoyueTypography.mono(
-                  fontSize: 11,
-                  height: 16,
-                  color: qy.termDim,
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
 
@@ -1767,7 +1635,11 @@ class _ToolCardState extends State<ToolCard>
   }
 
   /// 打开应用面板（open_app）：纯色圆角字块（不仿绘第三方图标）+ 应用名 + 包名。
-  Widget _buildOpenAppPanel(BuildContext context, ToolCallRecord record) {
+  Widget _buildOpenAppPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
     final qy = context.qy;
     final pkg =
         (record.arguments['packageName'] as String?) ?? (record.target ?? '');
@@ -1779,8 +1651,8 @@ class _ToolCardState extends State<ToolCard>
         resolved != '正在读取应用名称';
     final name = resolved != null && resolved.isNotEmpty ? resolved : '应用名称不可用';
     final letter = hasResolvedName ? resolved.substring(0, 1) : 'A';
-
-    return Container(
+    final failed = record.status == ToolCallStatus.failed;
+    final card = Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: qy.code,
@@ -1841,7 +1713,7 @@ class _ToolCardState extends State<ToolCard>
           ),
           QiaoyueStatusPill(
             label: ToolPresentation.statusLabel(record.status),
-            tone: record.status == ToolCallStatus.failed
+            tone: failed
                 ? QiaoyuePillTone.warning
                 : record.status == ToolCallStatus.succeeded
                 ? QiaoyuePillTone.ready
@@ -1849,6 +1721,16 @@ class _ToolCardState extends State<ToolCard>
           ),
         ],
       ),
+    );
+    if (!failed) return card;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        card,
+        const SizedBox(height: 8),
+        _buildErrorBanner(context, display.output ?? '打开应用失败'),
+      ],
     );
   }
 

@@ -25,6 +25,10 @@ class FakeChannelDriver implements ChannelDriver {
   Failure? confirmationFailure;
   Failure? panelFailure;
   bool accessibilityConnected = false;
+  bool rootAvailable = false;
+  bool shizukuAvailable = false;
+  bool notificationsAllowed = true;
+  bool ignoringBatteryOptimizations = true;
 
   @override
   void clearSnapshot() => latestSnapshot = null;
@@ -65,9 +69,12 @@ class FakeChannelDriver implements ChannelDriver {
   Future<ExecutionCapabilities> queryCapabilities() async =>
       ExecutionCapabilities(
         actions: [],
-        notificationsAllowed: true,
+        notificationsAllowed: notificationsAllowed,
         activityResumed: true,
         accessibilityConnected: accessibilityConnected,
+        rootAvailable: rootAvailable,
+        shizukuAvailable: shizukuAvailable,
+        ignoringBatteryOptimizations: ignoringBatteryOptimizations,
       );
   @override
   Future<ExecutionResult> execute(

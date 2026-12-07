@@ -25,9 +25,16 @@ final class CommandChannelsControllerProvider
         retry: null,
         name: r'commandChannelsControllerProvider',
         isAutoDispose: false,
-        dependencies: null,
-        $allTransitiveDependencies: null,
+        dependencies: <ProviderOrFamily>[settingsStorageProvider],
+        $allTransitiveDependencies: <ProviderOrFamily>[
+          CommandChannelsControllerProvider.$allTransitiveDependencies0,
+          CommandChannelsControllerProvider.$allTransitiveDependencies1,
+        ],
       );
+
+  static final $allTransitiveDependencies0 = settingsStorageProvider;
+  static final $allTransitiveDependencies1 =
+      SettingsStorageProvider.$allTransitiveDependencies0;
 
   @override
   String debugGetCreateSourceHash() => _$commandChannelsControllerHash();
@@ -38,7 +45,7 @@ final class CommandChannelsControllerProvider
 }
 
 String _$commandChannelsControllerHash() =>
-    r'358b39fc3967a09f1d92f7316d8b17995d5c30c0';
+    r'9e6b3db0e4b9f7ba2328ddb3158edc3f245c3d8f';
 
 abstract class _$CommandChannelsController
     extends $AsyncNotifier<CommandChannelsState> {

@@ -226,6 +226,18 @@ class ExecutionSetup(private val context: Context,
             }
             return
         }
+        if (screen == PermissionScreen.BATTERY_OPTIMIZATION) {
+            if (!BackgroundKeepAliveSettings.openBatteryOptimization(host, context)) {
+                throw FlutterError("unavailable", "无法打开电池优化设置", null)
+            }
+            return
+        }
+        if (screen == PermissionScreen.AUTO_START) {
+            if (!BackgroundKeepAliveSettings.openAutoStart(host, context)) {
+                throw FlutterError("unavailable", "无法打开后台保活设置", null)
+            }
+            return
+        }
         val intent = if (screen == PermissionScreen.ACCESSIBILITY) Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         else if (android.os.Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))

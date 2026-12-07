@@ -20,11 +20,12 @@ import 'execution_api.g.dart';
 String executionScopePrompt(
   ExecutionScope scope, {
   bool applicationOperations = false,
+  bool virtualDisplay = false,
   bool toolExecution = false,
 }) {
   return '${!toolExecution ? '' : '\n依据工具返回结果或界面状态判断执行效果。'}'
       '${scope.fileUris.isEmpty ? '' : '\n授权文件句柄：${jsonEncode(scope.fileUris)}。'}'
-      '${!applicationOperations ? '' : '\n应用操作：通过 list_apps 获取包名后调用 open_app，根据最新的前台界面进行后续交互。'}';
+      '${!applicationOperations ? '' : '\n应用操作：通过 list_apps 获取包名；主屏操作调用 open_app 及 inspect_ui/click_node/scroll/input_text/capture_screen/perform_gestures（自动按 Root > Shizuku > 无障碍通道执行）${virtualDisplay ? '，也可使用虚拟屏工具在独立虚拟屏操作' : ''}。'}';
 }
 
 ToolOutcome platformOutcome(ExecutionResult result) {
@@ -60,6 +61,14 @@ String? _platformReason(Object? reason) => switch (reason) {
   'locked' => '设备已锁定，请解锁后重新发起任务',
   'targetChanged' => '目标窗口或控件已改变，请重新观察',
   'unavailable' => '当前没有可操作的目标窗口',
+  'uiAutomationOccupied' => '系统界面树服务已被其他自动化应用占用；可改用截图与手势、虚拟屏，或在「执行与权限」中开启无障碍服务',
+  'uiAutomationUnavailable' => '无法连接系统界面观察服务，请检查是否有其他自动化工具占用',
+  'deviceUnavailable' => '特权执行服务暂不可用，请检查 Root / Shizuku 服务与授权状态',
+  'systemOperationDenied' => 'Android 系统拒绝了该操作',
+  'permissionRequired' => '缺少所需执行权限，请在「执行与权限」中检查 Root、Shizuku 或无障碍状态',
+  'timeout' => '操作超时，请重试',
+  'launchDenied' => 'Android 系统拒绝启动目标应用',
+  'screenshotStorage' => '无法创建或读取截图临时文件',
   _ => null,
 };
 
@@ -158,7 +167,7 @@ class ScopedFileTool extends Tool {
           'write_file' => ExecutionAction.writeFile,
           _ => ExecutionAction.listFiles,
         },
-        arguments: arguments,
+        arguments: stripToolDescription(arguments),
         target: ExecutionTarget(
           uri: (arguments['directory'] ?? arguments['path']) as String?,
         ),
@@ -484,6 +493,7 @@ class ApplicationTool extends Tool {
       if (_nodeAction) ...{
         'snapshotId': {'type': 'string'},
         'nodeId': {'type': 'string'},
+        'description': toolDescriptionSchemaProperty,
       },
       if (action == ExecutionAction.scroll)
         'direction': {
@@ -528,13 +538,13 @@ class ApplicationTool extends Tool {
           runId: context.runId,
           toolCallId: context.toolCallId,
           action: action,
-          arguments: arguments,
+          arguments: stripToolDescription(arguments),
           target: ExecutionTarget(
             packageName: arguments['packageName'] as String?,
             snapshotId: arguments['snapshotId'] as String?,
             nodeId: arguments['nodeId'] as String?,
           ),
-          timeoutMs: 10000,
+          timeoutMs: action == ExecutionAction.openApp ? 15000 : 10000,
         ),
         cancellation,
         onProgress: (event) => onProgress?.call(event.payload),

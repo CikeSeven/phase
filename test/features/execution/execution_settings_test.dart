@@ -12,6 +12,7 @@ import 'package:phase/core/widgets/app_list_tile.dart';
 import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/execution_scope.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/features/execution/execution_settings_page.dart';
@@ -19,6 +20,7 @@ import 'package:phase/features/execution/execution_setup_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_channel_driver.dart';
+import '../../support/fake_command_channel_driver.dart';
 
 class _Driver extends FakeChannelDriver {
   int capabilityLoads = 0;
@@ -122,6 +124,11 @@ void main() {
         settingsStorageProvider.overrideWith((_) => settings),
         executionSetupApiProvider.overrideWith((_) => setup),
         channelDriverProvider.overrideWith((_) => channel),
+        commandChannelDriverProvider.overrideWith((ref) {
+          final cmd = FakeCommandChannelDriver();
+          ref.onDispose(() => unawaited(cmd.dispose()));
+          return cmd;
+        }),
       ],
     );
     addTearDown(() async {
@@ -309,10 +316,11 @@ void main() {
       scope: scope,
       settle: false,
     );
-    expect(find.text('读取中…'), findsNWidgets(3));
+    expect(find.text('读取中…'), findsNWidgets(4));
     expect(find.text('未授权'), findsNothing);
     expect(h.api.fileLoads, 0);
     expect(h.api.appLoads, 0);
+    await reveal(tester, find.text('任务通知'));
     await tester.tap(find.text('任务通知'));
     await tester.pump();
     expect(h.api.opened, [PermissionScreen.notifications]);
@@ -344,30 +352,59 @@ void main() {
       const ExecutionFailure(ExecutionFailureCode.timeout),
     );
     await tester.pumpAndSettle();
-    expect(find.text('读取失败'), findsNWidgets(3));
     expect(find.text('未授权'), findsNothing);
-    expect(find.byKey(const ValueKey('capabilities-error')), findsOneWidget);
+    final errorBanner = find.byKey(const ValueKey('capabilities-error'));
+    expect(errorBanner, findsOneWidget);
+    final accessibilityFailed = find.byKey(
+      const ValueKey('accessibility-permission-status'),
+    );
+    await reveal(tester, accessibilityFailed);
+    expect(
+      find.descendant(of: accessibilityFailed, matching: find.text('读取失败')),
+      findsOneWidget,
+    );
+    final batteryFailed = find.byKey(
+      const ValueKey('battery-optimization-status'),
+    );
+    await reveal(tester, batteryFailed);
+    expect(
+      find.descendant(of: batteryFailed, matching: find.text('读取失败')),
+      findsOneWidget,
+    );
+    final notificationsFailed = find.byKey(
+      const ValueKey('notifications-permission-status'),
+    );
+    await reveal(tester, notificationsFailed);
+    expect(
+      find.descendant(of: notificationsFailed, matching: find.text('读取失败')),
+      findsOneWidget,
+    );
+    expect(find.text('未授权'), findsNothing);
     driver.capabilitiesHandler = null;
-    await reveal(tester, find.text('重试'));
-    await tester.tap(find.text('重试'));
+    final retryButton = find.descendant(
+      of: errorBanner,
+      matching: find.text('重试'),
+    );
+    await reveal(tester, retryButton);
+    await tester.tap(retryButton);
     await tester.pumpAndSettle();
     expect(driver.capabilityLoads, 2);
     expect(h.api.fileLoads, 0);
     expect(h.api.appLoads, 0);
+    final notificationsStatus = find.byKey(
+      const ValueKey('notifications-permission-status'),
+    );
+    await reveal(tester, notificationsStatus);
     expect(
-      tester
-          .widget<Semantics>(
-            find.byKey(const ValueKey('notifications-permission-status')),
-          )
-          .properties
-          .label,
+      tester.widget<Semantics>(notificationsStatus).properties.label,
       '已授权',
     );
+    final accessibilityStatus = find.byKey(
+      const ValueKey('accessibility-permission-status'),
+    );
+    await reveal(tester, accessibilityStatus);
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('accessibility-permission-status')),
-        matching: find.text('未授权'),
-      ),
+      find.descendant(of: accessibilityStatus, matching: find.text('未授权')),
       findsOneWidget,
     );
     expect(
@@ -402,20 +439,20 @@ void main() {
     );
     await Future.wait(refreshes);
     await tester.pumpAndSettle();
+    final accessibilityStatus = find.byKey(
+      const ValueKey('accessibility-permission-status'),
+    );
+    await reveal(tester, accessibilityStatus);
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('accessibility-permission-status')),
-        matching: find.text('已授权'),
-      ),
+      find.descendant(of: accessibilityStatus, matching: find.text('已授权')),
       findsOneWidget,
     );
+    final notificationsStatus = find.byKey(
+      const ValueKey('notifications-permission-status'),
+    );
+    await reveal(tester, notificationsStatus);
     expect(
-      tester
-          .widget<Semantics>(
-            find.byKey(const ValueKey('notifications-permission-status')),
-          )
-          .properties
-          .label,
+      tester.widget<Semantics>(notificationsStatus).properties.label,
       '已授权',
     );
     expect(find.text('截图观察'), findsNothing);
@@ -439,6 +476,7 @@ void main() {
         message: 'private platform details',
       );
     final h = await pump(tester, api: api, scope: scope, largeText: false);
+    await reveal(tester, find.text('无障碍服务'));
     await tester.tap(find.text('无障碍服务'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));

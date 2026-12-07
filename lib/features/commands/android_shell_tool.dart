@@ -56,6 +56,7 @@ class AndroidShellTool extends Tool {
     'type': 'object',
     'additionalProperties': false,
     'properties': {
+      'description': toolDescriptionSchemaProperty,
       'command': {'type': 'string', 'description': '完整 Android shell 命令'},
       'cwd': {'type': 'string', 'description': '可选工作目录（绝对路径）'},
       'timeout': {

@@ -283,7 +283,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
       context: context,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => AppSheet(
-        title: 'Shizuku 虚拟屏',
+        title: 'Shizuku 执行通道',
         subtitle: status?.message ?? '管理 Shizuku 连接与授权状态',
         scrollableChild: false,
         fitContent: true,
@@ -297,8 +297,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   icon: LucideIcons.smartphone,
                   title: '启用 Shizuku 通道',
                   subtitle: state.settings.root
-                      ? '已开启 Root 模式，优先使用 Root'
-                      : '在虚拟屏中打开和操作应用',
+                      ? '已开启 Root 模式，当前优先使用 Root'
+                      : '用于主屏操作、独立虚拟屏与 Android 命令',
                   showChevron: false,
                   trailing: AppElasticSwitch(
                     value: state.settings.enabled(ExecutionChannel.shizuku),
@@ -396,25 +396,43 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                 (cmdState?.settings.shizuku ?? false) &&
                 shizukuStatus?.state == 'ready';
             final rootEnabled = cmdState?.settings.root ?? false;
+            final hasRoot =
+                rootEnabled || (capabilities?.rootAvailable ?? false);
+            final hasShizuku =
+                shizukuReady || (capabilities?.shizukuAvailable ?? false);
+            final hasPrivileged = hasRoot || hasShizuku;
 
             final (
               shizukuLabel,
               shizukuTone,
             ) = cmdAsync.isLoading && cmdState == null
                 ? ('读取中…', QiaoyuePillTone.neutral)
+                : rootEnabled && shizukuStatus?.state == 'ready'
+                ? ('由 Root 接管', QiaoyuePillTone.neutral)
                 : shizukuReady
-                ? ('已连接', QiaoyuePillTone.ready)
+                ? ('已启用', QiaoyuePillTone.ready)
                 : shizukuStatus?.state == 'ready'
-                ? ('已就绪', QiaoyuePillTone.neutral)
+                ? ('未启用', QiaoyuePillTone.warning)
                 : shizukuStatus?.state == 'permissionRequired'
                 ? ('未授权', QiaoyuePillTone.warning)
                 : ('未连接', QiaoyuePillTone.neutral);
+
+            final shizukuSubtitle =
+                rootEnabled && shizukuStatus?.state == 'ready'
+                ? '已授权 Shizuku，当前优先使用 Root 通道'
+                : shizukuReady
+                ? '已授权 · 用于主屏操作、独立虚拟屏与 Android 命令'
+                : shizukuStatus?.state == 'ready'
+                ? 'Shizuku 已授权，点击开启通道后生效'
+                : shizukuStatus?.message ?? '用于主屏操作、独立虚拟屏与 Android 命令';
 
             final (a11yLabel, a11yTone) = value.capabilities.when(
               loading: () => ('读取中…', QiaoyuePillTone.neutral),
               error: (_, _) => ('读取失败', QiaoyuePillTone.warning),
               data: (caps) => caps.accessibilityConnected
                   ? ('已授权', QiaoyuePillTone.ready)
+                  : hasPrivileged
+                  ? ('可选', QiaoyuePillTone.neutral)
                   : ('未授权', QiaoyuePillTone.warning),
             );
 
@@ -425,6 +443,15 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
               data: (caps) => caps.storageAccessGranted
                   ? ('已授权', QiaoyuePillTone.ready)
                   : ('未授权', QiaoyuePillTone.warning),
+            );
+
+            final batteryIgnored = capabilities?.ignoringBatteryOptimizations;
+            final (batteryLabel, batteryTone) = value.capabilities.when(
+              loading: () => ('读取中…', QiaoyuePillTone.neutral),
+              error: (_, _) => ('读取失败', QiaoyuePillTone.warning),
+              data: (caps) => caps.ignoringBatteryOptimizations
+                  ? ('已放行', QiaoyuePillTone.ready)
+                  : ('未放行', QiaoyuePillTone.warning),
             );
 
             final activeChannel =
@@ -441,16 +468,37 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
-                if (accessibilityGranted == false) ...[
+                if (accessibilityGranted == false && !hasPrivileged) ...[
                   QiaoyueStatusBanner(
                     icon: LucideIcons.circleAlert,
-                    title: '无障碍服务未授权',
-                    message: '「点击控件」「输入文本」等工具暂时停用。授权后回到这里会自动重新检查。',
+                    title: '尚未开启应用操作权限',
+                    message: '启用 Root、Shizuku 或无障碍服务中任意一项即可自动操作应用。',
                     tone: QiaoyuePillTone.warning,
                     action: FilledButton(
                       style: AppControlStyle.inkPrimary(context, compact: true),
                       onPressed: _busy ? null : _showAccessibilityGuide,
-                      child: const Text('去授权'),
+                      child: const Text('授权无障碍'),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                ],
+                if (isAndroid && batteryIgnored == false) ...[
+                  QiaoyueStatusBanner(
+                    key: const ValueKey('battery-optimization-banner'),
+                    icon: LucideIcons.batteryCharging,
+                    title: '建议开启后台无限制运行',
+                    message: '未加入电池优化白名单时，切到后台操作其他应用可能被系统冻结网络并导致 AI 请求超时。',
+                    tone: QiaoyuePillTone.warning,
+                    action: FilledButton(
+                      style: AppControlStyle.inkPrimary(context, compact: true),
+                      onPressed: _busy
+                          ? null
+                          : () => _action(
+                              () => controller.openPermission(
+                                PermissionScreen.batteryOptimization,
+                              ),
+                            ),
+                      child: const Text('去设置'),
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -479,7 +527,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     QiaoyueSettingsRow(
                       icon: LucideIcons.smartphone,
                       title: 'Shizuku',
-                      subtitle: shizukuStatus?.message ?? '用于 Android 命令与虚拟屏',
+                      subtitle: shizukuSubtitle,
                       showChevron: false,
                       trailing: QiaoyueStatusPill(
                         label: shizukuLabel,
@@ -493,7 +541,9 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     QiaoyueSettingsRow(
                       icon: LucideIcons.accessibility,
                       title: '无障碍服务',
-                      subtitle: '读取界面控件、点击和输入文字',
+                      subtitle: hasPrivileged && accessibilityGranted != true
+                          ? '当前由 ${hasRoot ? 'Root' : 'Shizuku'} 接管主屏操作；仅需悬浮任务条时开启'
+                          : '读取界面控件、点击和输入文字',
                       showChevron: false,
                       trailing: Semantics(
                         key: const ValueKey('accessibility-permission-status'),
@@ -501,6 +551,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         child: QiaoyueStatusPill(
                           label: a11yLabel,
                           tone: a11yTone,
+                          showDot: a11yTone != QiaoyuePillTone.neutral,
                         ),
                       ),
                       onTap: _busy
@@ -524,8 +575,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       title: 'Root 模式',
                       subtitle: isAndroid
                           ? (rootEnabled
-                                ? '以 UID 0 运行 Android 命令与虚拟屏，并支持 Ubuntu 切换为 su 原生 chroot'
-                                : '开启后优先使用 Root；关闭时自动回退 Shizuku 或应用权限')
+                                ? '以 UID 0 接管主屏操作、独立虚拟屏与 Android 命令，并支持 Ubuntu 切换为 su 原生 chroot'
+                                : '开启后优先使用 Root（Root > Shizuku > 无障碍）；关闭时自动回退 Shizuku 或无障碍')
                           : '仅在已 Root 的 Android 设备可用',
                       showChevron: false,
                       trailing: isAndroid
@@ -628,6 +679,52 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     ],
                   ),
                 ],
+                if (isAndroid) ...[
+                  const SizedBox(height: 20),
+                  const QiaoyueSectionHeader(title: '后台保活'),
+                  const SizedBox(height: 8),
+                  QiaoyueGroupedCard(
+                    children: [
+                      QiaoyueSettingsRow(
+                        icon: LucideIcons.batteryCharging,
+                        title: '电池优化白名单（无限制）',
+                        subtitle: batteryIgnored == true
+                            ? '已放行 · 切到后台操作其他应用时持续联网运行，不被系统冻结'
+                            : '点击进入系统省电策略选择「无限制」，避免切后台后 AI 请求超时',
+                        showChevron: false,
+                        trailing: Semantics(
+                          key: const ValueKey('battery-optimization-status'),
+                          liveRegion: true,
+                          child: QiaoyueStatusPill(
+                            label: batteryLabel,
+                            tone: batteryTone,
+                            showDot: batteryTone != QiaoyuePillTone.neutral,
+                          ),
+                        ),
+                        onTap: _busy
+                            ? null
+                            : () => _action(
+                                () => controller.openPermission(
+                                  PermissionScreen.batteryOptimization,
+                                ),
+                              ),
+                      ),
+                      QiaoyueSettingsRow(
+                        icon: LucideIcons.zap,
+                        title: '后台自启动与保活设置',
+                        subtitle:
+                            '在小米 / 华为 / OPPO / vivo 等系统建议开启自启动，并在多任务界面锁定相月',
+                        onTap: _busy
+                            ? null
+                            : () => _action(
+                                () => controller.openPermission(
+                                  PermissionScreen.autoStart,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 20),
                 const QiaoyueSectionHeader(title: '确认与通知'),
                 const SizedBox(height: 8),
@@ -648,7 +745,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     QiaoyueSettingsRow(
                       icon: LucideIcons.bell,
                       title: '任务通知',
-                      subtitle: '后台任务完成或需要确认时提醒',
+                      subtitle: '后台任务完成或需要确认时在通知栏提醒（可选，不影响任务执行）',
                       showChevron: false,
                       trailing: value.capabilities.when(
                         loading: () => Semantics(

@@ -7,7 +7,9 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/repositories/tool_call_repository.dart';
 import '../tools/resolved_tool_card.dart';
 import '../tools/tool_card.dart';
+import 'chat_controller.dart';
 import 'qiaoyue_thread_rail.dart';
+import 'streaming_tool_card.dart';
 import 'tool_artifact_viewer.dart';
 
 part 'tool_call_card.g.dart';
@@ -64,7 +66,21 @@ class ToolCallCard extends ConsumerWidget {
         : ToolCallRepository.peekCached(repository, toolCallId);
     final record =
         cached ?? ref.watch(toolCallRecordProvider(toolCallId)).value;
-    if (record == null) return const SizedBox.shrink();
+    if (record == null) {
+      final streaming = ref.watch(
+        chatControllerProvider.select(
+          (state) => state.streamingToolCallFor(conversationId, toolCallId),
+        ),
+      );
+      if (streaming == null) return const SizedBox.shrink();
+      return StreamingToolCard(
+        call: streaming,
+        showThreadRail: showThreadRail,
+        topLine: topLine,
+        bottomLine: bottomLine,
+        activeTurn: activeTurn,
+      );
+    }
 
     final isElevated = ToolCard.isElevatedStatus(record.status);
     final card = _buildResolved(context, record);

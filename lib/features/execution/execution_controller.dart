@@ -85,6 +85,14 @@ class ExecutionController extends _$ExecutionController {
   NativePanelMessage? _pendingPanelMessage;
   final _confirmationQueue = <_QueuedConfirmation>[];
   _QueuedConfirmation? _activeConfirmation;
+  final _resumeWake = StreamController<void>.broadcast();
+
+  /// 前台恢复或网络重新可用时发出唤醒信号，便于正在退避的传输重试立即恢复。
+  Stream<void> resumeWakeStream() => _resumeWake.stream;
+
+  void _notifyResumeWake() {
+    if (!_resumeWake.isClosed) _resumeWake.add(null);
+  }
 
   TaskActivity activityFor(String runId) => ref.mounted
       ? state.activities[runId] ?? const TaskActivity()
@@ -103,6 +111,7 @@ class ExecutionController extends _$ExecutionController {
       _pendingPanelMessage?.cancellation.cancel();
       _pendingPanelMessage?.complete('任务已结束，请返回相月重试');
       unawaited(_nativeSubscription?.cancel());
+      unawaited(_resumeWake.close());
     });
     return const ExecutionState();
   }
@@ -192,7 +201,6 @@ class ExecutionController extends _$ExecutionController {
           .read(channelDriverProvider)
           .queryCapabilities();
       if (!capabilities.accessibilityConnected ||
-          !capabilities.notificationsAllowed ||
           !capabilities.activityResumed ||
           !ref.mounted ||
           _stoppedRuns.contains(runId)) {
@@ -374,6 +382,7 @@ class ExecutionController extends _$ExecutionController {
   void setForeground(bool foreground) {
     if (state.foreground == foreground) return;
     state = state.copyWith(foreground: foreground);
+    if (foreground) _notifyResumeWake();
     _syncNative();
   }
 
@@ -432,10 +441,10 @@ class ExecutionController extends _$ExecutionController {
         final message = switch (reason) {
           'locked' => '设备已锁定，自动操作已停止',
           'permissionRequired' => '无障碍授权已关闭，自动操作已停止',
-          'shizukuPermissionRequired' => 'Shizuku 授权或执行身份已改变，虚拟屏操作已停止',
-          'rootDisplayStopped' => 'Root 虚拟屏已关闭或连接已断开',
-          'channelDisabled' => 'Shizuku 已关闭，虚拟屏操作已停止',
-          'channelDisconnected' => 'Shizuku 服务已断开，虚拟屏操作已停止',
+          'shizukuPermissionRequired' => 'Shizuku 授权或执行身份已改变，自动操作已停止',
+          'rootDisplayStopped' => 'Root 执行通道已关闭或连接已断开',
+          'channelDisabled' => 'Shizuku 已关闭，自动操作已停止',
+          'channelDisconnected' => 'Shizuku 服务已断开，自动操作已停止',
           'serviceStopped' => '任务服务已停止',
           'applicationUnavailable' => '目标应用已不可用，自动操作已停止',
           _ => null,
@@ -470,7 +479,9 @@ class ExecutionController extends _$ExecutionController {
       case NativePanelMessage():
         unawaited(_receivePanelMessage(event));
       case NativeCapabilities():
-        // 能力变更不授予工具权限，也不自动继续已停止的任务。
+        // 能力变更（含切回前台或网络恢复）不授予工具权限，也不自动继续已停止的任务；
+        // 但可唤醒正处于网络/超时退避中的模型重试。
+        _notifyResumeWake();
         break;
     }
   }

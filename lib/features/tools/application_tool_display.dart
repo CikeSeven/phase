@@ -35,6 +35,10 @@ class ApplicationToolDisplay {
     if (result?['snapshot'] case {'packageName': final String package}) {
       return package;
     }
+    if (result?['foregroundPackageName'] case final String package
+        when package.isNotEmpty) {
+      return package;
+    }
     return result?['packageName'] is String
         ? result!['packageName'] as String
         : null;

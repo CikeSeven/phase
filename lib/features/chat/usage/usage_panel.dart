@@ -135,7 +135,7 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
             ),
             const SizedBox(height: 4),
             Text(
-              '仅统计有请求记录的已报告用量；升级前档案与继承记录不计入。不代表当前窗口占用或账单金额。',
+              '仅统计有请求记录的已报告用量；升级前档案与继承记录不计入。',
               style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
             ),
             if (totals.includesPending) ...[
@@ -332,7 +332,7 @@ class RequestUsageTile extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '用量未完整收口；缺失项不视为零消耗',
+                  '用量统计不完整，部分字段缺失',
                   style: TextStyle(fontSize: 12, color: qy.err),
                 ),
               ),
@@ -340,7 +340,7 @@ class RequestUsageTile extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '服务端总数已保留；明细不完整，已知分项不能解释总量',
+                  '已保留服务端总数，部分分项明细缺失',
                   style: TextStyle(fontSize: 12, color: qy.err),
                 ),
               ),

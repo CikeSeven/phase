@@ -16,6 +16,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
+import '../tools/tool_call_display.dart';
 import '../tools/tool_diff.dart';
 import '../tools/tool_diff_view.dart';
 import '../tools/tool_executor.dart';
@@ -114,6 +115,8 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
     if (record.source?.kind == ToolSourceKind.mcp) {
       return 'MCP · ${record.source?.originalName ?? record.target ?? "远程工具"}';
     }
+    final description = ToolCallDisplay.description(record);
+    if (description != null) return description;
     final label = ToolPresentation.recordLabel(record);
     final summary = request.summary.trim();
     if (summary.isEmpty || summary == label) return null;
@@ -602,8 +605,13 @@ class _GenericParameterList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final hasHeaderDescription = ToolCallDisplay.description(record) != null;
     final details = ToolPresentation.parameterDetails(record)
-        .where((d) => d.value != '（未提供）')
+        .where(
+          (d) =>
+              d.value != '（未提供）' &&
+              !(hasHeaderDescription && d.name == 'description'),
+        )
         .toList();
 
     if (details.isEmpty) {

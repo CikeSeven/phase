@@ -52,6 +52,7 @@ class ShellTool extends Tool {
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',
     'properties': {
+      'description': toolDescriptionSchemaProperty,
       'command': {'type': 'string', 'description': '完整 shell 命令'},
       'cwd': {'type': 'string', 'description': '工作目录，默认为当前会话工作区'},
       'timeout': {
@@ -155,12 +156,20 @@ class ShellTool extends Tool {
         );
       }
       final imported = await _importAttachments(binding, context, cancellation);
+      final fallbackTitle = readToolDescription(arguments);
+      final taskTitle =
+          arguments['title'] as String? ??
+          (fallbackTitle == null
+              ? null
+              : (fallbackTitle.length <= 120
+                    ? fallbackTitle
+                    : fallbackTitle.substring(0, 120)));
       final task = await manager.start(
         conversationId: context.conversationId,
         workspace: binding,
         command: arguments['command'] as String,
         cwd: arguments['cwd'] as String?,
-        title: arguments['title'] as String?,
+        title: taskTitle,
         timeoutMs: arguments['timeout'] == null
             ? null
             : ((arguments['timeout'] as num) * 1000).ceil(),
@@ -311,7 +320,7 @@ class ShellTool extends Tool {
       'warning': ?artifactWarning,
       if (fileError != null || exit?.error != null)
         'error': fileError ?? '命令进程未返回完整结果',
-      'knownEffects': '已收集当前会话产物；会话及 Ubuntu 全局文件的变化保留，失败或停止不代表撤销',
+      'knownEffects': '已收集当前会话产物，文件变化已保留',
     });
     return ToolOutcome(
       ok: ok,

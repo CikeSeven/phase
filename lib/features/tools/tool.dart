@@ -9,6 +9,29 @@ import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/models/tool_call_record.dart';
 
+/// 工具可选 `description` 参数的 Schema 定义：用于界面简洁展示调用目的。
+const toolDescriptionSchemaProperty = <String, dynamic>{
+  'type': 'string',
+  'description': '简短说明本次调用的目的（用于界面展示）',
+};
+
+/// 读取工具参数中的简短调用目的；空字符串或非字符串视为未提供。
+String? readToolDescription(Map<String, dynamic> arguments) {
+  final raw = arguments['description'];
+  if (raw is! String) return null;
+  final normalized = raw
+      .replaceAll(RegExp(r'[\r\n]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return normalized.isEmpty ? null : normalized;
+}
+
+/// 移除仅用于界面展示的 `description` 字段，避免透传给原生执行协议。
+Map<String, dynamic> stripToolDescription(Map<String, dynamic> arguments) =>
+    arguments.containsKey('description')
+    ? ({...arguments}..remove('description'))
+    : arguments;
+
 /// 工具需要的存储能力：读会话附件、定位产物目录、登记产物。
 abstract interface class ToolStorage {
   /// 本会话可读的附件。
