@@ -889,6 +889,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 ),
               if (choreography.hasFinalAnswer)
                 QiaoyueThreadRow(
+                  key: const ValueKey('turn-final-answer-row'),
                   topLine: QiaoyueLineTone.thread,
                   bottomLine:
                       (hasBelowFinalAnswer ||
@@ -918,6 +919,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 ),
               if (activeTurn && choreography.finalAnswerStreaming)
                 QiaoyueThreadRow(
+                  key: const ValueKey('turn-streaming-tail-row'),
                   topLine: QiaoyueLineTone.accent,
                   bottomLine: QiaoyueLineTone.none,
                   knot: QiaoyueKnotKind.none,
@@ -933,6 +935,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 ),
               if (isError)
                 QiaoyueThreadRow(
+                  key: const ValueKey('turn-error-row'),
                   topLine: QiaoyueLineTone.dashed,
                   bottomLine: showEndActions
                       ? QiaoyueLineTone.dashed
@@ -945,6 +948,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 ),
               if (showEndActions)
                 QiaoyueThreadRow(
+                  key: const ValueKey('turn-end-actions-row'),
                   topLine: QiaoyueLineTone.thread,
                   bottomLine: QiaoyueLineTone.none,
                   knot: QiaoyueKnotKind.endDone,
@@ -1145,6 +1149,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                       for (var i = 0; i < blocks.length; i++) ...[
                         if (blocks[i] case final MessageTextSegment segment)
                           QiaoyueThreadRow(
+                            key: ValueKey('pure-text-row-$i'),
                             topLine: QiaoyueLineTone.thread,
                             bottomLine: _lineAfterBlock(
                               index: i,
@@ -1189,6 +1194,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
               ),
               if (isError)
                 QiaoyueThreadRow(
+                  key: const ValueKey('pure-error-row'),
                   topLine: QiaoyueLineTone.dashed,
                   bottomLine: showEndActions
                       ? QiaoyueLineTone.dashed
@@ -1201,6 +1207,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 ),
               if (showStreamingTail)
                 QiaoyueThreadRow(
+                  key: const ValueKey('pure-streaming-tail-row'),
                   topLine: QiaoyueLineTone.accent,
                   bottomLine: QiaoyueLineTone.none,
                   knot: QiaoyueKnotKind.none,
@@ -1221,6 +1228,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 ),
               if (showEndActions)
                 QiaoyueThreadRow(
+                  key: const ValueKey('pure-end-actions-row'),
                   topLine: QiaoyueLineTone.thread,
                   bottomLine: QiaoyueLineTone.none,
                   knot: QiaoyueKnotKind.endDone,

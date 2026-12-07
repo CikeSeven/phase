@@ -204,7 +204,11 @@ void main() {
           final ring = find.byType(CircularProgressIndicator);
           expect(
             tester.widget<CircularProgressIndicator>(ring).strokeWidth,
-            2.5,
+            ContextUsageIndicator.strokeWidth,
+          );
+          expect(
+            tester.widget<CircularProgressIndicator>(ring).strokeAlign,
+            CircularProgressIndicator.strokeAlignInside,
           );
           expect(
             tester.getSize(ring).width,
