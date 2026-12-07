@@ -17,9 +17,9 @@ import 'tool_presentation.dart';
 /// 命令工具（shell / android_shell / root_device）的深色终端展开面板。
 ///
 /// 输入：单条 [ToolCallRecord]、展示投影 [ToolCallDisplay]、展开可见态 [open] 与复制回调。
-/// 输出：分为顶栏（目录与状态）、上半部分完整输入命令区（不裁切不滚动）、
-/// 下半部分独立可滚动输出区（展开时默认滚到最底部）以及运行中行数状态栏。
-/// 输入命令按「墨韵」终端色板做 Shell 词法着色；已结束的输出若可识别为
+/// 输出：分为顶栏（目录与状态）、上半部分完整命令区（不裁切不滚动，右侧附复制按钮）、
+/// 下半部分独立可滚动输出区（展开时默认滚到最底部）以及底部行数与复制按钮栏。
+/// 命令按「墨韵」终端色板做 Shell 词法着色；已结束的输出若可识别为
 /// JSON / Diff / XML 等结构化文本也按终端色板着色，运行中的流式输出保持纯文本。
 /// 副作用：维护独立的输出滚动控制器与底部跟随态，并将越界滚动透传给外层列表。
 class ToolTerminalPanel extends StatefulWidget {
@@ -248,49 +248,48 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
             ),
           ),
           if (cmd.isNotEmpty)
-            Column(
+            Row(
               key: ValueKey('tool-terminal-input-${record.id}'),
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _TerminalSectionHeader(
-                  label: '输入',
-                  labelColor: qy.termDim,
-                  copyTooltip: '复制命令',
-                  onCopy: () => widget.onCopy(cmd, '复制命令'),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                  child: SelectionArea(
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: r'$ ',
-                            style: QiaoyueTypography.mono(
-                              fontSize: 12,
-                              height: 18,
-                              fontWeight: FontWeight.w600,
-                              color: qy.termPrompt,
-                              tabular: false,
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 13, 0, 13),
+                    child: SelectionArea(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: r'$ ',
+                              style: QiaoyueTypography.mono(
+                                fontSize: 12,
+                                height: 18,
+                                fontWeight: FontWeight.w600,
+                                color: qy.termPrompt,
+                                tabular: false,
+                              ),
                             ),
-                          ),
-                          ShellCommandHighlighter.render(
-                            context,
-                            cmd,
-                            QiaoyueTypography.mono(
-                              fontSize: 12,
-                              height: 18,
-                              fontWeight: FontWeight.w500,
-                              color: qy.termInk,
-                              tabular: false,
+                            ShellCommandHighlighter.render(
+                              context,
+                              cmd,
+                              QiaoyueTypography.mono(
+                                fontSize: 12,
+                                height: 18,
+                                fontWeight: FontWeight.w500,
+                                color: qy.termInk,
+                                tabular: false,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
+                        key: ValueKey('tool-arguments-${record.id}'),
                       ),
-                      key: ValueKey('tool-arguments-${record.id}'),
                     ),
                   ),
+                ),
+                _TerminalCopyButton(
+                  tooltip: '复制命令',
+                  onTap: () => widget.onCopy(cmd, '复制命令'),
                 ),
               ],
             ),
@@ -301,15 +300,6 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _TerminalSectionHeader(
-                  label: failed ? '错误输出' : '输出',
-                  labelColor: failed ? termErr : qy.termDim,
-                  meta: lines > 0 ? '$lines 行' : null,
-                  copyTooltip: isPlaceholderOutput ? null : '复制输出',
-                  onCopy: isPlaceholderOutput
-                      ? null
-                      : () => widget.onCopy(rawOutput, '复制输出'),
-                ),
                 ConstrainedBox(
                   constraints: const BoxConstraints(
                     maxHeight: _outputMaxHeight,
@@ -326,7 +316,12 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
                         key: PageStorageKey('tool-output-${record.id}'),
                         controller: _outputController,
                         primary: false,
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                        padding: EdgeInsets.fromLTRB(
+                          12,
+                          10,
+                          12,
+                          lines > 0 ? 10 : 12,
+                        ),
                         child: SelectionArea(
                           child: _buildOutputText(
                             context,
@@ -351,24 +346,36 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
                     ),
                   ),
                 ),
+                if (lines > 0)
+                  Container(
+                    padding: const EdgeInsets.only(left: 12),
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: qy.termLine)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            inFlight ? '已输出 $lines 行' : '$lines 行',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: QiaoyueTypography.mono(
+                              fontSize: 11,
+                              height: 16,
+                              color: qy.termDim,
+                            ),
+                          ),
+                        ),
+                        _TerminalCopyButton(
+                          tooltip: '复制输出',
+                          onTap: () => widget.onCopy(rawOutput, '复制输出'),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ],
-          if (inFlight && lines > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: qy.termLine)),
-              ),
-              child: Text(
-                '已输出 $lines 行',
-                style: QiaoyueTypography.mono(
-                  fontSize: 11,
-                  height: 16,
-                  color: qy.termDim,
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -401,102 +408,31 @@ Widget _buildOutputText(
   );
 }
 
-/// 终端输入 / 输出分区小栏：左侧分区标签与行数，右侧复制动作。
-class _TerminalSectionHeader extends StatelessWidget {
-  const _TerminalSectionHeader({
-    required this.label,
-    required this.labelColor,
-    this.meta,
-    this.copyTooltip,
-    this.onCopy,
-  });
+/// 终端分区复制图标按钮：固定 44×44 触区，语义与悬浮提示由 [tooltip] 提供。
+class _TerminalCopyButton extends StatelessWidget {
+  const _TerminalCopyButton({required this.tooltip, required this.onTap});
 
-  final String label;
-  final Color labelColor;
-  final String? meta;
-  final String? copyTooltip;
-  final VoidCallback? onCopy;
+  final String tooltip;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final hasCopy = onCopy != null && copyTooltip != null;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        12,
-        hasCopy ? 0 : 6,
-        hasCopy ? 2 : 8,
-        hasCopy ? 0 : 4,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 2,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  label,
-                  style: QiaoyueTypography.mono(
-                    fontSize: 11,
-                    height: 16,
-                    fontWeight: FontWeight.w600,
-                    color: labelColor,
-                  ),
-                ),
-                if (meta != null)
-                  Text(
-                    '· $meta',
-                    style: QiaoyueTypography.mono(
-                      fontSize: 11,
-                      height: 16,
-                      color: qy.termDim,
-                    ),
-                  ),
-              ],
-            ),
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: AppRadius.extraSmallAll,
+        splashColor: qy.termInk.withValues(alpha: 0.08),
+        highlightColor: qy.termInk.withValues(alpha: 0.06),
+        hoverColor: qy.termInk.withValues(alpha: 0.05),
+        onTap: onTap,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: Icon(LucideIcons.copy, size: 14, color: qy.termDim),
           ),
-          if (hasCopy)
-            Tooltip(
-              message: copyTooltip!,
-              child: InkWell(
-                borderRadius: AppRadius.extraSmallAll,
-                splashColor: qy.termInk.withValues(alpha: 0.08),
-                highlightColor: qy.termInk.withValues(alpha: 0.06),
-                hoverColor: qy.termInk.withValues(alpha: 0.05),
-                onTap: onCopy,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: 44,
-                    minHeight: 44,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(LucideIcons.copy, size: 12, color: qy.termDim),
-                        const SizedBox(width: 4),
-                        Text(
-                          '复制',
-                          style: TextStyle(
-                            fontSize: 11,
-                            height: 15 / 11,
-                            color: qy.termDim,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
