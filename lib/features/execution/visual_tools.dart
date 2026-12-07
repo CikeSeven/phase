@@ -44,6 +44,7 @@ class VisualTool extends Tool {
     'properties': {
       if (!_capture) ...{
         'packageName': {'type': 'string', 'description': '当前前台的目标应用包名'},
+        'description': toolDescriptionSchemaProperty,
         'coordinateSpace': {
           'type': 'string',
           'enum': ['screen_pixels', 'image_pixels'],
@@ -129,7 +130,7 @@ class VisualTool extends Tool {
         runId: context.runId,
         toolCallId: context.toolCallId,
         action: action,
-        arguments: arguments,
+        arguments: stripToolDescription(arguments),
         target: _capture
             ? ExecutionTarget()
             : ExecutionTarget(packageName: arguments['packageName'] as String?),

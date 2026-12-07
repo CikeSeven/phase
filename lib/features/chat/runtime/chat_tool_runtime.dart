@@ -65,10 +65,15 @@ const _environmentTools = {'shell', 'install_packages', 'grep', 'find'};
 bool workspaceToolAvailable(String name, WorkspaceSnapshot? workspace) =>
     workspace?.linuxAvailable == true;
 
-String toolActivity(Tool tool, Map<String, dynamic> arguments) =>
-    tool.name == 'shell'
-    ? '\$ ${panelExcerpt(arguments['command'] as String? ?? '', limit: 300)}'
-    : panelExcerpt(tool.describeAction(arguments), limit: 300);
+String toolActivity(Tool tool, Map<String, dynamic> arguments) {
+  if (tool.source.kind != ToolSourceKind.mcp) {
+    final description = readToolDescription(arguments);
+    if (description != null) return panelExcerpt(description, limit: 300);
+  }
+  return tool.name == 'shell' || tool.name == 'android_shell'
+      ? '\$ ${panelExcerpt(arguments['command'] as String? ?? '', limit: 300)}'
+      : panelExcerpt(tool.describeAction(arguments), limit: 300);
+}
 
 /// 目录只描述可见定义，不建立 MCP 会话或启动执行宿主。
 class ChatToolCatalog {
