@@ -10,6 +10,8 @@ import 'package:phase/features/workspace/process_driver.dart';
 /// Real host processes for protocol/IO tests. Guest paths are mapped explicitly;
 /// this driver does not stand in for Android/PRoot device acceptance.
 class LocalProcessDriver implements ProcessDriver {
+  LocalProcessDriver({this.environment = const {}});
+  final Map<String, String> environment;
   final _stops = StreamController<String>.broadcast();
   final active = <String, LocalProcess>{};
   final owners = <String>{};
@@ -59,7 +61,11 @@ class LocalProcessDriver implements ProcessDriver {
           ),
         ],
         workingDirectory: p.join(spec.rootfs, spec.cwd.substring(1)),
-        environment: {'PATH': '/usr/bin:/bin', ...spec.environment},
+        environment: {
+          'PATH': '/usr/bin:/bin',
+          ...environment,
+          ...spec.environment,
+        },
         includeParentEnvironment: false,
       );
     } on ProcessException {
