@@ -41,16 +41,32 @@ class ConversationTile extends ConsumerStatefulWidget {
 }
 
 class _ConversationTileState extends ConsumerState<ConversationTile> {
-  final _menuController = MenuController();
-  final _menuFocus = FocusNode();
+  // 延迟挂载 AppMenuAnchor：侧栏展开时跳过十余行的 OverlayPortal / FocusScope /
+  // AnimationController 构造开销，首次点按或长按菜单按钮时再即时挂载展开。
+  bool _menuMounted = false;
+  MenuController? _menuController;
+  FocusNode? _menuFocus;
   AnimationStatus _menuAnimationStatus = AnimationStatus.dismissed;
   LocalHistoryEntry? _menuHistory;
 
   Conversation get conversation => widget.conversation;
 
-  void _toggleMenu() => _menuAnimationStatus.isForwardOrCompleted
-      ? _menuController.close()
-      : _menuController.open();
+  void _toggleMenu() {
+    if (!_menuMounted) {
+      _menuMounted = true;
+      _menuController ??= MenuController();
+      _menuFocus ??= FocusNode();
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _menuController?.open();
+      });
+      return;
+    }
+    final controller = _menuController!;
+    _menuAnimationStatus.isForwardOrCompleted
+        ? controller.close()
+        : controller.open();
+  }
 
   void _menuOpened() {
     final route = ModalRoute.of(context);
@@ -61,7 +77,7 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
       onRemove: () {
         if (_menuHistory == entry) {
           _menuHistory = null;
-          _menuController.close();
+          _menuController?.close();
         }
       },
     );
@@ -78,7 +94,7 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
   @override
   void dispose() {
     _menuClosed();
-    _menuFocus.dispose();
+    _menuFocus?.dispose();
     super.dispose();
   }
 
@@ -229,97 +245,8 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                         ],
                       ),
                     ),
-                    AppMenuAnchor(
-                      controller: _menuController,
-                      childFocusNode: _menuFocus,
-                      onAnimationStatusChanged: (status) =>
-                          _menuAnimationStatus = status,
-                      onOpen: _menuOpened,
-                      onClose: _menuClosed,
-                      alignmentOffset: Offset(-menuWidth, AppSpacing.xs),
-                      style: MenuStyle(
-                        alignment: AlignmentDirectional.bottomEnd,
-                        minimumSize: WidgetStatePropertyAll(Size(menuWidth, 0)),
-                        maximumSize: WidgetStatePropertyAll(
-                          Size(menuWidth, double.infinity),
-                        ),
-                      ),
-                      menuChildren: [
-                        if (isRunning)
-                          AppMenuItemButton(
-                            key: ValueKey(
-                              'stop-conversation-${conversation.id}',
-                            ),
-                            leadingIcon: const Icon(
-                              LucideIcons.square,
-                              size: 16,
-                            ),
-                            onPressed: () => ref
-                                .read(chatControllerProvider.notifier)
-                                .stopConversation(conversation.id),
-                            child: const Text('停止运行'),
-                          ),
-                        AppMenuItemButton(
-                          leadingIcon: const Icon(LucideIcons.pencil, size: 16),
-                          onPressed: () => _rename(context, ref),
-                          child: const Text('重命名'),
-                        ),
-                        AppMenuItemButton(
-                          key: ValueKey(
-                            'duplicate-conversation-${conversation.id}',
-                          ),
-                          leadingIcon: const Icon(LucideIcons.copy, size: 16),
-                          onPressed: () =>
-                              _duplicate(context, ref, conversation.id),
-                          child: const Text('复制会话'),
-                        ),
-                        AppMenuItemButton(
-                          key: ValueKey(
-                            'export-conversation-${conversation.id}',
-                          ),
-                          leadingIcon: const Icon(
-                            LucideIcons.download,
-                            size: 16,
-                          ),
-                          onPressed: () => _export(context, ref),
-                          child: const Text('导出会话'),
-                        ),
-                        AppMenuItemButton(
-                          key: ValueKey('tool-records-${conversation.id}'),
-                          leadingIcon: const Icon(
-                            LucideIcons.history,
-                            size: 16,
-                          ),
-                          onPressed: () => context.push(
-                            '/conversations/${conversation.id}/tools',
-                          ),
-                          child: const Text('执行记录'),
-                        ),
-                        AppMenuItemButton(
-                          leadingIcon: const Icon(LucideIcons.pin, size: 16),
-                          onPressed: () => _runGuarded(context, () async {
-                            final repository = await ref.read(
-                              conversationRepositoryProvider.future,
-                            );
-                            await repository.setPinned(
-                              conversation.id,
-                              pinned: !conversation.pinned,
-                            );
-                          }),
-                          child: Text(conversation.pinned ? '取消置顶' : '置顶'),
-                        ),
-                        AppMenuItemButton(
-                          style: MenuItemButton.styleFrom(
-                            foregroundColor: qy.err,
-                            iconColor: qy.err,
-                          ),
-                          leadingIcon: const Icon(LucideIcons.trash2, size: 16),
-                          onPressed: () => _confirmDelete(context, ref),
-                          child: const Text('删除'),
-                        ),
-                      ],
-                      builder: (context, controller, child) => IconButton(
-                        focusNode: _menuFocus,
+                    if (!_menuMounted)
+                      IconButton(
                         key: ValueKey('conversation-menu-${conversation.id}'),
                         tooltip: '会话菜单',
                         style: IconButton.styleFrom(
@@ -328,8 +255,117 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                         ),
                         onPressed: _toggleMenu,
                         icon: const Icon(LucideIcons.ellipsis, size: 16),
+                      )
+                    else
+                      AppMenuAnchor(
+                        controller: _menuController!,
+                        childFocusNode: _menuFocus,
+                        onAnimationStatusChanged: (status) =>
+                            _menuAnimationStatus = status,
+                        onOpen: _menuOpened,
+                        onClose: _menuClosed,
+                        alignmentOffset: Offset(-menuWidth, AppSpacing.xs),
+                        style: MenuStyle(
+                          alignment: AlignmentDirectional.bottomEnd,
+                          minimumSize: WidgetStatePropertyAll(
+                            Size(menuWidth, 0),
+                          ),
+                          maximumSize: WidgetStatePropertyAll(
+                            Size(menuWidth, double.infinity),
+                          ),
+                        ),
+                        menuChildren: [
+                          if (isRunning)
+                            AppMenuItemButton(
+                              key: ValueKey(
+                                'stop-conversation-${conversation.id}',
+                              ),
+                              leadingIcon: const Icon(
+                                LucideIcons.square,
+                                size: 16,
+                              ),
+                              onPressed: () => ref
+                                  .read(chatControllerProvider.notifier)
+                                  .stopConversation(conversation.id),
+                              child: const Text('停止运行'),
+                            ),
+                          AppMenuItemButton(
+                            leadingIcon: const Icon(
+                              LucideIcons.pencil,
+                              size: 16,
+                            ),
+                            onPressed: () => _rename(context, ref),
+                            child: const Text('重命名'),
+                          ),
+                          AppMenuItemButton(
+                            key: ValueKey(
+                              'duplicate-conversation-${conversation.id}',
+                            ),
+                            leadingIcon: const Icon(LucideIcons.copy, size: 16),
+                            onPressed: () =>
+                                _duplicate(context, ref, conversation.id),
+                            child: const Text('复制会话'),
+                          ),
+                          AppMenuItemButton(
+                            key: ValueKey(
+                              'export-conversation-${conversation.id}',
+                            ),
+                            leadingIcon: const Icon(
+                              LucideIcons.download,
+                              size: 16,
+                            ),
+                            onPressed: () => _export(context, ref),
+                            child: const Text('导出会话'),
+                          ),
+                          AppMenuItemButton(
+                            key: ValueKey('tool-records-${conversation.id}'),
+                            leadingIcon: const Icon(
+                              LucideIcons.history,
+                              size: 16,
+                            ),
+                            onPressed: () => context.push(
+                              '/conversations/${conversation.id}/tools',
+                            ),
+                            child: const Text('执行记录'),
+                          ),
+                          AppMenuItemButton(
+                            leadingIcon: const Icon(LucideIcons.pin, size: 16),
+                            onPressed: () => _runGuarded(context, () async {
+                              final repository = await ref.read(
+                                conversationRepositoryProvider.future,
+                              );
+                              await repository.setPinned(
+                                conversation.id,
+                                pinned: !conversation.pinned,
+                              );
+                            }),
+                            child: Text(conversation.pinned ? '取消置顶' : '置顶'),
+                          ),
+                          AppMenuItemButton(
+                            style: MenuItemButton.styleFrom(
+                              foregroundColor: qy.err,
+                              iconColor: qy.err,
+                            ),
+                            leadingIcon: const Icon(
+                              LucideIcons.trash2,
+                              size: 16,
+                            ),
+                            onPressed: () => _confirmDelete(context, ref),
+                            child: const Text('删除'),
+                          ),
+                        ],
+                        builder: (context, controller, child) => IconButton(
+                          focusNode: _menuFocus,
+                          key: ValueKey('conversation-menu-${conversation.id}'),
+                          tooltip: '会话菜单',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(36),
+                            foregroundColor: qy.ink2,
+                          ),
+                          onPressed: _toggleMenu,
+                          icon: const Icon(LucideIcons.ellipsis, size: 16),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

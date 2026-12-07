@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,7 +31,9 @@ class ConversationDrawer extends ConsumerStatefulWidget {
   const ConversationDrawer({
     required this.width,
     this.open = true,
+    this.openListenable,
     this.animateIntro = false,
+    this.consumeAnimateIntro,
     this.onNewConversation,
     this.onOpenConversation,
     this.onOpenProject,
@@ -41,8 +44,14 @@ class ConversationDrawer extends ConsumerStatefulWidget {
   final double width;
   final bool open;
 
+  /// 可选的侧栏打开状态监听源；仅在手势回调中读取，避免侧栏开关重建整个侧栏树。
+  final ValueListenable<bool>? openListenable;
+
   /// 仅在侧栏首次打开时为 true，触发列表 24ms 错峰入场（上限 14 项）。
   final bool animateIntro;
+
+  /// 挂载时消费一次首次入场标记，避免依赖页面 setState 切换 [animateIntro]。
+  final bool Function()? consumeAnimateIntro;
   final VoidCallback? onNewConversation;
   final ValueChanged<Conversation>? onOpenConversation;
   final ValueChanged<String>? onOpenProject;
@@ -66,6 +75,24 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
   Offset _dragStart = Offset.zero;
   bool _overscrollingRight = false;
   bool _projectTabAnimated = false;
+  bool _animateIntro = false;
+
+  bool get _isOpen => widget.openListenable?.value ?? widget.open;
+
+  @override
+  void initState() {
+    super.initState();
+    _animateIntro = widget.consumeAnimateIntro?.call() ?? widget.animateIntro;
+  }
+
+  @override
+  void didUpdateWidget(covariant ConversationDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.consumeAnimateIntro == null &&
+        oldWidget.animateIntro != widget.animateIntro) {
+      _animateIntro = widget.animateIntro;
+    }
+  }
 
   @override
   void dispose() {
@@ -78,7 +105,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
   }
 
   void _onPointerDown(PointerDownEvent event) {
-    if (!widget.open || AppMotion.reduce(context)) return;
+    if (!_isOpen || AppMotion.reduce(context)) return;
     _dragPointer = event.pointer;
     _dragStart = event.position;
     _overscrollingRight = false;
@@ -86,7 +113,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
   }
 
   void _onPointerMove(PointerMoveEvent event) {
-    if (event.pointer != _dragPointer || !widget.open) return;
+    if (event.pointer != _dragPointer || !_isOpen) return;
     final dx = event.position.dx - _dragStart.dx;
     final dy = (event.position.dy - _dragStart.dy).abs();
     // 严格对应 Spec-Motion：向右越界按 0.15 倍跟手，上限 24dp。
@@ -359,42 +386,48 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
                               ),
                             ),
                             Expanded(
-                              child: ClipRect(
-                                child: AnimatedSwitcher(
-                                  duration: reduced
-                                      ? Duration.zero
-                                      : AppMotion.contentRise,
-                                  reverseDuration: Duration.zero,
-                                  switchInCurve: Curves.linear,
-                                  layoutBuilder: (current, _) =>
-                                      current ?? const SizedBox.shrink(),
-                                  transitionBuilder: (child, animation) {
-                                    if (reduced) return child;
-                                    final fromX = isChat ? -16.0 : 16.0;
-                                    return AnimatedBuilder(
-                                      animation: animation,
-                                      child: child,
-                                      builder: (context, inner) {
-                                        final t = AppMotion.contentRiseCurve
-                                            .transform(animation.value);
-                                        final opacity = Curves.easeOut
-                                            .transform(
-                                              (animation.value * 1.4).clamp(
-                                                0.0,
-                                                1.0,
+                              // 隔离列表滚动与错峰入场动画，避免每帧牵连外层侧栏 32dp 阴影重绘。
+                              child: RepaintBoundary(
+                                child: ClipRect(
+                                  child: AnimatedSwitcher(
+                                    duration: reduced
+                                        ? Duration.zero
+                                        : AppMotion.contentRise,
+                                    reverseDuration: Duration.zero,
+                                    switchInCurve: Curves.linear,
+                                    layoutBuilder: (current, _) =>
+                                        current ?? const SizedBox.shrink(),
+                                    transitionBuilder: (child, animation) {
+                                      if (reduced) return child;
+                                      final fromX = isChat ? -16.0 : 16.0;
+                                      return AnimatedBuilder(
+                                        animation: animation,
+                                        child: child,
+                                        builder: (context, inner) {
+                                          final t = AppMotion.contentRiseCurve
+                                              .transform(animation.value);
+                                          final opacity = Curves.easeOut
+                                              .transform(
+                                                (animation.value * 1.4).clamp(
+                                                  0.0,
+                                                  1.0,
+                                                ),
+                                              );
+                                          return Opacity(
+                                            opacity: opacity,
+                                            child: Transform.translate(
+                                              offset: Offset(
+                                                fromX * (1 - t),
+                                                0,
                                               ),
-                                            );
-                                        return Opacity(
-                                          opacity: opacity,
-                                          child: Transform.translate(
-                                            offset: Offset(fromX * (1 - t), 0),
-                                            child: inner,
-                                          ),
-                                        );
-                                      },
-                                    );
-                                  },
-                                  child: pane,
+                                              child: inner,
+                                            ),
+                                          );
+                                        },
+                                      );
+                                    },
+                                    child: pane,
+                                  ),
                                 ),
                               ),
                             ),
@@ -532,7 +565,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
         }
 
         var staggerIndex = 0;
-        final animate = widget.animateIntro && query.isEmpty;
+        final animate = _animateIntro && query.isEmpty;
 
         SliverToBoxAdapter header(String label) {
           final order = staggerIndex++;
@@ -607,19 +640,22 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
   }) {
     final qy = context.qy;
     return SliverToBoxAdapter(
-      child: QiaoyueReveal(
-        kind: QiaoyueRevealKind.slideItem,
-        animate: animate,
-        delay: delay,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              height: 18 / 12,
-              fontWeight: FontWeight.w600,
-              color: qy.ink2,
+      // 隔离分组标题的入场动画，避免 SliverToBoxAdapter 向上污染整张 CustomScrollView。
+      child: RepaintBoundary(
+        child: QiaoyueReveal(
+          kind: QiaoyueRevealKind.slideItem,
+          animate: animate,
+          delay: delay,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                height: 18 / 12,
+                fontWeight: FontWeight.w600,
+                color: qy.ink2,
+              ),
             ),
           ),
         ),

@@ -87,17 +87,18 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   static const _contentMaxWidth = 840.0;
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
-  final _backdropKey = BackdropKey();
   final _selectionController = ChatSelectionController();
   final _composerExtent = ValueNotifier<double>(0);
   final _runBannerExtent = ValueNotifier<double>(0);
   final _editingTarget = ValueNotifier<ChatEditingTarget?>(null);
+  final _drawerOpen = ValueNotifier<bool>(false);
+  final _guardDrawerOpening = ValueNotifier<bool>(true);
+  final _hasSelection = ValueNotifier<bool>(false);
   final _drawerPushBack = ChatDrawerPushBackController();
   int _editRevision = 0;
-  bool _drawerOpen = false;
   bool _drawerHasOpenedOnce = false;
-  bool _drawerAnimateIntro = false;
-  bool _selectionRebuildScheduled = false;
+  bool _drawerAnimateNextOpen = false;
+  bool _selectionSyncScheduled = false;
 
   @override
   void initState() {
@@ -105,19 +106,26 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _selectionController.addListener(_onSelectionChanged);
   }
 
+  void _syncSelectionState() {
+    final hasSelection = _selectionController.hasSelection;
+    if (_hasSelection.value != hasSelection) {
+      _hasSelection.value = hasSelection;
+    }
+  }
+
   void _onSelectionChanged() {
     if (!mounted) return;
     if (SchedulerBinding.instance.schedulerPhase !=
         SchedulerPhase.persistentCallbacks) {
-      setState(() {});
+      _syncSelectionState();
       return;
     }
-    // 切换会话或惰性列表回收选中消息时，不在树的构建/销毁阶段重建页面。
-    if (_selectionRebuildScheduled) return;
-    _selectionRebuildScheduled = true;
+    // 切换会话或惰性列表回收选中消息时，不在树的构建/销毁阶段触发通知。
+    if (_selectionSyncScheduled) return;
+    _selectionSyncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _selectionRebuildScheduled = false;
-      if (mounted) setState(() {});
+      _selectionSyncScheduled = false;
+      if (mounted) _syncSelectionState();
     });
   }
 
@@ -128,6 +136,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _composerExtent.dispose();
     _runBannerExtent.dispose();
     _editingTarget.dispose();
+    _drawerOpen.dispose();
+    _guardDrawerOpening.dispose();
+    _hasSelection.dispose();
     _drawerPushBack.dispose();
     super.dispose();
   }
@@ -154,21 +165,27 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _scaffoldKey.currentState?.openDrawer();
   }
 
+  bool _consumeDrawerIntro() {
+    if (!_drawerAnimateNextOpen) return false;
+    _drawerAnimateNextOpen = false;
+    return true;
+  }
+
   void _onDrawerChanged(bool isOpen) {
     // 侧栏收起时框架会把焦点按历史恢复到输入框（键盘误弹），开关时都主动释放。
     FocusManager.instance.primaryFocus?.unfocus();
     // 系统返回等非触摸关闭也要让推压卡片逐帧跟随侧栏复原。
     _drawerPushBack.wake();
-    if (_drawerOpen != isOpen) {
-      setState(() {
-        _drawerOpen = isOpen;
-        if (isOpen && !_drawerHasOpenedOnce) {
-          _drawerHasOpenedOnce = true;
-          _drawerAnimateIntro = true;
-        } else if (!isOpen) {
-          _drawerAnimateIntro = false;
-        }
-      });
+    if (_drawerOpen.value != isOpen) {
+      if (isOpen && !_drawerHasOpenedOnce) {
+        _drawerHasOpenedOnce = true;
+        _drawerAnimateNextOpen = true;
+      } else if (!isOpen) {
+        _drawerAnimateNextOpen = false;
+      }
+      // 仅更新局部 ValueNotifier，避免开关侧栏中途触发整个 ChatPage / 消息列表 / 侧栏重建。
+      _drawerOpen.value = isOpen;
+      _guardDrawerOpening.value = !isOpen;
     }
   }
 
@@ -208,9 +225,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 保持侧栏会话列表流在页面驻留期常热，打开侧栏首帧即命中缓存，避免每次拉出重查数据库。
+    ref.listen(standaloneConversationsProvider, (_, _) {});
     ref.listen<String?>(
       activeConversationProvider.select((s) => s.conversationId),
       (previous, next) {
+        if (previous != next) {
+          _drawerPushBack.invalidateSnapshots();
+        }
         final target = _editingTarget.value;
         if (target != null && target.message.conversationId != next) {
           _editingTarget.value = null;
@@ -264,378 +286,357 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         ) ??
         '相月';
 
-    final page = PopScope<void>(
-      canPop: !_drawerOpen && !_selectionController.hasSelection,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || (!_drawerOpen && !_selectionController.hasSelection)) {
-          return;
-        }
-        if (ModalRoute.of(context)?.willHandlePopInternally ?? false) {
-          Navigator.of(context).pop();
-        } else if (_drawerOpen) {
-          _scaffoldKey.currentState?.closeDrawer();
-        } else {
-          _selectionController.clearSelection();
-        }
-      },
+    final page = ListenableBuilder(
+      listenable: Listenable.merge([_drawerOpen, _hasSelection]),
       child: AppBackground(
-        child: BackdropGroup(
-          backdropKey: _backdropKey,
-          child: ChatDrawerPushBackScope(
-            controller: _drawerPushBack,
-            child: Scaffold(
-              key: _scaffoldKey,
-              backgroundColor: Colors.transparent,
-              extendBodyBehindAppBar: true,
-              drawerEnableOpenDragGesture: true,
-              drawerEdgeDragWidth: screenWidth,
-              onDrawerChanged: _onDrawerChanged,
-              appBar: PreferredSize(
-                preferredSize: Size.fromHeight(toolbarHeight),
-                child: ChatDrawerPushBackSurface.topBar(
-                  controller: _drawerPushBack,
-                  child: _ChatContentGestureSettings(
-                    settings: contentGestureSettings,
-                    child: AppTopBar(
-                      toolbarHeight: toolbarHeight,
-                      titleSpacing: 4,
-                      showDivider: false,
-                      automaticallyImplyLeading: false,
-                      leading: IconButton(
-                        tooltip: widget.projectId == null ? '打开侧栏' : '返回项目',
-                        onPressed: widget.projectId == null
-                            ? _openDrawer
-                            : () => context.pop(),
-                        icon: widget.projectId == null
-                            ? QiaoyueDrawerMenuIcon(color: qy.ink)
-                            : Icon(
-                                LucideIcons.arrowLeft,
-                                size: 22,
-                                color: qy.ink,
-                              ),
-                      ),
-                      title: Tooltip(
-                        message: '选择助手和模型',
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            key: const ValueKey('chat-model-picker'),
-                            borderRadius: AppRadius.innerAll,
-                            onTap: () => showModelPickerSheet(context),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 4,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          widget.projectId == null
-                                              ? assistantName
-                                              : project?.value?.name ?? '项目会话',
-                                          key: const ValueKey(
-                                            'chat-assistant-name',
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: titleStyle,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          modelLabel,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: modelStyle.copyWith(
-                                            color: selection.hasError
-                                                ? qy.err
-                                                : qy.ink2,
-                                          ),
-                                        ),
-                                      ),
-                                      if (current?.supportsReasoning == true &&
-                                          current!.effort !=
-                                              ReasoningEffort.off) ...[
-                                        Text(' · ', style: modelStyle),
-                                        Text(
-                                          current.effort.label,
-                                          key: const ValueKey(
-                                            'chat-reasoning-effort',
-                                          ),
-                                          maxLines: 1,
-                                          style: modelStyle,
-                                        ),
-                                      ],
-                                      const SizedBox(width: 3),
-                                      Icon(
-                                        LucideIcons.chevronDown,
-                                        size: 14,
-                                        color: qy.ink2,
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      actions: [
-                        if (widget.projectId != null)
-                          IconButton(
-                            tooltip: '打开侧栏',
-                            onPressed: _openDrawer,
-                            icon: QiaoyueDrawerMenuIcon(
-                              size: 20,
-                              color: qy.ink,
-                            ),
-                          ),
-                        if (workspaceId != null || customWorkingDir != null)
-                          IconButton(
-                            tooltip: customWorkingDir != null
-                                ? '当前工作区'
-                                : (projectId == null ? '会话工作区' : '项目文件'),
-                            icon: Icon(
-                              LucideIcons.folderOpen,
-                              size: 20,
-                              color: customWorkingDir != null
-                                  ? qy.accent
-                                  : qy.ink,
-                            ),
-                            onPressed: () {
-                              final id = workspaceId ?? 'custom';
-                              final route = customWorkingDir == null
-                                  ? '/settings/workspaces/$id'
-                                  : Uri(
-                                      path: '/settings/workspaces/$id',
-                                      queryParameters: {
-                                        'cwd': customWorkingDir,
-                                      },
-                                    ).toString();
-                              context.push(route);
-                            },
-                          ),
-                        IconButton(
-                          tooltip: '新会话',
-                          onPressed: () => ref
-                              .read(chatControllerProvider.notifier)
-                              .startNewConversation(projectId: projectId),
-                          icon: Icon(
-                            LucideIcons.squarePen,
-                            size: 20,
-                            color: qy.ink,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              drawer: _ChatContentGestureSettings(
-                settings: contentGestureSettings,
-                child: ChatDrawerPushBackProbe(
-                  controller: _drawerPushBack,
-                  child: ConversationDrawer(
-                    open: _drawerOpen,
-                    animateIntro: _drawerAnimateIntro,
-                    width: math.min(screenWidth * 0.85, 316),
-                    onNewConversation: widget.projectId == null
-                        ? null
-                        : () => context.go('/'),
-                    onOpenConversation: _openOrdinaryConversation,
-                    onDuplicatedConversation: widget.projectId == null
-                        ? null
-                        : (_) => context.go('/'),
-                    onOpenProject: (id) async {
-                      ref
-                          .read(sidebarModeControllerProvider.notifier)
-                          .select(SidebarMode.projects);
-                      if (widget.projectId == null) {
-                        await openProjectPage(context, ref, id);
-                      } else {
-                        final router = GoRouter.of(context);
-                        router.pop();
-                        if (id != widget.projectId) {
-                          router.push<void>('/projects/$id');
-                        }
-                      }
-                    },
-                  ),
-                ),
-              ),
-              body: ChatDrawerPushBackSurface.body(
+        child: ChatDrawerPushBackScope(
+          controller: _drawerPushBack,
+          child: Scaffold(
+            key: _scaffoldKey,
+            backgroundColor: Colors.transparent,
+            extendBodyBehindAppBar: true,
+            drawerEnableOpenDragGesture: true,
+            drawerEdgeDragWidth: screenWidth,
+            onDrawerChanged: _onDrawerChanged,
+            appBar: PreferredSize(
+              preferredSize: Size.fromHeight(toolbarHeight),
+              child: ChatDrawerPushBackSurface.topBar(
                 controller: _drawerPushBack,
                 child: _ChatContentGestureSettings(
                   settings: contentGestureSettings,
-                  child: ChatHorizontalDragRegion(
-                    child: SafeArea(
-                      top: false,
-                      bottom: false,
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          // Scaffold 把包含系统安全区的实际顶栏高度注入 body 的 top padding。
-                          final bodyPadding = MediaQuery.paddingOf(context);
-                          final appBarExtent = bodyPadding.top;
-                          final minComposerHeight =
-                              scaler.scale(16) * 1.5 + 96 + bodyPadding.bottom;
-                          final composerWidget = _ReportSize(
-                            onChanged: _onComposerHeightChanged,
-                            child: ChatInputBar(
-                              editingTargetListenable: _editingTarget,
-                              onCancelEditing: _cancelEditUserMessage,
+                  child: AppTopBar(
+                    toolbarHeight: toolbarHeight,
+                    titleSpacing: 4,
+                    showDivider: false,
+                    automaticallyImplyLeading: false,
+                    leading: IconButton(
+                      tooltip: widget.projectId == null ? '打开侧栏' : '返回项目',
+                      onPressed: widget.projectId == null
+                          ? _openDrawer
+                          : () => context.pop(),
+                      icon: widget.projectId == null
+                          ? QiaoyueDrawerMenuIcon(color: qy.ink)
+                          : Icon(
+                              LucideIcons.arrowLeft,
+                              size: 22,
+                              color: qy.ink,
                             ),
-                          );
-                          return MediaQuery.removePadding(
-                            context: context,
-                            removeTop: true,
-                            // 留白在滚动内容内，而非视口外；消息能经过顶栏和输入栏的磨砂底。
-                            child: Stack(
+                    ),
+                    title: Tooltip(
+                      message: '选择助手和模型',
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          key: const ValueKey('chat-model-picker'),
+                          borderRadius: AppRadius.innerAll,
+                          onTap: () => showModelPickerSheet(context),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Positioned.fill(
-                                  child: AnimatedSwitcher(
-                                    duration: AppMotion.reduce(context)
-                                        ? Duration.zero
-                                        : AppMotion.contentRise,
-                                    reverseDuration: AppMotion.reduce(context)
-                                        ? Duration.zero
-                                        : AppMotion.emptyExit,
-                                    switchInCurve: Curves.linear,
-                                    switchOutCurve: Curves.linear,
-                                    transitionBuilder: _conversationTransition,
-                                    layoutBuilder: (current, previous) => Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        for (final child in previous)
-                                          IgnorePointer(child: child),
-                                        ?current,
-                                      ],
-                                    ),
-                                    child:
-                                        project != null &&
-                                            (project.isLoading ||
-                                                project.hasError ||
-                                                project.value == null)
-                                        ? _DynamicEdgePadding(
-                                            baseTop: appBarExtent,
-                                            extraTop: _runBannerExtent,
-                                            bottom: _composerExtent,
-                                            child: project.isLoading
-                                                ? const Center(
-                                                    child:
-                                                        AppLoadingIndicator(),
-                                                  )
-                                                : AppEmptyState(
-                                                    icon: LucideIcons.folder,
-                                                    title: '无法读取项目',
-                                                    message:
-                                                        project.error is Failure
-                                                        ? (project.error
-                                                                  as Failure)
-                                                              .userMessage
-                                                        : '项目已不存在或暂时无法读取',
-                                                    action: TextButton(
-                                                      onPressed: () =>
-                                                          ref.invalidate(
-                                                            projectProvider(
-                                                              projectId!,
-                                                            ),
-                                                          ),
-                                                      child: const Text('重试'),
-                                                    ),
-                                                  ),
-                                          )
-                                        : conversationId == null
-                                        ? _DynamicEmptyState(
-                                            projectName: project?.value?.name,
-                                            baseTop: appBarExtent,
-                                            extraTop: _runBannerExtent,
-                                            bottom: _composerExtent,
-                                          )
-                                        : _ConversationMessages(
-                                            key: ValueKey(conversationId),
-                                            conversationId: conversationId,
-                                            projectName: project?.value?.name,
-                                            baseTopPadding: appBarExtent,
-                                            runBannerExtent: _runBannerExtent,
-                                            composerExtent: _composerExtent,
-                                            editingTargetListenable:
-                                                _editingTarget,
-                                            onEditUserMessage:
-                                                _beginEditUserMessage,
-                                          ),
-                                  ),
-                                ),
-                                Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  top: appBarExtent,
-                                  child: RepaintBoundary(
-                                    child: Material(
-                                      color: qy.bg,
-                                      child: _ReportSize(
-                                        onChanged: _onRunBannerHeightChanged,
-                                        child: const ChatRunBanner(),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        widget.projectId == null
+                                            ? assistantName
+                                            : project?.value?.name ?? '项目会话',
+                                        key: const ValueKey(
+                                          'chat-assistant-name',
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: titleStyle,
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                                Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  child: Visibility(
-                                    visible:
-                                        project == null ||
-                                        (!project.isLoading &&
-                                            !project.hasError &&
-                                            project.value != null),
-                                    maintainState: true,
-                                    child: Center(
-                                      child: ValueListenableBuilder<double>(
-                                        valueListenable: _runBannerExtent,
-                                        child: composerWidget,
-                                        builder: (_, bannerExtent, child) {
-                                          final availableHeight = math.max(
-                                            0.0,
-                                            constraints.maxHeight -
-                                                (appBarExtent + bannerExtent),
-                                          );
-                                          final composerHeight = math.min(
-                                            availableHeight,
-                                            math.max(
-                                              minComposerHeight,
-                                              availableHeight * 0.85,
-                                            ),
-                                          );
-                                          return ConstrainedBox(
-                                            constraints: BoxConstraints(
-                                              maxWidth: _contentMaxWidth,
-                                              maxHeight: composerHeight,
-                                            ),
-                                            child: child,
-                                          );
-                                        },
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        modelLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: modelStyle.copyWith(
+                                          color: selection.hasError
+                                              ? qy.err
+                                              : qy.ink2,
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                    if (current?.supportsReasoning == true &&
+                                        current!.effort !=
+                                            ReasoningEffort.off) ...[
+                                      Text(' · ', style: modelStyle),
+                                      Text(
+                                        current.effort.label,
+                                        key: const ValueKey(
+                                          'chat-reasoning-effort',
+                                        ),
+                                        maxLines: 1,
+                                        style: modelStyle,
+                                      ),
+                                    ],
+                                    const SizedBox(width: 3),
+                                    Icon(
+                                      LucideIcons.chevronDown,
+                                      size: 14,
+                                      color: qy.ink2,
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
-                          );
-                        },
+                          ),
+                        ),
                       ),
+                    ),
+                    actions: [
+                      if (widget.projectId != null)
+                        IconButton(
+                          tooltip: '打开侧栏',
+                          onPressed: _openDrawer,
+                          icon: QiaoyueDrawerMenuIcon(size: 20, color: qy.ink),
+                        ),
+                      if (workspaceId != null || customWorkingDir != null)
+                        IconButton(
+                          tooltip: customWorkingDir != null
+                              ? '当前工作区'
+                              : (projectId == null ? '会话工作区' : '项目文件'),
+                          icon: Icon(
+                            LucideIcons.folderOpen,
+                            size: 20,
+                            color: customWorkingDir != null
+                                ? qy.accent
+                                : qy.ink,
+                          ),
+                          onPressed: () {
+                            final id = workspaceId ?? 'custom';
+                            final route = customWorkingDir == null
+                                ? '/settings/workspaces/$id'
+                                : Uri(
+                                    path: '/settings/workspaces/$id',
+                                    queryParameters: {'cwd': customWorkingDir},
+                                  ).toString();
+                            context.push(route);
+                          },
+                        ),
+                      IconButton(
+                        tooltip: '新会话',
+                        onPressed: () => ref
+                            .read(chatControllerProvider.notifier)
+                            .startNewConversation(projectId: projectId),
+                        icon: Icon(
+                          LucideIcons.squarePen,
+                          size: 20,
+                          color: qy.ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            drawer: _ChatContentGestureSettings(
+              settings: contentGestureSettings,
+              child: ChatDrawerPushBackProbe(
+                controller: _drawerPushBack,
+                child: ConversationDrawer(
+                  openListenable: _drawerOpen,
+                  consumeAnimateIntro: _consumeDrawerIntro,
+                  width: math.min(screenWidth * 0.85, 316),
+                  onNewConversation: widget.projectId == null
+                      ? null
+                      : () => context.go('/'),
+                  onOpenConversation: _openOrdinaryConversation,
+                  onDuplicatedConversation: widget.projectId == null
+                      ? null
+                      : (_) => context.go('/'),
+                  onOpenProject: (id) async {
+                    ref
+                        .read(sidebarModeControllerProvider.notifier)
+                        .select(SidebarMode.projects);
+                    if (widget.projectId == null) {
+                      await openProjectPage(context, ref, id);
+                    } else {
+                      final router = GoRouter.of(context);
+                      router.pop();
+                      if (id != widget.projectId) {
+                        router.push<void>('/projects/$id');
+                      }
+                    }
+                  },
+                ),
+              ),
+            ),
+            body: ChatDrawerPushBackSurface.body(
+              controller: _drawerPushBack,
+              child: _ChatContentGestureSettings(
+                settings: contentGestureSettings,
+                child: ChatHorizontalDragRegion(
+                  child: SafeArea(
+                    top: false,
+                    bottom: false,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        // Scaffold 把包含系统安全区的实际顶栏高度注入 body 的 top padding。
+                        final bodyPadding = MediaQuery.paddingOf(context);
+                        final appBarExtent = bodyPadding.top;
+                        final minComposerHeight =
+                            scaler.scale(16) * 1.5 + 96 + bodyPadding.bottom;
+                        final composerWidget = _ReportSize(
+                          onChanged: _onComposerHeightChanged,
+                          child: ChatInputBar(
+                            editingTargetListenable: _editingTarget,
+                            onCancelEditing: _cancelEditUserMessage,
+                          ),
+                        );
+                        return MediaQuery.removePadding(
+                          context: context,
+                          removeTop: true,
+                          // 留白在滚动内容内，而非视口外；消息能经过顶栏和输入栏的磨砂底。
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: AnimatedSwitcher(
+                                  duration: AppMotion.reduce(context)
+                                      ? Duration.zero
+                                      : AppMotion.contentRise,
+                                  reverseDuration: AppMotion.reduce(context)
+                                      ? Duration.zero
+                                      : AppMotion.emptyExit,
+                                  switchInCurve: Curves.linear,
+                                  switchOutCurve: Curves.linear,
+                                  transitionBuilder: _conversationTransition,
+                                  layoutBuilder: (current, previous) => Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      for (final child in previous)
+                                        IgnorePointer(child: child),
+                                      ?current,
+                                    ],
+                                  ),
+                                  child:
+                                      project != null &&
+                                          (project.isLoading ||
+                                              project.hasError ||
+                                              project.value == null)
+                                      ? _DynamicEdgePadding(
+                                          baseTop: appBarExtent,
+                                          extraTop: _runBannerExtent,
+                                          bottom: _composerExtent,
+                                          child: project.isLoading
+                                              ? const Center(
+                                                  child: AppLoadingIndicator(),
+                                                )
+                                              : AppEmptyState(
+                                                  icon: LucideIcons.folder,
+                                                  title: '无法读取项目',
+                                                  message:
+                                                      project.error is Failure
+                                                      ? (project.error
+                                                                as Failure)
+                                                            .userMessage
+                                                      : '项目已不存在或暂时无法读取',
+                                                  action: TextButton(
+                                                    onPressed: () =>
+                                                        ref.invalidate(
+                                                          projectProvider(
+                                                            projectId!,
+                                                          ),
+                                                        ),
+                                                    child: const Text('重试'),
+                                                  ),
+                                                ),
+                                        )
+                                      : conversationId == null
+                                      ? _DynamicEmptyState(
+                                          projectName: project?.value?.name,
+                                          baseTop: appBarExtent,
+                                          extraTop: _runBannerExtent,
+                                          bottom: _composerExtent,
+                                        )
+                                      : _ConversationMessages(
+                                          key: ValueKey(conversationId),
+                                          conversationId: conversationId,
+                                          projectName: project?.value?.name,
+                                          baseTopPadding: appBarExtent,
+                                          runBannerExtent: _runBannerExtent,
+                                          composerExtent: _composerExtent,
+                                          editingTargetListenable:
+                                              _editingTarget,
+                                          onEditUserMessage:
+                                              _beginEditUserMessage,
+                                        ),
+                                ),
+                              ),
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                top: appBarExtent,
+                                child: RepaintBoundary(
+                                  child: Material(
+                                    color: qy.bg,
+                                    child: _ReportSize(
+                                      onChanged: _onRunBannerHeightChanged,
+                                      child: const ChatRunBanner(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: Visibility(
+                                  visible:
+                                      project == null ||
+                                      (!project.isLoading &&
+                                          !project.hasError &&
+                                          project.value != null),
+                                  maintainState: true,
+                                  child: Center(
+                                    child: ValueListenableBuilder<double>(
+                                      valueListenable: _runBannerExtent,
+                                      child: composerWidget,
+                                      builder: (_, bannerExtent, child) {
+                                        final availableHeight = math.max(
+                                          0.0,
+                                          constraints.maxHeight -
+                                              (appBarExtent + bannerExtent),
+                                        );
+                                        final composerHeight = math.min(
+                                          availableHeight,
+                                          math.max(
+                                            minComposerHeight,
+                                            availableHeight * 0.85,
+                                          ),
+                                        );
+                                        return ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxWidth: _contentMaxWidth,
+                                            maxHeight: composerHeight,
+                                          ),
+                                          child: child,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -644,16 +645,37 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           ),
         ),
       ),
+      builder: (context, child) {
+        final drawerOpen = _drawerOpen.value;
+        final hasSelection = _hasSelection.value;
+        return PopScope<void>(
+          canPop: !drawerOpen && !hasSelection,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop || (!drawerOpen && !hasSelection)) {
+              return;
+            }
+            if (ModalRoute.of(context)?.willHandlePopInternally ?? false) {
+              Navigator.of(context).pop();
+            } else if (drawerOpen) {
+              _scaffoldKey.currentState?.closeDrawer();
+            } else {
+              _selectionController.clearSelection();
+            }
+          },
+          child: child!,
+        );
+      },
     );
     // 只提高侧栏打开手势的门槛；正文、输入和侧栏内容恢复系统阈值，
     // 让纵向滚动先获得手势，侧栏一旦开始拖动仍由框架连续跟手。
     return ToolConfirmationInlineScope(
       child: _DrawerGestureMediaQuery(
-        drawerOpen: _drawerOpen,
+        drawerOpenListenable: _drawerOpen,
         contentGestureSettings: contentGestureSettings,
         drawerOpenTouchSlop: _drawerOpenTouchSlop,
         child: ChatHorizontalDragPriority(
-          guardDrawerOpening: !_drawerOpen,
+          guardDrawerOpening: true,
+          guardDrawerOpeningListenable: _guardDrawerOpening,
           child: _ChatSnackBarTheme(
             baseTheme: theme.snackBarTheme,
             contentMaxWidth: _contentMaxWidth,
@@ -672,31 +694,35 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 /// 隔离侧栏手势阈值覆盖，避免外层 MediaQuery 变化反向重建整个 ChatPage。
 class _DrawerGestureMediaQuery extends StatelessWidget {
   const _DrawerGestureMediaQuery({
-    required this.drawerOpen,
+    required this.drawerOpenListenable,
     required this.contentGestureSettings,
     required this.drawerOpenTouchSlop,
     required this.child,
   });
 
-  final bool drawerOpen;
+  final ValueListenable<bool> drawerOpenListenable;
   final DeviceGestureSettings contentGestureSettings;
   final double drawerOpenTouchSlop;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        gestureSettings: drawerOpen
-            ? contentGestureSettings
-            : DeviceGestureSettings(
-                touchSlop: math.max(
-                  drawerOpenTouchSlop,
-                  (contentGestureSettings.touchSlop ?? kTouchSlop) * 2,
-                ),
-              ),
+    final media = MediaQuery.of(context);
+    final closedSettings = DeviceGestureSettings(
+      touchSlop: math.max(
+        drawerOpenTouchSlop,
+        (contentGestureSettings.touchSlop ?? kTouchSlop) * 2,
       ),
+    );
+    return ValueListenableBuilder<bool>(
+      valueListenable: drawerOpenListenable,
       child: child,
+      builder: (_, drawerOpen, child) => MediaQuery(
+        data: media.copyWith(
+          gestureSettings: drawerOpen ? contentGestureSettings : closedSettings,
+        ),
+        child: child!,
+      ),
     );
   }
 }

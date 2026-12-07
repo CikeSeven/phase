@@ -110,7 +110,8 @@ class _QiaoyueRevealState extends State<QiaoyueReveal>
     if (!widget.animate || AppMotion.reduce(context)) return widget.child;
     return AnimatedBuilder(
       animation: _controller,
-      child: widget.child,
+      // 隔离入场变换/透明动画期间的子树重绘，避免每帧重复录制列表项 DisplayList。
+      child: RepaintBoundary(child: widget.child),
       builder: (context, child) {
         final raw = _controller.value;
         final settled = raw >= 1;

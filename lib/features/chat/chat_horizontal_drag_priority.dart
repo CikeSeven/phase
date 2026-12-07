@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -7,22 +8,30 @@ class ChatHorizontalDragPriority extends SingleChildRenderObjectWidget {
   const ChatHorizontalDragPriority({
     required this.guardDrawerOpening,
     required super.child,
+    this.guardDrawerOpeningListenable,
     super.key,
   });
 
   final bool guardDrawerOpening;
 
+  /// 可选的状态监听源：提供时在 RenderObject 内部直接同步，避免开关侧栏触发页面重建。
+  final ValueListenable<bool>? guardDrawerOpeningListenable;
+
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderChatHorizontalDragPriority(guardDrawerOpening);
+      _RenderChatHorizontalDragPriority(
+        guardDrawerOpening,
+        guardDrawerOpeningListenable,
+      );
 
   @override
   void updateRenderObject(
     BuildContext context,
     covariant RenderObject renderObject,
   ) {
-    (renderObject as _RenderChatHorizontalDragPriority).guardDrawerOpening =
-        guardDrawerOpening;
+    (renderObject as _RenderChatHorizontalDragPriority)
+      ..guardDrawerOpening = guardDrawerOpening
+      ..guardDrawerOpeningListenable = guardDrawerOpeningListenable;
   }
 }
 
@@ -36,26 +45,69 @@ class ChatHorizontalDragRegion extends SingleChildRenderObjectWidget {
 }
 
 class _RenderChatHorizontalDragPriority extends RenderProxyBox {
-  _RenderChatHorizontalDragPriority(this.guardDrawerOpening);
+  _RenderChatHorizontalDragPriority(
+    this._guardDrawerOpening,
+    this._guardDrawerOpeningListenable,
+  );
 
-  bool guardDrawerOpening;
+  bool _guardDrawerOpening;
+  ValueListenable<bool>? _guardDrawerOpeningListenable;
   final _thresholdGuard = _DrawerOpenThresholdGuard();
+
+  set guardDrawerOpening(bool value) {
+    _guardDrawerOpening = value;
+  }
+
+  set guardDrawerOpeningListenable(ValueListenable<bool>? value) {
+    if (identical(value, _guardDrawerOpeningListenable)) return;
+    if (attached) {
+      _guardDrawerOpeningListenable?.removeListener(_onGuardChanged);
+    }
+    _guardDrawerOpeningListenable = value;
+    if (attached) {
+      _guardDrawerOpeningListenable?.addListener(_onGuardChanged);
+    }
+  }
+
+  bool get _effectiveGuard =>
+      _guardDrawerOpeningListenable?.value ?? _guardDrawerOpening;
+
+  void _onGuardChanged() {
+    // 仅影响下次触摸的命中路径与门槛守卫，无需重建或重绘。
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _guardDrawerOpeningListenable?.addListener(_onGuardChanged);
+  }
+
+  @override
+  void detach() {
+    _guardDrawerOpeningListenable?.removeListener(_onGuardChanged);
+    super.detach();
+  }
 
   @override
   void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
-    if (guardDrawerOpening && event is PointerDownEvent) {
+    if (_effectiveGuard && event is PointerDownEvent) {
       _thresholdGuard.addPointer(event);
     }
   }
 
   @override
   void dispose() {
+    _guardDrawerOpeningListenable?.removeListener(_onGuardChanged);
     _thresholdGuard.dispose();
     super.dispose();
   }
 
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    // 侧栏已展开时无需做双次命中探测，直接走标准层级命中。
+    if (!_effectiveGuard) {
+      return super.hitTest(result, position: position);
+    }
     // 先按实际层级探测，已打开的侧栏、遮罩等仍可阻挡后方阅读区。
     final probe = BoxHitTestResult();
     super.hitTest(probe, position: position);
