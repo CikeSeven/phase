@@ -184,31 +184,41 @@ class _ChatSelectionGestures extends StatefulWidget {
 
 class _ChatSelectionGesturesState extends State<_ChatSelectionGestures> {
   RawGestureDetectorState? _patchedDetector;
+  RawGestureDetector? _patchedWidget;
   DeviceGestureSettings? _patchedSettings;
-  Map<Type, GestureRecognizerFactory>? _patchedSourceGestures;
 
   @override
   Widget build(BuildContext context) {
     if (Theme.of(context).platform != TargetPlatform.android) {
+      _patchedDetector = null;
+      _patchedWidget = null;
+      _patchedSettings = null;
       return widget.child;
     }
     final settings = MediaQuery.gestureSettingsOf(context);
+    // SelectableRegion 会随屏幕方向变化重建 RawGestureDetector，此处同步订阅以防漏补丁。
+    MediaQuery.maybeOrientationOf(context);
     // replaceGestureRecognizers 是 SDK 的布局期 API；此处只适配紧邻的
     // SelectionArea，不遍历或修改正文内的横滚、按钮和文本输入识别器。
     return LayoutBuilder(
       builder: (context, _) {
         final detector = context
             .findAncestorStateOfType<RawGestureDetectorState>()!;
-        final sourceGestures = detector.widget.gestures;
+        final detectorWidget = detector.widget;
+        // RawGestureDetector.didUpdateWidget 每次都会用 SelectableRegion 持有的同一个
+        // gestures Map 重跑初始化并把 eagerVictoryOnDrag 重置为 true；必须按
+        // RawGestureDetector 实例本身去重，而非按 Map 引用去重。
         if (identical(detector, _patchedDetector) &&
-            _patchedSettings == settings &&
-            identical(sourceGestures, _patchedSourceGestures)) {
+            identical(detectorWidget, _patchedWidget) &&
+            _patchedSettings == settings) {
           return widget.child;
         }
         _patchedDetector = detector;
+        _patchedWidget = detectorWidget;
         _patchedSettings = settings;
-        _patchedSourceGestures = sourceGestures;
-        final gestures = Map<Type, GestureRecognizerFactory>.of(sourceGestures);
+        final gestures = Map<Type, GestureRecognizerFactory>.of(
+          detectorWidget.gestures,
+        );
         if (gestures[TapAndHorizontalDragGestureRecognizer]
             case final GestureRecognizerFactory<
                   TapAndHorizontalDragGestureRecognizer
