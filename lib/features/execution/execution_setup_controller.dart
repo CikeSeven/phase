@@ -47,6 +47,14 @@ class ExecutionSetupController extends _$ExecutionSetupController {
   Future<void>? _capabilitiesLoading;
   @override
   FutureOr<ExecutionSetupState> build() {
+    final subscription = ref.read(channelDriverProvider).events.listen((event) {
+      if (event is NativeCapabilities && ref.mounted && state.value != null) {
+        state = AsyncData(
+          state.requireValue.copyWith(capabilities: AsyncData(event.value)),
+        );
+      }
+    });
+    ref.onDispose(subscription.cancel);
     final settings = ref.read(settingsStorageProvider);
     return ExecutionSetupState(
       scope: settings.readExecutionScope(),

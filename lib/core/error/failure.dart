@@ -94,19 +94,24 @@ enum ExecutionFailureCode {
 }
 
 final class ExecutionFailure extends Failure {
-  const ExecutionFailure(this.code) : super('Android execution channel');
+  const ExecutionFailure(this.code, {this.detail})
+    : super('Android execution channel');
   final ExecutionFailureCode code;
+  final String? detail;
 
   @override
-  String get userMessage => switch (code) {
-    ExecutionFailureCode.permissionRequired => '请开启任务通知或所需执行权限后重试',
-    ExecutionFailureCode.targetChanged => '操作目标已改变，请重新观察',
-    ExecutionFailureCode.invalidArguments => '执行请求无效',
-    ExecutionFailureCode.timeout => '执行通道响应超时',
-    ExecutionFailureCode.cancelled => '任务已停止',
-    ExecutionFailureCode.unavailable => '执行通道不可用，请返回相月后重试',
-    ExecutionFailureCode.executionFailed => 'Android 执行失败，请重试',
-  };
+  String get userMessage => detail != null && detail!.isNotEmpty
+      ? detail!
+      : switch (code) {
+          ExecutionFailureCode.permissionRequired =>
+            '请开启 Root、Shizuku 或无障碍服务权限后重试',
+          ExecutionFailureCode.targetChanged => '操作目标已改变，请重新观察',
+          ExecutionFailureCode.invalidArguments => '执行请求无效',
+          ExecutionFailureCode.timeout => '执行通道响应超时',
+          ExecutionFailureCode.cancelled => '任务已停止',
+          ExecutionFailureCode.unavailable => '执行通道不可用，请返回相月后重试',
+          ExecutionFailureCode.executionFailed => 'Android 执行失败，请重试',
+        };
 }
 
 /// MCP 边界只携带固定的安全文案；远程错误正文不进入诊断/UI 错误提示。

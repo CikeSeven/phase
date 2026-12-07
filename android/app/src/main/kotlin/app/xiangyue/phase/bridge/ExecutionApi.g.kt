@@ -277,7 +277,9 @@ enum class PermissionScreen(val raw: Int) {
   NOTIFICATIONS(0),
   ACCESSIBILITY(1),
   APPLICATIONS(2),
-  ALL_FILES_ACCESS(3);
+  ALL_FILES_ACCESS(3),
+  BATTERY_OPTIMIZATION(4),
+  AUTO_START(5);
 
   companion object {
     fun ofRaw(raw: Int): PermissionScreen? {
@@ -590,7 +592,10 @@ data class ExecutionCapabilities (
   val accessibilityConnected: Boolean,
   val storageAccessGranted: Boolean,
   val sharedStorageRoot: String? = null,
-  val sharedExchangeDirectory: String? = null
+  val sharedExchangeDirectory: String? = null,
+  val rootAvailable: Boolean,
+  val shizukuAvailable: Boolean,
+  val ignoringBatteryOptimizations: Boolean
 )
  {
   companion object {
@@ -602,7 +607,10 @@ data class ExecutionCapabilities (
       val storageAccessGranted = pigeonVar_list[4] as Boolean
       val sharedStorageRoot = pigeonVar_list[5] as String?
       val sharedExchangeDirectory = pigeonVar_list[6] as String?
-      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot, sharedExchangeDirectory)
+      val rootAvailable = pigeonVar_list[7] as Boolean
+      val shizukuAvailable = pigeonVar_list[8] as Boolean
+      val ignoringBatteryOptimizations = pigeonVar_list[9] as Boolean
+      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot, sharedExchangeDirectory, rootAvailable, shizukuAvailable, ignoringBatteryOptimizations)
     }
   }
   fun toList(): List<Any?> {
@@ -614,6 +622,9 @@ data class ExecutionCapabilities (
       storageAccessGranted,
       sharedStorageRoot,
       sharedExchangeDirectory,
+      rootAvailable,
+      shizukuAvailable,
+      ignoringBatteryOptimizations,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -624,7 +635,7 @@ data class ExecutionCapabilities (
       return true
     }
     val other = other as ExecutionCapabilities
-    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot) && ExecutionApiPigeonUtils.deepEquals(this.sharedExchangeDirectory, other.sharedExchangeDirectory)
+    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot) && ExecutionApiPigeonUtils.deepEquals(this.sharedExchangeDirectory, other.sharedExchangeDirectory) && ExecutionApiPigeonUtils.deepEquals(this.rootAvailable, other.rootAvailable) && ExecutionApiPigeonUtils.deepEquals(this.shizukuAvailable, other.shizukuAvailable) && ExecutionApiPigeonUtils.deepEquals(this.ignoringBatteryOptimizations, other.ignoringBatteryOptimizations)
   }
 
   override fun hashCode(): Int {
@@ -636,10 +647,13 @@ data class ExecutionCapabilities (
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.storageAccessGranted)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.sharedStorageRoot)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.sharedExchangeDirectory)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.rootAvailable)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.shizukuAvailable)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.ignoringBatteryOptimizations)
     return result
   }
   override fun toString(): String {
-    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot, sharedExchangeDirectory=$sharedExchangeDirectory)"
+    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot, sharedExchangeDirectory=$sharedExchangeDirectory, rootAvailable=$rootAvailable, shizukuAvailable=$shizukuAvailable, ignoringBatteryOptimizations=$ignoringBatteryOptimizations)"
   }
 }
 
@@ -979,18 +993,21 @@ data class TaskPanelSnapshot (
 
 /** Generated class from Pigeon that represents data sent in messages. */
 data class HostReply (
-  val error: ChannelError? = null
+  val error: ChannelError? = null,
+  val message: String? = null
 )
  {
   companion object {
     fun fromList(pigeonVar_list: List<Any?>): HostReply {
       val error = pigeonVar_list[0] as ChannelError?
-      return HostReply(error)
+      val message = pigeonVar_list[1] as String?
+      return HostReply(error, message)
     }
   }
   fun toList(): List<Any?> {
     return listOf(
       error,
+      message,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -1001,16 +1018,17 @@ data class HostReply (
       return true
     }
     val other = other as HostReply
-    return ExecutionApiPigeonUtils.deepEquals(this.error, other.error)
+    return ExecutionApiPigeonUtils.deepEquals(this.error, other.error) && ExecutionApiPigeonUtils.deepEquals(this.message, other.message)
   }
 
   override fun hashCode(): Int {
     var result = javaClass.hashCode()
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.error)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.message)
     return result
   }
   override fun toString(): String {
-    return "HostReply(error=$error)"
+    return "HostReply(error=$error, message=$message)"
   }
 }
 

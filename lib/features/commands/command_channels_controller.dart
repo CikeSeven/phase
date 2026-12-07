@@ -40,7 +40,7 @@ class CommandChannelsState {
       ?.uid;
 }
 
-@Riverpod(keepAlive: true)
+@Riverpod(keepAlive: true, dependencies: [settingsStorage])
 class CommandChannelsController extends _$CommandChannelsController {
   int _revision = 0;
   bool _updating = false;

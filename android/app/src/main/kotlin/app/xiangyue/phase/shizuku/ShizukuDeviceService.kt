@@ -14,6 +14,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.os.*
 import android.os.Process
+import android.util.Log
 import android.view.*
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -35,6 +36,7 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
     }
     private val displays by lazy { privileged.getSystemService(DisplayManager::class.java) }
     private val activities by lazy { privileged.getSystemService(ActivityManager::class.java) }
+    private val mainScreen by lazy { MainScreenDriver(privileged) }
     private val owners = ConcurrentHashMap<String, Owner>()
     private val ended = ConcurrentHashMap.newKeySet<String>()
     private val jobs = ConcurrentHashMap<String, Job>()
@@ -93,13 +95,20 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
         }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                withTimeout(12000) {
+                val timeoutMs = request.getLong("timeoutMs", 12000L).coerceIn(5000L, 35000L)
+                withTimeout(timeoutMs) {
                     owner.mutex.withLock {
                         checkpoint(owner, key)
-                        dispatch(owner, key, request, screenshot, result)
+                        if (request.getString("scope") == "main") {
+                            mainScreen.dispatch(ownerId, request, screenshot, result) {
+                                checkpoint(owner, key)
+                            }
+                        } else {
+                            dispatch(owner, key, request, screenshot, result)
+                            result.putBoolean("ok", true)
+                        }
                     }
                 }
-                result.putBoolean("ok", true)
             } catch (_: TimeoutCancellationException) {
                 result.putString("error", "timeout")
             } catch (_: CancellationException) {
@@ -110,8 +119,13 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
             } catch (error: DisplayTextFault) {
                 result.putString("error", error.code)
             } catch (_: SecurityException) {
+                Log.w("ShizukuDeviceService", "execute denied scope=${request.getString("scope")} action=${request.getString("action")}")
                 result.putString("error", "systemOperationDenied")
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                val trace = error.stackTrace.take(5).joinToString(" <- ") {
+                    "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}"
+                }
+                Log.w("ShizukuDeviceService", "execute failed scope=${request.getString("scope")} action=${request.getString("action")} err=${error.javaClass.simpleName} at=$trace")
                 result.putString("error", "deviceUnavailable")
             } finally {
                 finish()
@@ -126,7 +140,10 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
     private suspend fun checkpoint(owner: Owner, key: String) {
         currentCoroutineContext().ensureActive()
         if (owner.closed || key in cancelled) throw CancellationException()
-        if (privileged.getSystemService(KeyguardManager::class.java).isKeyguardLocked) throw DeviceFault("locked")
+        val locked = runCatching {
+            privileged.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        }.getOrDefault(false)
+        if (locked) throw DeviceFault("locked")
     }
     private fun managed(owner: Owner): VirtualDisplay = owner.display ?: throw DeviceFault("displayMissing")
     private fun foreground(owner: Owner, target: String) {
@@ -313,12 +330,7 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
         if (owner.closed) throw CancellationException()
         val display = managed(owner).display
         if (!display.isValid || display.displayId <= Display.DEFAULT_DISPLAY) throw DeviceFault("displayMissing")
-        val id = display.displayId
-        InputEvent::class.java.getDeclaredMethod("setDisplayId", Int::class.javaPrimitiveType).apply { isAccessible = true }.invoke(event, id)
-        val type = Class.forName("android.hardware.input.InputManager")
-        val manager = type.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
-        val accepted = type.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType).invoke(manager, event, 2)
-        if (accepted != true) throw DeviceFault("inputRejected")
+        if (!InputInjector.inject(event, display.displayId)) throw DeviceFault("inputRejected")
     }
     private suspend fun capture(owner: Owner, key: String, target: String, output: ParcelFileDescriptor, result: Bundle) {
         managed(owner)
@@ -388,6 +400,7 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
     }
     private fun releaseOwned(ownerId: String) {
         ended.add(ownerId)
+        mainScreen.clearOwner(ownerId)
         synchronized(lock) {
             owners.remove(ownerId)?.let { owner ->
                 owner.closed = true

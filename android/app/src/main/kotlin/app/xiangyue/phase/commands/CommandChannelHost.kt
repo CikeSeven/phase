@@ -72,7 +72,10 @@ class CommandChannelHost(
         return "app"
     }
 
-    init { device.onStatusChanged = ::changed }
+    init {
+        device.addStatusListener(::changed)
+        rootDisplay.addStatusListener(::changed)
+    }
 
     fun changed() { scope.launch { runCatching { flutter.statusChanged() } } }
 

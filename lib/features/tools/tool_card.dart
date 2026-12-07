@@ -832,7 +832,7 @@ class _ToolCardState extends State<ToolCard>
 
     // 7. 打开应用（open_app）
     if (record.toolName == 'open_app') {
-      return _buildOpenAppPanel(context, record);
+      return _buildOpenAppPanel(context, record, display);
     }
 
     // 8. 截图 / 手势 / 虚拟屏
@@ -1439,14 +1439,18 @@ class _ToolCardState extends State<ToolCard>
   }
 
   /// 打开应用面板（open_app）：纯色圆角字块（不仿绘第三方图标）+ 应用名 + 包名。
-  Widget _buildOpenAppPanel(BuildContext context, ToolCallRecord record) {
+  Widget _buildOpenAppPanel(
+    BuildContext context,
+    ToolCallRecord record,
+    ToolCallDisplay display,
+  ) {
     final qy = context.qy;
     final pkg =
         (record.arguments['packageName'] as String?) ?? (record.target ?? '');
     final name = widget.appName ?? pkg;
     final letter = name.trim().isEmpty ? 'A' : name.trim().substring(0, 1);
-
-    return Container(
+    final failed = record.status == ToolCallStatus.failed;
+    final card = Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: qy.code,
@@ -1506,7 +1510,7 @@ class _ToolCardState extends State<ToolCard>
           ),
           QiaoyueStatusPill(
             label: ToolPresentation.statusLabel(record.status),
-            tone: record.status == ToolCallStatus.failed
+            tone: failed
                 ? QiaoyuePillTone.warning
                 : record.status == ToolCallStatus.succeeded
                 ? QiaoyuePillTone.ready
@@ -1514,6 +1518,16 @@ class _ToolCardState extends State<ToolCard>
           ),
         ],
       ),
+    );
+    if (!failed) return card;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        card,
+        const SizedBox(height: 8),
+        _buildErrorBanner(context, display.output ?? '打开应用失败'),
+      ],
     );
   }
 

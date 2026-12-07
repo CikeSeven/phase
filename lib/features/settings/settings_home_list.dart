@@ -53,6 +53,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     Future.microtask(() {
       if (!mounted) return;
       unawaited(ref.read(executionSetupControllerProvider.notifier).load());
+      unawaited(ref.read(commandChannelsControllerProvider.notifier).refresh());
     });
   }
 
@@ -66,6 +67,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(ref.read(executionSetupControllerProvider.notifier).load());
+      unawaited(ref.read(commandChannelsControllerProvider.notifier).refresh());
     }
   }
 
@@ -145,8 +147,17 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         shizukuStatus?.state == 'ready';
     final rootEnabled = cmdState?.settings.root ?? false;
 
-    final pendingPermCount =
-        (!accessibilityOk ? 1 : 0) + (!shizukuReady && !rootEnabled ? 1 : 0);
+    final hasRoot = rootEnabled || (capabilities?.rootAvailable ?? false);
+    final hasShizuku =
+        shizukuReady || (capabilities?.shizukuAvailable ?? false);
+    final activeChannelBadge = hasRoot
+        ? 'Root'
+        : hasShizuku
+        ? 'Shizuku'
+        : accessibilityOk
+        ? '无障碍'
+        : null;
+    final permissionStatusReady = capabilities != null && cmdState != null;
 
     final rules =
         ref.watch(toolPermissionRulesControllerProvider).value ?? const [];
@@ -231,10 +242,15 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
             QiaoyueSettingsRow(
               icon: LucideIcons.hand,
               title: '执行与权限',
-              subtitle: 'Shizuku · 无障碍服务 · Root',
-              trailing: pendingPermCount > 0
+              subtitle: 'Root · Shizuku · 无障碍服务',
+              trailing: activeChannelBadge != null
                   ? QiaoyueStatusPill(
-                      label: '$pendingPermCount 项待授权',
+                      label: activeChannelBadge,
+                      tone: QiaoyuePillTone.ready,
+                    )
+                  : permissionStatusReady
+                  ? const QiaoyueStatusPill(
+                      label: '未授权',
                       tone: QiaoyuePillTone.warning,
                     )
                   : null,
@@ -258,7 +274,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
             QiaoyueSettingsRow(
               icon: LucideIcons.bell,
               title: '任务通知',
-              subtitle: '后台任务完成或需要确认时提醒',
+              subtitle: '后台任务完成或需要确认时提醒（可选）',
               showChevron: false,
               trailing: AppElasticSwitch(
                 value: notificationsOk,

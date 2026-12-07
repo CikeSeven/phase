@@ -144,7 +144,10 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
         ),
       );
       if (reply.error case final error?) {
-        throw ExecutionFailure(ExecutionFailureCode.values.byName(error.name));
+        throw ExecutionFailure(
+          ExecutionFailureCode.values.byName(error.name),
+          detail: reply.message,
+        );
       }
     } catch (_) {
       // 启动回执丢失时服务可能已启动；发送带原 runId 的清理，不能影响下一任务。
@@ -330,7 +333,10 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
       pending.complete(
         result.toolCallId == pending.id ? result : _failed(pending.id),
       );
-    } on Object {
+    } on Object catch (error) {
+      AppLogger.warning(
+        'Android 执行桥接异常（action=${request.action.name}, type=${error.runtimeType}）',
+      );
       pending.complete(_failed(pending.id));
     }
   }

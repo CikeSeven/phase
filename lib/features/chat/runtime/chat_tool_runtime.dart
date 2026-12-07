@@ -36,8 +36,10 @@ import '../../commands/command_channel_driver.dart';
 import '../../execution/channel_driver.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
+import '../../execution/platform_tools.dart';
 import '../../execution/shizuku_display_tool.dart';
 import '../../execution/task_activity.dart';
+import '../../execution/visual_tools.dart';
 import '../../execution/wait_for_user_tool.dart';
 import '../../image_generation/image_generation_tool.dart';
 import '../../video_generation/video_generation_tool.dart';
@@ -369,16 +371,11 @@ class ChatToolRuntimeFactory {
     final workspaces = binding == null ? null : await loadWorkspaces();
     final files = workspaces == null ? null : WorkspaceFiles(workspaces);
     final skill = await _skillTool(config.skills, run.assistantId, binding);
-    final hasShizuku = config.commandChannels.any(
-      (channel) => channel.channel == ExecutionChannel.shizuku,
-    );
     final commandDriver = config.commandChannels.isEmpty ? null : commands();
     if (commandDriver != null) {
       await commandDriver.setEnabled(settings.readCommandChannels().channels);
     }
-    final processDriver = binding?.executable != true && !hasShizuku
-        ? null
-        : processes();
+    final processDriver = binding?.executable != true ? null : processes();
     final registry = ToolRegistry([
       if (config.supportsTools)
         ..._agentTools(
@@ -495,25 +492,15 @@ class ChatToolRuntimeFactory {
                 status: '准备${ToolPresentation.toolLabel(tool.name)}',
               ),
         );
-        final shizuku =
-            tool is ShizukuDisplayTool &&
-            tool.channel == ExecutionChannel.shizuku;
         if ((tool is ShellTool &&
                 arguments['background'] != true &&
                 arguments['yieldMs'] == null) ||
-            tool is WorkspaceSearchTool ||
-            shizuku) {
+            tool is WorkspaceSearchTool) {
           await processDriver!.beginTask(
             run.id,
-            shizuku
-                ? '虚拟屏控制'
-                : tool is ShellTool
-                ? '工作区命令'
-                : '文件搜索',
+            tool is ShellTool ? '工作区命令' : '文件搜索',
           );
-          if (!shizuku) {
-            await execution.showAvailablePanel(run.id);
-          }
+          await execution.showAvailablePanel(run.id);
         }
         if (tool.usesPlatform(arguments)) {
           await execution.ensureDeviceHost(
@@ -592,7 +579,19 @@ class ChatToolRuntime {
   }
 
   ExecutionChannel channelFor(String name, Map<String, dynamic> arguments) {
-    return registry.byName(name)?.channel ?? ExecutionChannel.app;
+    final tool = registry.byName(name);
+    if (tool == null) return ExecutionChannel.app;
+    if ((tool is ApplicationTool && tool.name != 'list_apps') ||
+        tool is VisualTool) {
+      final channels = run.configuration.commandChannels;
+      if (channels.any((c) => c.channel == ExecutionChannel.root)) {
+        return ExecutionChannel.root;
+      }
+      if (channels.any((c) => c.channel == ExecutionChannel.shizuku)) {
+        return ExecutionChannel.shizuku;
+      }
+    }
+    return tool.channel;
   }
 
   Future<void> close(ChatOperation operation) async {

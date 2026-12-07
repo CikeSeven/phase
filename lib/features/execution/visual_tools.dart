@@ -134,7 +134,7 @@ class VisualTool extends Tool {
         target: _capture
             ? ExecutionTarget()
             : ExecutionTarget(packageName: arguments['packageName'] as String?),
-        timeoutMs: _capture ? 10000 : 30000,
+        timeoutMs: _capture ? 20000 : 30000,
       ),
       cancellation,
       onProgress: (event) => onProgress?.call(event.payload),
@@ -197,7 +197,29 @@ Future<ToolOutcome> visualResultOutcome(
       ids.add(saved.id);
     }
     final reason = details['reason'];
-    if (reason is String) details['reason'] = visualReason(reason);
+    if (reason is String && reason.isNotEmpty) {
+      details['reason'] = visualReason(reason);
+    } else if (result.status == ExecutionStatus.failed &&
+        !cancellation.isCancelled) {
+      final errorCode = result.error;
+      details['reason'] = errorCode == null
+          ? '未能完成视觉操作，请重试'
+          : switch (errorCode) {
+              ChannelError.timeout => visualReason('timeout'),
+              ChannelError.permissionRequired => ExecutionFailure(
+                ExecutionFailureCode.permissionRequired,
+              ).userMessage,
+              ChannelError.targetChanged => visualReason('targetChanged'),
+              ChannelError.invalidArguments => visualReason('invalidArguments'),
+              ChannelError.unavailable => ExecutionFailure(
+                ExecutionFailureCode.unavailable,
+              ).userMessage,
+              ChannelError.cancelled => visualReason('cancelled'),
+              ChannelError.executionFailed => ExecutionFailure(
+                ExecutionFailureCode.executionFailed,
+              ).userMessage,
+            };
+    }
     final observationError = details['observationError'];
     if (observationError is String) {
       details['observationError'] = visualReason(observationError);
@@ -318,6 +340,13 @@ String visualReason(String reason) => switch (reason) {
   'screenshotGeometryMismatch' => '截图尺寸与窗口不一致，无法可靠映射坐标',
   'screenshotTooLarge' => '截图超过 4MB，未发送图片',
   'screenshotFailed' => '未能取得窗口截图，请重新观察',
+  'screenshotStorage' => '无法创建或读取截图临时文件',
+  'uiAutomationOccupied' => '系统界面树服务已被其他自动化应用占用；可改用截图与手势、虚拟屏，或在「执行与权限」中开启无障碍服务',
+  'uiAutomationUnavailable' => '无法连接系统界面观察服务，请检查是否有其他自动化工具占用',
+  'deviceUnavailable' => '特权执行服务暂不可用，请检查 Root / Shizuku 服务与授权状态',
+  'systemOperationDenied' => 'Android 系统拒绝了该操作',
+  'permissionRequired' => '缺少所需执行权限，请在「执行与权限」中检查 Root、Shizuku 或无障碍状态',
+  'launchDenied' => 'Android 系统拒绝启动目标应用',
   'unavailable' => '当前没有可观察的目标窗口',
   'invalidArguments' => '手势参数或坐标无效，未继续执行',
   'cancelled' => '任务已停止',
