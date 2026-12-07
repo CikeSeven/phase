@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../../../core/error/failure.dart';
 import '../../../core/utils/id.dart';
@@ -81,6 +82,9 @@ class ChatRunDriver implements AgentLoopHost {
   ModelTurnRunner? _models;
   String? _turnTailId;
   RunFinishReason? _turnFailure;
+  TaskPanelTerminalState _terminalState = TaskPanelTerminalState.completed;
+  String? _failureTitle;
+  String? _failureDetail;
   bool _closed = false;
   Map<String, Attachment> _attachments = const {};
   RunCancellation get _cancellation => _operation.beginCancellation();
@@ -195,11 +199,30 @@ class ChatRunDriver implements AgentLoopHost {
           expected: binding,
         );
       }
+      String? taskTitle;
+      try {
+        final initialThread = await _repository.getThread(run.conversationId);
+        final inputMessage = initialThread?.branch
+            .where((m) => m.id == run.inputMessageId)
+            .firstOrNull;
+        final text = inputMessage?.parts
+            .whereType<TextPart>()
+            .map((part) => part.text.trim())
+            .where((line) => line.isNotEmpty)
+            .join(' ');
+        if (text != null && text.isNotEmpty) {
+          taskTitle = panelSingleLine(text, limit: 120);
+        }
+      } on Object {
+        // 标题提取仅用于悬浮窗展示，不影响主流程。
+      }
       _execution.beginRun(
         run.id,
         stop: stop,
         scope: run.configuration.executionScope,
         darkTheme: darkTheme,
+        taskTitle: taskTitle,
+        startedAtMs: run.createdAt.millisecondsSinceEpoch,
         onPanelMessage: (text, cancellation) =>
             _sendFromPanel(run.id, run.conversationId, text, cancellation),
       );
@@ -276,11 +299,19 @@ class ChatRunDriver implements AgentLoopHost {
         failureMessage: '运行终态未能保存，启动时需核对',
       );
       rethrow;
-    } on Failure {
+    } on Failure catch (failure) {
+      if (!isCancelled) {
+        _failureTitle ??= '任务已中断';
+        _failureDetail ??= failure.userMessage;
+      }
       await _finishUnexpectedRun();
       rethrow;
     } catch (error, stackTrace) {
       AppLogger.error('运行异常：${error.runtimeType}', null, stackTrace);
+      if (!isCancelled) {
+        _failureTitle ??= '任务已中断';
+        _failureDetail ??= '执行过程中发生异常，已完成的步骤结果保留。回到相月可重试。';
+      }
       await _finishUnexpectedRun();
       throw UnknownFailure('运行执行失败', cause: error);
     } finally {
@@ -299,7 +330,12 @@ class ChatRunDriver implements AgentLoopHost {
         failureMessage: '恢复运行的工作区租约未能释放',
       );
       await _operation.cleanup(
-        () => _execution.endRun(run.id),
+        () => _execution.endRun(
+          run.id,
+          terminalState: _terminalState,
+          failureTitle: _failureTitle,
+          failureDetail: _failureDetail,
+        ),
         failureMessage: 'Android 任务服务未确认结束',
       );
       await _operation.cleanup(
@@ -549,6 +585,63 @@ class ChatRunDriver implements AgentLoopHost {
       _ => '$label失败',
     };
     final previousActivity = _execution.activityFor(run.id);
+    final existingStep = previousActivity.steps
+        .where((step) => step.id == 'tool/${record.id}')
+        .firstOrNull;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final stepStartedMs =
+        existingStep?.startedAtMs ?? record.createdAt.millisecondsSinceEpoch;
+    final durationMs = (nowMs - stepStartedMs).clamp(0, 3600000);
+    final stepStatus = switch (record.status) {
+      ToolCallStatus.succeeded => TaskPanelStepStatus.succeeded,
+      ToolCallStatus.rejected => TaskPanelStepStatus.rejected,
+      ToolCallStatus.cancelled => TaskPanelStepStatus.cancelled,
+      _ => TaskPanelStepStatus.failed,
+    };
+    String? detectedPackage = record.arguments['packageName'] as String?;
+    String? stepDetail = existingStep?.detail;
+    String? screenshotResolution;
+    String? failReason;
+    if (record.result case final rawResult? when rawResult.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(rawResult);
+        if (decoded is Map) {
+          detectedPackage ??=
+              (decoded['foregroundPackageName'] as String?) ??
+              (decoded['packageName'] as String?);
+          final shot = decoded['screenshot'];
+          if (shot is Map) {
+            final w = shot['imageWidth'];
+            final h = shot['imageHeight'];
+            if (w is num && h is num) {
+              screenshotResolution = '${w.round()}×${h.round()}';
+            }
+          }
+          final reason = decoded['reason'];
+          if (reason is String && reason.trim().isNotEmpty) {
+            failReason = panelSingleLine(reason, limit: 48);
+          }
+        }
+      } on Object {
+        // 非结构化结果回退既有摘要。
+      }
+    }
+    if (record.toolName == 'capture_screen' &&
+        record.status == ToolCallStatus.succeeded) {
+      stepDetail = screenshotResolution == null
+          ? '整屏'
+          : '整屏 · $screenshotResolution';
+    } else if (record.status == ToolCallStatus.failed && failReason != null) {
+      stepDetail = failReason;
+    } else if (stepDetail == null || stepDetail.isEmpty) {
+      final registeredTool = _tools?.registry.byName(record.toolName);
+      stepDetail = registeredTool != null
+          ? toolStepDetail(registeredTool, record.arguments)
+          : (record.target ?? label);
+    }
+    final isCaptureSuccess =
+        record.toolName == 'capture_screen' &&
+        record.status == ToolCallStatus.succeeded;
     _execution.updateActivity(
       run.id,
       previousActivity
@@ -556,6 +649,8 @@ class ChatRunDriver implements AgentLoopHost {
             phase: TaskPanelPhase.waitingModel,
             status: status,
             lastToolStatus: status,
+            targetPackageName: detectedPackage,
+            observingCapture: isCaptureSuccess,
           )
           .upsert(
             TaskMessage(
@@ -569,6 +664,24 @@ class ChatRunDriver implements AgentLoopHost {
                       ?.text ??
                   (record.target ?? label),
             ),
+          )
+          .upsertStep(
+            TaskStep(
+              id: 'tool/${record.id}',
+              kind: TaskPanelStepKind.tool,
+              label: ToolPresentation.toolLabel(record.toolName),
+              toolName: record.toolName,
+              detail: stepDetail,
+              status: stepStatus,
+              startedAtMs: stepStartedMs,
+              durationMs: durationMs,
+              hasScreenshot:
+                  isCaptureSuccess ||
+                  (record.toolName == 'perform_gestures' &&
+                      record.status == ToolCallStatus.succeeded &&
+                      record.artifacts.isNotEmpty),
+            ),
+            countAsStep: true,
           ),
     );
     if (record.status == ToolCallStatus.succeeded ||
@@ -671,6 +784,24 @@ class ChatRunDriver implements AgentLoopHost {
   ) async {
     final run = _run;
     if (_operation.runFinished) return;
+    _terminalState = switch (status) {
+      RunStatus.completed => TaskPanelTerminalState.completed,
+      RunStatus.stopped => TaskPanelTerminalState.stopped,
+      _ => TaskPanelTerminalState.failed,
+    };
+    if (status == RunStatus.failed && _failureDetail == null) {
+      _failureTitle ??= switch (finishReason) {
+        RunFinishReason.turnLimit => '已达到轮次上限',
+        RunFinishReason.storageError => '本地存储写入失败',
+        _ => '任务未能完成',
+      };
+      _failureDetail = switch (finishReason) {
+        RunFinishReason.turnLimit =>
+          '应用已达到本次运行的 ${run.maxTurns} 轮上限，剩余步骤未执行。回到相月可继续。',
+        RunFinishReason.storageError => '本地数据写入异常，任务已中断。回到相月可查看已保留内容。',
+        _ => '操作未能顺利完成，已完成的步骤结果保留。回到相月可重试。',
+      };
+    }
     _run = await _runs.finish(
       run.id,
       status: status,

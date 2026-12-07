@@ -42,6 +42,9 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
         validateTarget: suspend (String) -> Unit,
         checkpoint: (Map<String, Any?>) -> Unit,
         progress: suspend (ProgressKind, String) -> Unit,
+        onBeforeGestures: suspend (List<GestureStep>) -> Unit = {},
+        onBeforeCapture: suspend () -> Unit = {},
+        onAfterCapture: (Bitmap?) -> Unit = {},
     ): ExecutionResult {
         var batch: GestureBatch? = null
         return try {
@@ -54,6 +57,7 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
                 // Resolve the whole batch once, before any dispatch. The coordinate convention
                 // can be reused; it is not tied to a screenshot's lifetime or content events.
                 val steps = coordinates.toScreen(parsed, gestureBounds(initialBounds))
+                onBeforeGestures(steps)
                 batch = GestureBatch(checkpoint)
                 var stepIndex = 0
                 val accepted = batch.execute(steps, validate = {
@@ -76,7 +80,8 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
                 val observationTarget = if (batch == null) target else
                     service.driver.activePackage() ?: throw VisualBlocked("unavailable")
                 validateTarget(observationTarget)
-                val (frame, artifact) = capture(observationTarget, validateTarget)
+                val (frame, artifact, thumbnail) = capture(observationTarget, validateTarget, onBeforeCapture)
+                onAfterCapture(thumbnail)
                 ExecutionResult(request.toolCallId, ExecutionStatus.SUCCEEDED,
                     (batch?.state() ?: emptyMap()) + mapOf("foregroundPackageName" to frame.packageName,
                         "screenshot" to frame.metadata()), listOf(artifact))
@@ -113,16 +118,22 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
         else -> "screenshotFailed"
     }
 
-    private suspend fun capture(target: String, validateTarget: suspend (String) -> Unit): Pair<VisualFrame, ExecutionArtifact> {
+    private suspend fun capture(
+        target: String,
+        validateTarget: suspend (String) -> Unit,
+        onBeforeCapture: suspend () -> Unit,
+    ): Triple<VisualFrame, ExecutionArtifact, Bitmap?> {
         deliveredFile?.delete(); deliveredFile = null
         if (Build.VERSION.SDK_INT < 34) throw VisualBlocked("requiresAndroid14")
         if (service.serviceInfo.capabilities and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT == 0)
             throw VisualBlocked("screenshotPermissionRequired")
         val (id, bounds) = window(target)
         val rotation = rotation()
+        onBeforeCapture()
         val bitmap = screenshot(id)
         val file = File(service.cacheDir, "visual-${UUID.randomUUID()}.png")
         var delivered = false
+        var thumbnail: Bitmap? = null
         try {
             validateTarget(target)
             val (afterId, afterBounds) = window(target)
@@ -133,6 +144,13 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
             val factor = minOf(1.0, 1568.0 / maxOf(bitmap.width, bitmap.height))
             val width = (bitmap.width * factor).roundToInt().coerceAtLeast(1)
             val height = (bitmap.height * factor).roundToInt().coerceAtLeast(1)
+            thumbnail = try {
+                val thumbW = 64
+                val thumbH = (bitmap.height * thumbW / bitmap.width.coerceAtLeast(1)).coerceIn(32, 160)
+                Bitmap.createScaledBitmap(bitmap, thumbW, thumbH, true)
+            } catch (_: Exception) {
+                null
+            }
             withContext(Dispatchers.IO) {
                 val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
                 try {
@@ -149,10 +167,13 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
             val artifact = ExecutionArtifact(file.toURI().toString(), "screen-${frame.id}.png", file.length(), localPath = file.path)
             deliveredFile = file
             delivered = true
-            return frame to artifact
+            return Triple(frame, artifact, thumbnail)
         } finally {
             bitmap.recycle()
-            if (!delivered) file.delete()
+            if (!delivered) {
+                thumbnail?.recycle()
+                file.delete()
+            }
         }
     }
 

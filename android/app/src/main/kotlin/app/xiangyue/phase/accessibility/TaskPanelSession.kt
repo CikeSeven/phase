@@ -1,6 +1,9 @@
 package app.xiangyue.phase.accessibility
 
+import app.xiangyue.phase.bridge.TaskPanelPhase
 import app.xiangyue.phase.bridge.TaskPanelSnapshot
+import app.xiangyue.phase.bridge.TaskPanelStepStatus
+import app.xiangyue.phase.bridge.TaskPanelTerminalState
 import kotlin.math.roundToInt
 
 /** Presentation only. A continuation identifies exactly one Dart tool call. */
@@ -28,6 +31,10 @@ class TaskPanelSession {
             status = value.status.take(100),
             messages = value.messages.takeLast(6).map { it.copy(label = it.label.take(100), text = it.text.takeLast(481)) },
             userPrompt = value.userPrompt?.take(500),
+            taskTitle = value.taskTitle?.take(120),
+            steps = value.steps?.takeLast(24),
+            failureTitle = value.failureTitle?.take(100),
+            failureDetail = value.failureDetail?.take(400),
         )
     }
 
@@ -37,11 +44,68 @@ class TaskPanelSession {
         return true
     }
 
-    fun finish(id: String) {
+    /**
+     * 结束本轮时保留有界终态摘要（已完成 / 已停止 / 已中断），供线卡呈现结果并支持继续追问，
+     * 直至用户主动关闭或返回相月（dismiss）或开启新任务（begin）才清空。
+     */
+    fun finish(
+        id: String,
+        terminalState: TaskPanelTerminalState? = null,
+        failureTitle: String? = null,
+        failureDetail: String? = null,
+    ) {
         if (id != runId) return
         finished = true
-        snapshot = null // Do not keep conversation fragments in the idle launcher.
         continuing = false
+        val current = snapshot
+        val resolvedTerminal = when {
+            terminalState != null && terminalState != TaskPanelTerminalState.RUNNING -> terminalState
+            current != null && current.terminalState != TaskPanelTerminalState.RUNNING -> current.terminalState
+            else -> TaskPanelTerminalState.COMPLETED
+        }
+        snapshot = if (current != null) {
+            val finalizedSteps = current.steps?.map { step ->
+                if (step.status == TaskPanelStepStatus.RUNNING ||
+                    step.status == TaskPanelStepStatus.AWAITING_CONFIRMATION
+                ) {
+                    step.copy(
+                        status = when (resolvedTerminal) {
+                            TaskPanelTerminalState.STOPPED -> TaskPanelStepStatus.CANCELLED
+                            TaskPanelTerminalState.FAILED -> TaskPanelStepStatus.FAILED
+                            else -> TaskPanelStepStatus.SUCCEEDED
+                        },
+                    )
+                } else {
+                    step
+                }
+            }
+            current.copy(
+                waitingToolCallId = null,
+                pausedAtMs = null,
+                observingCapture = false,
+                steps = finalizedSteps,
+                terminalState = resolvedTerminal,
+                failureTitle = failureTitle ?: current.failureTitle,
+                failureDetail = failureDetail ?: current.failureDetail,
+            )
+        } else {
+            TaskPanelSnapshot(
+                runId = id,
+                phase = TaskPanelPhase.WAITING_MODEL,
+                status = when (resolvedTerminal) {
+                    TaskPanelTerminalState.STOPPED -> "已停止"
+                    TaskPanelTerminalState.FAILED -> "已中断"
+                    else -> "已完成"
+                },
+                messages = emptyList(),
+                stepCount = 0L,
+                startedAtMs = 0L,
+                terminalState = resolvedTerminal,
+                failureTitle = failureTitle,
+                failureDetail = failureDetail,
+                observingCapture = false,
+            )
+        }
     }
 
     fun dismiss(id: String): Boolean {
@@ -69,7 +133,6 @@ class TaskPanelPosition {
         if (height > 0) fraction = y.coerceIn(0, (height - panelHeight).coerceAtLeast(0)).toFloat() / height
     }
 }
-
 
 /** The actual touchable window, not a full-screen animation surface. */
 data class TaskPanelFrame(val x: Int, val y: Int, val width: Int, val height: Int) {

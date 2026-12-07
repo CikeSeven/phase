@@ -263,8 +263,9 @@ enum class ProgressKind(val raw: Int) {
 
 enum class ConfirmationDecision(val raw: Int) {
   APPROVE(0),
-  REJECT(1),
-  STOP(2);
+  APPROVE_FOR_RUN(1),
+  REJECT(2),
+  STOP(3);
 
   companion object {
     fun ofRaw(raw: Int): ConfirmationDecision? {
@@ -310,6 +311,46 @@ enum class TaskPanelMessageKind(val raw: Int) {
 
   companion object {
     fun ofRaw(raw: Int): TaskPanelMessageKind? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
+enum class TaskPanelStepKind(val raw: Int) {
+  THINKING(0),
+  TOOL(1),
+  WAITING_USER(2);
+
+  companion object {
+    fun ofRaw(raw: Int): TaskPanelStepKind? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
+enum class TaskPanelStepStatus(val raw: Int) {
+  RUNNING(0),
+  AWAITING_CONFIRMATION(1),
+  SUCCEEDED(2),
+  FAILED(3),
+  REJECTED(4),
+  CANCELLED(5);
+
+  companion object {
+    fun ofRaw(raw: Int): TaskPanelStepStatus? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
+enum class TaskPanelTerminalState(val raw: Int) {
+  RUNNING(0),
+  COMPLETED(1),
+  STOPPED(2),
+  FAILED(3);
+
+  companion object {
+    fun ofRaw(raw: Int): TaskPanelTerminalState? {
       return values().firstOrNull { it.raw == raw }
     }
   }
@@ -821,7 +862,11 @@ data class ExecutionConfirmation (
   val arguments: Map<String, Any?>,
   val targetLabel: String? = null,
   val expiresAtMs: Long,
-  val applicationOperationsForRun: Boolean
+  val applicationOperationsForRun: Boolean,
+  val targetPackageName: String? = null,
+  val targetNodeLabel: String? = null,
+  val targetBounds: List<Long>? = null,
+  val targetPoint: List<Long>? = null
 )
  {
   companion object {
@@ -834,7 +879,11 @@ data class ExecutionConfirmation (
       val targetLabel = pigeonVar_list[5] as String?
       val expiresAtMs = pigeonVar_list[6] as Long
       val applicationOperationsForRun = pigeonVar_list[7] as Boolean
-      return ExecutionConfirmation(runId, toolCallId, toolName, summary, arguments, targetLabel, expiresAtMs, applicationOperationsForRun)
+      val targetPackageName = pigeonVar_list[8] as String?
+      val targetNodeLabel = pigeonVar_list[9] as String?
+      val targetBounds = pigeonVar_list[10] as List<Long>?
+      val targetPoint = pigeonVar_list[11] as List<Long>?
+      return ExecutionConfirmation(runId, toolCallId, toolName, summary, arguments, targetLabel, expiresAtMs, applicationOperationsForRun, targetPackageName, targetNodeLabel, targetBounds, targetPoint)
     }
   }
   fun toList(): List<Any?> {
@@ -847,6 +896,10 @@ data class ExecutionConfirmation (
       targetLabel,
       expiresAtMs,
       applicationOperationsForRun,
+      targetPackageName,
+      targetNodeLabel,
+      targetBounds,
+      targetPoint,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -857,7 +910,7 @@ data class ExecutionConfirmation (
       return true
     }
     val other = other as ExecutionConfirmation
-    return ExecutionApiPigeonUtils.deepEquals(this.runId, other.runId) && ExecutionApiPigeonUtils.deepEquals(this.toolCallId, other.toolCallId) && ExecutionApiPigeonUtils.deepEquals(this.toolName, other.toolName) && ExecutionApiPigeonUtils.deepEquals(this.summary, other.summary) && ExecutionApiPigeonUtils.deepEquals(this.arguments, other.arguments) && ExecutionApiPigeonUtils.deepEquals(this.targetLabel, other.targetLabel) && ExecutionApiPigeonUtils.deepEquals(this.expiresAtMs, other.expiresAtMs) && ExecutionApiPigeonUtils.deepEquals(this.applicationOperationsForRun, other.applicationOperationsForRun)
+    return ExecutionApiPigeonUtils.deepEquals(this.runId, other.runId) && ExecutionApiPigeonUtils.deepEquals(this.toolCallId, other.toolCallId) && ExecutionApiPigeonUtils.deepEquals(this.toolName, other.toolName) && ExecutionApiPigeonUtils.deepEquals(this.summary, other.summary) && ExecutionApiPigeonUtils.deepEquals(this.arguments, other.arguments) && ExecutionApiPigeonUtils.deepEquals(this.targetLabel, other.targetLabel) && ExecutionApiPigeonUtils.deepEquals(this.expiresAtMs, other.expiresAtMs) && ExecutionApiPigeonUtils.deepEquals(this.applicationOperationsForRun, other.applicationOperationsForRun) && ExecutionApiPigeonUtils.deepEquals(this.targetPackageName, other.targetPackageName) && ExecutionApiPigeonUtils.deepEquals(this.targetNodeLabel, other.targetNodeLabel) && ExecutionApiPigeonUtils.deepEquals(this.targetBounds, other.targetBounds) && ExecutionApiPigeonUtils.deepEquals(this.targetPoint, other.targetPoint)
   }
 
   override fun hashCode(): Int {
@@ -870,10 +923,14 @@ data class ExecutionConfirmation (
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.targetLabel)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.expiresAtMs)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.applicationOperationsForRun)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.targetPackageName)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.targetNodeLabel)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.targetBounds)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.targetPoint)
     return result
   }
   override fun toString(): String {
-    return "ExecutionConfirmation(runId=$runId, toolCallId=$toolCallId, toolName=$toolName, summary=$summary, arguments=$arguments, targetLabel=$targetLabel, expiresAtMs=$expiresAtMs, applicationOperationsForRun=$applicationOperationsForRun)"
+    return "ExecutionConfirmation(runId=$runId, toolCallId=$toolCallId, toolName=$toolName, summary=$summary, arguments=$arguments, targetLabel=$targetLabel, expiresAtMs=$expiresAtMs, applicationOperationsForRun=$applicationOperationsForRun, targetPackageName=$targetPackageName, targetNodeLabel=$targetNodeLabel, targetBounds=$targetBounds, targetPoint=$targetPoint)"
   }
 }
 
@@ -926,8 +983,81 @@ data class TaskPanelMessage (
   }
 }
 
+/** Generated class from Pigeon that represents data sent in messages. */
+data class TaskPanelStep (
+  val id: String,
+  val kind: TaskPanelStepKind,
+  val label: String,
+  val toolName: String? = null,
+  val detail: String? = null,
+  val status: TaskPanelStepStatus,
+  val startedAtMs: Long,
+  val durationMs: Long? = null,
+  val hasScreenshot: Boolean,
+  val screenshotPath: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): TaskPanelStep {
+      val id = pigeonVar_list[0] as String
+      val kind = pigeonVar_list[1] as TaskPanelStepKind
+      val label = pigeonVar_list[2] as String
+      val toolName = pigeonVar_list[3] as String?
+      val detail = pigeonVar_list[4] as String?
+      val status = pigeonVar_list[5] as TaskPanelStepStatus
+      val startedAtMs = pigeonVar_list[6] as Long
+      val durationMs = pigeonVar_list[7] as Long?
+      val hasScreenshot = pigeonVar_list[8] as Boolean
+      val screenshotPath = pigeonVar_list[9] as String?
+      return TaskPanelStep(id, kind, label, toolName, detail, status, startedAtMs, durationMs, hasScreenshot, screenshotPath)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      id,
+      kind,
+      label,
+      toolName,
+      detail,
+      status,
+      startedAtMs,
+      durationMs,
+      hasScreenshot,
+      screenshotPath,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as TaskPanelStep
+    return ExecutionApiPigeonUtils.deepEquals(this.id, other.id) && ExecutionApiPigeonUtils.deepEquals(this.kind, other.kind) && ExecutionApiPigeonUtils.deepEquals(this.label, other.label) && ExecutionApiPigeonUtils.deepEquals(this.toolName, other.toolName) && ExecutionApiPigeonUtils.deepEquals(this.detail, other.detail) && ExecutionApiPigeonUtils.deepEquals(this.status, other.status) && ExecutionApiPigeonUtils.deepEquals(this.startedAtMs, other.startedAtMs) && ExecutionApiPigeonUtils.deepEquals(this.durationMs, other.durationMs) && ExecutionApiPigeonUtils.deepEquals(this.hasScreenshot, other.hasScreenshot) && ExecutionApiPigeonUtils.deepEquals(this.screenshotPath, other.screenshotPath)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.id)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.kind)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.label)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.toolName)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.detail)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.status)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.startedAtMs)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.durationMs)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.hasScreenshot)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.screenshotPath)
+    return result
+  }
+  override fun toString(): String {
+    return "TaskPanelStep(id=$id, kind=$kind, label=$label, toolName=$toolName, detail=$detail, status=$status, startedAtMs=$startedAtMs, durationMs=$durationMs, hasScreenshot=$hasScreenshot, screenshotPath=$screenshotPath)"
+  }
+}
+
 /**
- * 有界、按实际顺序排列的最近消息，不取代消息与工具记录。
+ * 有界、按实际顺序排列的最近消息与步骤，不取代消息与工具记录。
  *
  * Generated class from Pigeon that represents data sent in messages.
  */
@@ -938,7 +1068,18 @@ data class TaskPanelSnapshot (
   val messages: List<TaskPanelMessage>,
   val waitingToolCallId: String? = null,
   val userPrompt: String? = null,
-  val darkTheme: Boolean? = null
+  val darkTheme: Boolean? = null,
+  val taskTitle: String? = null,
+  val targetPackageName: String? = null,
+  val targetAppName: String? = null,
+  val stepCount: Long,
+  val startedAtMs: Long,
+  val pausedAtMs: Long? = null,
+  val steps: List<TaskPanelStep>? = null,
+  val terminalState: TaskPanelTerminalState,
+  val failureTitle: String? = null,
+  val failureDetail: String? = null,
+  val observingCapture: Boolean
 )
  {
   companion object {
@@ -950,7 +1091,18 @@ data class TaskPanelSnapshot (
       val waitingToolCallId = pigeonVar_list[4] as String?
       val userPrompt = pigeonVar_list[5] as String?
       val darkTheme = pigeonVar_list[6] as Boolean?
-      return TaskPanelSnapshot(runId, phase, status, messages, waitingToolCallId, userPrompt, darkTheme)
+      val taskTitle = pigeonVar_list[7] as String?
+      val targetPackageName = pigeonVar_list[8] as String?
+      val targetAppName = pigeonVar_list[9] as String?
+      val stepCount = pigeonVar_list[10] as Long
+      val startedAtMs = pigeonVar_list[11] as Long
+      val pausedAtMs = pigeonVar_list[12] as Long?
+      val steps = pigeonVar_list[13] as List<TaskPanelStep>?
+      val terminalState = pigeonVar_list[14] as TaskPanelTerminalState
+      val failureTitle = pigeonVar_list[15] as String?
+      val failureDetail = pigeonVar_list[16] as String?
+      val observingCapture = pigeonVar_list[17] as Boolean
+      return TaskPanelSnapshot(runId, phase, status, messages, waitingToolCallId, userPrompt, darkTheme, taskTitle, targetPackageName, targetAppName, stepCount, startedAtMs, pausedAtMs, steps, terminalState, failureTitle, failureDetail, observingCapture)
     }
   }
   fun toList(): List<Any?> {
@@ -962,6 +1114,17 @@ data class TaskPanelSnapshot (
       waitingToolCallId,
       userPrompt,
       darkTheme,
+      taskTitle,
+      targetPackageName,
+      targetAppName,
+      stepCount,
+      startedAtMs,
+      pausedAtMs,
+      steps,
+      terminalState,
+      failureTitle,
+      failureDetail,
+      observingCapture,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -972,7 +1135,7 @@ data class TaskPanelSnapshot (
       return true
     }
     val other = other as TaskPanelSnapshot
-    return ExecutionApiPigeonUtils.deepEquals(this.runId, other.runId) && ExecutionApiPigeonUtils.deepEquals(this.phase, other.phase) && ExecutionApiPigeonUtils.deepEquals(this.status, other.status) && ExecutionApiPigeonUtils.deepEquals(this.messages, other.messages) && ExecutionApiPigeonUtils.deepEquals(this.waitingToolCallId, other.waitingToolCallId) && ExecutionApiPigeonUtils.deepEquals(this.userPrompt, other.userPrompt) && ExecutionApiPigeonUtils.deepEquals(this.darkTheme, other.darkTheme)
+    return ExecutionApiPigeonUtils.deepEquals(this.runId, other.runId) && ExecutionApiPigeonUtils.deepEquals(this.phase, other.phase) && ExecutionApiPigeonUtils.deepEquals(this.status, other.status) && ExecutionApiPigeonUtils.deepEquals(this.messages, other.messages) && ExecutionApiPigeonUtils.deepEquals(this.waitingToolCallId, other.waitingToolCallId) && ExecutionApiPigeonUtils.deepEquals(this.userPrompt, other.userPrompt) && ExecutionApiPigeonUtils.deepEquals(this.darkTheme, other.darkTheme) && ExecutionApiPigeonUtils.deepEquals(this.taskTitle, other.taskTitle) && ExecutionApiPigeonUtils.deepEquals(this.targetPackageName, other.targetPackageName) && ExecutionApiPigeonUtils.deepEquals(this.targetAppName, other.targetAppName) && ExecutionApiPigeonUtils.deepEquals(this.stepCount, other.stepCount) && ExecutionApiPigeonUtils.deepEquals(this.startedAtMs, other.startedAtMs) && ExecutionApiPigeonUtils.deepEquals(this.pausedAtMs, other.pausedAtMs) && ExecutionApiPigeonUtils.deepEquals(this.steps, other.steps) && ExecutionApiPigeonUtils.deepEquals(this.terminalState, other.terminalState) && ExecutionApiPigeonUtils.deepEquals(this.failureTitle, other.failureTitle) && ExecutionApiPigeonUtils.deepEquals(this.failureDetail, other.failureDetail) && ExecutionApiPigeonUtils.deepEquals(this.observingCapture, other.observingCapture)
   }
 
   override fun hashCode(): Int {
@@ -984,10 +1147,21 @@ data class TaskPanelSnapshot (
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.waitingToolCallId)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.userPrompt)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.darkTheme)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.taskTitle)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.targetPackageName)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.targetAppName)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.stepCount)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.startedAtMs)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.pausedAtMs)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.steps)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.terminalState)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.failureTitle)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.failureDetail)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.observingCapture)
     return result
   }
   override fun toString(): String {
-    return "TaskPanelSnapshot(runId=$runId, phase=$phase, status=$status, messages=$messages, waitingToolCallId=$waitingToolCallId, userPrompt=$userPrompt, darkTheme=$darkTheme)"
+    return "TaskPanelSnapshot(runId=$runId, phase=$phase, status=$status, messages=$messages, waitingToolCallId=$waitingToolCallId, userPrompt=$userPrompt, darkTheme=$darkTheme, taskTitle=$taskTitle, targetPackageName=$targetPackageName, targetAppName=$targetAppName, stepCount=$stepCount, startedAtMs=$startedAtMs, pausedAtMs=$pausedAtMs, steps=$steps, terminalState=$terminalState, failureTitle=$failureTitle, failureDetail=$failureDetail, observingCapture=$observingCapture)"
   }
 }
 
@@ -1222,81 +1396,101 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
         }
       }
       137.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionTarget.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          TaskPanelStepKind.ofRaw(it.toInt())
         }
       }
       138.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionRequest.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          TaskPanelStepStatus.ofRaw(it.toInt())
         }
       }
       139.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionArtifact.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          TaskPanelTerminalState.ofRaw(it.toInt())
         }
       }
       140.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionResult.fromList(it)
+          ExecutionTarget.fromList(it)
         }
       }
       141.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionProgress.fromList(it)
+          ExecutionRequest.fromList(it)
         }
       }
       142.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionCapabilities.fromList(it)
+          ExecutionArtifact.fromList(it)
         }
       }
       143.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionSession.fromList(it)
+          ExecutionResult.fromList(it)
         }
       }
       144.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          FileGrant.fromList(it)
+          ExecutionProgress.fromList(it)
         }
       }
       145.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          InstalledApplication.fromList(it)
+          ExecutionCapabilities.fromList(it)
         }
       }
       146.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionConfirmation.fromList(it)
+          ExecutionSession.fromList(it)
         }
       }
       147.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelMessage.fromList(it)
+          FileGrant.fromList(it)
         }
       }
       148.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelSnapshot.fromList(it)
+          InstalledApplication.fromList(it)
         }
       }
       149.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          HostReply.fromList(it)
+          ExecutionConfirmation.fromList(it)
         }
       }
       150.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryImport.fromList(it)
+          TaskPanelMessage.fromList(it)
         }
       }
       151.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryCopy.fromList(it)
+          TaskPanelStep.fromList(it)
         }
       }
       152.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          TaskPanelSnapshot.fromList(it)
+        }
+      }
+      153.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          HostReply.fromList(it)
+        }
+      }
+      154.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          SkillDirectoryImport.fromList(it)
+        }
+      }
+      155.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          SkillDirectoryCopy.fromList(it)
+        }
+      }
+      156.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           PickedSharedFile.fromList(it)
         }
@@ -1338,68 +1532,84 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
         stream.write(136)
         writeValue(stream, value.raw.toLong())
       }
-      is ExecutionTarget -> {
+      is TaskPanelStepKind -> {
         stream.write(137)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is ExecutionRequest -> {
+      is TaskPanelStepStatus -> {
         stream.write(138)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is ExecutionArtifact -> {
+      is TaskPanelTerminalState -> {
         stream.write(139)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is ExecutionResult -> {
+      is ExecutionTarget -> {
         stream.write(140)
         writeValue(stream, value.toList())
       }
-      is ExecutionProgress -> {
+      is ExecutionRequest -> {
         stream.write(141)
         writeValue(stream, value.toList())
       }
-      is ExecutionCapabilities -> {
+      is ExecutionArtifact -> {
         stream.write(142)
         writeValue(stream, value.toList())
       }
-      is ExecutionSession -> {
+      is ExecutionResult -> {
         stream.write(143)
         writeValue(stream, value.toList())
       }
-      is FileGrant -> {
+      is ExecutionProgress -> {
         stream.write(144)
         writeValue(stream, value.toList())
       }
-      is InstalledApplication -> {
+      is ExecutionCapabilities -> {
         stream.write(145)
         writeValue(stream, value.toList())
       }
-      is ExecutionConfirmation -> {
+      is ExecutionSession -> {
         stream.write(146)
         writeValue(stream, value.toList())
       }
-      is TaskPanelMessage -> {
+      is FileGrant -> {
         stream.write(147)
         writeValue(stream, value.toList())
       }
-      is TaskPanelSnapshot -> {
+      is InstalledApplication -> {
         stream.write(148)
         writeValue(stream, value.toList())
       }
-      is HostReply -> {
+      is ExecutionConfirmation -> {
         stream.write(149)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryImport -> {
+      is TaskPanelMessage -> {
         stream.write(150)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryCopy -> {
+      is TaskPanelStep -> {
         stream.write(151)
         writeValue(stream, value.toList())
       }
-      is PickedSharedFile -> {
+      is TaskPanelSnapshot -> {
         stream.write(152)
+        writeValue(stream, value.toList())
+      }
+      is HostReply -> {
+        stream.write(153)
+        writeValue(stream, value.toList())
+      }
+      is SkillDirectoryImport -> {
+        stream.write(154)
+        writeValue(stream, value.toList())
+      }
+      is SkillDirectoryCopy -> {
+        stream.write(155)
+        writeValue(stream, value.toList())
+      }
+      is PickedSharedFile -> {
+        stream.write(156)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)

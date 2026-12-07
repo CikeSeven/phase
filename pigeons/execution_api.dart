@@ -37,7 +37,7 @@ enum ChannelError {
 
 enum ProgressKind { stage, progress }
 
-enum ConfirmationDecision { approve, reject, stop }
+enum ConfirmationDecision { approve, approveForRun, reject, stop }
 
 /// 机器校验的目标，不使用动作摘要代替目标身份。节点只在对应快照内有效。
 class ExecutionTarget {
@@ -202,6 +202,10 @@ class ExecutionConfirmation {
     required this.targetLabel,
     required this.expiresAtMs,
     this.applicationOperationsForRun = false,
+    this.targetPackageName,
+    this.targetNodeLabel,
+    this.targetBounds,
+    this.targetPoint,
   });
   String runId;
   String toolCallId;
@@ -211,6 +215,10 @@ class ExecutionConfirmation {
   String? targetLabel;
   int expiresAtMs;
   bool applicationOperationsForRun;
+  String? targetPackageName;
+  String? targetNodeLabel;
+  List<int>? targetBounds;
+  List<int>? targetPoint;
 }
 
 enum TaskPanelPhase {
@@ -223,6 +231,19 @@ enum TaskPanelPhase {
 }
 
 enum TaskPanelMessageKind { reasoning, text, tool }
+
+enum TaskPanelStepKind { thinking, tool, waitingUser }
+
+enum TaskPanelStepStatus {
+  running,
+  awaitingConfirmation,
+  succeeded,
+  failed,
+  rejected,
+  cancelled,
+}
+
+enum TaskPanelTerminalState { running, completed, stopped, failed }
 
 class TaskPanelMessage {
   TaskPanelMessage({
@@ -237,7 +258,32 @@ class TaskPanelMessage {
   String text;
 }
 
-/// 有界、按实际顺序排列的最近消息，不取代消息与工具记录。
+class TaskPanelStep {
+  TaskPanelStep({
+    required this.id,
+    required this.kind,
+    required this.label,
+    this.toolName,
+    this.detail,
+    this.status = TaskPanelStepStatus.running,
+    this.startedAtMs = 0,
+    this.durationMs,
+    this.hasScreenshot = false,
+    this.screenshotPath,
+  });
+  String id;
+  TaskPanelStepKind kind;
+  String label;
+  String? toolName;
+  String? detail;
+  TaskPanelStepStatus status;
+  int startedAtMs;
+  int? durationMs;
+  bool hasScreenshot;
+  String? screenshotPath;
+}
+
+/// 有界、按实际顺序排列的最近消息与步骤，不取代消息与工具记录。
 class TaskPanelSnapshot {
   TaskPanelSnapshot({
     required this.runId,
@@ -247,6 +293,17 @@ class TaskPanelSnapshot {
     this.waitingToolCallId,
     this.userPrompt,
     this.darkTheme,
+    this.taskTitle,
+    this.targetPackageName,
+    this.targetAppName,
+    this.stepCount = 0,
+    this.startedAtMs = 0,
+    this.pausedAtMs,
+    this.steps,
+    this.terminalState = TaskPanelTerminalState.running,
+    this.failureTitle,
+    this.failureDetail,
+    this.observingCapture = false,
   });
   String runId;
   TaskPanelPhase phase;
@@ -255,6 +312,17 @@ class TaskPanelSnapshot {
   String? waitingToolCallId;
   String? userPrompt;
   bool? darkTheme;
+  String? taskTitle;
+  String? targetPackageName;
+  String? targetAppName;
+  int stepCount;
+  int startedAtMs;
+  int? pausedAtMs;
+  List<TaskPanelStep>? steps;
+  TaskPanelTerminalState terminalState;
+  String? failureTitle;
+  String? failureDetail;
+  bool observingCapture;
 }
 
 class HostReply {

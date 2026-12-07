@@ -6,11 +6,18 @@ import org.junit.Test
 
 class TaskPanelHeadlineTest {
     private fun snapshot() = TaskPanelSnapshot(
-        "run", TaskPanelPhase.RESPONDING, "正在回复", listOf(
+        runId = "run",
+        phase = TaskPanelPhase.RESPONDING,
+        status = "正在回复",
+        messages = listOf(
             TaskPanelMessage("old", TaskPanelMessageKind.TEXT, "相月", "上一轮正文"),
             TaskPanelMessage("r", TaskPanelMessageKind.REASONING, "思考", "公开思考"),
             TaskPanelMessage("new", TaskPanelMessageKind.TEXT, "相月", "读取完成。\n原文 **加粗** 和 `代码` 😀"),
         ),
+        stepCount = 0L,
+        startedAtMs = 0L,
+        terminalState = TaskPanelTerminalState.RUNNING,
+        observingCapture = false,
     )
 
     @Test fun collapsedResponseShowsOriginalBodyAndReplacesStreamingSnapshot() {

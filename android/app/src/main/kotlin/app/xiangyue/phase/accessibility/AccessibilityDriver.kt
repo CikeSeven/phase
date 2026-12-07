@@ -34,6 +34,22 @@ class AccessibilityDriver(private val service: PhaseAccessibilityService) {
         if (snapshotPackage != null && snapshotPackage != packageName) clear()
     }
 
+    /** 查询最近一次控件快照中指定节点的屏幕边界，用于悬浮窗避让与落点/确认框绘制。 */
+    fun nodeBounds(snapshotId: String?, nodeId: String?): Rect? {
+        if (nodeId == null) return null
+        if (snapshotId != null && snapshotId != this.snapshotId) return null
+        return nodes[nodeId]?.bounds?.let { Rect(it) }
+    }
+
+    /** 查询最近一次控件快照中指定节点的可读标签，用于确认卡片兜底展示。 */
+    fun nodeLabel(snapshotId: String?, nodeId: String?): String? {
+        if (nodeId == null) return null
+        if (snapshotId != null && snapshotId != this.snapshotId) return null
+        val node = nodes[nodeId] ?: return null
+        val raw = node.text?.takeIf { it.isNotBlank() } ?: node.description?.takeIf { it.isNotBlank() } ?: return null
+        return "「${raw.trim().take(48)}」"
+    }
+
     private fun activeRoot(): AccessibilityNodeInfo? {
         val windows = service.windows
         return try { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }?.root }

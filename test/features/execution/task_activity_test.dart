@@ -74,4 +74,44 @@ void main() {
     expect(waiting.messages.single.text, 'notes.md');
     expect(const TaskActivity().waitForResponse().status, '正在处理');
   });
+
+  test('结构化步骤按稳定 ID 原位更新、累加总步数并有界截断', () {
+    var activity = const TaskActivity(taskTitle: '  在示例商城\n搜索保温杯  ');
+    for (var i = 0; i < 30; i++) {
+      activity = activity.upsertStep(
+        TaskStep(
+          id: 'tool/$i',
+          kind: TaskPanelStepKind.tool,
+          label: '点击控件',
+          toolName: 'click_node',
+          detail: '条目 $i',
+          status: TaskPanelStepStatus.succeeded,
+          startedAtMs: i * 1000,
+          durationMs: 500,
+        ),
+        countAsStep: true,
+      );
+    }
+    expect(activity.stepCount, 30);
+    expect(activity.steps, hasLength(TaskActivity.maxSteps));
+    expect(activity.steps.first.id, 'tool/6');
+    expect(activity.steps.last.id, 'tool/29');
+
+    // 同 ID 更新不重复递增步数
+    activity = activity.upsertStep(
+      const TaskStep(
+        id: 'tool/29',
+        kind: TaskPanelStepKind.tool,
+        label: '点击控件',
+        toolName: 'click_node',
+        detail: '已更新详情',
+        status: TaskPanelStepStatus.failed,
+      ),
+      countAsStep: true,
+    );
+    expect(activity.stepCount, 30);
+    expect(activity.steps.last.detail, '已更新详情');
+    expect(activity.steps.last.status, TaskPanelStepStatus.failed);
+    expect(panelSingleLine('  第一行\n  第二行  '), '第一行 第二行');
+  });
 }

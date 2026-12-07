@@ -281,25 +281,90 @@ void main() {
     expect(container.read(executionControllerProvider).confirmation, isNull);
   });
 
-  for (final runScope in [false, true]) {
-    test('原生后台批准按明确展示的范围落为 once/run $runScope', () async {
-      await controller.ensureDeviceHost('run');
-      final result = controller.confirm(
-        request(applicationOperationsForRun: runScope),
-        cancellation,
-      );
-      controller.setForeground(false);
-      await Future<void>.delayed(Duration.zero);
-      expect(driver.confirmations.last!.applicationOperationsForRun, runScope);
-      driver.eventsController.add(
-        NativeDecision('run', 'call', ConfirmationDecision.approve),
-      );
-      expect(
-        await result,
-        runScope ? ToolDecision.approvedForRun : ToolDecision.approved,
-      );
-    });
-  }
+  test('原生后台批准区分单次批准与本轮均允许，且不可本轮授权时回退为单次', () async {
+    await controller.ensureDeviceHost('run');
+    controller.setForeground(false);
+
+    // 1. 支持本轮授权时，approve 落为仅本次（approved）
+    final onceResult = controller.confirm(
+      request(id: 'call-once', applicationOperationsForRun: true),
+      cancellation,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.confirmations.last!.applicationOperationsForRun, isTrue);
+    driver.eventsController.add(
+      NativeDecision('run', 'call-once', ConfirmationDecision.approve),
+    );
+    expect(await onceResult, ToolDecision.approved);
+
+    // 2. 支持本轮授权时，approveForRun 落为本轮均允许（approvedForRun）
+    final runResult = controller.confirm(
+      request(id: 'call-run', applicationOperationsForRun: true),
+      cancellation,
+    );
+    await Future<void>.delayed(Duration.zero);
+    driver.eventsController.add(
+      NativeDecision('run', 'call-run', ConfirmationDecision.approveForRun),
+    );
+    expect(await runResult, ToolDecision.approvedForRun);
+
+    // 3. 不支持本轮授权时，即使收到 approveForRun 也收敛为单次 approved
+    final fallbackResult = controller.confirm(
+      request(id: 'call-fallback', applicationOperationsForRun: false),
+      cancellation,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.confirmations.last!.applicationOperationsForRun, isFalse);
+    driver.eventsController.add(
+      NativeDecision(
+        'run',
+        'call-fallback',
+        ConfirmationDecision.approveForRun,
+      ),
+    );
+    expect(await fallbackResult, ToolDecision.approved);
+  });
+
+  test('原生确认同步自动提取目标应用、控件名与屏幕坐标，endRun 同步终态快照', () async {
+    driver.latestSnapshot = {
+      'id': 'snap-1',
+      'packageName': 'com.example.mall',
+      'nodes': [
+        {
+          'id': 'node',
+          'className': 'android.widget.Button',
+          'text': '加入购物车',
+          'bounds': [700, 2180, 924, 2252],
+        },
+      ],
+    };
+    await controller.ensureDeviceHost('run');
+    controller.setForeground(false);
+    final pending = controller.confirm(
+      request(id: 'call-target', applicationOperationsForRun: true),
+      cancellation,
+    );
+    await Future<void>.delayed(Duration.zero);
+    final sent = driver.confirmations.last!;
+    expect(sent.targetPackageName, 'com.example.mall');
+    expect(sent.targetNodeLabel, '按钮「加入购物车」');
+    expect(sent.targetBounds, [700, 2180, 924, 2252]);
+    expect(sent.targetPoint, [812, 2216]);
+    driver.eventsController.add(
+      NativeDecision('run', 'call-target', ConfirmationDecision.reject),
+    );
+    expect(await pending, ToolDecision.rejected);
+
+    await controller.endRun(
+      'run',
+      terminalState: TaskPanelTerminalState.failed,
+      failureTitle: '前台切到了「电话」',
+      failureDetail: '来电打断了操作',
+    );
+    expect(driver.panels.last.terminalState, TaskPanelTerminalState.failed);
+    expect(driver.panels.last.failureTitle, '前台切到了「电话」');
+    expect(driver.panels.last.failureDetail, '来电打断了操作');
+  });
 
   test('原生停止先取消任务；迟到批准与旧任务停止不影响新任务', () async {
     await controller.ensureDeviceHost('run');

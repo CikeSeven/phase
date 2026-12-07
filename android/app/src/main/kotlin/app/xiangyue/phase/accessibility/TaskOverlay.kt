@@ -1,50 +1,49 @@
 package app.xiangyue.phase.accessibility
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
-import android.content.Context
-import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
-import android.text.Editable
-import android.text.InputFilter
-import android.text.InputType
-import android.text.TextWatcher
 import android.util.DisplayMetrics
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 import android.view.WindowManager
-import android.view.animation.AlphaAnimation
-import android.view.animation.AnimationSet
-import android.view.animation.PathInterpolator
-import android.view.animation.TranslateAnimation
-import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.*
-import app.xiangyue.phase.R
 import app.xiangyue.phase.bridge.*
 import kotlinx.coroutines.CompletableDeferred
-import org.json.JSONObject
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
-/** A bottom composer with a bounded touch region; never cover the rest of the display. */
+/**
+ * 巧月主屏悬浮窗主控制器（替换旧版蓝色玻璃底栏）：
+ * - 三种形态：展开线卡（320dp）、收起结扣（高 44dp 最宽 240dp）、贴边半隐小签（28×64dp）；
+ * - 四档物理弹簧：展开/收起 340ms、拖动吸附 420ms、避让换边 300ms；
+ * - 独立覆层协作：落点提示层（不可触摸）+ 截图观察收卷/取景框层（不可触摸）；
+ * - 输入让行 & 拖动让行：用户打字或拖动时挂起排队中的屏幕动作。
+ */
 class TaskOverlay(private val service: PhaseAccessibilityService) {
     private val manager = service.getSystemService(WindowManager::class.java)
     private val keyboard = service.getSystemService(InputMethodManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
-    private val easing = PathInterpolator(0.2f, 0f, 0f, 1f)
-    private var view: FrameLayout? = null
+    private val touchSlop = ViewConfiguration.get(service).scaledTouchSlop
+    private val layoutEngine = OverlayLayoutEngine()
+    val indicators = TouchIndicatorOverlay(service)
+    val captureEffect = CaptureObservationOverlay(service)
+
+    private var rootView: OverlayCardView? = null
     private var params: WindowManager.LayoutParams? = null
     private var motion: ValueAnimator? = null
     private var targetFrame: TaskPanelFrame? = null
@@ -53,95 +52,204 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
     private var submitting = false
     private var snapshot: TaskPanelSnapshot? = null
     private var confirmation: ExecutionConfirmation? = null
+    private var lastConfirmationId: String? = null
     private var continuing = false
     private var darkOverride: Boolean? = null
-    private var column: LinearLayout? = null
-    private var title: TaskPanelTextView? = null
-    private var displayedHeadline: TaskPanelHeadline? = null
-    private var lastAiHeadline: TaskPanelHeadline? = null
-    private var continueButton: ImageButton? = null
-    private var closeButton: ImageButton? = null
-    private var primaryButton: PanelButton? = null
-    private var editor: OverlayEditText? = null
-    private var errorView: TextView? = null
-    private var approval: LinearLayout? = null
-    private var approvalLabel: TextView? = null
-    private var approvalBody: TextView? = null
-    private var allowButton: TextView? = null
-    private var countdown: Runnable? = null
+    private var fallbackAppName: String? = null
+    private var fallbackPackageName: String? = null
+    private var latestThumbnail: Bitmap? = null
+
     private var draft = ""
     private var selectionStart = 0
     private var selectionEnd = 0
     private var inputError: String? = null
     private var editing: CompletableDeferred<Unit>? = null
+    private var dragging: CompletableDeferred<Unit>? = null
     private var imeBottom = 0
     private var imeVisible = false
     private var detaching = false
-    private var surfaceKey: Int? = null
+    private var returningFromCapture = false
+    private var ticker: Runnable? = null
+
     private var decide: (ConfirmationDecision) -> Unit = {}
     private var stop: () -> Unit = {}
     private var resume: (String) -> Unit = {}
     private var send: (String) -> Unit = {}
     private var open: () -> Unit = {}
     private var close: () -> Unit = {}
-    private val dark get() = darkOverride ?: (service.resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
-    private val ink get() = color(if (dark) "#E4EAF7" else "#182338")
-    private val muted get() = color(if (dark) "#BAC6DC" else "#475469")
-    private val accent get() = color(if (dark) "#BACBFF" else "#3D5A98")
-    private val onAccent get() = color(if (dark) "#1C2E52" else "#FFFFFF")
-    private val error get() = color(if (dark) "#FFB4AB" else "#B3261E")
-    private val waiting get() = !finished && snapshot?.waitingToolCallId != null
 
-    /** A user editing the panel owns keyboard focus; queued device actions wait before dispatch. */
-    suspend fun awaitInputIdle() { while (editing != null) editing?.await() }
+    val dark: Boolean
+        get() = darkOverride ?: (service.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
 
-    /** Capture, locking and lifecycle hides are immediate. Only a draft and two-line preview survive. */
+    /** 用户正在输入或拖动悬浮窗时，排队的屏幕动作等待交互空闲后再派发。 */
+    suspend fun awaitInputIdle() {
+        while (true) {
+            val activeEdit = editing
+            if (activeEdit != null) {
+                activeEdit.await()
+                continue
+            }
+            val activeDrag = dragging
+            if (activeDrag != null) {
+                activeDrag.await()
+                continue
+            }
+            break
+        }
+    }
+
+    /** 截图派发前同一帧立即移除线卡、落点层与旧取景框，不做淡出避免残影入镜。 */
+    fun hideForCapture() {
+        indicators.hideImmediate()
+        captureEffect.hideImmediate()
+        hideInternal(keepVisualEffects = false)
+    }
+
+    /** 截屏完成：保存轻量缩略图，立刻播放「收卷」扫线与取景框回弹，并保留四角取景框。 */
+    fun onCaptureCompleted(thumbnail: Bitmap?) {
+        if (thumbnail != null && thumbnail !== latestThumbnail) {
+            latestThumbnail?.recycle()
+            latestThumbnail = thumbnail
+        }
+        returningFromCapture = true
+        captureEffect.playShutterAndHold(dark)
+    }
+
+    /** 下一步落点落在悬浮窗范围内时，以标准弹簧 300ms 移到另一半屏（或收成结扣）后再派发。 */
+    suspend fun avoidTargets(targetRegions: List<OverlayRect>) {
+        val current = currentFrame() ?: return
+        val mode = layoutEngine.activeMode
+        val area = safeArea()
+        val (pillW, pillH) = measurePillSize()
+        val result = layoutEngine.resolveAvoidance(
+            currentFrame = current,
+            currentMode = mode,
+            targetRegions = targetRegions,
+            screenWidthPx = screenWidth(),
+            safeArea = area,
+            pillWidth = pillW,
+            pillHeight = pillH,
+            edgeMarginPx = dp(8),
+            bufferPx = dp(12),
+        )
+        if (!result.moved) return
+        if (result.targetMode != mode) {
+            render(animate = false, skipPlace = true)
+        }
+        animateWindowToAwait(result.targetFrame, OverlaySpring.STANDARD_AVOID, OverlaySpring.AVOID_DURATION_MS)
+    }
+
+    /** 常规隐藏（切回相月、锁屏、配置变化或销毁时立即移除）。 */
     fun hide() {
+        returningFromCapture = false
+        indicators.hideImmediate()
+        captureEffect.hideImmediate()
+        hideInternal(keepVisualEffects = false)
+    }
+
+    private fun hideInternal(keepVisualEffects: Boolean) {
         detaching = true
-        editor?.let {
-            draft = it.text.toString()
+        rootView?.composerInput?.let {
+            draft = it.text?.toString().orEmpty()
             selectionStart = it.selectionStart.coerceAtLeast(0)
             selectionEnd = it.selectionEnd.coerceAtLeast(0)
         }
         finishEditing()
-        countdown?.let(handler::removeCallbacks); countdown = null
+        finishDragging()
+        stopTicker()
         motion?.cancel(); motion = null; targetFrame = null
-        title?.clearAnimation()
-        primaryButton?.face?.animate()?.cancel()
-        view?.let { try { manager.removeView(it) } catch (_: IllegalArgumentException) {} }
-        view = null; params = null; column = null; title = null; displayedHeadline = null
-        continueButton = null; closeButton = null; primaryButton = null
-        editor = null; errorView = null; approval = null; approvalLabel = null; approvalBody = null; allowButton = null
+        rootView?.let { v ->
+            try {
+                manager.removeViewImmediate(v)
+            } catch (_: IllegalArgumentException) {
+            } catch (_: Exception) {
+                try { manager.removeView(v) } catch (_: Exception) {}
+            }
+        }
+        rootView = null; params = null
         imeBottom = 0; imeVisible = false
-        decide = {}; stop = {}; resume = {}; send = {}; open = {}; close = {}
+        if (!keepVisualEffects) {
+            decide = {}; stop = {}; resume = {}; send = {}; open = {}; close = {}
+        }
         detaching = false
     }
 
     fun show(
-        runId: String, value: TaskPanelSnapshot?, pending: ExecutionConfirmation?, finished: Boolean,
-        isContinuing: Boolean, isSubmitting: Boolean, decide: (ConfirmationDecision) -> Unit,
-        stop: () -> Unit, resume: (String) -> Unit, send: (String) -> Unit,
-        open: () -> Unit, close: () -> Unit,
+        runId: String,
+        value: TaskPanelSnapshot?,
+        pending: ExecutionConfirmation?,
+        finished: Boolean,
+        isContinuing: Boolean,
+        isSubmitting: Boolean,
+        fallbackAppName: String? = null,
+        fallbackPackageName: String? = null,
+        decide: (ConfirmationDecision) -> Unit,
+        stop: () -> Unit,
+        resume: (String) -> Unit,
+        send: (String) -> Unit,
+        open: () -> Unit,
+        close: () -> Unit,
     ) {
         val wasDark = dark
         if (run != runId) {
-            hide(); run = runId; lastAiHeadline = null
-            if (!isSubmitting) { draft = ""; selectionStart = 0; selectionEnd = 0; inputError = null; darkOverride = null }
+            hide()
+            run = runId
+            lastConfirmationId = null
+            latestThumbnail?.recycle(); latestThumbnail = null
+            layoutEngine.reset()
+            if (!isSubmitting) {
+                draft = ""; selectionStart = 0; selectionEnd = 0; inputError = null; darkOverride = null
+            }
         }
-        if (value != null) darkOverride = value.darkTheme
-        if (view != null && wasDark != dark) hide()
-        snapshot = value; confirmation = pending; continuing = isContinuing
-        this.finished = finished; submitting = isSubmitting
+        if (value != null && value.darkTheme != null) darkOverride = value.darkTheme
+        if (rootView != null && wasDark != dark) {
+            hideInternal(keepVisualEffects = true)
+        }
+
+        snapshot = value
+        confirmation = pending
+        continuing = isContinuing
+        this.finished = finished
+        submitting = isSubmitting
+        this.fallbackAppName = fallbackAppName
+        this.fallbackPackageName = fallbackPackageName
         this.decide = decide; this.stop = stop; this.resume = resume
         this.send = send; this.open = open; this.close = close
-        if (view == null) attach() else render(animate = true)
-        countdown?.let(handler::removeCallbacks); countdown = null
-        if (pending != null) {
-            countdown = object : Runnable {
-                override fun run() { render(animate = false); handler.postDelayed(this, 1000) }
-            }.also { handler.postDelayed(it, 1000) }
+
+        val confirmChanged = pending?.toolCallId != lastConfirmationId
+        lastConfirmationId = pending?.toolCallId
+
+        val model = buildModel()
+        val prevMode = layoutEngine.activeMode
+        val nextMode = layoutEngine.syncModeForScene(model.requiresAutoExpand)
+        val modeChanged = prevMode != nextMode
+
+        // 退出看图观察态时平滑淡出四角取景框
+        if (model.scene != OverlayScene.OBSERVING && captureEffect.isHoldingFrame) {
+            captureEffect.fadeOutAndClear()
         }
+
+        // 等你确认时同步屏幕目标虚线框；其他状态若之前是确认框则清除
+        if (model.scene == OverlayScene.CONFIRM && pending != null) {
+            showConfirmIndicator(pending)
+        } else if (confirmChanged) {
+            indicators.hideImmediate()
+        }
+
+        if (rootView == null) {
+            attach(model, confirmChanged)
+        } else {
+            render(
+                animate = true,
+                precomputedModel = model,
+                confirmChanged = confirmChanged,
+                spring = if (modeChanged) OverlaySpring.STANDARD_EXPAND else OverlaySpring.STANDARD_AVOID,
+                durationMs = if (modeChanged) OverlaySpring.EXPAND_DURATION_MS else OverlaySpring.AVOID_DURATION_MS,
+            )
+        }
+
+        syncTicker(model)
     }
 
     fun inputFinished(text: String, error: String?) {
@@ -149,223 +257,469 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
         inputError = error
         if (error == null && draft == text) {
             draft = ""; selectionStart = 0; selectionEnd = 0
-            editor?.setText("")
+            rootView?.setDraftText("")
         }
         render(animate = true)
     }
 
     fun dismiss() {
-        hide(); run = null; snapshot = null; confirmation = null; lastAiHeadline = null
+        hide()
+        run = null; snapshot = null; confirmation = null; lastConfirmationId = null
+        latestThumbnail?.recycle(); latestThumbnail = null
         draft = ""; selectionStart = 0; selectionEnd = 0; inputError = null; darkOverride = null
+        layoutEngine.reset()
     }
 
-    private fun attach() {
-        val root = FrameLayout(service).apply {
-            setPadding(dp(12), dp(12), dp(12), dp(4))
-            elevation = dp(6).toFloat(); clipToOutline = true
-            setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) finishEditing()
-                false
+    private fun attach(model: OverlayCardModel, confirmChanged: Boolean) {
+        val card = OverlayCardView(service, object : OverlayCardView.Callbacks {
+            override fun onOpenApp() { finishEditing(); open() }
+            override fun onCollapse() { switchModeByUser(OverlayMode.PILL) }
+            override fun onExpand() { switchModeByUser(OverlayMode.CARD) }
+            override fun onClose() { finishEditing(); close() }
+            override fun onStop() { finishEditing(); stop() }
+            override fun onApprove(forRun: Boolean) {
+                finishEditing()
+                decide(if (forRun) ConfirmationDecision.APPROVE_FOR_RUN else ConfirmationDecision.APPROVE)
             }
-        }
-        view = root
-        val content = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-        column = content
-        val preview = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
-        title = TaskPanelTextView(service).apply {
-            textSize = 14f; minLines = 2; minimumHeight = dp(48)
-            setLineSpacing(0f, 1.5f); setPadding(dp(4), 0, dp(4), 0)
-            setOnClickListener { finishEditing(); open() }
-        }
-        preview.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        continueButton = icon(R.drawable.ic_task_play, "继续，让 AI 接管", accent) {
-            snapshot?.waitingToolCallId?.let { if (!continuing) { finishEditing(); resume(it) } }
-        }
-        preview.addView(continueButton)
-        preview.addView(icon(R.drawable.ic_task_return, "返回相月", muted) { finishEditing(); open() })
-        closeButton = icon(R.drawable.ic_task_close, "关闭悬浮窗", muted) { finishEditing(); close() }
-        preview.addView(closeButton)
-        content.addView(preview)
-        approval = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(8), dp(4), dp(4))
-        }
-        approvalLabel = text(12f, accent)
-        approvalBody = text(14f, ink).apply { setPadding(0, dp(4), 0, dp(4)); setTextIsSelectable(true) }
-        approval!!.addView(approvalLabel)
-        approval!!.addView(ScrollView(service).apply { addView(approvalBody) }, LinearLayout.LayoutParams(-1, dp(136)))
-        val decisions = LinearLayout(service).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-        decisions.addView(action("拒绝", muted, Color.TRANSPARENT) { decide(ConfirmationDecision.REJECT) },
-            LinearLayout.LayoutParams(0, -2, 1f))
-        allowButton = action("允许一次", onAccent, accent) { decide(ConfirmationDecision.APPROVE) }
-        decisions.addView(allowButton, LinearLayout.LayoutParams(0, -2, 2f))
-        approval!!.addView(decisions)
-        content.addView(approval)
-        val inputRow = LinearLayout(service).apply {
-            gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(56)
-        }
-        editor = OverlayEditText(service) { finishEditing() }.apply {
-            textSize = 16f; setTextColor(ink); setHintTextColor(muted)
-            highlightColor = Color.argb(if (dark) 71 else 46, Color.red(accent), Color.green(accent), Color.blue(accent))
-            if (Build.VERSION.SDK_INT >= 29) textCursorDrawable = GradientDrawable().apply {
-                setColor(accent); setSize(dp(2), lineHeight); cornerRadius = dp(1).toFloat()
-            }
-            hint = "输入消息…"; background = null
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            minLines = 1; maxLines = 2; minimumHeight = dp(48)
-            setLineSpacing(0f, 1.5f); setPadding(dp(4), dp(4), dp(4), dp(4))
-            filters = arrayOf(InputFilter.LengthFilter(16000))
-            setText(draft)
-            setSelection(selectionStart.coerceIn(0, text.length), selectionEnd.coerceIn(0, text.length))
-            setOnTouchListener { _, event -> if (event.actionMasked == MotionEvent.ACTION_DOWN) startEditing(); false }
-            onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
-                if (focused) startEditing() else finishEditing()
-            }
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    draft = s?.toString().orEmpty(); inputError = null
-                    render(animate = true)
+            override fun onReject() { finishEditing(); decide(ConfirmationDecision.REJECT) }
+            override fun onResume() {
+                snapshot?.waitingToolCallId?.let { callId ->
+                    if (!continuing) { finishEditing(); resume(callId) }
                 }
-                override fun afterTextChanged(s: Editable?) {}
-            })
-        }
-        inputRow.addView(editor, LinearLayout.LayoutParams(0, -2, 1f))
-        primaryButton = panelButton(R.drawable.ic_task_send, "发送", onAccent, accent) {
-            if (!finished || submitting) { stop(); finishEditing() } else submit()
-        }
-        inputRow.addView(primaryButton!!.container)
-        content.addView(inputRow)
-        errorView = text(12f, error).apply { setPadding(dp(4), 0, dp(4), dp(8)); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        content.addView(errorView)
-        // Short landscape/large-font layouts scroll instead of reducing text or action touch targets.
-        root.addView(ScrollView(service).apply { isFillViewport = false; addView(content) }, FrameLayout.LayoutParams(-1, -2))
+            }
+            override fun onSubmitDraft(text: String) { submit(text) }
+            override fun onDraftChanged(text: String) {
+                draft = text; inputError = null
+                render(animate = false)
+            }
+            override fun onEditStart() { startEditing() }
+            override fun onEditFinish() { finishEditing() }
+            override fun onOutsideTouch() { finishEditing() }
+        })
+        card.setDraftText(draft, selectionStart, selectionEnd)
+        installDragBehavior(card.dragHandleArea, allowTapExpand = false)
+        installDragBehavior(card.pillContainer, allowTapExpand = true)
+        installDragBehavior(card.edgeTabContainer, allowTapExpand = true)
+        rootView = card
+
         params = WindowManager.LayoutParams(
-            dp(328), dp(124), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            dp(320), dp(180), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.LEFT
-            softInputMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-                else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            gravity = Gravity.TOP or Gravity.START
+            softInputMode = if (Build.VERSION.SDK_INT >= 30) {
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            } else {
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            }
             if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
         }
+
         if (Build.VERSION.SDK_INT >= 30) {
-            root.setOnApplyWindowInsetsListener { _, insets -> updateInsets(insets); insets }
-            root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            card.setOnApplyWindowInsetsListener { _, insets -> updateInsets(insets); insets }
+            card.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
                 override fun onProgress(insets: WindowInsets, runningAnimations: MutableList<WindowInsetsAnimation>): WindowInsets {
                     updateInsets(insets)
                     return insets
                 }
             })
         } else {
-            root.viewTreeObserver.addOnGlobalLayoutListener {
-                if (view !== root) return@addOnGlobalLayoutListener
-                val visibleFrame = Rect().also(root::getWindowVisibleDisplayFrame)
-                val metrics = DisplayMetrics().also { manager.defaultDisplay.getRealMetrics(it) }
+            card.viewTreeObserver.addOnGlobalLayoutListener {
+                if (rootView !== card) return@addOnGlobalLayoutListener
+                val visibleFrame = Rect().also(card::getWindowVisibleDisplayFrame)
+                val metrics = DisplayMetrics().also {
+                    @Suppress("DEPRECATION")
+                    manager.defaultDisplay.getRealMetrics(it)
+                }
                 val covered = (metrics.heightPixels - visibleFrame.bottom).coerceAtLeast(0)
                 updateKeyboardInset(if (covered > dp(120)) covered else 0, covered > dp(120))
             }
         }
-        render(animate = false)
-        manager.addView(root, params)
-        root.requestApplyInsets()
-    }
 
-    private fun render(animate: Boolean) {
-        if (view == null) return
-        val latest = snapshot?.messages?.lastOrNull { it.kind != TaskPanelMessageKind.TOOL && it.text.isNotBlank() }
-        if (latest != null) lastAiHeadline = TaskPanelHeadline(latest.text, latest.id)
-        val headline = when {
-            waiting -> TaskPanelHeadline(snapshot?.userPrompt ?: "等待你操作", "user/${snapshot?.waitingToolCallId}")
-            lastAiHeadline != null -> lastAiHeadline!!
-            submitting -> TaskPanelHeadline("正在发送消息")
-            finished -> TaskPanelHeadline("任务已结束")
-            else -> TaskPanelHeadline(snapshot?.status ?: "正在处理")
-        }
-        if (displayedHeadline != headline) {
-            val sameResponse = headline.responseId != null && headline.responseId == displayedHeadline?.responseId
-            title?.apply {
-                setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
-                setTextColor(if (headline.responseId == null) muted else ink)
-                showHeadline(headline)
-                contentDescription = "${headline.text}。返回相月"
-                if (!sameResponse) {
-                    clearAnimation()
-                    val duration = if (animate && displayedHeadline != null) motionDuration(150) else 0L
-                    if (duration > 0) startAnimation(textMotion(duration))
+        render(animate = false, precomputedModel = model, confirmChanged = confirmChanged)
+        manager.addView(card, params)
+        card.requestApplyInsets()
+        if (returningFromCapture) {
+            returningFromCapture = false
+            if (QiaoyueOverlayDrawables.animatorsEnabled(service)) {
+                val startOffset = dp(8).toFloat()
+                card.alpha = 0f
+                card.translationY = startOffset
+                ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = OverlaySpring.AVOID_DURATION_MS
+                    addUpdateListener { anim ->
+                        val t = anim.animatedFraction
+                        val spring = OverlaySpring.STANDARD_AVOID.evaluate(t)
+                        card.translationY = startOffset * (1f - spring)
+                        card.alpha = (t * 1.6f).coerceIn(0f, 1f)
+                    }
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            card.translationY = 0f
+                            card.alpha = 1f
+                        }
+                    })
+                    start()
                 }
             }
-            displayedHeadline = headline
         }
-        continueButton?.apply {
-            visibility = if (waiting) View.VISIBLE else View.GONE
-            isEnabled = !continuing && !submitting
-            alpha = if (isEnabled) 1f else 0.4f
-        }
-        closeButton?.visibility = if (finished && !submitting) View.VISIBLE else View.GONE
-        val active = !finished || submitting
-        primaryButton?.apply {
-            val resource = if (active) R.drawable.ic_task_stop else R.drawable.ic_task_send
-            if (image.tag != resource) { image.setImageResource(resource); image.tag = resource }
-            val label = if (active) "打断任务" else "发送"
-            container.contentDescription = label
-            if (Build.VERSION.SDK_INT >= 26) container.tooltipText = label
-            setEnabled(active || draft.isNotBlank())
-        }
-        editor?.isEnabled = !submitting
-        errorView?.apply { text = inputError; visibility = if (inputError == null) View.GONE else View.VISIBLE }
-        val pending = confirmation
-        approval?.visibility = if (pending != null && !finished) View.VISIBLE else View.GONE
-        if (pending != null) {
-            val scope = if (pending.applicationOperationsForRun) "本轮应用操作" else "本次动作"
-            approvalLabel?.text = if (pending.expiresAtMs > 0L) {
-                val seconds = ((pending.expiresAtMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-                "确认$scope · $seconds 秒"
-            } else {
-                "确认$scope"
-            }
-            val detail = "${pending.summary}\n目标：${pending.targetLabel ?: "选定 App"}\n执行通道：Android\n${JSONObject(pending.arguments).toString(2)}"
-            if (approvalBody?.text?.toString() != detail) approvalBody?.text = detail
-            allowButton?.text = if (pending.applicationOperationsForRun) "允许本轮操作应用" else "允许一次"
-        }
-        updateSurface()
-        place(animate)
     }
 
-    private fun submit() {
-        if (!finished || submitting || draft.isBlank()) return
-        val text = draft
+    private fun switchModeByUser(targetMode: OverlayMode) {
+        if (targetMode != OverlayMode.CARD) finishEditing()
+        val anchor = currentFrame()
+        layoutEngine.setUserMode(targetMode)
+        val model = buildModel()
+        render(
+            animate = true,
+            precomputedModel = model,
+            anchorFrame = anchor,
+            spring = OverlaySpring.STANDARD_EXPAND,
+            durationMs = OverlaySpring.EXPAND_DURATION_MS,
+        )
+    }
+
+    private fun render(
+        animate: Boolean,
+        precomputedModel: OverlayCardModel? = null,
+        confirmChanged: Boolean = false,
+        anchorFrame: TaskPanelFrame? = null,
+        spring: OverlaySpring = OverlaySpring.STANDARD_AVOID,
+        durationMs: Long = OverlaySpring.AVOID_DURATION_MS,
+        skipPlace: Boolean = false,
+    ) {
+        val card = rootView ?: return
+        val model = precomputedModel ?: buildModel()
+        val palette = QiaoyueOverlayPalette.of(dark)
+        val reduced = !QiaoyueOverlayDrawables.animatorsEnabled(service)
+
+        card.render(
+            model = model,
+            mode = layoutEngine.activeMode,
+            dockRight = layoutEngine.dockRight,
+            palette = palette,
+            reducedMotion = reduced,
+            draft = draft,
+            submitting = submitting,
+            continuing = continuing,
+            inputError = inputError,
+            editing = editing != null,
+            latestThumbnail = latestThumbnail,
+            confirmChanged = confirmChanged,
+        )
+        if (dragging == null && !skipPlace) {
+            place(animate = animate, anchorFrame = anchorFrame, spring = spring, durationMs = durationMs)
+        }
+    }
+
+    private fun place(
+        animate: Boolean,
+        anchorFrame: TaskPanelFrame? = null,
+        spring: OverlaySpring = OverlaySpring.STANDARD_AVOID,
+        durationMs: Long = OverlaySpring.AVOID_DURATION_MS,
+    ) {
+        val card = rootView ?: return
+        val area = safeArea()
+        val mode = layoutEngine.activeMode
+        val (w, h) = measureForMode(card, mode, area)
+        val target = if (anchorFrame != null) {
+            layoutEngine.placeAnchored(mode, anchorFrame, screenWidth(), area, w, h, dp(8))
+        } else {
+            layoutEngine.place(mode, screenWidth(), area, w, h, dp(8))
+        }
+        // 当软键盘弹出且处于编辑态时，确保线卡底部贴在键盘上方可见区域内
+        val adjusted = if (imeBottom > 0 && mode == OverlayMode.CARD) {
+            val clampedY = target.y.coerceAtMost((area.bottom - target.height).coerceAtLeast(area.top))
+            target.copy(y = clampedY)
+        } else {
+            target
+        }
+        if (adjusted != targetFrame || !animate) {
+            animateWindowTo(adjusted, if (animate) spring else null, if (animate) durationMs else 0L)
+        }
+    }
+
+    private fun measureForMode(card: OverlayCardView, mode: OverlayMode, area: OverlayRect): Pair<Int, Int> {
+        return when (mode) {
+            OverlayMode.CARD -> {
+                val width = layoutEngine.cardWidth(screenWidth(), area.width, dp(320), dp(32))
+                card.cardContainer.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                )
+                val height = card.cardContainer.measuredHeight.coerceAtMost(area.height).coerceAtLeast(dp(80))
+                width to height
+            }
+            OverlayMode.PILL -> measurePillSize()
+            OverlayMode.EDGE_TAB -> dp(28) to dp(64)
+        }
+    }
+
+    private fun measurePillSize(): Pair<Int, Int> {
+        val card = rootView ?: return dp(160) to dp(44)
+        card.pillContainer.measure(
+            View.MeasureSpec.makeMeasureSpec(dp(240), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(dp(44), View.MeasureSpec.EXACTLY),
+        )
+        return card.pillContainer.measuredWidth.coerceIn(dp(84), dp(240)) to dp(44)
+    }
+
+    private fun animateWindowTo(
+        target: TaskPanelFrame,
+        spring: OverlaySpring?,
+        durationMs: Long,
+        onComplete: (() -> Unit)? = null,
+    ) {
+        val card = rootView ?: run { onComplete?.invoke(); return }
+        val layout = params ?: run { onComplete?.invoke(); return }
+        motion?.cancel(); motion = null
+        targetFrame = target
+        val start = TaskPanelFrame(layout.x, layout.y, layout.width, layout.height)
+        val reduced = !QiaoyueOverlayDrawables.animatorsEnabled(service)
+        val effectiveDuration = if (reduced || spring == null) 0L else durationMs
+
+        fun applyProgress(p: Float) {
+            if (rootView !== card) return
+            // 允许物理弹簧微幅超调位移，宽/高夹紧不小于 1px。
+            val x = (start.x + (target.x - start.x) * p).roundToInt()
+            val y = (start.y + (target.y - start.y) * p).roundToInt()
+            val w = (start.width + (target.width - start.width) * p).roundToInt().coerceAtLeast(1)
+            val h = (start.height + (target.height - start.height) * p).roundToInt().coerceAtLeast(1)
+            layout.x = x; layout.y = y; layout.width = w; layout.height = h
+            if (card.isAttachedToWindow) {
+                try { manager.updateViewLayout(card, layout) } catch (_: IllegalArgumentException) {}
+            }
+        }
+
+        if (effectiveDuration <= 0L) {
+            applyProgress(1f)
+            onComplete?.invoke()
+            return
+        }
+        motion = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = effectiveDuration
+            interpolator = spring
+            addUpdateListener { applyProgress(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (!cancelled) applyProgress(1f)
+                    if (motion === animation) motion = null
+                    onComplete?.invoke()
+                }
+            })
+            start()
+        }
+    }
+
+    private suspend fun animateWindowToAwait(
+        target: TaskPanelFrame,
+        spring: OverlaySpring,
+        durationMs: Long,
+    ) = suspendCancellableCoroutine<Unit> { cont ->
+        animateWindowTo(target, spring, durationMs) {
+            if (cont.isActive) cont.resume(Unit)
+        }
+    }
+
+    private fun installDragBehavior(handle: View, allowTapExpand: Boolean) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startWinX = 0
+        var startWinY = 0
+        var moved = false
+
+        handle.setOnTouchListener { _, event ->
+            val layout = params ?: return@setOnTouchListener false
+            val card = rootView ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    motion?.cancel(); motion = null
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startWinX = layout.x
+                    startWinY = layout.y
+                    moved = false
+                    startDragging()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!moved && hypot(dx.toDouble(), dy.toDouble()) >= touchSlop) {
+                        moved = true
+                        finishEditing()
+                    }
+                    if (moved) {
+                        val area = safeArea()
+                        val minX = if (layoutEngine.activeMode == OverlayMode.CARD) area.left else -layout.width / 2
+                        val maxX = if (layoutEngine.activeMode == OverlayMode.CARD) {
+                            (area.right - layout.width).coerceAtLeast(area.left)
+                        } else {
+                            screenWidth() - layout.width / 2
+                        }
+                        val minY = area.top
+                        val maxY = (area.bottom - layout.height).coerceAtLeast(minY)
+                        layout.x = (startWinX + dx).roundToInt().coerceIn(minX, maxX)
+                        layout.y = (startWinY + dy).roundToInt().coerceIn(minY, maxY)
+                        if (card.isAttachedToWindow) {
+                            try { manager.updateViewLayout(card, layout) } catch (_: IllegalArgumentException) {}
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    finishDragging()
+                    if (!moved) {
+                        if (allowTapExpand && event.actionMasked == MotionEvent.ACTION_UP) {
+                            switchModeByUser(OverlayMode.CARD)
+                        }
+                    } else {
+                        val area = safeArea()
+                        val prevMode = layoutEngine.activeMode
+                        val nextMode = layoutEngine.settleDrag(
+                            currentMode = prevMode,
+                            dragX = layout.x,
+                            dragY = layout.y,
+                            width = layout.width,
+                            height = layout.height,
+                            screenWidthPx = screenWidth(),
+                            safeArea = area,
+                            edgeThresholdPx = dp(24),
+                        )
+                        val anchor = if (nextMode != prevMode) currentFrame() else null
+                        render(
+                            animate = true,
+                            anchorFrame = anchor,
+                            spring = OverlaySpring.BOUNCE,
+                            durationMs = OverlaySpring.SNAP_DOCK_DURATION_MS,
+                        )
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun showConfirmIndicator(pending: ExecutionConfirmation) {
+        val bounds = pending.targetBounds?.takeIf { it.size == 4 }?.let {
+            OverlayRect(it[0].toInt(), it[1].toInt(), it[2].toInt(), it[3].toInt())
+        }
+        val point = pending.targetPoint?.takeIf { it.size >= 2 }?.let {
+            it[0].toFloat() to it[1].toFloat()
+        }
+        val label = when (pending.toolName) {
+            "click_node" -> "将点击"
+            "scroll" -> "将滚动"
+            "input_text" -> "将输入"
+            "perform_gestures" -> "将操作"
+            else -> "将执行"
+        }
+        indicators.showConfirmTarget(bounds, point, label, dark)
+    }
+
+    private fun submit(text: String) {
+        if (submitting || text.isBlank()) return
         inputError = null
-        // Native cancellation is latched before releasing focus to any queued device action.
         send(text)
         finishEditing()
     }
 
     private fun startEditing() {
-        val input = editor ?: return
-        val root = view ?: return
+        val card = rootView ?: return
         val layout = params ?: return
+        val input = card.composerInput
         if (submitting || editing != null || detaching) return
         editing = CompletableDeferred()
         layout.flags = layout.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-        if (root.isAttachedToWindow) manager.updateViewLayout(root, layout)
+        if (card.isAttachedToWindow) {
+            try { manager.updateViewLayout(card, layout) } catch (_: IllegalArgumentException) {}
+        }
         input.requestFocus()
-        input.post { if (editor === input && editing != null) keyboard.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT) }
-        updateSurface()
+        input.post {
+            if (rootView === card && editing != null) {
+                keyboard.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+        render(animate = false)
     }
 
     private fun finishEditing() {
         val pending = editing ?: return
         editing = null
-        editor?.let { keyboard.hideSoftInputFromWindow(it.windowToken, 0); it.clearFocus() }
+        rootView?.composerInput?.let {
+            keyboard.hideSoftInputFromWindow(it.windowToken, 0)
+            it.clearFocus()
+        }
         params?.let { layout ->
             layout.flags = layout.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            view?.takeIf { it.isAttachedToWindow }?.let { manager.updateViewLayout(it, layout) }
+            rootView?.takeIf { it.isAttachedToWindow }?.let {
+                try { manager.updateViewLayout(it, layout) } catch (_: IllegalArgumentException) {}
+            }
         }
         pending.complete(Unit)
-        if (!detaching) updateSurface()
+        if (!detaching) render(animate = false)
+    }
+
+    private fun startDragging() {
+        if (dragging == null) dragging = CompletableDeferred()
+    }
+
+    private fun finishDragging() {
+        val pending = dragging ?: return
+        dragging = null
+        pending.complete(Unit)
+    }
+
+    private fun syncTicker(model: OverlayCardModel) {
+        if (!model.active) {
+            stopTicker()
+            return
+        }
+        if (ticker != null) return
+        ticker = object : Runnable {
+            override fun run() {
+                if (rootView == null) {
+                    ticker = null
+                    return
+                }
+                val latest = buildModel()
+                if (!latest.active) {
+                    ticker = null
+                    return
+                }
+                render(animate = false, precomputedModel = latest)
+                handler.postDelayed(this, 1000L)
+            }
+        }.also { handler.postDelayed(it, 1000L) }
+    }
+
+    private fun stopTicker() {
+        ticker?.let(handler::removeCallbacks)
+        ticker = null
+    }
+
+    private fun buildModel(): OverlayCardModel = OverlayStateModelBuilder.build(
+        snapshot = snapshot,
+        confirmation = confirmation,
+        finished = finished,
+        continuing = continuing,
+        submitting = submitting,
+        nowMs = System.currentTimeMillis(),
+        fallbackAppName = fallbackAppName,
+        fallbackPackageName = fallbackPackageName,
+    )
+
+    private fun currentFrame(): TaskPanelFrame? {
+        val layout = params ?: return null
+        return TaskPanelFrame(layout.x, layout.y, layout.width, layout.height)
     }
 
     private fun updateInsets(insets: WindowInsets) {
@@ -378,138 +732,47 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
     private fun updateKeyboardInset(bottom: Int, visible: Boolean) {
         val dismissed = imeVisible && !visible
         imeVisible = visible
-        if (bottom != imeBottom) { imeBottom = bottom; place(animate = false) }
+        if (bottom != imeBottom) {
+            imeBottom = bottom
+            place(animate = false)
+        }
         if (dismissed) finishEditing()
     }
 
-    private fun place(animate: Boolean) {
-        val area = safeArea()
-        val width = minOf(dp(840), area.width()).coerceAtLeast(1)
-        val content = column ?: return
-        content.measure(exact((width - dp(24)).coerceAtLeast(1)), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        val height = (content.measuredHeight + dp(16)).coerceAtMost(area.height()).coerceAtLeast(1)
-        val target = TaskPanelFrame(area.left + (area.width() - width) / 2, area.bottom - height, width, height)
-        if (target != targetFrame || !animate) moveTo(target, animate)
+    private fun screenWidth(): Int {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return manager.currentWindowMetrics.bounds.width()
+        }
+        val metrics = DisplayMetrics().also {
+            @Suppress("DEPRECATION")
+            manager.defaultDisplay.getRealMetrics(it)
+        }
+        return metrics.widthPixels
     }
 
-    private fun moveTo(target: TaskPanelFrame, animate: Boolean) {
-        val root = view ?: return
-        val layout = params ?: return
-        motion?.cancel(); motion = null; targetFrame = target
-        val start = TaskPanelFrame(layout.x, layout.y, layout.width, layout.height)
-        fun apply(progress: Float) {
-            if (view !== root) return
-            val frame = start.towards(target, progress)
-            layout.x = frame.x; layout.y = frame.y; layout.width = frame.width; layout.height = frame.height
-            if (root.isAttachedToWindow) manager.updateViewLayout(root, layout)
-        }
-        val duration = if (animate) motionDuration(220) else 0L
-        if (duration == 0L) { apply(1f); return }
-        motion = ValueAnimator.ofFloat(0f, 1f).apply {
-            this.duration = duration; interpolator = easing
-            addUpdateListener { apply(it.animatedValue as Float) }
-            start()
-        }
-    }
-
-    private fun updateSurface() {
-        val root = view ?: return
-        val reduced = motionDuration(1) == 0L
-        val key = (if (dark) 1 else 0) or (if (editing != null) 2 else 0) or (if (reduced) 4 else 0)
-        if (root.background != null && surfaceKey == key) return
-        surfaceKey = key
-        root.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, when {
-            reduced -> intArrayOf(color(if (dark) "#101B2B" else "#F5F7FC"), color(if (dark) "#101B2B" else "#F5F7FC"))
-            dark -> intArrayOf(color("#F2101B2B"), color("#F219263D"))
-            else -> intArrayOf(color("#F2FFFFFF"), color("#F2F0F3FA"))
-        }).apply {
-            cornerRadius = dp(28).toFloat()
-            setStroke(dp(1), if (editing != null) accent else color(if (dark) "#29E4EAF7" else "#A3FFFFFF"))
-        }
-    }
-
-    private fun safeArea(): Rect {
+    private fun safeArea(): OverlayRect {
         if (Build.VERSION.SDK_INT >= 30) {
             val metrics = manager.currentWindowMetrics
-            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            return Rect(metrics.bounds).apply {
-                left += insets.left + dp(16); top += insets.top + dp(8)
-                right -= insets.right + dp(16); bottom -= maxOf(insets.bottom, imeBottom) + dp(4)
-                bottom = bottom.coerceAtLeast(top + 1)
-            }
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+            val bounds = metrics.bounds
+            val left = bounds.left + insets.left
+            val top = bounds.top + insets.top + dp(8)
+            val right = (bounds.right - insets.right).coerceAtLeast(left + 1)
+            val bottom = (bounds.bottom - maxOf(insets.bottom, imeBottom) - dp(8)).coerceAtLeast(top + 1)
+            return OverlayRect(left, top, right, bottom)
         }
-        val metrics = DisplayMetrics().also { manager.defaultDisplay.getRealMetrics(it) }
-        return Rect(dp(16), dp(32), metrics.widthPixels - dp(16),
-            (metrics.heightPixels - maxOf(dp(48), imeBottom) - dp(4)).coerceAtLeast(dp(32) + 1))
+        val metrics = DisplayMetrics().also {
+            @Suppress("DEPRECATION")
+            manager.defaultDisplay.getRealMetrics(it)
+        }
+        val left = 0
+        val top = dp(32)
+        val right = metrics.widthPixels.coerceAtLeast(1)
+        val bottom = (metrics.heightPixels - maxOf(dp(48), imeBottom) - dp(8)).coerceAtLeast(top + 1)
+        return OverlayRect(left, top, right, bottom)
     }
 
-    private fun panelButton(resource: Int, label: String, ink: Int, fill: Int, action: () -> Unit): PanelButton {
-        val container = FrameLayout(service).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
-            contentDescription = label; isFocusable = true
-            if (Build.VERSION.SDK_INT >= 26) tooltipText = label
-            setOnClickListener { action() }
-        }
-        val image = ImageView(service).apply { setImageResource(resource); imageTintList = ColorStateList.valueOf(ink); tag = resource }
-        val face = FrameLayout(service).apply {
-            background = ripple(fill); isDuplicateParentStateEnabled = true
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            addView(image, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
-        }
-        container.addView(face, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
-        container.setOnTouchListener { _, event ->
-            if (container.isEnabled && motionDuration(120) > 0) {
-                val scale = if (event.actionMasked == MotionEvent.ACTION_DOWN) 0.92f else 1f
-                if (event.actionMasked in setOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL))
-                    face.animate().scaleX(scale).scaleY(scale).setDuration(120).setInterpolator(easing).start()
-            }
-            false
-        }
-        return PanelButton(container, face, image)
-    }
-
-    private fun action(label: String, ink: Int, fill: Int, action: () -> Unit) = text(14f, ink).apply {
-        text = label; gravity = Gravity.CENTER; minimumHeight = dp(48)
-        setPadding(dp(16), 0, dp(16), 0); background = ripple(fill)
-        isFocusable = true; setOnClickListener { action() }
-    }
-
-    private fun icon(resource: Int, label: String, ink: Int, action: () -> Unit) = ImageButton(service).apply {
-        setImageResource(resource); imageTintList = ColorStateList.valueOf(ink)
-        setPadding(dp(12), dp(12), dp(12), dp(12)); background = ripple(Color.TRANSPARENT)
-        contentDescription = label
-        if (Build.VERSION.SDK_INT >= 26) tooltipText = label
-        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-        setOnClickListener { action() }
-    }
-    private fun motionDuration(value: Long): Long {
-        val enabled = if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
-        else Settings.Global.getFloat(service.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-        return if (enabled) value else 0L
-    }
-    private fun textMotion(duration: Long) = AnimationSet(false).apply {
-        addAnimation(AlphaAnimation(0f, 1f)); addAnimation(TranslateAnimation(0f, 0f, dp(4).toFloat(), 0f))
-        this.duration = duration; interpolator = easing
-    }
-    private fun text(size: Float, ink: Int) = TextView(service).apply { textSize = size; setTextColor(ink) }
-    private fun exact(value: Int) = View.MeasureSpec.makeMeasureSpec(value, View.MeasureSpec.EXACTLY)
-    private fun ripple(fill: Int) = RippleDrawable(ColorStateList.valueOf(color(if (dark) "#334F6BA5" else "#223D5A98")), shape(fill), shape(Color.WHITE))
-    private fun shape(fill: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = dp(20).toFloat() }
-    private fun dp(value: Int) = (value * service.resources.displayMetrics.density).toInt()
-    private fun color(value: String) = Color.parseColor(value)
-    private data class PanelButton(val container: FrameLayout, val face: FrameLayout, val image: ImageView) {
-        fun setEnabled(value: Boolean) {
-            container.isEnabled = value; container.alpha = if (value) 1f else 0.38f
-            if (!value) { face.animate().cancel(); face.scaleX = 1f; face.scaleY = 1f }
-        }
-    }
-    private class OverlayEditText(context: Context, private val dismiss: () -> Unit) : EditText(context) {
-        override fun onKeyPreIme(keyCode: Int, event: KeyEvent?): Boolean {
-            if (keyCode == KeyEvent.KEYCODE_BACK && hasFocus()) {
-                if (event?.action == KeyEvent.ACTION_UP && !event.isCanceled) dismiss()
-                return true
-            }
-            return super.onKeyPreIme(keyCode, event)
-        }
-    }
+    private fun dp(value: Int): Int = (value * service.resources.displayMetrics.density).toInt()
 }
