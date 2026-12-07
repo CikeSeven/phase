@@ -20,6 +20,7 @@ import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/app_top_bar.dart';
+import '../../../data/datasources/local/attachment_storage.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/conversation.dart';
@@ -892,6 +893,13 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
   @override
   Widget build(BuildContext context) {
     final thread = ref.watch(conversationThreadProvider(widget.conversationId));
+    final storage = ref.watch(
+      attachmentStorageProvider.select((value) => value.value),
+    );
+    final allowedLocalRoots = <String>[
+      if (storage != null) storage.root.path,
+      if (storage?.sharedAttachmentsRoot case final shared?) shared.parent.path,
+    ];
     final state = ref.watch(
       chatControllerProvider.select(
         (state) => (
@@ -936,6 +944,8 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             conversationId: widget.conversationId,
             messages: messages,
             attachments: state.$2,
+            workingDirectory: value?.conversation.workingDirectory,
+            allowedLocalRoots: allowedLocalRoots,
             isGenerating: state.$3 && state.$4 == widget.conversationId,
             onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
             editingMessageId:

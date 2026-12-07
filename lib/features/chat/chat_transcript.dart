@@ -14,6 +14,7 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
 import 'chat_markdown_blocks.dart';
+import 'chat_markdown_media.dart';
 import 'chat_retry_message.dart';
 import 'chat_return_to_bottom_button.dart';
 import 'chat_selection_area.dart';
@@ -67,6 +68,8 @@ class ChatTranscript extends StatefulWidget {
     required this.messages,
     super.key,
     this.attachments = const {},
+    this.workingDirectory,
+    this.allowedLocalRoots = const [],
     this.onRegenerate,
     this.editingMessageId,
     this.onEditUserMessage,
@@ -82,6 +85,12 @@ class ChatTranscript extends StatefulWidget {
 
   /// 会话附件索引，随消息的 Part 引用还原成文件。
   final Map<String, Attachment> attachments;
+
+  /// 当前会话工作目录，供 Markdown 相对路径图片与链接解析。
+  final String? workingDirectory;
+
+  /// 允许 Markdown 本地图片读取的根目录列表（附件/产物目录、共享交换目录等）。
+  final List<String> allowedLocalRoots;
 
   /// 从原用户消息重新生成最后一整轮回答；生成中时不提供。
   final Future<void> Function()? onRegenerate;
@@ -1317,61 +1326,66 @@ class _ChatTranscriptState extends State<ChatTranscript>
     );
     final dynamicBottom = widget.bottomPaddingListenable;
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 840),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            NotificationListener<SizeChangedLayoutNotification>(
-              onNotification: (_) {
-                if (_shouldUseSmoothFollow) {
-                  _ensureFollowTicker();
-                } else if (_followTail || _readingAnchor != null) {
-                  _scheduleReconcile();
-                }
-                return false;
-              },
-              child: NotificationListener<ScrollMetricsNotification>(
-                onNotification: (notification) {
-                  if (notification.depth == 0) {
-                    if (_shouldUseSmoothFollow) {
-                      _ensureFollowTicker();
-                    } else if (_followTail ||
-                        _readingAnchor != null ||
-                        (_tailAnchored &&
-                            notification.metrics.minScrollExtent >= -0.5) ||
-                        _shouldShowReturnButton(notification.metrics) !=
-                            _showReturnToBottom) {
-                      _scheduleReconcile();
-                    }
+    return ChatMarkdownMediaScope(
+      attachments: widget.attachments,
+      workingDirectory: widget.workingDirectory,
+      allowedLocalRoots: widget.allowedLocalRoots,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 840),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              NotificationListener<SizeChangedLayoutNotification>(
+                onNotification: (_) {
+                  if (_shouldUseSmoothFollow) {
+                    _ensureFollowTicker();
+                  } else if (_followTail || _readingAnchor != null) {
+                    _scheduleReconcile();
                   }
                   return false;
                 },
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _onScroll,
-                  child: NotificationListener<ContentExpansionNotification>(
-                    onNotification: _onContentExpansion,
-                    child: Listener(
-                      // 手指按下即撤销续滚，避免 animateTo 完成后再次抢走手势。
-                      onPointerDown: (_) => _cancelReturnToBottom(),
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onTap: _selectedUserMessageId == null
-                            ? null
-                            : _dismissUserActions,
-                        child: RepaintBoundary(
-                          child: CustomScrollView(
-                            key: ValueKey(
-                              'transcript-${widget.conversationId}',
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (notification) {
+                    if (notification.depth == 0) {
+                      if (_shouldUseSmoothFollow) {
+                        _ensureFollowTicker();
+                      } else if (_followTail ||
+                          _readingAnchor != null ||
+                          (_tailAnchored &&
+                              notification.metrics.minScrollExtent >= -0.5) ||
+                          _shouldShowReturnButton(notification.metrics) !=
+                              _showReturnToBottom) {
+                        _scheduleReconcile();
+                      }
+                    }
+                    return false;
+                  },
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onScroll,
+                    child: NotificationListener<ContentExpansionNotification>(
+                      onNotification: _onContentExpansion,
+                      child: Listener(
+                        // 手指按下即撤销续滚，避免 animateTo 完成后再次抢走手势。
+                        onPointerDown: (_) => _cancelReturnToBottom(),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: _selectedUserMessageId == null
+                              ? null
+                              : _dismissUserActions,
+                          child: RepaintBoundary(
+                            child: CustomScrollView(
+                              key: ValueKey(
+                                'transcript-${widget.conversationId}',
+                              ),
+                              controller: _scrollController,
+                              scrollCacheExtent: const ScrollCacheExtent.pixels(
+                                _cacheExtent,
+                              ),
+                              anchor: _tailAnchored ? 1.0 : 0.0,
+                              center: _tailAnchored ? _centerKey : null,
+                              slivers: _buildSlivers(),
                             ),
-                            controller: _scrollController,
-                            scrollCacheExtent: const ScrollCacheExtent.pixels(
-                              _cacheExtent,
-                            ),
-                            anchor: _tailAnchored ? 1.0 : 0.0,
-                            center: _tailAnchored ? _centerKey : null,
-                            slivers: _buildSlivers(),
                           ),
                         ),
                       ),
@@ -1379,24 +1393,26 @@ class _ChatTranscriptState extends State<ChatTranscript>
                   ),
                 ),
               ),
-            ),
-            Positioned(
-              right: AppSpacing.l,
-              bottom: dynamicBottom == null
-                  ? AppSpacing.m + widget.bottomPadding
-                  : 0,
-              child: dynamicBottom == null
-                  ? returnButton
-                  : ValueListenableBuilder<double>(
-                      valueListenable: dynamicBottom,
-                      child: returnButton,
-                      builder: (_, bottom, child) => Padding(
-                        padding: EdgeInsets.only(bottom: AppSpacing.m + bottom),
-                        child: child,
+              Positioned(
+                right: AppSpacing.l,
+                bottom: dynamicBottom == null
+                    ? AppSpacing.m + widget.bottomPadding
+                    : 0,
+                child: dynamicBottom == null
+                    ? returnButton
+                    : ValueListenableBuilder<double>(
+                        valueListenable: dynamicBottom,
+                        child: returnButton,
+                        builder: (_, bottom, child) => Padding(
+                          padding: EdgeInsets.only(
+                            bottom: AppSpacing.m + bottom,
+                          ),
+                          child: child,
+                        ),
                       ),
-                    ),
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );
