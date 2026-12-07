@@ -182,14 +182,25 @@ abstract final class AppMotion {
   /// 线生长与丝线路径绘制缓出曲线（Prototype `--out`: cubic-bezier(.2,.9,.25,1)）。
   static const Curve lineOutCurve = Cubic(0.2, 0.9, 0.25, 1);
 
+  // 反向曲线令牌（细则见 docs/rules/motion.md）：CurvedAnimation.reverseCurve、Hero.reverseCurve、
+  // AnimatedSwitcher.switchOutCurve 与 AnimationStyle.reverseCurve 在收起 / 关闭时按
+  // transform(t)（t 由 1 到 0）求值，直接传减速曲线会被倒放成先慢后快、起手迟滞。
+  // 这些位置统一传下列翻转令牌；保持单例，底板等组件会断言前后 reverseCurve 为同一实例。
+  static final Curve criticalReverseCurve = criticalCurve.flipped;
+  static final Curve criticalFastReverseCurve = criticalFastCurve.flipped;
+  static final Curve bounceReverseCurve = bounceCurve.flipped;
+
   /// 菜单 / 弹窗专用曲线（打开回弹，关闭临界阻尼不回弹）。
   static final Curve menuCurve = bounceCurve;
-  static final Curve menuReverseCurve = criticalFastCurve;
+  static final Curve menuReverseCurve = criticalFastReverseCurve;
 
   /// 页面与展开收起曲线（水平整页入场/滑出采用零起手迟滞、零超调的顺滑减速曲线）。
   static final Curve pageCurve = standardCurve;
   static const Curve pageEnterCurve = Cubic(0.20, 0.84, 0.25, 1.0);
   static const Curve pageExitCurve = Cubic(0.20, 0.78, 0.28, 1.0);
+
+  /// 底板退场反向曲线：起手即滑、末尾缓停。
+  static final Curve sheetCloseReverseCurve = pageExitCurve.flipped;
   static final Curve expansionCurve = criticalCurve;
   static final Curve expansionSpacingCurve = Interval(
     0.15,
@@ -201,14 +212,14 @@ abstract final class AppMotion {
   static bool reduce(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context);
 
-  /// 底部面板过渡：380ms 标准弹簧打开、280ms 临界阻尼关闭（不回弹）。
+  /// 底部面板过渡：380ms 标准弹簧打开、280ms 起手即滑的减速退场（不回弹）。
   static AnimationStyle sheetStyle(BuildContext context) => reduce(context)
       ? AnimationStyle.noAnimation
       : AnimationStyle(
           duration: sheetOpen,
           reverseDuration: sheetClose,
           curve: sheetOpenCurve,
-          reverseCurve: criticalCurve,
+          reverseCurve: sheetCloseReverseCurve,
         );
 }
 

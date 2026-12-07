@@ -60,7 +60,7 @@ class _BackgroundTaskRowState extends State<BackgroundTaskRow>
     _expandAnimation = CurvedAnimation(
       parent: _expandController,
       curve: AppMotion.criticalCurve,
-      reverseCurve: AppMotion.criticalCurve,
+      reverseCurve: AppMotion.criticalReverseCurve,
     );
     _fadeAnimation = CurvedAnimation(
       parent: _expandController,

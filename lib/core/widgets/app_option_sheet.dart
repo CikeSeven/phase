@@ -44,15 +44,13 @@ Future<T?> showAppOptionSheet<T>({
 class AppOptionSheetRoute<T> extends ModalBottomSheetRoute<T> {
   // ModalBottomSheetRoute 的 CurvedAnimation 在反向退场 (1.0 -> 0.0) 时直接按
   // reverseCurve.transform(t) 求值，必须传入翻转后的减速曲线才能实现“起手即滑、末尾缓停”。
-  static final Curve _sheetCloseReverseCurve = AppMotion.pageExitCurve.flipped;
-
   static AnimationStyle? _resolveAnimationStyle(AnimationStyle? style) {
     if (style == null ||
         style == AnimationStyle.noAnimation ||
         style.reverseDuration == Duration.zero) {
       return style;
     }
-    return style.copyWith(reverseCurve: _sheetCloseReverseCurve);
+    return style.copyWith(reverseCurve: AppMotion.sheetCloseReverseCurve);
   }
 
   AppOptionSheetRoute({

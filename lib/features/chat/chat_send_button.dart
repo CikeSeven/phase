@@ -33,6 +33,12 @@ class _ChatSendButtonState extends State<ChatSendButton>
     reverseDuration: AppMotion.toggleBounce,
     value: widget.isGenerating ? 1 : 0,
   );
+  // 旋缩双向沿用回弹弹簧；CurvedAnimation 锁定本轮方向，中途反向不跳变。
+  late final CurvedAnimation _spring = CurvedAnimation(
+    parent: _swap,
+    curve: AppMotion.bounceCurve,
+    reverseCurve: AppMotion.bounceReverseCurve,
+  );
   bool _reduced = false;
 
   @override
@@ -57,6 +63,7 @@ class _ChatSendButtonState extends State<ChatSendButton>
 
   @override
   void dispose() {
+    _spring.dispose();
     _swap.dispose();
     super.dispose();
   }
@@ -105,11 +112,7 @@ class _ChatSendButtonState extends State<ChatSendButton>
                       final stopOpacity = Curves.easeOut.transform(
                         (raw * (420 / 200)).clamp(0.0, 1.0),
                       );
-                      final spring = _reduced
-                          ? raw
-                          : (_swap.status == AnimationStatus.reverse
-                                ? 1 - AppMotion.bounceCurve.transform(1 - raw)
-                                : AppMotion.bounceCurve.transform(raw));
+                      final spring = _reduced ? raw : _spring.value;
 
                       final arrowScale = (1.0 - 0.6 * spring).clamp(0.01, 1.5);
                       final arrowAngle = -math.pi / 2 * spring;

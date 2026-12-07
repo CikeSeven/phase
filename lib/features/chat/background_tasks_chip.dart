@@ -77,7 +77,7 @@ class _BackgroundTasksChipState extends ConsumerState<BackgroundTasksChip>
     _sizeAnimation = CurvedAnimation(
       parent: _visibilityController,
       curve: AppMotion.criticalCurve,
-      reverseCurve: AppMotion.criticalCurve,
+      reverseCurve: AppMotion.criticalReverseCurve,
     );
     _fadeAnimation = CurvedAnimation(
       parent: _visibilityController,

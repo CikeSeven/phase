@@ -88,7 +88,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     _panelAnimation = CurvedAnimation(
       parent: _panelController,
       curve: AppMotion.criticalCurve,
-      reverseCurve: AppMotion.criticalCurve,
+      reverseCurve: AppMotion.criticalReverseCurve,
     );
     widget.editingTargetListenable?.addListener(_onEditingTargetChanged);
     final initialTarget = widget.editingTargetListenable?.value;

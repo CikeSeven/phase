@@ -32,7 +32,7 @@ class _AppPopupTransitionState extends State<AppPopupTransition> {
     _transform = CurvedAnimation(
       parent: widget.progress,
       curve: AppMotion.bounceCurve,
-      reverseCurve: AppMotion.criticalFastCurve,
+      reverseCurve: AppMotion.criticalFastReverseCurve,
     );
     // 透明度使用夹紧缓动，避免回弹弹簧 > 1.0 触发 FadeTransition 断言。
     _opacity = CurvedAnimation(

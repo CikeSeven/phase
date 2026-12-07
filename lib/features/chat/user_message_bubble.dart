@@ -294,6 +294,17 @@ class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
     reverseDuration: AppMotion.menuClose,
     value: widget.visible ? 1 : 0,
   );
+  // 收起用翻转令牌起手即收；CurvedAnimation 锁定本轮方向，中途反向不跳变。
+  late final CurvedAnimation _reveal = CurvedAnimation(
+    parent: _controller,
+    curve: AppMotion.criticalCurve,
+    reverseCurve: AppMotion.criticalFastReverseCurve,
+  );
+  late final CurvedAnimation _fade = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0, 1 / 1.8, curve: Curves.easeOut),
+    reverseCurve: const Interval(1 - 1 / 1.8, 1, curve: Curves.easeIn),
+  );
   bool _reduced = false;
 
   @override
@@ -334,6 +345,8 @@ class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
   @override
   void dispose() {
     _controller.removeStatusListener(_onStatusChanged);
+    _reveal.dispose();
+    _fade.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -386,16 +399,8 @@ class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
             animation: _controller,
             child: buttons,
             builder: (context, child) {
-              final raw = _controller.value;
-              final reversing = _controller.status == AnimationStatus.reverse;
-              final t =
-                  (reversing
-                          ? AppMotion.criticalFastCurve.transform(raw)
-                          : AppMotion.criticalCurve.transform(raw))
-                      .clamp(0.0, 1.0);
-              final opacity = Curves.easeOut.transform(
-                (raw * 1.8).clamp(0.0, 1.0),
-              );
+              final t = _reveal.value.clamp(0.0, 1.0);
+              final opacity = _fade.value;
               return ClipRect(
                 child: Align(
                   alignment: Alignment.centerRight,
