@@ -35,22 +35,35 @@ class _DiffGroup {
 /// 巧月 Diff 视图：新增用苔（`addBg` + `+`），删除用赭（`errBg` + `−`），等宽 12/19。
 ///
 /// 输入：[lines] 改动行，[language] 高亮语言（通常由文件路径推断），
-/// [showLineNumbers] 为整文件写入时按新文件顺序编号（片段替换不虚构绝对行号）。
+/// [showLineNumbers] 为整文件写入时按新文件顺序编号（片段替换不虚构绝对行号），
+/// [previewMode] 为滚动窗口尾部预览开关（仅截取末尾 20 行 O(1) 渲染），
+/// [virtualizedHeight] 在超长 Diff（`> 120` 行）时启用固定高度 `ListView.builder` 40 行分块虚拟化。
 /// 输出：左侧可选 `34dp` 行号列 + 符号列 + 横向滚动的代码列。
-/// 着色策略：先把「新侧」（上下文 + 新增）与「旧侧」（上下文 + 删除）各自作为整段
-/// 源码高亮，保留跨行注释 / 字符串的词法上下文，再逐行回填到对应行；
-/// 增删行同样按语法着色，底色与符号列承担增删语义。
+/// 着色策略：小中型 Diff 把「新侧」（上下文 + 新增）与「旧侧」（上下文 + 删除）各自作为整段
+/// 源码高亮以保留跨行词法上下文；超过 120 行的超大 Diff 直接按虚拟化分块纯文本展示，避免阻塞主线程。
 class ToolDiffView extends StatefulWidget {
   const ToolDiffView({
     required this.lines,
     this.language,
     this.showLineNumbers = false,
+    this.previewMode = false,
+    this.virtualizedHeight,
+    this.verticalController,
+    this.scrollKey,
     super.key,
   });
 
   final List<ToolDiffLine> lines;
   final String? language;
   final bool showLineNumbers;
+
+  /// 滚动窗口紧凑预览模式：仅构建末尾 20 行，2,000 行大改动仍保持 O(1) 布局。
+  final bool previewMode;
+
+  /// 外部限高（非 null 且非预览模式、总行数 > 400 时切换为固定高度虚拟化分块列表）。
+  final double? virtualizedHeight;
+  final ScrollController? verticalController;
+  final Key? scrollKey;
 
   @override
   State<ToolDiffView> createState() => _ToolDiffViewState();
@@ -59,27 +72,69 @@ class ToolDiffView extends StatefulWidget {
 class _ToolDiffViewState extends State<ToolDiffView> {
   static const double _numberWidth = 34;
   static const double _signWidth = 12;
+  static const int _previewTailLines = 20;
+  static const int _virtualThreshold = 400;
+  static const int _virtualChunkMaxRows = 40;
 
   late List<_DiffGroup> _groups;
+  late bool _isVirtualized;
   (QiaoyueSyntaxPalette, int, String?)? _spanCacheKey;
   List<List<List<TextSpan>?>>? _groupLineSpans;
 
   @override
   void initState() {
     super.initState();
-    _groups = _buildGroups(widget.lines, widget.showLineNumbers);
+    _rebuildGroups();
   }
 
   @override
   void didUpdateWidget(covariant ToolDiffView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final nextVirtual = _shouldVirtualize();
     if (!identical(oldWidget.lines, widget.lines) ||
         oldWidget.language != widget.language ||
-        oldWidget.showLineNumbers != widget.showLineNumbers) {
-      _groups = _buildGroups(widget.lines, widget.showLineNumbers);
+        oldWidget.showLineNumbers != widget.showLineNumbers ||
+        oldWidget.previewMode != widget.previewMode ||
+        nextVirtual != _isVirtualized) {
+      _rebuildGroups();
       _spanCacheKey = null;
       _groupLineSpans = null;
     }
+  }
+
+  bool _shouldVirtualize() =>
+      !widget.previewMode &&
+      widget.virtualizedHeight != null &&
+      widget.lines.length > _virtualThreshold;
+
+  void _rebuildGroups() {
+    _isVirtualized = _shouldVirtualize();
+    final lines = widget.lines;
+    if (widget.previewMode && lines.length > _previewTailLines) {
+      final start = lines.length - _previewTailLines;
+      var startNumber = 0;
+      if (widget.showLineNumbers) {
+        for (var i = 0; i < start; i++) {
+          final kind = lines[i].kind;
+          if (kind == ToolDiffKind.separator) {
+            startNumber = 0;
+          } else if (kind != ToolDiffKind.removed) {
+            startNumber++;
+          }
+        }
+      }
+      _groups = _buildGroups(
+        lines.sublist(start),
+        widget.showLineNumbers,
+        initialNumber: startNumber,
+      );
+      return;
+    }
+    _groups = _buildGroups(
+      lines,
+      widget.showLineNumbers,
+      maxRowsPerGroup: _isVirtualized ? _virtualChunkMaxRows : null,
+    );
   }
 
   static String _stripNewline(String text) =>
@@ -87,12 +142,17 @@ class _ToolDiffViewState extends State<ToolDiffView> {
 
   static List<_DiffGroup> _buildGroups(
     List<ToolDiffLine> lines,
-    bool numbered,
-  ) {
+    bool numbered, {
+    int initialNumber = 0,
+    int? maxRowsPerGroup,
+  }) {
     final groups = <_DiffGroup>[];
-    var number = 0;
+    var number = initialNumber;
     for (final line in lines) {
-      if (groups.isEmpty || groups.last.kind != line.kind) {
+      if (groups.isEmpty ||
+          groups.last.kind != line.kind ||
+          (maxRowsPerGroup != null &&
+              groups.last.rows.length >= maxRowsPerGroup)) {
         groups.add(_DiffGroup(line.kind));
       }
       final group = groups.last;
@@ -132,6 +192,11 @@ class _ToolDiffViewState extends State<ToolDiffView> {
       for (final group in _groups)
         List<List<TextSpan>?>.filled(group.rows.length, null),
     ];
+    if (_isVirtualized) {
+      _spanCacheKey = cacheKey;
+      _groupLineSpans = result;
+      return result;
+    }
     var segmentStart = 0;
     while (segmentStart < _groups.length) {
       var segmentEnd = segmentStart;
@@ -207,7 +272,6 @@ class _ToolDiffViewState extends State<ToolDiffView> {
   Widget build(BuildContext context) {
     final qy = context.qy;
     final codeStyle = ToolCodeView.codeStyle(qy);
-    final lineSpans = _ensureLineSpans(context, codeStyle);
     const strut = ToolCodeView.strut;
     final gutterStyle = codeStyle.copyWith(
       color: qy.ink2.withValues(alpha: 0.6),
@@ -217,6 +281,41 @@ class _ToolDiffViewState extends State<ToolDiffView> {
       color: qy.ink2,
       fontStyle: FontStyle.italic,
     );
+
+    if (_isVirtualized) {
+      return SizedBox(
+        height: widget.virtualizedHeight,
+        child: ListView.builder(
+          key: widget.scrollKey,
+          controller: widget.verticalController,
+          primary: false,
+          addAutomaticKeepAlives: false,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          itemCount: _groups.length,
+          itemBuilder: (context, g) {
+            final group = _groups[g];
+            final emptySpans = List<List<TextSpan>?>.filled(
+              group.rows.length,
+              null,
+            );
+            return ChatMarkdownScrollView(
+              padding: EdgeInsets.zero,
+              child: _buildGroup(
+                qy,
+                g,
+                emptySpans,
+                codeStyle: codeStyle,
+                gutterStyle: gutterStyle,
+                noteStyle: noteStyle,
+                strut: strut,
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    final lineSpans = _ensureLineSpans(context, codeStyle);
 
     return ChatMarkdownScrollView(
       padding: const EdgeInsets.symmetric(vertical: 6),

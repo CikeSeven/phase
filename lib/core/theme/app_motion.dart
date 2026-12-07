@@ -34,6 +34,20 @@ abstract final class AppMotion {
   static const knotMorph = Duration(milliseconds: 320);
   static const sectionFold = Duration(milliseconds: 440);
   static const sectionFoldFade = Duration(milliseconds: 260);
+  static const rollingFold = Duration(milliseconds: 440);
+  static const rollingFoldFade = Duration(milliseconds: 300);
+  static const rollingRowCollapseDelay = Duration(milliseconds: 160);
+  static const clampResize = Duration(milliseconds: 320);
+  static const beadFlight = Duration(milliseconds: 900);
+  static const beadStagger = Duration(milliseconds: 70);
+  static const stitchSlot = Duration(milliseconds: 300);
+  static const stitchSlotLead = Duration(milliseconds: 170);
+  static const stitchPop = Duration(milliseconds: 420);
+  static const cursorNudge = Duration(milliseconds: 380);
+  static const cursorFadeOutDelay = Duration(milliseconds: 200);
+  static const cursorFadeOut = Duration(milliseconds: 300);
+  static const stickyShadowFade = Duration(milliseconds: 200);
+  static const double beadLandFraction = 0.66;
   static const collapseSub = Duration(milliseconds: 320);
   static const collapseSubFade = Duration(milliseconds: 200);
   static const thinkingPreviewCollapse = Duration(milliseconds: 460);
@@ -181,6 +195,10 @@ abstract final class AppMotion {
 
   /// 线生长与丝线路径绘制缓出曲线（Prototype `--out`: cubic-bezier(.2,.9,.25,1)）。
   static const Curve lineOutCurve = Cubic(0.2, 0.9, 0.25, 1);
+
+  /// 滚动窗口编排折展、卡片切换、限高放宽与针脚弹入曲线（cubic-bezier(.2,.8,.2,1)）。
+  static const Curve rollingCurve = Cubic(0.2, 0.8, 0.2, 1);
+  static final Curve rollingReverseCurve = rollingCurve.flipped;
 
   // 反向曲线令牌（细则见 docs/rules/motion.md）：CurvedAnimation.reverseCurve、Hero.reverseCurve、
   // AnimatedSwitcher.switchOutCurve 与 AnimationStyle.reverseCurve 在收起 / 关闭时按

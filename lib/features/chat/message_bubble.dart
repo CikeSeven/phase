@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_control_style.dart';
+import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
@@ -30,9 +33,11 @@ import 'streaming_tool_card.dart';
 import 'system_message_bubble.dart';
 import 'thinking_panel.dart';
 import 'tool_call_card.dart';
+import 'turn_bead_flight.dart';
 import 'turn_choreography.dart';
 import 'turn_choreography_providers.dart';
 import 'turn_section_widgets.dart';
+import 'turn_sticky_header_layout.dart';
 import 'turn_stitch_and_outcome.dart';
 import 'user_message_bubble.dart';
 
@@ -417,6 +422,7 @@ class MessageBubble extends StatelessWidget {
     this.onToggleUserActions,
     this.onDismissUserActions,
     this.onEditUserMessage,
+    this.windowSize = kDefaultChoreographyWindowSize,
     this.toolRecordsOverride,
     this.streamingToolsOverride,
     this.runTimingOverride,
@@ -441,6 +447,9 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onToggleUserActions;
   final VoidCallback? onDismissUserActions;
   final VoidCallback? onEditUserMessage;
+
+  /// 滚动窗口容量（规范允许 3–6，默认 4）。
+  final int windowSize;
 
   /// 可选注入（测试或预加载路径），绕过 Riverpod 订阅直接编译编排模型。
   final Map<String, ToolCallRecord>? toolRecordsOverride;
@@ -484,6 +493,7 @@ class MessageBubble extends StatelessWidget {
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: onRegenerate,
+      windowSize: windowSize,
       toolRecordsOverride: toolRecordsOverride,
       streamingToolsOverride: streamingToolsOverride,
       runTimingOverride: runTimingOverride,
@@ -499,6 +509,7 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
     required this.showFailure,
     required this.canRegenerate,
     required this.onRegenerate,
+    required this.windowSize,
     this.toolRecordsOverride,
     this.streamingToolsOverride,
     this.runTimingOverride,
@@ -510,6 +521,7 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
   final bool showFailure;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
+  final int windowSize;
   final Map<String, ToolCallRecord>? toolRecordsOverride;
   final Map<String, StreamingToolCall>? streamingToolsOverride;
   final TurnRunTiming? runTimingOverride;
@@ -521,10 +533,453 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
 
 class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     with AutomaticKeepAliveClientMixin {
+  final GlobalKey _stickyHeaderKey = GlobalKey(
+    debugLabel: 'turn-sticky-header',
+  );
+  final GlobalKey _stitchStripKey = GlobalKey(debugLabel: 'turn-stitch-strip');
+  final ValueNotifier<int> _cursorNudge = ValueNotifier<int>(0);
+
+  final Set<int> _pinnedSteps = <int>{};
+  final Set<String> _animatingFoldIds = <String>{};
+  final Map<String, int> _stitchLandDelaysMs = <String, int>{};
+  final Map<String, GlobalKey> _stepKeys = <String, GlobalKey>{};
+  final Map<String, GlobalKey> _stitchKeys = <String, GlobalKey>{};
+
+  ChatTranscriptChoreographyScope? _scope;
   bool _processExpanded = false;
+  bool _initializedFoldState = false;
+  bool _hasSeenActiveTurn = false;
+  bool _wasActiveTurn = false;
+  int _prevFoldCount = 0;
+  bool _cursorFadingOut = false;
+  int _cursorFadeDelayMs = 0;
+  int _lastBatchMaxLandMs = 0;
+
+  // 编译视图模型缓存：避免动画完成裁剪或无关重建时重复编译整轮步骤。
+  TurnChoreography? _cachedChoreography;
+  ChatMessage? _cacheMsg;
+  bool _cacheActive = false;
+  bool _cacheError = false;
+  bool _cacheStopped = false;
+  bool _cacheEndActions = false;
+  int _cacheWindowSize = kDefaultChoreographyWindowSize;
+  int _cachePinIndex = -1;
+  bool _cacheProcessExpanded = false;
+  Map<String, ToolCallRecord>? _cacheRecords;
+  Map<String, StreamingToolCall>? _cacheStreaming;
+  DateTime? _cacheRunCreated;
+  DateTime? _cacheRunFinished;
+  Map<String, ToolCallRecord> _lastKnownRecords = const {};
 
   @override
-  bool get wantKeepAlive => _processExpanded;
+  bool get wantKeepAlive =>
+      _processExpanded ||
+      _pinnedSteps.isNotEmpty ||
+      _animatingFoldIds.isNotEmpty ||
+      _cursorFadingOut;
+
+  int get _earliestPinIndex =>
+      _pinnedSteps.isEmpty ? -1 : _pinnedSteps.reduce(math.min);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextScope = ChatTranscriptChoreographyScope.maybeOf(context);
+    if (!identical(_scope, nextScope)) {
+      _scope?.releasePinsEpoch.removeListener(_onReleasePinsSignal);
+      _scope = nextScope;
+      _scope?.releasePinsEpoch.addListener(_onReleasePinsSignal);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _AssistantTurnOrchestrator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.message.id != widget.message.id) {
+      _scope?.beadController.clearForTurn(oldWidget.message.id);
+      _scope?.onPinCleared(oldWidget.message.id, resumeFollow: false);
+      _resetLocalState();
+    }
+  }
+
+  void _resetLocalState() {
+    _processExpanded = false;
+    _pinnedSteps.clear();
+    _animatingFoldIds.clear();
+    _stitchLandDelaysMs.clear();
+    _stepKeys.clear();
+    _stitchKeys.clear();
+    _initializedFoldState = false;
+    _hasSeenActiveTurn = false;
+    _wasActiveTurn = false;
+    _prevFoldCount = 0;
+    _cursorFadingOut = false;
+    _cursorFadeDelayMs = 0;
+    _lastBatchMaxLandMs = 0;
+    _cachedChoreography = null;
+    _lastKnownRecords = const {};
+    updateKeepAlive();
+  }
+
+  /// 在 `idsKey` 增长导致 `turnToolCallsProvider` 短暂处于 loading 时复用已知记录，
+  /// 避免整轮工具卡闪烁为空并在内容相同时保持 Map 引用稳定以命中编译缓存。
+  Map<String, ToolCallRecord> _stabilizeRecords(
+    Map<String, ToolCallRecord>? watched,
+    Map<String, ToolCallRecord> cached,
+  ) {
+    final incoming = watched ?? cached;
+    if (watched == null && _lastKnownRecords.isNotEmpty) {
+      if (cached.isEmpty) return _lastKnownRecords;
+      var same = true;
+      for (final entry in cached.entries) {
+        if (!identical(_lastKnownRecords[entry.key], entry.value)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return _lastKnownRecords;
+      _lastKnownRecords = {..._lastKnownRecords, ...cached};
+      return _lastKnownRecords;
+    }
+    if (incoming.length == _lastKnownRecords.length) {
+      var identicalEntries = true;
+      for (final entry in incoming.entries) {
+        if (!identical(_lastKnownRecords[entry.key], entry.value)) {
+          identicalEntries = false;
+          break;
+        }
+      }
+      if (identicalEntries) return _lastKnownRecords;
+    }
+    _lastKnownRecords = incoming;
+    return _lastKnownRecords;
+  }
+
+  @override
+  void dispose() {
+    _scope?.releasePinsEpoch.removeListener(_onReleasePinsSignal);
+    _scope?.beadController.clearForTurn(widget.message.id);
+    if (_pinnedSteps.isNotEmpty) {
+      final scope = _scope;
+      final turnId = widget.message.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        scope?.onPinCleared(turnId, resumeFollow: false);
+      });
+    }
+    _cursorNudge.dispose();
+    super.dispose();
+  }
+
+  void _onReleasePinsSignal() {
+    if (!mounted || _pinnedSteps.isEmpty) return;
+    setState(() {
+      _pinnedSteps.clear();
+      _cachedChoreography = null;
+    });
+    updateKeepAlive();
+    _scope?.onPinCleared(widget.message.id, resumeFollow: true);
+  }
+
+  GlobalKey _keyForStep(String stableId) =>
+      _stepKeys.putIfAbsent(stableId, () => GlobalKey(debugLabel: stableId));
+
+  GlobalKey _keyForStitch(String stitchId) =>
+      _stitchKeys.putIfAbsent(stitchId, () => GlobalKey(debugLabel: stitchId));
+
+  void _finishFoldAnimation(String stableId) {
+    if (!mounted) return;
+    if (!_animatingFoldIds.remove(stableId)) return;
+    _stepKeys.remove(stableId);
+    setState(() {});
+    updateKeepAlive();
+  }
+
+  void _onStitchSettled(String stitchId) {
+    if (!mounted) return;
+    final removed = _stitchLandDelaysMs.remove(stitchId) != null;
+    _stitchKeys.remove(stitchId);
+    if (removed) {
+      setState(() {});
+    }
+  }
+
+  void _onCursorFadeComplete() {
+    if (!mounted || !_cursorFadingOut) return;
+    setState(() {
+      _cursorFadingOut = false;
+      _stitchLandDelaysMs.clear();
+      _stitchKeys.clear();
+    });
+    updateKeepAlive();
+  }
+
+  void _toggleProcessExpanded() {
+    setState(() {
+      _processExpanded = !_processExpanded;
+      _cachedChoreography = null;
+    });
+    updateKeepAlive();
+  }
+
+  void _collapseProcess() {
+    if (!_processExpanded) return;
+    setState(() {
+      _processExpanded = false;
+      _cachedChoreography = null;
+    });
+    updateKeepAlive();
+  }
+
+  void _togglePinStep(
+    int stepIndex,
+    String stableId,
+    TurnChoreography choreography,
+  ) {
+    final wasPinned = _pinnedSteps.contains(stepIndex);
+    setState(() {
+      if (wasPinned) {
+        _pinnedSteps.remove(stepIndex);
+      } else {
+        _pinnedSteps.add(stepIndex);
+      }
+      _cachedChoreography = null;
+    });
+    updateKeepAlive();
+
+    if (_pinnedSteps.isEmpty) {
+      _scope?.onPinCleared(widget.message.id, resumeFollow: true);
+      return;
+    }
+
+    final minIdx = _earliestPinIndex;
+    final anchorRow = minIdx >= 0 && minIdx < choreography.steps.length
+        ? choreography.steps[minIdx]
+        : null;
+    if (anchorRow == null) return;
+    _scope?.onPinUpdated(
+      turnId: widget.message.id,
+      earliestPinIndex: minIdx,
+      anchorRowKey: _keyForStep(anchorRow.stableId),
+      stickyHeaderKey: _stickyHeaderKey,
+      revealRowKey: wasPinned ? null : _keyForStep(stableId),
+    );
+  }
+
+  TurnChoreography _resolveChoreography({
+    required ChatMessage message,
+    required bool activeTurn,
+    required bool isError,
+    required bool isStopped,
+    required bool showEndActions,
+    required Map<String, ToolCallRecord> records,
+    required Map<String, StreamingToolCall> streamingCalls,
+    required TurnRunTiming? timing,
+  }) {
+    final pinIndex = activeTurn ? _earliestPinIndex : -1;
+    final cached = _cachedChoreography;
+    if (cached != null &&
+        identical(_cacheMsg, message) &&
+        _cacheActive == activeTurn &&
+        _cacheError == isError &&
+        _cacheStopped == isStopped &&
+        _cacheEndActions == showEndActions &&
+        _cacheWindowSize == widget.windowSize &&
+        _cachePinIndex == pinIndex &&
+        _cacheProcessExpanded == _processExpanded &&
+        identical(_cacheRecords, records) &&
+        identical(_cacheStreaming, streamingCalls) &&
+        _cacheRunCreated == timing?.createdAt &&
+        _cacheRunFinished == timing?.finishedAt) {
+      return cached;
+    }
+
+    final compiled = compileTurnChoreography(
+      message: message,
+      isRunning: activeTurn,
+      isError: isError,
+      isStopped: isStopped,
+      showEndActions: showEndActions,
+      windowSize: widget.windowSize,
+      pinIndex: pinIndex,
+      processExpanded: _processExpanded,
+      records: records,
+      streamingCalls: streamingCalls,
+      runCreatedAt: timing?.createdAt,
+      runFinishedAt: timing?.finishedAt,
+    );
+
+    _cachedChoreography = compiled;
+    _cacheMsg = message;
+    _cacheActive = activeTurn;
+    _cacheError = isError;
+    _cacheStopped = isStopped;
+    _cacheEndActions = showEndActions;
+    _cacheWindowSize = widget.windowSize;
+    _cachePinIndex = pinIndex;
+    _cacheProcessExpanded = _processExpanded;
+    _cacheRecords = records;
+    _cacheStreaming = streamingCalls;
+    _cacheRunCreated = timing?.createdAt;
+    _cacheRunFinished = timing?.finishedAt;
+    return compiled;
+  }
+
+  /// 捕获本帧新折入针脚行的步骤，记录着陆时序、两拍退场集合与珠子飞行请求。
+  void _syncFoldingAndBeads({
+    required TurnChoreography choreography,
+    required bool activeTurn,
+    required bool reduced,
+  }) {
+    if (activeTurn) {
+      _hasSeenActiveTurn = true;
+      _cursorFadingOut = false;
+    }
+
+    final fc = choreography.foldCount;
+    if (!_initializedFoldState) {
+      _initializedFoldState = true;
+      _prevFoldCount = fc;
+      _wasActiveTurn = activeTurn;
+      return;
+    }
+
+    if (fc < _prevFoldCount) {
+      _prevFoldCount = fc;
+      _animatingFoldIds.clear();
+      _stitchLandDelaysMs.clear();
+      _scope?.beadController.clearForTurn(widget.message.id);
+    }
+
+    final justFinished = _wasActiveTurn && !activeTurn;
+    _wasActiveTurn = activeTurn;
+
+    if (justFinished && _pinnedSteps.isNotEmpty) {
+      _pinnedSteps.clear();
+      final scope = _scope;
+      final turnId = widget.message.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        scope?.onPinCleared(turnId, resumeFollow: false);
+      });
+    }
+
+    var batchMaxLandMs = 0;
+    if (fc > _prevFoldCount && _hasSeenActiveTurn) {
+      final from = _prevFoldCount;
+      final requests = <BeadSpawnRequest>[];
+      var order = 0;
+      final landBaseMs =
+          (AppMotion.beadFlight.inMilliseconds * AppMotion.beadLandFraction)
+              .round();
+      final staggerMs = AppMotion.beadStagger.inMilliseconds;
+      final stickyFallback = _stickyBottomRailGlobal();
+
+      for (var i = from; i < fc && i < choreography.steps.length; i++) {
+        final step = choreography.steps[i];
+        if (!reduced) {
+          _animatingFoldIds.add(step.stableId);
+        } else {
+          _stepKeys.remove(step.stableId);
+        }
+
+        if (reduced || step.stitches.isEmpty) continue;
+
+        final knotCenter = _captureKnotGlobalCenter(step) ?? stickyFallback;
+        final leadKind = step is ThinkingChoreographyRow
+            ? BeadStartKind.think
+            : BeadStartKind.diamond;
+
+        for (var k = 0; k < step.stitches.length; k++) {
+          final stitchId = 's-$i-$k';
+          final landMs = order * staggerMs + landBaseMs;
+          _stitchLandDelaysMs[stitchId] = landMs;
+          if (k == 0) {
+            _stitchLandDelaysMs['gap-$i'] = landMs;
+          }
+          if (landMs > batchMaxLandMs) batchMaxLandMs = landMs;
+          if (knotCenter != null) {
+            requests.add(
+              BeadSpawnRequest(
+                turnId: widget.message.id,
+                stitchId: stitchId,
+                lead: k == 0,
+                order: order,
+                globalStart: knotCenter,
+                startKind: k == 0 ? leadKind : BeadStartKind.follower,
+                targetKind: step.stitches[k],
+                targetStitchKey: _keyForStitch(stitchId),
+                fallbackStripKey: _stitchStripKey,
+                stickyHeaderKey: _stickyHeaderKey,
+                onLand: _onBeadLanded,
+              ),
+            );
+          }
+          order++;
+        }
+      }
+      _prevFoldCount = fc;
+      _lastBatchMaxLandMs = batchMaxLandMs;
+
+      if (requests.isNotEmpty) {
+        final scope = _scope;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          scope?.beadController.spawnBatch(requests, reduced: reduced);
+        });
+      }
+    } else if (fc > _prevFoldCount) {
+      _prevFoldCount = fc;
+    }
+
+    if (justFinished && _hasSeenActiveTurn) {
+      if (reduced || !choreography.hasStitchRow) {
+        _cursorFadingOut = false;
+        _stitchLandDelaysMs.clear();
+        _stitchKeys.clear();
+      } else {
+        _cursorFadingOut = true;
+        final waitLand = batchMaxLandMs > 0
+            ? batchMaxLandMs
+            : _lastBatchMaxLandMs;
+        _cursorFadeDelayMs =
+            waitLand + AppMotion.cursorFadeOutDelay.inMilliseconds;
+      }
+    }
+  }
+
+  void _onBeadLanded() {
+    if (!mounted) return;
+    _cursorNudge.value++;
+  }
+
+  Offset? _captureKnotGlobalCenter(ChoreographyRow step) {
+    final key = _stepKeys[step.stableId];
+    final ro = key?.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize || ro.size.isEmpty) {
+      return null;
+    }
+    final knotY = switch (step) {
+      ToolChoreographyRow(:final record, :final compactWhileRunning) =>
+        record == null
+            ? 18.0
+            : ToolCallCard.knotYFor(
+                status: record.status,
+                displayMode: ToolCardDisplayMode.windowPreview,
+                compactWhileRunning: compactWhileRunning,
+              ),
+      _ => 18.0,
+    };
+    final pos = ro.localToGlobal(Offset(12.0, knotY));
+    if (!pos.dx.isFinite || !pos.dy.isFinite) return null;
+    return pos;
+  }
+
+  Offset? _stickyBottomRailGlobal() {
+    final ro = _stickyHeaderKey.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
+    final pos = ro.localToGlobal(Offset(12.0, ro.size.height + 6.0));
+    if (!pos.dx.isFinite || !pos.dy.isFinite) return null;
+    return pos;
+  }
 
   List<String> _extractToolIds() {
     final ids = <String>[];
@@ -544,17 +999,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     } catch (_) {
       return false;
     }
-  }
-
-  void _toggleProcessExpanded() {
-    setState(() => _processExpanded = !_processExpanded);
-    updateKeepAlive();
-  }
-
-  void _collapseProcess() {
-    if (!_processExpanded) return;
-    setState(() => _processExpanded = false);
-    updateKeepAlive();
   }
 
   @override
@@ -587,7 +1031,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                   ? const <String, ToolCallRecord>{}
                   : ToolCallRepository.peekManyCached(repo, toolIds);
               final watched = ref.watch(turnToolCallsProvider(idsKey)).value;
-              records = watched ?? cached;
+              records = _stabilizeRecords(watched, cached);
             }
           }
           final streamingCalls = hasTools
@@ -638,6 +1082,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     required bool hasProviderScope,
   }) {
     final qy = context.qy;
+    final reduced = AppMotion.reduce(context);
     final message = widget.message;
     final isError =
         widget.showFailure && message.status == MessageStatus.failed;
@@ -655,23 +1100,22 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         !streaming &&
         (hasCopyableText || widget.canRegenerate);
 
-    final choreography = compileTurnChoreography(
+    final choreography = _resolveChoreography(
       message: message,
-      isRunning: activeTurn,
+      activeTurn: activeTurn,
       isError: isError,
       isStopped: isStopped,
       showEndActions: showEndActions,
       records: records,
       streamingCalls: streamingCalls,
-      runCreatedAt: timing?.createdAt,
-      runFinishedAt: timing?.finishedAt,
+      timing: timing,
     );
 
     final copyableText = (choreography.finalAnswer?.trim().isNotEmpty ?? false)
         ? choreography.finalAnswer!
         : (hasText ? message.text : '');
 
-    // 纯问答路径（零工具调用）：保留原有分段顺序（含多段思考/正文交错）+ 原型三行思考预览窗与极简轨距。
+    // 纯问答路径（零工具调用）：保留极简直落与独立思考预览窗。
     if (!choreography.hasProcess) {
       return _buildPureAnswerBody(
         context,
@@ -687,13 +1131,38 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       );
     }
 
-    final showCollapseButton =
-        _processExpanded && !activeTurn && choreography.hasFoldedSections;
-    final hasUnfoldedSections = choreography.sections.any(
-      (s) => !s.folded || _processExpanded,
+    _syncFoldingAndBeads(
+      choreography: choreography,
+      activeTurn: activeTurn,
+      reduced: reduced,
     );
+
+    final liveStrip = _hasSeenActiveTurn && (activeTurn || _cursorFadingOut);
+    final showCursor =
+        choreography.hasStitchRow && (activeTurn || _cursorFadingOut);
+
+    // 区分已彻底收进针脚的历史前缀与当前窗口/正在两拍退场的步骤，保证活跃树规模恒为 O(W)。
+    final historySteps = <ChoreographyRow>[];
+    final windowAndEvictingSteps = <ChoreographyRow>[];
+    for (final step in choreography.steps) {
+      if (step.folded) {
+        if (_animatingFoldIds.contains(step.stableId)) {
+          windowAndEvictingSteps.add(step);
+        } else {
+          historySteps.add(step);
+        }
+      } else {
+        windowAndEvictingSteps.add(step);
+      }
+    }
+
+    final showCollapseButton =
+        _processExpanded && !activeTurn && choreography.hasFoldedSteps;
+    final hasVisibleSteps =
+        (_processExpanded && historySteps.isNotEmpty) ||
+        windowAndEvictingSteps.any((s) => !s.folded);
     final hasBelowOutcome =
-        hasUnfoldedSections ||
+        hasVisibleSteps ||
         showCollapseButton ||
         choreography.hasFinalAnswer ||
         isError ||
@@ -702,21 +1171,12 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         choreography.hasFinalAnswer || isError || showEndActions;
     final hasBelowFinalAnswer = isError || showEndActions;
 
-    return SizeChangedLayoutNotifier(
-      child: Semantics(
-        customSemanticsActions: copyableText.trim().isEmpty
-            ? null
-            : {
-                CustomSemanticsAction(label: '复制消息'): () =>
-                    copyContentText(context, copyableText),
-              },
+    final stickyHeader = KeyedSubtree(
+      key: _stickyHeaderKey,
+      child: ColoredBox(
+        color: qy.bg,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            0,
-            AppSpacing.s,
-            AppSpacing.page,
-            AppSpacing.s,
-          ),
+          padding: const EdgeInsets.only(right: AppSpacing.page),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -732,196 +1192,312 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 bottomLine: choreography.headerBottomLine,
                 animateEntrance: activeTurn,
               ),
-              if (choreography.hasStitchRow)
-                TurnStitchRow(
+              QiaoyueCollapsible.rollingPanel(
+                key: const ValueKey('turn-stitch-collapsible'),
+                expanded: choreography.hasStitchRow,
+                maintainState: false,
+                builder: (context) => TurnStitchRow(
                   choreography: choreography,
                   running: activeTurn,
                   stopped: isStopped,
                   failed: isError,
                   expanded: _processExpanded,
                   onToggle: _toggleProcessExpanded,
-                  animateEntrance: activeTurn,
+                  animateEntrance: liveStrip,
+                  stitchLandDelaysMs: _stitchLandDelaysMs,
+                  stitchKeyFor: liveStrip ? _keyForStitch : null,
+                  stripKey: _stitchStripKey,
+                  cursorNudge: _cursorNudge,
+                  showCursor: showCursor,
+                  cursorFadingOut: _cursorFadingOut,
+                  cursorFadeDelayMs: _cursorFadeDelayMs,
+                  onCursorFadeComplete: _onCursorFadeComplete,
+                  onStitchSettled: _onStitchSettled,
                 ),
-              if (choreography.hasOutcomeBar)
-                TurnOutcomeBar(
-                  choreography: choreography,
-                  running: activeTurn,
-                  records: records,
-                  animateEntrance: activeTurn,
-                  hasBelow: hasBelowOutcome,
-                ),
-              for (final section in choreography.sections)
-                QiaoyueCollapsible.section(
-                  key: ValueKey('sec-wrap-${section.stableId}'),
-                  expanded: !section.folded || _processExpanded,
-                  maintainState: !section.folded,
-                  builder: (context) => _buildSectionContent(
-                    context,
-                    section: section,
-                    activeTurn: activeTurn,
-                    hasProviderScope: hasProviderScope,
-                  ),
-                ),
-              if (showCollapseButton)
-                CollapseProcessRow(
-                  onCollapse: _collapseProcess,
-                  hasBelow: hasBelowCollapse,
-                ),
-              if (choreography.hasFinalAnswer)
-                QiaoyueThreadRow(
-                  key: const ValueKey('turn-final-answer-row'),
-                  topLine: QiaoyueLineTone.thread,
-                  bottomLine:
-                      (hasBelowFinalAnswer ||
-                          (activeTurn && choreography.finalAnswerStreaming))
-                      ? (isError
-                            ? QiaoyueLineTone.dashed
-                            : activeTurn && choreography.finalAnswerStreaming
-                            ? QiaoyueLineTone.accent
-                            : QiaoyueLineTone.thread)
-                      : QiaoyueLineTone.none,
-                  knot: QiaoyueKnotKind.none,
-                  animateEntrance: activeTurn,
-                  child: ChatSelectionArea(
-                    child: KeyedSubtree(
-                      key: const ValueKey('message-body'),
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 6, bottom: 4),
-                        child: ChatMarkdown(
-                          key: const ValueKey('message-markdown'),
-                          text: choreography.finalAnswer!,
-                          textColor: qy.ink,
-                          streaming: choreography.finalAnswerStreaming,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (activeTurn && choreography.finalAnswerStreaming)
-                QiaoyueThreadRow(
-                  key: const ValueKey('turn-streaming-tail-row'),
-                  topLine: QiaoyueLineTone.accent,
-                  bottomLine: QiaoyueLineTone.none,
-                  knot: QiaoyueKnotKind.none,
-                  animateEntrance: true,
-                  child: Align(
-                    key: const ValueKey('generation-cursor'),
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: _GenerationCursor(color: qy.accent),
-                    ),
-                  ),
-                ),
-              if (isError)
-                QiaoyueThreadRow(
-                  key: const ValueKey('turn-error-row'),
-                  topLine: QiaoyueLineTone.dashed,
-                  bottomLine: showEndActions
-                      ? QiaoyueLineTone.dashed
-                      : QiaoyueLineTone.none,
-                  knot: QiaoyueKnotKind.retryDashed,
-                  knotY: 23,
-                  child: _IncompleteReplyCard(
-                    onRetry: widget.canRegenerate ? widget.onRegenerate : null,
-                  ),
-                ),
-              if (showEndActions)
-                QiaoyueThreadRow(
-                  key: const ValueKey('turn-end-actions-row'),
-                  topLine: QiaoyueLineTone.thread,
-                  bottomLine: QiaoyueLineTone.none,
-                  knot: QiaoyueKnotKind.endDone,
-                  knotY: 20,
-                  contentStart: AppSpacing.turnEndStart,
-                  animateEntrance: false,
-                  child: _AssistantActionBar(
-                    copyText: copyableText,
-                    canRegenerate: widget.canRegenerate,
-                    onRegenerate: widget.onRegenerate,
-                  ),
-                ),
+              ),
             ],
+          ),
+        ),
+      ),
+    );
+
+    final body = Padding(
+      padding: const EdgeInsets.only(right: AppSpacing.page),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (choreography.showOutcomeBar)
+            TurnOutcomeBar(
+              choreography: choreography,
+              running: activeTurn,
+              records: records,
+              animateEntrance: activeTurn,
+              hasBelow: hasBelowOutcome,
+            ),
+          if (historySteps.isNotEmpty)
+            QiaoyueCollapsible.rollingPanel(
+              key: const ValueKey('turn-history-panel'),
+              expanded: _processExpanded,
+              maintainState: false,
+              builder: (context) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final step in historySteps)
+                    _buildStepWidget(
+                      context,
+                      row: step,
+                      choreography: choreography,
+                      activeTurn: false,
+                      isEvicting: false,
+                      reduced: reduced,
+                      hasProviderScope: hasProviderScope,
+                    ),
+                ],
+              ),
+            ),
+          for (final step in windowAndEvictingSteps)
+            QiaoyueCollapsible.rollingRow(
+              key: ValueKey('step-wrap-${step.stableId}'),
+              expanded: !step.folded,
+              maintainState: !step.folded,
+              onCollapsed: () => _finishFoldAnimation(step.stableId),
+              builder: (context) => KeyedSubtree(
+                key: _keyForStep(step.stableId),
+                child: _buildStepWidget(
+                  context,
+                  row: step,
+                  choreography: choreography,
+                  activeTurn: activeTurn,
+                  isEvicting: step.folded,
+                  reduced: reduced,
+                  hasProviderScope: hasProviderScope,
+                ),
+              ),
+            ),
+          if (showCollapseButton)
+            CollapseProcessRow(
+              onCollapse: _collapseProcess,
+              hasBelow: hasBelowCollapse,
+            ),
+          if (choreography.hasFinalAnswer)
+            QiaoyueThreadRow(
+              key: const ValueKey('turn-final-answer-row'),
+              topLine: choreography.finalAnswerTopLine,
+              bottomLine:
+                  (hasBelowFinalAnswer ||
+                      (activeTurn && choreography.finalAnswerStreaming))
+                  ? (isError
+                        ? QiaoyueLineTone.dashed
+                        : activeTurn && choreography.finalAnswerStreaming
+                        ? QiaoyueLineTone.accent
+                        : choreography.finalAnswerBottomLine)
+                  : QiaoyueLineTone.none,
+              knot: QiaoyueKnotKind.none,
+              animateEntrance: activeTurn,
+              child: ChatSelectionArea(
+                child: KeyedSubtree(
+                  key: const ValueKey('message-body'),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 4),
+                    child: ChatMarkdown(
+                      key: const ValueKey('message-markdown'),
+                      text: choreography.finalAnswer!,
+                      textColor: qy.ink,
+                      streaming: choreography.finalAnswerStreaming,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (activeTurn && choreography.finalAnswerStreaming)
+            QiaoyueThreadRow(
+              key: const ValueKey('turn-streaming-tail-row'),
+              topLine: QiaoyueLineTone.accent,
+              bottomLine: QiaoyueLineTone.none,
+              knot: QiaoyueKnotKind.none,
+              animateEntrance: true,
+              child: Align(
+                key: const ValueKey('generation-cursor'),
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _GenerationCursor(color: qy.accent),
+                ),
+              ),
+            ),
+          if (isError)
+            QiaoyueThreadRow(
+              key: const ValueKey('turn-error-row'),
+              topLine: QiaoyueLineTone.dashed,
+              bottomLine: showEndActions
+                  ? QiaoyueLineTone.dashed
+                  : QiaoyueLineTone.none,
+              knot: QiaoyueKnotKind.retryDashed,
+              knotY: 23,
+              child: _IncompleteReplyCard(
+                onRetry: widget.canRegenerate ? widget.onRegenerate : null,
+              ),
+            ),
+          if (showEndActions)
+            QiaoyueThreadRow(
+              key: const ValueKey('turn-end-actions-row'),
+              topLine: QiaoyueLineTone.thread,
+              bottomLine: QiaoyueLineTone.none,
+              knot: QiaoyueKnotKind.endDone,
+              knotY: 20,
+              contentStart: AppSpacing.turnEndStart,
+              animateEntrance: false,
+              child: _AssistantActionBar(
+                copyText: copyableText,
+                canRegenerate: widget.canRegenerate,
+                onRegenerate: widget.onRegenerate,
+              ),
+            ),
+        ],
+      ),
+    );
+
+    return SizeChangedLayoutNotifier(
+      child: Semantics(
+        customSemanticsActions: copyableText.trim().isEmpty
+            ? null
+            : {
+                CustomSemanticsAction(label: '复制消息'): () =>
+                    copyContentText(context, copyableText),
+              },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
+          child: TurnStickyHeaderLayout(
+            stickyEnabled: choreography.hasStitchRow,
+            dividerColor: qy.line,
+            stickyTopInset: _scope?.stickyTopInset,
+            header: stickyHeader,
+            body: body,
           ),
         ),
       ),
     );
   }
 
-  Widget _buildSectionContent(
+  Widget _buildStepWidget(
     BuildContext context, {
-    required ChoreographySection section,
+    required ChoreographyRow row,
+    required TurnChoreography choreography,
     required bool activeTurn,
+    required bool isEvicting,
+    required bool reduced,
     required bool hasProviderScope,
   }) {
-    final animateRows = activeTurn && !section.folded;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (section.hasHeader)
-          ChoreographySectionHeader(
-            key: ValueKey('hdr-${section.stableId}'),
-            section: section,
-            animateEntrance: animateRows,
-          ),
-        for (final row in section.rows)
-          switch (row) {
-            ClusterChoreographyRow() => InspectClusterRow(
-              key: ValueKey(row.stableId),
-              row: row,
-              attachments: widget.attachments,
-              animateEntrance: animateRows,
-            ),
-            InlineThinkingChoreographyRow() => QiaoyueThreadRow(
-              key: ValueKey(row.stableId),
-              topLine: row.topLine,
-              bottomLine: row.bottomLine,
-              knot: row.streaming
-                  ? QiaoyueKnotKind.thinkingLive
-                  : QiaoyueKnotKind.thinkingDone,
-              knotY: 14,
-              animateEntrance: animateRows,
-              child: ThinkingPanel(
-                key: ValueKey('panel-${row.stableId}'),
-                grouped: true,
-                compact: true,
-                reasoning: row.reasoning,
-                streaming: row.streaming,
-                startedAt: row.startedAt,
-                duration: row.duration,
-              ),
-            ),
-            ToolChoreographyRow() =>
-              (!hasProviderScope && row.record != null)
-                  ? _buildStandaloneToolRow(
-                      row: row,
-                      record: row.record!,
-                      activeTurn: animateRows,
-                    )
-                  : ToolCallCard(
-                      key: ValueKey(row.stableId),
-                      grouped: true,
-                      showThreadRail: true,
-                      topLine: row.topLine,
-                      bottomLine: row.bottomLine,
-                      activeTurn: animateRows,
-                      conversationId: widget.message.conversationId,
-                      toolCallId: row.toolCallId,
-                      attachments: widget.attachments,
-                      initialRecord: row.record,
-                      initialStreaming: row.streaming,
-                      compactWhileRunning: row.compactWhileRunning,
-                    ),
-            IncompleteToolChoreographyRow() => IncompleteToolCallRow(
-              key: ValueKey(row.stableId),
-              part: row.part,
-              topLine: row.topLine,
-              bottomLine: row.bottomLine,
-              activeTurn: animateRows,
-            ),
-          },
-      ],
+    final isInActiveWindow = activeTurn && !row.folded;
+    final isPinned = isInActiveWindow && _pinnedSteps.contains(row.index);
+    final canPin = isInActiveWindow && !row.isActive;
+    final hideKnot = isEvicting && !reduced;
+    final animateRow = isInActiveWindow;
+
+    return switch (row) {
+      ThinkingChoreographyRow() => ProcessThinkingRow(
+        key: ValueKey(row.stableId),
+        row: row,
+        inWindow: isInActiveWindow,
+        pinned: isPinned,
+        hideKnot: hideKnot,
+        onTogglePin: canPin
+            ? () => _togglePinStep(row.index, row.stableId, choreography)
+            : null,
+        animateEntrance: animateRow,
+      ),
+      NarrationChoreographyRow() => ProcessNarrationRow(
+        key: ValueKey(row.stableId),
+        row: row,
+        animateEntrance: animateRow,
+      ),
+      ClusterChoreographyRow() => InspectClusterRow(
+        key: ValueKey(row.stableId),
+        row: row,
+        attachments: widget.attachments,
+        inWindow: isInActiveWindow,
+        pinned: isPinned,
+        hideKnot: hideKnot,
+        onTogglePin: canPin
+            ? () => _togglePinStep(row.index, row.stableId, choreography)
+            : null,
+        animateEntrance: animateRow,
+      ),
+      ToolChoreographyRow() => _buildToolStepRow(
+        row: row,
+        choreography: choreography,
+        isInActiveWindow: isInActiveWindow,
+        isEvicting: isEvicting,
+        isPinned: isPinned,
+        canPin: canPin,
+        hideKnot: hideKnot,
+        animateRow: animateRow,
+        hasProviderScope: hasProviderScope,
+      ),
+      IncompleteToolChoreographyRow() => IncompleteToolCallRow(
+        key: ValueKey(row.stableId),
+        part: row.part,
+        topLine: row.topLine,
+        bottomLine: row.bottomLine,
+        activeTurn: animateRow,
+        hideKnot: hideKnot,
+      ),
+    };
+  }
+
+  Widget _buildToolStepRow({
+    required ToolChoreographyRow row,
+    required TurnChoreography choreography,
+    required bool isInActiveWindow,
+    required bool isEvicting,
+    required bool isPinned,
+    required bool canPin,
+    required bool hideKnot,
+    required bool animateRow,
+    required bool hasProviderScope,
+  }) {
+    final displayMode = isEvicting
+        ? ToolCardDisplayMode.windowClosing
+        : isInActiveWindow
+        ? (isPinned
+              ? ToolCardDisplayMode.windowPinned
+              : ToolCardDisplayMode.windowPreview)
+        : ToolCardDisplayMode.standalone;
+    final onTogglePin = canPin
+        ? () => _togglePinStep(row.index, row.stableId, choreography)
+        : null;
+
+    if (!hasProviderScope && row.record != null) {
+      return _buildStandaloneToolRow(
+        row: row,
+        record: row.record!,
+        activeTurn: animateRow,
+        displayMode: displayMode,
+        pinned: isPinned,
+        hideKnot: hideKnot,
+        onTogglePinned: onTogglePin,
+      );
+    }
+
+    return ToolCallCard(
+      key: ValueKey(row.stableId),
+      grouped: true,
+      showThreadRail: true,
+      topLine: row.topLine,
+      bottomLine: row.bottomLine,
+      activeTurn: animateRow,
+      conversationId: widget.message.conversationId,
+      toolCallId: row.toolCallId,
+      attachments: widget.attachments,
+      initialRecord: row.record,
+      initialStreaming: row.streaming,
+      compactWhileRunning: row.compactWhileRunning,
+      displayMode: displayMode,
+      pinned: isPinned,
+      hideKnot: hideKnot,
+      onTogglePinned: onTogglePin,
     );
   }
 
@@ -929,11 +1505,11 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     required ToolChoreographyRow row,
     required ToolCallRecord record,
     required bool activeTurn,
+    required ToolCardDisplayMode displayMode,
+    required bool pinned,
+    required bool hideKnot,
+    required VoidCallback? onTogglePinned,
   }) {
-    final isElevated =
-        ToolCard.isElevatedStatus(record.status) &&
-        !(row.compactWhileRunning &&
-            record.status != ToolCallStatus.awaitingConfirmation);
     final knot = switch (record.status) {
       ToolCallStatus.awaitingConfirmation => QiaoyueKnotKind.toolConfirming,
       ToolCallStatus.executing ||
@@ -941,19 +1517,27 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       ToolCallStatus.failed => QiaoyueKnotKind.toolFailed,
       ToolCallStatus.rejected ||
       ToolCallStatus.cancelled => QiaoyueKnotKind.toolMuted,
-      ToolCallStatus.succeeded => QiaoyueKnotKind.toolDone,
+      ToolCallStatus.succeeded =>
+        pinned ? QiaoyueKnotKind.toolDoneActive : QiaoyueKnotKind.toolDone,
     };
     return QiaoyueThreadRow(
       key: ValueKey(row.stableId),
       topLine: row.topLine,
       bottomLine: row.bottomLine,
       knot: knot,
-      knotY: isElevated ? 23 : 18,
+      knotY: ToolCallCard.knotYFor(
+        status: record.status,
+        displayMode: displayMode,
+        compactWhileRunning: row.compactWhileRunning,
+      ),
+      hideKnot: hideKnot,
       animateEntrance: activeTurn,
       child: ToolCard(
         record: record,
         grouped: true,
         compactWhileRunning: row.compactWhileRunning,
+        displayMode: displayMode,
+        onTogglePinned: onTogglePinned,
       ),
     );
   }

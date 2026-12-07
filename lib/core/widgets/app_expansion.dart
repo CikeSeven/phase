@@ -110,26 +110,30 @@ class _AppExpansionBodyState extends State<AppExpansionBody>
   }
 }
 
-/// 巧月展开箭头：16dp chevronRight，360ms 回弹弹簧旋转 90°（0 → 0.25 圈）。
+/// 巧月展开箭头：16dp chevronRight，280ms 临界阻尼旋转（收起 0、展开/预览 +0.25、钉住展开 -0.25）。
 class AppExpansionArrow extends StatelessWidget {
   const AppExpansionArrow({
     required this.expanded,
     required this.color,
     super.key,
     this.size = 16,
+    this.turnsOverride,
   });
 
   final bool expanded;
   final Color color;
   final double size;
 
+  /// 指定显式圈数（如预览态 `0.25` 朝下、钉住态 `-0.25` 朝上）；为空时按 [expanded] 在 `0 / 0.25` 切换。
+  final double? turnsOverride;
+
   @override
   Widget build(BuildContext context) => AnimatedRotation(
-    turns: expanded ? 0.25 : 0,
+    turns: turnsOverride ?? (expanded ? 0.25 : 0),
     duration: AppMotion.reduce(context)
         ? Duration.zero
         : AppMotion.chevronBounce,
-    curve: AppMotion.chevronCurve,
+    curve: AppMotion.rollingCurve,
     child: Icon(LucideIcons.chevronRight, size: size, color: color),
   );
 }

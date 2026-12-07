@@ -21,6 +21,9 @@ enum QiaoyueKnotKind {
   /// 已完成思考 / 区块抬头（8dp 空心丝线圆）。
   thinkingDone,
 
+  /// 钉住态思考（8dp 空心茜圆，无呼吸晕）。
+  thinkingPinned,
+
   /// 进行中思考 / 区块旁白流式（10dp 空心茜圆 + 呼吸晕）。
   thinkingLive,
 
@@ -134,6 +137,18 @@ class _KnotVisual {
           angle: 0,
           fill: qy.bg,
           stroke: qy.thread,
+          strokeWidth: 2,
+          haloStrength: 0,
+          crossOpacity: 0,
+          dashedOpacity: 0,
+          visible: true,
+        ),
+        QiaoyueKnotKind.thinkingPinned => _KnotVisual(
+          size: 8,
+          radius: 4,
+          angle: 0,
+          fill: qy.bg,
+          stroke: qy.accent,
           strokeWidth: 2,
           haloStrength: 0,
           crossOpacity: 0,
@@ -289,6 +304,8 @@ class QiaoyueThreadRow extends StatefulWidget {
     this.centerX = AppSpacing.turnRailCenterX,
     this.contentStart,
     this.stacked = false,
+    this.accentStacked = false,
+    this.hideKnot = false,
     this.animateEntrance = false,
     this.growHeightOnEntrance = true,
     this.staggerDelay = Duration.zero,
@@ -311,6 +328,12 @@ class QiaoyueThreadRow extends StatefulWidget {
 
   /// 是否显示双叠菱形结（`.stk`：针脚行与多条查阅聚合行完成态）。
   final bool stacked;
+
+  /// 双叠次结是否使用茜色（钉住态多条查阅行）。
+  final bool accentStacked;
+
+  /// 隐藏原位结（行被挤出窗口且飞行珠子接替其结时置 true，避免同时出现两个结）。
+  final bool hideKnot;
 
   final bool animateEntrance;
   final bool growHeightOnEntrance;
@@ -591,6 +614,8 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
           fromKnotY: _fromKnotY,
           toKnotY: _toKnotY,
           stacked: widget.stacked,
+          accentStacked: widget.accentStacked,
+          hideKnot: widget.hideKnot,
           breathe: _breathe,
           entrance: _entrance,
           morph: _morph,
@@ -648,6 +673,8 @@ class _QiaoyueThreadPainter extends CustomPainter {
     required this.fromKnotY,
     required this.toKnotY,
     required this.stacked,
+    required this.accentStacked,
+    required this.hideKnot,
     required this.breathe,
     required this.entrance,
     required this.morph,
@@ -670,6 +697,8 @@ class _QiaoyueThreadPainter extends CustomPainter {
   final double fromKnotY;
   final double toKnotY;
   final bool stacked;
+  final bool accentStacked;
+  final bool hideKnot;
   final Animation<double>? breathe;
   final Animation<double>? entrance;
   final Animation<double>? morph;
@@ -805,6 +834,8 @@ class _QiaoyueThreadPainter extends CustomPainter {
       }
     }
 
+    if (hideKnot) return;
+
     final visual = morphActive
         ? _KnotVisual.lerp(
             _KnotVisual.fromKind(fromKnot, qy),
@@ -840,6 +871,7 @@ class _QiaoyueThreadPainter extends CustomPainter {
           : (0.3 + 0.7 * (stackScale?.value ?? 1.0));
       final secondY = (baseKnotY + 3).clamp(0.0, size.height);
       final secondCenter = Offset(centerX, secondY);
+      final stackFill = accentStacked ? qy.accent : qy.thread;
       canvas.save();
       canvas.translate(secondCenter.dx, secondCenter.dy);
       canvas.scale(secondScale, secondScale);
@@ -858,7 +890,7 @@ class _QiaoyueThreadPainter extends CustomPainter {
       );
       canvas.drawRRect(
         innerRect,
-        Paint()..color = qy.thread.withValues(alpha: qy.thread.a * secondAlpha),
+        Paint()..color = stackFill.withValues(alpha: stackFill.a * secondAlpha),
       );
       canvas.restore();
     }
@@ -1010,6 +1042,8 @@ class _QiaoyueThreadPainter extends CustomPainter {
       old.fromKnotY != fromKnotY ||
       old.toKnotY != toKnotY ||
       old.stacked != stacked ||
+      old.accentStacked != accentStacked ||
+      old.hideKnot != hideKnot ||
       old.breathe != breathe ||
       old.entrance != entrance ||
       old.morph != morph ||

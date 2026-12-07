@@ -10,17 +10,20 @@ import '../../../core/theme/qiaoyue_syntax.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../chat/chat_code_highlighter.dart';
+import '../chat/choreography_primitives.dart';
 import 'shell_command_highlighter.dart';
 import 'tool_call_display.dart';
 import 'tool_presentation.dart';
 
 /// 命令工具（shell / android_shell / root_device）的深色终端展开面板。
 ///
-/// 输入：单条 [ToolCallRecord]、展示投影 [ToolCallDisplay]、展开可见态 [open] 与复制回调。
-/// 输出：分为顶栏（目录与状态）、上半部分完整命令区（不裁切不滚动，右侧附复制按钮）、
-/// 下半部分独立可滚动输出区（展开时默认滚到最底部）以及底部行数与复制按钮栏。
-/// 命令按「墨韵」终端色板做 Shell 词法着色；已结束的输出若可识别为
-/// JSON / Diff / XML 等结构化文本也按终端色板着色，运行中的流式输出保持纯文本。
+/// 输入：单条 [ToolCallRecord]、展示投影 [ToolCallDisplay]、展开可见态 [open]、
+/// 输出区限高 [maxOutputHeight]、窗口预览模式 [previewMode] 与复制回调。
+/// 输出：顶栏（目录 + 描边状态胶囊）、完整命令区（Shell 词法着色）、输出区与底部行数/复制栏；
+/// - 窗口预览模式（`previewMode == true`）：仅从尾部 O(1) 截取最后 20 行底对齐展示，
+///   支持 `108dp ↔ 420dp` 平滑高度过渡；
+/// - 展开/钉住大输出（`> 120` 行）：按 40 行分块以固定高度 `ListView.builder` 虚拟化渲染，
+///   5,000 行日志零卡顿；小输出保持完整选区与启发式高亮。
 /// 副作用：维护独立的输出滚动控制器与底部跟随态，并将越界滚动透传给外层列表。
 class ToolTerminalPanel extends StatefulWidget {
   const ToolTerminalPanel({
@@ -28,6 +31,9 @@ class ToolTerminalPanel extends StatefulWidget {
     required this.display,
     required this.open,
     required this.onCopy,
+    this.maxOutputHeight = 240,
+    this.previewMode = false,
+    this.animateMaxHeight = false,
     super.key,
   });
 
@@ -37,6 +43,15 @@ class ToolTerminalPanel extends StatefulWidget {
   /// 卡片当前是否处于展开或抬升可见态；每次转为 true 时输出默认滚到最底部。
   final bool open;
 
+  /// 输出区最大高度（独立卡片默认 `240dp`，滚动窗口预览 `108dp`，钉住展开 `420dp`）。
+  final double maxOutputHeight;
+
+  /// 滚动窗口紧凑预览模式：仅渲染最后 20 行并底对齐，避免超长输出拖慢流式帧率。
+  final bool previewMode;
+
+  /// 是否在 [maxOutputHeight] 变更时播放 `320ms` 平滑限高过渡（`108dp ↔ 420dp`）。
+  final bool animateMaxHeight;
+
   final void Function(String text, String label) onCopy;
 
   @override
@@ -44,16 +59,27 @@ class ToolTerminalPanel extends StatefulWidget {
 }
 
 class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
-  static const double _outputMaxHeight = 240;
+  static const int _previewTailLines = 20;
+  static const int _virtualLineThreshold = 120;
+  static const int _virtualChunkLines = 40;
 
   final _outputController = ScrollController();
   bool _followOutput = true;
   bool _scrollScheduled = false;
 
+  String? _cachedLineSource;
+  int _cachedLineCount = 0;
+  String? _cachedChunkSource;
+  List<String>? _cachedChunks;
+  String? _cachedTailSource;
+  String _cachedTailText = '';
+  String? _cachedExitSource;
+  int? _cachedExitCode;
+
   @override
   void initState() {
     super.initState();
-    if (widget.open) {
+    if (widget.open && !widget.previewMode) {
       _scheduleScrollToBottom();
     }
   }
@@ -63,18 +89,19 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.record.id != widget.record.id) {
       _followOutput = true;
-      if (widget.open) {
+      if (widget.open && !widget.previewMode) {
         _scheduleScrollToBottom();
       }
       return;
     }
-    // 每次展开时默认滚动到输出最底部，便于直接查看最新日志与最终状态。
-    if (widget.open && !oldWidget.open) {
+    if (widget.previewMode) return;
+    // 每次展开或从预览模式切换为钉住全文时，默认滚到输出最底部。
+    if ((widget.open && !oldWidget.open) ||
+        (oldWidget.previewMode && !widget.previewMode)) {
       _followOutput = true;
       _scheduleScrollToBottom();
       return;
     }
-    // 处于可见态且仍跟随底部时，输出更新后自动贴底。
     if (widget.open &&
         _followOutput &&
         oldWidget.display.output != widget.display.output) {
@@ -88,13 +115,18 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
     super.dispose();
   }
 
-  /// 下一帧布局完成后把输出区滚到最底部；若视口尚未完成首次挂载则补挂一次回调。
+  bool _isVirtualizedOutput = false;
+
   void _scheduleScrollToBottom({int remainingRetries = 1}) {
-    if (!mounted || !widget.open || _scrollScheduled) return;
+    if (!mounted || !widget.open || widget.previewMode || _scrollScheduled) {
+      return;
+    }
     _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollScheduled = false;
-      if (!mounted || !widget.open || !_followOutput) return;
+      if (!mounted || !widget.open || widget.previewMode || !_followOutput) {
+        return;
+      }
       if (!_outputController.hasClients) {
         if (remainingRetries > 0) {
           _scheduleScrollToBottom(remainingRetries: remainingRetries - 1);
@@ -108,8 +140,11 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
         }
         return;
       }
-      if ((position.maxScrollExtent - position.pixels).abs() > 0.5) {
-        position.jumpTo(position.maxScrollExtent);
+      final bottom = _isVirtualizedOutput
+          ? position.minScrollExtent
+          : position.maxScrollExtent;
+      if ((bottom - position.pixels).abs() > 0.5) {
+        position.jumpTo(bottom);
       }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -121,12 +156,17 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
         notification.direction != ScrollDirection.idle) {
       _followOutput = false;
     } else if (notification is ScrollEndNotification) {
-      _followOutput = notification.metrics.extentAfter <= 1;
+      _followOutput = _isVirtualizedOutput
+          ? notification.metrics.extentBefore <= 1
+          : notification.metrics.extentAfter <= 1;
     }
     if (notification is! OverscrollNotification) return false;
     final outer = Scrollable.maybeOf(context)?.position;
     if (outer == null || !outer.hasContentDimensions) return false;
-    final target = (outer.pixels + notification.overscroll).clamp(
+    final delta = _isVirtualizedOutput
+        ? -notification.overscroll
+        : notification.overscroll;
+    final target = (outer.pixels + delta).clamp(
       outer.minScrollExtent,
       outer.maxScrollExtent,
     );
@@ -134,18 +174,91 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
     return false;
   }
 
-  static int? _extractExitCode(ToolCallRecord record) {
+  int _lineCountFor(String text) {
+    if (identical(_cachedLineSource, text)) return _cachedLineCount;
+    var count = 1;
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) == 0x0A) count++;
+    }
+    _cachedLineSource = text;
+    _cachedLineCount = count;
+    return count;
+  }
+
+  /// 从字符串末尾逆向扫描至多 [_previewTailLines] 行，避免在超长日志上做全量 split。
+  String _tailLinesFor(String text) {
+    if (identical(_cachedTailSource, text)) return _cachedTailText;
+    var seen = 0;
+    var cut = 0;
+    for (var i = text.length - 1; i >= 0; i--) {
+      if (text.codeUnitAt(i) == 0x0A) {
+        seen++;
+        if (seen >= _previewTailLines) {
+          cut = i + 1;
+          break;
+        }
+      }
+    }
+    final sliced = cut > 0 ? text.substring(cut) : text;
+    _cachedTailSource = text;
+    _cachedTailText = sliced;
+    return sliced;
+  }
+
+  List<String> _chunksFor(String text) {
+    if (identical(_cachedChunkSource, text) && _cachedChunks != null) {
+      return _cachedChunks!;
+    }
+    final chunks = <String>[];
+    var start = 0;
+    var linesInChunk = 0;
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) == 0x0A) {
+        linesInChunk++;
+        if (linesInChunk >= _virtualChunkLines) {
+          chunks.add(text.substring(start, i));
+          start = i + 1;
+          linesInChunk = 0;
+        }
+      }
+    }
+    if (start <= text.length) {
+      chunks.add(text.substring(start));
+    }
+    _cachedChunkSource = text;
+    _cachedChunks = chunks;
+    return chunks;
+  }
+
+  int? _extractExitCode(ToolCallRecord record) {
     final raw = record.result;
     if (raw == null || raw.isEmpty) return null;
+    if (identical(_cachedExitSource, raw)) return _cachedExitCode;
+    int? parsed;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic> && decoded['exitCode'] is num) {
-        return (decoded['exitCode'] as num).toInt();
+        parsed = (decoded['exitCode'] as num).toInt();
       }
     } on FormatException {
-      // 非 JSON 文本回执（例如派发前错误说明）不包含结构化退出码。
+      // 非 JSON 文本回执不包含结构化退出码。
     }
-    return null;
+    _cachedExitSource = raw;
+    _cachedExitCode = parsed;
+    return parsed;
+  }
+
+  Widget _wrapHeightBox(Widget child) {
+    if (widget.animateMaxHeight) {
+      return AnimatedMaxHeightBox(
+        maxHeight: widget.maxOutputHeight,
+        child: child,
+      );
+    }
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: widget.maxOutputHeight),
+      child: child,
+    );
   }
 
   @override
@@ -174,21 +287,30 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
     // 终端背景在浅深模式下均为深色底，状态绿/错误橙统一采用深色令牌确保可读对比度。
     final termReady = QiaoyueColors.dark.ready;
     final termErr = QiaoyueColors.dark.err;
+    final termErrBorder = QiaoyueColors.dark.errBorder;
 
-    final (pillText, pillColor) = switch (record.status) {
-      ToolCallStatus.executing => ('运行中', qy.termPrompt),
-      ToolCallStatus.prepared => ('待执行', qy.termDim),
-      ToolCallStatus.awaitingConfirmation => ('待确认', qy.termPrompt),
-      ToolCallStatus.succeeded => ('退出码 ${exitCode ?? 0}', termReady),
+    final (pillText, pillColor, pillBorder) = switch (record.status) {
+      ToolCallStatus.executing => ('运行中', qy.termPrompt, qy.termLine),
+      ToolCallStatus.prepared => ('待执行', qy.termDim, qy.termLine),
+      ToolCallStatus.awaitingConfirmation => (
+        '待确认',
+        qy.termPrompt,
+        qy.termLine,
+      ),
+      ToolCallStatus.succeeded => (
+        '退出码 ${exitCode ?? 0}',
+        termReady,
+        qy.termLine,
+      ),
       ToolCallStatus.failed => (
         exitCode != null && exitCode != 0 ? '退出码 $exitCode' : '执行失败',
         termErr,
+        termErrBorder,
       ),
-      ToolCallStatus.rejected => ('未执行', qy.termDim),
-      ToolCallStatus.cancelled => ('已取消', qy.termDim),
+      ToolCallStatus.rejected => ('未执行', qy.termDim, qy.termLine),
+      ToolCallStatus.cancelled => ('已取消', qy.termDim, qy.termLine),
     };
 
-    // 待确认/准备中且尚未产生输出时仅展示完整输入命令，避免渲染空输出区域。
     final waitingBeforeRun =
         (record.status == ToolCallStatus.awaitingConfirmation ||
             record.status == ToolCallStatus.prepared) &&
@@ -202,9 +324,140 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
         rawOutput.isEmpty ||
         rawOutput == '（无输出）' ||
         rawOutput == '正在执行';
-    final lines = isPlaceholderOutput
-        ? 0
-        : '\n'.allMatches(rawOutput).length + 1;
+    final lines = isPlaceholderOutput ? 0 : _lineCountFor(rawOutput);
+    _isVirtualizedOutput = !widget.previewMode && lines > _virtualLineThreshold;
+
+    final outputStyle = QiaoyueTypography.mono(
+      fontSize: 12,
+      height: 18,
+      color: failed
+          ? termErr
+          : isPlaceholderOutput
+          ? qy.termDim
+          : qy.termInk.withValues(alpha: 0.9),
+      tabular: false,
+    );
+
+    Widget buildOutputBody() {
+      final padding = EdgeInsets.fromLTRB(12, 10, 12, lines > 0 ? 10 : 12);
+      if (widget.previewMode) {
+        final tail = _tailLinesFor(outputText);
+        return _wrapHeightBox(
+          SingleChildScrollView(
+            key: PageStorageKey('tool-output-${record.id}'),
+            reverse: true,
+            primary: false,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: padding,
+            child: SizedBox(
+              width: double.infinity,
+              child: Text(
+                tail,
+                key: ValueKey('tool-result-${record.id}'),
+                style: outputStyle,
+              ),
+            ),
+          ),
+        );
+      }
+
+      if (_isVirtualizedOutput) {
+        final chunks = _chunksFor(outputText);
+        // 超长输出采用 reverse: true 按 40 行分块从底部 O(1) 起排，不包外层 SelectionArea，
+        // 避免 _SelectionKeepAlive 锁死全部 125+ 分块导致内存膨胀与无关重建（整段复制走右下复制按钮）。
+        return _wrapHeightBox(
+          SizedBox(
+            height: widget.maxOutputHeight,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _handleOutputScroll,
+              child: RawScrollbar(
+                controller: _outputController,
+                thumbColor: qy.termDim.withValues(alpha: 0.45),
+                radius: const Radius.circular(3),
+                thickness: 3,
+                crossAxisMargin: 2,
+                child: ListView.builder(
+                  key: PageStorageKey('tool-output-${record.id}'),
+                  controller: _outputController,
+                  reverse: true,
+                  primary: false,
+                  addAutomaticKeepAlives: false,
+                  padding: padding,
+                  itemCount: chunks.length,
+                  itemBuilder: (context, index) => Text(
+                    chunks[chunks.length - 1 - index],
+                    key: index == 0
+                        ? ValueKey('tool-result-${record.id}')
+                        : null,
+                    style: outputStyle,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      return _wrapHeightBox(
+        NotificationListener<ScrollNotification>(
+          onNotification: _handleOutputScroll,
+          child: RawScrollbar(
+            controller: _outputController,
+            thumbColor: qy.termDim.withValues(alpha: 0.45),
+            radius: const Radius.circular(3),
+            thickness: 3,
+            crossAxisMargin: 2,
+            child: SingleChildScrollView(
+              key: PageStorageKey('tool-output-${record.id}'),
+              controller: _outputController,
+              primary: false,
+              padding: padding,
+              child: SelectionArea(
+                child: _buildOutputText(
+                  context,
+                  text: outputText,
+                  key: ValueKey('tool-result-${record.id}'),
+                  style: outputStyle,
+                  // 流式输出逐帧变化，失败输出需保持赭色警示，二者都不着色。
+                  highlight: !inFlight && !failed && !isPlaceholderOutput,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final commandText = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: r'$ ',
+            style: QiaoyueTypography.mono(
+              fontSize: 12,
+              height: 18,
+              fontWeight: FontWeight.w600,
+              color: qy.termPrompt,
+              tabular: false,
+            ),
+          ),
+          ShellCommandHighlighter.render(
+            context,
+            cmd,
+            QiaoyueTypography.mono(
+              fontSize: 12,
+              height: 18,
+              fontWeight: FontWeight.w500,
+              color: qy.termInk,
+              tabular: false,
+            ),
+          ),
+        ],
+      ),
+      key: ValueKey('tool-arguments-${record.id}'),
+      maxLines: widget.previewMode ? 1 : null,
+      overflow: widget.previewMode ? TextOverflow.ellipsis : TextOverflow.clip,
+    );
 
     return Material(
       key: ValueKey('tool-terminal-${record.id}'),
@@ -216,7 +469,7 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: qy.termLine)),
             ),
@@ -235,13 +488,23 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  pillText,
-                  style: QiaoyueTypography.mono(
-                    fontSize: 11.5,
-                    height: 16,
-                    fontWeight: FontWeight.w600,
-                    color: pillColor,
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: AppRadius.tagAll,
+                    border: Border.all(color: pillBorder),
+                  ),
+                  child: Text(
+                    pillText,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11.5,
+                      height: 16,
+                      fontWeight: FontWeight.w600,
+                      color: pillColor,
+                    ),
                   ),
                 ),
               ],
@@ -255,36 +518,9 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 13, 0, 13),
-                    child: SelectionArea(
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: r'$ ',
-                              style: QiaoyueTypography.mono(
-                                fontSize: 12,
-                                height: 18,
-                                fontWeight: FontWeight.w600,
-                                color: qy.termPrompt,
-                                tabular: false,
-                              ),
-                            ),
-                            ShellCommandHighlighter.render(
-                              context,
-                              cmd,
-                              QiaoyueTypography.mono(
-                                fontSize: 12,
-                                height: 18,
-                                fontWeight: FontWeight.w500,
-                                color: qy.termInk,
-                                tabular: false,
-                              ),
-                            ),
-                          ],
-                        ),
-                        key: ValueKey('tool-arguments-${record.id}'),
-                      ),
-                    ),
+                    child: widget.previewMode
+                        ? commandText
+                        : SelectionArea(child: commandText),
                   ),
                 ),
                 _TerminalCopyButton(
@@ -300,52 +536,7 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxHeight: _outputMaxHeight,
-                  ),
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _handleOutputScroll,
-                    child: RawScrollbar(
-                      controller: _outputController,
-                      thumbColor: qy.termDim.withValues(alpha: 0.45),
-                      radius: const Radius.circular(3),
-                      thickness: 3,
-                      crossAxisMargin: 2,
-                      child: SingleChildScrollView(
-                        key: PageStorageKey('tool-output-${record.id}'),
-                        controller: _outputController,
-                        primary: false,
-                        padding: EdgeInsets.fromLTRB(
-                          12,
-                          10,
-                          12,
-                          lines > 0 ? 10 : 12,
-                        ),
-                        child: SelectionArea(
-                          child: _buildOutputText(
-                            context,
-                            text: outputText,
-                            key: ValueKey('tool-result-${record.id}'),
-                            style: QiaoyueTypography.mono(
-                              fontSize: 12,
-                              height: 18,
-                              color: failed
-                                  ? termErr
-                                  : isPlaceholderOutput
-                                  ? qy.termDim
-                                  : qy.termInk.withValues(alpha: 0.9),
-                              tabular: false,
-                            ),
-                            // 流式输出逐帧变化，失败输出需保持赭色警示，二者都不着色。
-                            highlight:
-                                !inFlight && !failed && !isPlaceholderOutput,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                buildOutputBody(),
                 if (lines > 0)
                   Container(
                     padding: const EdgeInsets.only(left: 12),

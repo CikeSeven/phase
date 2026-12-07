@@ -628,11 +628,9 @@ void main() {
           .message;
       expect(answer.status, MessageStatus.streaming);
       expect(joinedText(answer), '先读取文件正在总结：\n- 文件有三行内容');
-      // 终答流出时前置工具段自动收进针脚汇总行，流式正文只有一个光标；点开针脚行可展开卡片。
-      expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsOneWidget);
+      // 滚动窗口编排：步骤数未超过窗口容量 W 时，终答流式期间工具卡留在原位不提前折进针脚行，流式正文只有一个光标。
+      expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsNothing);
       expect(find.byKey(const ValueKey('generation-cursor')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
-      await tester.pumpAndSettle();
       expect(find.byType(ToolCard), findsOneWidget);
       expect(
         tester.getRect(find.byType(ToolCard)).top,

@@ -1,3 +1,11 @@
+/// 巧月滚动窗口过程行组件集合：轮次抬头、思考预览/全文行、中段旁白行、查阅聚合行与收起过程按钮。
+///
+/// 输入：编译自 [compileTurnChoreography] 的扁平 [ChoreographyRow] 子类与滚动窗口状态（`inWindow` / `pinned` / `hideKnot`）。
+/// 输出：严格对齐滚动窗口规范的丝线轨道行，思考与查阅在「进行中 → 已完成」瞬间零高度跳动，
+/// 思考三行预览采用 O(1) 尾部切片与顶部 20dp 渐隐遮罩，超长思考全文走固定限高虚拟化分块列表。
+/// 副作用：运行中的抬头与思考行各自维护本地计时 `Timer`，离开运行态或卸载时立刻取消。
+library;
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -11,7 +19,6 @@ import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_expansion.dart';
 import '../../core/widgets/app_option_sheet.dart';
 import '../../core/widgets/content_expansion_notification.dart';
-import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/attachment.dart';
 import '../tools/resolved_tool_card.dart';
 import 'choreography_primitives.dart';
@@ -165,11 +172,10 @@ class _TurnHeaderRowState extends State<TurnHeaderRow> {
                         key: const ValueKey('turn-header-meta'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: QiaoyueTypography.mono(
                           fontSize: 12,
-                          height: 22 / 12,
+                          height: 22,
                           color: widget.isError ? qy.err : qy.ink2,
-                          fontFeatures: QiaoyueTypography.tabularFeatures,
                         ),
                       ),
                     );
@@ -184,32 +190,42 @@ class _TurnHeaderRowState extends State<TurnHeaderRow> {
   }
 }
 
-/// 编排段落抬头（对标原型 `.r-hdr` + `.hdr`）：
-/// 思考中显示微光「思考中… X.X 秒」与 4 行标题锚定步进预览窗（标题整行与预览区均可点按展开）；
-/// 旁白到达后以 14px 三级墨色逐词淡入，思考收起为与工具卡片同宽可点击的「已思考 N 秒」行。
-class ChoreographySectionHeader extends StatefulWidget {
-  const ChoreographySectionHeader({
-    required this.section,
+/// 巧月滚动窗口思考行（对标交互原型 `isThink`）：
+///
+/// - 进行中：标题行显示「思考中 · 小节标题」（无标题时「思考中…」）+ 实时 `X.X 秒`，
+///   下方展开 3 行底对齐渐隐预览窗（`60dp`，顶部 `20dp` 渐隐）；
+/// - 完成后（仍在窗口内）：同位退色为「小节标题 / 已思考」+ `X 秒`，预览窗保持展开不跳高；
+/// - 窗口内点开（钉住）：圆结变茜色、箭头朝上、收起 3 行预览并展开完整思考（最高 `420dp`）；
+/// - 展开历史过程查看时：默认收起单行，点按原地展开/收起全文。
+class ProcessThinkingRow extends StatefulWidget {
+  const ProcessThinkingRow({
+    required this.row,
+    required this.inWindow,
+    required this.pinned,
     required this.animateEntrance,
+    this.hideKnot = false,
+    this.onTogglePin,
     super.key,
   });
 
-  final ChoreographySection section;
+  final ThinkingChoreographyRow row;
+  final bool inWindow;
+  final bool pinned;
+  final bool hideKnot;
+  final VoidCallback? onTogglePin;
   final bool animateEntrance;
 
   @override
-  State<ChoreographySectionHeader> createState() =>
-      _ChoreographySectionHeaderState();
+  State<ProcessThinkingRow> createState() => _ProcessThinkingRowState();
 }
 
-class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
-  final _thinkingHeaderKey = GlobalKey();
+class _ProcessThinkingRowState extends State<ProcessThinkingRow> {
+  final _headerKey = GlobalKey();
   final _clock = ValueNotifier<DateTime>(DateTime.now());
   Timer? _ticker;
-  bool _thinkingOpen = false;
-  bool _userToggled = false;
+  bool _historyExpanded = false;
 
-  bool get _thinkingLive => widget.section.thinkingStreaming;
+  bool get _isLive => widget.row.streaming;
 
   @override
   void didChangeDependencies() {
@@ -218,19 +234,18 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
   }
 
   @override
-  void didUpdateWidget(covariant ChoreographySectionHeader oldWidget) {
+  void didUpdateWidget(covariant ProcessThinkingRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.section.stableId != widget.section.stableId) {
-      _thinkingOpen = false;
-      _userToggled = false;
+    if (oldWidget.row.stableId != widget.row.stableId) {
+      _historyExpanded = false;
     }
     _syncTicker();
   }
 
   void _syncTicker() {
     final running =
-        _thinkingLive &&
-        widget.section.thinkingStartedAt != null &&
+        _isLive &&
+        widget.row.startedAt != null &&
         !AppMotion.reduce(context) &&
         TickerMode.valuesOf(context).enabled;
     if (!running) {
@@ -244,17 +259,6 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
     });
   }
 
-  void _toggleThinking() {
-    final ctx = _thinkingHeaderKey.currentContext;
-    if (ctx != null) {
-      ContentExpansionNotification(anchor: ctx).dispatch(context);
-    }
-    setState(() {
-      _thinkingOpen = !_thinkingOpen;
-      _userToggled = true;
-    });
-  }
-
   @override
   void dispose() {
     _ticker?.cancel();
@@ -262,159 +266,321 @@ class _ChoreographySectionHeaderState extends State<ChoreographySectionHeader> {
     super.dispose();
   }
 
-  String _liveThinkingLabel(DateTime now) {
-    final started = widget.section.thinkingStartedAt;
-    if (started == null) return '思考中…';
-    final elapsed =
-        (widget.section.thinkingDuration ?? Duration.zero) +
-        now.difference(started);
-    final sec = elapsed.isNegative ? 0.0 : elapsed.inMilliseconds / 1000.0;
-    return '思考中… ${sec.toStringAsFixed(1)} 秒';
+  void _handleTap() {
+    if (widget.inWindow) {
+      if (_isLive) return;
+      widget.onTogglePin?.call();
+      return;
+    }
+    final ctx = _headerKey.currentContext;
+    if (ctx != null) {
+      ContentExpansionNotification(anchor: ctx).dispatch(context);
+    }
+    setState(() => _historyExpanded = !_historyExpanded);
   }
 
-  String get _doneThinkingLabel {
-    final dur = widget.section.thinkingDuration;
-    if (dur == null) return '已思考';
-    final sec = math.max(1, (dur.inMilliseconds / 1000).round());
-    return '已思考 $sec 秒';
+  String _liveMeta(DateTime now) {
+    final started = widget.row.startedAt;
+    if (started == null) return '';
+    final elapsed =
+        (widget.row.duration ?? Duration.zero) + now.difference(started);
+    final sec = elapsed.isNegative ? 0.0 : elapsed.inMilliseconds / 1000.0;
+    return '${sec.toStringAsFixed(1)} 秒';
+  }
+
+  String get _doneMeta {
+    final dur = widget.row.duration;
+    if (dur == null) return '';
+    return formatChoreographyDuration(dur);
+  }
+
+  String get _liveTitle {
+    final heading = widget.row.heading;
+    if (heading != null && heading.isNotEmpty) return '思考中 · $heading';
+    return '思考中…';
+  }
+
+  String get _doneTitle {
+    final heading = widget.row.heading;
+    if (heading != null && heading.isNotEmpty) return heading;
+    return '已思考';
   }
 
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final reduced = AppMotion.reduce(context);
-    final section = widget.section;
-    final hasNarration =
-        section.narration != null && section.narration!.trim().isNotEmpty;
-    final hasThinking =
-        section.thinking != null && section.thinking!.trim().isNotEmpty;
-    final showThinkingHeader = hasThinking || (!hasNarration && _thinkingLive);
-    final showLivePeek =
-        _thinkingLive && !_thinkingOpen && !_userToggled && hasThinking;
+    final row = widget.row;
+    final hasContent = row.reasoning.trim().isNotEmpty;
+    final inWindow = widget.inWindow;
+    final pinned = inWindow && !_isLive && widget.pinned;
+    final fullOpen = inWindow ? pinned : _historyExpanded;
+    final peekOpen = hasContent && (_isLive || (inWindow && !fullOpen));
+    final canToggle = hasContent && (!inWindow || !_isLive);
 
-    final compactThinking = hasNarration;
-    final headerHeight = compactThinking ? 28.0 : 36.0;
-    final labelSize = compactThinking ? 12.0 : 13.0;
-    final labelLineHeight = compactThinking ? 18.0 : 20.0;
-    final labelStyle = TextStyle(
-      fontSize: labelSize,
-      height: labelLineHeight / labelSize,
-      fontWeight: _thinkingLive && !compactThinking
-          ? FontWeight.w500
-          : FontWeight.w400,
-      color: _thinkingLive ? qy.accent : qy.ink2,
-      fontFeatures: QiaoyueTypography.tabularFeatures,
-    );
+    // 对齐原型箭头方向：窗口预览态朝右、点开钉住后朝上（-90°）；历史展开态朝右 ↔ 朝下（+90°）。
+    final double chevronTurns;
+    if (inWindow) {
+      chevronTurns = pinned ? -0.25 : 0.0;
+    } else {
+      chevronTurns = _historyExpanded ? 0.25 : 0.0;
+    }
+
+    final knot = _isLive
+        ? QiaoyueKnotKind.thinkingLive
+        : pinned
+        ? QiaoyueKnotKind.thinkingPinned
+        : QiaoyueKnotKind.thinkingDone;
+
+    final titleText = _isLive ? _liveTitle : _doneTitle;
+    final semanticsLabel = pinned ? '已固定展开，$titleText' : titleText;
+    final peekSource = row.body.isNotEmpty ? row.body : row.reasoning;
 
     return QiaoyueThreadRow(
-      topLine: section.headerTopLine,
-      bottomLine: section.headerBottomLine,
-      knot: section.headerActive
-          ? QiaoyueKnotKind.thinkingLive
-          : QiaoyueKnotKind.thinkingDone,
-      knotY: 19,
+      topLine: row.topLine,
+      bottomLine: row.bottomLine,
+      knot: knot,
+      knotY: 18,
+      hideKnot: widget.hideKnot,
       animateEntrance: widget.animateEntrance,
-      child: Padding(
-        padding: EdgeInsets.only(
-          top: hasNarration ? 8 : 1,
-          bottom: hasNarration ? 4 : 3,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (hasNarration)
-              StreamingFadeText(
-                text: section.narration!,
-                streaming: section.narrationStreaming,
-                style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink3),
-              ),
-            if (showThinkingHeader)
-              Semantics(
-                key: _thinkingHeaderKey,
-                button: hasThinking,
-                expanded: _thinkingOpen,
-                child: InkWell(
-                  key: ValueKey('section-thinking-toggle-${section.stableId}'),
-                  borderRadius: AppRadius.tagAll,
-                  onTap: hasThinking ? _toggleThinking : null,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: headerHeight),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        vertical: compactThinking ? 4 : 6,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _thinkingLive
-                                ? ValueListenableBuilder<DateTime>(
-                                    valueListenable: _clock,
-                                    builder: (_, now, _) => QiaoyueShimmerText(
-                                      _liveThinkingLabel(now),
-                                      style: labelStyle,
-                                    ),
-                                  )
-                                : Text(_doneThinkingLabel, style: labelStyle),
-                          ),
-                          const SizedBox(width: 8),
-                          AnimatedOpacity(
-                            opacity: hasThinking ? 1 : 0,
-                            duration: reduced
-                                ? Duration.zero
-                                : AppMotion.lineColorFade,
-                            child: AppExpansionArrow(
-                              expanded: _thinkingOpen,
-                              color: _thinkingLive ? qy.accent : qy.ink2,
-                              size: compactThinking ? 14 : 16,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            key: _headerKey,
+            button: canToggle,
+            expanded: fullOpen,
+            label: semanticsLabel,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: ValueKey('process-thinking-toggle-${row.stableId}'),
+                borderRadius: AppRadius.tagAll,
+                onTap: canToggle ? _handleTap : null,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 36),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            titleText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 20 / 13,
+                              fontWeight: FontWeight.w500,
+                              color: _isLive ? qy.accent : qy.ink3,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (_isLive)
+                          ValueListenableBuilder<DateTime>(
+                            valueListenable: _clock,
+                            builder: (_, now, _) {
+                              final meta = _liveMeta(now);
+                              if (meta.isEmpty) return const SizedBox.shrink();
+                              return Text(
+                                meta,
+                                style: QiaoyueTypography.mono(
+                                  fontSize: 12,
+                                  height: 20,
+                                  color: qy.accent,
+                                ),
+                              );
+                            },
+                          )
+                        else if (_doneMeta.isNotEmpty)
+                          Text(
+                            _doneMeta,
+                            style: QiaoyueTypography.mono(
+                              fontSize: 12,
+                              height: 20,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        const SizedBox(width: 4),
+                        AppExpansionArrow(
+                          expanded: fullOpen,
+                          turnsOverride: chevronTurns,
+                          color: qy.ink2,
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
-            if (hasThinking)
-              QiaoyueCollapsible.thinkingPreview(
-                expanded: showLivePeek,
-                builder: (context) => LiveThinkingWindow(
-                  text: section.thinking!,
-                  streaming: _thinkingLive,
-                  onTap: _toggleThinking,
+            ),
+          ),
+          if (hasContent)
+            QiaoyueCollapsible.rollingPanel(
+              expanded: peekOpen,
+              maintainState: false,
+              builder: (context) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _ThinkingThreeLinePeek(
+                  key: ValueKey('process-thinking-peek-${row.stableId}'),
+                  text: peekSource,
+                  onTap: canToggle ? _handleTap : null,
                 ),
               ),
-            if (hasThinking)
-              QiaoyueCollapsible.toolBody(
-                expanded: _thinkingOpen,
-                builder: (context) => ExpandedThinkingBody(
-                  reasoning: section.thinking!,
-                  streaming: _thinkingLive,
-                  expanded: _thinkingOpen,
+            ),
+          if (hasContent)
+            QiaoyueCollapsible.rollingPanel(
+              expanded: fullOpen,
+              maintainState: false,
+              builder: (context) => ExpandedThinkingBody(
+                key: ValueKey('process-thinking-full-${row.stableId}'),
+                reasoning: row.reasoning,
+                streaming: _isLive,
+                expanded: fullOpen,
+                maxHeight: inWindow ? 420.0 : 280.0,
+                padding: const EdgeInsets.only(bottom: 10),
+                textStyle: TextStyle(
+                  fontSize: 13,
+                  height: 20 / 13,
+                  color: qy.ink2,
                 ),
               ),
-          ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 思考三行底对齐预览窗：固定最多显示 3 行（默认 60dp，随系统字号缩放），
+/// 顶部 `20dp` 渐隐遮罩，并仅截取末尾 480 字保证超长思考流式 O(1) 渲染。
+class _ThinkingThreeLinePeek extends StatelessWidget {
+  const _ThinkingThreeLinePeek({required this.text, this.onTap, super.key});
+
+  static const int _maxPreviewChars = 480;
+
+  final String text;
+  final VoidCallback? onTap;
+
+  static String _tailSlice(String raw) {
+    if (raw.length <= _maxPreviewChars) return raw;
+    var start = raw.length - _maxPreviewChars;
+    if (start > 0 &&
+        start < raw.length &&
+        (raw.codeUnitAt(start) & 0xFC00) == 0xDC00) {
+      start++;
+    }
+    return raw.substring(start);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final scaler = MediaQuery.textScalerOf(context);
+    final lineHeight = scaler.scale(13) * (20 / 13);
+    final maxHeight = (lineHeight * 3).ceilToDouble();
+    final clipped = _tailSlice(text);
+
+    // reverse: true 使溢出内容天然底对齐，且不足 3 行时自动贴合实际行高，零额外滚动控制器开销。
+    Widget view = ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (bounds) {
+          if (bounds.height <= lineHeight * 1.5) {
+            return const LinearGradient(colors: [Colors.black, Colors.black])
+                .createShader(bounds);
+          }
+          final fadeStop = (20.0 / bounds.height).clamp(0.08, 0.55);
+          return LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: [0.0, fadeStop, 1.0],
+            colors: const [Colors.transparent, Colors.black, Colors.black],
+          ).createShader(bounds);
+        },
+        child: SingleChildScrollView(
+          reverse: true,
+          primary: false,
+          physics: const NeverScrollableScrollPhysics(),
+          child: SizedBox(
+            width: double.infinity,
+            child: Text(
+              clipped,
+              style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink2),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (onTap != null) {
+      view = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: view,
+      );
+    }
+    return view;
+  }
+}
+
+/// 过程流中的过渡旁白行（若有中段说明文本时挂载到丝线轨道）。
+class ProcessNarrationRow extends StatelessWidget {
+  const ProcessNarrationRow({
+    required this.row,
+    required this.animateEntrance,
+    super.key,
+  });
+
+  final NarrationChoreographyRow row;
+  final bool animateEntrance;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return QiaoyueThreadRow(
+      topLine: row.topLine,
+      bottomLine: row.bottomLine,
+      knot: QiaoyueKnotKind.none,
+      animateEntrance: animateEntrance,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 4),
+        child: StreamingFadeText(
+          text: row.text,
+          streaming: row.streaming,
+          style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink3),
         ),
       ),
     );
   }
 }
 
-/// 巧月「查阅」只读聚合行（对标原型 `kind: 'cluster'` + `.cur` + `.lst` + `.stk`）。
+/// 巧月「查阅」只读聚合行（对标交互原型 `isCluster`）：
 ///
-/// 运行中显示茜色呼吸菱形、`查阅` 扫光文案、右侧 `N 项` 与下方实时当前项（`.cur`）；
-/// 完成后呈现双叠菱形结，可展开浏览 28dp 明细列表，点击任意子项弹出完整工具详情底板。
+/// 运行中与完成后均维持单行 `36dp`（零高度跳动）：
+/// - 运行中：放大镜图标 + 茜色「查阅中」+ 当前子项 + 茜色 `k / N`；
+/// - 完成后：放大镜图标 + 「查阅」+ 聚合摘要 + `N 项` + 双叠菱形结；
+/// - 展开（窗口内钉住或历史展开）：缩进 `24dp` 的 `01 / 02` 编号明细列表，点击任意子项弹出详情底板。
 class InspectClusterRow extends StatefulWidget {
   const InspectClusterRow({
     required this.row,
     required this.attachments,
     required this.animateEntrance,
+    this.inWindow = false,
+    this.pinned = false,
+    this.hideKnot = false,
+    this.onTogglePin,
     super.key,
   });
 
   final ClusterChoreographyRow row;
   final Map<String, Attachment> attachments;
   final bool animateEntrance;
+  final bool inWindow;
+  final bool pinned;
+  final bool hideKnot;
+  final VoidCallback? onTogglePin;
 
   @override
   State<InspectClusterRow> createState() => _InspectClusterRowState();
@@ -423,36 +589,28 @@ class InspectClusterRow extends StatefulWidget {
 class _InspectClusterRowState extends State<InspectClusterRow>
     with AutomaticKeepAliveClientMixin {
   final _headerKey = GlobalKey();
-  bool _expanded = false;
+  bool _historyExpanded = false;
   bool _userToggled = false;
 
   @override
   bool get wantKeepAlive => _userToggled;
 
   void _toggle() {
+    if (widget.inWindow) {
+      if (widget.row.isActive) return;
+      widget.onTogglePin?.call();
+      return;
+    }
     final ctx = _headerKey.currentContext;
     if (ctx != null) {
       ContentExpansionNotification(anchor: ctx).dispatch(context);
     }
     setState(() {
-      _expanded = !_expanded;
+      _historyExpanded = !_historyExpanded;
       _userToggled = true;
     });
     updateKeepAlive();
   }
-
-  static IconData _iconForKind(InspectKind kind) => switch (kind) {
-    InspectKind.read => LucideIcons.fileText,
-    InspectKind.list => LucideIcons.folderOpen,
-    InspectKind.grep || InspectKind.find => LucideIcons.search,
-    InspectKind.info => LucideIcons.clock,
-    InspectKind.memory => LucideIcons.bookmark,
-    InspectKind.history => LucideIcons.history,
-    InspectKind.skill => LucideIcons.bookOpen,
-    InspectKind.mcpSearch => LucideIcons.search,
-    InspectKind.tasks => LucideIcons.listChecks,
-    InspectKind.apps => LucideIcons.smartphone,
-  };
 
   void _openItemDetail(BuildContext context, InspectClusterItem item) {
     final record = item.record;
@@ -495,15 +653,33 @@ class _InspectClusterRowState extends State<InspectClusterRow>
     final qy = context.qy;
     final row = widget.row;
     final running = row.isActive;
+    final isPinnedInWindow = widget.inWindow && !running && widget.pinned;
+    final isExpanded = widget.inWindow ? isPinnedInWindow : _historyExpanded;
     final stacked = !running && row.items.length > 1;
+    final canToggle = !widget.inWindow || !running;
     final currentLabel = row.activeItemLabel ?? row.lastActiveItemLabel ?? '';
+    final detailText = running ? currentLabel : row.summary;
+    final metaText = running
+        ? '${row.activeCount} / ${row.items.length}'
+        : '${row.items.length} 项';
+    final semanticsLabel = isPinnedInWindow
+        ? '已固定展开，查阅 ${row.summary}，${row.items.length} 项'
+        : running
+        ? '查阅中 $currentLabel，$metaText'
+        : '查阅 ${row.summary}，${row.items.length} 项';
 
     return QiaoyueThreadRow(
       topLine: row.topLine,
       bottomLine: row.bottomLine,
-      knot: running ? QiaoyueKnotKind.toolRunning : QiaoyueKnotKind.toolDone,
+      knot: running
+          ? QiaoyueKnotKind.toolRunning
+          : isPinnedInWindow
+          ? QiaoyueKnotKind.toolDoneActive
+          : QiaoyueKnotKind.toolDone,
       knotY: 18,
       stacked: stacked,
+      accentStacked: isPinnedInWindow,
+      hideKnot: widget.hideKnot,
       animateEntrance: widget.animateEntrance,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -511,48 +687,34 @@ class _InspectClusterRowState extends State<InspectClusterRow>
         children: [
           Semantics(
             key: _headerKey,
-            button: true,
-            expanded: _expanded,
+            button: canToggle,
+            expanded: isExpanded,
+            label: semanticsLabel,
             child: Material(
               type: MaterialType.transparency,
               child: InkWell(
                 key: ValueKey('cluster-toggle-${row.stableId}'),
                 borderRadius: AppRadius.tagAll,
-                onTap: _toggle,
-                child: SizedBox(
-                  height: 36,
+                onTap: canToggle ? _toggle : null,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 36),
                   child: Row(
                     children: [
-                      Icon(
-                        LucideIcons.bookOpen,
-                        size: 16,
-                        color: running ? qy.accent : qy.ink2,
-                      ),
+                      Icon(LucideIcons.search, size: 16, color: qy.ink2),
                       const SizedBox(width: 8),
-                      if (running)
-                        QiaoyueShimmerText(
-                          '查阅',
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 20 / 13,
-                            fontWeight: FontWeight.w500,
-                            color: qy.accent,
-                          ),
-                        )
-                      else
-                        Text(
-                          '查阅',
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 20 / 13,
-                            fontWeight: FontWeight.w500,
-                            color: qy.ink,
-                          ),
+                      Text(
+                        running ? '查阅中' : '查阅',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 20 / 13,
+                          fontWeight: FontWeight.w500,
+                          color: running ? qy.accent : qy.ink,
                         ),
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          row.summary,
+                          detailText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -564,96 +726,112 @@ class _InspectClusterRowState extends State<InspectClusterRow>
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        '${row.items.length} 项',
-                        style: TextStyle(
+                        metaText,
+                        style: QiaoyueTypography.mono(
                           fontSize: 12,
-                          height: 16 / 12,
+                          height: 20,
                           fontWeight: running
-                              ? FontWeight.w600
+                              ? FontWeight.w500
                               : FontWeight.w400,
                           color: running ? qy.accent : qy.ink2,
-                          fontFeatures: QiaoyueTypography.tabularFeatures,
                         ),
                       ),
                       const SizedBox(width: 4),
-                      AppExpansionArrow(expanded: _expanded, color: qy.ink2),
+                      AppExpansionArrow(
+                        expanded: isExpanded,
+                        turnsOverride: isExpanded ? 0.25 : 0.0,
+                        color: qy.ink2,
+                      ),
                     ],
                   ),
                 ),
               ),
             ),
           ),
-          QiaoyueCollapsible(
-            expanded: running && row.activeItemLabel != null,
+          QiaoyueCollapsible.rollingPanel(
+            expanded: isExpanded,
+            maintainState: false,
             builder: (context) => Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text(
-                currentLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
-              ),
-            ),
-          ),
-          QiaoyueCollapsible.toolBody(
-            expanded: _expanded,
-            builder: (context) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.fromLTRB(24, 0, 0, 8),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final item in row.items)
-                    Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        borderRadius: AppRadius.tagAll,
-                        onTap: item.record == null
-                            ? null
-                            : () => _openItemDetail(context, item),
-                        child: SizedBox(
-                          height: 28,
-                          child: Row(
-                            children: [
-                              Icon(
-                                _iconForKind(item.kind),
-                                size: 14,
-                                color: item.isRunning ? qy.accent : qy.ink2,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  item.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    height: 18 / 12,
-                                    color: qy.ink2,
-                                  ),
-                                ),
-                              ),
-                              if (item.metric != null &&
-                                  item.metric!.isNotEmpty) ...[
-                                const SizedBox(width: 8),
-                                Text(
-                                  item.metric!,
-                                  style: QiaoyueTypography.mono(
-                                    fontSize: 12,
-                                    height: 18,
-                                    color: qy.ink2,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
+                  for (var k = 0; k < row.items.length; k++)
+                    _ClusterDetailItemRow(
+                      ordinal: (k + 1).toString().padLeft(2, '0'),
+                      item: row.items[k],
+                      onTap: row.items[k].record == null
+                          ? null
+                          : () => _openItemDetail(context, row.items[k]),
                     ),
                 ],
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ClusterDetailItemRow extends StatelessWidget {
+  const _ClusterDetailItemRow({
+    required this.ordinal,
+    required this.item,
+    required this.onTap,
+  });
+
+  final String ordinal;
+  final InspectClusterItem item;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: AppRadius.tagAll,
+        onTap: onTap,
+        child: SizedBox(
+          height: 28,
+          child: Row(
+            children: [
+              Text(
+                ordinal,
+                style: QiaoyueTypography.mono(
+                  fontSize: 12,
+                  height: 18,
+                  color: qy.ink3,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 18 / 12,
+                    color: qy.ink2,
+                  ),
+                ),
+              ),
+              if (item.metric != null && item.metric!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text(
+                  item.metric!,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 18,
+                    color: qy.ink2,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,11 +9,12 @@ import '../../core/theme/qiaoyue_colors.dart';
 
 export 'live_thinking_window.dart';
 
-/// 巧月消息编排折展容器：对标原型 `.sec` / `.cl` / `.cl.tpw` / `.bd` 的临界阻尼高度与透明度过渡。
+/// 巧月消息编排折展容器：对标原型 `.fd` / `.sec` / `.cl` / `.cl.tpw` / `.bd` 的临界阻尼高度与透明度过渡。
 ///
-/// 输入：展开态 [expanded]、延迟构建子树的 [builder] 与临界弹簧/透明度时长配置。
+/// 输入：展开态 [expanded]、延迟构建子树的 [builder]、可选收起延迟 [collapseDelay]（用于窗口挤出两拍收起）
+/// 与收起完成回调 [onCollapsed]。
 /// 输出：零超调高度裁切 + 透明度过渡；收起静止后彻底 `Offstage` 并屏蔽焦点、语义与命中。
-/// 副作用：维护高度、透明度两个 `AnimationController`，响应系统「减少动画」偏好。
+/// 副作用：维护高度、透明度两个 `AnimationController` 与延迟收起定时器，响应系统「减少动画」偏好。
 class QiaoyueCollapsible extends StatefulWidget {
   const QiaoyueCollapsible({
     required this.expanded,
@@ -21,8 +23,10 @@ class QiaoyueCollapsible extends StatefulWidget {
     this.duration = AppMotion.collapseSub,
     this.fadeDuration = AppMotion.collapseSubFade,
     this.curve,
+    this.collapseDelay = Duration.zero,
     this.animateOnMount = false,
     this.maintainState = true,
+    this.onCollapsed,
   });
 
   /// 区块收段 / 展开（440ms 临界阻尼 + 260ms 透明度，对应 `.sec` / `.sec.fold`）。
@@ -32,9 +36,37 @@ class QiaoyueCollapsible extends StatefulWidget {
     super.key,
     this.animateOnMount = false,
     this.maintainState = false,
+    this.collapseDelay = Duration.zero,
+    this.onCollapsed,
   }) : duration = AppMotion.sectionFold,
        fadeDuration = AppMotion.sectionFoldFade,
        curve = null;
+
+  /// 滚动窗口单行折展：入场 440ms 展开 + 300ms 淡入；挤出窗口时延迟 160ms 后整行收起（第二拍）。
+  const QiaoyueCollapsible.rollingRow({
+    required this.expanded,
+    required this.builder,
+    super.key,
+    this.animateOnMount = false,
+    this.maintainState = false,
+    this.collapseDelay = AppMotion.rollingRowCollapseDelay,
+    this.onCollapsed,
+  }) : duration = AppMotion.rollingFold,
+       fadeDuration = AppMotion.rollingFoldFade,
+       curve = AppMotion.rollingCurve;
+
+  /// 滚动窗口详情 / 针脚区折展：440ms cubic-bezier(.2,.8,.2,1) + 300ms ease-out（第一拍，零延迟）。
+  const QiaoyueCollapsible.rollingPanel({
+    required this.expanded,
+    required this.builder,
+    super.key,
+    this.animateOnMount = false,
+    this.maintainState = true,
+    this.onCollapsed,
+  }) : duration = AppMotion.rollingFold,
+       fadeDuration = AppMotion.rollingFoldFade,
+       curve = AppMotion.rollingCurve,
+       collapseDelay = Duration.zero;
 
   /// 思考四行流式预览窗（460ms 临界阻尼 + 320ms 透明度，对应 `.cl.tpw`）。
   const QiaoyueCollapsible.thinkingPreview({
@@ -43,9 +75,11 @@ class QiaoyueCollapsible extends StatefulWidget {
     super.key,
     this.animateOnMount = false,
     this.maintainState = false,
+    this.onCollapsed,
   }) : duration = AppMotion.thinkingPreviewCollapse,
        fadeDuration = AppMotion.thinkingPreviewFade,
-       curve = null;
+       curve = null,
+       collapseDelay = Duration.zero;
 
   /// 工具卡片正文区（360ms 临界阻尼 + 220ms 透明度，对应 `.bd`）。
   const QiaoyueCollapsible.toolBody({
@@ -54,9 +88,11 @@ class QiaoyueCollapsible extends StatefulWidget {
     super.key,
     this.animateOnMount = false,
     this.maintainState = true,
+    this.onCollapsed,
   }) : duration = AppMotion.toolCardBody,
        fadeDuration = AppMotion.toolCardBodyFade,
-       curve = null;
+       curve = null,
+       collapseDelay = Duration.zero;
 
   final bool expanded;
   final WidgetBuilder builder;
@@ -64,11 +100,17 @@ class QiaoyueCollapsible extends StatefulWidget {
   final Duration fadeDuration;
   final Curve? curve;
 
+  /// 由展开转为收起前的等待时长（用于滚动窗口挤出时先合详情、160ms 后再收整行）。
+  final Duration collapseDelay;
+
   /// 为 true 且初始即展开时，从 0 高度顺滑长出（对应 `.rw` / 动态显现子块）。
   final bool animateOnMount;
 
   /// 收起结束后是否保留子树状态；历史已折叠段设为 false 以零开销惰性构建。
   final bool maintainState;
+
+  /// 收起动画完全落地后的回调（便于上层裁剪已收起行，保持活跃树 O(W)）。
+  final VoidCallback? onCollapsed;
 
   @override
   State<QiaoyueCollapsible> createState() => _QiaoyueCollapsibleState();
@@ -94,6 +136,7 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
   );
   late final Listenable _motion = Listenable.merge([_size, _fade]);
   late bool _mountedChild = widget.expanded;
+  Timer? _collapseDelayTimer;
   bool _reduced = false;
   bool _mountStarted = false;
 
@@ -121,13 +164,20 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
     _size.addStatusListener(_handleStatusChanged);
   }
 
+  void _cancelDelay() {
+    _collapseDelayTimer?.cancel();
+    _collapseDelayTimer = null;
+  }
+
   void _jumpTo(bool expanded) {
+    _cancelDelay();
     final value = expanded ? 1.0 : 0.0;
     _size.value = value;
     _fade.value = value;
   }
 
   void _animateTo(bool expanded) {
+    _cancelDelay();
     if (expanded) {
       _size.animateTo(1.0, curve: _effectiveCurve);
       _fade.animateTo(1.0, curve: Curves.easeOut);
@@ -137,13 +187,26 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
     }
   }
 
+  void _scheduleCollapse() {
+    _cancelDelay();
+    if (widget.collapseDelay <= Duration.zero) {
+      _animateTo(false);
+      return;
+    }
+    _collapseDelayTimer = Timer(widget.collapseDelay, () {
+      _collapseDelayTimer = null;
+      if (mounted && !widget.expanded) {
+        _animateTo(false);
+      }
+    });
+  }
+
   void _handleStatusChanged(AnimationStatus status) {
-    if (status == AnimationStatus.dismissed &&
-        !widget.expanded &&
-        !widget.maintainState &&
-        _mountedChild &&
-        mounted) {
-      setState(() => _mountedChild = false);
+    if (status == AnimationStatus.dismissed && !widget.expanded && mounted) {
+      if (!widget.maintainState && _mountedChild) {
+        setState(() => _mountedChild = false);
+      }
+      widget.onCollapsed?.call();
     }
   }
 
@@ -152,9 +215,15 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
     super.didChangeDependencies();
     _reduced = AppMotion.reduce(context);
     if (_reduced) {
+      final wasOpen = _size.value > 0;
       _jumpTo(widget.expanded);
       if (!widget.expanded && !widget.maintainState) {
         _mountedChild = false;
+      }
+      if (wasOpen && !widget.expanded && widget.onCollapsed != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !widget.expanded) widget.onCollapsed?.call();
+        });
       }
       _mountStarted = true;
       return;
@@ -190,13 +259,21 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
       if (!widget.expanded && !widget.maintainState) {
         _mountedChild = false;
       }
+      if (!widget.expanded && widget.onCollapsed != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !widget.expanded) widget.onCollapsed?.call();
+        });
+      }
+    } else if (widget.expanded) {
+      _animateTo(true);
     } else {
-      _animateTo(widget.expanded);
+      _scheduleCollapse();
     }
   }
 
   @override
   void dispose() {
+    _cancelDelay();
     _size
       ..removeStatusListener(_handleStatusChanged)
       ..dispose();
@@ -250,6 +327,45 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
           ),
         );
       },
+    );
+  }
+}
+
+/// 预览限高平滑过渡容器（对应原型 `.cl { transition: max-height .32s cubic-bezier(.2,.8,.2,1) }`）。
+///
+/// 窗口预览（108dp）↔ 钉住展开（420dp）之间起手即动、末尾缓停；静止或减少动画时零多余 Ticker。
+class AnimatedMaxHeightBox extends StatelessWidget {
+  const AnimatedMaxHeightBox({
+    required this.maxHeight,
+    required this.child,
+    super.key,
+    this.duration = AppMotion.clampResize,
+    this.curve = AppMotion.rollingCurve,
+  });
+
+  final double maxHeight;
+  final Widget child;
+  final Duration duration;
+  final Curve curve;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = AppMotion.reduce(context);
+    if (reduced || duration == Duration.zero) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: child,
+      );
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: maxHeight),
+      duration: duration,
+      curve: curve,
+      child: child,
+      builder: (context, value, inner) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: value),
+        child: inner,
+      ),
     );
   }
 }

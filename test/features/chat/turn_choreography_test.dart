@@ -201,34 +201,35 @@ void main() {
 
       expect(result.hasProcess, isTrue);
       expect(result.hasStitchRow, isTrue);
-      expect(result.sections, hasLength(2));
-      expect(result.sections.every((s) => s.folded), isTrue);
+      expect(result.steps, hasLength(13));
+      expect(result.foldCount, 13);
+      expect(result.steps.every((s) => s.folded), isTrue);
 
-      // 第 1 段：4 项只读合并为一个查阅聚类 + 1 条 shell。
-      final sec0 = result.sections[0];
-      expect(sec0.narration, '先看看调度相关代码和最近的日志。');
-      expect(sec0.rows, hasLength(2));
-      expect(sec0.rows[0], isA<ClusterChoreographyRow>());
-      final cluster = sec0.rows[0] as ClusterChoreographyRow;
+      // 第 1 阶段：思考 + 旁白 + 4 项只读查阅聚类 + 1 条 shell。
+      expect(result.steps[0], isA<ThinkingChoreographyRow>());
+      expect(result.steps[1], isA<NarrationChoreographyRow>());
+      expect(
+        (result.steps[1] as NarrationChoreographyRow).text,
+        '先看看调度相关代码和最近的日志。',
+      );
+      expect(result.steps[2], isA<ClusterChoreographyRow>());
+      final cluster = result.steps[2] as ClusterChoreographyRow;
       expect(cluster.items, hasLength(4));
       expect(cluster.summary, contains('读 2 个文件'));
       expect(cluster.summary, contains('列出 src/'));
       expect(cluster.summary, contains('搜索 cron'));
-      expect(sec0.rows[1], isA<ToolChoreographyRow>());
+      expect(result.steps[3], isA<ToolChoreographyRow>());
 
-      // 第 2 段：失败测试后的思考保留为段内 InlineThinkingChoreographyRow，单独读文件保持 compactWhileRunning。
-      final sec1 = result.sections[1];
-      expect(
-        sec1.rows.whereType<InlineThinkingChoreographyRow>(),
-        hasLength(1),
-      );
-      final singleRead = sec1.rows.whereType<ToolChoreographyRow>().firstWhere(
-        (r) => r.toolCallId == 'r_one',
-      );
+      // 失败测试后的思考成为独立思考行，单独读文件保持 compactWhileRunning。
+      expect(result.steps.whereType<ThinkingChoreographyRow>(), hasLength(3));
+      final singleRead = result.steps
+          .whereType<ToolChoreographyRow>()
+          .firstWhere((r) => r.toolCallId == 'r_one');
       expect(singleRead.compactWhileRunning, isTrue);
 
       // 产出文件聚合：scheduler.py 两次编辑合并为 1 条并累加增删行。
       expect(result.hasOutcomeBar, isTrue);
+      expect(result.showOutcomeBar, isTrue);
       expect(result.outcomeFiles.map((f) => f.fileName), [
         'scheduler.py',
         'config.yaml',
@@ -257,7 +258,7 @@ void main() {
       expect(result.totalDuration, const Duration(seconds: 42));
     });
 
-    test('运行中段切换自动收起前段，活跃待确认结前茜色、后无丝线，且产出条对接活跃段', () {
+    test('运行中滚动窗口超出 W 才收起最早条目，钉住暂停收起，活跃待确认结前茜色后无丝线', () {
       final records = <String, ToolCallRecord>{
         'e1': toolRecord(
           id: 'e1',
@@ -269,6 +270,12 @@ void main() {
             ],
           },
           result: 'ok',
+        ),
+        's1': toolRecord(
+          id: 's1',
+          toolName: 'shell',
+          arguments: const {'command': 'pytest -q'},
+          result: '{"stdout":"ok","stderr":"","exitCode":0}',
         ),
         'c1': toolRecord(
           id: 'c1',
@@ -285,9 +292,11 @@ void main() {
         status: MessageStatus.streaming,
         createdAt: baseTime,
         parts: const [
-          TextPart(text: '先修改推送脚本。'),
+          ReasoningPart(publicText: '### 检查配置\n先定位调度器配置。', durationMs: 1000),
           ToolCallPart(toolCallId: 'e1'),
-          TextPart(text: '重启 bot。'),
+          ReasoningPart(publicText: '### 验证测试\n跑一下单元测试。', durationMs: 1000),
+          ToolCallPart(toolCallId: 's1'),
+          ReasoningPart(publicText: '### 重启进程\n需要用户确认重启命令。', durationMs: 1000),
           ToolCallPart(toolCallId: 'c1'),
         ],
       );
@@ -297,20 +306,41 @@ void main() {
         isRunning: true,
         isError: false,
         showEndActions: false,
+        windowSize: 4,
         records: records,
       );
 
-      expect(result.sections, hasLength(2));
-      expect(result.sections[0].folded, isTrue);
-      expect(result.sections[1].folded, isFalse);
-      // 针脚条末尾含运行态呼吸茜环 cur。
-      expect(result.foldedStitches.last.kind, StitchKind.cur);
+      // 6 条过程消息、窗口 W=4 -> 前 2 条折叠进针脚行，后 4 条留在窗口内。
+      expect(result.steps, hasLength(6));
+      expect(result.foldCount, 2);
+      expect(result.hasStitchRow, isTrue);
+      expect(result.showLiveCursor, isTrue);
+      expect(result.foldedItemCount, 2);
+      expect(result.foldedStepCount, 1);
+      expect(result.steps[0].folded, isTrue);
+      expect(result.steps[1].folded, isTrue);
+      expect(result.steps[2].folded, isFalse);
+
       // 确认结上方茜色接入，下方不画丝线。
-      final confirmRow = result.sections[1].rows.single as ToolChoreographyRow;
+      final confirmRow = result.steps.last as ToolChoreographyRow;
       expect(confirmRow.isActive, isTrue);
       expect(confirmRow.topLine, QiaoyueLineTone.accent);
       expect(confirmRow.bottomLine, QiaoyueLineTone.none);
-      expect(result.sections[1].headerBottomLine, QiaoyueLineTone.accent);
+      expect(result.steps[4].bottomLine, QiaoyueLineTone.accent);
+
+      // 钉住第 1 条（index = 1）后，foldCount 被限制为 min(2, 1) = 1。
+      final pinned = compileTurnChoreography(
+        message: message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        windowSize: 4,
+        pinIndex: 1,
+        records: records,
+      );
+      expect(pinned.foldCount, 1);
+      expect(pinned.steps[0].folded, isTrue);
+      expect(pinned.steps[1].folded, isFalse);
     });
 
     test('无工具纯问答与纯思考轮次不启用针脚行，零「0 步」噪音', () {
@@ -376,7 +406,7 @@ void main() {
         isTrue,
       );
 
-      // 仅含取消确认且无终答的单段保持展开，便于用户直接看到「已取消」。
+      // 仅含取消确认且无终答的单步保持展开，便于用户直接看到「已取消」。
       final stoppedMsg = ChatMessage(
         id: 'm-stopped',
         conversationId: 'c1',
@@ -400,7 +430,7 @@ void main() {
           ),
         },
       );
-      expect(stopped.sections.single.folded, isFalse);
+      expect(stopped.steps.single.folded, isFalse);
       expect(stopped.hasStitchRow, isFalse);
 
       // 时长与时钟格式化边界。
@@ -784,8 +814,9 @@ void main() {
 
           expect(find.byType(TurnHeaderRow), findsOneWidget);
           expect(find.byType(InspectClusterRow), findsOneWidget);
-          expect(find.text('查阅'), findsOneWidget);
+          expect(find.text('查阅中'), findsOneWidget);
           expect(find.text('搜索「timezone」'), findsOneWidget);
+          expect(find.text('2 / 2'), findsOneWidget);
           expect(tester.hasRunningAnimations, isFalse);
           expect(tester.takeException(), isNull);
         }
