@@ -20,8 +20,10 @@ import '../tasks/command_task_controller.dart';
 import 'attachment_chips.dart';
 import 'attachment_picker.dart';
 import 'background_tasks_chip.dart';
+import 'chat_animated_text_field.dart';
 import 'chat_controller.dart';
 import 'chat_editing_banner.dart';
+import 'chat_input_motion_engine.dart';
 import 'chat_input_surface.dart';
 import 'chat_send_button.dart';
 import 'context/context_usage_indicator.dart';
@@ -58,7 +60,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   static const _panelExpandDuration = AppMotion.expansionOpen;
   static const _panelCollapseDuration = AppMotion.expansionClose;
 
-  final _controller = TextEditingController();
+  final _controller = ChatAnimatedInputController();
   final _focusNode = FocusNode();
   final _focused = ValueNotifier<bool>(false);
   final _contextUsageKey = GlobalKey();
@@ -113,7 +115,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       final hadApplied = _appliedEditRevision != null;
       _appliedEditRevision = null;
       if (hadApplied && !_clearingEditLocally) {
-        _controller.clear();
+        _controller.clearInstant();
         setState(() {
           _attachments = const [];
           _canSend = false;
@@ -132,12 +134,15 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     _appliedEditRevision = target.revision;
     if (_panelOpen) _setPanelOpen(false);
     final text = target.message.text;
-    _controller.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
+    _controller.setValueInstant(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      ),
     );
     final nextAttachments = List<Attachment>.of(target.attachments);
-    final nextCanSend = text.trim().isNotEmpty || nextAttachments.isNotEmpty;
+    final nextCanSend =
+        hasNonWhitespaceText(text) || nextAttachments.isNotEmpty;
     if (mounted) {
       setState(() {
         _attachments = nextAttachments;
@@ -157,7 +162,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   void _cancelEditing() {
     _clearingEditLocally = true;
     _appliedEditRevision = null;
-    _controller.clear();
+    _controller.clearInstant();
     setState(() {
       _attachments = const [];
       _canSend = false;
@@ -205,7 +210,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
 
   void _onDraftChanged() {
     final canSend =
-        _controller.text.trim().isNotEmpty || _attachments.isNotEmpty;
+        hasNonWhitespaceText(_controller.text) || _attachments.isNotEmpty;
     if (canSend != _canSend) {
       setState(() => _canSend = canSend);
     }
@@ -250,23 +255,17 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     final needsConfiguration =
         selection.hasError || (!selection.isLoading && selection.value == null);
     final reducedMotion = AppMotion.reduce(context);
-    final field = TextField(
-      key: const ValueKey('chat-message-input'),
+    final field = ChatAnimatedTextField(
+      fieldKey: const ValueKey('chat-message-input'),
       controller: _controller,
       focusNode: _focusNode,
       minLines: 1,
       maxLines: 5,
       textInputAction: TextInputAction.newline,
       style: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink),
-      decoration: InputDecoration(
-        hintText: '输入消息…',
-        hintStyle: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink2),
-        border: InputBorder.none,
-        enabledBorder: InputBorder.none,
-        focusedBorder: InputBorder.none,
-        filled: false,
-        contentPadding: _textPadding,
-      ),
+      hintText: '输入消息…',
+      hintStyle: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink2),
+      contentPadding: _textPadding,
     );
     final moreButton = IconButton(
       key: const ValueKey('chat-attach'),
@@ -512,7 +511,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
               ref.read(chatControllerProvider).isGenerating)
         : ref.read(chatControllerProvider).isConversationRunning(activeId);
     if (_submitting ||
-        (text.trim().isEmpty && _attachments.isEmpty) ||
+        (!hasNonWhitespaceText(text) && _attachments.isEmpty) ||
         isCurrentGenerating) {
       return;
     }
@@ -544,7 +543,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       if (isStillGenerating) return;
       void handleAccepted({required bool clearEdit}) {
         if (!mounted) return;
-        if (_controller.text == text) _controller.clear();
+        if (_controller.text == text) _controller.clearInstant();
         final sentIds = attachments.map((attachment) => attachment.id).toSet();
         if (clearEdit) {
           _clearingEditLocally = true;
@@ -559,7 +558,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
               if (!sentIds.contains(attachment.id)) attachment,
           ];
           _canSend =
-              _controller.text.trim().isNotEmpty || _attachments.isNotEmpty;
+              hasNonWhitespaceText(_controller.text) || _attachments.isNotEmpty;
         });
       }
 
