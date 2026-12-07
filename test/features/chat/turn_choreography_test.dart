@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/core/theme/app_spacing.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/models/agent_run.dart';
@@ -826,6 +827,276 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('正在分析调度器日志与时区配置', findRichText: true), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('开启动画下短正文与工具轮生成结束后，所有左侧丝线轨道保持零偏移且不复用光标状态', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      const expectedRowWidth = 390.0 - AppSpacing.page;
+
+      void expectAllThreadRailsAligned(WidgetTester tester) {
+        final rows = find.byType(QiaoyueThreadRow);
+        expect(rows, findsWidgets);
+        for (final row in rows.evaluate()) {
+          final paintFinder = find.descendant(
+            of: find.byWidget(row.widget),
+            matching: find.byType(CustomPaint),
+          );
+          final paintBox = tester.renderObject<RenderBox>(paintFinder.first);
+          final topLeft = paintBox.localToGlobal(Offset.zero);
+          expect(topLeft.dx, closeTo(0.0, 0.01));
+          expect(paintBox.size.width, closeTo(expectedRowWidth, 0.01));
+        }
+      }
+
+      // 1. 纯问答短正文（如「收到」）在浅色/深色主题下从流式生成过渡到结束态。
+      for (final dark in [false, true]) {
+        final streamingMsg = ChatMessage(
+          id: 'm-short-${dark ? 'dark' : 'light'}',
+          conversationId: 'c1',
+          role: ChatRole.assistant,
+          status: MessageStatus.streaming,
+          modelLabel: 'deepseek-flash',
+          createdAt: baseTime,
+          parts: const [TextPart(text: '收到')],
+        );
+        final completedMsg = ChatMessage(
+          id: streamingMsg.id,
+          conversationId: 'c1',
+          role: ChatRole.assistant,
+          status: MessageStatus.completed,
+          modelLabel: 'deepseek-flash',
+          createdAt: baseTime,
+          parts: const [TextPart(text: '收到')],
+        );
+
+        await tester.pumpWidget(
+          wrapApp(
+            MessageBubble(
+              message: streamingMsg,
+              isRunning: true,
+              onRegenerate: () async {},
+            ),
+            dark: dark,
+            reduced: false,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final tailElement = tester.element(
+          find.byKey(const ValueKey('pure-streaming-tail-row')),
+        );
+        expectAllThreadRailsAligned(tester);
+        expect(
+          tester.getTopLeft(find.text('收到', findRichText: true)).dx,
+          closeTo(AppSpacing.turnRail, 0.5),
+        );
+
+        await tester.pumpWidget(
+          wrapApp(
+            MessageBubble(
+              message: completedMsg,
+              isRunning: false,
+              onRegenerate: () async {},
+            ),
+            dark: dark,
+            reduced: false,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final endActionsFinder = find.byKey(
+          const ValueKey('pure-end-actions-row'),
+        );
+        expect(endActionsFinder, findsOneWidget);
+        expect(identical(tester.element(endActionsFinder), tailElement), false);
+        expectAllThreadRailsAligned(tester);
+        expect(
+          tester.getTopLeft(find.text('收到', findRichText: true)).dx,
+          closeTo(AppSpacing.turnRail, 0.5),
+        );
+        expect(
+          tester.getTopLeft(find.byKey(const ValueKey('copy-message'))).dx,
+          closeTo(AppSpacing.turnEndStart, 0.5),
+        );
+      }
+
+      // 2. 含工具过程轮次：流式终答与光标同帧切到完成态操作栏，不发生偏移或跨行复用。
+      final records = <String, ToolCallRecord>{
+        'r1': toolRecord(
+          id: 'r1',
+          toolName: 'read_file',
+          arguments: const {'path': 'main.py'},
+          result: 'ok',
+        ),
+      };
+      const toolFinalAnswer = '结论：\n- 已检查完成';
+      final toolStreamingMsg = ChatMessage(
+        id: 'm-tool-short',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.streaming,
+        modelLabel: '相月',
+        createdAt: baseTime,
+        parts: const [
+          ToolCallPart(toolCallId: 'r1'),
+          TextPart(text: toolFinalAnswer),
+        ],
+      );
+      final toolCompletedMsg = ChatMessage(
+        id: 'm-tool-short',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        modelLabel: '相月',
+        createdAt: baseTime,
+        parts: const [
+          ToolCallPart(toolCallId: 'r1'),
+          TextPart(text: toolFinalAnswer),
+        ],
+      );
+
+      await tester.pumpWidget(
+        wrapApp(
+          MessageBubble(
+            message: toolStreamingMsg,
+            isRunning: true,
+            toolRecordsOverride: records,
+          ),
+          reduced: false,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      final toolTailElement = tester.element(
+        find.byKey(const ValueKey('turn-streaming-tail-row')),
+      );
+      expectAllThreadRailsAligned(tester);
+
+      await tester.pumpWidget(
+        wrapApp(
+          MessageBubble(
+            message: toolCompletedMsg,
+            isRunning: false,
+            toolRecordsOverride: records,
+          ),
+          reduced: false,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      final toolEndElement = tester.element(
+        find.byKey(const ValueKey('turn-end-actions-row')),
+      );
+      expect(identical(toolEndElement, toolTailElement), isFalse);
+      expectAllThreadRailsAligned(tester);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('copy-message'))).dx,
+        closeTo(AppSpacing.turnEndStart, 0.5),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('边界：流式中断转错误卡与松约束下窄子项入场动画均保持左侧丝线对齐', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      // 1. 流式中断 -> 错误卡 + 结尾操作栏，各自独立 Key 且丝线紧贴左缘。
+      final streamingMsg = ChatMessage(
+        id: 'm-fail-transition',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.streaming,
+        modelLabel: '相月',
+        createdAt: baseTime,
+        parts: const [TextPart(text: '一半')],
+      );
+      final failedMsg = ChatMessage(
+        id: 'm-fail-transition',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.failed,
+        modelLabel: '相月',
+        createdAt: baseTime,
+        parts: const [TextPart(text: '一半')],
+      );
+
+      await tester.pumpWidget(
+        wrapApp(
+          MessageBubble(
+            message: streamingMsg,
+            isRunning: true,
+            onRegenerate: () async {},
+          ),
+          reduced: false,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      final tailElement = tester.element(
+        find.byKey(const ValueKey('pure-streaming-tail-row')),
+      );
+
+      await tester.pumpWidget(
+        wrapApp(
+          MessageBubble(
+            message: failedMsg,
+            isRunning: false,
+            onRegenerate: () async {},
+          ),
+          reduced: false,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final errorElement = tester.element(
+        find.byKey(const ValueKey('pure-error-row')),
+      );
+      final endElement = tester.element(
+        find.byKey(const ValueKey('pure-end-actions-row')),
+      );
+      expect(identical(errorElement, tailElement), isFalse);
+      expect(identical(endElement, tailElement), isFalse);
+      for (final row in find.byType(QiaoyueThreadRow).evaluate()) {
+        final paintFinder = find.descendant(
+          of: find.byWidget(row.widget),
+          matching: find.byType(CustomPaint),
+        );
+        final paintBox = tester.renderObject<RenderBox>(paintFinder.first);
+        expect(paintBox.localToGlobal(Offset.zero).dx, closeTo(0.0, 0.01));
+        expect(paintBox.size.width, closeTo(390.0 - AppSpacing.page, 0.01));
+      }
+
+      // 2. 松约束容器（Scaffold.body）中的窄子项在入场中段与结束帧都不发生居中偏移。
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(
+            body: QiaoyueThreadRow(
+              topLine: QiaoyueLineTone.thread,
+              bottomLine: QiaoyueLineTone.thread,
+              knot: QiaoyueKnotKind.endDone,
+              animateEntrance: true,
+              child: SizedBox(width: 40, height: 24),
+            ),
+          ),
+        ),
+      );
+
+      for (final step in const [
+        Duration(milliseconds: 120),
+        Duration(milliseconds: 450),
+      ]) {
+        await tester.pump(step);
+        final paintFinder = find.descendant(
+          of: find.byType(QiaoyueThreadRow),
+          matching: find.byType(CustomPaint),
+        );
+        final paintBox = tester.renderObject<RenderBox>(paintFinder.first);
+        expect(paintBox.localToGlobal(Offset.zero).dx, closeTo(0.0, 0.01));
+        expect(paintBox.size.width, closeTo(390.0, 0.01));
+      }
       expect(tester.takeException(), isNull);
     });
   });
