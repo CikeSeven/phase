@@ -31,7 +31,8 @@ import kotlin.math.roundToInt
 
 /**
  * 巧月主屏悬浮窗主控制器（替换旧版蓝色玻璃底栏）：
- * - 三种形态：展开线卡（320dp）、收起结扣（高 44dp 最宽 240dp）、贴边半隐小签（28×64dp）；
+ * - 三种形态：展开线卡（320dp 小窗，正文区封顶滚动）、收起结扣（高 44dp 最宽 240dp）、贴边半隐小签（28×64dp）；
+ * - 线卡正文按聊天页编排呈现：针脚汇总、当前阶段、查阅聚合与最终回答，点按针脚行展开历史阶段；
  * - 四档物理弹簧：展开/收起 340ms、拖动吸附 420ms、避让换边 300ms；
  * - 独立覆层协作：落点提示层（不可触摸）+ 截图观察收卷/取景框层（不可触摸）；
  * - 输入让行 & 拖动让行：用户打字或拖动时挂起排队中的屏幕动作。
@@ -64,6 +65,10 @@ class TaskOverlay(
     private var fallbackPackageName: String? = null
     private var latestThumbnail: Bitmap? = null
     private val seenRowIds = mutableSetOf<String>()
+
+    /** 针脚行是否展开历史阶段：属于本轮的界面状态，新一轮开始时复位。 */
+    private var processExpanded = false
+    private var finishedAtMs: Long? = null
 
     private var draft = ""
     private var selectionStart = 0
@@ -221,6 +226,7 @@ class TaskOverlay(
         isSubmitting: Boolean,
         fallbackAppName: String? = null,
         fallbackPackageName: String? = null,
+        finishedAt: Long? = null,
         decide: (ConfirmationDecision) -> Unit,
         stop: () -> Unit,
         resume: (String) -> Unit,
@@ -235,6 +241,7 @@ class TaskOverlay(
             lastConfirmationId = null
             latestThumbnail?.recycle(); latestThumbnail = null
             seenRowIds.clear()
+            processExpanded = false
             layoutEngine.reset()
             if (!isSubmitting) {
                 draft = ""; selectionStart = 0; selectionEnd = 0; inputError = null; darkOverride = null
@@ -252,6 +259,7 @@ class TaskOverlay(
         submitting = isSubmitting
         this.fallbackAppName = fallbackAppName
         this.fallbackPackageName = fallbackPackageName
+        finishedAtMs = if (finished) finishedAt else null
         this.decide = decide; this.stop = stop; this.resume = resume
         this.send = send; this.open = open; this.close = close
 
@@ -309,6 +317,7 @@ class TaskOverlay(
         run = null; snapshot = null; confirmation = null; lastConfirmationId = null
         latestThumbnail?.recycle(); latestThumbnail = null
         seenRowIds.clear()
+        processExpanded = false; finishedAtMs = null
         draft = ""; selectionStart = 0; selectionEnd = 0; inputError = null; darkOverride = null
         layoutEngine.reset()
     }
@@ -338,6 +347,7 @@ class TaskOverlay(
             override fun onEditStart() { startEditing() }
             override fun onEditFinish() { finishEditing() }
             override fun onOutsideTouch() { finishEditing() }
+            override fun onToggleProcess() { toggleProcess() }
         })
         card.setDraftText(draft, selectionStart, selectionEnd)
         installDragBehavior(card.dragHandleArea, allowTapExpand = false)
@@ -411,6 +421,13 @@ class TaskOverlay(
                 }
             }
         }
+    }
+
+    /** 点按针脚行 / 「收起过程」：内联展开或收起历史阶段，线卡高度随之弹簧过渡。 */
+    private fun toggleProcess() {
+        processExpanded = !processExpanded
+        rootView?.setBodyFollowing(!processExpanded)
+        render(animate = true, spring = OverlaySpring.STANDARD_EXPAND, durationMs = OverlaySpring.EXPAND_DURATION_MS)
     }
 
     private fun switchModeByUser(targetMode: OverlayMode) {
@@ -492,12 +509,7 @@ class TaskOverlay(
         return when (mode) {
             OverlayMode.CARD -> {
                 val width = layoutEngine.cardWidth(screenWidth(), area.width, dp(320), dp(32))
-                card.cardContainer.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                )
-                val height = card.cardContainer.measuredHeight.coerceAtMost(area.height).coerceAtLeast(dp(80))
-                width to height
+                width to card.measureCard(width, area.height).coerceAtLeast(dp(80))
             }
             OverlayMode.PILL -> measurePillSize()
             OverlayMode.EDGE_TAB -> dp(28) to dp(64)
@@ -759,6 +771,8 @@ class TaskOverlay(
         nowMs = System.currentTimeMillis(),
         fallbackAppName = fallbackAppName,
         fallbackPackageName = fallbackPackageName,
+        processExpanded = processExpanded,
+        finishedAtMs = finishedAtMs,
     )
 
     private fun currentFrame(): TaskPanelFrame? {

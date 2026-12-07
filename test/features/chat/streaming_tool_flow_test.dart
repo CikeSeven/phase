@@ -18,6 +18,7 @@ import 'package:phase/features/chat/model_retry.dart';
 import 'package:phase/features/commands/android_shell_tool.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/features/execution/execution_controller.dart';
+import 'package:phase/features/execution/task_activity.dart';
 import 'package:phase/features/memory/memory_tools.dart';
 import 'package:phase/features/tools/file_tools.dart';
 import 'package:phase/features/tools/http_tool.dart';
@@ -217,6 +218,89 @@ void main() {
       final persisted = (await harness.recordsByCall())['call_write_1']!;
       expect(persisted.id, preallocatedId);
       expect(writeTool.executions, hasLength(1));
+    });
+
+    test('任务面板按实际顺序携带思考、正文旁白与工具步骤，正文保留换行', () async {
+      final clickTool = RecordingTool(name: 'click_node');
+      final harness = await ToolLoopHarness.create(
+        registry: ToolRegistry([clickTool]),
+      );
+      final stream = StreamController<ChatChunk>();
+      // 第二轮保持打开，避免运行收口后活动快照被清理。
+      final answer = StreamController<ChatChunk>();
+      harness.provider.turns.addAll([stream.stream, answer.stream]);
+
+      final sendFuture = harness.controller().send('把评分最高的加入购物车');
+      await harness.waitUntil(() => stream.hasListener);
+      final runId = (await harness.latestRun()).id;
+      List<TaskStep> steps() => harness.container
+          .read(executionControllerProvider.notifier)
+          .activityFor(runId)
+          .steps;
+
+      stream
+        ..add(const PartStart(partId: 'r_0', kind: PartKind.reasoning))
+        ..add(const ReasoningDelta(partId: 'r_0', text: '先找到详情页'))
+        ..add(const PartStart(partId: 'text_0', kind: PartKind.text))
+        ..add(const TextDelta(partId: 'text_0', text: '点开详情页\n再加入购物车'));
+      await harness.waitUntil(
+        () => steps().any((s) => s.kind == TaskPanelStepKind.text),
+      );
+      final streamingText = steps().singleWhere(
+        (s) => s.kind == TaskPanelStepKind.text,
+      );
+      expect(streamingText.status, TaskPanelStepStatus.running);
+      expect(streamingText.detail, '点开详情页\n再加入购物车');
+
+      stream
+        ..add(
+          const PartEnd(
+            partId: 'r_0',
+            part: ReasoningPart(publicText: '先找到详情页', partId: 'r_0'),
+          ),
+        )
+        ..add(
+          const PartEnd(
+            partId: 'text_0',
+            part: TextPart(text: '点开详情页\n再加入购物车', partId: 'text_0'),
+          ),
+        )
+        ..add(const PartStart(partId: 'tool_0', kind: PartKind.toolCall))
+        ..add(
+          const ToolCallDelta(
+            partId: 'tool_0',
+            callId: 'call_click_1',
+            toolName: 'click_node',
+            argumentsFragment: '{}',
+          ),
+        )
+        ..add(
+          const PartEnd(
+            partId: 'tool_0',
+            part: ToolCallPart(toolCallId: 'call_click_1'),
+          ),
+        )
+        ..add(const ResponseEnd());
+      await stream.close();
+      await harness.waitUntil(() => answer.hasListener);
+      expect(clickTool.executions, hasLength(1));
+      expect(steps().map((s) => s.kind).take(3), [
+        TaskPanelStepKind.thinking,
+        TaskPanelStepKind.text,
+        TaskPanelStepKind.tool,
+      ]);
+      expect(
+        steps().firstWhere((s) => s.kind == TaskPanelStepKind.text).status,
+        TaskPanelStepStatus.succeeded,
+      );
+      expect(
+        steps().firstWhere((s) => s.kind == TaskPanelStepKind.tool).status,
+        TaskPanelStepStatus.succeeded,
+      );
+
+      await answer.addStream(textTurn('已加入购物车。'));
+      await answer.close();
+      await sendFuture;
     });
 
     test(

@@ -16,6 +16,10 @@ class TaskPanelSession {
         private set
     var continuing = false
         private set
+
+    /** 本轮收口时刻：线卡终态「用时」以此为终点，不随之后的重绘继续增长。 */
+    var finishedAtMs: Long? = null
+        private set
     val waitingForUser get() = !finished && snapshot?.waitingToolCallId != null
 
     fun begin(id: String) {
@@ -32,7 +36,8 @@ class TaskPanelSession {
             messages = value.messages.takeLast(6).map { it.copy(label = it.label.take(100), text = it.text.takeLast(481)) },
             userPrompt = value.userPrompt?.take(500),
             taskTitle = value.taskTitle?.take(120),
-            steps = value.steps?.takeLast(24),
+            // 与 Dart 侧 TaskActivity.maxSteps 一致：正文片段与思考、工具同列。
+            steps = value.steps?.takeLast(MAX_STEPS),
             failureTitle = value.failureTitle?.take(100),
             failureDetail = value.failureDetail?.take(400),
         )
@@ -74,6 +79,7 @@ class TaskPanelSession {
     ) {
         if (id != runId) return
         finished = true
+        finishedAtMs = System.currentTimeMillis()
         continuing = false
         val current = snapshot
         val resolvedTerminal = when {
@@ -139,7 +145,11 @@ class TaskPanelSession {
         return true
     }
 
-    fun clear() { runId = null; snapshot = null; finished = false; continuing = false }
+    fun clear() { runId = null; snapshot = null; finished = false; continuing = false; finishedAtMs = null }
+
+    private companion object {
+        const val MAX_STEPS = 80
+    }
 }
 
 /** Normalized vertical position survives expansion, rotation and temporary hiding for capture. */

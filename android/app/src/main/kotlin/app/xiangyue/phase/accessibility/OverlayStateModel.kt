@@ -15,6 +15,11 @@ enum class OverlayScene {
     FAILED,
 }
 
+/** 本轮仍在进行（含等你确认 / 等你操作的暂停态）。 */
+val OverlayScene.isActive: Boolean
+    get() = this == OverlayScene.THINKING || this == OverlayScene.OBSERVING || this == OverlayScene.RUNNING ||
+        this == OverlayScene.CONFIRM || this == OverlayScene.HANDOFF
+
 enum class BadgeTone { ACCENT, INK, MUTED, READY, ERR }
 enum class ThreadSegmentStyle { NONE, THREAD, ACCENT, DASH }
 enum class MetaTone { INK2, ACCENT, ERR, COUNTDOWN_PILL }
@@ -33,24 +38,13 @@ enum class KnotKind {
     FAIL,
     END,
     DONE_DOT,
-}
 
-data class OverlayStepRow(
-    val id: String,
-    val knot: KnotKind,
-    val breathe: Boolean,
-    val topLine: ThreadSegmentStyle,
-    val bottomLine: ThreadSegmentStyle,
-    val label: String,
-    val labelMuted: Boolean = false,
-    val labelBold: Boolean = false,
-    val labelShimmer: Boolean = false,
-    val detail: String = "",
-    val meta: String = "",
-    val metaTone: MetaTone = MetaTone.INK2,
-    val showThumb: Boolean = false,
-    val screenshotPath: String? = null,
-)
+    /** 针脚汇总与查阅完成的双叠菱形结。 */
+    STACK,
+
+    /** 只画丝线不画结（收起过程行、最终回答侧线）。 */
+    NONE,
+}
 
 data class ConfirmationParamRow(val key: String, val value: String)
 
@@ -64,9 +58,7 @@ data class OverlayCardModel(
     val taskTitle: String?,
     val active: Boolean,
     val ended: Boolean,
-    val rows: List<OverlayStepRow>,
-    val liveText: String?,
-    val liveMuted: Boolean,
+    val timeline: OverlayTimeline,
     val showComposer: Boolean,
     val composerPlaceholder: String,
     val composerIsRunning: Boolean,
@@ -91,11 +83,11 @@ data class OverlayCardModel(
 }
 
 /**
- * 将跨平台快照、待确认项与实时时钟转换为严格对齐设计稿的线卡/结扣/小签模型。
+ * 将跨平台快照、待确认项与实时时钟转换为悬浮线卡 / 结扣 / 小签模型。
+ * 线卡正文的编排条目交给 [OverlayTimelineBuilder]；这里负责场景判定、补齐合成节点、
+ * 顶栏状态与计时、确认参数以及结扣文案。
  */
 object OverlayStateModelBuilder {
-    private const val MAX_VISIBLE_ROWS = 5
-
     fun build(
         snapshot: TaskPanelSnapshot?,
         confirmation: ExecutionConfirmation?,
@@ -105,6 +97,8 @@ object OverlayStateModelBuilder {
         nowMs: Long,
         fallbackAppName: String? = null,
         fallbackPackageName: String? = null,
+        processExpanded: Boolean = false,
+        finishedAtMs: Long? = null,
     ): OverlayCardModel {
         val terminal = snapshot?.terminalState ?: TaskPanelTerminalState.RUNNING
         val waiting = !finished && (snapshot?.waitingToolCallId != null || snapshot?.phase == TaskPanelPhase.WAITING_USER)
@@ -122,18 +116,17 @@ object OverlayStateModelBuilder {
             snapshot?.phase in setOf(TaskPanelPhase.THINKING, TaskPanelPhase.WAITING_MODEL) -> OverlayScene.THINKING
             else -> OverlayScene.RUNNING
         }
+        val active = scene.isActive
+        val responding = scene == OverlayScene.RUNNING && !submitting && snapshot?.phase == TaskPanelPhase.RESPONDING
 
-        val active = scene in setOf(
-            OverlayScene.THINKING,
-            OverlayScene.OBSERVING,
-            OverlayScene.RUNNING,
-            OverlayScene.CONFIRM,
-            OverlayScene.HANDOFF,
+        val stepCount = maxOf(
+            snapshot?.stepCount?.toInt() ?: 0,
+            snapshot?.steps?.count { it.kind == TaskPanelStepKind.TOOL || it.kind == TaskPanelStepKind.WAITING_USER } ?: 0,
         )
-        val ended = !active
-
-        val stepCount = maxOf(snapshot?.stepCount?.toInt() ?: 0, snapshot?.steps?.size ?: 0)
-        val elapsedSec = computeElapsedSeconds(snapshot?.startedAtMs ?: 0L, nowMs)
+        val startedAtMs = snapshot?.startedAtMs ?: 0L
+        // 收口后计时停在结束时刻，重绘（如编辑追问草稿）不会让「用时」继续增长。
+        val endMs = if (finished) finishedAtMs ?: nowMs else nowMs
+        val elapsedSec = computeElapsedSeconds(startedAtMs, endMs)
         val pausedSec = computeElapsedSeconds(snapshot?.pausedAtMs ?: 0L, nowMs)
         val countdownSec = confirmation?.takeIf { it.expiresAtMs > 0L }?.let {
             ((it.expiresAtMs - nowMs).coerceAtLeast(0L) + 999L) / 1000L
@@ -142,7 +135,7 @@ object OverlayStateModelBuilder {
         val (badgeText, badgeTone) = when (scene) {
             OverlayScene.THINKING -> "思考中" to BadgeTone.ACCENT
             OverlayScene.OBSERVING -> "观察中" to BadgeTone.ACCENT
-            OverlayScene.RUNNING -> "运行中" to BadgeTone.ACCENT
+            OverlayScene.RUNNING -> (if (responding) "回复中" else "运行中") to BadgeTone.ACCENT
             OverlayScene.CONFIRM -> "等你确认" to BadgeTone.ACCENT
             OverlayScene.HANDOFF -> "等你操作" to BadgeTone.INK
             OverlayScene.DONE -> "已完成" to BadgeTone.READY
@@ -150,15 +143,20 @@ object OverlayStateModelBuilder {
             OverlayScene.FAILED -> "已中断" to BadgeTone.ERR
         }
 
-        val headerMeta = when (scene) {
-            OverlayScene.HANDOFF -> {
+        // 与聊天页轮次抬头同一口径：运行中 `第 N 步 · M:SS`，收口后 `N 步 · 用时 X 秒`。
+        val headerMeta = when {
+            scene == OverlayScene.HANDOFF -> {
                 val prefix = if (stepCount > 0) "$stepCount 步 · " else ""
-                "${prefix}已暂停 ${formatClock(pausedSec)}"
+                "${prefix}已暂停 ${OverlayTimelineText.clock(pausedSec)}"
             }
-            else -> {
-                val clock = formatClock(elapsedSec)
-                if (stepCount > 0) "$stepCount 步 · $clock" else clock
+            active -> {
+                val clock = OverlayTimelineText.clock(elapsedSec)
+                if (stepCount > 0) "第 $stepCount 步 · $clock" else clock
             }
+            else -> listOfNotNull(
+                "$stepCount 步".takeIf { stepCount > 0 },
+                "用时 ${OverlayTimelineText.duration(endMs - startedAtMs)}".takeIf { startedAtMs > 0L },
+            ).joinToString(" · ")
         }
 
         val targetPackage = confirmation?.targetPackageName
@@ -167,33 +165,40 @@ object OverlayStateModelBuilder {
         val targetAppName = snapshot?.targetAppName
             ?: fallbackAppName
 
-        val rows = buildRows(
-            scene = scene,
-            snapshot = snapshot,
-            confirmation = confirmation,
-            stepCount = stepCount,
-            countdownSec = countdownSec,
-            continuing = continuing,
-            submitting = submitting,
-            nowMs = nowMs,
+        val reasoning = snapshot?.messages.orEmpty()
+            .filter { it.kind == TaskPanelMessageKind.REASONING && it.text.isNotBlank() }
+            .associate { it.id to it.text.trim() }
+        val timeline = OverlayTimelineBuilder.build(
+            OverlayTimelineBuilder.Input(
+                scene = scene,
+                steps = synthesizeSteps(scene, snapshot, confirmation, continuing, submitting, nowMs),
+                reasoningByPartId = reasoning,
+                totalStepCount = stepCount,
+                startedAtMs = startedAtMs,
+                endMs = endMs,
+                nowMs = nowMs,
+                countdownSec = countdownSec,
+                continuing = continuing,
+                processExpanded = processExpanded,
+            ),
         )
 
-        val live = resolveLiveText(scene, snapshot, stepCount)
         val confirmParams = if (scene == OverlayScene.CONFIRM && confirmation != null) {
             extractConfirmationParams(confirmation)
         } else {
             emptyList()
         }
 
-        val (pillKnot, pillBreathe, pillLabel, pillShimmer, pillTone, pillMeta) = buildPill(
+        val pill = buildPill(
             scene = scene,
-            rows = rows,
+            timeline = timeline,
+            responding = responding,
             stepCount = stepCount,
             elapsedSec = elapsedSec,
             countdownSec = countdownSec,
         )
 
-        val currentStepLabel = rows.lastOrNull()?.label?.takeIf { it.isNotBlank() }
+        val currentStepLabel = timeline.currentLabel?.takeIf { it.isNotBlank() }
         val announcement = if (currentStepLabel != null && currentStepLabel != badgeText) {
             "$badgeText · $currentStepLabel"
         } else {
@@ -213,10 +218,8 @@ object OverlayStateModelBuilder {
             targetPackageName = targetPackage,
             taskTitle = snapshot?.taskTitle?.takeIf { it.isNotBlank() },
             active = active,
-            ended = ended,
-            rows = rows,
-            liveText = live.first,
-            liveMuted = live.second,
+            ended = !active,
+            timeline = timeline,
             showComposer = scene in setOf(
                 OverlayScene.THINKING,
                 OverlayScene.OBSERVING,
@@ -238,106 +241,78 @@ object OverlayStateModelBuilder {
                 ?: "完成当前页面上的手动操作后，点「继续」交还相月。",
             failureTitle = failureTitle,
             failureDetail = failureDetail,
-            pillKnot = pillKnot,
-            pillBreathe = pillBreathe,
-            pillLabel = pillLabel,
-            pillLabelShimmer = pillShimmer,
-            pillTone = pillTone,
-            pillMeta = pillMeta,
+            pillKnot = pill.knot,
+            pillBreathe = pill.breathe,
+            pillLabel = pill.label,
+            pillLabelShimmer = pill.shimmer,
+            pillTone = pill.tone,
+            pillMeta = pill.meta,
             edgeTabCountdown = if (scene == OverlayScene.CONFIRM && countdownSec != null) "$countdownSec" else null,
             announcement = announcement,
         )
     }
 
-    private fun buildRows(
+    /**
+     * 快照尚未覆盖当前状态时补出唯一的活跃节点，保证线卡始终有线与结：
+     * 等模型 / 看图时补「思考中」，组装工具参数时补「准备…」，待确认时把对应调用置为粗环态。
+     */
+    private fun synthesizeSteps(
         scene: OverlayScene,
         snapshot: TaskPanelSnapshot?,
         confirmation: ExecutionConfirmation?,
-        stepCount: Int,
-        countdownSec: Long?,
         continuing: Boolean,
         submitting: Boolean,
         nowMs: Long,
-    ): List<OverlayStepRow> {
-        val originalStepCount = snapshot?.steps?.size ?: 0
-        val rawSteps = (snapshot?.steps ?: emptyList()).toMutableList()
+    ): List<TaskPanelStep> {
+        val steps = (snapshot?.steps ?: emptyList()).toMutableList()
+        val startedAt = snapshot?.startedAtMs?.takeIf { it > 0L } ?: nowMs
+        fun synth(
+            id: String,
+            kind: TaskPanelStepKind,
+            label: String,
+            status: TaskPanelStepStatus,
+            startedAtMs: Long,
+            detail: String? = null,
+        ) = TaskPanelStep(
+            id = id,
+            kind = kind,
+            label = label,
+            detail = detail,
+            status = status,
+            startedAtMs = startedAtMs,
+            hasScreenshot = false,
+        )
 
-        // 当快照尚未包含结构化步骤时，根据状态补出当下唯一的活跃/终态节点，确保线卡始终有线与结。
-        if (rawSteps.isEmpty()) {
+        if (steps.isEmpty()) {
             when (scene) {
-                OverlayScene.THINKING -> rawSteps.add(
-                    TaskPanelStep(
-                        id = "synth/think",
-                        kind = TaskPanelStepKind.THINKING,
-                        label = "思考中…",
-                        status = TaskPanelStepStatus.RUNNING,
-                        startedAtMs = snapshot?.startedAtMs ?: nowMs,
-                        hasScreenshot = false,
-                    ),
+                OverlayScene.RUNNING -> steps += synth(
+                    "synth/run",
+                    TaskPanelStepKind.TOOL,
+                    if (submitting) "发送指令" else (snapshot?.status?.takeIf { it.isNotBlank() } ?: "正在处理"),
+                    TaskPanelStepStatus.RUNNING,
+                    startedAt,
                 )
-                OverlayScene.OBSERVING -> rawSteps.add(
-                    TaskPanelStep(
-                        id = "synth/observe",
-                        kind = TaskPanelStepKind.THINKING,
-                        label = "正在看图…",
-                        status = TaskPanelStepStatus.RUNNING,
-                        startedAtMs = snapshot?.startedAtMs ?: nowMs,
-                        hasScreenshot = false,
-                    ),
+                OverlayScene.HANDOFF -> steps += synth(
+                    "synth/handoff",
+                    TaskPanelStepKind.WAITING_USER,
+                    if (continuing) "正在交还控制" else "等你操作",
+                    TaskPanelStepStatus.RUNNING,
+                    snapshot?.pausedAtMs ?: nowMs,
                 )
-                OverlayScene.RUNNING -> rawSteps.add(
-                    TaskPanelStep(
-                        id = "synth/run",
-                        kind = TaskPanelStepKind.TOOL,
-                        label = if (submitting) "发送指令" else (snapshot?.status?.takeIf { it.isNotBlank() } ?: "正在处理"),
-                        status = TaskPanelStepStatus.RUNNING,
-                        startedAtMs = snapshot?.startedAtMs ?: nowMs,
-                        hasScreenshot = false,
-                    ),
+                OverlayScene.FAILED -> steps += synth(
+                    "synth/fail",
+                    TaskPanelStepKind.TOOL,
+                    snapshot?.status?.takeIf { it.isNotBlank() } ?: "执行步骤",
+                    TaskPanelStepStatus.FAILED,
+                    nowMs,
+                    detail = snapshot?.failureTitle ?: "执行中断",
                 )
-                OverlayScene.HANDOFF -> rawSteps.add(
-                    TaskPanelStep(
-                        id = "synth/handoff",
-                        kind = TaskPanelStepKind.WAITING_USER,
-                        label = if (continuing) "正在交还控制" else "等你操作",
-                        status = TaskPanelStepStatus.RUNNING,
-                        startedAtMs = snapshot?.pausedAtMs ?: nowMs,
-                        hasScreenshot = false,
-                    ),
-                )
-                OverlayScene.CONFIRM -> if (confirmation != null) {
-                    rawSteps.add(
-                        TaskPanelStep(
-                            id = "tool/${confirmation.toolCallId}",
-                            kind = TaskPanelStepKind.TOOL,
-                            label = toolLabelForName(confirmation.toolName),
-                            toolName = confirmation.toolName,
-                            detail = confirmation.targetNodeLabel ?: confirmation.targetLabel ?: confirmation.summary,
-                            status = TaskPanelStepStatus.AWAITING_CONFIRMATION,
-                            startedAtMs = nowMs,
-                            hasScreenshot = false,
-                        ),
-                    )
-                }
-                OverlayScene.FAILED -> rawSteps.add(
-                    TaskPanelStep(
-                        id = "synth/fail",
-                        kind = TaskPanelStepKind.TOOL,
-                        label = snapshot?.status?.takeIf { it.isNotBlank() } ?: "执行步骤",
-                        detail = snapshot?.failureTitle ?: "执行中断",
-                        status = TaskPanelStepStatus.FAILED,
-                        startedAtMs = nowMs,
-                        hasScreenshot = false,
-                    ),
-                )
-                else -> {}
+                else -> Unit
             }
         }
 
-        // 若正在等你确认且列表末尾还不是该待确认调用，确保它在末尾呈粗环态。
         if (scene == OverlayScene.CONFIRM && confirmation != null) {
             val expectedId = "tool/${confirmation.toolCallId}"
-            val idx = rawSteps.indexOfLast { it.id == expectedId }
             val confirmStep = TaskPanelStep(
                 id = expectedId,
                 kind = TaskPanelStepKind.TOOL,
@@ -348,357 +323,83 @@ object OverlayStateModelBuilder {
                 startedAtMs = nowMs,
                 hasScreenshot = false,
             )
-            if (idx >= 0) rawSteps[idx] = confirmStep else rawSteps.add(confirmStep)
+            val index = steps.indexOfLast { it.id == expectedId }
+            if (index >= 0) steps[index] = confirmStep else steps += confirmStep
         }
 
-        // 正在观察中（看图）且末尾是已完成的截图观察，自动衔接「正在看图…」活跃思考节点。
-        if (scene == OverlayScene.OBSERVING) {
-            val last = rawSteps.lastOrNull()
-            if (last == null || last.kind != TaskPanelStepKind.THINKING || last.status != TaskPanelStepStatus.RUNNING) {
-                rawSteps.add(
-                    TaskPanelStep(
-                        id = "synth/looking",
-                        kind = TaskPanelStepKind.THINKING,
-                        label = "正在看图…",
-                        status = TaskPanelStepStatus.RUNNING,
-                        startedAtMs = snapshot?.startedAtMs ?: nowMs,
-                        hasScreenshot = false,
-                    ),
-                )
-            }
-        }
-
-        // 正在等待模型思考且末尾没有进行中的思考节点，补出「思考中…」节点。
-        if (scene == OverlayScene.THINKING) {
-            val last = rawSteps.lastOrNull()
-            if (last == null || last.kind != TaskPanelStepKind.THINKING || last.status != TaskPanelStepStatus.RUNNING) {
-                rawSteps.add(
-                    TaskPanelStep(
-                        id = "synth/thinking",
-                        kind = TaskPanelStepKind.THINKING,
-                        label = "思考中…",
-                        status = TaskPanelStepStatus.RUNNING,
-                        startedAtMs = nowMs,
-                        hasScreenshot = false,
-                    ),
-                )
-            }
-        }
-
-        // 最多展示 5 行：已完成态末尾留 1 行给「本轮结束」，因此前置步骤最多占 4 行。
-        val appendEndRow = scene == OverlayScene.DONE
-        val maxStepSlots = if (appendEndRow) MAX_VISIBLE_ROWS - 1 else MAX_VISIBLE_ROWS
-        val hiddenCountFromOverflow = (stepCount - originalStepCount).coerceAtLeast(0)
-        val needFold = rawSteps.size > maxStepSlots || hiddenCountFromOverflow > 0
-
-        val foldedCount: Int
-        val foldedSummary: String
-        val visibleSteps: List<TaskPanelStep>
-        if (needFold) {
-            val keepCount = (maxStepSlots - 1).coerceAtLeast(1)
-            val cut = (rawSteps.size - keepCount).coerceAtLeast(0)
-            val hidden = rawSteps.take(cut)
-            foldedCount = hiddenCountFromOverflow + hidden.size
-            foldedSummary = summarizeFoldedSteps(hidden)
-            visibleSteps = rawSteps.drop(cut)
-        } else {
-            foldedCount = 0
-            foldedSummary = ""
-            visibleSteps = rawSteps
-        }
-
-        val isTerminal = scene in setOf(OverlayScene.DONE, OverlayScene.STOPPED, OverlayScene.FAILED)
-        val isInterrupted = scene in setOf(OverlayScene.STOPPED, OverlayScene.FAILED)
-        val activeRun = !isTerminal
-
-        val draft = mutableListOf<DraftRow>()
-        if (foldedCount > 0) {
-            draft.add(
-                DraftRow(
-                    id = "fold/start",
-                    knot = if (isInterrupted) KnotKind.START_MUTED else KnotKind.START,
-                    breathe = false,
-                    label = "前 $foldedCount 步",
-                    labelMuted = true,
-                    detail = foldedSummary,
-                ),
+        val last = steps.lastOrNull()
+        val lastIsLiveThinking = last?.kind == TaskPanelStepKind.THINKING && last.status == TaskPanelStepStatus.RUNNING
+        if ((scene == OverlayScene.THINKING || scene == OverlayScene.OBSERVING) && !lastIsLiveThinking) {
+            val observing = scene == OverlayScene.OBSERVING
+            steps += synth(
+                if (observing) "synth/looking" else "synth/thinking",
+                TaskPanelStepKind.THINKING,
+                if (observing) "正在看图…" else "思考中…",
+                TaskPanelStepStatus.RUNNING,
+                if (steps.isEmpty()) startedAt else nowMs,
             )
         }
 
-        for (step in visibleSteps) {
-            draft.add(mapStepToDraft(step, scene, activeRun, countdownSec, continuing, nowMs))
-        }
-
-        if (appendEndRow) {
-            draft.add(
-                DraftRow(
-                    id = "terminal/end",
-                    knot = KnotKind.END,
-                    breathe = false,
-                    label = "本轮结束",
-                    labelMuted = true,
-                ),
+        // 模型正在组装工具参数（尚未执行）时补一个「准备…」活跃结，避免丝线停在上一步看似卡住。
+        val preparing = scene == OverlayScene.RUNNING && !submitting && snapshot?.phase == TaskPanelPhase.PREPARING_TOOL
+        val tail = steps.lastOrNull()
+        val tailIsRunningAction = tail != null &&
+            (tail.kind == TaskPanelStepKind.TOOL || tail.kind == TaskPanelStepKind.WAITING_USER) &&
+            tail.status == TaskPanelStepStatus.RUNNING
+        if (preparing && !tailIsRunningAction) {
+            steps += synth(
+                "synth/prepare",
+                TaskPanelStepKind.TOOL,
+                snapshot.status.takeIf { it.isNotBlank() } ?: "正在准备工具调用",
+                TaskPanelStepStatus.RUNNING,
+                0L,
             )
         }
-
-        // 计算每行的上下丝线段色彩（与 DESIGN.md §4 与设计稿完全一致）。
-        val failIndex = draft.indexOfLast { it.knot == KnotKind.FAIL }
-        val activeLastIndex = if (
-            scene in setOf(OverlayScene.THINKING, OverlayScene.OBSERVING, OverlayScene.RUNNING, OverlayScene.CONFIRM)
-        ) {
-            draft.lastIndex
-        } else {
-            -1
-        }
-
-        return draft.mapIndexed { index, item ->
-            val topLine = if (index == 0) {
-                ThreadSegmentStyle.NONE
-            } else {
-                segmentBetween(index - 1, index, failIndex, activeLastIndex)
-            }
-            val bottomLine = if (index == draft.lastIndex) {
-                ThreadSegmentStyle.NONE
-            } else {
-                segmentBetween(index, index + 1, failIndex, activeLastIndex)
-            }
-            OverlayStepRow(
-                id = item.id,
-                knot = item.knot,
-                breathe = item.breathe,
-                topLine = topLine,
-                bottomLine = bottomLine,
-                label = item.label,
-                labelMuted = item.labelMuted,
-                labelBold = item.labelBold,
-                labelShimmer = item.labelShimmer,
-                detail = item.detail,
-                meta = item.meta,
-                metaTone = item.metaTone,
-                showThumb = item.showThumb,
-                screenshotPath = item.screenshotPath,
-            )
-        }
-    }
-
-    private fun segmentBetween(
-        upper: Int,
-        lower: Int,
-        failIndex: Int,
-        activeLastIndex: Int,
-    ): ThreadSegmentStyle = when {
-        failIndex in 0..lower && lower >= failIndex -> ThreadSegmentStyle.DASH
-        activeLastIndex >= 0 && lower == activeLastIndex -> ThreadSegmentStyle.ACCENT
-        else -> ThreadSegmentStyle.THREAD
-    }
-
-    private fun mapStepToDraft(
-        step: TaskPanelStep,
-        scene: OverlayScene,
-        activeRun: Boolean,
-        countdownSec: Long?,
-        continuing: Boolean,
-        nowMs: Long,
-    ): DraftRow {
-        val elapsedSecText = formatDuration(step.durationMs ?: (if (step.startedAtMs > 0) (nowMs - step.startedAtMs).coerceAtLeast(0L) else null))
-        return when (step.kind) {
-            TaskPanelStepKind.THINKING -> {
-                val isRunning = step.status == TaskPanelStepStatus.RUNNING && activeRun
-                DraftRow(
-                    id = step.id,
-                    knot = if (isRunning) KnotKind.THINK_LIVE else KnotKind.THINK,
-                    breathe = isRunning,
-                    label = if (isRunning) {
-                        if (scene == OverlayScene.OBSERVING) "正在看图…" else "思考中…"
-                    } else {
-                        "已思考"
-                    },
-                    labelShimmer = isRunning,
-                    detail = if (isRunning) "" else (step.detail ?: ""),
-                    meta = elapsedSecText,
-                    metaTone = if (isRunning) MetaTone.ACCENT else MetaTone.INK2,
-                )
-            }
-            TaskPanelStepKind.WAITING_USER -> {
-                val isWaiting = step.status == TaskPanelStepStatus.RUNNING && scene == OverlayScene.HANDOFF
-                DraftRow(
-                    id = step.id,
-                    knot = if (isWaiting) KnotKind.USER else if (activeRun) KnotKind.TOOL else KnotKind.TOOL_DONE,
-                    breathe = false,
-                    label = if (isWaiting && continuing) "正在交还控制" else "等你操作",
-                    labelBold = isWaiting,
-                    detail = step.detail ?: "",
-                    meta = if (isWaiting) "" else elapsedSecText,
-                )
-            }
-            TaskPanelStepKind.TOOL -> when (step.status) {
-                TaskPanelStepStatus.AWAITING_CONFIRMATION -> DraftRow(
-                    id = step.id,
-                    knot = KnotKind.RING,
-                    breathe = true,
-                    label = step.label.ifBlank { toolLabelForName(step.toolName) },
-                    labelBold = true,
-                    detail = step.detail ?: "",
-                    meta = countdownSec?.let { "剩余 $it 秒" } ?: "等你确认",
-                    metaTone = MetaTone.COUNTDOWN_PILL,
-                )
-                TaskPanelStepStatus.RUNNING -> DraftRow(
-                    id = step.id,
-                    knot = KnotKind.RUN,
-                    breathe = true,
-                    label = step.label.ifBlank { toolLabelForName(step.toolName) },
-                    detail = step.detail ?: "",
-                    meta = elapsedSecText,
-                    metaTone = MetaTone.ACCENT,
-                )
-                TaskPanelStepStatus.FAILED -> DraftRow(
-                    id = step.id,
-                    knot = KnotKind.FAIL,
-                    breathe = false,
-                    label = step.label.ifBlank { toolLabelForName(step.toolName) },
-                    detail = step.detail ?: "",
-                    meta = "已失败",
-                    metaTone = MetaTone.ERR,
-                )
-                TaskPanelStepStatus.REJECTED -> DraftRow(
-                    id = step.id,
-                    knot = KnotKind.TOOL_MUTED,
-                    breathe = false,
-                    label = step.label.ifBlank { toolLabelForName(step.toolName) },
-                    detail = step.detail ?: "",
-                    meta = "已拒绝",
-                )
-                TaskPanelStepStatus.CANCELLED -> DraftRow(
-                    id = step.id,
-                    knot = KnotKind.TOOL_MUTED,
-                    breathe = false,
-                    label = step.label.ifBlank { toolLabelForName(step.toolName) },
-                    detail = step.detail ?: "",
-                    meta = "已取消",
-                )
-                TaskPanelStepStatus.SUCCEEDED -> DraftRow(
-                    id = step.id,
-                    knot = if (activeRun) KnotKind.TOOL else KnotKind.TOOL_DONE,
-                    breathe = false,
-                    label = step.label.ifBlank { toolLabelForName(step.toolName) },
-                    detail = step.detail ?: "",
-                    meta = elapsedSecText,
-                    showThumb = step.hasScreenshot,
-                    screenshotPath = step.screenshotPath,
-                )
-            }
-        }
-    }
-
-    private fun resolveLiveText(
-        scene: OverlayScene,
-        snapshot: TaskPanelSnapshot?,
-        stepCount: Int,
-    ): Pair<String?, Boolean> {
-        if (scene in setOf(OverlayScene.CONFIRM, OverlayScene.HANDOFF, OverlayScene.FAILED)) {
-            return null to false
-        }
-        val messages = snapshot?.messages.orEmpty()
-        val latestText = messages.lastOrNull { it.kind == TaskPanelMessageKind.TEXT && it.text.isNotBlank() }?.text?.trim()
-        val latestReasoning = messages.lastOrNull { it.kind == TaskPanelMessageKind.REASONING && it.text.isNotBlank() }?.text?.trim()
-        return when (scene) {
-            OverlayScene.THINKING, OverlayScene.OBSERVING -> (latestReasoning ?: latestText) to true
-            OverlayScene.RUNNING -> (latestText ?: latestReasoning) to (latestText == null)
-            OverlayScene.DONE -> (latestText ?: "本轮操作已完成。") to false
-            OverlayScene.STOPPED -> {
-                val summary = if (stepCount > 0) {
-                    "已停止。前 $stepCount 步的结果保留在会话里，可以换个说法继续。"
-                } else {
-                    "已停止。可以换个说法继续。"
-                }
-                summary to true
-            }
-            else -> null to false
-        }
+        return steps
     }
 
     private fun buildPill(
         scene: OverlayScene,
-        rows: List<OverlayStepRow>,
+        timeline: OverlayTimeline,
+        responding: Boolean,
         stepCount: Int,
         elapsedSec: Long,
         countdownSec: Long?,
     ): PillSpec {
-        val clock = formatClock(elapsedSec)
-        val last = rows.lastOrNull()
+        val clock = OverlayTimelineText.clock(elapsedSec)
+        val stepsMeta = if (stepCount > 0) "$stepCount 步" else ""
         return when (scene) {
-            OverlayScene.THINKING -> PillSpec(
-                knot = KnotKind.THINK_LIVE,
-                breathe = true,
-                label = "思考中…",
-                shimmer = true,
-                tone = BadgeTone.INK,
-                meta = clock,
-            )
-            OverlayScene.OBSERVING -> PillSpec(
-                knot = KnotKind.THINK_LIVE,
-                breathe = true,
-                label = "正在看图…",
-                shimmer = true,
-                tone = BadgeTone.INK,
-                meta = clock,
-            )
-            OverlayScene.RUNNING -> {
-                val actionText = if (last != null) {
-                    if (last.detail.isNotBlank()) "${shortVerb(last.label)}${last.detail}" else last.label
-                } else {
-                    "运行中"
-                }
-                PillSpec(
-                    knot = KnotKind.RUN,
-                    breathe = true,
-                    label = actionText,
-                    shimmer = false,
-                    tone = BadgeTone.INK,
-                    meta = clock,
-                )
+            OverlayScene.THINKING -> PillSpec(KnotKind.THINK_LIVE, true, "思考中…", true, BadgeTone.INK, clock)
+            OverlayScene.OBSERVING -> PillSpec(KnotKind.THINK_LIVE, true, "正在看图…", true, BadgeTone.INK, clock)
+            OverlayScene.RUNNING -> if (responding) {
+                PillSpec(KnotKind.THINK_LIVE, true, "正在回复…", true, BadgeTone.INK, clock)
+            } else {
+                val current = timeline.items.lastOrNull { it is StepItem } as? StepItem
+                val action = current?.let {
+                    if (it.detail.isNotBlank()) "${shortVerb(it.label)}${it.detail}" else it.label
+                } ?: "运行中"
+                PillSpec(KnotKind.RUN, true, action, false, BadgeTone.INK, clock)
             }
             OverlayScene.CONFIRM -> PillSpec(
-                knot = KnotKind.RING,
-                breathe = true,
-                label = "等你确认",
-                shimmer = false,
-                tone = BadgeTone.ACCENT,
-                meta = countdownSec?.let { "$it 秒" } ?: "",
+                KnotKind.RING,
+                true,
+                "等你确认",
+                false,
+                BadgeTone.ACCENT,
+                countdownSec?.let { "$it 秒" } ?: "",
             )
-            OverlayScene.HANDOFF -> PillSpec(
-                knot = KnotKind.USER,
-                breathe = false,
-                label = "等你操作 · 点开继续",
-                shimmer = false,
-                tone = BadgeTone.INK,
-                meta = "",
-            )
-            OverlayScene.DONE -> PillSpec(
-                knot = KnotKind.DONE_DOT,
-                breathe = false,
-                label = "已完成",
-                shimmer = false,
-                tone = BadgeTone.READY,
-                meta = if (stepCount > 0) "$stepCount 步" else "",
-            )
-            OverlayScene.STOPPED -> PillSpec(
-                knot = KnotKind.START_MUTED,
-                breathe = false,
-                label = "已停止",
-                shimmer = false,
-                tone = BadgeTone.MUTED,
-                meta = if (stepCount > 0) "$stepCount 步" else "",
-            )
-            OverlayScene.FAILED -> PillSpec(
-                knot = KnotKind.FAIL,
-                breathe = false,
-                label = "已中断",
-                shimmer = false,
-                tone = BadgeTone.ERR,
-                meta = "",
-            )
+            OverlayScene.HANDOFF -> PillSpec(KnotKind.USER, false, "等你操作 · 点开继续", false, BadgeTone.INK, "")
+            OverlayScene.DONE -> PillSpec(KnotKind.DONE_DOT, false, "已完成", false, BadgeTone.READY, stepsMeta)
+            OverlayScene.STOPPED -> PillSpec(KnotKind.START_MUTED, false, "已停止", false, BadgeTone.MUTED, stepsMeta)
+            OverlayScene.FAILED -> PillSpec(KnotKind.FAIL, false, "已中断", false, BadgeTone.ERR, "")
         }
+    }
+
+    private fun shortVerb(label: String): String = when (label) {
+        "点击控件" -> "点击"
+        "滚动界面" -> "滚动"
+        "输入文本" -> "输入"
+        else -> "$label "
     }
 
     private fun extractConfirmationParams(confirmation: ExecutionConfirmation): List<ConfirmationParamRow> {
@@ -741,33 +442,6 @@ object OverlayStateModelBuilder {
         return rows.take(4)
     }
 
-    private fun summarizeFoldedSteps(hidden: List<TaskPanelStep>): String {
-        val labels = hidden.mapNotNull { step ->
-            when (step.kind) {
-                TaskPanelStepKind.THINKING -> null
-                TaskPanelStepKind.WAITING_USER -> "手动操作"
-                TaskPanelStepKind.TOOL -> when (step.toolName) {
-                    "open_app" -> "打开应用"
-                    "capture_screen" -> "截图"
-                    "click_node" -> "点击"
-                    "input_text" -> "输入"
-                    "scroll" -> "滚动"
-                    "perform_gestures" -> "手势"
-                    "inspect_ui" -> "读界面"
-                    else -> step.label.takeIf { it.isNotBlank() }
-                }
-            }
-        }.distinct().take(3)
-        return labels.joinToString(" · ")
-    }
-
-    private fun shortVerb(label: String): String = when (label) {
-        "点击控件" -> "点击"
-        "滚动界面" -> "滚动"
-        "输入文本" -> "输入"
-        else -> "$label "
-    }
-
     fun toolLabelForName(toolName: String?): String = when (toolName) {
         "open_app" -> "打开应用"
         "inspect_ui" -> "读取界面控件"
@@ -783,13 +457,6 @@ object OverlayStateModelBuilder {
         else -> toolName ?: "执行动作"
     }
 
-    fun formatClock(seconds: Long): String {
-        val clamped = seconds.coerceAtLeast(0L)
-        val m = clamped / 60
-        val s = clamped % 60
-        return String.format(Locale.US, "%02d:%02d", m, s)
-    }
-
     fun formatDuration(durationMs: Long?): String {
         if (durationMs == null || durationMs < 0L) return ""
         val sec = durationMs / 1000.0
@@ -798,21 +465,6 @@ object OverlayStateModelBuilder {
 
     private fun computeElapsedSeconds(startedAtMs: Long, nowMs: Long): Long =
         if (startedAtMs > 0L) ((nowMs - startedAtMs).coerceAtLeast(0L) / 1000L) else 0L
-
-    private data class DraftRow(
-        val id: String,
-        val knot: KnotKind,
-        val breathe: Boolean,
-        val label: String,
-        val labelMuted: Boolean = false,
-        val labelBold: Boolean = false,
-        val labelShimmer: Boolean = false,
-        val detail: String = "",
-        val meta: String = "",
-        val metaTone: MetaTone = MetaTone.INK2,
-        val showThumb: Boolean = false,
-        val screenshotPath: String? = null,
-    )
 
     private data class PillSpec(
         val knot: KnotKind,
