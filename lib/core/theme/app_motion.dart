@@ -38,6 +38,8 @@ abstract final class AppMotion {
   static const collapseSubFade = Duration(milliseconds: 200);
   static const thinkingPreviewCollapse = Duration(milliseconds: 460);
   static const thinkingPreviewFade = Duration(milliseconds: 320);
+  static const thinkingStepDwell = Duration(milliseconds: 1100);
+  static const thinkingStepScroll = Duration(milliseconds: 240);
   static const toolCardBody = Duration(milliseconds: 360);
   static const toolCardBodyFade = Duration(milliseconds: 220);
   static const stitchIn = Duration(milliseconds: 360);

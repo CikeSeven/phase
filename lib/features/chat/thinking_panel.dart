@@ -12,11 +12,11 @@ import '../../core/widgets/content_expansion_notification.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import 'choreography_primitives.dart';
 
-/// 巧月思考行（对标交互原型 `.r-think` + `.tp` 三行滚动预览窗 + `.rsn` 行内全文）。
+/// 巧月思考行（对标交互原型 `.r-think` + `.tp` 四行预览窗 + `.rsn` 行内全文）。
 ///
 /// 输入：思考正文 [reasoning]、是否流式 [streaming]、起止计时与紧凑模式开关 [compact]。
-/// 输出：进行中展示微光「思考中… X.X 秒」与自动平滑上滚的 3 行预览窗（顶缘渐隐）；
-/// 完成后预览窗按 460ms 临界阻尼收起，点按标题行可在原位展开全文。
+/// 输出：进行中展示微光「思考中… X.X 秒」与标题锚定、节奏化步进滚行的 4 行预览窗；
+/// 标题整行（横向与工具卡片同宽）及预览区均可随时点按展开全文，完成后预览窗按 460ms 临界阻尼收起。
 class ThinkingPanel extends StatefulWidget {
   const ThinkingPanel({
     required this.reasoning,
@@ -43,22 +43,10 @@ class ThinkingPanel extends StatefulWidget {
 
 class _ThinkingPanelState extends State<ThinkingPanel>
     with AutomaticKeepAliveClientMixin {
-  static const _maxContentHeight = 180.0;
-  static const _windowThreshold = 6000;
-  static const _streamingWindow = 2000;
-
-  String get _renderedReasoning {
-    final text = widget.reasoning;
-    if (!widget.streaming || text.length <= _windowThreshold) return text;
-    return '…${text.substring(text.length - _streamingWindow)}';
-  }
-
   final _headerKey = GlobalKey();
-  final _innerController = ScrollController();
   final _clock = ValueNotifier(DateTime.now());
   bool _expanded = false;
   bool _userToggled = false;
-  bool _followInner = true;
   Timer? _ticker;
 
   @override
@@ -73,58 +61,14 @@ class _ThinkingPanelState extends State<ThinkingPanel>
   @override
   void didUpdateWidget(covariant ThinkingPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_expanded &&
-        _followInner &&
-        (widget.reasoning != oldWidget.reasoning ||
-            widget.streaming != oldWidget.streaming)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollInnerToEnd());
-    }
     _syncTicker();
-  }
-
-  void _scrollInnerToEnd() {
-    if (!mounted ||
-        !_expanded ||
-        !_followInner ||
-        !_innerController.hasClients) {
-      return;
-    }
-    _innerController.jumpTo(_innerController.position.maxScrollExtent);
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
     _clock.dispose();
-    _innerController.dispose();
     super.dispose();
-  }
-
-  bool _onInnerScroll(ScrollNotification notification) {
-    if (notification.depth != 0) return false;
-    if (notification is OverscrollNotification) {
-      _handOffOverscroll(notification);
-    } else if (notification is UserScrollNotification) {
-      if (notification.direction != ScrollDirection.idle) {
-        _followInner = false;
-      }
-    } else if (notification is ScrollEndNotification) {
-      _followInner = notification.metrics.extentAfter <= 1;
-    }
-    return false;
-  }
-
-  void _handOffOverscroll(OverscrollNotification notification) {
-    final outer = Scrollable.maybeOf(context)?.position;
-    if (outer == null || !outer.hasContentDimensions) return;
-    final offset = notification.overscroll;
-    if (offset == 0) return;
-    final target = (outer.pixels + offset).clamp(
-      outer.minScrollExtent,
-      outer.maxScrollExtent,
-    );
-    if ((target - outer.pixels).abs() < 0.5) return;
-    outer.jumpTo(target);
   }
 
   void _syncTicker() {
@@ -154,10 +98,6 @@ class _ThinkingPanelState extends State<ThinkingPanel>
       _userToggled = true;
     });
     updateKeepAlive();
-    if (_expanded) {
-      _followInner = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollInnerToEnd());
-    }
   }
 
   String _headerLabel(DateTime now) {
@@ -204,12 +144,9 @@ class _ThinkingPanelState extends State<ThinkingPanel>
       fontFeatures: QiaoyueTypography.tabularFeatures,
     );
 
+    final hasReasoning = widget.reasoning.isNotEmpty;
     final showLivePeek =
-        widget.streaming &&
-        !_expanded &&
-        !_userToggled &&
-        widget.reasoning.isNotEmpty;
-    final showArrow = !(widget.streaming && compact);
+        widget.streaming && !_expanded && !_userToggled && hasReasoning;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -217,11 +154,11 @@ class _ThinkingPanelState extends State<ThinkingPanel>
       children: [
         Semantics(
           key: _headerKey,
-          button: true,
+          button: hasReasoning,
           expanded: _expanded,
           child: InkWell(
             borderRadius: AppRadius.tagAll,
-            onTap: _toggle,
+            onTap: hasReasoning ? _toggle : null,
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: headerHeight),
               child: Padding(
@@ -241,7 +178,7 @@ class _ThinkingPanelState extends State<ThinkingPanel>
                     ),
                     const SizedBox(width: 8),
                     AnimatedOpacity(
-                      opacity: showArrow ? 1 : 0,
+                      opacity: hasReasoning ? 1 : 0,
                       duration: reduced
                           ? Duration.zero
                           : AppMotion.lineColorFade,
@@ -263,33 +200,145 @@ class _ThinkingPanelState extends State<ThinkingPanel>
             key: const ValueKey('thinking-live-window'),
             text: widget.reasoning,
             streaming: widget.streaming,
+            onTap: _toggle,
           ),
         ),
         QiaoyueCollapsible.toolBody(
           expanded: _expanded,
-          builder: (context) => Padding(
-            padding: const EdgeInsets.only(top: 2, bottom: 8),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: _maxContentHeight),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: _onInnerScroll,
-                child: SingleChildScrollView(
-                  controller: _innerController,
-                  primary: false,
-                  child: Text(
-                    _renderedReasoning,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 19 / 12,
-                      color: qy.ink2,
-                    ),
-                  ),
-                ),
+          builder: (context) => ExpandedThinkingBody(
+            reasoning: widget.reasoning,
+            streaming: widget.streaming,
+            expanded: _expanded,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 展开后的可滚动思考全文容器（供独立思考行与阶段抬头思考区共享）。
+///
+/// 展开或流式增长时在跟随态自动贴底；用户手动上滑即暂停跟随，滑回底部恢复；
+/// 到顶或到底继续拖动时将多余位移交还外层消息列表。
+class ExpandedThinkingBody extends StatefulWidget {
+  const ExpandedThinkingBody({
+    required this.reasoning,
+    required this.streaming,
+    required this.expanded,
+    super.key,
+  });
+
+  final String reasoning;
+  final bool streaming;
+  final bool expanded;
+
+  @override
+  State<ExpandedThinkingBody> createState() => _ExpandedThinkingBodyState();
+}
+
+class _ExpandedThinkingBodyState extends State<ExpandedThinkingBody> {
+  static const _maxContentHeight = 180.0;
+  static const _windowThreshold = 6000;
+  static const _streamingWindow = 2000;
+
+  final _innerController = ScrollController();
+  bool _followInner = true;
+
+  String get _renderedReasoning {
+    final text = widget.reasoning;
+    if (!widget.streaming || text.length <= _windowThreshold) return text;
+    return '…${text.substring(text.length - _streamingWindow)}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.expanded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollInnerToEnd());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ExpandedThinkingBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.expanded && !oldWidget.expanded) {
+      _followInner = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollInnerToEnd());
+    } else if (widget.expanded &&
+        _followInner &&
+        (widget.reasoning != oldWidget.reasoning ||
+            widget.streaming != oldWidget.streaming)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollInnerToEnd());
+    }
+  }
+
+  void _scrollInnerToEnd() {
+    if (!mounted ||
+        !widget.expanded ||
+        !_followInner ||
+        !_innerController.hasClients) {
+      return;
+    }
+    final pos = _innerController.position;
+    if (!pos.hasContentDimensions) return;
+    _innerController.jumpTo(pos.maxScrollExtent);
+  }
+
+  bool _onInnerScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is OverscrollNotification) {
+      _handOffOverscroll(notification);
+    } else if (notification is UserScrollNotification) {
+      if (notification.direction != ScrollDirection.idle) {
+        _followInner = false;
+      }
+    } else if (notification is ScrollEndNotification) {
+      _followInner = notification.metrics.extentAfter <= 1;
+    }
+    return false;
+  }
+
+  void _handOffOverscroll(OverscrollNotification notification) {
+    final outer = Scrollable.maybeOf(context)?.position;
+    if (outer == null || !outer.hasContentDimensions) return;
+    final offset = notification.overscroll;
+    if (offset == 0) return;
+    final target = (outer.pixels + offset).clamp(
+      outer.minScrollExtent,
+      outer.maxScrollExtent,
+    );
+    if ((target - outer.pixels).abs() < 0.5) return;
+    outer.jumpTo(target);
+  }
+
+  @override
+  void dispose() {
+    _innerController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 8),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: _maxContentHeight),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _onInnerScroll,
+          child: SingleChildScrollView(
+            controller: _innerController,
+            primary: false,
+            child: SizedBox(
+              width: double.infinity,
+              child: Text(
+                _renderedReasoning,
+                style: TextStyle(fontSize: 12, height: 19 / 12, color: qy.ink2),
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }
