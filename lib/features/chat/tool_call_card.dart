@@ -9,6 +9,7 @@ import '../tools/resolved_tool_card.dart';
 import '../tools/tool_card.dart';
 import 'chat_controller.dart';
 import 'qiaoyue_thread_rail.dart';
+import 'streaming_tool_call.dart';
 import 'streaming_tool_card.dart';
 import 'tool_artifact_viewer.dart';
 
@@ -32,6 +33,9 @@ class ToolCallCard extends ConsumerWidget {
     this.topLine = QiaoyueLineTone.thread,
     this.bottomLine = QiaoyueLineTone.thread,
     this.activeTurn = false,
+    this.initialRecord,
+    this.initialStreaming,
+    this.compactWhileRunning = false,
     super.key,
   });
 
@@ -44,6 +48,13 @@ class ToolCallCard extends ConsumerWidget {
   final bool activeTurn;
   final Map<String, Attachment> attachments;
 
+  /// 由轮次批量订阅预先提供的记录，避免单卡重复建流。
+  final ToolCallRecord? initialRecord;
+  final StreamingToolCall? initialStreaming;
+
+  /// 单独一次轻量只读工具在运行中保持紧凑 36dp 单行（对应原型 `readOne`）。
+  final bool compactWhileRunning;
+
   static QiaoyueKnotKind _knotFor(ToolCallStatus status, bool activeTurn) =>
       switch (status) {
         ToolCallStatus.awaitingConfirmation => QiaoyueKnotKind.toolConfirming,
@@ -52,26 +63,27 @@ class ToolCallCard extends ConsumerWidget {
         ToolCallStatus.failed => QiaoyueKnotKind.toolFailed,
         ToolCallStatus.rejected ||
         ToolCallStatus.cancelled => QiaoyueKnotKind.toolMuted,
-        ToolCallStatus.succeeded =>
-          activeTurn
-              ? QiaoyueKnotKind.toolDoneActive
-              : QiaoyueKnotKind.toolDone,
+        ToolCallStatus.succeeded => QiaoyueKnotKind.toolDone,
       };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final repository = ref.watch(toolCallRepositoryProvider).value;
-    final cached = repository == null
-        ? null
-        : ToolCallRepository.peekCached(repository, toolCallId);
-    final record =
-        cached ?? ref.watch(toolCallRecordProvider(toolCallId)).value;
+    ToolCallRecord? record = initialRecord;
     if (record == null) {
-      final streaming = ref.watch(
-        chatControllerProvider.select(
-          (state) => state.streamingToolCallFor(conversationId, toolCallId),
-        ),
-      );
+      final repository = ref.watch(toolCallRepositoryProvider).value;
+      final cached = repository == null
+          ? null
+          : ToolCallRepository.peekCached(repository, toolCallId);
+      record = cached ?? ref.watch(toolCallRecordProvider(toolCallId)).value;
+    }
+    if (record == null) {
+      final streaming =
+          initialStreaming ??
+          ref.watch(
+            chatControllerProvider.select(
+              (state) => state.streamingToolCallFor(conversationId, toolCallId),
+            ),
+          );
       if (streaming == null) return const SizedBox.shrink();
       return StreamingToolCard(
         call: streaming,
@@ -82,7 +94,10 @@ class ToolCallCard extends ConsumerWidget {
       );
     }
 
-    final isElevated = ToolCard.isElevatedStatus(record.status);
+    final isElevated =
+        ToolCard.isElevatedStatus(record.status) &&
+        !(compactWhileRunning &&
+            record.status != ToolCallStatus.awaitingConfirmation);
     final card = _buildResolved(context, record);
 
     if (!showThreadRail) return card;
@@ -95,9 +110,7 @@ class ToolCallCard extends ConsumerWidget {
     final effectiveBottom = switch (record.status) {
       ToolCallStatus.awaitingConfirmation => QiaoyueLineTone.none,
       ToolCallStatus.failed =>
-        bottomLine == QiaoyueLineTone.none
-            ? QiaoyueLineTone.none
-            : QiaoyueLineTone.dashed,
+        bottomLine == QiaoyueLineTone.none ? QiaoyueLineTone.none : bottomLine,
       _ => bottomLine,
     };
 
@@ -115,6 +128,7 @@ class ToolCallCard extends ConsumerWidget {
       ResolvedToolCard(
         record: record,
         grouped: grouped,
+        compactWhileRunning: compactWhileRunning,
         artifacts: [
           for (final id in record.artifacts)
             if (attachments[id] != null) attachments[id]!,

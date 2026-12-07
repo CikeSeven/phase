@@ -20,6 +20,7 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
 import '../chat/chat_code_highlighter.dart';
+import '../chat/choreography_primitives.dart';
 import '../chat/tool_confirmation_host.dart';
 import '../content/content_toolbox.dart';
 import '../web_search/web_tool_result_view.dart';
@@ -62,12 +63,16 @@ class ToolCard extends StatefulWidget {
     this.onOpenArtifact,
     this.onOpenImage,
     this.grouped = false,
+    this.compactWhileRunning = false,
     super.key,
   });
 
   final ToolCallRecord record;
   final String? appName;
   final bool grouped;
+
+  /// 单次只读工具在运行中保持 36dp 紧凑单行，不抬升空白卡片。
+  final bool compactWhileRunning;
   final List<Attachment> artifacts;
   final void Function(Attachment attachment)? onOpenArtifact;
   final void Function(Attachment attachment, Object heroTag)? onOpenImage;
@@ -110,7 +115,10 @@ class _ToolCardState extends State<ToolCard>
   @override
   bool get wantKeepAlive => _userToggled;
 
-  bool get _isElevated => ToolCard.isElevatedStatus(widget.record.status);
+  bool get _isElevated =>
+      ToolCard.isElevatedStatus(widget.record.status) &&
+      !(widget.compactWhileRunning &&
+          widget.record.status != ToolCallStatus.awaitingConfirmation);
 
   @override
   void didChangeDependencies() {
@@ -585,25 +593,39 @@ class _ToolCardState extends State<ToolCard>
                 else
                   ValueListenableBuilder<DateTime>(
                     valueListenable: _clock,
-                    builder: (_, now, _) => Text(
-                      _rightStatusText(
-                        record,
-                        now,
-                        confirmationExpiresAt: matchesActiveConfirmation
-                            ? activeConfirmation.expiresAt
-                            : null,
-                      ),
-                      key: ValueKey('tool-status-${record.id}'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 16 / 12,
-                        fontWeight: (inFlight || failed)
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: statusColor,
-                        fontFeatures: QiaoyueTypography.tabularFeatures,
-                      ),
-                    ),
+                    builder: (_, now, _) {
+                      final statusText = Text(
+                        _rightStatusText(
+                          record,
+                          now,
+                          confirmationExpiresAt: matchesActiveConfirmation
+                              ? activeConfirmation.expiresAt
+                              : null,
+                        ),
+                        key: ValueKey('tool-status-${record.id}'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: (inFlight || failed)
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: statusColor,
+                          fontFeatures: QiaoyueTypography.tabularFeatures,
+                        ),
+                      );
+                      if (!awaiting) return statusText;
+                      // 对齐原型 .mt.pill：高 22dp、圆角 8、茜晕底 + 茜色粗体状态胶囊（命令确认无倒计时，仅显示「等你确认」）。
+                      return Container(
+                        height: 22,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: qy.halo,
+                          borderRadius: AppRadius.tagAll,
+                        ),
+                        child: statusText,
+                      );
+                    },
                   ),
                 const SizedBox(width: 4),
                 AnimatedOpacity(
@@ -621,7 +643,7 @@ class _ToolCardState extends State<ToolCard>
       ),
     );
 
-    final body = AppExpansionBody(
+    final body = QiaoyueCollapsible.toolBody(
       key: ValueKey('tool-expansion-${record.id}'),
       expanded: isOpen,
       builder: (context) => Padding(
@@ -633,17 +655,20 @@ class _ToolCardState extends State<ToolCard>
       ),
     );
 
-    final confirmFooter = awaiting && confirmActions != null
-        ? _buildInlineConfirmFooter(
-            context,
-            record: record,
-            actions: confirmActions,
-            isActive: activeConfirmation == null || matchesActiveConfirmation,
-            allowForRun:
-                matchesActiveConfirmation &&
-                activeConfirmation.applicationOperationsForRun,
-          )
-        : null;
+    final confirmFooter = QiaoyueCollapsible(
+      key: ValueKey('tool-confirm-footer-${record.id}'),
+      expanded: awaiting && confirmActions != null,
+      maintainState: false,
+      builder: (context) => _buildInlineConfirmFooter(
+        context,
+        record: record,
+        actions: confirmActions!,
+        isActive: activeConfirmation == null || matchesActiveConfirmation,
+        allowForRun:
+            matchesActiveConfirmation &&
+            activeConfirmation.applicationOperationsForRun,
+      ),
+    );
 
     final mediaInline = !elevated && generatedImage && mediaArtifacts.isNotEmpty
         ? Padding(
@@ -657,16 +682,14 @@ class _ToolCardState extends State<ToolCard>
           )
         : null;
 
-    // 统一容器平滑过渡收起单行 ↔ 抬升卡片（背景/边框/内距 280ms 临界阻尼，不闪跳）。
+    // 统一容器平滑过渡收起单行 ↔ 抬升卡片（360ms 临界阻尼，与原型 .tb/.card 一致）。
     return AnimatedContainer(
       key: ValueKey('tool-card-${record.id}'),
-      duration: reduced ? Duration.zero : AppMotion.expansionOpen,
-      curve: AppMotion.criticalCurve,
-      margin: elevated
-          ? const EdgeInsets.symmetric(vertical: 4)
-          : EdgeInsets.zero,
+      duration: reduced ? Duration.zero : AppMotion.toolCardBody,
+      curve: AppMotion.toolCardBodyCurve,
+      margin: elevated ? const EdgeInsets.only(bottom: 6) : EdgeInsets.zero,
       padding: elevated
-          ? const EdgeInsets.fromLTRB(14, 4, 14, 14)
+          ? const EdgeInsets.fromLTRB(14, 3, 14, 14)
           : EdgeInsets.zero,
       decoration: BoxDecoration(
         color: elevated ? qy.surface : Colors.transparent,
@@ -676,7 +699,7 @@ class _ToolCardState extends State<ToolCard>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [header, ?mediaInline, body, ?confirmFooter],
+        children: [header, ?mediaInline, body, confirmFooter],
       ),
     );
   }

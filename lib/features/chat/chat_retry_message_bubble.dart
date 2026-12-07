@@ -23,7 +23,7 @@ class ChatRetryMessageBubble extends StatelessWidget {
         container: true,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page,
+            0,
             AppSpacing.xs,
             AppSpacing.page,
             AppSpacing.s,

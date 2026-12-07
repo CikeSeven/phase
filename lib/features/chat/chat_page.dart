@@ -40,24 +40,34 @@ import 'sidebar_mode.dart';
 import 'tool_confirmation_host.dart';
 
 /// 聊天页顶栏、阅读区、输入栏与会话侧栏。
-/// 会话切换使用巧月轻量垂直浮现（qy-swap：translateY 10→0 + 淡入，300ms 标准弹簧）。
-Widget _conversationTransition(Widget child, Animation<double> progress) =>
-    AnimatedBuilder(
-      animation: progress,
-      child: RepaintBoundary(child: child),
-      builder: (context, inner) {
-        final raw = progress.value;
-        final opacity = Curves.easeOut.transform((raw * 1.8).clamp(0.0, 1.0));
-        final t = AppMotion.contentRiseCurve.transform(raw);
-        return Opacity(
-          opacity: opacity,
-          child: Transform.translate(
-            offset: Offset(0, 10 * (1 - t)),
-            child: inner,
-          ),
-        );
-      },
+/// 会话切换使用巧月轻量垂直浮现；空状态退场对齐原型 `.empty.gone`（上移 -14dp + 240ms 淡出）。
+Widget _conversationTransition(
+  Widget child,
+  Animation<double> progress,
+) => AnimatedBuilder(
+  animation: progress,
+  child: RepaintBoundary(child: child),
+  builder: (context, inner) {
+    final raw = progress.value;
+    final reversing = progress.status == AnimationStatus.reverse;
+    if (reversing) {
+      final opacity = Curves.easeOut.transform(
+        ((raw - 0.35) / 0.65).clamp(0.0, 1.0),
+      );
+      final t = AppMotion.rowRiseCurve.transform(1 - raw);
+      return Opacity(
+        opacity: opacity,
+        child: Transform.translate(offset: Offset(0, -14 * t), child: inner),
+      );
+    }
+    final opacity = Curves.easeOut.transform((raw * 1.8).clamp(0.0, 1.0));
+    final t = AppMotion.contentRiseCurve.transform(raw);
+    return Opacity(
+      opacity: opacity,
+      child: Transform.translate(offset: Offset(0, 10 * (1 - t)), child: inner),
     );
+  },
+);
 
 class ChatPage extends ConsumerStatefulWidget {
   const ChatPage({this.projectId, super.key});
@@ -474,11 +484,20 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                     duration: AppMotion.reduce(context)
                                         ? Duration.zero
                                         : AppMotion.contentRise,
-                                    reverseDuration: Duration.zero,
+                                    reverseDuration: AppMotion.reduce(context)
+                                        ? Duration.zero
+                                        : AppMotion.emptyExit,
                                     switchInCurve: Curves.linear,
+                                    switchOutCurve: Curves.linear,
                                     transitionBuilder: _conversationTransition,
-                                    layoutBuilder: (current, _) =>
-                                        current ?? const SizedBox.shrink(),
+                                    layoutBuilder: (current, previous) => Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        for (final child in previous)
+                                          IgnorePointer(child: child),
+                                        ?current,
+                                      ],
+                                    ),
                                     child:
                                         project != null &&
                                             (project.isLoading ||

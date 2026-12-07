@@ -683,8 +683,10 @@ void main() {
             .data,
         endsWith('秒'),
       );
-      // 完成后收起为单行，支持用户手动展开/收起并在后续更新与滚动回看中保留。
+      // 完成后整段收进针脚汇总行；点开针脚行后，卡片单行支持手动展开/收起并在更新与滚动回看中保留。
       updates.add(record());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
       await tester.pumpAndSettle();
       final toggle = find.byKey(const ValueKey('tool-toggle-tool-1'));
       final before = tester.getTopLeft(toggle).dy;

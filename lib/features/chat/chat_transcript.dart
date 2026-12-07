@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -10,6 +11,7 @@ import '../../../core/widgets/app_breathing_dots.dart';
 import '../../../core/widgets/content_expansion_notification.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
+import '../../../data/models/message_part.dart';
 import 'chat_markdown_blocks.dart';
 import 'chat_retry_message.dart';
 import 'chat_return_to_bottom_button.dart';
@@ -89,7 +91,8 @@ class ChatTranscript extends StatefulWidget {
   State<ChatTranscript> createState() => _ChatTranscriptState();
 }
 
-class _ChatTranscriptState extends State<ChatTranscript> {
+class _ChatTranscriptState extends State<ChatTranscript>
+    with SingleTickerProviderStateMixin {
   /// 判定「还在底部」的容差：惯性回弹与亚像素抖动不解除底部跟随。
   static const _bottomThreshold = 8.0;
 
@@ -106,9 +109,15 @@ class _ChatTranscriptState extends State<ChatTranscript> {
   final _centerKey = UniqueKey();
 
   final _messageCache = <String, _CachedMessageEntries>{};
+  final _knownMessageIds = <String>{};
+  final _newlySentUserIds = <String>{};
   List<_TranscriptEntry> _entries = const [];
   Map<Key, int> _reverseIndices = const {};
   Map<Key, int> _forwardIndices = const {};
+
+  Ticker? _followTicker;
+  Duration? _followLastElapsed;
+  int _followIdleFrames = 0;
 
   bool _tailAnchored = false;
   int _anchorIndex = 0;
@@ -131,6 +140,9 @@ class _ChatTranscriptState extends State<ChatTranscript> {
   @override
   void initState() {
     super.initState();
+    for (final m in widget.messages) {
+      _knownMessageIds.add(m.id);
+    }
     _rebuildEntries();
     _initAnchorForConversation();
     _rebuildIndexMaps();
@@ -142,6 +154,9 @@ class _ChatTranscriptState extends State<ChatTranscript> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (AppMotion.reduce(context)) {
+      _stopFollowTicker();
+    }
     if (_returningToBottom && AppMotion.reduce(context)) {
       _cancelReturnToBottom(stopScroll: true);
       _followTail = true;
@@ -176,8 +191,13 @@ class _ChatTranscriptState extends State<ChatTranscript> {
         oldWidget.onRegenerate != widget.onRegenerate;
 
     if (conversationChanged) {
+      _stopFollowTicker();
       _cancelReturnToBottom();
       _messageCache.clear();
+      _knownMessageIds
+        ..clear()
+        ..addAll(widget.messages.map((m) => m.id));
+      _newlySentUserIds.clear();
       _readingAnchor = null;
       _followTail = true;
       _userScrolling = false;
@@ -185,6 +205,13 @@ class _ChatTranscriptState extends State<ChatTranscript> {
       _scrollingTowardLatest = false;
       _dragStartPixels = null;
       _draggedAway = false;
+    } else if (!identical(oldWidget.messages, widget.messages)) {
+      // 同会话新发出的用户消息启用 420ms 标准弹簧抬升入场，历史消息不重播。
+      for (final m in widget.messages) {
+        if (_knownMessageIds.add(m.id) && m.role == ChatRole.user) {
+          _newlySentUserIds.add(m.id);
+        }
+      }
     }
 
     if (inputsChanged) {
@@ -216,13 +243,87 @@ class _ChatTranscriptState extends State<ChatTranscript> {
         oldWidget.topPadding != widget.topPadding ||
         oldWidget.bottomPadding != widget.bottomPadding) {
       if (_followTail || _readingAnchor != null) {
-        _scheduleReconcile();
+        if (_shouldUseSmoothFollow) {
+          _ensureFollowTicker();
+        } else {
+          _scheduleReconcile();
+        }
+      }
+    }
+    if (!widget.isGenerating) {
+      _stopFollowTicker();
+    }
+  }
+
+  bool get _shouldUseSmoothFollow =>
+      mounted &&
+      widget.isGenerating &&
+      _followTail &&
+      !_userScrolling &&
+      !_returningToBottom &&
+      _readingAnchor == null &&
+      !AppMotion.reduce(context) &&
+      TickerMode.valuesOf(context).enabled;
+
+  void _ensureFollowTicker() {
+    if (!_shouldUseSmoothFollow) {
+      _stopFollowTicker();
+      return;
+    }
+    _followIdleFrames = 0;
+    _followTicker ??= createTicker(_onFollowTick);
+    if (!_followTicker!.isActive) {
+      _followLastElapsed = null;
+      _followTicker!.start();
+    }
+  }
+
+  void _stopFollowTicker() {
+    _followTicker?.stop();
+    _followLastElapsed = null;
+    _followIdleFrames = 0;
+  }
+
+  /// 对齐交互原型 `followStep`：内容沿弹簧长高或折展时按帧平滑插值贴底，不跳帧。
+  void _onFollowTick(Duration elapsed) {
+    if (!_shouldUseSmoothFollow || !_scrollController.hasClients) {
+      _stopFollowTicker();
+      return;
+    }
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions) return;
+    final dtSec = _followLastElapsed == null
+        ? (1 / 60)
+        : ((elapsed - _followLastElapsed!).inMicroseconds / 1000000.0).clamp(
+            0.001,
+            0.05,
+          );
+    _followLastElapsed = elapsed;
+
+    final diff = position.maxScrollExtent - position.pixels;
+    if (diff.abs() > 0.5) {
+      _followIdleFrames = 0;
+      final factor = 1.0 - math.pow(1.0 - 0.22, dtSec * 60.0);
+      final step = diff.abs() < 2.0 ? diff : diff * factor;
+      final target = (position.pixels + step).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      _programmaticScroll = true;
+      _scrollController.jumpTo(target);
+      _programmaticScroll = false;
+      _syncReturnButton(position);
+    } else {
+      _followIdleFrames++;
+      if (_followIdleFrames >= 4) {
+        _stopFollowTicker();
       }
     }
   }
 
   @override
   void dispose() {
+    _followTicker?.dispose();
     widget.extraTopPaddingListenable?.removeListener(_onDynamicPaddingChanged);
     widget.bottomPaddingListenable?.removeListener(_onDynamicPaddingChanged);
     _scrollController.dispose();
@@ -423,11 +524,15 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     required Future<void> Function()? onRegenerate,
   }) {
     final isError = showFailure && message.status == MessageStatus.failed;
+    final hasTools = message.parts.any(
+      (part) => part is ToolCallPart || part is IncompleteToolCallPart,
+    );
     final canVirtualize =
         message is! ChatRetryMessage &&
         message.role == ChatRole.assistant &&
         !isRunning &&
         !isError &&
+        !hasTools &&
         message.status != MessageStatus.streaming &&
         messageTextLength(message) >
             ChatMarkdownBlocks.virtualizeThresholdChars;
@@ -525,6 +630,9 @@ class _ChatTranscriptState extends State<ChatTranscript> {
           attachments: widget.attachments,
           isRunning: isRunning,
           showFailure: showFailure,
+          animateUserEntrance:
+              message.role == ChatRole.user &&
+              _newlySentUserIds.contains(message.id),
           onRegenerate: onRegenerate,
         ),
       ),
@@ -592,6 +700,7 @@ class _ChatTranscriptState extends State<ChatTranscript> {
   }
 
   bool _onContentExpansion(ContentExpansionNotification notification) {
+    _stopFollowTicker();
     _cancelReturnToBottom(stopScroll: true);
     _followTail = false;
     _userScrolling = false;
@@ -619,6 +728,7 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     }
     var needsReconcile = false;
     if (notification is ScrollStartNotification) {
+      _stopFollowTicker();
       _readingAnchor = null;
       _userScrolling = true;
       _followTail = false;
@@ -627,6 +737,7 @@ class _ChatTranscriptState extends State<ChatTranscript> {
       _draggedAway = false;
     } else if (notification is UserScrollNotification &&
         notification.direction != ScrollDirection.idle) {
+      _stopFollowTicker();
       _readingAnchor = null;
       _userScrolling = true;
       _followTail = false;
@@ -655,7 +766,13 @@ class _ChatTranscriptState extends State<ChatTranscript> {
       needsReconcile = _followTail && metrics.extentAfter > 0.5;
     }
     _syncReturnButton(notification.metrics);
-    if (needsReconcile) _scheduleReconcile();
+    if (needsReconcile) {
+      if (_shouldUseSmoothFollow) {
+        _ensureFollowTicker();
+      } else {
+        _scheduleReconcile();
+      }
+    }
     return false;
   }
 
@@ -842,21 +959,26 @@ class _ChatTranscriptState extends State<ChatTranscript> {
           children: [
             NotificationListener<SizeChangedLayoutNotification>(
               onNotification: (_) {
-                if (_followTail || _readingAnchor != null) {
+                if (_shouldUseSmoothFollow) {
+                  _ensureFollowTicker();
+                } else if (_followTail || _readingAnchor != null) {
                   _scheduleReconcile();
                 }
                 return false;
               },
               child: NotificationListener<ScrollMetricsNotification>(
                 onNotification: (notification) {
-                  if (notification.depth == 0 &&
-                      (_followTail ||
-                          _readingAnchor != null ||
-                          (_tailAnchored &&
-                              notification.metrics.minScrollExtent >= -0.5) ||
-                          _shouldShowReturnButton(notification.metrics) !=
-                              _showReturnToBottom)) {
-                    _scheduleReconcile();
+                  if (notification.depth == 0) {
+                    if (_shouldUseSmoothFollow) {
+                      _ensureFollowTicker();
+                    } else if (_followTail ||
+                        _readingAnchor != null ||
+                        (_tailAnchored &&
+                            notification.metrics.minScrollExtent >= -0.5) ||
+                        _shouldShowReturnButton(notification.metrics) !=
+                            _showReturnToBottom) {
+                      _scheduleReconcile();
+                    }
                   }
                   return false;
                 },

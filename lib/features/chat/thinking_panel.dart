@@ -1,15 +1,22 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-import '../../../core/theme/app_radius.dart';
-import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/app_expansion.dart';
-import '../../../core/widgets/content_expansion_notification.dart';
-import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_radius.dart';
+import '../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/app_expansion.dart';
+import '../../core/widgets/content_expansion_notification.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
+import 'choreography_primitives.dart';
 
-/// 巧月思考行：高 36dp、透明底直落画布；进行中呈微光茜字，完成后呈次要灰字并可展开。
+/// 巧月思考行（对标交互原型 `.r-think` + `.tp` 三行滚动预览窗 + `.rsn` 行内全文）。
+///
+/// 输入：思考正文 [reasoning]、是否流式 [streaming]、起止计时与紧凑模式开关 [compact]。
+/// 输出：进行中展示微光「思考中… X.X 秒」与自动平滑上滚的 3 行预览窗（顶缘渐隐）；
+/// 完成后预览窗按 460ms 临界阻尼收起，点按标题行可在原位展开全文。
 class ThinkingPanel extends StatefulWidget {
   const ThinkingPanel({
     required this.reasoning,
@@ -18,11 +25,15 @@ class ThinkingPanel extends StatefulWidget {
     this.duration,
     this.startedAt,
     this.grouped = false,
+    this.compact = false,
   });
 
   final String reasoning;
   final bool streaming;
   final bool grouped;
+
+  /// 段内紧凑思考行模式（高 28dp、12px 字号，对应原型 `.r-think`）。
+  final bool compact;
   final Duration? duration;
   final DateTime? startedAt;
 
@@ -120,6 +131,7 @@ class _ThinkingPanelState extends State<ThinkingPanel>
     final running =
         widget.streaming &&
         widget.startedAt != null &&
+        !AppMotion.reduce(context) &&
         TickerMode.valuesOf(context).enabled;
     if (!running) {
       _ticker?.cancel();
@@ -154,13 +166,18 @@ class _ThinkingPanelState extends State<ThinkingPanel>
       if (started == null) return '思考中…';
       final elapsed =
           (widget.duration ?? Duration.zero) + now.difference(started);
-      return '思考中… ${_formatDuration(elapsed)}';
+      return '思考中… ${_formatLiveDuration(elapsed)}';
     }
     final duration = widget.duration;
-    return duration == null ? '已思考' : '已思考 ${_formatDuration(duration)}';
+    if (duration == null) return '已思考';
+    if (widget.compact) {
+      final sec = math.max(1, (duration.inMilliseconds / 1000).round());
+      return '已思考 $sec 秒';
+    }
+    return '已思考 ${_formatLiveDuration(duration)}';
   }
 
-  static String _formatDuration(Duration duration) {
+  static String _formatLiveDuration(Duration duration) {
     final seconds = duration.isNegative
         ? 0.0
         : duration.inMilliseconds / Duration.millisecondsPerSecond;
@@ -171,13 +188,28 @@ class _ThinkingPanelState extends State<ThinkingPanel>
   Widget build(BuildContext context) {
     super.build(context);
     final qy = context.qy;
+    final reduced = AppMotion.reduce(context);
+    final compact = widget.compact;
+    final headerHeight = compact ? 28.0 : 36.0;
+    final fontSize = compact ? 12.0 : 13.0;
+    final lineHeight = compact ? 18.0 : 20.0;
+
     final labelStyle = TextStyle(
-      fontSize: 13,
-      height: 20 / 13,
-      fontWeight: widget.streaming ? FontWeight.w500 : FontWeight.w400,
+      fontSize: fontSize,
+      height: lineHeight / fontSize,
+      fontWeight: widget.streaming && !compact
+          ? FontWeight.w500
+          : FontWeight.w400,
       color: widget.streaming ? qy.accent : qy.ink2,
       fontFeatures: QiaoyueTypography.tabularFeatures,
     );
+
+    final showLivePeek =
+        widget.streaming &&
+        !_expanded &&
+        !_userToggled &&
+        widget.reasoning.isNotEmpty;
+    final showArrow = !(widget.streaming && compact);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -191,9 +223,9 @@ class _ThinkingPanelState extends State<ThinkingPanel>
             borderRadius: AppRadius.tagAll,
             onTap: _toggle,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 36),
+              constraints: BoxConstraints(minHeight: headerHeight),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: EdgeInsets.symmetric(vertical: compact ? 4 : 6),
                 child: Row(
                   children: [
                     Expanded(
@@ -208,9 +240,16 @@ class _ThinkingPanelState extends State<ThinkingPanel>
                       ),
                     ),
                     const SizedBox(width: 8),
-                    AppExpansionArrow(
-                      expanded: _expanded,
-                      color: widget.streaming ? qy.accent : qy.ink2,
+                    AnimatedOpacity(
+                      opacity: showArrow ? 1 : 0,
+                      duration: reduced
+                          ? Duration.zero
+                          : AppMotion.lineColorFade,
+                      child: AppExpansionArrow(
+                        expanded: _expanded,
+                        color: widget.streaming ? qy.accent : qy.ink2,
+                        size: compact ? 14 : 16,
+                      ),
                     ),
                   ],
                 ),
@@ -218,16 +257,19 @@ class _ThinkingPanelState extends State<ThinkingPanel>
             ),
           ),
         ),
-        AppExpansionBody(
+        QiaoyueCollapsible.thinkingPreview(
+          expanded: showLivePeek,
+          builder: (context) => LiveThinkingWindow(
+            key: const ValueKey('thinking-live-window'),
+            text: widget.reasoning,
+            streaming: widget.streaming,
+          ),
+        ),
+        QiaoyueCollapsible.toolBody(
           expanded: _expanded,
           builder: (context) => Padding(
             padding: const EdgeInsets.only(top: 2, bottom: 8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: qy.code,
-                borderRadius: AppRadius.innerAll,
-              ),
+            child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: _maxContentHeight),
               child: NotificationListener<ScrollNotification>(
                 onNotification: _onInnerScroll,
@@ -237,8 +279,8 @@ class _ThinkingPanelState extends State<ThinkingPanel>
                   child: Text(
                     _renderedReasoning,
                     style: TextStyle(
-                      fontSize: 13,
-                      height: 20 / 13,
+                      fontSize: 12,
+                      height: 19 / 12,
                       color: qy.ink2,
                     ),
                   ),

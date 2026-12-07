@@ -21,11 +21,34 @@ abstract final class AppMotion {
   static const snackFadeOut = Duration(milliseconds: 160);
   static const expansionOpen = Duration(milliseconds: 280);
   static const expansionClose = Duration(milliseconds: 280);
-  static const chevronBounce = Duration(milliseconds: 360);
+  static const chevronBounce = Duration(milliseconds: 280);
   static const toggleBounce = Duration(milliseconds: 420);
   static const snapDuration = Duration(milliseconds: 280);
   static const pageOpen = Duration(milliseconds: 340);
   static const pageClose = Duration(milliseconds: 280);
+
+  // 消息编排专用时长（对齐相月消息编排交互原型）。
+  static const userMsgIn = Duration(milliseconds: 420);
+  static const rowGrow = Duration(milliseconds: 340);
+  static const rowRise = Duration(milliseconds: 380);
+  static const knotMorph = Duration(milliseconds: 320);
+  static const sectionFold = Duration(milliseconds: 440);
+  static const sectionFoldFade = Duration(milliseconds: 260);
+  static const collapseSub = Duration(milliseconds: 320);
+  static const collapseSubFade = Duration(milliseconds: 200);
+  static const thinkingPreviewCollapse = Duration(milliseconds: 460);
+  static const thinkingPreviewFade = Duration(milliseconds: 320);
+  static const toolCardBody = Duration(milliseconds: 360);
+  static const toolCardBodyFade = Duration(milliseconds: 220);
+  static const stitchIn = Duration(milliseconds: 360);
+  static const stitchBaseDelay = Duration(milliseconds: 80);
+  static const stitchStaggerStep = Duration(milliseconds: 28);
+  static const chipIn = Duration(milliseconds: 420);
+  static const tokenFade = Duration(milliseconds: 320);
+  static const termLineFade = Duration(milliseconds: 260);
+  static const codeLineFade = Duration(milliseconds: 220);
+  static const emptyExit = Duration(milliseconds: 380);
+  static const emptyExitFade = Duration(milliseconds: 240);
 
   static const contentRise = Duration(milliseconds: 300);
   static const emptyRise = Duration(milliseconds: 360);
@@ -35,7 +58,7 @@ abstract final class AppMotion {
   static const contentRiseDelay = Duration(milliseconds: 30);
   static const topLineDelay = Duration(milliseconds: 60);
   static const lineGrow = Duration(milliseconds: 190);
-  static const lineColorFade = Duration(milliseconds: 300);
+  static const lineColorFade = Duration(milliseconds: 200);
   static const failShake = Duration(milliseconds: 360);
   static const failShakeDelay = Duration(milliseconds: 80);
 
@@ -102,8 +125,8 @@ abstract final class AppMotion {
     durationSeconds: 0.42,
   );
   static final Curve chevronCurve = QiaoyueSpringCurve(
-    bounceSpring,
-    durationSeconds: 0.36,
+    criticalSpring,
+    durationSeconds: 0.28,
   );
   static final Curve snapCurve = QiaoyueSpringCurve(
     snapSpring,
@@ -116,6 +139,42 @@ abstract final class AppMotion {
   static final Curve criticalFastCurve = QiaoyueSpringCurve(
     criticalSpring,
     durationSeconds: 0.24,
+  );
+  static final Curve userMsgCurve = QiaoyueSpringCurve(
+    standardSpring,
+    durationSeconds: 0.42,
+  );
+  static final Curve rowGrowCurve = QiaoyueSpringCurve(
+    criticalSpring,
+    durationSeconds: 0.34,
+  );
+  static final Curve rowRiseCurve = QiaoyueSpringCurve(
+    standardSpring,
+    durationSeconds: 0.38,
+  );
+  static final Curve knotMorphCurve = QiaoyueSpringCurve(
+    standardSpring,
+    durationSeconds: 0.32,
+  );
+  static final Curve sectionFoldCurve = QiaoyueSpringCurve(
+    criticalSpring,
+    durationSeconds: 0.44,
+  );
+  static final Curve collapseSubCurve = QiaoyueSpringCurve(
+    criticalSpring,
+    durationSeconds: 0.32,
+  );
+  static final Curve thinkingPreviewCurve = QiaoyueSpringCurve(
+    criticalSpring,
+    durationSeconds: 0.46,
+  );
+  static final Curve toolCardBodyCurve = QiaoyueSpringCurve(
+    criticalSpring,
+    durationSeconds: 0.36,
+  );
+  static final Curve stitchInCurve = QiaoyueSpringCurve(
+    bounceSpring,
+    durationSeconds: 0.36,
   );
 
   /// 线生长与丝线路径绘制缓出曲线（Prototype `--out`: cubic-bezier(.2,.9,.25,1)）。
