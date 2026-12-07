@@ -558,30 +558,35 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
       );
     }
 
-    Widget painted = CustomPaint(
-      painter: _QiaoyueThreadPainter(
-        qy: qy,
-        repaint: paintRepaint,
-        centerX: widget.centerX,
-        topLine: widget.topLine,
-        fromTopLine: _fromTopLine,
-        bottomLine: widget.bottomLine,
-        fromBottomLine: _fromBottomLine,
-        knot: widget.knot,
-        fromKnot: _fromKnot,
-        baseKnotY: widget.knotY,
-        fromKnotY: _fromKnotY,
-        toKnotY: _toKnotY,
-        stacked: widget.stacked,
-        breathe: _breathe,
-        entrance: _entrance,
-        morph: _morph,
-        lineFade: _lineFade,
-        stackPop: _stackPop,
-        failShake: _failShake,
-        reduced: _reduced,
+    // 撑满可用宽度：避免 growHeightOnEntrance 的 Align 放松宽度约束后，
+    // 短正文或结尾操作栏等窄子项被缩窄并带动左侧丝线偏离轨道。
+    Widget painted = SizedBox(
+      width: double.infinity,
+      child: CustomPaint(
+        painter: _QiaoyueThreadPainter(
+          qy: qy,
+          repaint: paintRepaint,
+          centerX: widget.centerX,
+          topLine: widget.topLine,
+          fromTopLine: _fromTopLine,
+          bottomLine: widget.bottomLine,
+          fromBottomLine: _fromBottomLine,
+          knot: widget.knot,
+          fromKnot: _fromKnot,
+          baseKnotY: widget.knotY,
+          fromKnotY: _fromKnotY,
+          toKnotY: _toKnotY,
+          stacked: widget.stacked,
+          breathe: _breathe,
+          entrance: _entrance,
+          morph: _morph,
+          lineFade: _lineFade,
+          stackPop: _stackPop,
+          failShake: _failShake,
+          reduced: _reduced,
+        ),
+        child: content,
       ),
-      child: content,
     );
 
     if (_entrance != null && widget.growHeightOnEntrance && !_reduced) {
@@ -600,7 +605,7 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
           return ClipRect(
             clipBehavior: heightFactor >= 0.999 ? Clip.none : Clip.hardEdge,
             child: Align(
-              alignment: Alignment.topCenter,
+              alignment: AlignmentDirectional.topStart,
               heightFactor: heightFactor,
               child: child,
             ),
