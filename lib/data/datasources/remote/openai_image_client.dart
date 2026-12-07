@@ -83,7 +83,7 @@ class OpenAiImageClient {
         'cancelled' => const CancelledFailure('Image generation cancelled'),
         'timeout' => const OperationFailure('图像生成超时，请重试'),
         'responseTooLarge' => const OperationFailure('图像生成响应超过大小上限'),
-        _ => const OperationFailure('图像下载失败，服务商需返回图片数据或公网地址'),
+        _ => const OperationFailure('图像下载失败，服务商需返回图片数据或有效地址'),
       };
     } on DioException catch (error) {
       throw switch (error.type) {

@@ -35,12 +35,12 @@
 
 搜索 API key 仅经 `SecureKeyStorage` 的 `web_search_secret_` 命名空间存取；普通配置和运行快照只保存版本引用。修改密钥创建新引用，旧运行继续使用原连接与原引用，不把新密钥发送到旧 endpoint。旧引用保留到服务删除；清除当前密钥、停用或删除服务阻止后续调用。删除先标记撤权，再清理所有密钥引用，失败可重试。配置保存失败回滚新凭据，不宣布保存成功。
 
-provider 请求禁止自动重定向，不安装包含 URL、请求头或正文的日志拦截器。错误仅包含固定文案和状态分类。`web_fetch` 每跳检查 DNS 的全部地址，拒绝本机、私网、保留地址和内嵌凭据，并固定实际连接 IP；TLS 仍校验原始 hostname。重定向重新检查，最多 5 次，不转发 Cookie 或鉴权信息。
+provider 请求禁止自动重定向，不安装包含 URL、请求头或正文的日志拦截器。错误仅包含固定文案和状态分类。`web_fetch` 每跳校验 HTTP(S) URL 并拒绝内嵌凭据，不限制目标地址的公网或私网范围，按默认网络连接与系统/环境代理配置发起请求；TLS 正常校验目标 hostname。重定向重新校验 URL，最多 5 次，不转发 Cookie 或鉴权信息。
 
 ## 代码位置
 
 - `lib/data/models/web_search_settings.dart`、`web_search_result.dart`：非敏感配置、请求结果数据。
 - `lib/data/repositories/web_search_repository.dart`：配置提交、凭据引用、提供方选择、多查询执行与撤权。
-- `lib/data/datasources/remote/web_search/`、`web_fetch_client.dart`、`web_page_text.dart`：协议传输、提供方映射、安全读取与正文提取。
+- `lib/data/datasources/remote/web_search/`、`web_fetch_client.dart`、`web_page_text.dart`：协议传输、提供方映射、网页读取与正文提取。
 - `lib/features/web_search/`：Riverpod 状态、设置表单、模型工具和结果展示。
 - `RunConfiguration.webSearch`：运行创建时固定搜索配置；旧运行没有此字段时不自动增加 web 工具。
