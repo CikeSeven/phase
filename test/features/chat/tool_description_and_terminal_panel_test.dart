@@ -277,10 +277,13 @@ void main() {
       await tester.tap(toggle);
       await tester.pumpAndSettle();
 
-      expect(
-        controller.offset,
-        closeTo(controller.position.maxScrollExtent, 1.0),
-      );
+      // 卡片体收起时不保留状态（maintainState: false），重新展开是新挂载的滚动视图，
+      // 需重新读取它的控制器。
+      final reopened = tester
+          .widget<SingleChildScrollView>(outputScroll)
+          .controller!;
+      expect(reopened.position.maxScrollExtent, greaterThan(100));
+      expect(reopened.offset, closeTo(reopened.position.maxScrollExtent, 1.0));
       expect(tester.takeException(), isNull);
     });
 
