@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
+import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/error/failure.dart';
@@ -83,7 +84,12 @@ class PlatformAttachmentPicker implements AttachmentPicker {
 
   @override
   Future<List<Attachment>> pickImages() async {
-    final picked = await _imagePicker.pickMultipleMedia();
+    final List<XFile> picked;
+    try {
+      picked = await _imagePicker.pickMultipleMedia();
+    } on PlatformException catch (error) {
+      throw OperationFailure(_pickerErrorMessage(error, fallback: '无法选择图片或视频'));
+    }
     final results = <Attachment>[];
     for (final file in picked) {
       final mime =
@@ -102,20 +108,62 @@ class PlatformAttachmentPicker implements AttachmentPicker {
 
   @override
   Future<Attachment?> pickCameraImage() async {
-    final picked = await _imagePicker.pickImage(source: ImageSource.camera);
+    final XFile? picked;
+    try {
+      picked = await _imagePicker.pickImage(source: ImageSource.camera);
+    } on PlatformException catch (error) {
+      throw OperationFailure(_pickerErrorMessage(error, fallback: '无法打开相机拍照'));
+    }
     return picked == null ? null : await _saveImage(picked);
   }
 
   Future<Attachment> _saveImage(XFile file) async {
-    final bytes = await file.readAsBytes();
-    final mime = lookupMimeType(file.name, headerBytes: bytes) ?? 'image/jpeg';
+    final Uint8List bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } on FileSystemException {
+      throw OperationFailure('无法读取所选图片：${file.name}');
+    }
+    final mime =
+        file.mimeType ??
+        lookupMimeType(file.name, headerBytes: bytes) ??
+        'image/jpeg';
     final processed = await _processor.process(bytes, mime);
     return _storage.save(
-      name: file.name,
+      name: _normalizeImageFileName(file.name, processed.mimeType),
       mimeType: processed.mimeType,
       kind: AttachmentKind.image,
       bytes: processed.bytes,
     );
+  }
+
+  static String _pickerErrorMessage(
+    PlatformException error, {
+    required String fallback,
+  }) {
+    return switch (error.code) {
+      'camera_access_denied' => '未获得相机权限，请在系统设置中开启后重试',
+      'photo_access_denied' => '未获得相册权限，请在系统设置中开启后重试',
+      'already_active' => '选择器正在打开，请稍候',
+      _ => error.message?.trim().isNotEmpty == true ? error.message! : fallback,
+    };
+  }
+
+  static String _normalizeImageFileName(String name, String mimeType) {
+    final base = p.basename(name).trim();
+    final safeBase = base.isEmpty || base == '.' || base == '..'
+        ? 'image'
+        : base;
+    final ext = p.extension(safeBase).toLowerCase();
+    final stem = safeBase.substring(0, safeBase.length - ext.length);
+    final safeStem = stem.isEmpty ? 'image' : stem;
+    return switch (mimeType) {
+      'image/jpeg' =>
+        ext == '.jpg' || ext == '.jpeg' ? safeBase : '$safeStem.jpg',
+      'image/png' => ext == '.png' ? safeBase : '$safeStem.png',
+      'image/gif' => ext == '.gif' ? safeBase : '$safeStem.gif',
+      _ => safeBase,
+    };
   }
 
   Future<Attachment> _saveVideo(XFile file, String mime) async {
