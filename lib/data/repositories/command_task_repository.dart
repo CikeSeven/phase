@@ -120,12 +120,23 @@ class CommandTaskRepository {
         for (final task in tasks)
           task.copyWith(completionDelivery: TaskCompletionDelivery.delivered),
       ];
+      final userStoppedCount = tasks
+          .where(
+            (task) =>
+                task.status == CommandTaskStatus.cancelled &&
+                task.stoppedBy == TaskStopSource.user,
+          )
+          .length;
+      final instruction = userStoppedCount == tasks.length
+          ? '这些后台命令已被用户手动停止。使用 task_output 可查看停止前的日志；按当前状态简洁确认或等待用户进一步指示。'
+          : userStoppedCount > 0
+          ? '这些后台命令已结束（其中 stoppedBy 为 user 的任务由用户手动停止）。使用 task_output 读取所需日志，根据各项终态继续处理或向用户说明当前状态。'
+          : '这些后台命令已结束。使用 task_output 读取所需日志，继续处理用户原请求；需要回复时说明实际成果或失败原因。';
       final notice = jsonEncode({
         'tasks': [
           for (final task in tasks) task.summary(includeCommand: false),
         ],
-        'instruction':
-            '这些后台命令已结束。使用 task_output 读取所需日志，继续处理用户原请求；需要回复时说明实际成果或失败原因。',
+        'instruction': instruction,
       });
       await conversations.appendMessage(
         ChatMessage(

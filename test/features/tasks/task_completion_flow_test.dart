@@ -301,23 +301,79 @@ void main() {
     },
   );
 
-  test(
-    'human stopping a task wakes AI but model stopping it does not',
-    () async {
-      final (h, driver, tasks) = await _setup();
-      await _launch(h);
-      h.provider.turns.add(textTurn('The task was stopped.'));
-      await tasks.stop(tasks.tasks.single.id);
-      await _until(
-        () =>
-            tasks.tasks.single.completionDelivery ==
-                TaskCompletionDelivery.delivered &&
-            !h.state().isConversationRunning(h.conversationId()!),
-      );
-      expect((await h.branch()).last.text, 'The task was stopped.');
-      expect(driver.calls, hasLength(1));
-    },
-  );
+  test('human stopping a task wakes AI with user stop source while model stop records model source', () async {
+    final (h, driver, tasks) = await _setup();
+    await _launch(h);
+    h.provider.turns.add(textTurn('The task was stopped.'));
+    final stopped = await tasks.stop(tasks.tasks.single.id);
+    expect(stopped.stoppedBy, TaskStopSource.user);
+    await _until(
+      () =>
+          tasks.tasks.single.completionDelivery ==
+              TaskCompletionDelivery.delivered &&
+          !h.state().isConversationRunning(h.conversationId()!),
+    );
+    final branch = await h.branch();
+    expect(branch.last.text, 'The task was stopped.');
+    final noticeText = branch
+        .expand((m) => m.parts.whereType<RuntimeContextPart>())
+        .where((p) => p.section == 'task_completion')
+        .single
+        .text;
+    expect(noticeText, contains('"stoppedBy":"user"'));
+    expect(noticeText, contains('已被用户手动停止'));
+    expect(driver.calls, hasLength(1));
+
+    // 混合批次：一个自然完成、一个用户手动停止，通知明确区分 stoppedBy
+    h.provider.turns.addAll([
+      toolTurn(
+        callId: 'mix-1',
+        toolName: 'shell',
+        arguments: jsonEncode({'command': 'sleep 1', 'background': true}),
+      ),
+      toolTurn(
+        callId: 'mix-2',
+        toolName: 'shell',
+        arguments: jsonEncode({'command': 'sleep 2', 'background': true}),
+      ),
+      textTurn('Mixed tasks started.'),
+    ]);
+    await h.controller().send('Start mixed tasks.');
+    final mixTasks = tasks.tasks
+        .where((t) => t.status.active)
+        .toList(growable: false);
+    expect(mixTasks, hasLength(2));
+
+    // 锁定会话忙碌态，使两条完成通知合并到同一次续答批次
+    final gate = StreamController<ChatChunk>();
+    h.provider.turns.add(gate.stream);
+    final busy = h.controller().send('Hold conversation.');
+    await _until(() => h.state().isConversationRunning(h.conversationId()!));
+
+    driver.processes[1].complete(exitCode: 0);
+    await _until(() => tasks.tasks.where((t) => t.status.active).length == 1);
+    final remaining = tasks.tasks.where((t) => t.status.active).single;
+    await tasks.stop(remaining.id);
+    await _until(
+      () => tasks.pendingCompletions(h.conversationId()!).length == 2,
+    );
+
+    h.provider.turns.add(textTurn('Mixed summary.'));
+    for (final event in await textTurn('Done holding.').toList()) {
+      gate.add(event);
+    }
+    await gate.close();
+    await busy;
+
+    await _until(() => !h.state().isConversationRunning(h.conversationId()!));
+    final latestNotice = (await h.branch())
+        .expand((m) => m.parts.whereType<RuntimeContextPart>())
+        .where((p) => p.section == 'task_completion')
+        .last
+        .text;
+    expect(latestNotice, contains('"stoppedBy":"user"'));
+    expect(latestNotice, contains('其中 stoppedBy 为 user 的任务由用户手动停止'));
+  });
 
   test(
     'stopping an AI run parks pending completions until explicit retry',
@@ -501,6 +557,7 @@ void main() {
       tasks.task(task.id).completionDelivery,
       TaskCompletionDelivery.suppressed,
     );
+    expect(tasks.task(task.id).stoppedBy, TaskStopSource.model);
     expect(h.provider.requests.length, before);
   });
 

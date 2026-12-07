@@ -64,6 +64,7 @@ class _LiveTask {
   LinuxProcess? process;
   WorkspaceLease? lease;
   bool stopRequested = false;
+  TaskStopSource? stopSource;
   bool finishing = false;
   bool dirty = false;
   bool recorded = false;
@@ -376,7 +377,7 @@ class CommandTaskController extends _$CommandTaskController {
         if (!live.finishing) rethrow;
       }
       if (live.stopRequested || cancellation.isCancelled || !ref.mounted) {
-        await stop(task.id);
+        await stop(task.id, stopSource: TaskStopSource.system);
         throw const ToolCancelled();
       }
       if (!live.finishing) {
@@ -388,7 +389,7 @@ class CommandTaskController extends _$CommandTaskController {
         _publish(task: live.snapshot);
       }
       if (live.stopRequested || cancellation.isCancelled || !ref.mounted) {
-        await stop(task.id);
+        await stop(task.id, stopSource: TaskStopSource.system);
         throw const ToolCancelled();
       }
       if (waitFor != null && waitFor > Duration.zero) {
@@ -415,6 +416,9 @@ class CommandTaskController extends _$CommandTaskController {
               ? CommandTaskStatus.cancelled
               : CommandTaskStatus.failed,
           finishedAt: DateTime.now(),
+          stoppedBy: error is ToolCancelled
+              ? (live.stopSource ?? TaskStopSource.system)
+              : null,
           error: error is ToolCancelled
               ? null
               : _failure(error, '任务启动失败').userMessage,
@@ -422,8 +426,7 @@ class CommandTaskController extends _$CommandTaskController {
         try {
           if (recorded) await _save(live);
         } finally {
-          await _release(live);
-          _publish(task: recorded ? live.task : null);
+          await _release(live, publish: recorded);
         }
       }
       rethrow;
@@ -467,7 +470,7 @@ class CommandTaskController extends _$CommandTaskController {
             live.task = live.task.copyWith(error: '任务日志保存失败，已请求停止');
             _publish(task: live.task, error: _failure(error, '任务日志保存失败'));
             try {
-              await stop(live.task.id);
+              await stop(live.task.id, stopSource: TaskStopSource.system);
             } on Failure catch (failure) {
               _publish(error: failure);
             }
@@ -494,6 +497,7 @@ class CommandTaskController extends _$CommandTaskController {
       exitCode: event.exitCode,
       signal: event.signal,
       finishedAt: DateTime.now(),
+      stoppedBy: status == CommandTaskStatus.cancelled ? live.stopSource : null,
       error: event.error == null ? null : '任务进程未返回完整结果',
       completionDelivery:
           live.task.notifyOnCompletion &&
@@ -509,12 +513,15 @@ class CommandTaskController extends _$CommandTaskController {
       live.task = live.task.copyWith(error: '任务终态未能保存，请重试刷新');
       _publish(error: _failure(error, '任务终态保存失败'));
     } finally {
-      await _release(live);
-      _publish(task: live.task, outputChanged: true);
+      await _release(live, publish: true, outputChanged: true);
     }
   }
 
-  Future<void> _release(_LiveTask live) async {
+  Future<void> _release(
+    _LiveTask live, {
+    bool publish = false,
+    bool outputChanged = false,
+  }) async {
     try {
       if (ref.mounted &&
           !_unsaved.containsKey(live.task.id) &&
@@ -531,6 +538,9 @@ class CommandTaskController extends _$CommandTaskController {
     } finally {
       live.lease?.close();
       _active.remove(live.task.id);
+      if (publish) {
+        _publish(task: live.task, outputChanged: outputChanged);
+      }
       if (!live.done.isCompleted) live.done.complete();
     }
   }
@@ -550,6 +560,7 @@ class CommandTaskController extends _$CommandTaskController {
     String id, {
     String? conversationId,
     bool modelInitiated = false,
+    TaskStopSource? stopSource,
   }) async {
     await initialize();
     task(id, conversationId: conversationId);
@@ -561,9 +572,15 @@ class CommandTaskController extends _$CommandTaskController {
       return task(id, conversationId: conversationId);
     }
     if (modelInitiated) live.suppressCompletion = true;
+    live.stopSource ??=
+        stopSource ??
+        (modelInitiated ? TaskStopSource.model : TaskStopSource.user);
     live.stopRequested = true;
     if (!live.finishing) {
-      live.task = live.task.copyWith(status: CommandTaskStatus.stopping);
+      live.task = live.task.copyWith(
+        status: CommandTaskStatus.stopping,
+        stoppedBy: live.stopSource,
+      );
       _publish(task: live.snapshot);
       final saving = live.recorded ? _save(live) : Future<void>.value();
       try {
@@ -579,7 +596,10 @@ class CommandTaskController extends _$CommandTaskController {
     return task(id, conversationId: conversationId);
   }
 
-  Future<void> stopAll({String? conversationId}) async {
+  Future<void> stopAll({
+    String? conversationId,
+    TaskStopSource stopSource = TaskStopSource.system,
+  }) async {
     await initialize();
     final ids = [
       for (final live in _active.values)
@@ -591,7 +611,7 @@ class CommandTaskController extends _$CommandTaskController {
     await Future.wait(
       ids.map((id) async {
         try {
-          await stop(id);
+          await stop(id, stopSource: stopSource);
         } catch (error) {
           failure ??= _failure(error, '部分任务未能停止');
         }
