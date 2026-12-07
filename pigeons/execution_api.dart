@@ -127,6 +127,7 @@ class ExecutionCapabilities {
     this.rootAvailable = false,
     this.shizukuAvailable = false,
     this.ignoringBatteryOptimizations = true,
+    this.overlayAllowed = false,
   });
   List<ExecutionAction> actions;
   bool notificationsAllowed;
@@ -138,6 +139,7 @@ class ExecutionCapabilities {
   bool rootAvailable;
   bool shizukuAvailable;
   bool ignoringBatteryOptimizations;
+  bool overlayAllowed;
 }
 
 class ExecutionSession {
@@ -190,6 +192,7 @@ enum PermissionScreen {
   allFilesAccess,
   batteryOptimization,
   autoStart,
+  overlay,
 }
 
 class ExecutionConfirmation {

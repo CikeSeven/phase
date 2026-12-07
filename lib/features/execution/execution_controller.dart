@@ -212,7 +212,9 @@ class ExecutionController extends _$ExecutionController {
       final capabilities = await ref
           .read(channelDriverProvider)
           .queryCapabilities();
-      if (!capabilities.accessibilityConnected ||
+      final canShowOverlay =
+          capabilities.accessibilityConnected || capabilities.overlayAllowed;
+      if (!canShowOverlay ||
           !capabilities.activityResumed ||
           !ref.mounted ||
           _stoppedRuns.contains(runId)) {

@@ -25,7 +25,10 @@ data class SwipeIndicatorSegment(val x1: Float, val y1: Float, val x2: Float, va
  * 3. 滑动：10dp 茜晕底层轨 + 2dp 茜色轨 + 方向箭头 + 5dp 起点实心点；
  * 4. 等你确认：2dp 茜色虚线框出目标控件 + 「将点击 / 将操作」胶囊，批准前不触碰。
  */
-class TouchIndicatorOverlay(private val context: Context) {
+class TouchIndicatorOverlay(
+    private val context: Context,
+    private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+) {
     private val manager = context.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private var canvasView: IndicatorCanvasView? = null
@@ -127,7 +130,7 @@ class TouchIndicatorOverlay(private val context: Context) {
         val layout = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            windowType,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -135,6 +138,7 @@ class TouchIndicatorOverlay(private val context: Context) {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            OverlayHost.resolveNonTouchableAlpha(context, windowType)?.let { alpha = it }
             if (Build.VERSION.SDK_INT >= 28) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }

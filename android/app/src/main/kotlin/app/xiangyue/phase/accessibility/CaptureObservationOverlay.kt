@@ -20,7 +20,10 @@ import android.view.WindowManager
  * - 4. 端详：取景框颜色平滑从 accent 退为 thread 留在四角，直到下一步动作让位或看图结束淡出。
  * - 减少动态效果：跳过扫线与缩放，直接静态显示四角 thread 取景框。
  */
-class CaptureObservationOverlay(private val context: Context) {
+class CaptureObservationOverlay(
+    private val context: Context,
+    private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+) {
     private val manager = context.getSystemService(WindowManager::class.java)
     private var view: ShutterView? = null
     private var sweepAnimator: ValueAnimator? = null
@@ -42,7 +45,7 @@ class CaptureObservationOverlay(private val context: Context) {
         val layout = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            windowType,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -50,6 +53,7 @@ class CaptureObservationOverlay(private val context: Context) {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            OverlayHost.resolveNonTouchableAlpha(context, windowType)?.let { alpha = it }
             if (Build.VERSION.SDK_INT >= 28) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }

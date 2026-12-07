@@ -149,6 +149,7 @@ enum PermissionScreen {
   allFilesAccess,
   batteryOptimization,
   autoStart,
+  overlay,
 }
 
 enum TaskPanelPhase {
@@ -508,6 +509,7 @@ class ExecutionCapabilities {
     this.rootAvailable = false,
     this.shizukuAvailable = false,
     this.ignoringBatteryOptimizations = true,
+    this.overlayAllowed = false,
   });
 
   List<ExecutionAction> actions;
@@ -530,6 +532,8 @@ class ExecutionCapabilities {
 
   bool ignoringBatteryOptimizations;
 
+  bool overlayAllowed;
+
   List<Object?> _toList() {
     return <Object?>[
       actions,
@@ -542,6 +546,7 @@ class ExecutionCapabilities {
       rootAvailable,
       shizukuAvailable,
       ignoringBatteryOptimizations,
+      overlayAllowed,
     ];
   }
 
@@ -562,6 +567,7 @@ class ExecutionCapabilities {
       rootAvailable: result[7]! as bool,
       shizukuAvailable: result[8]! as bool,
       ignoringBatteryOptimizations: result[9]! as bool,
+      overlayAllowed: result[10]! as bool,
     );
   }
 
@@ -586,7 +592,8 @@ class ExecutionCapabilities {
         _deepEquals(
           ignoringBatteryOptimizations,
           other.ignoringBatteryOptimizations,
-        );
+        ) &&
+        _deepEquals(overlayAllowed, other.overlayAllowed);
   }
 
   @override
@@ -595,7 +602,7 @@ class ExecutionCapabilities {
 
   @override
   String toString() {
-    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory, rootAvailable: $rootAvailable, shizukuAvailable: $shizukuAvailable, ignoringBatteryOptimizations: $ignoringBatteryOptimizations)';
+    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory, rootAvailable: $rootAvailable, shizukuAvailable: $shizukuAvailable, ignoringBatteryOptimizations: $ignoringBatteryOptimizations, overlayAllowed: $overlayAllowed)';
   }
 }
 

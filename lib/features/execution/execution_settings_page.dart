@@ -436,6 +436,27 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   : ('未授权', QiaoyuePillTone.warning),
             );
 
+            final overlayAllowed = capabilities?.overlayAllowed;
+            final (overlayLabel, overlayTone) = value.capabilities.when(
+              loading: () => ('读取中…', QiaoyuePillTone.neutral),
+              error: (_, _) => ('读取失败', QiaoyuePillTone.warning),
+              data: (caps) => caps.accessibilityConnected
+                  ? ('已就绪', QiaoyuePillTone.ready)
+                  : caps.overlayAllowed
+                  ? ('已授权', QiaoyuePillTone.ready)
+                  : hasPrivileged
+                  ? ('未授权', QiaoyuePillTone.warning)
+                  : ('可选', QiaoyuePillTone.neutral),
+            );
+
+            final overlaySubtitle = accessibilityGranted == true
+                ? '已通过无障碍服务免权限展示主屏悬浮线卡'
+                : overlayAllowed == true
+                ? '已授权 · Root / Shizuku 主屏任务无需无障碍即可展示悬浮线卡'
+                : hasPrivileged
+                ? 'Root / Shizuku 默认会自动授权；若被系统拦截，点此手动开启「显示在其他应用的上层」'
+                : '开启无障碍服务时免权限展示；仅用 Root / Shizuku 时需此权限（支持自动授权）';
+
             final storageGranted = capabilities?.storageAccessGranted;
             final (storageLabel, storageTone) = value.capabilities.when(
               loading: () => ('读取中…', QiaoyuePillTone.neutral),
@@ -542,8 +563,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       icon: LucideIcons.accessibility,
                       title: '无障碍服务',
                       subtitle: hasPrivileged && accessibilityGranted != true
-                          ? '当前由 ${hasRoot ? 'Root' : 'Shizuku'} 接管主屏操作；仅需悬浮任务条时开启'
-                          : '读取界面控件、点击和输入文字',
+                          ? '当前由 ${hasRoot ? 'Root' : 'Shizuku'} 接管主屏操作；悬浮线卡已支持免无障碍展示'
+                          : '读取界面控件、点击和输入文字，并免权限展示悬浮线卡',
                       showChevron: false,
                       trailing: Semantics(
                         key: const ValueKey('accessibility-permission-status'),
@@ -570,6 +591,29 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                               }
                             },
                     ),
+                    if (isAndroid)
+                      QiaoyueSettingsRow(
+                        icon: LucideIcons.pictureInPicture2,
+                        title: '悬浮任务窗',
+                        subtitle: overlaySubtitle,
+                        showChevron: false,
+                        trailing: Semantics(
+                          key: const ValueKey('overlay-permission-status'),
+                          liveRegion: true,
+                          child: QiaoyueStatusPill(
+                            label: overlayLabel,
+                            tone: overlayTone,
+                            showDot: overlayTone != QiaoyuePillTone.neutral,
+                          ),
+                        ),
+                        onTap: _busy
+                            ? null
+                            : () => _action(
+                                () => controller.openPermission(
+                                  PermissionScreen.overlay,
+                                ),
+                              ),
+                      ),
                     QiaoyueSettingsRow(
                       icon: LucideIcons.keyRound,
                       title: 'Root 模式',

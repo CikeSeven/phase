@@ -420,4 +420,17 @@ void main() {
     expect(await result, ToolDecision.expired);
     expect(stopped, 1);
   });
+
+  test('未开启无障碍但已授权应用悬浮窗时，showAvailablePanel 可挂载任务面板', () async {
+    driver
+      ..accessibilityConnected = false
+      ..overlayAllowed = false;
+    await controller.showAvailablePanel('run');
+    expect(driver.starts, isEmpty);
+
+    driver.overlayAllowed = true;
+    await controller.showAvailablePanel('run');
+    expect(driver.starts, ['run']);
+    expect(driver.deviceTasks, [true]);
+  });
 }

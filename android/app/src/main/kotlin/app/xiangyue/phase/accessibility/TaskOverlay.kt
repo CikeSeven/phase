@@ -3,6 +3,7 @@ package app.xiangyue.phase.accessibility
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -34,14 +35,17 @@ import kotlin.math.roundToInt
  * - 独立覆层协作：落点提示层（不可触摸）+ 截图观察收卷/取景框层（不可触摸）；
  * - 输入让行 & 拖动让行：用户打字或拖动时挂起排队中的屏幕动作。
  */
-class TaskOverlay(private val service: PhaseAccessibilityService) {
-    private val manager = service.getSystemService(WindowManager::class.java)
-    private val keyboard = service.getSystemService(InputMethodManager::class.java)
+class TaskOverlay(
+    private val context: Context,
+    private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+) {
+    private val manager = context.getSystemService(WindowManager::class.java)
+    private val keyboard = context.getSystemService(InputMethodManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
-    private val touchSlop = ViewConfiguration.get(service).scaledTouchSlop
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val layoutEngine = OverlayLayoutEngine()
-    val indicators = TouchIndicatorOverlay(service)
-    val captureEffect = CaptureObservationOverlay(service)
+    val indicators = TouchIndicatorOverlay(context, windowType)
+    val captureEffect = CaptureObservationOverlay(context, windowType)
 
     private var rootView: OverlayCardView? = null
     private var params: WindowManager.LayoutParams? = null
@@ -79,7 +83,7 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
     private var close: () -> Unit = {}
 
     val dark: Boolean
-        get() = darkOverride ?: (service.resources.configuration.uiMode and
+        get() = darkOverride ?: (context.resources.configuration.uiMode and
             Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
 
     /** 用户正在输入或拖动悬浮窗时，排队的屏幕动作等待交互空闲后再派发。 */
@@ -271,7 +275,7 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
     }
 
     private fun attach(model: OverlayCardModel, confirmChanged: Boolean) {
-        val card = OverlayCardView(service, object : OverlayCardView.Callbacks {
+        val card = OverlayCardView(context, object : OverlayCardView.Callbacks {
             override fun onOpenApp() { finishEditing(); open() }
             override fun onCollapse() { switchModeByUser(OverlayMode.PILL) }
             override fun onExpand() { switchModeByUser(OverlayMode.CARD) }
@@ -303,7 +307,7 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
         rootView = card
 
         params = WindowManager.LayoutParams(
-            dp(320), dp(180), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            dp(320), dp(180), windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
@@ -346,7 +350,7 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
         card.requestApplyInsets()
         if (returningFromCapture) {
             returningFromCapture = false
-            if (QiaoyueOverlayDrawables.animatorsEnabled(service)) {
+            if (QiaoyueOverlayDrawables.animatorsEnabled(context)) {
                 val startOffset = dp(8).toFloat()
                 card.alpha = 0f
                 card.translationY = startOffset
@@ -396,7 +400,7 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
         val card = rootView ?: return
         val model = precomputedModel ?: buildModel()
         val palette = QiaoyueOverlayPalette.of(dark)
-        val reduced = !QiaoyueOverlayDrawables.animatorsEnabled(service)
+        val reduced = !QiaoyueOverlayDrawables.animatorsEnabled(context)
 
         card.render(
             model = model,
@@ -480,7 +484,7 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
         motion?.cancel(); motion = null
         targetFrame = target
         val start = TaskPanelFrame(layout.x, layout.y, layout.width, layout.height)
-        val reduced = !QiaoyueOverlayDrawables.animatorsEnabled(service)
+        val reduced = !QiaoyueOverlayDrawables.animatorsEnabled(context)
         val effectiveDuration = if (reduced || spring == null) 0L else durationMs
 
         fun applyProgress(p: Float) {
@@ -774,5 +778,5 @@ class TaskOverlay(private val service: PhaseAccessibilityService) {
         return OverlayRect(left, top, right, bottom)
     }
 
-    private fun dp(value: Int): Int = (value * service.resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 }

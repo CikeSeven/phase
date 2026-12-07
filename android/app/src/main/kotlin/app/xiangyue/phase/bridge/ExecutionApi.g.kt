@@ -280,7 +280,8 @@ enum class PermissionScreen(val raw: Int) {
   APPLICATIONS(2),
   ALL_FILES_ACCESS(3),
   BATTERY_OPTIMIZATION(4),
-  AUTO_START(5);
+  AUTO_START(5),
+  OVERLAY(6);
 
   companion object {
     fun ofRaw(raw: Int): PermissionScreen? {
@@ -636,7 +637,8 @@ data class ExecutionCapabilities (
   val sharedExchangeDirectory: String? = null,
   val rootAvailable: Boolean,
   val shizukuAvailable: Boolean,
-  val ignoringBatteryOptimizations: Boolean
+  val ignoringBatteryOptimizations: Boolean,
+  val overlayAllowed: Boolean
 )
  {
   companion object {
@@ -651,7 +653,8 @@ data class ExecutionCapabilities (
       val rootAvailable = pigeonVar_list[7] as Boolean
       val shizukuAvailable = pigeonVar_list[8] as Boolean
       val ignoringBatteryOptimizations = pigeonVar_list[9] as Boolean
-      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot, sharedExchangeDirectory, rootAvailable, shizukuAvailable, ignoringBatteryOptimizations)
+      val overlayAllowed = pigeonVar_list[10] as Boolean
+      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot, sharedExchangeDirectory, rootAvailable, shizukuAvailable, ignoringBatteryOptimizations, overlayAllowed)
     }
   }
   fun toList(): List<Any?> {
@@ -666,6 +669,7 @@ data class ExecutionCapabilities (
       rootAvailable,
       shizukuAvailable,
       ignoringBatteryOptimizations,
+      overlayAllowed,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -676,7 +680,7 @@ data class ExecutionCapabilities (
       return true
     }
     val other = other as ExecutionCapabilities
-    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot) && ExecutionApiPigeonUtils.deepEquals(this.sharedExchangeDirectory, other.sharedExchangeDirectory) && ExecutionApiPigeonUtils.deepEquals(this.rootAvailable, other.rootAvailable) && ExecutionApiPigeonUtils.deepEquals(this.shizukuAvailable, other.shizukuAvailable) && ExecutionApiPigeonUtils.deepEquals(this.ignoringBatteryOptimizations, other.ignoringBatteryOptimizations)
+    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot) && ExecutionApiPigeonUtils.deepEquals(this.sharedExchangeDirectory, other.sharedExchangeDirectory) && ExecutionApiPigeonUtils.deepEquals(this.rootAvailable, other.rootAvailable) && ExecutionApiPigeonUtils.deepEquals(this.shizukuAvailable, other.shizukuAvailable) && ExecutionApiPigeonUtils.deepEquals(this.ignoringBatteryOptimizations, other.ignoringBatteryOptimizations) && ExecutionApiPigeonUtils.deepEquals(this.overlayAllowed, other.overlayAllowed)
   }
 
   override fun hashCode(): Int {
@@ -691,10 +695,11 @@ data class ExecutionCapabilities (
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.rootAvailable)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.shizukuAvailable)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.ignoringBatteryOptimizations)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.overlayAllowed)
     return result
   }
   override fun toString(): String {
-    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot, sharedExchangeDirectory=$sharedExchangeDirectory, rootAvailable=$rootAvailable, shizukuAvailable=$shizukuAvailable, ignoringBatteryOptimizations=$ignoringBatteryOptimizations)"
+    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot, sharedExchangeDirectory=$sharedExchangeDirectory, rootAvailable=$rootAvailable, shizukuAvailable=$shizukuAvailable, ignoringBatteryOptimizations=$ignoringBatteryOptimizations, overlayAllowed=$overlayAllowed)"
   }
 }
 

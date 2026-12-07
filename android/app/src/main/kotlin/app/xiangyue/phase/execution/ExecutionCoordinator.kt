@@ -3,10 +3,17 @@ package app.xiangyue.phase.execution
 import android.app.KeyguardManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
+import android.util.Log
 import app.xiangyue.phase.MainActivity
+import app.xiangyue.phase.accessibility.OverlayHost
 import app.xiangyue.phase.accessibility.OverlayLayoutEngine
+import app.xiangyue.phase.accessibility.OverlayPermissionManager
+import app.xiangyue.phase.accessibility.OverlayPermissionPolicy
 import app.xiangyue.phase.accessibility.OverlayRect
+import app.xiangyue.phase.accessibility.OverlayWindowMode
 import app.xiangyue.phase.accessibility.SwipeIndicatorSegment
+import app.xiangyue.phase.accessibility.TaskOverlay
 import app.xiangyue.phase.accessibility.TaskPanelSession
 import app.xiangyue.phase.vision.GestureStep
 import android.app.NotificationManager
@@ -42,8 +49,19 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private var deviceRunId: String? = null
     private var virtualDeviceActive = false
     private var activeMainScreenBackend: MainScreenBackend? = null
+    private var lastMainScreenPackage: String? = null
+    private data class CachedPrivilegedNode(val bounds: Rect, val label: String?)
+    private var privilegedSnapshotId: String? = null
+    private var privilegedNodes: Map<String, CachedPrivilegedNode> = emptyMap()
     private var launching = false
     private var overlaySuppressed = false
+    private val overlayPermissions = OverlayPermissionManager(context)
+    private val overlayHost = OverlayHost(
+        context = context,
+        permissions = overlayPermissions,
+        onConfigurationReset = { refreshOverlay() },
+        onScreenOff = { interruptDevice("locked") },
+    )
     private val panel = TaskPanelSession()
     private data class PanelSubmission(val sourceRunId: String, var nextRunId: String? = null, var cancelled: Boolean = false)
     private var panelSubmission: PanelSubmission? = null
@@ -149,12 +167,16 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             rootAvailable,
             shizukuAvailable,
             ignoringBatteryOptimizations,
+            overlayPermissions.canDrawOverlays(),
         )
     }
 
     fun setActivityResumed(value: Boolean) {
         resumed = value
-        if (value) clearConfirmation()
+        if (value) {
+            clearConfirmation()
+            requestPrivilegedOverlayGrantAsync()
+        }
         refreshOverlay()
         send { flutter.capabilityChanged(queryCapabilities()) }
     }
@@ -192,7 +214,10 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         if (fromPanel != null) fromPanel.nextRunId = runId
         if (existing == null) {
             tasks.begin(runId)
-            if (deviceRequested && fromPanel == null && deviceRunId == null) panel.clear()
+            if (deviceRequested && fromPanel == null && deviceRunId == null) {
+                panel.clear()
+                lastMainScreenPackage = null
+            }
         }
         val registeredSession = ExecutionSession(
             runId,
@@ -218,6 +243,10 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 endRun(runId); return HostReply(ChannelError.CANCELLED)
             }
             if (registeredSession.deviceTask) {
+                ensurePrivilegedOverlayReadyForRun()
+                if (fromPanel?.cancelled == true || !tasks.contains(runId)) {
+                    endRun(runId); return HostReply(ChannelError.CANCELLED)
+                }
                 deviceActive = true
                 deviceRunId = runId
                 panel.begin(runId)
@@ -254,6 +283,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             deviceRunId = null
             virtualDeviceActive = false
             activeMainScreenBackend = null
+            clearPrivilegedSnapshotCache()
             PhaseAccessibilityService.instance?.driver?.clear()
             PhaseAccessibilityService.instance?.visual?.clear()
         }
@@ -281,11 +311,17 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         if (deviceRunId == runId) {
             deviceActive = false
             deviceRunId = null
+            val stoppedBackend = activeMainScreenBackend
             activeMainScreenBackend = null
+            clearPrivilegedSnapshotCache()
             val (terminal, failTitle, failDetail) = when (reason) {
                 null, "panelMessage" -> Triple(TaskPanelTerminalState.STOPPED, null, null)
                 "locked" -> Triple(TaskPanelTerminalState.FAILED, "设备已锁屏", "屏幕锁定打断了操作，剩余步骤未执行，已完成的结果保留。回到相月可重试。")
-                "permissionRequired" -> Triple(TaskPanelTerminalState.FAILED, "无障碍授权已关闭", "无障碍服务中断，剩余步骤未执行。重新开启权限后回到相月可重试。")
+                "permissionRequired" -> if (stoppedBackend == MainScreenBackend.ACCESSIBILITY) {
+                    Triple(TaskPanelTerminalState.FAILED, "无障碍授权已关闭", "无障碍服务中断，剩余步骤未执行。重新开启权限后回到相月可重试。")
+                } else {
+                    Triple(TaskPanelTerminalState.FAILED, "执行授权已关闭", "设备操作权限中断，剩余步骤未执行。重新开启权限后回到相月可重试。")
+                }
                 "applicationUnavailable" -> Triple(TaskPanelTerminalState.FAILED, "目标应用不可用", "目标应用已退出或不可访问，剩余步骤未执行。回到相月可重试。")
                 else -> Triple(TaskPanelTerminalState.FAILED, "任务已中断", "任务通道中断，剩余步骤未执行，已完成的结果保留。回到相月可重试。")
             }
@@ -319,12 +355,12 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     }
 
     private fun enrichConfirmationTarget(value: ExecutionConfirmation): ExecutionConfirmation {
-        val driver = PhaseAccessibilityService.instance?.driver ?: return value
+        val driver = PhaseAccessibilityService.instance?.driver
         val args = value.arguments
         val snapshotId = args["snapshotId"] as? String
         val nodeId = args["nodeId"] as? String
         val cachedBounds = if (value.targetBounds == null && nodeId != null) {
-            driver.nodeBounds(snapshotId, nodeId)?.let {
+            resolveNodeBounds(snapshotId, nodeId)?.let {
                 listOf(it.left.toLong(), it.top.toLong(), it.right.toLong(), it.bottom.toLong())
             }
         } else {
@@ -333,8 +369,11 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         val cachedPoint = value.targetPoint ?: cachedBounds?.takeIf { it.size == 4 }?.let {
             listOf((it[0] + it[2]) / 2L, (it[1] + it[3]) / 2L)
         }
-        val cachedNodeLabel = value.targetNodeLabel ?: if (nodeId != null) driver.nodeLabel(snapshotId, nodeId) else null
-        val cachedPkg = value.targetPackageName ?: (args["packageName"] as? String) ?: driver.activePackage()
+        val cachedNodeLabel = value.targetNodeLabel ?: if (nodeId != null) resolveNodeLabel(snapshotId, nodeId) else null
+        val cachedPkg = value.targetPackageName
+            ?: (args["packageName"] as? String)
+            ?: driver?.activePackage()?.takeIf { it != context.packageName }
+            ?: lastMainScreenPackage?.takeIf { it != context.packageName }
         return value.copy(
             targetPackageName = cachedPkg,
             targetNodeLabel = cachedNodeLabel,
@@ -364,7 +403,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private suspend fun executeUi(request: ExecutionRequest, progress: suspend (ProgressKind, String) -> Unit): ExecutionResult = deviceQueue.withLock {
         virtualDeviceActive = false
         val accessibility = PhaseAccessibilityService.instance
-        accessibility?.overlay?.awaitInputIdle()
+        overlayHost.activeOrAttached()?.awaitInputIdle()
         currentCoroutineContext().ensureActive()
         if (!deviceActive || request.runId != deviceRunId) {
             return@withLock ExecutionResult(
@@ -386,22 +425,47 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             )
         }
         activeMainScreenBackend = backend
+        request.target.packageName?.takeIf { it.isNotBlank() && it != context.packageName }?.let {
+            lastMainScreenPackage = it
+        }
         if (backend == MainScreenBackend.ROOT || backend == MainScreenBackend.SHIZUKU) {
             val host = if (backend == MainScreenBackend.ROOT) rootDisplay else shizuku
             val needsCleanCapture = request.action in visualActions || request.action == ExecutionAction.OPEN_APP
             if (needsCleanCapture) {
                 overlaySuppressed = true
-                accessibility?.overlay?.hideForCapture()
+                overlayHost.activeOrAttached()?.hideForCapture()
                 if (request.action in visualActions) delay(16L)
+            } else if (request.action in setOf(ExecutionAction.CLICK_NODE, ExecutionAction.SCROLL, ExecutionAction.INPUT_TEXT)) {
+                val bounds = resolveNodeBounds(request.target.snapshotId, request.target.nodeId)
+                val activeOverlay = overlayHost.resolveActive()?.first
+                if (bounds != null && activeOverlay != null) {
+                    activeOverlay.avoidTargets(
+                        listOf(OverlayRect(bounds.left, bounds.top, bounds.right, bounds.bottom)),
+                    )
+                    showNodeActionIndicator(activeOverlay, request, bounds)
+                }
             }
             var capturedThumb: Bitmap? = null
             val privilegedResult = try {
                 host.executeMainScreen(
                     request,
-                    applicationExists = { target -> applications.get(target) != null },
+                    applicationExists = { target ->
+                        val app = applications.get(target)
+                        if (app != null && app.label.isNotBlank()) appLabelCache[target] = app.label
+                        app != null
+                    },
                     launchComponent = { target -> applications.launchIntent(target)?.component?.flattenToShortString() },
                     checkpoint = { tasks.checkpoint(request.runId, request.toolCallId, it) },
                 ).also { res ->
+                    if (res.status == ExecutionStatus.SUCCEEDED) {
+                        cachePrivilegedSnapshot(res.result["snapshot"])
+                        val observedPkg = (res.result["packageName"] as? String)
+                            ?: ((res.result["snapshot"] as? Map<*, *>)?.get("packageName") as? String)
+                            ?: ((res.result["screenshot"] as? Map<*, *>)?.get("packageName") as? String)
+                        observedPkg?.takeIf { it.isNotBlank() && it != context.packageName }?.let {
+                            lastMainScreenPackage = it
+                        }
+                    }
                     if (request.action in visualActions && res.status == ExecutionStatus.SUCCEEDED) {
                         val path = res.artifacts.firstOrNull()?.localPath
                         if (!path.isNullOrBlank()) {
@@ -412,8 +476,9 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             } finally {
                 launching = false
                 overlaySuppressed = false
-                if (capturedThumb != null || (request.action == ExecutionAction.CAPTURE_SCREEN && accessibility != null)) {
-                    accessibility?.overlay?.onCaptureCompleted(capturedThumb)
+                val activeOverlay = overlayHost.resolveActive()?.first
+                if (capturedThumb != null || (request.action == ExecutionAction.CAPTURE_SCREEN && activeOverlay != null)) {
+                    activeOverlay?.onCaptureCompleted(capturedThumb)
                 }
                 refreshOverlay()
             }
@@ -500,17 +565,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                         accessibility.overlay.avoidTargets(
                             listOf(OverlayRect(bounds.left, bounds.top, bounds.right, bounds.bottom)),
                         )
-                        val dark = accessibility.overlay.dark
-                        if (request.action == ExecutionAction.SCROLL) {
-                            val cx = bounds.exactCenterX()
-                            val span = (bounds.height() * 0.28f).coerceAtLeast(36f * context.resources.displayMetrics.density)
-                            val forward = request.arguments["direction"] == "forward"
-                            val y1 = if (forward) bounds.exactCenterY() + span else bounds.exactCenterY() - span
-                            val y2 = if (forward) bounds.exactCenterY() - span else bounds.exactCenterY() + span
-                            accessibility.overlay.indicators.showSwipe(cx, y1, cx, y2, dark)
-                        } else {
-                            accessibility.overlay.indicators.showTap(bounds.exactCenterX(), bounds.exactCenterY(), dark)
-                        }
+                        showNodeActionIndicator(accessibility.overlay, request, bounds)
                     }
                 }
                 // No implicit launch or switch: snapshot/package/window identity is checked by the driver.
@@ -572,6 +627,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     }
 
     private fun clearHandoffTarget() {
+        clearPrivilegedSnapshotCache()
         PhaseAccessibilityService.instance?.driver?.clear()
         PhaseAccessibilityService.instance?.visual?.clear()
     }
@@ -587,11 +643,11 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     }
 
     private fun submitFromPanel(runId: String, text: String) {
-        val accessibility = PhaseAccessibilityService.instance ?: return
+        val overlay = overlayHost.activeOrAttached() ?: return
         if (resumed || panel.runId != runId || panelSubmission != null ||
             context.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
             text.isBlank() || text.length > 16000) {
-            accessibility.overlay.inputFinished(text, "当前无法发送，请返回相月重试")
+            overlay.inputFinished(text, "当前无法发送，请返回相月重试")
             return
         }
         val submission = PanelSubmission(runId)
@@ -611,7 +667,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             if (panelSubmission !== submission) return@launch
             panelSubmission = null
             // An accepted message remains accepted even if its new run was immediately stopped.
-            accessibility.overlay.inputFinished(text, error)
+            (overlayHost.activeOrAttached() ?: overlay).inputFinished(text, error)
             refreshOverlay()
         }
     }
@@ -631,20 +687,27 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     }
 
     fun refreshOverlay() {
-        val service = PhaseAccessibilityService.instance ?: return
         val id = panel.runId
         val locked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         if (id == null || resumed || locked || (!deviceActive && !panel.finished) || overlaySuppressed || launching) {
-            service.overlay.hide(); return
+            overlayHost.hideAll()
+            return
         }
+        val resolved = overlayHost.resolveActive()
+        if (resolved == null) {
+            overlayHost.hideAll()
+            return
+        }
+        val (overlay, mode) = resolved
         val pending = confirmation
         val resolvedPkg = pending?.targetPackageName
             ?: panel.snapshot?.targetPackageName
-            ?: service.driver.activePackage()?.takeIf { it != context.packageName }
+            ?: PhaseAccessibilityService.instance?.driver?.activePackage()?.takeIf { it != context.packageName }
+            ?: lastMainScreenPackage?.takeIf { it != context.packageName }
         val resolvedAppName = panel.snapshot?.targetAppName
             ?: resolvedPkg?.let(::cachedAppLabel)
         try {
-            service.overlay.show(
+            overlay.show(
                 id, panel.snapshot, pending, panel.finished, panel.continuing, panelSubmission != null,
                 fallbackAppName = resolvedAppName,
                 fallbackPackageName = resolvedPkg,
@@ -654,18 +717,123 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 send = { text -> submitFromPanel(id, text) },
                 open = {
                     if (panel.runId == id) {
-                        if (panel.finished && panelSubmission == null && panel.dismiss(id)) service.overlay.dismiss()
-                        else service.overlay.hide()
+                        if (panel.finished && panelSubmission == null && panel.dismiss(id)) overlayHost.dismissAll()
+                        else overlayHost.hideAll()
                         context.startActivity(Intent(context, MainActivity::class.java).addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP))
                     }
                 },
-                close = { if (panelSubmission == null && panel.dismiss(id)) service.overlay.dismiss() },
+                close = { if (panelSubmission == null && panel.dismiss(id)) overlayHost.dismissAll() },
             )
-        } catch (_: Exception) {
-            service.overlay.hide()
-            if (deviceActive) stopFromSystem(id, "serviceStopped") else panel.clear()
+        } catch (error: Exception) {
+            Log.w("ExecutionCoordinator", "overlay show failed mode=$mode err=${error.javaClass.simpleName}")
+            overlay.hide()
+            if (mode == OverlayWindowMode.ACCESSIBILITY && activeMainScreenBackend == MainScreenBackend.ACCESSIBILITY) {
+                if (deviceActive) stopFromSystem(id, "serviceStopped") else panel.clear()
+            }
         }
+    }
+
+    private suspend fun ensurePrivilegedOverlayReadyForRun() {
+        val rootAvailable = rootDisplay.mainScreenAvailable()
+        val shizukuAvailable = shizuku.mainScreenAvailable()
+        if (!OverlayPermissionPolicy.shouldAttemptPrivilegedGrant(
+                accessibilityConnected = PhaseAccessibilityService.instance != null,
+                canDrawOverlays = overlayPermissions.canDrawOverlays(),
+                rootAvailable = rootAvailable,
+                shizukuAvailable = shizukuAvailable,
+            )
+        ) {
+            return
+        }
+        val granted = withTimeoutOrNull(2500L) {
+            overlayPermissions.ensureGrantedViaPrivileged(
+                rootAvailable = rootAvailable,
+                shizukuAvailable = shizukuAvailable,
+            )
+        } == true
+        if (granted) {
+            send { flutter.capabilityChanged(queryCapabilities()) }
+        }
+    }
+
+    private fun requestPrivilegedOverlayGrantAsync() {
+        val rootAvailable = rootDisplay.mainScreenAvailable()
+        val shizukuAvailable = shizuku.mainScreenAvailable()
+        if (!OverlayPermissionPolicy.shouldAttemptPrivilegedGrant(
+                accessibilityConnected = PhaseAccessibilityService.instance != null,
+                canDrawOverlays = overlayPermissions.canDrawOverlays(),
+                rootAvailable = rootAvailable,
+                shizukuAvailable = shizukuAvailable,
+            )
+        ) {
+            return
+        }
+        scope.launch {
+            val granted = overlayPermissions.ensureGrantedViaPrivileged(
+                rootAvailable = rootAvailable,
+                shizukuAvailable = shizukuAvailable,
+            )
+            if (granted) {
+                send { flutter.capabilityChanged(queryCapabilities()) }
+                refreshOverlay()
+            }
+        }
+    }
+
+    private fun showNodeActionIndicator(overlay: TaskOverlay, request: ExecutionRequest, bounds: Rect) {
+        val dark = overlay.dark
+        if (request.action == ExecutionAction.SCROLL) {
+            val cx = bounds.exactCenterX()
+            val span = (bounds.height() * 0.28f).coerceAtLeast(36f * context.resources.displayMetrics.density)
+            val forward = request.arguments["direction"] == "forward"
+            val y1 = if (forward) bounds.exactCenterY() + span else bounds.exactCenterY() - span
+            val y2 = if (forward) bounds.exactCenterY() - span else bounds.exactCenterY() + span
+            overlay.indicators.showSwipe(cx, y1, cx, y2, dark)
+        } else {
+            overlay.indicators.showTap(bounds.exactCenterX(), bounds.exactCenterY(), dark)
+        }
+    }
+
+    private fun cachePrivilegedSnapshot(rawSnapshot: Any?) {
+        val snapshot = rawSnapshot as? Map<*, *> ?: return
+        val snapshotId = snapshot["snapshotId"] as? String ?: return
+        val nodes = snapshot["nodes"] as? List<*> ?: return
+        val parsed = HashMap<String, CachedPrivilegedNode>(nodes.size)
+        for (entry in nodes) {
+            val node = entry as? Map<*, *> ?: continue
+            val id = node["id"] as? String ?: continue
+            val rawBounds = node["bounds"] as? List<*> ?: continue
+            if (rawBounds.size < 4) continue
+            val l = (rawBounds[0] as? Number)?.toInt() ?: continue
+            val t = (rawBounds[1] as? Number)?.toInt() ?: continue
+            val r = (rawBounds[2] as? Number)?.toInt() ?: continue
+            val b = (rawBounds[3] as? Number)?.toInt() ?: continue
+            val label = (node["text"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: (node["description"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            parsed[id] = CachedPrivilegedNode(Rect(l, t, r, b), label)
+        }
+        privilegedSnapshotId = snapshotId
+        privilegedNodes = parsed
+    }
+
+    private fun clearPrivilegedSnapshotCache() {
+        privilegedSnapshotId = null
+        privilegedNodes = emptyMap()
+    }
+
+    private fun resolveNodeBounds(snapshotId: String?, nodeId: String?): Rect? {
+        if (nodeId == null) return null
+        PhaseAccessibilityService.instance?.driver?.nodeBounds(snapshotId, nodeId)?.let { return it }
+        if (snapshotId != null && privilegedSnapshotId != null && snapshotId != privilegedSnapshotId) return null
+        return privilegedNodes[nodeId]?.bounds
+    }
+
+    private fun resolveNodeLabel(snapshotId: String?, nodeId: String?): String? {
+        if (nodeId == null) return null
+        PhaseAccessibilityService.instance?.driver?.nodeLabel(snapshotId, nodeId)?.let { return it }
+        if (snapshotId != null && privilegedSnapshotId != null && snapshotId != privilegedSnapshotId) return null
+        return privilegedNodes[nodeId]?.label
     }
 
     private fun buildGestureRegions(steps: List<GestureStep>, radiusPx: Int): List<OverlayRect> =
@@ -721,7 +889,11 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         null
     }
 
-    fun accessibilityChanged() { send { flutter.capabilityChanged(queryCapabilities()) } }
+    fun accessibilityChanged() {
+        send { flutter.capabilityChanged(queryCapabilities()) }
+        requestPrivilegedOverlayGrantAsync()
+        refreshOverlay()
+    }
     fun networkChanged() { send { flutter.capabilityChanged(queryCapabilities()) } }
     fun interruptDevice(reason: String) {
         cancelPanelSubmission()

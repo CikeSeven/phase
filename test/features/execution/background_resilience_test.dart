@@ -398,4 +398,123 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('执行与权限页悬浮任务窗状态与手动兜底（浅色与深色）', () {
+    for (final dark in [false, true]) {
+      testWidgets('仅 Shizuku 且未授权悬浮窗时展示未授权，点按跳系统悬浮窗设置 (dark=$dark)', (
+        tester,
+      ) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+        SharedPreferences.setMockInitialValues({
+          'command_channel_shizuku': true,
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final settings = SettingsStorage(prefs);
+        final channelDriver = FakeChannelDriver()
+          ..shizukuAvailable = true
+          ..accessibilityConnected = false
+          ..overlayAllowed = false;
+        final commandDriver = _StubCommandDriver();
+        final setupApi = _RecordingSetupApi();
+        final container = ProviderContainer(
+          overrides: [
+            sharedPreferencesProvider.overrideWith((_) => prefs),
+            settingsStorageProvider.overrideWith((_) => settings),
+            channelDriverProvider.overrideWith((_) => channelDriver),
+            commandChannelDriverProvider.overrideWith((_) => commandDriver),
+            executionSetupApiProvider.overrideWith((_) => setupApi),
+          ],
+        );
+        addTearDown(() async {
+          container.dispose();
+          await channelDriver.dispose();
+          await commandDriver.dispose();
+        });
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              home: const ExecutionSettingsPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final status = find.byKey(const ValueKey('overlay-permission-status'));
+        expect(status, findsOneWidget);
+        expect(
+          find.descendant(of: status, matching: find.text('未授权')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('悬浮任务窗'));
+        await tester.pumpAndSettle();
+        expect(setupApi.opened, [PermissionScreen.overlay]);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('已授权应用悬浮窗或已连接无障碍时显示对应就绪状态', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      SharedPreferences.setMockInitialValues({'command_channel_shizuku': true});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = SettingsStorage(prefs);
+      final channelDriver = FakeChannelDriver()
+        ..shizukuAvailable = true
+        ..accessibilityConnected = false
+        ..overlayAllowed = true;
+      final commandDriver = _StubCommandDriver();
+      final setupApi = _RecordingSetupApi();
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWith((_) => prefs),
+          settingsStorageProvider.overrideWith((_) => settings),
+          channelDriverProvider.overrideWith((_) => channelDriver),
+          commandChannelDriverProvider.overrideWith((_) => commandDriver),
+          executionSetupApiProvider.overrideWith((_) => setupApi),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await channelDriver.dispose();
+        await commandDriver.dispose();
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const ExecutionSettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final status = find.byKey(const ValueKey('overlay-permission-status'));
+      expect(
+        find.descendant(of: status, matching: find.text('已授权')),
+        findsOneWidget,
+      );
+
+      channelDriver
+        ..accessibilityConnected = true
+        ..overlayAllowed = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: status, matching: find.text('已就绪')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
