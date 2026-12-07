@@ -20,7 +20,6 @@ import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/chat_page.dart';
 import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/message_bubble.dart';
-import 'package:phase/features/chat/thinking_panel.dart';
 import 'package:phase/features/chat/tool_call_card.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_card.dart';
@@ -457,29 +456,32 @@ void main() {
 
       final answer = bubbles.last.message;
       expect(joinedText(answer), '先读取文件文件里有三行');
-      // 正文按 Part 顺序交错：两段正文各自渲染，工具卡片插在中间。
-      final markdowns = tester
-          .widgetList<GptMarkdown>(find.byType(GptMarkdown))
-          .toList();
-      expect(markdowns, hasLength(2));
-      expect(markdowns.first.data, '先读取文件');
-      expect(markdowns.last.data, '文件里有三行');
-      // 回答区内部按 Part 顺序：正文 → 该轮调用 → 下一轮正文 → 该轮调用。
-      final markdownInAnswer = find.descendant(
+      // 巧月编排：已完成的两轮工具过程默认收进针脚汇总行，点开后按原顺序呈现旁白与工具卡片。
+      expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsOneWidget);
+      expect(find.byType(ToolCard), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      await tester.pumpAndSettle();
+
+      final firstNarration = find.descendant(
         of: find.byType(MessageBubble).last,
-        matching: find.byType(GptMarkdown),
+        matching: find.text('先读取文件'),
+      );
+      final secondNarration = find.descendant(
+        of: find.byType(MessageBubble).last,
+        matching: find.text('文件里有三行'),
       );
       final cardsInAnswer = find.descendant(
         of: find.byType(MessageBubble).last,
         matching: find.byType(ToolCard),
       );
-      expect(markdownInAnswer, findsNWidgets(2));
+      expect(firstNarration, findsOneWidget);
+      expect(secondNarration, findsOneWidget);
       expect(cardsInAnswer, findsNWidgets(2));
-      final firstText = tester.getRect(markdownInAnswer.at(0));
-      final secondText = tester.getRect(markdownInAnswer.at(1));
+      final firstText = tester.getRect(firstNarration);
+      final secondText = tester.getRect(secondNarration);
       final firstCard = tester.getRect(cardsInAnswer.at(0));
       final secondCard = tester.getRect(cardsInAnswer.at(1));
-      // 第一张卡片夹在两段正文之间，第二张跟在第二段正文之后。
+      // 第一张卡片夹在两段旁白之间，第二张跟在第二段旁白之后。
       expect(firstCard.top, greaterThanOrEqualTo(firstText.bottom - 1));
       expect(firstCard.bottom, lessThanOrEqualTo(secondText.top + 1));
       expect(secondCard.top, greaterThanOrEqualTo(secondText.bottom - 1));
@@ -499,6 +501,10 @@ void main() {
         expect(answerRect.contains(rect.center), isTrue);
         expect(rect.top, greaterThanOrEqualTo(answerRect.top));
       }
+      expect(
+        find.byKey(const ValueKey('turn-collapse-process')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
 
@@ -524,8 +530,13 @@ void main() {
         records: {'tool-1': record('tool-1')},
       );
 
-      // 两个思考区，不是一个：第二轮的思考不叠到第一轮上面去。
-      expect(find.byType(ThinkingPanel), findsNWidgets(2));
+      // 终态默认折叠过程并直出最终回答；展开针脚行后，两轮思考分别保留在各自段落中。
+      expect(find.byType(GptMarkdown), findsOneWidget);
+      expect(find.text('文件里有三行', findRichText: true), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('已思考'), findsNWidgets(2));
       expect(find.text('先想第一步'), findsNothing);
       await tester.tap(find.textContaining('已思考').first);
       await tester.pumpAndSettle();
@@ -535,10 +546,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('再想第二步'), findsOneWidget);
       expect(find.byType(ToolCard), findsOneWidget);
-      // 顺序：第一轮思考 → 正文 → 卡片 → 第二轮思考 → 正文。
-      final firstThinking = tester.getRect(find.byType(ThinkingPanel).first);
+      // 顺序：第一轮思考 → 卡片 → 第二轮思考 → 最终回答。
+      final firstThinking = tester.getRect(find.text('先想第一步'));
       final card = tester.getRect(find.byType(ToolCard));
-      final secondThinking = tester.getRect(find.byType(ThinkingPanel).last);
+      final secondThinking = tester.getRect(find.text('再想第二步'));
       expect(firstThinking.bottom, lessThanOrEqualTo(card.top + 1));
       expect(card.bottom, lessThanOrEqualTo(secondThinking.top + 1));
       expect(
@@ -599,7 +610,7 @@ void main() {
         ]),
         const ChatState(
           isGenerating: true,
-          streamingParts: [TextPart(text: '正在总结')],
+          streamingParts: [TextPart(text: '正在总结：\n- 文件有三行内容')],
           streamingMessageId: 'm2',
         ),
       );
@@ -615,16 +626,21 @@ void main() {
           .last
           .message;
       expect(answer.status, MessageStatus.streaming);
-      expect(joinedText(answer), '先读取文件正在总结');
-      // 卡片留在回答区里，光标跟在最后一段正文后面，整条回答只有一个。
+      expect(joinedText(answer), '先读取文件正在总结：\n- 文件有三行内容');
+      // 终答流出时前置工具段自动收进针脚汇总行，流式正文只有一个光标；点开针脚行可展开卡片。
+      expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsOneWidget);
+      expect(find.byKey(const ValueKey('generation-cursor')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      await tester.pumpAndSettle();
       expect(find.byType(ToolCard), findsOneWidget);
       expect(
         tester.getRect(find.byType(ToolCard)).top,
-        greaterThanOrEqualTo(
-          tester.getRect(find.byType(GptMarkdown).first).bottom - 1,
-        ),
+        greaterThanOrEqualTo(tester.getRect(find.text('先读取文件')).bottom - 1),
       );
-      expect(find.byKey(const ValueKey('generation-cursor')), findsOneWidget);
+      expect(
+        tester.getRect(find.byType(GptMarkdown)).top,
+        greaterThanOrEqualTo(tester.getRect(find.byType(ToolCard)).bottom - 1),
+      );
     });
   });
 
@@ -687,28 +703,29 @@ void main() {
       );
       await _settle(tester);
 
-      // 视图：用户输入 + 一个回答区，工具卡片在回答区里。
+      // 视图：用户输入 + 一个回答区；已完成工具过程收进针脚汇总行，点开后呈现旁白与卡片。
       final bubbles = tester
           .widgetList<MessageBubble>(find.byType(MessageBubble))
           .toList();
       expect(bubbles, hasLength(2));
-      expect(find.byType(ToolCard), findsOneWidget);
       expect(find.byKey(const ValueKey('copy-message')), findsOneWidget);
+      expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsOneWidget);
       final answer = bubbles.last.message;
       expect(joinedText(answer), '先调用工具工具执行完了');
       expect(answer.parts.whereType<ToolCallPart>(), hasLength(1));
-      // 两轮正文各自是一段 Markdown，卡片夹在中间——不是全部堆在回答区末尾。
-      final markdowns = tester
-          .widgetList<GptMarkdown>(find.byType(GptMarkdown))
-          .toList();
-      expect(markdowns, hasLength(2));
-      expect(markdowns.first.data, '先调用工具');
-      expect(markdowns.last.data, '工具执行完了');
+      // 最终回答直接渲染在气泡底部。
+      final finalMarkdown = tester.widget<GptMarkdown>(
+        find.byType(GptMarkdown),
+      );
+      expect(finalMarkdown.data, '工具执行完了');
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      await _settle(tester);
+      expect(find.byType(ToolCard), findsOneWidget);
       final answerRect = tester.getRect(find.byType(MessageBubble).last);
       final card = tester.getRect(find.byType(ToolCard));
       expect(answerRect.contains(card.center), isTrue);
-      final firstText = tester.getRect(find.byType(GptMarkdown).first);
-      final lastText = tester.getRect(find.byType(GptMarkdown).last);
+      final firstText = tester.getRect(find.text('先调用工具'));
+      final lastText = tester.getRect(find.byType(GptMarkdown));
       expect(card.top, greaterThanOrEqualTo(firstText.bottom - 1));
       expect(card.bottom, lessThanOrEqualTo(lastText.top + 1));
 

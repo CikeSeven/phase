@@ -83,7 +83,7 @@ class SystemMessageBubble extends StatelessWidget {
         liveRegion: failed,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page,
+            0,
             AppSpacing.xs,
             AppSpacing.page,
             AppSpacing.s,
@@ -97,7 +97,7 @@ class SystemMessageBubble extends StatelessWidget {
                   child: card,
                 )
               : Padding(
-                  padding: const EdgeInsets.only(left: AppSpacing.rail),
+                  padding: const EdgeInsets.only(left: AppSpacing.turnRail),
                   child: card,
                 ),
         ),

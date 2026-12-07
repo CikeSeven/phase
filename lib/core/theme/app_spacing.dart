@@ -8,6 +8,11 @@ abstract final class AppSpacing {
   static const double xl = 24;
   static const double xxl = 32;
   static const double rail = 32;
+
+  /// 消息编排助手丝线轨道宽度与中心 X（对标交互原型：左缘贴近屏边，正文起始 26dp）。
+  static const double turnRail = 26;
+  static const double turnRailCenterX = 12;
+  static const double turnEndStart = 16;
   static const double xxxl = 40;
   static const double section = 48;
 }

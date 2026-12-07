@@ -20,10 +20,13 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
     required this.dashed,
     required this.outline,
     required this.thread,
+    required this.stitch,
+    required this.stitchCircle,
     required this.accent,
     required this.onAccent,
     required this.halo,
     required this.haloAlpha,
+    required this.shimmerHighlight,
     required this.err,
     required this.errBg,
     required this.errBorder,
@@ -95,6 +98,12 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
   /// 已完成丝线与已完成节点色。
   final Color thread;
 
+  /// 针脚条阅读段填充色（浅色同 thread，深色略提亮以保证墨纸底可读）。
+  final Color stitch;
+
+  /// 针脚条思考空心圆描边色。
+  final Color stitchCircle;
+
   /// 茜色：仅用于进行中丝线/节点、确认操作与激活态。
   final Color accent;
 
@@ -106,6 +115,9 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
 
   /// 半透明茜晕：手势落点圆环外晕。
   final Color haloAlpha;
+
+  /// 进行中文案微光扫光高光色（accent → shimmerHighlight → accent）。
+  final Color shimmerHighlight;
 
   /// 赭色：错误、警告、危险操作文字与浅色危险主按钮底色。
   final Color err;
@@ -187,10 +199,13 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
     dashed: Color(0xFFD8CDB9),
     outline: Color(0xFFD3C8B4),
     thread: Color(0xFFD9A2A9),
+    stitch: Color(0xFFD9A2A9),
+    stitchCircle: Color(0xFFC98F97),
     accent: Color(0xFFB83A4B),
     onAccent: Color(0xFFFFFFFF),
     halo: Color(0xFFF3DCDF),
     haloAlpha: Color(0x33B83A4B),
+    shimmerHighlight: Color(0xFFEFA9B3),
     err: Color(0xFF9C4F1E),
     errBg: Color(0xFFF6E3D3),
     errBorder: Color(0xFFE9C7AA),
@@ -231,10 +246,13 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
     dashed: Color(0xFF4A4236),
     outline: Color(0xFF5A4C3B),
     thread: Color(0xFF7A4D53),
+    stitch: Color(0xFF9A6A70),
+    stitchCircle: Color(0xFF9A6A70),
     accent: Color(0xFFE0707E),
     onAccent: Color(0xFF2A0F14),
     halo: Color(0xFF3A2226),
     haloAlpha: Color(0x47E0707E),
+    shimmerHighlight: Color(0xFFF6C2C9),
     err: Color(0xFFF0A877),
     errBg: Color(0xFF2E2117),
     errBorder: Color(0xFF5A3D27),
@@ -276,10 +294,13 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
     Color? dashed,
     Color? outline,
     Color? thread,
+    Color? stitch,
+    Color? stitchCircle,
     Color? accent,
     Color? onAccent,
     Color? halo,
     Color? haloAlpha,
+    Color? shimmerHighlight,
     Color? err,
     Color? errBg,
     Color? errBorder,
@@ -319,10 +340,13 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
       dashed: dashed ?? this.dashed,
       outline: outline ?? this.outline,
       thread: thread ?? this.thread,
+      stitch: stitch ?? this.stitch,
+      stitchCircle: stitchCircle ?? this.stitchCircle,
       accent: accent ?? this.accent,
       onAccent: onAccent ?? this.onAccent,
       halo: halo ?? this.halo,
       haloAlpha: haloAlpha ?? this.haloAlpha,
+      shimmerHighlight: shimmerHighlight ?? this.shimmerHighlight,
       err: err ?? this.err,
       errBg: errBg ?? this.errBg,
       errBorder: errBorder ?? this.errBorder,
@@ -367,10 +391,17 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
       dashed: Color.lerp(dashed, other.dashed, t)!,
       outline: Color.lerp(outline, other.outline, t)!,
       thread: Color.lerp(thread, other.thread, t)!,
+      stitch: Color.lerp(stitch, other.stitch, t)!,
+      stitchCircle: Color.lerp(stitchCircle, other.stitchCircle, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
       onAccent: Color.lerp(onAccent, other.onAccent, t)!,
       halo: Color.lerp(halo, other.halo, t)!,
       haloAlpha: Color.lerp(haloAlpha, other.haloAlpha, t)!,
+      shimmerHighlight: Color.lerp(
+        shimmerHighlight,
+        other.shimmerHighlight,
+        t,
+      )!,
       err: Color.lerp(err, other.err, t)!,
       errBg: Color.lerp(errBg, other.errBg, t)!,
       errBorder: Color.lerp(errBorder, other.errBorder, t)!,

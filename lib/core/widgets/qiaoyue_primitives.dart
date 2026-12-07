@@ -1038,7 +1038,7 @@ class _ThreadArtworkPainter extends CustomPainter {
       old.thread != thread;
 }
 
-/// 1.6s 线性微光文字（思考中 / 工具运行中状态文案；默认 ink2 → accent → ink2）。
+/// 1.6s 线性微光文字（思考中 / 查阅进行中状态文案；默认 accent → shimmerHighlight → accent）。
 class QiaoyueShimmerText extends StatefulWidget {
   const QiaoyueShimmerText(
     this.text, {
@@ -1083,20 +1083,22 @@ class _QiaoyueShimmerTextState extends State<QiaoyueShimmerText>
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final base = widget.baseColor ?? qy.ink2;
-    final hi = widget.highlightColor ?? qy.accent;
+    final base = widget.baseColor ?? qy.accent;
+    final hi = widget.highlightColor ?? qy.shimmerHighlight;
     if (AppMotion.reduce(context)) {
-      return Text(widget.text, style: widget.style.copyWith(color: hi));
+      return Text(widget.text, style: widget.style.copyWith(color: base));
     }
     return AnimatedBuilder(
       animation: _controller,
       builder: (_, child) {
-        final offset = -0.6 + _controller.value * 2.2;
+        // 对齐原型 .shim: background-size 260% 100%, 38% -> 50% -> 62% 从右向左扫光。
+        final center = 1.6 - _controller.value * 3.2;
         return ShaderMask(
           blendMode: BlendMode.srcIn,
           shaderCallback: (bounds) => LinearGradient(
-            begin: Alignment(offset - 0.5, 0),
-            end: Alignment(offset + 0.5, 0),
+            begin: Alignment(center - 0.55, 0),
+            end: Alignment(center + 0.55, 0),
+            stops: const [0.0, 0.5, 1.0],
             colors: [base, hi, base],
           ).createShader(bounds),
           child: child,

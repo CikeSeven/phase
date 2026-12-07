@@ -130,6 +130,7 @@ void main() {
           ],
         ),
       );
+      await tester.pumpAndSettle();
       expect(find.text('已思考 1.2 秒'), findsOneWidget);
       expect(find.text('已思考 2.4 秒'), findsOneWidget);
       expect(find.text('已思考'), findsOneWidget);
@@ -182,14 +183,20 @@ void main() {
       expect(find.text('推演过程'), findsNothing);
     });
 
-    testWidgets('流式思考默认收起，正文开始后不再标记思考中', (tester) async {
+    testWidgets('流式思考展示实时三行预览窗，点击可展开全文，正文开始后收起并结束思考中', (tester) async {
       final streaming = reasoningMessage(status: MessageStatus.streaming)
           .copyWith(parts: const [ReasoningPart(publicText: '推演过程')]);
       await tester.pumpWidget(buildBubble(streaming));
       expect(find.textContaining('思考中…'), findsOneWidget);
-      expect(find.text('推演过程'), findsNothing);
+      // 思考流式期间自动展示三行实时预览窗（.tp），而非整段展开容器。
+      expect(
+        find.byKey(const ValueKey('thinking-live-window')),
+        findsOneWidget,
+      );
+      expect(find.text('推演过程'), findsOneWidget);
       await tester.tap(find.textContaining('思考中…'));
       await tester.pump();
+      expect(find.byKey(const ValueKey('thinking-live-window')), findsNothing);
       expect(find.text('推演过程'), findsOneWidget);
       await tester.pumpWidget(
         buildBubble(reasoningMessage(status: MessageStatus.streaming)),
@@ -497,8 +504,8 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          // 巧月左右页边距 20dp + 左侧 32dp 丝线轨道，正文占满剩余宽度。
-          expect(tester.getSize(find.byType(GptMarkdown)).width, width - 72);
+          // 巧月编排几何：左轨 26dp（中心 12dp）+ 右边距 20dp，正文占满剩余宽度（width - 46）。
+          expect(tester.getSize(find.byType(GptMarkdown)).width, width - 46);
           final label = tester.widget<Text>(find.text(modelName));
           expect(label.maxLines, 1);
           expect(label.overflow, TextOverflow.ellipsis);

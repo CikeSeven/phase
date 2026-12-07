@@ -1,0 +1,832 @@
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/data/datasources/local/app_database.dart';
+import 'package:phase/data/models/agent_run.dart';
+import 'package:phase/data/models/chat_message.dart';
+import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/tool_call_record.dart';
+import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/models/tool_source.dart';
+import 'package:phase/data/repositories/tool_call_repository.dart';
+import 'package:phase/features/chat/choreography_primitives.dart';
+import 'package:phase/features/chat/message_bubble.dart';
+import 'package:phase/features/chat/qiaoyue_thread_rail.dart';
+import 'package:phase/features/chat/streaming_tool_call.dart';
+import 'package:phase/features/chat/turn_choreography.dart';
+import 'package:phase/features/chat/turn_choreography_providers.dart';
+import 'package:phase/features/chat/turn_section_widgets.dart';
+import 'package:phase/features/chat/turn_stitch_and_outcome.dart';
+import 'package:phase/features/tools/tool_card.dart';
+import 'package:phase/features/tools/tool_diff_view.dart';
+
+void main() {
+  final baseTime = DateTime(2026, 12, 7, 16, 50);
+
+  ToolCallRecord toolRecord({
+    required String id,
+    required String toolName,
+    ToolCallStatus status = ToolCallStatus.succeeded,
+    Map<String, dynamic> arguments = const {},
+    String? result,
+    ToolSource? source,
+    DateTime? startedAt,
+    DateTime? finishedAt,
+    DateTime? confirmationExpiresAt,
+    String? resultMessageId,
+  }) {
+    final start = startedAt ?? baseTime;
+    final end =
+        finishedAt ??
+        (status == ToolCallStatus.succeeded ||
+                status == ToolCallStatus.failed ||
+                status == ToolCallStatus.rejected ||
+                status == ToolCallStatus.cancelled
+            ? start.add(const Duration(seconds: 2))
+            : null);
+    return ToolCallRecord(
+      id: id,
+      runId: 'run-1',
+      assistantMessageId: 'msg-1',
+      toolName: toolName,
+      arguments: arguments,
+      source: source,
+      channel: ExecutionChannel.app,
+      defaultPolicy: ToolPolicy.allow,
+      status: status,
+      result: result,
+      createdAt: start,
+      startedAt: start,
+      finishedAt: end,
+      confirmationExpiresAt: confirmationExpiresAt,
+      resultMessageId: resultMessageId,
+    );
+  }
+
+  group('compileTurnChoreography 纯函数编排', () {
+    test('完整多段任务：只读聚类、单次读取、失败后内联思考、产出聚合与针脚总结', () {
+      final records = <String, ToolCallRecord>{
+        // 第 1 段：7 项只读查阅 + 1 条 shell
+        'r1': toolRecord(
+          id: 'r1',
+          toolName: 'list_files',
+          arguments: const {'path': 'src/'},
+          result: 'a\nb\nc',
+        ),
+        'r2': toolRecord(
+          id: 'r2',
+          toolName: 'read_file',
+          arguments: const {'path': 'main.py'},
+          result: 'line1\nline2',
+        ),
+        'r3': toolRecord(
+          id: 'r3',
+          toolName: 'read_file',
+          arguments: const {'path': 'src/scheduler.py'},
+          result: 'def run(): pass',
+        ),
+        'r4': toolRecord(
+          id: 'r4',
+          toolName: 'grep',
+          arguments: const {'pattern': 'cron'},
+          result: 'match1\nmatch2',
+        ),
+        's1': toolRecord(
+          id: 's1',
+          toolName: 'shell',
+          arguments: const {'command': 'tail -n 200 logs/bot.log'},
+          result: '{"stdout":"ok","stderr":"","exitCode":0}',
+        ),
+        // 第 2 段：修改文件（同一文件两次编辑累计增删行）+ 失败测试 + 内联复盘思考 + 再次编辑 + 测试通过
+        'e1': toolRecord(
+          id: 'e1',
+          toolName: 'edit_file',
+          arguments: const {
+            'path': 'src/scheduler.py',
+            'edits': [
+              {
+                'oldText': 'tz = UTC\n',
+                'newText': 'tz = ZoneInfo("Asia/Shanghai")\n',
+              },
+            ],
+          },
+          result: '已替换 1 处文本。',
+        ),
+        'e2': toolRecord(
+          id: 'e2',
+          toolName: 'edit_file',
+          arguments: const {
+            'path': 'config.yaml',
+            'edits': [
+              {
+                'oldText': 'push_time: "23:00"\n',
+                'newText': 'push_time: "23:00"\ntimezone: Asia/Shanghai\n',
+              },
+            ],
+          },
+          result: '已替换 1 处文本。',
+        ),
+        't_fail': toolRecord(
+          id: 't_fail',
+          toolName: 'shell',
+          status: ToolCallStatus.failed,
+          arguments: const {'command': 'pytest -q'},
+          result: '{"stdout":"1 failed","stderr":"","exitCode":1}',
+        ),
+        'r_one': toolRecord(
+          id: 'r_one',
+          toolName: 'read_file',
+          arguments: const {'path': 'tests/test_scheduler.py'},
+          result: 'def test_tz(): pass',
+        ),
+        'e3': toolRecord(
+          id: 'e3',
+          toolName: 'edit_file',
+          arguments: const {
+            'path': 'src/scheduler.py',
+            'edits': [
+              {'oldText': 'return tz\n', 'newText': 'return tz\n# verified\n'},
+            ],
+          },
+          result: '已替换 1 处文本。',
+        ),
+        't_pass': toolRecord(
+          id: 't_pass',
+          toolName: 'shell',
+          arguments: const {'command': 'pytest -q'},
+          result: '{"stdout":"18 passed","stderr":"","exitCode":0}',
+        ),
+      };
+
+      final message = ChatMessage(
+        id: 'm-round1',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        createdAt: baseTime,
+        parts: const [
+          ReasoningPart(publicText: '先定位调度器时区问题。', durationMs: 3000),
+          TextPart(text: '先看看调度相关代码和最近的日志。'),
+          ToolCallPart(toolCallId: 'r1'),
+          ToolCallPart(toolCallId: 'r2'),
+          ToolCallPart(toolCallId: 'r3'),
+          ToolCallPart(toolCallId: 'r4'),
+          ToolCallPart(toolCallId: 's1'),
+          ReasoningPart(publicText: '确认是 UTC 引起，改为显式时区。', durationMs: 4000),
+          TextPart(text: '日志显示 23:00 任务被跳过，准备修复。'),
+          ToolCallPart(toolCallId: 'e1'),
+          ToolCallPart(toolCallId: 'e2'),
+          ToolCallPart(toolCallId: 't_fail'),
+          // 紧跟在失败工具后的思考必须留在同一段作为段内紧凑思考行，不开新段。
+          ReasoningPart(publicText: '测试旧断言仍是 UTC，改一下预期。', durationMs: 2000),
+          ToolCallPart(toolCallId: 'r_one'),
+          ToolCallPart(toolCallId: 'e3'),
+          ToolCallPart(toolCallId: 't_pass'),
+          TextPart(text: '已修复时区问题并全部通过测试。'),
+        ],
+      );
+
+      final result = compileTurnChoreography(
+        message: message,
+        isRunning: false,
+        isError: false,
+        showEndActions: true,
+        records: records,
+        runCreatedAt: baseTime,
+        runFinishedAt: baseTime.add(const Duration(seconds: 42)),
+      );
+
+      expect(result.hasProcess, isTrue);
+      expect(result.hasStitchRow, isTrue);
+      expect(result.sections, hasLength(2));
+      expect(result.sections.every((s) => s.folded), isTrue);
+
+      // 第 1 段：4 项只读合并为一个查阅聚类 + 1 条 shell。
+      final sec0 = result.sections[0];
+      expect(sec0.narration, '先看看调度相关代码和最近的日志。');
+      expect(sec0.rows, hasLength(2));
+      expect(sec0.rows[0], isA<ClusterChoreographyRow>());
+      final cluster = sec0.rows[0] as ClusterChoreographyRow;
+      expect(cluster.items, hasLength(4));
+      expect(cluster.summary, contains('读 2 个文件'));
+      expect(cluster.summary, contains('列出 src/'));
+      expect(cluster.summary, contains('搜索 cron'));
+      expect(sec0.rows[1], isA<ToolChoreographyRow>());
+
+      // 第 2 段：失败测试后的思考保留为段内 InlineThinkingChoreographyRow，单独读文件保持 compactWhileRunning。
+      final sec1 = result.sections[1];
+      expect(
+        sec1.rows.whereType<InlineThinkingChoreographyRow>(),
+        hasLength(1),
+      );
+      final singleRead = sec1.rows.whereType<ToolChoreographyRow>().firstWhere(
+        (r) => r.toolCallId == 'r_one',
+      );
+      expect(singleRead.compactWhileRunning, isTrue);
+
+      // 产出文件聚合：scheduler.py 两次编辑合并为 1 条并累加增删行。
+      expect(result.hasOutcomeBar, isTrue);
+      expect(result.outcomeFiles.map((f) => f.fileName), [
+        'scheduler.py',
+        'config.yaml',
+      ]);
+      expect(result.outcomeFiles.first.toolCallIds, ['e1', 'e3']);
+      expect(result.outcomeFiles.first.added, 2);
+      expect(result.outcomeFiles.first.removed, 1);
+      expect(result.outcomeAddedTotal, 3);
+      expect(result.outcomeRemovedTotal, 1);
+
+      // 针脚包含段间间隔与失败针脚，且带失败恢复说明。
+      expect(
+        result.foldedStitches.any((s) => s.kind == StitchKind.gap),
+        isTrue,
+      );
+      expect(
+        result.foldedStitches.any((s) => s.kind == StitchKind.fail),
+        isTrue,
+      );
+      expect(result.failureNote, isNotNull);
+      expect(result.summaryText, contains('读 3 个文件'));
+      expect(result.summaryText, contains('搜索 1 次'));
+      expect(result.summaryText, contains('3 条命令'));
+      expect(result.summaryText, contains('改 2 个文件'));
+      expect(result.finalAnswer, '已修复时区问题并全部通过测试。');
+      expect(result.totalDuration, const Duration(seconds: 42));
+    });
+
+    test('运行中段切换自动收起前段，活跃待确认结前茜色、后无丝线，且产出条对接活跃段', () {
+      final records = <String, ToolCallRecord>{
+        'e1': toolRecord(
+          id: 'e1',
+          toolName: 'edit_file',
+          arguments: const {
+            'path': 'jobs/daily_push.py',
+            'edits': [
+              {'oldText': 'a = 1\n', 'newText': 'a = 2\n'},
+            ],
+          },
+          result: 'ok',
+        ),
+        'c1': toolRecord(
+          id: 'c1',
+          toolName: 'shell',
+          status: ToolCallStatus.awaitingConfirmation,
+          arguments: const {'command': 'pkill -f bot.py'},
+        ),
+      };
+
+      final message = ChatMessage(
+        id: 'm-round2',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.streaming,
+        createdAt: baseTime,
+        parts: const [
+          TextPart(text: '先修改推送脚本。'),
+          ToolCallPart(toolCallId: 'e1'),
+          TextPart(text: '重启 bot。'),
+          ToolCallPart(toolCallId: 'c1'),
+        ],
+      );
+
+      final result = compileTurnChoreography(
+        message: message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        records: records,
+      );
+
+      expect(result.sections, hasLength(2));
+      expect(result.sections[0].folded, isTrue);
+      expect(result.sections[1].folded, isFalse);
+      // 针脚条末尾含运行态呼吸茜环 cur。
+      expect(result.foldedStitches.last.kind, StitchKind.cur);
+      // 确认结上方茜色接入，下方不画丝线。
+      final confirmRow = result.sections[1].rows.single as ToolChoreographyRow;
+      expect(confirmRow.isActive, isTrue);
+      expect(confirmRow.topLine, QiaoyueLineTone.accent);
+      expect(confirmRow.bottomLine, QiaoyueLineTone.none);
+      expect(result.sections[1].headerBottomLine, QiaoyueLineTone.accent);
+    });
+
+    test('无工具纯问答与纯思考轮次不启用针脚行，零「0 步」噪音', () {
+      final message = ChatMessage(
+        id: 'm-pure',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        createdAt: baseTime,
+        parts: const [
+          ReasoningPart(publicText: '思考一下回答方式。', durationMs: 2000),
+          TextPart(text: '这是直接回答。'),
+        ],
+      );
+
+      final result = compileTurnChoreography(
+        message: message,
+        isRunning: false,
+        isError: false,
+        showEndActions: true,
+      );
+
+      expect(result.hasProcess, isFalse);
+      expect(result.hasStitchRow, isFalse);
+      expect(result.hasOutcomeBar, isFalse);
+      expect(result.standaloneThinking, hasLength(1));
+      expect(result.finalAnswer, '这是直接回答。');
+    });
+
+    test('边界：MCP 工具与图片读取不归入只读聚类；无已完成工作的停止轮次保持直展', () {
+      final records = <String, ToolCallRecord>{
+        'mcp1': toolRecord(
+          id: 'mcp1',
+          toolName: 'read_file',
+          source: const ToolSource(
+            kind: ToolSourceKind.mcp,
+            id: 'srv',
+            originalName: 'read_file',
+            definitionRevision: 'v1',
+          ),
+        ),
+        'img1': toolRecord(
+          id: 'img1',
+          toolName: 'read_file',
+          arguments: const {'path': 'screen.png'},
+        ),
+        'txt1': toolRecord(
+          id: 'txt1',
+          toolName: 'read_file',
+          arguments: const {'path': 'notes.txt'},
+        ),
+      };
+      expect(
+        isClusterableInspectTool('read_file', record: records['mcp1']),
+        isFalse,
+      );
+      expect(
+        isClusterableInspectTool('read_file', record: records['img1']),
+        isFalse,
+      );
+      expect(
+        isClusterableInspectTool('read_file', record: records['txt1']),
+        isTrue,
+      );
+
+      // 仅含取消确认且无终答的单段保持展开，便于用户直接看到「已取消」。
+      final stoppedMsg = ChatMessage(
+        id: 'm-stopped',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        createdAt: baseTime,
+        parts: const [ToolCallPart(toolCallId: 'c-cancel')],
+      );
+      final stopped = compileTurnChoreography(
+        message: stoppedMsg,
+        isRunning: false,
+        isError: false,
+        isStopped: true,
+        showEndActions: true,
+        records: {
+          'c-cancel': toolRecord(
+            id: 'c-cancel',
+            toolName: 'shell',
+            status: ToolCallStatus.cancelled,
+            arguments: const {'command': 'rm -rf tmp'},
+          ),
+        },
+      );
+      expect(stopped.sections.single.folded, isFalse);
+      expect(stopped.hasStitchRow, isFalse);
+
+      // 时长与时钟格式化边界。
+      expect(
+        formatChoreographyDuration(const Duration(milliseconds: 200)),
+        '1 秒',
+      );
+      expect(formatChoreographyDuration(const Duration(seconds: 42)), '42 秒');
+      expect(formatChoreographyDuration(const Duration(seconds: 60)), '1 分');
+      expect(
+        formatChoreographyDuration(const Duration(seconds: 72)),
+        '1 分 12 秒',
+      );
+      expect(formatTurnClock(Duration.zero), '0:00');
+      expect(formatTurnClock(const Duration(seconds: 18)), '0:18');
+      expect(formatTurnClock(const Duration(seconds: 64)), '1:04');
+    });
+  });
+
+  group('ToolCallRepository.watchByIds 批量订阅与终态缓存', () {
+    test('空列表直接返回空映射，批量订阅实时推送更新且终态命中缓存', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = ToolCallRepository(db);
+
+      expect(await repo.watchByIds(const []).first, isEmpty);
+
+      // 建立满足外键约束的最小会话、运行与助手消息记录。
+      await db
+          .into(db.conversations)
+          .insert(
+            ConversationsCompanion.insert(
+              id: 'c1',
+              title: '测试会话',
+              createdAt: baseTime,
+              updatedAt: baseTime,
+            ),
+          );
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              id: 'msg-1',
+              conversationId: 'c1',
+              role: ChatRole.assistant,
+              status: MessageStatus.completed,
+              partsJson: const Value('[]'),
+              createdAt: baseTime,
+            ),
+          );
+      await db
+          .into(db.agentRuns)
+          .insert(
+            AgentRunsCompanion.insert(
+              id: 'run-1',
+              conversationId: 'c1',
+              inputMessageId: 'msg-1',
+              configurationJson: '{}',
+              status: RunStatus.running,
+              maxTurns: 8,
+              createdAt: baseTime,
+            ),
+          );
+      for (final resId in const ['res-1', 'res-2']) {
+        await db
+            .into(db.messages)
+            .insert(
+              MessagesCompanion.insert(
+                id: resId,
+                conversationId: 'c1',
+                role: ChatRole.tool,
+                status: MessageStatus.completed,
+                partsJson: const Value('[]'),
+                createdAt: baseTime,
+              ),
+            );
+      }
+
+      final first = toolRecord(
+        id: 'batch-1',
+        toolName: 'read_file',
+        status: ToolCallStatus.executing,
+        arguments: const {'path': 'a.dart'},
+      );
+      final second = toolRecord(
+        id: 'batch-2',
+        toolName: 'read_file',
+        status: ToolCallStatus.succeeded,
+        arguments: const {'path': 'b.dart'},
+        result: 'ok',
+        resultMessageId: 'res-2',
+      );
+      await repo.create(first);
+      await repo.create(second);
+
+      final snapshots = <Map<String, ToolCallRecord>>[];
+      final sub = repo
+          .watchByIds(const ['batch-1', 'batch-2'])
+          .listen(snapshots.add);
+      addTearDown(sub.cancel);
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(snapshots, isNotEmpty);
+      expect(snapshots.last.keys, containsAll(['batch-1', 'batch-2']));
+      expect(snapshots.last['batch-1']!.status, ToolCallStatus.executing);
+
+      await repo.markSucceeded('batch-1', result: 'done');
+      await (db.update(db.toolCalls)..where((t) => t.id.equals('batch-1')))
+          .write(const ToolCallsCompanion(resultMessageId: Value('res-1')));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(snapshots.last['batch-1']!.status, ToolCallStatus.succeeded);
+
+      // 终态已写入 LRU 缓存，可同步读取且 watchByIds 立即返回。
+      final cached = ToolCallRepository.peekManyCached(repo, const [
+        'batch-1',
+        'batch-2',
+      ]);
+      expect(cached.keys, containsAll(['batch-1', 'batch-2']));
+      final instant = await repo.watchByIds(const ['batch-1', 'batch-2']).first;
+      expect(instant['batch-1']!.status, ToolCallStatus.succeeded);
+    });
+  });
+
+  group('巧月消息编排 UI、交互与无障碍适配', () {
+    Widget wrapApp(
+      Widget child, {
+      bool dark = false,
+      bool reduced = true,
+      double scale = 1.0,
+    }) {
+      return MaterialApp(
+        theme: dark ? AppTheme.dark() : AppTheme.light(),
+        builder: (context, inner) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: reduced,
+            textScaler: TextScaler.linear(scale),
+          ),
+          child: inner!,
+        ),
+        home: Scaffold(body: ListView(children: [child])),
+      );
+    }
+
+    testWidgets('针脚行展开/收起过程、产出芯片拉起 Diff 底板并可切换文件', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final records = <String, ToolCallRecord>{
+        'r1': toolRecord(
+          id: 'r1',
+          toolName: 'read_file',
+          arguments: const {'path': 'main.py'},
+          result: 'print(1)\nprint(2)',
+        ),
+        'r2': toolRecord(
+          id: 'r2',
+          toolName: 'list_files',
+          arguments: const {'path': 'src/'},
+          result: 'a.py\nb.py',
+        ),
+        'e1': toolRecord(
+          id: 'e1',
+          toolName: 'edit_file',
+          arguments: const {
+            'path': 'src/scheduler.py',
+            'edits': [
+              {'oldText': 'tz = UTC\n', 'newText': 'tz = CST\n'},
+            ],
+          },
+          result: 'ok',
+        ),
+        'e2': toolRecord(
+          id: 'e2',
+          toolName: 'write_file',
+          arguments: const {
+            'path': 'config.yaml',
+            'content': 'push_time: "07:30"\ntimezone: Asia/Shanghai\n',
+          },
+          result: 'ok',
+        ),
+      };
+
+      final message = ChatMessage(
+        id: 'm-ui-1',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        modelLabel: '相月',
+        createdAt: baseTime,
+        parts: const [
+          ReasoningPart(publicText: '先读代码再修改。', durationMs: 2000),
+          TextPart(text: '先检查代码目录。'),
+          ToolCallPart(toolCallId: 'r1'),
+          ToolCallPart(toolCallId: 'r2'),
+          ToolCallPart(toolCallId: 'e1'),
+          ToolCallPart(toolCallId: 'e2'),
+          TextPart(text: '改动已经完成，时区已修正。'),
+        ],
+      );
+
+      await tester.pumpWidget(
+        wrapApp(
+          MessageBubble(
+            message: message,
+            toolRecordsOverride: records,
+            runTimingOverride: TurnRunTiming(
+              createdAt: baseTime,
+              finishedAt: baseTime.add(const Duration(seconds: 26)),
+              status: RunStatus.completed,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 终态默认折叠：可见针脚行、产出条与最终回答；详细工具行尚未挂载。
+      expect(find.byType(TurnStitchRow), findsOneWidget);
+      expect(find.text('工作了 26 秒'), findsOneWidget);
+      expect(find.byType(TurnOutcomeBar), findsOneWidget);
+      expect(find.text('改动 2 个文件'), findsOneWidget);
+      expect(find.text('scheduler.py'), findsOneWidget);
+      expect(find.text('config.yaml'), findsOneWidget);
+      expect(find.text('改动已经完成，时区已修正。', findRichText: true), findsOneWidget);
+      expect(find.byType(InspectClusterRow), findsNothing);
+      expect(find.byKey(const ValueKey('turn-collapse-process')), findsNothing);
+
+      // 点击产出芯片弹出 Diff 底板，并可切换到第二个文件。
+      await tester.tap(
+        find.byKey(const ValueKey('outcome-chip-src/scheduler.py')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ToolDiffView), findsOneWidget);
+      expect(find.textContaining('tz = CST'), findsOneWidget);
+      await tester.tap(find.text('config.yaml').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Asia/Shanghai'), findsOneWidget);
+      Navigator.of(tester.element(find.byType(ToolDiffView))).pop();
+      await tester.pumpAndSettle();
+
+      // 点击针脚行展开完整过程，显示查阅聚类与底部「收起过程」按钮。
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byType(InspectClusterRow), findsOneWidget);
+      expect(find.text('查阅'), findsOneWidget);
+      expect(find.text('2 项'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('turn-collapse-process')),
+        findsOneWidget,
+      );
+
+      // 展开查阅聚类明细。
+      await tester.tap(find.byKey(const ValueKey('cluster-toggle-cluster-r1')));
+      await tester.pumpAndSettle();
+      expect(find.text('读取 main.py'), findsOneWidget);
+      expect(find.text('列出 src/'), findsOneWidget);
+
+      // 点击底部「收起过程」重新折叠全部段落。
+      await tester.tap(find.byKey(const ValueKey('turn-collapse-process')));
+      await tester.pumpAndSettle();
+      expect(find.byType(InspectClusterRow), findsNothing);
+      expect(find.byKey(const ValueKey('turn-collapse-process')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('命令确认胶囊不限时仅展示「等你确认」，定时工具展示剩余秒数', (tester) async {
+      final now = DateTime.now();
+      final shellRecord = toolRecord(
+        id: 'cmd-1',
+        toolName: 'shell',
+        status: ToolCallStatus.awaitingConfirmation,
+        arguments: const {'command': 'pytest -q'},
+      );
+      final rootRecord = toolRecord(
+        id: 'root-1',
+        toolName: 'root_device',
+        status: ToolCallStatus.awaitingConfirmation,
+        arguments: const {'command': 'id'},
+      );
+      final timedWrite = toolRecord(
+        id: 'write-1',
+        toolName: 'write_file',
+        status: ToolCallStatus.awaitingConfirmation,
+        arguments: const {'path': 'a.txt', 'content': 'hello'},
+        confirmationExpiresAt: now.add(const Duration(seconds: 42)),
+      );
+
+      await tester.pumpWidget(
+        wrapApp(
+          Column(
+            children: [
+              ToolCard(record: shellRecord),
+              ToolCard(record: rootRecord),
+              ToolCard(record: timedWrite),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('tool-status-cmd-1')))
+            .data,
+        '等你确认',
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('tool-status-root-1')))
+            .data,
+        '等你确认',
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('tool-status-write-1')))
+            .data,
+        startsWith('等你确认 · '),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('流式三行思考窗与查阅运行态在浅色、深色、2.0x 大字与减少动画下零溢出', (tester) async {
+      final streamingMsg = ChatMessage(
+        id: 'm-live',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.streaming,
+        modelLabel: '相月',
+        createdAt: DateTime.now(),
+        parts: const [
+          ReasoningPart(
+            publicText: '第一行推理内容用于检查三行滚动视窗。\n第二行继续排查时区与调度器。\n第三行确认是否需要改配置。\n第四行推演结论准备写入。',
+          ),
+          ToolCallPart(toolCallId: 'r1'),
+          ToolCallPart(toolCallId: 'r2'),
+        ],
+      );
+      final liveRecords = <String, ToolCallRecord>{
+        'r1': toolRecord(
+          id: 'r1',
+          toolName: 'read_file',
+          arguments: const {'path': 'src/scheduler.py'},
+          result: 'line1',
+        ),
+        'r2': toolRecord(
+          id: 'r2',
+          toolName: 'grep',
+          status: ToolCallStatus.executing,
+          arguments: const {'pattern': 'timezone'},
+        ),
+      };
+
+      for (final dark in [false, true]) {
+        for (final scale in [1.0, 2.0]) {
+          tester.view.physicalSize = const Size(320, 760);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          await tester.pumpWidget(
+            wrapApp(
+              MessageBubble(
+                message: streamingMsg,
+                isRunning: true,
+                toolRecordsOverride: liveRecords,
+                streamingToolsOverride: {
+                  'r2': StreamingToolCall(
+                    id: 'r2',
+                    partId: 'p2',
+                    toolName: 'grep',
+                    target: 'timezone',
+                    startedAt: DateTime.now(),
+                  ),
+                },
+              ),
+              dark: dark,
+              reduced: true,
+              scale: scale,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(TurnHeaderRow), findsOneWidget);
+          expect(find.byType(InspectClusterRow), findsOneWidget);
+          expect(find.text('查阅'), findsOneWidget);
+          expect(find.text('搜索「timezone」'), findsOneWidget);
+          expect(tester.hasRunningAnimations, isFalse);
+          expect(tester.takeException(), isNull);
+        }
+      }
+    });
+
+    testWidgets('LiveThinkingWindow 与 StreamingFadeText 响应流式增量且安全释放', (
+      tester,
+    ) async {
+      final text = ValueNotifier('正在分析');
+      addTearDown(text.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: ValueListenableBuilder<String>(
+              valueListenable: text,
+              builder: (_, value, _) => Column(
+                children: [
+                  StreamingFadeText(
+                    text: value,
+                    style: const TextStyle(fontSize: 14),
+                    streaming: true,
+                  ),
+                  LiveThinkingWindow(
+                    text: List.generate(12, (i) => '$value 第 $i 行').join('\n'),
+                    streaming: true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      text.value = '正在分析调度器日志与时区配置';
+      await tester.pump(const Duration(milliseconds: 180));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('正在分析调度器日志与时区配置', findRichText: true), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

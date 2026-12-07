@@ -686,6 +686,7 @@ class ToolExecutor {
       !permission.request.effects.contains(ToolEffect.codeExecution) &&
       record.toolName != 'shell' &&
       record.toolName != 'android_shell' &&
+      record.toolName != 'root_device' &&
       record.toolName != 'install_packages';
 
   /// 请求确认并等待决定；无界面按拒绝，停止按取消，限时工具到点按过期。

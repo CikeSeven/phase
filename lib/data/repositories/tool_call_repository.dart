@@ -60,6 +60,62 @@ class ToolCallRepository {
     return cached;
   }
 
+  /// 同步读取一批已缓存的终态记录；未命中项留空，供消息列表首帧零闪跳渲染。
+  static Map<String, ToolCallRecord> peekManyCached(
+    ToolCallRepository repository,
+    Iterable<String> ids,
+  ) {
+    final result = <String, ToolCallRecord>{};
+    for (final id in ids) {
+      final cached = peekCached(repository, id);
+      if (cached != null) result[id] = cached;
+    }
+    return result;
+  }
+
+  /// 批量监听一组工具调用记录；若全部命中终态缓存则直接同步返回，避免历史回看重复查库。
+  Stream<Map<String, ToolCallRecord>> watchByIds(List<String> ids) {
+    if (ids.isEmpty) return Stream.value(const <String, ToolCallRecord>{});
+    final uniqueIds = ids.toSet().toList(growable: false);
+    final allCached = <String, ToolCallRecord>{};
+    var missing = false;
+    for (final id in uniqueIds) {
+      final cached = peekCached(this, id);
+      if (cached != null) {
+        allCached[id] = cached;
+      } else {
+        missing = true;
+      }
+    }
+    if (!missing) return Stream.value(Map.unmodifiable(allCached));
+
+    List<ToolCallRow>? lastRows;
+    return (_db.select(_db.toolCalls)..where((t) => t.id.isIn(uniqueIds)))
+        .watch()
+        .where((rows) {
+          if (lastRows != null && _sameToolRows(lastRows!, rows)) return false;
+          lastRows = rows;
+          return true;
+        })
+        .map((rows) {
+          final map = <String, ToolCallRecord>{};
+          for (final row in rows) {
+            final record = toolCallFromRow(row);
+            _remember(record);
+            map[record.id] = record;
+          }
+          return Map<String, ToolCallRecord>.unmodifiable(map);
+        });
+  }
+
+  static bool _sameToolRows(List<ToolCallRow> a, List<ToolCallRow> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   Future<ToolCallRecord> create(ToolCallRecord record) {
     return _guard('创建工具记录失败', () async {
       await _db.into(_db.toolCalls).insert(toolCallCompanion(record));

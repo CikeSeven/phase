@@ -396,7 +396,12 @@ void main() {
     expect(record.decision, ToolDecision.approved);
     expect((await _run(harness)).status, RunStatus.completed);
 
-    // 批准落盘后，卡片展示路径、diff 统计与绿色新增内容，不重复成功回执。
+    // 批准落盘并收口后：过程收进针脚汇总行、产出条展示文件与 +2 −0，点开针脚行后查看工具卡片与 Diff。
+    expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('turn-outcome-header')), findsOneWidget);
+    expect(find.text('summary.md'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+    await _settle(tester);
     expect(find.byType(ToolCard), findsOneWidget);
     expect(
       tester
@@ -438,6 +443,11 @@ void main() {
     expect(record.status, ToolCallStatus.rejected);
     expect(record.decision, ToolDecision.rejected);
     expect((await workspaceFile(harness)).existsSync(), isFalse);
+    // 拒绝不结束运行：下一轮回答照常落下，过程收进针脚行；点开针脚行可核对卡片已拒绝。
+    expect(find.text('好，那就不写', findRichText: true), findsOneWidget);
+    expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+    await _settle(tester);
     expect(find.byType(ToolCard), findsOneWidget);
     expect(
       tester
@@ -445,8 +455,6 @@ void main() {
           .data,
       '已拒绝',
     );
-    // 拒绝不结束运行：下一轮回答照常落下。
-    expect(find.text('好，那就不写'), findsOneWidget);
   });
 
   testWidgets('确认面板的停止任务结束整次运行，工具不执行', (tester) async {

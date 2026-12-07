@@ -245,10 +245,19 @@ void main() {
             tester,
             () => find.textContaining('思考中…').evaluate().isNotEmpty,
           );
+          await _settleUi(tester);
           expect(find.textContaining('思考中…'), findsOneWidget);
-          expect(find.text(reasoning), findsNothing);
+          // 巧月编排：流式思考自动展示三行滚动预览窗（.tp），点击可展开完整推演区。
+          expect(
+            find.byKey(const ValueKey('thinking-live-window')),
+            findsOneWidget,
+          );
           await tester.tap(find.textContaining('思考中…'));
-          await tester.pump();
+          await _settleUi(tester);
+          expect(
+            find.byKey(const ValueKey('thinking-live-window')),
+            findsNothing,
+          );
           expect(find.text(reasoning), findsOneWidget);
           expect(_reasoningOf(_assistant(tester)), reasoning);
           expect(_assistant(tester).status, MessageStatus.streaming);
