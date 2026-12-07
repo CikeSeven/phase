@@ -1,6 +1,5 @@
 package app.xiangyue.phase.workspace
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -302,12 +301,6 @@ class LinuxProcessHost(
 
     override suspend fun beginTask(ownerId: String, label: String) {
         require(idPattern.matches(ownerId))
-        val notifications = context.getSystemService(NotificationManager::class.java)
-        check(
-            notifications.areNotificationsEnabled() &&
-                (Build.VERSION.SDK_INT < 26 ||
-                    notifications.getNotificationChannel(ExecutionService.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE),
-        ) { "notificationsRequired" }
         val ready = CompletableDeferred<Unit>()
         val existing = owners.putIfAbsent(ownerId, ready)
         if (existing != null) {

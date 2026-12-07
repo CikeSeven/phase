@@ -147,6 +147,8 @@ enum PermissionScreen {
   accessibility,
   applications,
   allFilesAccess,
+  batteryOptimization,
+  autoStart,
 }
 
 enum TaskPanelPhase {
@@ -490,6 +492,9 @@ class ExecutionCapabilities {
     this.storageAccessGranted = false,
     this.sharedStorageRoot,
     this.sharedExchangeDirectory,
+    this.rootAvailable = false,
+    this.shizukuAvailable = false,
+    this.ignoringBatteryOptimizations = true,
   });
 
   List<ExecutionAction> actions;
@@ -506,6 +511,12 @@ class ExecutionCapabilities {
 
   String? sharedExchangeDirectory;
 
+  bool rootAvailable;
+
+  bool shizukuAvailable;
+
+  bool ignoringBatteryOptimizations;
+
   List<Object?> _toList() {
     return <Object?>[
       actions,
@@ -515,6 +526,9 @@ class ExecutionCapabilities {
       storageAccessGranted,
       sharedStorageRoot,
       sharedExchangeDirectory,
+      rootAvailable,
+      shizukuAvailable,
+      ignoringBatteryOptimizations,
     ];
   }
 
@@ -532,6 +546,9 @@ class ExecutionCapabilities {
       storageAccessGranted: result[4]! as bool,
       sharedStorageRoot: result[5] as String?,
       sharedExchangeDirectory: result[6] as String?,
+      rootAvailable: result[7]! as bool,
+      shizukuAvailable: result[8]! as bool,
+      ignoringBatteryOptimizations: result[9]! as bool,
     );
   }
 
@@ -550,7 +567,13 @@ class ExecutionCapabilities {
         _deepEquals(accessibilityConnected, other.accessibilityConnected) &&
         _deepEquals(storageAccessGranted, other.storageAccessGranted) &&
         _deepEquals(sharedStorageRoot, other.sharedStorageRoot) &&
-        _deepEquals(sharedExchangeDirectory, other.sharedExchangeDirectory);
+        _deepEquals(sharedExchangeDirectory, other.sharedExchangeDirectory) &&
+        _deepEquals(rootAvailable, other.rootAvailable) &&
+        _deepEquals(shizukuAvailable, other.shizukuAvailable) &&
+        _deepEquals(
+          ignoringBatteryOptimizations,
+          other.ignoringBatteryOptimizations,
+        );
   }
 
   @override
@@ -559,7 +582,7 @@ class ExecutionCapabilities {
 
   @override
   String toString() {
-    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory)';
+    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory, rootAvailable: $rootAvailable, shizukuAvailable: $shizukuAvailable, ignoringBatteryOptimizations: $ignoringBatteryOptimizations)';
   }
 }
 
@@ -992,12 +1015,14 @@ class TaskPanelSnapshot {
 }
 
 class HostReply {
-  HostReply({this.error});
+  HostReply({this.error, this.message});
 
   ChannelError? error;
 
+  String? message;
+
   List<Object?> _toList() {
-    return <Object?>[error];
+    return <Object?>[error, message];
   }
 
   Object encode() {
@@ -1006,7 +1031,10 @@ class HostReply {
 
   static HostReply decode(Object result) {
     result as List<Object?>;
-    return HostReply(error: result[0] as ChannelError?);
+    return HostReply(
+      error: result[0] as ChannelError?,
+      message: result[1] as String?,
+    );
   }
 
   @override
@@ -1018,7 +1046,8 @@ class HostReply {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(error, other.error);
+    return _deepEquals(error, other.error) &&
+        _deepEquals(message, other.message);
   }
 
   @override
@@ -1027,7 +1056,7 @@ class HostReply {
 
   @override
   String toString() {
-    return 'HostReply(error: $error)';
+    return 'HostReply(error: $error, message: $message)';
   }
 }
 

@@ -631,7 +631,14 @@ class ModelTurnRunner {
               ),
         );
       }
-      await waitForModelRetry(delay, _cancellation);
+      // 传输类超时/断连在回到前台或网络恢复时立即唤醒重试；限流等服务端退避仍遵守间隔。
+      final wakeSignal =
+          error.category == ProviderErrorCategory.network ||
+              error.category == ProviderErrorCategory.timeout ||
+              error.category == ProviderErrorCategory.incompleteResponse
+          ? _execution.resumeWakeStream()
+          : null;
+      await waitForModelRetry(delay, _cancellation, wakeSignal: wakeSignal);
       if (isCancelled) return turn;
       _observe(
         ChatRetryChanged(

@@ -50,9 +50,7 @@ class ToolCallDisplay {
                   record.arguments['action'] == 'close')
           ? null
           : appName ??
-                (record.toolName == 'capture_screen' && record.result == null
-                    ? '当前应用'
-                    : '应用名称不可用');
+                (record.toolName == 'capture_screen' ? '当前应用' : '应用名称不可用');
     }
     final args = record.arguments;
     return switch (record.toolName) {

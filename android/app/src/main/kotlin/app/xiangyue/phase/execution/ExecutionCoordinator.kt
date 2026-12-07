@@ -28,9 +28,12 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private val sessions = mutableMapOf<String, ExecutionSession>()
     private val startGate = Mutex()
     private val deviceQueue = DeviceActionQueue()
+    private enum class MainScreenBackend { ROOT, SHIZUKU, ACCESSIBILITY }
+
     private var deviceActive = false
     private var deviceRunId: String? = null
     private var virtualDeviceActive = false
+    private var activeMainScreenBackend: MainScreenBackend? = null
     private var launching = false
     private var overlaySuppressed = false
     private val panel = TaskPanelSession()
@@ -77,6 +80,24 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     var confirmation: ExecutionConfirmation? = null
         private set
 
+    init {
+        shizuku.addStatusListener(::accessibilityChanged)
+        rootDisplay.addStatusListener(::accessibilityChanged)
+    }
+
+    private fun resolveMainScreenBackend(): MainScreenBackend? = when {
+        rootDisplay.mainScreenAvailable() -> MainScreenBackend.ROOT
+        shizuku.mainScreenAvailable() -> MainScreenBackend.SHIZUKU
+        PhaseAccessibilityService.instance != null -> MainScreenBackend.ACCESSIBILITY
+        else -> null
+    }
+
+    private fun missingMainScreenMessage(): String = if (shizuku.isEnabled()) {
+        "Shizuku 服务未运行或未授权，且无障碍服务未开启，请检查权限后重试"
+    } else {
+        "未开启应用操作权限，请在「执行与权限」中启用 Root、Shizuku 或无障碍服务"
+    }
+
     override suspend fun execute(request: ExecutionRequest): ExecutionResult = tasks.execute(request)
     override fun cancel(toolCallId: String) = tasks.cancel(toolCallId)
 
@@ -100,11 +121,16 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             context.getExternalFilesDir(null) ?: java.io.File(context.noBackupFilesDir, "shared"),
             "shared",
         ).apply { mkdirs() }.absolutePath
+        val rootAvailable = rootDisplay.mainScreenAvailable()
+        val shizukuAvailable = shizuku.mainScreenAvailable()
+        val ignoringBatteryOptimizations = BackgroundKeepAliveSettings.isIgnoringBatteryOptimizations(context)
+        val mainScreenReady = rootAvailable || shizukuAvailable || connected
+        val canCaptureScreen = rootAvailable || shizukuAvailable || screenshots
         return ExecutionCapabilities(
             tasks.capabilities.filter {
                 (if (it == ExecutionAction.CONTROL_DISPLAY) shizuku.available() || rootDisplay.available()
-                    else it in fileActions || it == ExecutionAction.LIST_APPS || connected) &&
-                    (it != ExecutionAction.CAPTURE_SCREEN || screenshots)
+                    else it in fileActions || it == ExecutionAction.LIST_APPS || mainScreenReady) &&
+                    (it != ExecutionAction.CAPTURE_SCREEN || canCaptureScreen)
             },
             manager.areNotificationsEnabled() && channelEnabled,
             resumed,
@@ -112,6 +138,9 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             storageAccessGranted,
             sharedStorageRoot,
             sharedExchangeDirectory,
+            rootAvailable,
+            shizukuAvailable,
+            ignoringBatteryOptimizations,
         )
     }
 
@@ -138,11 +167,19 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         val fromPanel = panelSubmission?.takeIf {
             !it.cancelled && it.nextRunId == null && it.sourceRunId == panel.runId && panel.finished
         }
+        val canUpgradeInBackground = existing != null &&
+            service != null &&
+            (rootDisplay.mainScreenAvailable() || shizuku.mainScreenAvailable())
         if (deviceRequested && !deviceActive && deviceRunId == null) {
-            if (!resumed && fromPanel == null) return HostReply(ChannelError.UNAVAILABLE)
-            if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
-                !queryCapabilities().notificationsAllowed || PhaseAccessibilityService.instance == null)
-                return HostReply(ChannelError.PERMISSION_REQUIRED)
+            if (!resumed && fromPanel == null && !canUpgradeInBackground) {
+                return HostReply(ChannelError.UNAVAILABLE, "请返回相月前台后重试")
+            }
+            if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+                return HostReply(ChannelError.PERMISSION_REQUIRED, "设备已锁定，请解锁后重试")
+            }
+            if (resolveMainScreenBackend() == null) {
+                return HostReply(ChannelError.PERMISSION_REQUIRED, missingMainScreenMessage())
+            }
         }
         if (fromPanel != null) fromPanel.nextRunId = runId
         if (existing == null) {
@@ -208,6 +245,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             deviceActive = false
             deviceRunId = null
             virtualDeviceActive = false
+            activeMainScreenBackend = null
             PhaseAccessibilityService.instance?.driver?.clear()
             PhaseAccessibilityService.instance?.visual?.clear()
         }
@@ -235,6 +273,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         if (deviceRunId == runId) {
             deviceActive = false
             deviceRunId = null
+            activeMainScreenBackend = null
             panel.finish(runId)
         }
         if (confirmation?.runId == runId) clearConfirmation()
@@ -287,18 +326,73 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         val accessibility = PhaseAccessibilityService.instance
         accessibility?.overlay?.awaitInputIdle()
         currentCoroutineContext().ensureActive()
-        if (request.action == ExecutionAction.CAPTURE_SCREEN &&
-            (!deviceActive || request.runId != deviceRunId || accessibility == null))
-            return@withLock NativeExecutionTasks.result(request.toolCallId, ExecutionStatus.FAILED, ChannelError.PERMISSION_REQUIRED)
-        val target = try { resolveUiTarget(request) { accessibility?.driver?.activePackage() } }
+        if (!deviceActive || request.runId != deviceRunId) {
+            return@withLock ExecutionResult(
+                request.toolCallId,
+                ExecutionStatus.FAILED,
+                mapOf("reason" to "设备执行会话尚未激活或已结束，请重试"),
+                emptyList(),
+                ChannelError.PERMISSION_REQUIRED,
+            )
+        }
+        val backend = resolveMainScreenBackend()
+        if (backend == null) {
+            return@withLock ExecutionResult(
+                request.toolCallId,
+                ExecutionStatus.FAILED,
+                mapOf("reason" to missingMainScreenMessage()),
+                emptyList(),
+                ChannelError.PERMISSION_REQUIRED,
+            )
+        }
+        activeMainScreenBackend = backend
+        if (backend == MainScreenBackend.ROOT || backend == MainScreenBackend.SHIZUKU) {
+            val host = if (backend == MainScreenBackend.ROOT) rootDisplay else shizuku
+            overlaySuppressed = true
+            accessibility?.overlay?.hide()
+            val privilegedResult = try {
+                host.executeMainScreen(
+                    request,
+                    applicationExists = { target -> applications.get(target) != null },
+                    launchComponent = { target -> applications.launchIntent(target)?.component?.flattenToShortString() },
+                    checkpoint = { tasks.checkpoint(request.runId, request.toolCallId, it) },
+                )
+            } finally {
+                launching = false
+                overlaySuppressed = false
+                refreshOverlay()
+            }
+            val reason = privilegedResult.result["reason"] as? String
+            val canFallbackToAccessibility = accessibility != null &&
+                privilegedResult.status == ExecutionStatus.FAILED &&
+                reason in setOf("uiAutomationOccupied", "uiAutomationUnavailable") &&
+                request.action in setOf(
+                    ExecutionAction.INSPECT_UI,
+                    ExecutionAction.CLICK_NODE,
+                    ExecutionAction.SCROLL,
+                    ExecutionAction.INPUT_TEXT,
+                )
+            if (!canFallbackToAccessibility) {
+                return@withLock privilegedResult
+            }
+            activeMainScreenBackend = MainScreenBackend.ACCESSIBILITY
+        }
+        if (accessibility == null) {
+            return@withLock ExecutionResult(
+                request.toolCallId,
+                ExecutionStatus.FAILED,
+                mapOf("reason" to "无障碍服务未开启或已断开，请重新授权"),
+                emptyList(),
+                ChannelError.PERMISSION_REQUIRED,
+            )
+        }
+        val target = try { resolveUiTarget(request) { accessibility.driver.activePackage() } }
         catch (_: IllegalArgumentException) {
             return@withLock NativeExecutionTasks.result(request.toolCallId, ExecutionStatus.FAILED, ChannelError.INVALID_ARGUMENTS)
         } ?: return@withLock ExecutionResult(request.toolCallId, ExecutionStatus.FAILED,
             mapOf("reason" to "当前没有可截图的前台应用窗口"), emptyList(), ChannelError.UNAVAILABLE)
         val application = applications.get(target)
         if (application == null || application.packageName != target) return@withLock applicationUnavailable(request)
-        if (!deviceActive || request.runId != deviceRunId || accessibility == null)
-            return@withLock NativeExecutionTasks.result(request.toolCallId, ExecutionStatus.FAILED, ChannelError.PERMISSION_REQUIRED)
         windowChanged(accessibility.driver.activePackage())
         overlaySuppressed = true
         accessibility.overlay.hide()
@@ -366,6 +460,15 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         val wasWaiting = panel.waitingForUser
         panel.update(snapshot)
         if (wasWaiting && !panel.waitingForUser) clearHandoffTarget()
+        service?.updatePhase(
+            when (snapshot.phase) {
+                TaskPanelPhase.WAITING_MODEL -> "正在请求模型"
+                TaskPanelPhase.THINKING -> "模型思考中"
+                TaskPanelPhase.RESPONDING -> "正在接收回复"
+                TaskPanelPhase.PREPARING_TOOL, TaskPanelPhase.EXECUTING_TOOL -> "正在执行设备操作"
+                TaskPanelPhase.WAITING_USER -> "等待确认或操作"
+            },
+        )
         refreshOverlay()
     }
 
@@ -460,9 +563,16 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     }
 
     fun accessibilityChanged() { send { flutter.capabilityChanged(queryCapabilities()) } }
+    fun networkChanged() { send { flutter.capabilityChanged(queryCapabilities()) } }
     fun interruptDevice(reason: String) {
         cancelPanelSubmission()
-        if (deviceActive && !virtualDeviceActive) deviceRunId?.let { stopFromSystem(it, reason) }
+        // 无障碍服务断开时，若当前主屏由 Root 或 Shizuku 接管，则仅隐藏悬浮条而不打断任务。
+        val shouldStop = deviceActive && !virtualDeviceActive &&
+            (reason != "permissionRequired" ||
+                (activeMainScreenBackend == MainScreenBackend.ACCESSIBILITY && resolveMainScreenBackend() == null))
+        if (shouldStop) {
+            deviceRunId?.let { stopFromSystem(it, reason) }
+        }
         refreshOverlay()
     }
     fun windowChanged(packageName: String?) {

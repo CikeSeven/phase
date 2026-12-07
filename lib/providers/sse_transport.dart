@@ -117,6 +117,7 @@ Stream<ChatChunk> postSseStream({
   required Map<String, dynamic> payload,
   required Map<String, String> headers,
   required Stream<ChatChunk> Function(Stream<List<int>> body) decode,
+  Duration chunkTimeout = const Duration(seconds: 120),
 }) {
   final cancelToken = CancelToken();
   final controller = StreamController<ChatChunk>();
@@ -147,7 +148,9 @@ Stream<ChatChunk> postSseStream({
           await controller.close();
         }
       } else {
-        responseSubscription = decode(body.stream).listen(
+        // 响应头到达后若后台 TCP 静默半开断连，单块空闲超时将转为可重试的 timeout。
+        final guardedStream = body.stream.timeout(chunkTimeout);
+        responseSubscription = decode(guardedStream).listen(
           (chunk) {
             if (!cancelled && !controller.isClosed) controller.add(chunk);
           },
