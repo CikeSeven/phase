@@ -14,12 +14,32 @@ class _Host {
 
   final ChatDrawerPushBackController controller;
   var bodyTaps = 0;
+  var contentPaintCount = 0;
+}
+
+class _CountingPainter extends CustomPainter {
+  _CountingPainter(this.onPaint);
+
+  final VoidCallback onPaint;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    onPaint();
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = const Color(0x01000000),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CountingPainter oldDelegate) => false;
 }
 
 Future<_Host> _pumpHost(
   WidgetTester tester, {
   bool reduceMotion = false,
   bool dark = false,
+  ValueNotifier<bool>? darkModeNotifier,
 }) async {
   tester.view.physicalSize = _view;
   tester.view.devicePixelRatio = 1;
@@ -28,49 +48,61 @@ Future<_Host> _pumpHost(
   final host = _Host(ChatDrawerPushBackController());
   addTearDown(host.controller.dispose);
   final controller = host.controller;
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: dark ? AppTheme.dark() : AppTheme.light(),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
-        child: child!,
-      ),
-      home: ChatDrawerPushBackScope(
-        controller: controller,
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          extendBodyBehindAppBar: true,
-          drawerEdgeDragWidth: _view.width,
-          // 与聊天页一致：系统返回等非触摸开关由侧栏回调唤醒。
-          onDrawerChanged: (_) => controller.wake(),
-          appBar: PreferredSize(
-            preferredSize: const Size.fromHeight(64),
-            child: ChatDrawerPushBackSurface.topBar(
-              controller: controller,
-              child: const SizedBox.expand(key: ValueKey('top-bar')),
-            ),
-          ),
-          drawer: ChatDrawerPushBackProbe(
+
+  Widget buildApp(bool isDark) => MaterialApp(
+    theme: isDark ? AppTheme.dark() : AppTheme.light(),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
+      child: child!,
+    ),
+    home: ChatDrawerPushBackScope(
+      controller: controller,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        extendBodyBehindAppBar: true,
+        drawerEdgeDragWidth: _view.width,
+        // 与聊天页一致：系统返回等非触摸开关由侧栏回调唤醒。
+        onDrawerChanged: (_) => controller.wake(),
+        appBar: PreferredSize(
+          preferredSize: const Size.fromHeight(64),
+          child: ChatDrawerPushBackSurface.topBar(
             controller: controller,
-            child: const Drawer(width: _drawerWidth),
+            child: const SizedBox.expand(key: ValueKey('top-bar')),
           ),
-          body: ChatDrawerPushBackSurface.body(
-            controller: controller,
-            child: Stack(
-              children: [
-                const SizedBox.expand(key: ValueKey('content')),
-                Center(
-                  child: TextButton(
-                    onPressed: () => host.bodyTaps += 1,
-                    child: const Text('正文'),
-                  ),
+        ),
+        drawer: ChatDrawerPushBackProbe(
+          controller: controller,
+          child: const Drawer(width: _drawerWidth),
+        ),
+        body: ChatDrawerPushBackSurface.body(
+          controller: controller,
+          child: Stack(
+            children: [
+              CustomPaint(
+                key: const ValueKey('content'),
+                painter: _CountingPainter(() => host.contentPaintCount += 1),
+                child: const SizedBox.expand(),
+              ),
+              Center(
+                child: TextButton(
+                  onPressed: () => host.bodyTaps += 1,
+                  child: const Text('正文'),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     ),
+  );
+
+  await tester.pumpWidget(
+    darkModeNotifier == null
+        ? buildApp(dark)
+        : ValueListenableBuilder<bool>(
+            valueListenable: darkModeNotifier,
+            builder: (_, isDark, _) => buildApp(isDark),
+          ),
   );
   return host;
 }
@@ -209,5 +241,112 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('正文'));
     expect(host.bodyTaps, 1);
+    expect(host.controller.debugSnapshotCaptureCount, 0);
+    expect(host.controller.debugHasActiveSnapshot, isFalse);
+  });
+
+  testWidgets('推压全周期只捕获一次纹理快照、不重绘正文子树，收起后立即释放纹理', (tester) async {
+    final host = await _pumpHost(tester);
+    final controller = host.controller;
+    final paintsBefore = host.contentPaintCount;
+    controller.debugResetMetrics();
+
+    final drag = await tester.startGesture(const Offset(40, 400));
+    await drag.moveBy(const Offset(30, 0));
+    await tester.pump();
+    for (final step in [50.0, 60.0, 50.0, -40.0, 70.0]) {
+      await drag.moveBy(Offset(step, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await drag.up();
+    await tester.pumpAndSettle();
+
+    expect(_scaffold(tester).isDrawerOpen, isTrue);
+    expect(controller.debugHasActiveSnapshot, isTrue);
+    // 顶栏与正文各捕获 1 次快照，拖动与惯性落定期间不重复捕获、不回退实时重绘。
+    expect(controller.debugSnapshotCaptureCount, 2);
+    expect(controller.debugLivePaintCountDuringPushBack, 0);
+    expect(host.contentPaintCount, paintsBefore);
+
+    // 拖动收起复用已有快照，不额外捕获也不重绘正文。
+    final closing = await tester.startGesture(const Offset(360, 400));
+    await closing.moveBy(const Offset(-30, 0));
+    await tester.pump(const Duration(milliseconds: 8));
+    await closing.moveBy(const Offset(-200, 0));
+    await tester.pump(const Duration(milliseconds: 8));
+    await closing.up();
+    await tester.pumpAndSettle();
+
+    expect(_scaffold(tester).isDrawerOpen, isFalse);
+    expect(controller.debugHasActiveSnapshot, isFalse);
+    expect(controller.debugSnapshotCaptureCount, 2);
+    expect(controller.debugLivePaintCountDuringPushBack, 0);
+    expect(host.contentPaintCount, paintsBefore);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('侧栏停稳时切换深浅主题或失效快照，关闭时刷新画面且不留残影与纹理泄漏', (tester) async {
+    final darkMode = ValueNotifier<bool>(false);
+    addTearDown(darkMode.dispose);
+    final host = await _pumpHost(tester, darkModeNotifier: darkMode);
+    final controller = host.controller;
+
+    _scaffold(tester).openDrawer();
+    await tester.pumpAndSettle();
+    expect(controller.debugHasActiveSnapshot, isTrue);
+
+    // 侧栏停稳打开时切换深色主题，应释放旧快照进入实时过渡。
+    darkMode.value = true;
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(controller.debugHasActiveSnapshot, isFalse);
+
+    // 随后收起侧栏：按新主题重新捕获快照平滑复原，收起后立即释放。
+    final capturesBeforeClose = controller.debugSnapshotCaptureCount;
+    _scaffold(tester).closeDrawer();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(
+      controller.debugSnapshotCaptureCount,
+      greaterThan(capturesBeforeClose),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.progress, 0);
+    expect(controller.debugHasActiveSnapshot, isFalse);
+
+    // 显式失效快照（如侧栏切换会话）后也能平滑收起并释放纹理。
+    _scaffold(tester).openDrawer();
+    await tester.pumpAndSettle();
+    expect(controller.debugHasActiveSnapshot, isTrue);
+    controller.invalidateSnapshots();
+    await tester.pump();
+    expect(controller.debugHasActiveSnapshot, isFalse);
+    _scaffold(tester).closeDrawer();
+    await tester.pumpAndSettle();
+    expect(controller.debugHasActiveSnapshot, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('侧栏打开期间窗口尺寸或 DPR 变化时自动废弃旧快照并正常复原', (tester) async {
+    final host = await _pumpHost(tester);
+    final controller = host.controller;
+
+    _scaffold(tester).openDrawer();
+    await tester.pumpAndSettle();
+    expect(controller.debugHasActiveSnapshot, isTrue);
+
+    tester.view.devicePixelRatio = 2;
+    await tester.pump();
+    // DPR 变化后先清空旧分辨率快照并实时刷新一帧，再次移动收起时按新 DPR 重抓快照。
+    expect(controller.debugHasActiveSnapshot, isFalse);
+
+    _scaffold(tester).closeDrawer();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(controller.debugSnapshotCaptureCount, greaterThan(2));
+    await tester.pumpAndSettle();
+    expect(controller.progress, 0);
+    expect(controller.debugHasActiveSnapshot, isFalse);
+    expect(tester.takeException(), isNull);
   });
 }
