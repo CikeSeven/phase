@@ -9,6 +9,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
+import 'extension_tool_presentation.dart';
 import 'tool_output_presentation.dart';
 
 /// 权限模式对应的语义图标：输入栏按钮、浮层菜单与设置项共用同一映射。
@@ -56,8 +57,11 @@ class ToolPresentation {
     'task_output' => LucideIcons.logs,
     'task_stop' => LucideIcons.square,
     'install_packages' => LucideIcons.download,
-    'prepare_skill' => LucideIcons.folderPlus,
     'read_skill' => LucideIcons.bookOpen,
+    'manage_skill' => LucideIcons.bookMarked,
+    'manage_mcp' => LucideIcons.plug,
+    'mcp_search' => LucideIcons.search,
+    'mcp_call' => LucideIcons.plug,
     'write_file' => LucideIcons.save,
     'edit_file' => LucideIcons.filePen,
     'list_files' => LucideIcons.folderOpen,
@@ -84,6 +88,9 @@ class ToolPresentation {
       final isWaiting = isInFlight(record.status);
       return isWaiting ? '正在等待后台任务' : '后台任务完成';
     }
+    if (extensionToolRecordLabel(record) case final String label) {
+      return label;
+    }
     return toolLabel(record.toolName);
   }
 
@@ -100,13 +107,16 @@ class ToolPresentation {
     'system_info' => '时间与时区',
     'read_file' => '读取文件',
     'read_skill' => '读取 Skill',
+    'manage_skill' => '管理 Skill',
+    'manage_mcp' => '管理 MCP',
+    'mcp_search' => '搜索 MCP 工具',
+    'mcp_call' => '调用 MCP 工具',
     'shell' => '执行命令',
     'android_shell' => 'Android Shell',
     'task_list' => '查看后台任务',
     'task_output' => '后台任务完成',
     'task_stop' => '停止后台任务',
     'install_packages' => '安装依赖',
-    'prepare_skill' => '准备 Skill 资源',
     'write_file' => '写入文件',
     'edit_file' => '编辑文件',
     'list_files' => '列出文件',
@@ -272,7 +282,48 @@ class ToolPresentation {
       'actions': '手势组合（按声明的坐标空间顺序执行）',
     },
     'read_file': {'path': '读取路径', 'offset': '起始行', 'limit': '读取行数'},
-    'read_skill': {'skillId': 'Skill', 'relativePath': '资源', 'offset': '读取位置'},
+    'read_skill': {
+      'name': 'Skill',
+      'skillId': 'Skill',
+      'relativePath': '文件',
+      'offset': '读取位置',
+    },
+    'manage_skill': {
+      'action': '操作',
+      'name': 'Skill',
+      'skillDescription': '简介',
+      'body': 'Skill 正文',
+      'skillMd': '完整 SKILL.md',
+      'files': '辅助文件',
+      'path': '来源目录',
+      'url': 'GitHub 链接',
+      'replaceName': '替换目标',
+      'enabled': '全局启用',
+      'bindToAssistant': '绑定到当前助手',
+    },
+    'manage_mcp': {
+      'action': '操作',
+      'server': '服务',
+      'name': '服务名称',
+      'transport': '传输方式',
+      'url': '服务地址',
+      'command': '启动程序',
+      'args': '启动参数',
+      'cwd': '工作目录',
+      'env': '环境变量',
+      'requiresBearer': '需要 Bearer 令牌',
+      'secretHeaderKeys': '安全请求头项',
+      'secretEnvKeys': '安全环境变量项',
+      'prompt': '填写说明',
+      'json': 'MCP 配置',
+      'enabled': '全局启用',
+      'bindToAssistant': '绑定到当前助手',
+      'autoTest': '保存后测试连接',
+      'connectTimeoutSeconds': '连接超时（秒）',
+      'callTimeoutSeconds': '调用超时（秒）',
+    },
+    'mcp_search': {'query': '搜索词', 'server': '服务', 'limit': '条数上限'},
+    'mcp_call': {'server': '服务', 'tool': '工具', 'arguments': '参数'},
     'write_file': {'path': '写入路径', 'directory': '授权目录', 'content': '写入内容'},
     'edit_file': {'path': '编辑路径', 'edits': '文本替换'},
     'list_files': {'path': '目录', 'offset': '起始条目', 'limit': '条目数'},
@@ -313,7 +364,7 @@ class ToolPresentation {
   };
 
   /// 正文类参数按多行展示；其余按单行值展示。
-  static const _multilineKeys = {'content', 'body'};
+  static const _multilineKeys = {'content', 'body', 'skillMd', 'json'};
 
   static ToolParameterDetail _detail(String key, String label, Object? value) {
     if (value == null) {

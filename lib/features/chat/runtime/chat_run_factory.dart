@@ -14,7 +14,6 @@ import '../../../data/models/skill_installation.dart';
 import '../../../data/models/workspace.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
-import '../../../data/repositories/skill_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
@@ -22,25 +21,22 @@ import 'chat_tool_runtime.dart';
 
 /// 创建成功后租约交给调用者，覆盖整个驱动及其完整收尾。
 class PreparedChatRun {
-  const PreparedChatRun(this.run, this.workspaceLease, this.skillLease);
+  const PreparedChatRun(this.run, this.workspaceLease);
+
   final AgentRun run;
   final WorkspaceLease? workspaceLease;
-  final SkillLease? skillLease;
 
   Future<void> close(ChatOperation operation) async {
     await operation.cleanup(
       () => workspaceLease?.close(),
       failureMessage: '会话工作区租约未能释放',
     );
-    await operation.cleanup(
-      () async => skillLease?.close(),
-      failureMessage: 'Skill 租约未能释放',
-    );
   }
 }
 
 class ChatRunPreview {
   const ChatRunPreview(this.configuration, this.catalog);
+
   final RunConfiguration configuration;
   final ChatToolCatalog catalog;
 }
@@ -53,6 +49,7 @@ class ChatRunFactory {
     required this.modelCatalog,
     required this.tools,
   });
+
   final ConversationRepository conversations;
   final AgentRunRepository runs;
   final ModelCatalog modelCatalog;
@@ -140,14 +137,18 @@ class ChatRunFactory {
     required ChatOperation operation,
     void Function()? checkCurrent,
   }) async {
-    SkillLease? skillLease;
     WorkspaceLease? workspaceLease;
     try {
+      final skillSnapshots = <SkillSnapshot>[];
       if (selection.supportsTools &&
           (assistant?.skillIds.isNotEmpty ?? false)) {
-        skillLease = await (await tools.loadSkills()).acquire(
-          assistant!.skillIds,
-        );
+        final skillRepo = await tools.loadSkills();
+        final installed = await skillRepo.syncFromDisk();
+        for (final item in installed) {
+          if (item.enabled && assistant!.skillIds.contains(item.id)) {
+            skillSnapshots.add(item.snapshot);
+          }
+        }
       }
       final thread = await conversations.getThread(conversationId);
       if (thread == null) throw const OperationFailure('会话已不存在');
@@ -164,7 +165,7 @@ class ChatRunFactory {
         assistant: assistant,
         mode: mode,
         workspace: workspaceLease?.snapshot,
-        skillSnapshots: skillLease?.skills ?? const [],
+        skillSnapshots: skillSnapshots,
       );
       checkCurrent?.call();
       final candidate = AgentRun(
@@ -176,15 +177,11 @@ class ChatRunFactory {
         createdAt: DateTime.now(),
       );
       final run = await runs.create(candidate);
-      return PreparedChatRun(run, workspaceLease, skillLease);
+      return PreparedChatRun(run, workspaceLease);
     } catch (_) {
       await operation.cleanup(
         () => workspaceLease?.close(),
         failureMessage: '会话工作区租约未能释放',
-      );
-      await operation.cleanup(
-        () async => skillLease?.close(),
-        failureMessage: 'Skill 租约未能释放',
       );
       rethrow;
     }
@@ -214,9 +211,7 @@ class ChatRunFactory {
       workspace: workspace,
       skillSnapshots: [
         for (final item in installed)
-          if (item.enabled &&
-              !item.deleting &&
-              assistant!.skillIds.contains(item.id))
+          if (item.enabled && assistant!.skillIds.contains(item.id))
             item.snapshot,
       ],
     );

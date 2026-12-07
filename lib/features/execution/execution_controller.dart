@@ -7,6 +7,7 @@ import '../../../core/error/failure.dart';
 import '../../../core/utils/logger.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/execution_scope.dart';
+import '../mcp/mcp_secret_request.dart';
 import '../tools/tool.dart';
 import '../tools/tool_executor.dart';
 import '../tools/tool_presentation.dart';
@@ -20,6 +21,7 @@ class ExecutionState {
   const ExecutionState({
     this.runId,
     this.confirmation,
+    this.secretInput,
     this.foreground = true,
     this.failure,
     this.activity = const TaskActivity(),
@@ -29,6 +31,7 @@ class ExecutionState {
   });
   final String? runId;
   final ToolConfirmationRequest? confirmation;
+  final McpSecretInputRequest? secretInput;
   final bool foreground;
   final Failure? failure;
   final TaskActivity activity;
@@ -39,6 +42,8 @@ class ExecutionState {
   ExecutionState copyWith({
     ToolConfirmationRequest? confirmation,
     bool clearConfirmation = false,
+    McpSecretInputRequest? secretInput,
+    bool clearSecretInput = false,
     bool? foreground,
     Failure? failure,
     TaskActivity? activity,
@@ -51,6 +56,7 @@ class ExecutionState {
   }) => ExecutionState(
     runId: clearRunId ? null : runId ?? this.runId,
     confirmation: clearConfirmation ? null : confirmation ?? this.confirmation,
+    secretInput: clearSecretInput ? null : secretInput ?? this.secretInput,
     foreground: foreground ?? this.foreground,
     failure: failure ?? this.failure,
     activity: activity ?? this.activity,
@@ -88,6 +94,7 @@ class ExecutionController extends _$ExecutionController {
   NativePanelMessage? _pendingPanelMessage;
   final _confirmationQueue = <_QueuedConfirmation>[];
   _QueuedConfirmation? _activeConfirmation;
+  Completer<McpSecretInputResult>? _secretCompleter;
   final _resumeWake = StreamController<void>.broadcast();
 
   /// 前台恢复或网络重新可用时发出唤醒信号，便于正在退避的传输重试立即恢复。
@@ -111,6 +118,7 @@ class ExecutionController extends _$ExecutionController {
         stop();
       }
       _resolveActiveConfirmation(ToolDecision.expired);
+      _resolveSecretInput(const McpSecretInputResult.cancelled());
       _pendingPanelMessage?.cancellation.cancel();
       _pendingPanelMessage?.complete('任务已结束，请返回相月重试');
       unawaited(_nativeSubscription?.cancel());
@@ -392,6 +400,9 @@ class ExecutionController extends _$ExecutionController {
       return;
     }
     if (state.userAction?.runId == runId) _completeContinue(false);
+    if (state.secretInput?.runId == runId) {
+      _resolveSecretInput(const McpSecretInputResult.cancelled());
+    }
     if (state.confirmation?.record.runId == runId) {
       _resolveActiveConfirmation(ToolDecision.expired);
     }
@@ -490,6 +501,66 @@ class ExecutionController extends _$ExecutionController {
       _syncNative();
     }
     _activateNextConfirmation();
+  }
+
+  /// 挂起当前工具调用，展示安全凭据输入底板；提交结果仅交付调用方，不落消息/日志。
+  Future<McpSecretInputResult> requestSecretInput(
+    McpSecretInputRequest request,
+    RunCancellation cancellation,
+  ) async {
+    if (!state.activeRunIds.contains(request.runId) ||
+        _stoppedRuns.contains(request.runId) ||
+        cancellation.isCancelled) {
+      return const McpSecretInputResult.cancelled();
+    }
+    _resolveSecretInput(const McpSecretInputResult.cancelled());
+    final completer = Completer<McpSecretInputResult>();
+    _secretCompleter = completer;
+    state = state.copyWith(secretInput: request);
+    try {
+      return await Future.any([
+        completer.future,
+        cancellation.whenCancelled.then(
+          (_) => const McpSecretInputResult.cancelled(),
+        ),
+      ]);
+    } finally {
+      if (identical(_secretCompleter, completer)) {
+        _resolveSecretInput(const McpSecretInputResult.cancelled());
+      }
+    }
+  }
+
+  bool submitSecretInput(
+    String runId,
+    String toolCallId,
+    McpSecretInputResult result,
+  ) {
+    final active = state.secretInput;
+    if (active == null ||
+        active.runId != runId ||
+        active.toolCallId != toolCallId) {
+      return false;
+    }
+    _resolveSecretInput(result);
+    return true;
+  }
+
+  bool cancelSecretInput(String runId, String toolCallId) => submitSecretInput(
+    runId,
+    toolCallId,
+    const McpSecretInputResult.cancelled(),
+  );
+
+  void _resolveSecretInput(McpSecretInputResult result) {
+    final completer = _secretCompleter;
+    _secretCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(result);
+    }
+    if (ref.mounted && state.secretInput != null) {
+      state = state.copyWith(clearSecretInput: true);
+    }
   }
 
   void _onNativeEvent(NativeExecutionEvent event) {

@@ -96,10 +96,10 @@ void main() {
       };
       await h.controller().send('按照整理文档 Skill 生成摘要', attachments: [attachment]);
       expect(payloads, hasLength(4));
-      expect(jsonEncode(payloads.first), contains(skill.id));
+      expect(jsonEncode(payloads.first), contains(skill.snapshot.name));
       expect(jsonEncode(payloads.first), isNot(contains('读取文档中的实际内容')));
       expect(jsonEncode(payloads[1]), contains('读取文档中的实际内容'));
-      expect(jsonEncode(payloads[1]), contains(skill.snapshot.revision));
+      expect(jsonEncode(payloads[1]), contains(skill.snapshot.guestPath));
       expect(jsonEncode(payloads[2]), contains('初七上弦'));
       expect(confirmations, ['write_file']);
       final records = await (await h.toolCalls()).getByRun(
@@ -111,7 +111,7 @@ void main() {
         isTrue,
       );
       final read = records.firstWhere((r) => r.toolName == 'read_skill');
-      expect(await h.resultTextOf(read), contains(skill.snapshot.revision));
+      expect(await h.resultTextOf(read), contains(skill.snapshot.guestPath));
       final workspace = await h.workspaceDir(h.conversationId()!);
       expect(
         await File('${workspace.path}/summary.md').readAsString(),

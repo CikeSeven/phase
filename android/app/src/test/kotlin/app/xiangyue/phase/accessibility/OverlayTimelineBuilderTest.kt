@@ -174,6 +174,23 @@ class OverlayTimelineBuilderTest {
         assertEquals("1 次命令失败，已恢复", note)
     }
 
+    @Test fun parseOverlayThinkingSliceAnchorsHeadingsAndIgnoresInlineBold() {
+        val plain = parseOverlayThinkingSlice("需要修改 **LiveThinkingView** 逻辑\n第二行")
+        assertNull(plain.heading)
+        assertEquals("需要修改 **LiveThinkingView** 逻辑\n第二行", plain.body)
+        assertEquals(0, plain.sectionIndex)
+
+        val multi = parseOverlayThinkingSlice(
+            "**检查界面：**\n旧实现只有三行。\n\n### **步进滚动**\n\n改用四行与静止停留。",
+        )
+        assertEquals("步进滚动", multi.heading)
+        assertEquals("改用四行与静止停留。", multi.body)
+        assertEquals(2, multi.sectionIndex)
+
+        val pending = parseOverlayThinkingSlice("**尚未换行的标题**")
+        assertNull(pending.heading)
+    }
+
     private fun build(
         scene: OverlayScene,
         steps: List<TaskPanelStep>,

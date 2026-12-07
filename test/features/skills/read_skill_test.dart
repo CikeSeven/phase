@@ -17,11 +17,19 @@ void main() {
   });
   tearDown(() => fixture.close());
 
-  test('分页可无损重组 Unicode 和转义文本，包内资源按明确路径读取', () async {
+  test('分页可无损重组 Unicode 和转义文本，并按明确路径读取资源与文件清单', () async {
     final content = '月🌙"\\\n' * 5000;
     final skill = await fixture.install(
       files: {'resources/long.txt': utf8.encode(content)},
     );
+    final entryPage = await readSkillResource(
+      skill.snapshot,
+      'SKILL.md',
+      cancellation: RunCancellation(),
+    );
+    expect(entryPage['path'], '/skills/${skill.slug}');
+    expect(entryPage['files'], containsAll(['SKILL.md', 'resources/long.txt']));
+
     var offset = 0;
     final result = StringBuffer();
     do {
@@ -31,7 +39,10 @@ void main() {
         offset: offset,
         cancellation: RunCancellation(),
       );
-      expect(utf8.encode(jsonEncode(page)).length, lessThanOrEqualTo(6 * 1024));
+      expect(
+        utf8.encode(jsonEncode(page)).length,
+        lessThanOrEqualTo(12 * 1024),
+      );
       result.write(page['content']);
       if (page['nextOffset'] == null) break;
       expect(page['nextOffset'] as int, greaterThan(offset));
@@ -40,7 +51,7 @@ void main() {
     expect(result.toString(), content);
   });
 
-  test('资源缺失、越界、二进制、修改和链接返回具体文件错误', () async {
+  test('支持实时磁盘修改读取；缺失、越界、二进制与符号链接返回明确错误', () async {
     final skill = await fixture.install(
       files: {
         'resources/blob': [0, 255],
@@ -62,18 +73,17 @@ void main() {
         throwsA(isA<SkillFailure>()),
       );
     }
+
+    // 实时修改磁盘文件无需 SHA-256 校验，立即可读到最新内容。
     final file = File('${skill.snapshot.installedPath}/resources/file.txt');
-    await file.writeAsString('修改');
-    await expectLater(
-      readSkillResource(
-        skill.snapshot,
-        'resources/file.txt',
-        cancellation: RunCancellation(),
-      ),
-      throwsA(
-        isA<SkillFailure>().having((e) => e.code, 'code', 'resourceChanged'),
-      ),
+    await file.writeAsString('实时更新的内容');
+    final live = await readSkillResource(
+      skill.snapshot,
+      'resources/file.txt',
+      cancellation: RunCancellation(),
     );
+    expect(live['content'], '实时更新的内容');
+
     await file.delete();
     await expectLater(
       readSkillResource(
@@ -82,13 +92,10 @@ void main() {
         cancellation: RunCancellation(),
       ),
       throwsA(
-        isA<SkillFailure>().having(
-          (e) => e.userMessage,
-          'message',
-          contains('文件已不存在'),
-        ),
+        isA<SkillFailure>().having((e) => e.code, 'code', 'missingResource'),
       ),
     );
+
     await Link(file.path).create('${skill.snapshot.installedPath}/SKILL.md');
     await expectLater(
       readSkillResource(
@@ -100,7 +107,7 @@ void main() {
     );
   });
 
-  test('Skill 启用范围独立于会话模式，新增选择不扩大旧快照', () async {
+  test('read_skill 支持 name / slug / skillId 读取，并遵守助手绑定与全局开关', () async {
     final first = await fixture.install(
       files: {'scripts/run.sh': utf8.encode('echo ready')},
     );
@@ -113,8 +120,7 @@ void main() {
     );
     await assistants.save(assistant);
     final tool = ReadSkillTool(
-      skills: [first.snapshot],
-      repository: fixture.repository,
+      loadRepository: () async => fixture.repository,
       assistants: assistants,
       assistantId: assistant.id,
     );
@@ -130,23 +136,51 @@ void main() {
       storage: storage,
       attachments: [],
     );
-    Future<ToolOutcome> read(String id, {String? path}) => tool.execute(
-      {'skillId': id, 'relativePath': ?path},
+
+    // 按可读名称读取
+    final byName = await tool.execute(
+      {'name': first.snapshot.name},
       context,
       RunCancellation(),
     );
-    expect((await read(first.id)).ok, isTrue);
-    expect(
-      (await read(first.id, path: 'scripts/run.sh')).content,
-      contains('当前没有脚本执行环境'),
+    expect(byName.ok, isTrue);
+    expect(byName.content, contains('读取文档中的实际内容'));
+
+    // 按兼容 skillId 读取脚本
+    final script = await tool.execute(
+      {'skillId': first.id, 'relativePath': 'scripts/run.sh'},
+      context,
+      RunCancellation(),
     );
-    assistant = assistant.copyWith(skillIds: {first.id, second.id});
+    expect(script.ok, isTrue);
+    expect(script.content, contains('echo ready'));
+
+    // 未绑定助手的 Skill 被拒绝
+    final denied = await tool.execute(
+      {'name': second.snapshot.name},
+      context,
+      RunCancellation(),
+    );
+    expect(denied.errorCode, 'skillDenied');
+
+    // 解绑后不可读取
+    assistant = assistant.copyWith(skillIds: {second.id});
     await assistants.save(assistant);
-    expect((await read(second.id)).errorCode, 'skillDenied');
-    await assistants.save(assistant.copyWith(skillIds: {second.id}));
-    expect((await read(first.id)).errorCode, 'skillDenied');
-    await assistants.save(assistant);
+    final removed = await tool.execute(
+      {'skillId': first.id},
+      context,
+      RunCancellation(),
+    );
+    expect(removed.errorCode, 'skillDenied');
+
+    // 重新绑定但全局停用后返回 skillDisabled
+    await assistants.save(assistant.copyWith(skillIds: {first.id}));
     await fixture.repository.setEnabled(first.id, false);
-    expect((await read(first.id)).errorCode, 'skillDisabled');
+    final disabled = await tool.execute(
+      {'skillId': first.id},
+      context,
+      RunCancellation(),
+    );
+    expect(disabled.errorCode, 'skillDisabled');
   });
 }

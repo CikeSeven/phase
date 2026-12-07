@@ -25,13 +25,17 @@ import '../chat/choreography_primitives.dart';
 import '../chat/tool_confirmation_host.dart';
 import '../content/content_toolbox.dart';
 import '../web_search/web_tool_result_view.dart';
+import 'extension_tool_presentation.dart';
 import 'tool_call_display.dart';
 import 'tool_code_view.dart';
 import 'tool_diff.dart';
 import 'tool_diff_view.dart';
+import 'tool_manage_mcp_panel.dart';
+import 'tool_mcp_proxy_panel.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
 import 'tool_search_panel.dart';
+import 'tool_skill_panel.dart';
 import 'tool_terminal_panel.dart';
 
 /// 巧月工具卡片：支持收起单行（36dp）、行内展开、抬升运行/确认卡（圆角 14）三种形态，
@@ -352,6 +356,11 @@ class _ToolCardState extends State<ToolCard>
         if (record.toolName == 'write_file' || record.toolName == 'edit_file') {
           if (_diffAdded > 0 || _diffRemoved > 0) {
             return '+$_diffAdded −$_diffRemoved';
+          }
+        }
+        if (record.source?.kind != ToolSourceKind.mcp) {
+          if (extensionToolRightSummary(record) case final String summary) {
+            return summary;
           }
         }
         if (record.finishedAt case final end?) {
@@ -901,6 +910,62 @@ class _ToolCardState extends State<ToolCard>
     if (record.toolName == 'install_packages') {
       return wrapWithExtras(
         _buildInstallPackagesPanel(context, record, display),
+        extraArtifacts: artifacts,
+      );
+    }
+
+    // 12. 扩展管理与按需代理（read_skill / manage_skill / manage_mcp / mcp_search / mcp_call）
+    if (record.toolName == 'read_skill') {
+      return wrapWithExtras(
+        ToolReadSkillPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+    if (record.toolName == 'manage_skill') {
+      return wrapWithExtras(
+        ToolManageSkillPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+    if (record.toolName == 'manage_mcp') {
+      return wrapWithExtras(
+        ToolManageMcpPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+    if (record.toolName == 'mcp_search') {
+      return wrapWithExtras(
+        ToolMcpSearchPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+    if (record.toolName == 'mcp_call') {
+      return wrapWithExtras(
+        ToolMcpCallPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
         extraArtifacts: artifacts,
       );
     }

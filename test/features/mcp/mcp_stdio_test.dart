@@ -290,26 +290,18 @@ void main() {
     expect(driver.active, isEmpty);
   });
 
-  test('list_changed 通知使旧目录快照失效', () async {
+  test('list_changed 通知递增目录代次且不阻断直接调用', () async {
     final client = build(profile(mode: 'list_changed'));
     final tools = await client.connect(RunCancellation());
-    // 第二次目录读取后服务端推送通知；定义未变但目录代次变化同样阻止调用。
-    await expectLater(
-      client.callTool(
-        tools.single,
-        {'text': 'x'},
-        RunCancellation(),
-        beforeDispatch: () async {},
-      ),
-      throwsA(
-        isA<McpFailure>().having(
-          (error) => error.code,
-          'code',
-          'definitionChanged',
-        ),
-      ),
+    await client.listTools(RunCancellation());
+    await waitUntil(() => client.catalogGeneration >= 1);
+    final result = await client.callTool(
+      tools.single,
+      {'text': 'hello'},
+      RunCancellation(),
+      beforeDispatch: () async {},
     );
-    expect(client.catalogGeneration, 1);
+    expect(result['content'][0]['text'], 'hello');
     await client.close();
   });
 

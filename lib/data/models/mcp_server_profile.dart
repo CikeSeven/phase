@@ -4,6 +4,43 @@ import 'tool_source.dart';
 /// E1 开放 Streamable HTTP；E4 在原始进程管道上开放本地 stdio。
 enum McpTransport { streamableHttp, stdio }
 
+/// MCP 工具向模型暴露的方式：智能按数量切换、始终直连展开或始终按需代理。
+enum McpToolExposureMode { auto, direct, proxy }
+
+const mcpAutoProxyThreshold = 12;
+
+McpToolExposureMode mcpToolExposureModeFromName(String? name) => switch (name) {
+  'direct' => McpToolExposureMode.direct,
+  'proxy' => McpToolExposureMode.proxy,
+  _ => McpToolExposureMode.auto,
+};
+
+extension McpToolExposureModeLabel on McpToolExposureMode {
+  String get label => switch (this) {
+    McpToolExposureMode.auto => '智能切换',
+    McpToolExposureMode.direct => '全部直连',
+    McpToolExposureMode.proxy => '按需代理',
+  };
+
+  String get description => switch (this) {
+    McpToolExposureMode.auto => '超过 $mcpAutoProxyThreshold 个 MCP 工具时自动切为按需搜索调用',
+    McpToolExposureMode.direct => '始终直接暴露全部已启用 MCP 工具定义',
+    McpToolExposureMode.proxy => '始终用 mcp_search 与 mcp_call 按需发现并调用',
+  };
+}
+
+/// 隐藏 URL 中的用户信息、查询参数与片段，避免将敏感凭据展示给模型、界面或日志。
+String redactedMcpEndpoint(String endpoint) {
+  final uri = Uri.tryParse(endpoint);
+  if (uri == null || !uri.hasScheme) return endpoint;
+  return Uri(
+    scheme: uri.scheme,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: uri.path,
+  ).toString();
+}
+
 /// stdio 启动命令：executable + argv；cwd 未指定时使用 guest 服务目录，不拼接 shell 命令。
 /// environment 为明文变量；environmentSecretRefs 只保存安全存储引用。
 class McpStdioCommand {
@@ -124,9 +161,8 @@ class McpServerProfile {
           !['http', 'https'].contains(uri.scheme) ||
           uri.host.isEmpty ||
           uri.userInfo.isNotEmpty ||
-          uri.hasFragment ||
-          uri.hasQuery) {
-        throw const OperationFailure('请填写不含凭据、查询参数或片段的 HTTP(S) 地址');
+          uri.hasFragment) {
+        throw const OperationFailure('请填写不含内嵌用户名密码或片段的 HTTP(S) 地址');
       }
       return;
     }
@@ -134,10 +170,12 @@ class McpServerProfile {
     if (command == null) {
       throw const OperationFailure('stdio 服务需要启动命令');
     }
-    if (!command.executable.startsWith('/') ||
-        command.executable.contains('\u0000') ||
-        command.executable.length > 4096) {
-      throw const OperationFailure('启动程序应为 guest 内的绝对路径');
+    final exe = command.executable.trim();
+    if (exe.isEmpty ||
+        exe.contains('\u0000') ||
+        exe.contains(RegExp(r'[\r\n]')) ||
+        exe.length > 4096) {
+      throw const OperationFailure('请填写有效的启动程序（如 npx、node、python3 或绝对路径）');
     }
     if (command.args.length > 128 ||
         command.args.fold(0, (total, arg) => total + arg.length) > 131072 ||
@@ -182,6 +220,7 @@ class McpServerProfile {
     bool? enabled,
     bool? requiresBearer,
     String? credentialRef,
+    bool clearCredentialRef = false,
     List<String>? credentialRefs,
     Map<String, String>? headerRefs,
     int? connectTimeoutSeconds,
@@ -198,7 +237,9 @@ class McpServerProfile {
     updatedAt: updatedAt ?? this.updatedAt,
     enabled: enabled ?? this.enabled,
     requiresBearer: requiresBearer ?? this.requiresBearer,
-    credentialRef: credentialRef ?? this.credentialRef,
+    credentialRef: clearCredentialRef
+        ? null
+        : (credentialRef ?? this.credentialRef),
     credentialRefs: credentialRefs ?? this.credentialRefs,
     headerRefs: headerRefs ?? this.headerRefs,
     connectTimeoutSeconds: connectTimeoutSeconds ?? this.connectTimeoutSeconds,
@@ -275,14 +316,28 @@ class McpServerEntry {
 }
 
 /// 名称只是模型侧别名；执行使用持久化的来源 ID 和原名，不反解别名。
-String mcpToolName(String serverId, String originalName) {
-  String fragment(String value, int length) {
-    final clean = value.replaceAll(RegExp('[^a-zA-Z0-9_]'), '_');
-    return clean.substring(0, clean.length.clamp(0, length));
-  }
+String mcpToolName(String serverId, String originalName, {String? serverName}) {
+  String cleanSegment(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp('[^a-z0-9_-]'), '_')
+      .replaceAll(RegExp('_+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
 
-  final digest = definitionDigest([serverId, originalName]).substring(0, 16);
-  return 'mcp_${fragment(serverId, 8)}_${fragment(originalName, 32)}_$digest';
+  final rawServer = serverName != null && serverName.trim().isNotEmpty
+      ? cleanSegment(serverName.trim())
+      : '';
+  final serverPart = rawServer.isNotEmpty
+      ? rawServer.substring(0, rawServer.length.clamp(0, 20))
+      : cleanSegment(serverId)
+            .substring(0, cleanSegment(serverId).length.clamp(0, 12));
+  final toolClean = originalName.replaceAll(RegExp('[^a-zA-Z0-9_-]'), '_');
+  final joined = 'mcp__${serverPart.isEmpty ? 'srv' : serverPart}__$toolClean';
+  final needsHash =
+      toolClean != originalName || rawServer.isEmpty || joined.length > 64;
+  if (!needsHash) return joined;
+  final digest = definitionDigest([serverId, originalName]).substring(0, 10);
+  final prefix = joined.substring(0, joined.length.clamp(0, 64 - 11));
+  return '${prefix}_$digest';
 }
 
 ToolSnapshot mcpToolSnapshot(
@@ -299,7 +354,7 @@ ToolSnapshot mcpToolSnapshot(
     throw const McpFailure('invalidDefinition', 'MCP 返回了无效的工具定义');
   }
   return ToolSnapshot(
-    name: mcpToolName(profile.id, original),
+    name: mcpToolName(profile.id, original, serverName: profile.name),
     description: tool['description'] as String? ?? '',
     inputSchema: schema,
     source: ToolSource(

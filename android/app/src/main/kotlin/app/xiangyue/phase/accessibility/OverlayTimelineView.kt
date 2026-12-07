@@ -215,7 +215,7 @@ class OverlayTimelineView(
             thinkRow.addView(excerpt, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
             column.addView(narration, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             column.addView(thinkRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-            column.addView(live, LayoutParams(LayoutParams.MATCH_PARENT, dp(60)).apply { bottomMargin = dp(6) })
+            column.addView(live, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
             root.addView(column, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
 
@@ -254,8 +254,9 @@ class OverlayTimelineView(
             val reasoning = item.liveReasoning
             if (item.thinkingLive && !reasoning.isNullOrBlank()) {
                 live.visibility = VISIBLE
-                live.bind(reasoning, palette.ink2, reducedMotion)
+                live.bind(reasoning, palette.ink3, palette.ink2, reducedMotion)
             } else {
+                live.reset()
                 live.visibility = GONE
             }
         }

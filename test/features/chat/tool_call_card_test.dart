@@ -462,7 +462,7 @@ void main() {
     expect(jsonDecode(output), result);
   });
 
-  testWidgets('Skill 直接展示资源正文和续读位置', (tester) async {
+  testWidgets('Skill 以结构化巧月面板展示名称、正文与续读位置，不暴露内部封装键', (tester) async {
     await pumpCard(
       tester,
       stored: record(
@@ -474,6 +474,7 @@ void main() {
           'revision': 'digest',
           'source': 'import',
           'relativePath': 'SKILL.md',
+          'files': ['SKILL.md', 'references/guide.md'],
           'offset': 0,
           'nextOffset': 4000,
           'content': '# 指导\n\n资源内容',
@@ -481,10 +482,13 @@ void main() {
       ),
       expanded: true,
     );
-    expect(
-      find.text('# 指导\n\n资源内容\n\noffset: 0\n\nnextOffset: 4000'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('fixture', findRichText: true), findsWidgets);
+    expect(find.textContaining('SKILL.md', findRichText: true), findsOneWidget);
+    expect(find.text('位置 0–4000 · 未完'), findsOneWidget);
+    expect(find.textContaining('# 指导\n\n资源内容'), findsOneWidget);
+    expect(find.text('references/guide.md'), findsOneWidget);
+    expect(find.textContaining('nextOffset'), findsNothing);
+    expect(find.textContaining('revision'), findsNothing);
   });
 
   testWidgets('长输入可滚到末尾并完整复制，收起后恢复输入位置', (tester) async {

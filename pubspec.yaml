@@ -109,6 +109,7 @@ flutter:
   assets:
     - assets/models_catalog.json
     - assets/provider_logos/
+    - assets/skills/skill-creator/SKILL.md
 
   # To add assets to your application, add an assets section, like this:
   # assets:

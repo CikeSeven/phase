@@ -6,6 +6,8 @@ import 'package:flutter/scheduler.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 
+export 'live_thinking_window.dart';
+
 /// 巧月消息编排折展容器：对标原型 `.sec` / `.cl` / `.cl.tpw` / `.bd` 的临界阻尼高度与透明度过渡。
 ///
 /// 输入：展开态 [expanded]、延迟构建子树的 [builder] 与临界弹簧/透明度时长配置。
@@ -34,7 +36,7 @@ class QiaoyueCollapsible extends StatefulWidget {
        fadeDuration = AppMotion.sectionFoldFade,
        curve = null;
 
-  /// 思考三行流式预览窗（460ms 临界阻尼 + 320ms 透明度，对应 `.cl.tpw`）。
+  /// 思考四行流式预览窗（460ms 临界阻尼 + 320ms 透明度，对应 `.cl.tpw`）。
   const QiaoyueCollapsible.thinkingPreview({
     required this.expanded,
     required this.builder,
@@ -380,168 +382,6 @@ class _StreamingFadeTextState extends State<StreamingFadeText>
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-/// 巧月思考实时三行滚动视窗（对标原型 `.tp` + `followStep` + `[data-f]` 顶缘淡出遮罩）。
-///
-/// 思考进行中自动展示 3 行固定高度窗口（默认 `60dp`，随系统字号等比缩放）；
-/// 新文本流入时按帧指数插值平滑上滚（等效 60fps 下 0.14 阻尼系数），滚动后顶缘叠加 20dp 柔光遮罩。
-class LiveThinkingWindow extends StatefulWidget {
-  const LiveThinkingWindow({
-    required this.text,
-    required this.streaming,
-    super.key,
-  });
-
-  final String text;
-  final bool streaming;
-
-  @override
-  State<LiveThinkingWindow> createState() => _LiveThinkingWindowState();
-}
-
-class _LiveThinkingWindowState extends State<LiveThinkingWindow>
-    with SingleTickerProviderStateMixin {
-  static const _tailThreshold = 4200;
-  static const _tailKeep = 2400;
-
-  final _scrollController = ScrollController();
-  Ticker? _ticker;
-  Duration? _lastElapsed;
-  bool _showTopFade = false;
-  bool _reduced = false;
-
-  String get _displayText {
-    final raw = widget.text;
-    if (raw.length <= _tailThreshold) return raw;
-    return '…${raw.substring(raw.length - _tailKeep)}';
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _reduced = AppMotion.reduce(context);
-    _syncScrollLoop();
-  }
-
-  @override
-  void didUpdateWidget(covariant LiveThinkingWindow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.text != oldWidget.text ||
-        widget.streaming != oldWidget.streaming) {
-      _syncScrollLoop();
-    }
-  }
-
-  void _syncScrollLoop() {
-    if (!mounted) return;
-    if (_reduced || !TickerMode.valuesOf(context).enabled) {
-      _ticker?.stop();
-      _lastElapsed = null;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
-      return;
-    }
-    if (!widget.streaming) {
-      _ticker?.stop();
-      _lastElapsed = null;
-      return;
-    }
-    _ticker ??= createTicker(_onTick);
-    if (!_ticker!.isActive) {
-      _lastElapsed = null;
-      _ticker!.start();
-    }
-  }
-
-  void _jumpToBottom() {
-    if (!mounted || !_scrollController.hasClients) return;
-    final pos = _scrollController.position;
-    if (!pos.hasContentDimensions) return;
-    if ((pos.maxScrollExtent - pos.pixels).abs() > 0.5) {
-      pos.jumpTo(pos.maxScrollExtent);
-    }
-    final faded = pos.pixels > 1.0;
-    if (faded != _showTopFade) {
-      setState(() => _showTopFade = faded);
-    }
-  }
-
-  void _onTick(Duration elapsed) {
-    if (!mounted || !_scrollController.hasClients) return;
-    final pos = _scrollController.position;
-    if (!pos.hasContentDimensions) return;
-    final dtSec = _lastElapsed == null
-        ? (1 / 60)
-        : ((elapsed - _lastElapsed!).inMicroseconds / 1000000.0).clamp(
-            0.001,
-            0.05,
-          );
-    _lastElapsed = elapsed;
-
-    final diff = pos.maxScrollExtent - pos.pixels;
-    if (diff > 0.5) {
-      // 帧率无关指数插值（60Hz 下严格等于原型 d * 0.14）。
-      final factor = 1.0 - math.pow(1.0 - 0.14, dtSec * 60.0);
-      final step = diff < 1.5 ? diff : diff * factor;
-      pos.jumpTo((pos.pixels + step).clamp(0.0, pos.maxScrollExtent));
-    } else if (!widget.streaming) {
-      _ticker?.stop();
-    }
-
-    final faded = pos.pixels > 1.0;
-    if (faded != _showTopFade) {
-      setState(() => _showTopFade = faded);
-    }
-  }
-
-  @override
-  void dispose() {
-    _ticker?.dispose();
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    final scaler = MediaQuery.textScalerOf(context);
-    final lineHeight = scaler.scale(13) * (20 / 13);
-    final windowHeight = (lineHeight * 3).ceilToDouble();
-
-    final content = SizedBox(
-      height: windowHeight,
-      width: double.infinity,
-      child: SingleChildScrollView(
-        controller: _scrollController,
-        physics: const NeverScrollableScrollPhysics(),
-        primary: false,
-        child: StreamingFadeText(
-          text: _displayText,
-          streaming: widget.streaming,
-          style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink2),
-        ),
-      ),
-    );
-
-    if (!_showTopFade) {
-      return Padding(padding: const EdgeInsets.only(bottom: 6), child: content);
-    }
-
-    final fadeStop = (20.0 / math.max(20.0, windowHeight)).clamp(0.05, 0.5);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (bounds) => LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: [0.0, fadeStop, 1.0],
-          colors: const [Colors.transparent, Colors.black, Colors.black],
-        ).createShader(bounds),
-        child: content,
       ),
     );
   }

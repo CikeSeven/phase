@@ -1,19 +1,23 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
-import '../../../data/models/skill_installation.dart';
 import '../../../data/models/assistant.dart';
+import '../../../data/models/skill_installation.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
 import '../tools/tool.dart';
 import 'skill_package.dart';
+
+String _escapeXml(String value) => value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
 
 String skillDiscoveryPrompt(
   List<SkillSnapshot> skills, {
@@ -22,109 +26,96 @@ String skillDiscoveryPrompt(
   if (skills.isEmpty) return '';
   final list = [
     for (final s in skills)
-      '  <skill id="${s.id}">\n    <name>${s.name}</name>\n    <description>${s.description}</description>\n  </skill>',
+      '  <skill name="${_escapeXml(s.name)}" slug="${_escapeXml(s.slug)}" path="${_escapeXml(s.guestPath)}">\n'
+          '    <description>${_escapeXml(s.description)}</description>\n'
+          '  </skill>',
   ].join('\n');
   return '\n\n<available_skills>\n$list\n</available_skills>\n'
       '任务与描述匹配时，用 read_skill 读取对应指导。'
-      '${linuxAvailable ? ' 执行脚本前用 prepare_skill 准备副本，再由 shell 执行。' : ''}';
+      '${linuxAvailable ? ' Skill 位于各自 path 目录，包内脚本可直接经 shell 执行。' : ''}';
 }
 
-/// 宿主读取工具的许可与具体 Skill 范围分别检查。
+/// 实时读取当前助手已启用 Skill 的指导或辅助文本文件，不做哈希锁定。
 class ReadSkillTool extends Tool {
   ReadSkillTool({
-    required List<SkillSnapshot> skills,
-    required this.repository,
+    SkillRepository? repository,
+    Future<SkillRepository> Function()? loadRepository,
     required this.assistants,
     required this.assistantId,
     this.linuxAvailable = false,
-  }) : skills = List.unmodifiable(skills);
-  final List<SkillSnapshot> skills;
-  final SkillRepository repository;
+  }) : assert(repository != null || loadRepository != null),
+       _loadRepository = loadRepository ?? (() async => repository!);
+
+  final Future<SkillRepository> Function() _loadRepository;
   final AssistantRepository assistants;
   final String? assistantId;
   final bool linuxAvailable;
 
   @override
   String get name => 'read_skill';
+
   @override
-  String get description => '读取已启用 Skill 的指导或包内文本资源，长文本按 nextOffset 续读。';
+  String get description =>
+      '读取已启用 Skill 的 SKILL.md 指导或目录内文本文件，长文本按 nextOffset 续读。';
+
   @override
-  Map<String, dynamic> get inputSchema => {
+  String get promptSnippet => '读取已启用 Skill 的指导与参考文件';
+
+  @override
+  Map<String, dynamic> get inputSchema => const {
     'type': 'object',
     'properties': {
-      'skillId': {'type': 'string', 'enum': skills.map((s) => s.id).toList()},
-      'relativePath': {'type': 'string', 'description': '包内相对文件路径，默认 SKILL.md'},
+      'description': toolDescriptionSchemaProperty,
+      'name': {
+        'type': 'string',
+        'description': 'Skill 名称或 slug（兼容旧参数 skillId）',
+      },
+      'skillId': {'type': 'string', 'description': '兼容参数：Skill ID 或名称'},
+      'relativePath': {
+        'type': 'string',
+        'description': 'Skill 目录内相对路径，默认 SKILL.md',
+      },
       'offset': {
         'type': 'integer',
         'minimum': 0,
         'description': '从上次结果的 nextOffset 继续读取',
       },
     },
-    'required': ['skillId'],
     'additionalProperties': false,
   };
+
   @override
   ToolSource get source => ToolSource(
     kind: ToolSourceKind.builtIn,
     id: 'builtIn',
     originalName: name,
+    definitionRevision: definitionDigest([name, description, inputSchema]),
     effectClass: ToolEffectClass.readOnly,
-    definitionRevision: definitionDigest([
-      name,
-      description,
-      inputSchema,
-      for (final s in skills) [s.id, s.revision],
-    ]),
   );
+
   @override
   Set<String> get requiredCapabilities => const {};
+
   @override
   ToolPolicy get defaultPolicy => ToolPolicy.allow;
+
   @override
   String describeAction(Map<String, dynamic> arguments) {
-    final id = arguments['skillId'];
-    final skill = skills.where((s) => s.id == id).firstOrNull;
-    return '读取 Skill「${skill?.name ?? id}」的 ${arguments['relativePath'] ?? 'SKILL.md'}';
-  }
-
-  Future<ToolPolicy> currentPolicy() async {
-    final id = assistantId;
-    if (id == null) return ToolPolicy.deny;
-    final assistant = await _assistant();
-    if (assistant == null) return ToolPolicy.deny;
-    return skills.any((skill) => assistant.skillIds.contains(skill.id))
-        ? ToolPolicy.allow
-        : ToolPolicy.deny;
+    final target = (arguments['name'] ?? arguments['skillId'] ?? '').toString();
+    final rel = arguments['relativePath'] ?? 'SKILL.md';
+    return '读取 Skill「$target」的 $rel';
   }
 
   Future<Assistant?> _assistant() async {
+    final id = assistantId;
+    if (id == null) return null;
     try {
-      return assistantId == null
-          ? null
-          : await assistants.getById(assistantId!);
+      return await assistants.getById(id);
     } on StorageFailure {
       rethrow;
     } catch (error) {
       throw StorageFailure('读取 Skill 助手范围失败', cause: error);
     }
-  }
-
-  Future<void> checkAccess(
-    SkillSnapshot skill,
-    RunCancellation cancellation,
-  ) async {
-    cancellation.throwIfCancelled();
-    final installation = await repository.get(skill.id);
-    if (installation == null ||
-        !installation.enabled ||
-        installation.deleting) {
-      throw const SkillFailure('skillDisabled', 'Skill 已停用或删除，无法继续读取');
-    }
-    final assistant = await _assistant();
-    if (assistant == null || !assistant.skillIds.contains(skill.id)) {
-      throw const SkillFailure('skillDenied', '此 Skill 已移出助手的使用范围');
-    }
-    cancellation.throwIfCancelled();
   }
 
   @override
@@ -135,24 +126,41 @@ class ReadSkillTool extends Tool {
     ToolProgress? onProgress,
   }) async {
     try {
-      final id = arguments['skillId'];
-      final skill = skills.where((s) => s.id == id).firstOrNull;
-      if (skill == null) {
-        throw const SkillFailure('skillDenied', '此 Skill 不在本次运行的启用范围内');
+      final query = ((arguments['name'] ?? arguments['skillId']) as String?)
+          ?.trim();
+      if (query == null || query.isEmpty) {
+        return const ToolOutcome.failure(
+          '请提供要读取的 Skill 名称（name）',
+          errorCode: 'invalidArguments',
+        );
       }
-      await checkAccess(skill, cancellation);
+      cancellation.throwIfCancelled();
+      final repository = await _loadRepository();
+      final installation = await repository.findByNameOrId(query);
+      if (installation == null || !installation.enabled) {
+        return ToolOutcome.failure(
+          'Skill「$query」不存在或已停用',
+          errorCode: 'skillDisabled',
+        );
+      }
+      final assistant = await _assistant();
+      if (assistant != null && !assistant.skillIds.contains(installation.id)) {
+        return ToolOutcome.failure(
+          'Skill「${installation.snapshot.name}」未绑定到当前助手，可先用 manage_skill(action: "set_enabled") 启用',
+          errorCode: 'skillDenied',
+        );
+      }
       final path = skillRelativePath(
         arguments['relativePath'] as String? ?? 'SKILL.md',
       );
       final offset = arguments['offset'] as int? ?? 0;
       final result = await readSkillResource(
-        skill,
+        installation.snapshot,
         path,
         offset: offset,
         cancellation: cancellation,
-        linuxAvailable: linuxAvailable,
+        includeFiles: path == 'SKILL.md' && offset == 0,
       );
-      await checkAccess(skill, cancellation);
       return ToolOutcome.success(jsonEncode(result));
     } on SkillFailure catch (error) {
       return ToolOutcome.failure(error.userMessage, errorCode: error.code);
@@ -160,45 +168,43 @@ class ReadSkillTool extends Tool {
   }
 }
 
-/// 查看与工具读取共享路径、摘要和长度边界。调用方负责范围与版本保留。
+/// 读取 Skill 目录内的文本文件（直接按路径读取，不做 SHA-256 哈希校验）。
 Future<Map<String, dynamic>> readSkillResource(
   SkillSnapshot skill,
   String path, {
   int offset = 0,
-  bool linuxAvailable = false,
+  bool? includeFiles,
   required RunCancellation cancellation,
 }) async {
   try {
-    skillRelativePath(path);
-    final resource = skill.resources[path];
-    if (resource == null) {
-      throw SkillFailure('missingResource', 'Skill 中没有资源「$path」');
+    final safePath = skillRelativePath(path);
+    final rootDir = Directory(skill.installedPath);
+    final fullPath = p.normalize(p.join(rootDir.path, safePath));
+    if (!p.isWithin(p.normalize(rootDir.path), fullPath)) {
+      throw const SkillFailure('invalidPath', '资源路径越界');
     }
-    var current = skill.installedPath;
-    if (await Directory(current).resolveSymbolicLinks() !=
-        p.normalize(p.absolute(current))) {
-      throw const SkillFailure('invalidPath', 'Skill 安装目录已改变');
+    final entityType = await FileSystemEntity.type(
+      fullPath,
+      followLinks: false,
+    );
+    if (entityType == FileSystemEntityType.link) {
+      throw const SkillFailure('invalidPath', '不支持读取符号链接文件');
     }
-    for (final part in path.split('/')) {
-      current = p.join(current, part);
-      if (await FileSystemEntity.type(current, followLinks: false) ==
-          FileSystemEntityType.link) {
-        throw const SkillFailure('invalidPath', '不能读取链接资源');
-      }
+    if (entityType == FileSystemEntityType.notFound) {
+      throw SkillFailure('missingResource', 'Skill 中没有文件「$safePath」');
     }
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in File(current).openRead()) {
-      cancellation.throwIfCancelled();
-      if (builder.length + chunk.length > SkillLimits.fileBytes) {
-        throw const SkillFailure('resourceChanged', 'Skill 资源大小已改变，请重新导入');
-      }
-      builder.add(chunk);
+    final file = File(fullPath);
+    final resolvedRoot = await rootDir.resolveSymbolicLinks();
+    final resolvedFile = await file.resolveSymbolicLinks();
+    if (!p.isWithin(resolvedRoot, resolvedFile)) {
+      throw const SkillFailure('invalidPath', '资源路径越界');
     }
-    final bytes = builder.takeBytes();
-    if (bytes.length != resource.size ||
-        sha256.convert(bytes).toString() != resource.digest) {
-      throw const SkillFailure('resourceChanged', 'Skill 资源内容已改变，请重新导入');
+    final length = await file.length();
+    if (length > SkillLimits.fileBytes) {
+      throw const SkillFailure('fileTooLarge', 'Skill 文件超过读取上限');
     }
+    cancellation.throwIfCancelled();
+    final bytes = await file.readAsBytes();
     final text = utf8.decode(bytes);
     if (text.contains('\u0000')) throw const FormatException();
     if (offset < 0 ||
@@ -208,23 +214,37 @@ Future<Map<String, dynamic>> readSkillResource(
             _lowSurrogate(text.codeUnitAt(offset)))) {
       throw const SkillFailure('invalidOffset', '读取位置无效，请使用上次返回的 nextOffset');
     }
-    var end = (offset + 4000).clamp(0, text.length);
-    Map<String, dynamic> result() => {
-      'skillId': skill.id,
+    var end = (offset + 6000).clamp(0, text.length);
+    List<String>? files;
+    final shouldList = includeFiles ?? (safePath == 'SKILL.md' && offset == 0);
+    if (shouldList && await rootDir.exists()) {
+      final list = <String>[];
+      await for (final entity in rootDir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is! File) continue;
+        final rel = p
+            .relative(entity.path, from: rootDir.path)
+            .replaceAll('\\', '/');
+        if (rel.split('/').any((part) => part.startsWith('.'))) continue;
+        list.add(rel);
+      }
+      list.sort();
+      files = list;
+    }
+    Map<String, dynamic> buildResult() => {
       'name': skill.name,
-      'revision': skill.revision,
+      'slug': skill.slug,
+      'path': skill.guestPath,
       'source': skill.source,
-      'relativePath': path,
+      'relativePath': safePath,
+      'files': ?files,
       'offset': offset,
       'nextOffset': end < text.length ? end : null,
       'content': text.substring(offset, end),
-      if (path.startsWith('scripts/'))
-        'execution': linuxAvailable
-            ? '仅展示脚本内容；先 prepare_skill，再经 shell 调用解释器执行'
-            : '仅展示脚本内容，当前没有脚本执行环境',
     };
-    // 包括 JSON 转义和来源在内，保证下一页指针不被通用结果预览截掉。
-    while (utf8.encode(jsonEncode(result())).length > 6 * 1024 &&
+    while (utf8.encode(jsonEncode(buildResult())).length > 10 * 1024 &&
         end > offset) {
       end = offset + (end - offset) ~/ 2;
     }
@@ -234,16 +254,16 @@ Future<Map<String, dynamic>> readSkillResource(
       end--;
     }
     cancellation.throwIfCancelled();
-    return result();
+    return buildResult();
   } on FileSystemException catch (error) {
     final reason = switch (error.osError?.errorCode) {
-      2 => '文件已不存在',
+      2 => '文件不存在',
       13 => '没有读取权限',
       _ => '文件无法读取',
     };
-    throw SkillFailure('resourceUnavailable', '无法读取 Skill 资源「$path」：$reason');
+    throw SkillFailure('resourceUnavailable', '无法读取 Skill 文件「$path」：$reason');
   } on FormatException {
-    throw SkillFailure('binaryResource', '资源「$path」不是 UTF-8 文本，当前不能作为指导读取');
+    throw SkillFailure('binaryResource', '文件「$path」不是 UTF-8 文本，无法直接读取');
   }
 }
 
