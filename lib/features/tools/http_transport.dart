@@ -64,7 +64,7 @@ Future<HttpFetchResult> fetchToolHttp(Dio dio, HttpFetchRequest request) async {
     throw HttpFetchException(
       code,
       responseMissing
-          ? '请求已发出，但没有收到完整响应。不要直接重发；需要时查询目标状态。'
+          ? '请求已发出，但未收到完整响应'
           : switch (code) {
               'cancelled' => '请求已取消',
               'timeout' => '请求超时',

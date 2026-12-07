@@ -60,9 +60,6 @@ class WaitForUserTool extends Tool {
     }
     await handler(context, arguments['prompt'] as String, cancellation);
     cancellation.throwIfCancelled();
-    return const ToolOutcome.success(
-      '用户已点击继续，操作权已交还。请重新观察当前界面再决定下一步；'
-      '这不表示之前的操作一定成功，旧窗口、节点与截图不再作为动作依据。',
-    );
+    return const ToolOutcome.success('用户已点击继续，操作权已交还。请重新观察当前界面后再决定下一步。');
   }
 }

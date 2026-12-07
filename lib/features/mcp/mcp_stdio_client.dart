@@ -74,9 +74,7 @@ class McpStdioClient extends McpClient {
             notifyCancelled(id, 'Timeout').ignore();
           }
           if (!completer.isCompleted) {
-            completer.completeError(
-              const McpFailure('timeout', 'MCP 请求超时；已派发的操作不会自动重发'),
-            );
+            completer.completeError(const McpFailure('timeout', 'MCP 请求超时'));
           }
         },
       );
@@ -299,10 +297,7 @@ class McpStdioClient extends McpClient {
   Future<void> _writeFrame(Map<String, dynamic> message) async {
     final process = _process;
     if (process == null || _exit != null || _shuttingDown) {
-      throw const McpFailure(
-        'connectionLost',
-        'MCP 服务进程不可用，消息未能发送；已派发的操作不会自动重发',
-      );
+      throw const McpFailure('connectionLost', 'MCP 服务进程不可用，消息未能发送');
     }
     final bytes = utf8.encode('${jsonEncode(message)}\n');
     try {
@@ -317,10 +312,7 @@ class McpStdioClient extends McpClient {
         );
       }
     } on Failure {
-      throw const McpFailure(
-        'connectionLost',
-        'MCP 服务进程写入失败，消息未能发送；已派发的操作不会自动重发',
-      );
+      throw const McpFailure('connectionLost', 'MCP 服务进程写入失败，消息未能发送');
     }
   }
 

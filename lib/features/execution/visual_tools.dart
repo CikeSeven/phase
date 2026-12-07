@@ -90,7 +90,7 @@ class VisualTool extends Tool {
   @override
   String describeAction(Map<String, dynamic> arguments) => _capture
       ? '读取手机当前前台页面的截图并发送给所选模型'
-      : '在 ${arguments['packageName']} 执行 ${(arguments['actions'] as List?)?.length ?? 0} 步手势（${arguments['coordinateSpace'] == 'image_pixels' ? '图片' : '屏幕'}像素坐标；中断不撤销已执行操作）';
+      : '在 ${arguments['packageName']} 执行 ${(arguments['actions'] as List?)?.length ?? 0} 步手势（${arguments['coordinateSpace'] == 'image_pixels' ? '图片' : '屏幕'}像素坐标）';
 
   @override
   String? validateArguments(Map<String, dynamic> arguments) {
@@ -214,9 +214,7 @@ Future<ToolOutcome> visualResultOutcome(
       errorCode: result.error?.name,
     );
   } on ToolCancelled {
-    return ToolOutcome.cancelled(
-      jsonEncode({...details, 'reason': '任务已停止，已派发手势不代表已撤销'}),
-    );
+    return ToolOutcome.cancelled(jsonEncode({...details, 'reason': '任务已停止'}));
   } on FileSystemException {
     return _observationFailure(
       captureRequired,
@@ -322,8 +320,8 @@ String visualReason(String reason) => switch (reason) {
   'screenshotFailed' => '未能取得窗口截图，请重新观察',
   'unavailable' => '当前没有可观察的目标窗口',
   'invalidArguments' => '手势参数或坐标无效，未继续执行',
-  'cancelled' => '任务已停止，已派发的手势不代表已撤销',
-  'timeout' => '手势组合或截图超时，后续步骤未执行',
+  'cancelled' => '任务已停止',
+  'timeout' => '手势组合或截图超时',
   _ => reason,
 };
 

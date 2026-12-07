@@ -283,6 +283,7 @@ void main() {
     expect(record.status, ToolCallStatus.cancelled);
     expect(jsonDecode(record.result!)['completedCount'], 1);
     expect(jsonDecode(record.result!)['activeStepDispatched'], isTrue);
+    expect(visualReason('cancelled'), '任务已停止');
     expect(executions, 1);
     expect(h.provider.requests, hasLength(1));
     expect((await h.latestRun()).status, RunStatus.stopped);

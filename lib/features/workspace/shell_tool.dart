@@ -320,7 +320,7 @@ class ShellTool extends Tool {
       'warning': ?artifactWarning,
       if (fileError != null || exit?.error != null)
         'error': fileError ?? '命令进程未返回完整结果',
-      'knownEffects': '已收集当前会话产物；会话及 Ubuntu 全局文件的变化保留，失败或停止不代表撤销',
+      'knownEffects': '已收集当前会话产物，文件变化已保留',
     });
     return ToolOutcome(
       ok: ok,

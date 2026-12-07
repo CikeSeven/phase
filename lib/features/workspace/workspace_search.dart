@@ -135,7 +135,7 @@ class WorkspaceSearch {
       throw WorkspaceFailure(
         exitCode == 127 ? 'searchDependencyMissing' : 'searchFailed',
         exitCode == 127
-            ? '当前环境没有 ripgrep（rg）；请先安装依赖后再搜索，不会自动安装或切换环境'
+            ? '当前环境缺少搜索依赖，请先安装依赖后再搜索'
             : message.isEmpty
             ? '搜索失败或底层输出超过上限，请缩小范围'
             : message,

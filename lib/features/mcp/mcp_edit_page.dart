@@ -682,7 +682,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         icon: LucideIcons.check,
                         title: '连接正常',
                         message: _entry?.protocolVersion != null
-                            ? 'MCP ${_entry!.protocolVersion} · 发现 ${_entry!.tools.length} 个工具；检查时没有执行任何工具。'
+                            ? 'MCP ${_entry!.protocolVersion} · 发现 ${_entry!.tools.length} 个工具'
                             : _notice,
                         tone: QiaoyuePillTone.ready,
                       ),

@@ -338,7 +338,7 @@ class McpHttpClient extends McpClient {
             if (expectedId != null && payload?['method'] != 'initialize') {
               notifyCancelled(expectedId, 'Timeout').ignore();
             }
-            abort(const McpFailure('timeout', 'MCP 请求超时；已派发的操作不会自动重发'));
+            abort(const McpFailure('timeout', 'MCP 请求超时'));
           });
     try {
       return await Future.any([
@@ -354,12 +354,9 @@ class McpHttpClient extends McpClient {
       if (error.type == DioExceptionType.connectionTimeout ||
           error.type == DioExceptionType.receiveTimeout ||
           error.type == DioExceptionType.sendTimeout) {
-        throw const McpFailure('timeout', 'MCP 请求超时；已派发的操作不会自动重发');
+        throw const McpFailure('timeout', 'MCP 请求超时');
       }
-      throw const McpFailure(
-        'connectionLost',
-        'MCP 连接中断，没有收到完整响应；已派发的操作不会自动重发',
-      );
+      throw const McpFailure('connectionLost', 'MCP 连接中断，未收到完整响应');
     } on Object {
       throw const McpFailure('invalidResponse', 'MCP 响应格式无效');
     } finally {
@@ -399,7 +396,7 @@ class McpHttpClient extends McpClient {
       throw const McpFailure('authentication', 'MCP 鉴权失败，请检查服务凭据');
     }
     if (status < 200 || status >= 300) {
-      throw McpFailure('http$status', 'MCP 服务返回 HTTP $status；本次请求不会自动重发');
+      throw McpFailure('http$status', 'MCP 服务返回 HTTP $status');
     }
     if (payload?['method'] == 'initialize') {
       final session = response.headers.value('mcp-session-id');
@@ -444,7 +441,7 @@ class McpHttpClient extends McpClient {
     } else {
       throw const McpFailure('contentType', 'MCP 返回了不支持的响应类型');
     }
-    throw const McpFailure('responseLost', 'MCP 响应流在结果返回前结束；已派发的操作不会自动重发');
+    throw const McpFailure('responseLost', 'MCP 响应流提前结束');
   }
 
   Future<Map<String, dynamic>?> _handleFrame(

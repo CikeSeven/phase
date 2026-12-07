@@ -171,7 +171,7 @@ class CommandTaskRepository {
                     .copyWith(
                       status: CommandTaskStatus.interrupted,
                       finishedAt: DateTime.now(),
-                      error: '应用进程已重启，任务已中断；命令未自动重跑',
+                      error: '应用进程已重启，任务已中断',
                       completionDelivery: TaskCompletionDelivery.suppressed,
                     )
                     .toJson(),

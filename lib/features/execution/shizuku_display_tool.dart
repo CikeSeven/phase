@@ -176,7 +176,7 @@ class ShizukuDisplayTool extends Tool {
       '$_label · UID ${binding.uid}\n'
       '${arguments['action']} ${arguments['packageName'] ?? ''}'
       '${arguments['text'] == null ? '' : '\n${arguments['text']}'}'
-      '\n操作后截图会发送给所选模型；停止不撤销已发生的效果';
+      '\n操作后截图会发送给所选模型';
 
   @override
   Future<ToolOutcome> execute(
