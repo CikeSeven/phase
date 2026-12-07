@@ -225,29 +225,65 @@ class ExpandedThinkingBody extends StatefulWidget {
     required this.reasoning,
     required this.streaming,
     required this.expanded,
+    this.maxHeight = 180.0,
+    this.textStyle,
+    this.padding = const EdgeInsets.only(top: 2, bottom: 8),
     super.key,
   });
 
   final String reasoning;
   final bool streaming;
   final bool expanded;
+  final double maxHeight;
+  final TextStyle? textStyle;
+  final EdgeInsetsGeometry padding;
 
   @override
   State<ExpandedThinkingBody> createState() => _ExpandedThinkingBodyState();
 }
 
 class _ExpandedThinkingBodyState extends State<ExpandedThinkingBody> {
-  static const _maxContentHeight = 180.0;
   static const _windowThreshold = 6000;
   static const _streamingWindow = 2000;
+  static const _chunkThreshold = 4000;
+  static const _targetChunkSize = 1000;
 
   final _innerController = ScrollController();
   bool _followInner = true;
+  String? _cachedChunkSource;
+  List<String>? _cachedChunks;
 
   String get _renderedReasoning {
     final text = widget.reasoning;
     if (!widget.streaming || text.length <= _windowThreshold) return text;
     return '…${text.substring(text.length - _streamingWindow)}';
+  }
+
+  /// 超长思考文本按段落/换行拆分为约 1000 字的轻量分块，由 ListView.builder 按需构建，
+  /// 避免 50K+ 字符一次性构建巨型 TextPainter 阻塞主线程。
+  List<String> _chunksFor(String text) {
+    if (identical(_cachedChunkSource, text) && _cachedChunks != null) {
+      return _cachedChunks!;
+    }
+    final chunks = <String>[];
+    var start = 0;
+    final len = text.length;
+    while (start < len) {
+      var end = math.min(len, start + _targetChunkSize);
+      if (end < len) {
+        final nl = text.lastIndexOf('\n', end);
+        if (nl > start + _targetChunkSize ~/ 3) {
+          end = nl + 1;
+        } else if ((text.codeUnitAt(end) & 0xFC00) == 0xDC00) {
+          end++;
+        }
+      }
+      chunks.add(text.substring(start, end));
+      start = end;
+    }
+    _cachedChunkSource = text;
+    _cachedChunks = chunks;
+    return chunks;
   }
 
   @override
@@ -320,24 +356,44 @@ class _ExpandedThinkingBodyState extends State<ExpandedThinkingBody> {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return Padding(
-      padding: const EdgeInsets.only(top: 2, bottom: 8),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: _maxContentHeight),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _onInnerScroll,
-          child: SingleChildScrollView(
-            controller: _innerController,
-            primary: false,
-            child: SizedBox(
-              width: double.infinity,
-              child: Text(
-                _renderedReasoning,
-                style: TextStyle(fontSize: 12, height: 19 / 12, color: qy.ink2),
-              ),
-            ),
+    final style =
+        widget.textStyle ??
+        TextStyle(fontSize: 12, height: 19 / 12, color: qy.ink2);
+    final text = _renderedReasoning;
+    final useVirtualChunks = !widget.streaming && text.length > _chunkThreshold;
+
+    final Widget scrollChild;
+    if (useVirtualChunks) {
+      final chunks = _chunksFor(text);
+      scrollChild = SizedBox(
+        height: widget.maxHeight,
+        child: ListView.builder(
+          controller: _innerController,
+          primary: false,
+          addAutomaticKeepAlives: false,
+          itemCount: chunks.length,
+          itemBuilder: (context, index) => Text(chunks[index], style: style),
+        ),
+      );
+    } else {
+      scrollChild = ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: widget.maxHeight),
+        child: SingleChildScrollView(
+          controller: _innerController,
+          primary: false,
+          child: SizedBox(
+            width: double.infinity,
+            child: Text(text, style: style),
           ),
         ),
+      );
+    }
+
+    return Padding(
+      padding: widget.padding,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onInnerScroll,
+        child: scrollChild,
       ),
     );
   }

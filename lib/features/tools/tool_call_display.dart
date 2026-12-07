@@ -84,7 +84,29 @@ class ToolCallDisplay {
     };
   }
 
+  static final Expando<ToolCallDisplay> _recordCache = Expando<ToolCallDisplay>(
+    'ToolCallDisplay.recordCache',
+  );
+
+  /// 延迟生成可复制正文（超大 diff 仅在实际点击复制时再拼接，避免渲染期分配数千行副本）。
+  String? resolveCopyText() {
+    if (copyText != null) return copyText;
+    final lines = diff;
+    if (lines != null) {
+      return lines.map((line) => line.display).join('\n');
+    }
+    return output;
+  }
+
   factory ToolCallDisplay.fromRecord(ToolCallRecord record) {
+    final cached = _recordCache[record];
+    if (cached != null) return cached;
+    final built = _buildFromRecord(record);
+    _recordCache[record] = built;
+    return built;
+  }
+
+  static ToolCallDisplay _buildFromRecord(ToolCallRecord record) {
     final args = record.arguments;
     if (ApplicationToolDisplay.supports(record)) {
       final app = ApplicationToolDisplay(record);
@@ -164,7 +186,10 @@ class ToolCallDisplay {
               final diff = toolEditDiff(edits.cast<Map<String, dynamic>>());
               return ToolCallDisplay(
                 diff: diff,
-                copyText: diff.map((line) => line.display).join('\n'),
+                // 中小型 diff 保持兼容字段；超大 diff（> 120 行）推迟到点击复制时由 resolveCopyText 生成。
+                copyText: diff.length <= 120
+                    ? diff.map((line) => line.display).join('\n')
+                    : null,
                 copyLabel: '复制差异',
                 output: _writeNotice(record, output),
               );

@@ -7,6 +7,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/repositories/tool_call_repository.dart';
 import '../tools/resolved_tool_card.dart';
 import '../tools/tool_card.dart';
+import '../tools/tool_presentation.dart';
 import 'chat_controller.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
@@ -36,6 +37,10 @@ class ToolCallCard extends ConsumerWidget {
     this.initialRecord,
     this.initialStreaming,
     this.compactWhileRunning = false,
+    this.displayMode = ToolCardDisplayMode.standalone,
+    this.pinned = false,
+    this.hideKnot = false,
+    this.onTogglePinned,
     super.key,
   });
 
@@ -55,16 +60,49 @@ class ToolCallCard extends ConsumerWidget {
   /// 单独一次轻量只读工具在运行中保持紧凑 36dp 单行（对应原型 `readOne`）。
   final bool compactWhileRunning;
 
-  static QiaoyueKnotKind _knotFor(ToolCallStatus status, bool activeTurn) =>
-      switch (status) {
-        ToolCallStatus.awaitingConfirmation => QiaoyueKnotKind.toolConfirming,
-        ToolCallStatus.executing ||
-        ToolCallStatus.prepared => QiaoyueKnotKind.toolRunning,
-        ToolCallStatus.failed => QiaoyueKnotKind.toolFailed,
-        ToolCallStatus.rejected ||
-        ToolCallStatus.cancelled => QiaoyueKnotKind.toolMuted,
-        ToolCallStatus.succeeded => QiaoyueKnotKind.toolDone,
-      };
+  /// 滚动窗口渲染模式；默认 [ToolCardDisplayMode.standalone]。
+  final ToolCardDisplayMode displayMode;
+
+  /// 滚动窗口内钉住态：完成态菱形结高亮为茜色。
+  final bool pinned;
+
+  /// 收起离场时隐藏原位菱形结，由飞行珠子接替。
+  final bool hideKnot;
+
+  final VoidCallback? onTogglePinned;
+
+  static QiaoyueKnotKind _knotFor(
+    ToolCallStatus status, {
+    bool pinned = false,
+  }) => switch (status) {
+    ToolCallStatus.awaitingConfirmation => QiaoyueKnotKind.toolConfirming,
+    ToolCallStatus.executing ||
+    ToolCallStatus.prepared => QiaoyueKnotKind.toolRunning,
+    ToolCallStatus.failed => QiaoyueKnotKind.toolFailed,
+    ToolCallStatus.rejected ||
+    ToolCallStatus.cancelled => QiaoyueKnotKind.toolMuted,
+    ToolCallStatus.succeeded =>
+      pinned ? QiaoyueKnotKind.toolDoneActive : QiaoyueKnotKind.toolDone,
+  };
+
+  /// 计算结中心纵坐标：滚动窗口 `CARD_ON` / `CARD_FLAT` 均为 25dp，保证完成瞬间结位零偏移。
+  static double knotYFor({
+    required ToolCallStatus status,
+    required ToolCardDisplayMode displayMode,
+    required bool compactWhileRunning,
+  }) {
+    final isElevated =
+        ToolCard.isElevatedStatus(status) &&
+        !(compactWhileRunning && status != ToolCallStatus.awaitingConfirmation);
+    if (displayMode == ToolCardDisplayMode.windowPreview ||
+        displayMode == ToolCardDisplayMode.windowPinned) {
+      final hasCardGeometry =
+          isElevated || !ToolPresentation.isInFlight(status);
+      return hasCardGeometry ? 25.0 : 18.0;
+    }
+    if (displayMode == ToolCardDisplayMode.windowClosing) return 18.0;
+    return isElevated ? 23.0 : 18.0;
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -91,13 +129,10 @@ class ToolCallCard extends ConsumerWidget {
         topLine: topLine,
         bottomLine: bottomLine,
         activeTurn: activeTurn,
+        hideKnot: hideKnot,
       );
     }
 
-    final isElevated =
-        ToolCard.isElevatedStatus(record.status) &&
-        !(compactWhileRunning &&
-            record.status != ToolCallStatus.awaitingConfirmation);
     final card = _buildResolved(context, record);
 
     if (!showThreadRail) return card;
@@ -117,8 +152,13 @@ class ToolCallCard extends ConsumerWidget {
     return QiaoyueThreadRow(
       topLine: effectiveTop,
       bottomLine: effectiveBottom,
-      knot: _knotFor(record.status, activeTurn),
-      knotY: isElevated ? 23 : 18,
+      knot: _knotFor(record.status, pinned: pinned),
+      knotY: knotYFor(
+        status: record.status,
+        displayMode: displayMode,
+        compactWhileRunning: compactWhileRunning,
+      ),
+      hideKnot: hideKnot,
       animateEntrance: activeTurn,
       child: card,
     );
@@ -129,6 +169,8 @@ class ToolCallCard extends ConsumerWidget {
         record: record,
         grouped: grouped,
         compactWhileRunning: compactWhileRunning,
+        displayMode: displayMode,
+        onTogglePinned: onTogglePinned,
         artifacts: [
           for (final id in record.artifacts)
             if (attachments[id] != null) attachments[id]!,

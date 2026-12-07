@@ -326,6 +326,13 @@ class _PerfToolCallRepository implements ToolCallRepository {
   }
 
   @override
+  Stream<Map<String, ToolCallRecord>> watchByIds(List<String> ids) =>
+      Stream.value({
+        for (final id in ids)
+          if (_records[id] != null) id: _records[id]!,
+      });
+
+  @override
   Future<ToolCallRecord> getById(String id) async => _records[id]!;
 
   @override
@@ -1114,4 +1121,234 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Benchmark 8: 超长上下文 + 80 步滚动窗口 + 巨型工具调用（5000 行终端 / 2000 行 Diff / 5 万字思考）极限流畅度压测',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final history = buildRichUltraLongHistory(
+        conversationId: convId,
+        count: 1000,
+        includeToolCalls: false,
+      );
+
+      final baseTime = DateTime(2026, 12, 7, 19, 0);
+      final giantThinking =
+          '### 巨型推理链路\n${List.generate(1200, (i) => '推理分析第 $i 行：排查并发刷新、缓存命中率、列表虚拟化与单帧耗时边界条件。').join('\n')}';
+      expect(giantThinking.length, greaterThan(45000));
+
+      final giantShellStdout = List.generate(
+        5000,
+        (i) =>
+            '00:${(i ~/ 60).toString().padLeft(2, '0')} +$i: test_case_$i passed',
+      ).join('\n');
+      final giantDiffOld = List.generate(
+        1000,
+        (i) => 'final oldValue$i = $i;',
+      ).join('\n');
+      final giantDiffNew = List.generate(
+        2000,
+        (i) => 'final newValue$i = ${i * 2};',
+      ).join('\n');
+      final giantReadOutput = List.generate(
+        2000,
+        (i) => 'void handler$i(int x) => print(x + $i);',
+      ).join('\n');
+
+      final toolRecords = <String, ToolCallRecord>{};
+      final parts = <MessagePart>[];
+
+      for (var i = 0; i < 76; i++) {
+        if (i.isEven) {
+          parts.add(
+            ReasoningPart(
+              publicText: '### 步骤 $i\n分析第 $i 轮状态切换。',
+              durationMs: 1200,
+              startedAt: baseTime.add(Duration(seconds: i)),
+            ),
+          );
+        } else {
+          final id = 'step-tc-$i';
+          parts.add(ToolCallPart(toolCallId: id));
+          toolRecords[id] = ToolCallRecord(
+            id: id,
+            runId: 'run-giant',
+            assistantMessageId: 'a-giant',
+            toolName: 'shell',
+            arguments: {'command': 'echo step_$i', 'description': '步骤 $i'},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: '{"stdout":"ok $i","stderr":"","exitCode":0}',
+            createdAt: baseTime.add(Duration(seconds: i)),
+            finishedAt: baseTime.add(Duration(seconds: i + 1)),
+          );
+        }
+      }
+
+      // 最后 4 条留在滚动窗口内：5 万字思考 + 5000 行 shell + 2000 行 diff + 2000 行 read_file。
+      parts.add(
+        ReasoningPart(
+          publicText: giantThinking,
+          durationMs: 8000,
+          startedAt: baseTime.add(const Duration(seconds: 76)),
+        ),
+      );
+      parts.add(const ToolCallPart(toolCallId: 'giant-shell'));
+      toolRecords['giant-shell'] = ToolCallRecord(
+        id: 'giant-shell',
+        runId: 'run-giant',
+        assistantMessageId: 'a-giant',
+        toolName: 'shell',
+        arguments: const {
+          'command': 'flutter test --reporter expanded',
+          'description': '运行全量 5000 行日志测试',
+        },
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result:
+            '{"stdout":"${giantShellStdout.replaceAll('\n', '\\n')}","stderr":"","exitCode":0}',
+        createdAt: baseTime.add(const Duration(seconds: 77)),
+        finishedAt: baseTime.add(const Duration(seconds: 78)),
+      );
+      parts.add(const ToolCallPart(toolCallId: 'giant-edit'));
+      toolRecords['giant-edit'] = ToolCallRecord(
+        id: 'giant-edit',
+        runId: 'run-giant',
+        assistantMessageId: 'a-giant',
+        toolName: 'edit_file',
+        arguments: {
+          'path': 'lib/features/chat/giant_generated.dart',
+          'edits': [
+            {'oldText': giantDiffOld, 'newText': giantDiffNew},
+          ],
+        },
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: '已替换 1 处文本。',
+        createdAt: baseTime.add(const Duration(seconds: 78)),
+        finishedAt: baseTime.add(const Duration(seconds: 79)),
+      );
+      parts.add(const ToolCallPart(toolCallId: 'giant-read'));
+      toolRecords['giant-read'] = ToolCallRecord(
+        id: 'giant-read',
+        runId: 'run-giant',
+        assistantMessageId: 'a-giant',
+        toolName: 'read_file',
+        arguments: const {'path': 'lib/features/chat/giant_source.dart'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: giantReadOutput,
+        createdAt: baseTime.add(const Duration(seconds: 79)),
+        finishedAt: baseTime.add(const Duration(seconds: 80)),
+      );
+
+      final giantMsg = ChatMessage(
+        id: 'a-giant',
+        conversationId: convId,
+        role: ChatRole.assistant,
+        status: MessageStatus.streaming,
+        modelLabel: '相月',
+        parts: parts,
+        createdAt: baseTime,
+      );
+
+      final notifier = ValueNotifier<List<ChatMessage>>([
+        ...history.messages,
+        giantMsg.copyWith(parts: parts.sublist(0, 20)),
+      ]);
+      addTearDown(notifier.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _PerfToolCallRepository(toolRecords),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ValueListenableBuilder<List<ChatMessage>>(
+                valueListenable: notifier,
+                builder: (_, msgs, _) => ChatTranscript(
+                  conversationId: convId,
+                  messages: msgs,
+                  isGenerating: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      var historicalBubbleRebuilds = 0;
+      final previousOnBuild = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        if (!builtOnce) return;
+        final widget = element.widget;
+        if (widget is MessageBubble && widget.message.id != 'a-giant') {
+          historicalBubbleRebuilds++;
+        }
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previousOnBuild);
+
+      // 逐步推进至 80 步（包含巨型思考/终端/Diff/读取进入窗口），测量每步更新与帧耗时。
+      final stepFrames = <double>[];
+      for (var end = 24; end <= parts.length; end += 4) {
+        final sw = Stopwatch()..start();
+        notifier.value = [
+          ...history.messages,
+          giantMsg.copyWith(parts: parts.sublist(0, end)),
+        ];
+        await tester.pump(const Duration(milliseconds: 32));
+        sw.stop();
+        stepFrames.add(sw.elapsedMicroseconds / 1000.0);
+      }
+
+      // 等退场与珠子飞行全部落定。
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+
+      // 钉住巨型 5000 行终端与 2000 行 Diff，验证虚拟化展开单帧流畅不卡死。
+      final swPinShell = Stopwatch()..start();
+      await tester.tap(find.byKey(const ValueKey('tool-toggle-giant-shell')));
+      await tester.pump(const Duration(milliseconds: 50));
+      swPinShell.stop();
+
+      final swPinEdit = Stopwatch()..start();
+      await tester.tap(find.byKey(const ValueKey('tool-toggle-giant-edit')));
+      await tester.pump(const Duration(milliseconds: 50));
+      swPinEdit.stop();
+
+      debugOnRebuildDirtyWidget = previousOnBuild;
+      final stats = _summarizeMs(stepFrames);
+      debugPrint(
+        '[BENCH-8 1000 msgs + 80-step Rolling Window + Giant Tools] '
+        'steps avg=${stats.avgMs.toStringAsFixed(2)}ms '
+        'p95=${stats.p95Ms.toStringAsFixed(2)}ms '
+        'max=${stats.maxMs.toStringAsFixed(2)}ms | '
+        'pin5000Shell=${(swPinShell.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms '
+        'pin2000Diff=${(swPinEdit.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms | '
+        'historicalBubbleRebuilds=$historicalBubbleRebuilds',
+      );
+
+      expect(historicalBubbleRebuilds, 0);
+      // 活跃窗口严格裁剪为 O(W)，不会挂载全部 80 条。
+      expect(find.byType(MessageBubble).evaluate().length, lessThan(20));
+      expect(swPinShell.elapsedMilliseconds, lessThan(500));
+      expect(swPinEdit.elapsedMilliseconds, lessThan(500));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

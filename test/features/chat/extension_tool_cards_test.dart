@@ -559,7 +559,7 @@ void main() {
         showEndActions: true,
         records: {'t1': readSkill, 't2': mcpSearch},
       );
-      final cluster = choreography.sections.first.rows.first;
+      final cluster = choreography.steps.first;
       expect(cluster, isA<ClusterChoreographyRow>());
       final row = cluster as ClusterChoreographyRow;
       expect(row.summary, contains('读取 Skill'));

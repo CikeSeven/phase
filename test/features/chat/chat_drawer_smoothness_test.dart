@@ -23,6 +23,7 @@ import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/model_request_record.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/models/tool_call_record.dart';
+import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/repositories/agent_context_repository.dart';
 import 'package:phase/data/repositories/agent_run_repository.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
@@ -96,9 +97,12 @@ class _FakeConversationRepo implements ConversationRepository {
 }
 
 class _FakeToolCalls implements ToolCallRepository {
-  _FakeToolCalls(this._records);
+  _FakeToolCalls(Map<String, ToolCallRecord> records)
+    : _records = Map<String, ToolCallRecord>.of(records);
 
   final Map<String, ToolCallRecord> _records;
+
+  void putAll(Map<String, ToolCallRecord> extra) => _records.addAll(extra);
 
   @override
   Stream<ToolCallRecord> watchById(String id) {
@@ -106,6 +110,13 @@ class _FakeToolCalls implements ToolCallRepository {
     if (record == null) return const Stream.empty();
     return Stream.value(record);
   }
+
+  @override
+  Stream<Map<String, ToolCallRecord>> watchByIds(List<String> ids) =>
+      Stream.value({
+        for (final id in ids)
+          if (_records[id] != null) id: _records[id]!,
+      });
 
   @override
   Future<ToolCallRecord> getById(String id) async => _records[id]!;
@@ -150,6 +161,7 @@ class _FakeKeys extends SecureKeyStorage {
 class _SmoothnessHost {
   _SmoothnessHost({
     required this.repo,
+    required this.toolCalls,
     required this.conversation,
     required this.messages,
     required this.pushBack,
@@ -157,6 +169,7 @@ class _SmoothnessHost {
   });
 
   final _FakeConversationRepo repo;
+  final _FakeToolCalls toolCalls;
   final Conversation conversation;
   final List<ChatMessage> messages;
   final ChatDrawerPushBackController pushBack;
@@ -215,6 +228,7 @@ Future<_SmoothnessHost> _pumpChatPage(
   };
 
   final repo = _FakeConversationRepo(conversations, threads);
+  final toolCalls = _FakeToolCalls(history.toolCalls);
   addTearDown(repo.dispose);
 
   final profile = ProviderProfile(
@@ -245,9 +259,7 @@ Future<_SmoothnessHost> _pumpChatPage(
         modelRequestRepositoryProvider.overrideWith((_) => _FakeRequests()),
         agentContextRepositoryProvider.overrideWith((_) => _FakeSummaries()),
         contextPreviewProvider.overrideWith((_, _) async => null),
-        toolCallRepositoryProvider.overrideWith(
-          (_) => _FakeToolCalls(history.toolCalls),
-        ),
+        toolCallRepositoryProvider.overrideWith((_) => toolCalls),
         assistantRepositoryProvider.overrideWith((_) => MemoryAssistants()),
         providerProfilesProvider.overrideWith((_) => Stream.value([profile])),
         secureKeyStorageProvider.overrideWith((_) => _FakeKeys()),
@@ -284,6 +296,7 @@ Future<_SmoothnessHost> _pumpChatPage(
 
   return _SmoothnessHost(
     repo: repo,
+    toolCalls: toolCalls,
     conversation: conversations.first,
     messages: history.messages,
     pushBack: pushBack,
@@ -606,6 +619,153 @@ void main() {
     expect(find.byType(Drawer), findsNothing);
     expect(find.byType(ChatEmptyState), findsOneWidget);
     expect(pushBack.debugHasActiveSnapshot, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('活跃滚动窗口高频挤出、珠子飞行与巨型工具调用期间侧滑侧栏零重抓快照与零实时回退', (tester) async {
+    final host = await _pumpChatPage(tester, messageCount: 500);
+    final pushBack = host.pushBack;
+    final baseMessages = List<ChatMessage>.of(host.messages);
+    final baseTime = DateTime(2026, 12, 7, 20, 0);
+
+    final giantShellStdout = List.generate(
+      5000,
+      (line) => '[00:01.$line] PASS auth_suite_case_$line',
+    ).join('\n');
+    final giantDiffOld = List.generate(
+      2000,
+      (line) => 'final oldToken$line = $line;',
+    ).join('\n');
+    final giantDiffNew = List.generate(
+      2000,
+      (line) => 'final newToken$line = ${line * 2};',
+    ).join('\n');
+    final giantThinking = List.generate(
+      400,
+      (line) => '第 $line 段：追踪并发刷新锁与原子会话落盘逻辑，确认无死锁与竞态。',
+    ).join('\n');
+
+    final extraRecords = <String, ToolCallRecord>{};
+    final parts = <MessagePart>[];
+    for (var i = 0; i < 6; i++) {
+      parts.add(
+        ReasoningPart(
+          publicText: i == 5
+              ? '### 排查阶段 $i\n$giantThinking'
+              : '### 排查阶段 $i\n持续跟踪并发刷新锁与会话存储原子写入。',
+          durationMs: 1500,
+          startedAt: baseTime.add(Duration(seconds: i * 2)),
+        ),
+      );
+      final id = 'rw-tc-$i';
+      parts.add(ToolCallPart(toolCallId: id));
+      extraRecords[id] = i.isEven
+          ? ToolCallRecord(
+              id: id,
+              runId: 'run-rw-drawer',
+              assistantMessageId: 'a-live-rw',
+              toolName: 'shell',
+              arguments: {
+                'command': 'flutter test test/auth_$i.dart',
+                'description': '运行第 $i 组测试（5000 行日志）',
+              },
+              channel: ExecutionChannel.app,
+              defaultPolicy: ToolPolicy.allow,
+              status: ToolCallStatus.succeeded,
+              result:
+                  '{"stdout":"${giantShellStdout.replaceAll('\n', '\\n')}","stderr":"","exitCode":0}',
+              createdAt: baseTime.add(Duration(seconds: i * 2)),
+              finishedAt: baseTime.add(Duration(seconds: i * 2 + 1)),
+            )
+          : ToolCallRecord(
+              id: id,
+              runId: 'run-rw-drawer',
+              assistantMessageId: 'a-live-rw',
+              toolName: 'edit_file',
+              arguments: {
+                'path': 'lib/auth/session_store_$i.dart',
+                'edits': [
+                  {'oldText': giantDiffOld, 'newText': giantDiffNew},
+                ],
+              },
+              channel: ExecutionChannel.app,
+              defaultPolicy: ToolPolicy.allow,
+              status: ToolCallStatus.succeeded,
+              result: '已替换 1 处文本。',
+              createdAt: baseTime.add(Duration(seconds: i * 2)),
+              finishedAt: baseTime.add(Duration(seconds: i * 2 + 1)),
+            );
+    }
+    host.toolCalls.putAll(extraRecords);
+
+    final liveMsg = ChatMessage(
+      id: 'a-live-rw',
+      conversationId: host.conversation.id,
+      parentId: baseMessages.last.id,
+      role: ChatRole.assistant,
+      status: MessageStatus.streaming,
+      modelLabel: '相月',
+      parts: parts.sublist(0, 6),
+      createdAt: baseTime,
+    );
+
+    host.repo.updateThread(
+      host.conversation.id,
+      ConversationThread(
+        conversation: host.conversation,
+        messages: [...baseMessages, liveMsg],
+        branch: [...baseMessages, liveMsg],
+        currentMessageId: liveMsg.id,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 32));
+
+    pushBack.debugResetMetrics();
+    final openDrag = await tester.startGesture(const Offset(12, 450));
+    for (var i = 0; i < 20; i++) {
+      await openDrag.moveBy(const Offset(14, 0));
+      if (i == 6 || i == 12 || i == 16) {
+        final take = i == 6
+            ? 8
+            : i == 12
+            ? 10
+            : 12;
+        final updated = [
+          ...baseMessages,
+          liveMsg.copyWith(parts: parts.sublist(0, take)),
+        ];
+        host.repo.updateThread(
+          host.conversation.id,
+          ConversationThread(
+            conversation: host.conversation,
+            messages: updated,
+            branch: updated,
+            currentMessageId: liveMsg.id,
+          ),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+
+    // 滚动窗口高频推进与挤出期间侧滑侧栏：绝不反复重抓快照，绝不回退实时绘制。
+    expect(pushBack.debugSnapshotCaptureCount, 2);
+    expect(pushBack.debugLivePaintCountDuringPushBack, 0);
+
+    await openDrag.up();
+    for (var i = 0; i < 45; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(pushBack.progress, 1.0);
+    expect(pushBack.debugSnapshotCaptureCount, 2);
+
+    tester.state<ScaffoldState>(find.byType(Scaffold)).closeDrawer();
+    for (var i = 0; i < 45; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(pushBack.progress, 0.0);
+    expect(pushBack.debugHasActiveSnapshot, isFalse);
+    expect(find.text('已收起 8 条'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

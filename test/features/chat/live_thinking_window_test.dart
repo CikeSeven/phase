@@ -326,7 +326,7 @@ void main() {
         await tester.pumpAndSettle();
 
         final thinkingToggle = find.byKey(
-          const ValueKey('section-thinking-toggle-section-m1-0'),
+          const ValueKey('process-thinking-toggle-think-m1-0'),
         );
         final toolCard = find.byKey(const ValueKey('tool-card-call-1'));
         expect(thinkingToggle, findsOneWidget);
@@ -337,48 +337,65 @@ void main() {
         expect(thinkingRect.left, closeTo(toolRect.left, 0.5));
         expect(thinkingRect.right, closeTo(toolRect.right, 0.5));
 
-        // 故意点击远离左侧「已思考」文案的最右侧区域，确认可正常展开与收起。
-        expect(find.text('阶段思考内容详情'), findsNothing);
+        // 滚动窗口内默认展示 3 行预览；点击最右侧整行热区可切换钉住完整思考与回到预览。
+        expect(
+          find.byKey(const ValueKey('process-thinking-peek-think-m1-0')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('process-thinking-full-think-m1-0')),
+          findsNothing,
+        );
         await tester.tapAt(
           Offset(thinkingRect.right - 16, thinkingRect.center.dy),
         );
         await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('process-thinking-full-think-m1-0')),
+          findsOneWidget,
+        );
         expect(find.text('阶段思考内容详情'), findsOneWidget);
 
         await tester.tapAt(
           Offset(thinkingRect.right - 16, thinkingRect.center.dy),
         );
         await tester.pumpAndSettle();
-        expect(find.text('阶段思考内容详情'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('process-thinking-full-think-m1-0')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('process-thinking-peek-think-m1-0')),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       }
     });
 
-    testWidgets('ChoreographySectionHeader 思考进行中支持点按预览窗展开且手动上滑后暂停贴底', (
-      tester,
-    ) async {
+    testWidgets('ProcessThinkingRow 展开完整思考后手动上滑暂停贴底，流式增量不再拉回', (tester) async {
       final reasoning = ValueNotifier(
         List.generate(30, (i) => '流式思考第 $i 行内容').join('\n'),
       );
       addTearDown(reasoning.dispose);
 
-      ChoreographySection buildSection(String text) => ChoreographySection(
-        stableId: 'sec-live-0',
+      ThinkingChoreographyRow buildRow(String text) => ThinkingChoreographyRow(
         index: 0,
-        narration: null,
-        narrationStreaming: false,
-        thinking: text,
-        thinkingStreaming: true,
-        thinkingStartedAt: DateTime(2026),
-        thinkingDuration: const Duration(seconds: 1),
-        headerTopLine: QiaoyueLineTone.accent,
-        headerBottomLine: QiaoyueLineTone.none,
-        rows: const [],
+        sectionIndex: 0,
+        stableId: 'think-live-0',
+        isActive: false,
         folded: false,
-        stitches: const [],
-        stepCount: 0,
+        stitches: const [StitchKind.think],
+        reasoning: text,
+        heading: '分析日志',
+        body: text,
+        streaming: false,
+        startedAt: DateTime(2026),
+        duration: const Duration(seconds: 2),
+        topLine: QiaoyueLineTone.thread,
+        bottomLine: QiaoyueLineTone.none,
       );
 
+      var pinned = false;
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
@@ -389,11 +406,16 @@ void main() {
           home: Scaffold(
             body: SizedBox(
               width: 340,
-              child: ValueListenableBuilder<String>(
-                valueListenable: reasoning,
-                builder: (_, text, _) => ChoreographySectionHeader(
-                  section: buildSection(text),
-                  animateEntrance: false,
+              child: StatefulBuilder(
+                builder: (context, setState) => ValueListenableBuilder<String>(
+                  valueListenable: reasoning,
+                  builder: (_, text, _) => ProcessThinkingRow(
+                    row: buildRow(text),
+                    inWindow: true,
+                    pinned: pinned,
+                    onTogglePin: () => setState(() => pinned = !pinned),
+                    animateEntrance: false,
+                  ),
                 ),
               ),
             ),
@@ -402,12 +424,15 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(LiveThinkingWindow), findsOneWidget);
-      final previewRect = tester.getRect(find.byType(LiveThinkingWindow));
+      final peekFinder = find.byKey(
+        const ValueKey('process-thinking-peek-think-live-0'),
+      );
+      expect(peekFinder, findsOneWidget);
+      final previewRect = tester.getRect(peekFinder);
       await tester.tapAt(Offset(previewRect.right - 16, previewRect.center.dy));
       await tester.pump();
 
-      expect(find.byType(LiveThinkingWindow), findsNothing);
+      expect(peekFinder, findsNothing);
       expect(find.byType(ExpandedThinkingBody), findsOneWidget);
 
       final scrollFinder = find.descendant(
@@ -428,7 +453,7 @@ void main() {
       final pausedOffset = controller.position.pixels;
       expect(pausedOffset, lessThan(controller.position.maxScrollExtent - 50));
 
-      // 继续流式追加思考内容，视口不再被强行拉回底部。
+      // 继续追加思考内容，视口不再被强行拉回底部。
       reasoning.value = '${reasoning.value}\n新增思考第 30 行\n新增思考第 31 行';
       await tester.pump();
       expect(controller.position.pixels, closeTo(pausedOffset, 1.0));

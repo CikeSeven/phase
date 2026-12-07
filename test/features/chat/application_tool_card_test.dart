@@ -15,9 +15,9 @@ import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/features/chat/message_bubble.dart';
-import 'package:phase/features/chat/thinking_panel.dart';
 import 'package:phase/features/chat/tool_artifact_viewer.dart';
 import 'package:phase/features/chat/tool_call_card.dart';
+import 'package:phase/features/chat/turn_section_widgets.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/features/execution/execution_setup_controller.dart';
 import 'package:phase/features/tools/resolved_tool_card.dart';
@@ -385,8 +385,7 @@ void main() {
       tester.view.physicalSize = Size(width, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      // 失败后的补充思考会作为段内紧凑思考行（ThinkingPanel）与工具卡片同处一段；
-      // 段首思考只渲染为段头的「思考」链接，无法用来比对面板边缘。
+      // 失败后的补充思考在过程抽屉中渲染为 ProcessThinkingRow，与工具卡片共享丝线内容列左右边界。
       final stored = _record(
         'shell',
         args: {'command': 'echo done'},
@@ -426,10 +425,19 @@ void main() {
       // 已收口的轮次默认把过程收进针脚行，展开后再比对。
       await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
       await tester.pumpAndSettle();
-      final thinking = tester.getRect(find.byType(ThinkingPanel));
+      final thinkingToggle = find.descendant(
+        of: find.byType(ProcessThinkingRow),
+        matching: find.byType(InkWell),
+      );
+      final thinking = tester.getRect(thinkingToggle);
       final card = tester.getRect(find.byKey(const ValueKey('tool-card-call')));
       expect(card.left, thinking.left);
       expect(card.right, thinking.right);
+      await tester.tap(thinkingToggle);
+      await tester.pumpAndSettle();
+      final expandedBody = tester.getRect(find.text('命令失败，换个办法'));
+      expect(expandedBody.left, card.left);
+      expect(expandedBody.right, lessThanOrEqualTo(card.right));
     });
   }
 }

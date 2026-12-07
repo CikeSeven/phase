@@ -29,6 +29,7 @@ class StreamingToolCard extends StatefulWidget {
     this.topLine = QiaoyueLineTone.thread,
     this.bottomLine = QiaoyueLineTone.thread,
     this.activeTurn = true,
+    this.hideKnot = false,
     super.key,
   });
 
@@ -37,6 +38,7 @@ class StreamingToolCard extends StatefulWidget {
   final QiaoyueLineTone topLine;
   final QiaoyueLineTone bottomLine;
   final bool activeTurn;
+  final bool hideKnot;
 
   @override
   State<StreamingToolCard> createState() => _StreamingToolCardState();
@@ -298,6 +300,7 @@ class _StreamingToolCardState extends State<StreamingToolCard> {
           ? QiaoyueKnotKind.toolRunning
           : QiaoyueKnotKind.toolDoneActive,
       knotY: elevated ? 23 : 18,
+      hideKnot: widget.hideKnot,
       animateEntrance: widget.activeTurn,
       child: card,
     );
@@ -395,6 +398,7 @@ class IncompleteToolCallRow extends StatelessWidget {
     this.topLine = QiaoyueLineTone.thread,
     this.bottomLine = QiaoyueLineTone.none,
     this.activeTurn = false,
+    this.hideKnot = false,
     super.key,
   });
 
@@ -403,6 +407,7 @@ class IncompleteToolCallRow extends StatelessWidget {
   final QiaoyueLineTone topLine;
   final QiaoyueLineTone bottomLine;
   final bool activeTurn;
+  final bool hideKnot;
 
   @override
   Widget build(BuildContext context) {
@@ -522,6 +527,7 @@ class IncompleteToolCallRow extends StatelessWidget {
           ? QiaoyueKnotKind.toolFailed
           : QiaoyueKnotKind.toolMuted,
       knotY: 18,
+      hideKnot: hideKnot,
       animateEntrance: activeTurn,
       child: row,
     );

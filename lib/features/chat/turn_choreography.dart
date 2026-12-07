@@ -1,3 +1,11 @@
+/// 巧月滚动窗口消息编排纯函数编译层。
+///
+/// 输入：[ChatMessage]、工具执行记录映射、流式工具快照、窗口大小 [windowSize] 与钉住序号 [pinIndex]。
+/// 输出：无副作用的 [TurnChoreography] 视图模型，包含扁平步骤列表、窗口折叠划分、
+/// 针脚序列、产出文件聚合、总结文案与整条丝线轨道着色。
+/// 副作用：无 UI 副作用；使用弱引用 [Expando] 缓存不可变 [ToolCallRecord] 的派生指标以实现高频流式 O(1) 重编。
+library;
+
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -8,8 +16,14 @@ import '../../data/models/tool_source.dart';
 import '../tools/tool_call_display.dart';
 import '../tools/tool_diff.dart';
 import '../tools/tool_presentation.dart';
+import 'live_thinking_window.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
+
+/// 滚动窗口默认保留的最近消息条数（规范允许 3–6，默认 4）。
+const int kDefaultChoreographyWindowSize = 4;
+const int kMinChoreographyWindowSize = 3;
+const int kMaxChoreographyWindowSize = 6;
 
 /// 针脚条单针语义形态（对标交互原型 `.st.*`）。
 enum StitchKind {
@@ -38,21 +52,24 @@ enum StitchKind {
   cur,
 }
 
-/// 针脚条上的单针数据，携带所属段落与段内序号以计算 80 + i*28ms 错峰延迟。
+/// 针脚条上的单针数据，携带稳定标识与来源步骤序号以精准对接飞行珠子落点。
 class TurnStitch {
   const TurnStitch({
+    required this.id,
     required this.kind,
+    required this.stepIndex,
+    required this.indexInStep,
     required this.sectionIndex,
-    required this.indexInSection,
   });
 
+  /// 针脚稳定 ID（如 `s-2-0`、`gap-2`），供飞行珠子在 Overlay 中定位落点。
+  final String id;
   final StitchKind kind;
+  final int stepIndex;
+  final int indexInStep;
   final int sectionIndex;
-  final int indexInSection;
 
-  int get delayMs => kind == StitchKind.gap || kind == StitchKind.cur
-      ? 0
-      : 80 + indexInSection * 28;
+  bool get isGap => kind == StitchKind.gap;
 }
 
 /// 产出汇总中的单个已改动文件（聚合本轮同一文件的全部 edit/write diff）。
@@ -114,86 +131,95 @@ class InspectClusterItem {
   final StreamingToolCall? streaming;
 }
 
-/// 编排段落内的一行步骤。
+/// 滚动窗口编排中的单条过程消息（思考、旁白、查阅聚合或独立工具各算一条）。
 sealed class ChoreographyRow {
   const ChoreographyRow({
+    required this.index,
+    required this.sectionIndex,
     required this.stableId,
     required this.isActive,
+    required this.folded,
+    required this.stitches,
+    required this.stepCount,
     this.topLine = QiaoyueLineTone.thread,
     this.bottomLine = QiaoyueLineTone.thread,
   });
 
+  /// 本轮过程消息中的扁平序号（从 0 起连续递增）。
+  final int index;
+
+  /// 所属思考阶段序号，用于在针脚条中插入段间空隙（`StitchKind.gap`）。
+  final int sectionIndex;
   final String stableId;
   final bool isActive;
+
+  /// 是否已被挤出滚动窗口（或随回复完成收进针脚行）。
+  final bool folded;
+
+  /// 本条收进针脚行时贡献的针脚序列（思考 1 针、查阅 N 项对应 N 针、工具 1 针）。
+  final List<StitchKind> stitches;
+
+  /// 本条计入的工具调用步数（思考/旁白为 0，查阅为子项数，单工具为 1）。
+  final int stepCount;
   final QiaoyueLineTone topLine;
   final QiaoyueLineTone bottomLine;
 
-  ChoreographyRow withRails({
+  /// 是否停留在滚动窗口内。
+  bool get inWindow => !folded;
+
+  ChoreographyRow withState({
+    required bool folded,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   });
 }
 
-/// 连续只读/查阅工具聚合行（2 条及以上连续查阅合并为「查阅」行）。
-class ClusterChoreographyRow extends ChoreographyRow {
-  const ClusterChoreographyRow({
+/// 思考过程行（进行中显示「思考中 · 小节标题」+ 3 行渐隐预览，完成后同位退色保持高度不变）。
+class ThinkingChoreographyRow extends ChoreographyRow {
+  const ThinkingChoreographyRow({
+    required super.index,
+    required super.sectionIndex,
     required super.stableId,
     required super.isActive,
-    required this.items,
-    required this.summary,
-    this.activeItemLabel,
-    this.lastActiveItemLabel,
-    super.topLine,
-    super.bottomLine,
-  });
-
-  final List<InspectClusterItem> items;
-  final String summary;
-  final String? activeItemLabel;
-  final String? lastActiveItemLabel;
-
-  @override
-  ClusterChoreographyRow withRails({
-    required QiaoyueLineTone topLine,
-    required QiaoyueLineTone bottomLine,
-  }) => ClusterChoreographyRow(
-    stableId: stableId,
-    isActive: isActive,
-    items: items,
-    summary: summary,
-    activeItemLabel: activeItemLabel,
-    lastActiveItemLabel: lastActiveItemLabel,
-    topLine: topLine,
-    bottomLine: bottomLine,
-  );
-}
-
-/// 段内紧随工具之后出现的紧凑思考行（`.r-think`，高 28dp，无图标）。
-class InlineThinkingChoreographyRow extends ChoreographyRow {
-  const InlineThinkingChoreographyRow({
-    required super.stableId,
-    required super.isActive,
+    required super.folded,
+    required super.stitches,
     required this.reasoning,
+    required this.body,
     required this.streaming,
+    this.heading,
     this.startedAt,
     this.duration,
     super.topLine,
     super.bottomLine,
-  });
+  }) : super(stepCount: 0);
 
+  /// 完整思考原文（钉住或手动展开时展示）。
   final String reasoning;
+
+  /// 当前活跃小节标题（解析自 Markdown/加粗标题行；无标题时为 null）。
+  final String? heading;
+
+  /// 当前活跃小节正文（3 行预览窗展示源文本）。
+  final String body;
   final bool streaming;
   final DateTime? startedAt;
   final Duration? duration;
 
   @override
-  InlineThinkingChoreographyRow withRails({
+  ThinkingChoreographyRow withState({
+    required bool folded,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
-  }) => InlineThinkingChoreographyRow(
+  }) => ThinkingChoreographyRow(
+    index: index,
+    sectionIndex: sectionIndex,
     stableId: stableId,
     isActive: isActive,
+    folded: folded,
+    stitches: stitches,
     reasoning: reasoning,
+    heading: heading,
+    body: body,
     streaming: streaming,
     startedAt: startedAt,
     duration: duration,
@@ -202,33 +228,130 @@ class InlineThinkingChoreographyRow extends ChoreographyRow {
   );
 }
 
+/// 工具之间的过渡旁白行（若有中段文本时保留在过程流中，不产生多余针脚）。
+class NarrationChoreographyRow extends ChoreographyRow {
+  const NarrationChoreographyRow({
+    required super.index,
+    required super.sectionIndex,
+    required super.stableId,
+    required super.isActive,
+    required super.folded,
+    required this.text,
+    required this.streaming,
+    super.topLine,
+    super.bottomLine,
+  }) : super(stitches: const [], stepCount: 0);
+
+  final String text;
+  final bool streaming;
+
+  @override
+  NarrationChoreographyRow withState({
+    required bool folded,
+    required QiaoyueLineTone topLine,
+    required QiaoyueLineTone bottomLine,
+  }) => NarrationChoreographyRow(
+    index: index,
+    sectionIndex: sectionIndex,
+    stableId: stableId,
+    isActive: isActive,
+    folded: folded,
+    text: text,
+    streaming: streaming,
+    topLine: topLine,
+    bottomLine: bottomLine,
+  );
+}
+
+/// 连续只读/查阅工具聚合行（2 条及以上连续查阅合并为单行「查阅」）。
+class ClusterChoreographyRow extends ChoreographyRow {
+  const ClusterChoreographyRow({
+    required super.index,
+    required super.sectionIndex,
+    required super.stableId,
+    required super.isActive,
+    required super.folded,
+    required super.stitches,
+    required this.items,
+    required this.summary,
+    required this.activeCount,
+    this.activeItemLabel,
+    this.lastActiveItemLabel,
+    super.topLine,
+    super.bottomLine,
+  }) : super(stepCount: items.length);
+
+  final List<InspectClusterItem> items;
+  final String summary;
+
+  /// 进行中右侧 `n / 总数` 里的当前进度计数。
+  final int activeCount;
+  final String? activeItemLabel;
+  final String? lastActiveItemLabel;
+
+  @override
+  ClusterChoreographyRow withState({
+    required bool folded,
+    required QiaoyueLineTone topLine,
+    required QiaoyueLineTone bottomLine,
+  }) => ClusterChoreographyRow(
+    index: index,
+    sectionIndex: sectionIndex,
+    stableId: stableId,
+    isActive: isActive,
+    folded: folded,
+    stitches: stitches,
+    items: items,
+    summary: summary,
+    activeCount: activeCount,
+    activeItemLabel: activeItemLabel,
+    lastActiveItemLabel: lastActiveItemLabel,
+    topLine: topLine,
+    bottomLine: bottomLine,
+  );
+}
+
 /// 独立工具行或抬升卡片（命令、编辑、确认、单独一次读取、网页/图像/MCP 等）。
 class ToolChoreographyRow extends ChoreographyRow {
   const ToolChoreographyRow({
+    required super.index,
+    required super.sectionIndex,
     required super.stableId,
     required super.isActive,
+    required super.folded,
+    required super.stitches,
     required this.toolCallId,
     this.record,
     this.streaming,
     this.compactWhileRunning = false,
     super.topLine,
     super.bottomLine,
-  });
+  }) : super(stepCount: 1);
 
   final String toolCallId;
   final ToolCallRecord? record;
   final StreamingToolCall? streaming;
 
-  /// 单次只读查阅在运行中保持紧凑 36dp 单行，不强行抬升空白卡片（对齐原型 `readOne`）。
+  /// 单次只读查阅在运行中保持紧凑 36dp 单行，不强行抬升空白卡片。
   final bool compactWhileRunning;
 
+  bool get isAwaitingConfirmation =>
+      record?.status == ToolCallStatus.awaitingConfirmation;
+
+  bool get isFailed => record?.status == ToolCallStatus.failed;
+
   @override
-  ToolChoreographyRow withRails({
+  ToolChoreographyRow withState({
+    required bool folded,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   }) => ToolChoreographyRow(
+    index: index,
+    sectionIndex: sectionIndex,
     stableId: stableId,
     isActive: isActive,
+    folded: folded,
+    stitches: stitches,
     toolCallId: toolCallId,
     record: record,
     streaming: streaming,
@@ -241,143 +364,143 @@ class ToolChoreographyRow extends ChoreographyRow {
 /// 流式生成中途取消或中断的未完成工具提示行。
 class IncompleteToolChoreographyRow extends ChoreographyRow {
   const IncompleteToolChoreographyRow({
+    required super.index,
+    required super.sectionIndex,
     required super.stableId,
+    required super.folded,
+    required super.stitches,
     required this.part,
     super.topLine,
     super.bottomLine,
-  }) : super(isActive: false);
+  }) : super(isActive: false, stepCount: 1);
 
   final IncompleteToolCallPart part;
 
+  bool get isInterrupted => part.reason == IncompleteToolCallReason.interrupted;
+
   @override
-  IncompleteToolChoreographyRow withRails({
+  IncompleteToolChoreographyRow withState({
+    required bool folded,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   }) => IncompleteToolChoreographyRow(
+    index: index,
+    sectionIndex: sectionIndex,
     stableId: stableId,
+    folded: folded,
+    stitches: stitches,
     part: part,
     topLine: topLine,
     bottomLine: bottomLine,
   );
 }
 
-/// 一轮助手执行中的一个阶段段落（思考 + 旁白 + 工具步骤）。
-class ChoreographySection {
-  const ChoreographySection({
-    required this.index,
+/// 纯问答路径（无工具调用）的独立思考行。
+class StandaloneThinkingRow {
+  const StandaloneThinkingRow({
     required this.stableId,
-    required this.rows,
-    required this.folded,
-    required this.stitches,
-    required this.stepCount,
-    this.narration,
-    this.narrationStreaming = false,
-    this.thinking,
-    this.thinkingStreaming = false,
-    this.thinkingStartedAt,
-    this.thinkingDuration,
-    this.headerTopLine = QiaoyueLineTone.thread,
-    this.headerBottomLine = QiaoyueLineTone.thread,
+    required this.isActive,
+    required this.reasoning,
+    required this.streaming,
+    this.startedAt,
+    this.duration,
+    this.topLine = QiaoyueLineTone.thread,
+    this.bottomLine = QiaoyueLineTone.thread,
   });
 
-  final int index;
   final String stableId;
-  final String? narration;
-  final bool narrationStreaming;
-  final String? thinking;
-  final bool thinkingStreaming;
-  final DateTime? thinkingStartedAt;
-  final Duration? thinkingDuration;
-  final List<ChoreographyRow> rows;
-  final bool folded;
-  final List<StitchKind> stitches;
-  final int stepCount;
-  final QiaoyueLineTone headerTopLine;
-  final QiaoyueLineTone headerBottomLine;
-
-  bool get hasHeader =>
-      (narration != null && narration!.trim().isNotEmpty) ||
-      (thinking != null && thinking!.trim().isNotEmpty);
-
-  bool get headerActive => thinkingStreaming || narrationStreaming;
-
-  ChoreographySection copyWith({
-    List<ChoreographyRow>? rows,
-    QiaoyueLineTone? headerTopLine,
-    QiaoyueLineTone? headerBottomLine,
-  }) => ChoreographySection(
-    index: index,
-    stableId: stableId,
-    rows: rows ?? this.rows,
-    folded: folded,
-    stitches: stitches,
-    stepCount: stepCount,
-    narration: narration,
-    narrationStreaming: narrationStreaming,
-    thinking: thinking,
-    thinkingStreaming: thinkingStreaming,
-    thinkingStartedAt: thinkingStartedAt,
-    thinkingDuration: thinkingDuration,
-    headerTopLine: headerTopLine ?? this.headerTopLine,
-    headerBottomLine: headerBottomLine ?? this.headerBottomLine,
-  );
+  final bool isActive;
+  final String reasoning;
+  final bool streaming;
+  final DateTime? startedAt;
+  final Duration? duration;
+  final QiaoyueLineTone topLine;
+  final QiaoyueLineTone bottomLine;
 }
 
-/// 整轮助手消息的完整编排视图模型（纯函数计算，不依赖 BuildContext）。
+/// 整轮助手消息的完整滚动窗口编排视图模型（纯函数计算，不依赖 BuildContext）。
 class TurnChoreography {
   const TurnChoreography({
     required this.hasProcess,
-    required this.sections,
+    required this.steps,
+    required this.foldCount,
     required this.foldedStitches,
-    required this.foldedSectionCount,
+    required this.foldedItemCount,
     required this.foldedStepCount,
     required this.totalStepCount,
     required this.summaryText,
     required this.outcomeFiles,
     required this.outcomeAddedTotal,
     required this.outcomeRemovedTotal,
+    required this.showOutcomeBar,
     required this.standaloneThinking,
     required this.headerBottomLine,
     required this.stitchTopLine,
     required this.stitchBottomLine,
+    this.outcomeTopLine = QiaoyueLineTone.thread,
     this.outcomeBottomLine = QiaoyueLineTone.thread,
-    this.foldedDuration,
+    this.finalAnswerTopLine = QiaoyueLineTone.thread,
+    this.finalAnswerBottomLine = QiaoyueLineTone.none,
+    this.showLiveCursor = false,
     this.totalDuration,
     this.failureNote,
     this.finalAnswer,
     this.finalAnswerStreaming = false,
   });
 
-  /// 本轮是否包含工具调用过程（有过程则启用分段/针脚/产出条编排；纯问答保持极简直落）。
+  /// 本轮是否包含工具调用过程（有过程则启用滚动窗口与顶部固定针脚行；纯问答保持极简直落）。
   final bool hasProcess;
-  final List<ChoreographySection> sections;
+
+  /// 按时间顺序排列的全部过程消息（思考、旁白、查阅、工具）。
+  final List<ChoreographyRow> steps;
+
+  /// 当前已收进针脚行的前缀条数（`steps[0 ..< foldCount]` 均为 `folded == true`）。
+  final int foldCount;
+
+  /// 已折叠步骤对应的全部针脚（含段间空隙 `StitchKind.gap`，不含运行态指示针脚）。
   final List<TurnStitch> foldedStitches;
-  final int foldedSectionCount;
+
+  /// 已收起的过程消息条数（标题「已收起 N 条」）。
+  final int foldedItemCount;
+
+  /// 已收起的工具调用步数（标题「· M 步」）。
   final int foldedStepCount;
+
+  /// 整轮累计工具调用步数。
   final int totalStepCount;
-  final Duration? foldedDuration;
+
+  /// 针脚行右侧是否展示运行中呼吸指示针脚。
+  final bool showLiveCursor;
+
   final Duration? totalDuration;
   final String summaryText;
   final String? failureNote;
   final List<TurnOutcomeFile> outcomeFiles;
   final int outcomeAddedTotal;
   final int outcomeRemovedTotal;
+
+  /// 是否在当前时刻展示文件改动产出条（运行中仅在改动已折入针脚或回复完成后出现，避免窗口内状态切换跳高）。
+  final bool showOutcomeBar;
+
   final String? finalAnswer;
   final bool finalAnswerStreaming;
 
-  /// 无工具调用时的纯思考块（复用原型三行滚动视窗与紧凑思考行，不生成「0 步」针脚行）。
-  final List<InlineThinkingChoreographyRow> standaloneThinking;
+  /// 无工具调用时的纯思考块（复用三行滚动视窗与紧凑思考行，不生成「0 步」针脚行）。
+  final List<StandaloneThinkingRow> standaloneThinking;
 
   final QiaoyueLineTone headerBottomLine;
   final QiaoyueLineTone stitchTopLine;
   final QiaoyueLineTone stitchBottomLine;
+  final QiaoyueLineTone outcomeTopLine;
   final QiaoyueLineTone outcomeBottomLine;
+  final QiaoyueLineTone finalAnswerTopLine;
+  final QiaoyueLineTone finalAnswerBottomLine;
 
-  bool get hasStitchRow => hasProcess && foldedStitches.isNotEmpty;
+  bool get hasStitchRow => hasProcess && foldCount > 0;
   bool get hasOutcomeBar => outcomeFiles.isNotEmpty;
   bool get hasFinalAnswer =>
       finalAnswer != null && finalAnswer!.trim().isNotEmpty;
-  bool get hasFoldedSections => sections.any((s) => s.folded);
+  bool get hasFoldedSteps => foldCount > 0;
 }
 
 /// 格式化中文时长（1 秒、42 秒、1 分 12 秒），数字与单位间保留半角空格。
@@ -412,7 +535,9 @@ bool isClusterableInspectTool(
         record.status == ToolCallStatus.cancelled) {
       return false;
     }
-    if (toolName == 'read_file' && _isImageReadRecord(record)) return false;
+    if (toolName == 'read_file' && _derivedMetricsFor(record).isImageRead) {
+      return false;
+    }
   }
   if (streaming != null && (streaming.isMcp || streaming.canElevate)) {
     return false;
@@ -482,13 +607,21 @@ StitchKind stitchKindForTool(
   return StitchKind.act;
 }
 
-/// 把一轮合并后的 [ChatMessage] 与工具状态实时编译为 [TurnChoreography]。
+/// 把一轮合并后的 [ChatMessage] 与工具状态实时编译为滚动窗口 [TurnChoreography]。
+///
+/// 折叠规则（对齐编排规格 §1 & §7）：
+/// - 运行中第 `i` 条折叠当且仅当 `i < max(0, 已出现条数 - W)` 且 `i < pinIndex`（若已钉住）且不早于仍在运行的活跃步骤；
+/// - 最终回答开始流出时，窗口内步骤继续保留在原位；
+/// - 回复完成后全部步骤收进顶部针脚行（仅含取消/中断且无已完成工作的单步场景保持直展）。
 TurnChoreography compileTurnChoreography({
   required ChatMessage message,
   required bool isRunning,
   required bool isError,
   required bool showEndActions,
   bool isStopped = false,
+  int windowSize = kDefaultChoreographyWindowSize,
+  int pinIndex = -1,
+  bool processExpanded = false,
   Map<String, ToolCallRecord> records = const {},
   Map<String, StreamingToolCall> streamingCalls = const {},
   DateTime? runCreatedAt,
@@ -507,7 +640,7 @@ TurnChoreography compileTurnChoreography({
     isRunning: streaming,
   );
 
-  // 无工具调用：走极简问答路径（支持纯思考流式三行窗 + 回答，不显示 0 步针脚行）。
+  // 无工具调用：走极简问答路径（支持纯思考预览窗 + 回答，不显示 0 步针脚行）。
   if (lastToolIdx < 0) {
     return _compilePureAnswerTurn(
       message: message,
@@ -538,7 +671,7 @@ TurnChoreography compileTurnChoreography({
   final finalAnswer = finalTextBuf.isEmpty ? null : finalTextBuf.toString();
   final hasFinalAnswer = finalAnswer != null && finalAnswer.trim().isNotEmpty;
 
-  final draftSections = _buildDraftSections(
+  final draftSteps = _buildFlatSteps(
     message: message,
     items: processItems,
     records: records,
@@ -547,142 +680,93 @@ TurnChoreography compileTurnChoreography({
     hasFinalAnswer: hasFinalAnswer,
   );
 
-  final totalSections = draftSections.length;
-  final builtSections = <ChoreographySection>[];
+  final effectiveWindow = windowSize.clamp(
+    kMinChoreographyWindowSize,
+    kMaxChoreographyWindowSize,
+  );
+  final hasCompletedWork = _hasCompletedWork(draftSteps, records);
+  final onlyStoppedWithoutWork =
+      !streaming &&
+      !hasFinalAnswer &&
+      (isStopped ||
+          message.status == MessageStatus.cancelled ||
+          message.status == MessageStatus.failed) &&
+      !hasCompletedWork;
+
+  // 滚动窗口折叠边界计算：运行中或待确认步骤即使在非流式状态下也不收进针脚行。
+  final firstActive = draftSteps.indexWhere((s) => s.isActive);
+  final int foldCount;
+  if (onlyStoppedWithoutWork) {
+    foldCount = 0;
+  } else if (!streaming && firstActive < 0) {
+    foldCount = draftSteps.length;
+  } else {
+    final want = math.max(0, draftSteps.length - effectiveWindow);
+    var limit = pinIndex >= 0 ? math.min(want, pinIndex) : want;
+    if (firstActive >= 0 && firstActive < limit) {
+      limit = firstActive;
+    }
+    foldCount = limit.clamp(0, draftSteps.length);
+  }
+
+  // 汇总已折叠步骤的针脚、条数与步数。
   final foldedStitches = <TurnStitch>[];
-  var foldedSectionCount = 0;
+  var foldedItemCount = 0;
   var foldedStepCount = 0;
   var totalStepCount = 0;
-  DateTime? lastFoldedEnd;
+  var prevSec = -1;
+  var hasFoldedEdit = false;
 
-  for (var i = 0; i < totalSections; i++) {
-    final draft = draftSections[i];
-    final isLastSection = i == totalSections - 1;
-    final hasActiveTool = _sectionHasActiveTool(draft, records, streamingCalls);
-    final onlyStoppedWithoutWork =
-        totalSections == 1 &&
-        !hasFinalAnswer &&
-        (isStopped ||
-            message.status == MessageStatus.cancelled ||
-            message.status == MessageStatus.failed) &&
-        !_sectionHasCompletedWork(draft, records);
-    // 含活跃/待确认工具的段绝不收起；仅含取消/中断痕迹且无终答的单段保持直展；其余前置段或已收口段收进针脚行。
-    final folded =
-        !hasActiveTool &&
-        !onlyStoppedWithoutWork &&
-        (!streaming || hasFinalAnswer || !isLastSection);
+  for (var i = 0; i < draftSteps.length; i++) {
+    final step = draftSteps[i];
+    totalStepCount += step.stepCount;
+    if (i >= foldCount) continue;
 
-    final rows = _buildSectionRows(
-      draft: draft,
-      records: records,
-      streamingCalls: streamingCalls,
-    );
-    final sectionStitches = <StitchKind>[];
-    if (draft.thinking != null && !draft.thinkingStreaming) {
-      sectionStitches.add(StitchKind.think);
+    foldedItemCount++;
+    foldedStepCount += step.stepCount;
+    if (step is ToolChoreographyRow &&
+        step.record?.status == ToolCallStatus.succeeded &&
+        (step.record!.toolName == 'edit_file' ||
+            step.record!.toolName == 'write_file')) {
+      hasFoldedEdit = true;
     }
-    var sectionSteps = 0;
-    for (final row in rows) {
-      switch (row) {
-        case ClusterChoreographyRow(:final items):
-          for (final item in items) {
-            sectionSteps++;
-            if (!item.isRunning) {
-              sectionStitches.add(
-                stitchKindForTool(item.toolName, record: item.record),
-              );
-              if (folded) {
-                lastFoldedEnd = _later(lastFoldedEnd, item.record?.finishedAt);
-              }
-            }
-          }
-        case InlineThinkingChoreographyRow(:final streaming):
-          if (!streaming) sectionStitches.add(StitchKind.think);
-        case ToolChoreographyRow(
-          :final record,
-          :final streaming,
-          :final isActive,
-        ):
-          sectionSteps++;
-          final name = record?.toolName ?? streaming?.toolName ?? '';
-          if (!isActive && name.isNotEmpty) {
-            sectionStitches.add(stitchKindForTool(name, record: record));
-            if (folded) {
-              lastFoldedEnd = _later(lastFoldedEnd, record?.finishedAt);
-            }
-          }
-        case IncompleteToolChoreographyRow(:final part):
-          sectionSteps++;
-          sectionStitches.add(
-            stitchKindForTool(part.toolName, incomplete: part),
-          );
-      }
-    }
-
-    totalStepCount += sectionSteps;
-    if (folded && sectionStitches.isNotEmpty) {
-      if (foldedStitches.isNotEmpty) {
-        foldedStitches.add(
-          TurnStitch(kind: StitchKind.gap, sectionIndex: i, indexInSection: 0),
-        );
-      }
-      for (var k = 0; k < sectionStitches.length; k++) {
+    if (step.stitches.isNotEmpty) {
+      if (prevSec >= 0 && step.sectionIndex != prevSec) {
         foldedStitches.add(
           TurnStitch(
-            kind: sectionStitches[k],
-            sectionIndex: i,
-            indexInSection: k,
+            id: 'gap-$i',
+            kind: StitchKind.gap,
+            stepIndex: i,
+            indexInStep: 0,
+            sectionIndex: step.sectionIndex,
           ),
         );
       }
-      foldedSectionCount++;
-      foldedStepCount += sectionSteps;
+      prevSec = step.sectionIndex;
+      for (var k = 0; k < step.stitches.length; k++) {
+        foldedStitches.add(
+          TurnStitch(
+            id: 's-$i-$k',
+            kind: step.stitches[k],
+            stepIndex: i,
+            indexInStep: k,
+            sectionIndex: step.sectionIndex,
+          ),
+        );
+      }
     }
-
-    builtSections.add(
-      ChoreographySection(
-        index: i,
-        stableId: 'section-${message.id}-$i',
-        narration: draft.narration,
-        narrationStreaming: draft.narrationStreaming,
-        thinking: draft.thinking,
-        thinkingStreaming: draft.thinkingStreaming,
-        thinkingStartedAt: draft.thinkingStartedAt,
-        thinkingDuration: draft.thinkingDuration,
-        rows: rows,
-        folded: folded,
-        stitches: sectionStitches,
-        stepCount: sectionSteps,
-      ),
-    );
   }
 
-  if (streaming && foldedStitches.isNotEmpty) {
-    foldedStitches.add(
-      const TurnStitch(
-        kind: StitchKind.cur,
-        sectionIndex: -1,
-        indexInSection: 0,
-      ),
-    );
-  }
-
-  // 计算整条结链上的丝线着色：通向活跃结的线段用茜色，运行中最后一结以下不画线。
-  final hasTailBelowSections = hasFinalAnswer || isError || showEndActions;
-  final wiredSections = _wireSectionRails(
-    sections: builtSections,
-    streaming: streaming,
-    hasTailBelowSections: hasTailBelowSections,
-    isError: isError,
-  );
-
-  // 汇总产出文件与增删行数。
+  // 汇总产出文件与增删行数（通过弱引用缓存避免流式阶段重复计算 diff）。
   final outcomeFiles = _aggregateOutcomeFiles(raw, records);
   final outcomeAddedTotal = outcomeFiles.fold<int>(0, (s, f) => s + f.added);
   final outcomeRemovedTotal = outcomeFiles.fold<int>(
     0,
     (s, f) => s + f.removed,
   );
+  // 运行中仅在编辑步骤已收进针脚或回合完成后才展示产出条，保证窗口内工具完成瞬间高度恒定。
+  final showOutcomeBar =
+      outcomeFiles.isNotEmpty && (!streaming || hasFoldedEdit);
 
   // 汇总针脚行底部总结与失败说明。
   final (:summary, :failureNote) = _summarizeTurn(
@@ -691,93 +775,46 @@ TurnChoreography compileTurnChoreography({
     outcomeFileCount: outcomeFiles.length,
   );
 
-  final startAnchor = runCreatedAt ?? message.createdAt;
-  final foldedDuration =
-      lastFoldedEnd != null && !lastFoldedEnd.isBefore(startAnchor)
-      ? lastFoldedEnd.difference(startAnchor)
-      : null;
-
-  // 决定抬头下段线与针脚行上下线色调。
-  final hasStitchRow = foldedStitches.isNotEmpty;
-  final firstUnfoldedSection = wiredSections
-      .where((s) => !s.folded)
-      .firstOrNull;
-  final firstActiveDirectly =
-      streaming &&
-      !hasStitchRow &&
-      outcomeFiles.isEmpty &&
-      firstUnfoldedSection != null &&
-      _sectionFirstNodeActive(firstUnfoldedSection);
-  final stitchBottomAccent =
-      streaming &&
-      outcomeFiles.isEmpty &&
-      firstUnfoldedSection != null &&
-      _sectionFirstNodeActive(firstUnfoldedSection);
-
-  final hasBodyBelowHeader =
-      hasStitchRow ||
-      outcomeFiles.isNotEmpty ||
-      wiredSections.isNotEmpty ||
-      hasFinalAnswer ||
-      isError ||
-      showEndActions;
-
-  final headerBottomLine = !hasBodyBelowHeader
-      ? QiaoyueLineTone.none
-      : firstActiveDirectly
-      ? QiaoyueLineTone.accent
-      : QiaoyueLineTone.thread;
-
-  final hasAnythingBelowStitch =
-      outcomeFiles.isNotEmpty ||
-      wiredSections.any((s) => !s.folded) ||
-      hasFinalAnswer ||
-      isError ||
-      showEndActions;
-
-  final stitchBottomLine = !hasAnythingBelowStitch
-      ? QiaoyueLineTone.none
-      : stitchBottomAccent
-      ? QiaoyueLineTone.accent
-      : QiaoyueLineTone.thread;
-
-  final outcomeBottomAccent =
-      streaming &&
-      outcomeFiles.isNotEmpty &&
-      firstUnfoldedSection != null &&
-      _sectionFirstNodeActive(firstUnfoldedSection);
-  final hasAnythingBelowOutcome =
-      wiredSections.any((s) => !s.folded) ||
-      hasFinalAnswer ||
-      isError ||
-      showEndActions;
-  final outcomeBottomLine = !hasAnythingBelowOutcome
-      ? QiaoyueLineTone.none
-      : outcomeBottomAccent
-      ? QiaoyueLineTone.accent
-      : QiaoyueLineTone.thread;
+  // 对全部当前可见（未折叠或手动展开）的行统一计算左侧丝线色调。
+  final hasStitchRow = foldCount > 0;
+  final wired = _wireVisibleRails(
+    steps: draftSteps,
+    foldCount: foldCount,
+    processExpanded: processExpanded,
+    streaming: streaming,
+    hasStitchRow: hasStitchRow,
+    showOutcomeBar: showOutcomeBar,
+    hasFinalAnswer: hasFinalAnswer,
+    isError: isError,
+    showEndActions: showEndActions,
+  );
 
   return TurnChoreography(
     hasProcess: true,
-    sections: wiredSections,
+    steps: wired.steps,
+    foldCount: foldCount,
     foldedStitches: foldedStitches,
-    foldedSectionCount: foldedSectionCount,
+    foldedItemCount: foldedItemCount,
     foldedStepCount: foldedStepCount,
     totalStepCount: totalStepCount,
-    foldedDuration: foldedDuration,
+    showLiveCursor: hasStitchRow && streaming,
     totalDuration: totalDuration,
     summaryText: summary,
     failureNote: failureNote,
     outcomeFiles: outcomeFiles,
     outcomeAddedTotal: outcomeAddedTotal,
     outcomeRemovedTotal: outcomeRemovedTotal,
+    showOutcomeBar: showOutcomeBar,
     finalAnswer: finalAnswer,
     finalAnswerStreaming: streaming && hasFinalAnswer,
     standaloneThinking: const [],
-    headerBottomLine: headerBottomLine,
-    stitchTopLine: QiaoyueLineTone.thread,
-    stitchBottomLine: stitchBottomLine,
-    outcomeBottomLine: outcomeBottomLine,
+    headerBottomLine: wired.headerBottom,
+    stitchTopLine: wired.stitchTop,
+    stitchBottomLine: wired.stitchBottom,
+    outcomeTopLine: wired.outcomeTop,
+    outcomeBottomLine: wired.outcomeBottom,
+    finalAnswerTopLine: wired.finalAnswerTop,
+    finalAnswerBottomLine: wired.finalAnswerBottom,
   );
 }
 
@@ -804,7 +841,7 @@ TurnChoreography _compilePureAnswerTurn({
   final onlyThinking = thinkingItems.length == 1;
   final lastRawIsThinking = raw.isNotEmpty && raw.last is _RawThinking;
 
-  final standalone = <InlineThinkingChoreographyRow>[];
+  final standalone = <StandaloneThinkingRow>[];
   for (var i = 0; i < thinkingItems.length; i++) {
     final item = thinkingItems[i];
     final isLast = i == thinkingItems.length - 1;
@@ -815,7 +852,7 @@ TurnChoreography _compilePureAnswerTurn({
         item.parts.last.durationMs == null;
     final hasNext = !isLast || hasFinalAnswer || isError || showEndActions;
     standalone.add(
-      InlineThinkingChoreographyRow(
+      StandaloneThinkingRow(
         stableId: 'thinking-${message.id}-$i',
         isActive: live,
         reasoning: item.text,
@@ -853,9 +890,10 @@ TurnChoreography _compilePureAnswerTurn({
 
   return TurnChoreography(
     hasProcess: false,
-    sections: const [],
+    steps: const [],
+    foldCount: 0,
     foldedStitches: const [],
-    foldedSectionCount: 0,
+    foldedItemCount: 0,
     foldedStepCount: 0,
     totalStepCount: 0,
     totalDuration: totalDuration,
@@ -863,6 +901,7 @@ TurnChoreography _compilePureAnswerTurn({
     outcomeFiles: const [],
     outcomeAddedTotal: 0,
     outcomeRemovedTotal: 0,
+    showOutcomeBar: false,
     finalAnswer: finalAnswer,
     finalAnswerStreaming: streaming && hasFinalAnswer,
     standaloneThinking: standalone,
@@ -882,7 +921,6 @@ int _resolveProcessBoundary({
   if (tailStart >= raw.length) return raw.length;
   final tail = raw.sublist(tailStart);
 
-  // 非流式终态：工具之后的所有思考归入过程尾段以便纳入针脚与折叠，所有正文归入最终回答。
   if (!streaming) {
     var boundary = tailStart;
     while (boundary < raw.length && raw[boundary] is _RawThinking) {
@@ -891,36 +929,12 @@ int _resolveProcessBoundary({
     return boundary;
   }
 
-  // 流式态：若尾部只有思考（尚未吐正文），留在过程段作为实时思考区块/思考行展示。
   final firstTextInTail = tail.indexWhere((e) => e is _RawText);
   if (firstTextInTail < 0) return raw.length;
-
-  // 若尾部正文尚短且像过渡旁白（单行无 Markdown 结构且 ≤ 100 字），暂留在活动段抬头等待可能的工具调用；
-  // 一旦出现换行、列表/标题/代码围栏或超过 100 字，立即转入最终回答槽位并自动收拢前置段。
-  final tailText = (tail[firstTextInTail] as _RawText).text.trim();
-  if (_looksLikeIntermediateNarration(tailText) &&
-      firstTextInTail == tail.length - 1) {
-    return raw.length;
-  }
-
-  // 思考留在过程段，正式回答从第一个正文块开始。
   return tailStart + firstTextInTail;
 }
 
-bool _looksLikeIntermediateNarration(String text) {
-  if (text.isEmpty || text.length > 100) return false;
-  if (text.contains('\n')) return false;
-  if (text.startsWith('#') ||
-      text.startsWith('- ') ||
-      text.startsWith('* ') ||
-      text.startsWith('```') ||
-      text.startsWith('|')) {
-    return false;
-  }
-  return true;
-}
-
-List<_DraftSection> _buildDraftSections({
+List<ChoreographyRow> _buildFlatSteps({
   required ChatMessage message,
   required List<_RawItem> items,
   required Map<String, ToolCallRecord> records,
@@ -928,22 +942,75 @@ List<_DraftSection> _buildDraftSections({
   required bool streaming,
   required bool hasFinalAnswer,
 }) {
-  final sections = <_DraftSection>[];
-  _DraftSection? current;
-
-  _DraftSection openNew() {
-    final s = _DraftSection();
-    sections.add(s);
-    current = s;
-    return s;
-  }
+  final rows = <ChoreographyRow>[];
+  final pendingCluster = <InspectClusterItem>[];
 
   var thinkingCount = 0;
   for (final item in items) {
     if (item is _RawThinking) thinkingCount++;
   }
   final onlyThinking = thinkingCount == 1;
-  var inlineThinkOrdinal = 0;
+  var thinkOrdinal = 0;
+  var narrOrdinal = 0;
+  var sectionIndex = -1;
+
+  int currentSec() => sectionIndex < 0 ? 0 : sectionIndex;
+
+  void flushCluster() {
+    if (pendingCluster.isEmpty) return;
+    final sec = currentSec();
+    if (pendingCluster.length == 1) {
+      final single = pendingCluster.single;
+      final stitch = stitchKindForTool(single.toolName, record: single.record);
+      rows.add(
+        ToolChoreographyRow(
+          index: rows.length,
+          sectionIndex: sec,
+          stableId: 'tool-${single.toolCallId}',
+          isActive: single.isRunning,
+          folded: false,
+          stitches: [stitch],
+          toolCallId: single.toolCallId,
+          record: single.record,
+          streaming: single.streaming,
+          compactWhileRunning: true,
+        ),
+      );
+    } else {
+      final clusterItems = List<InspectClusterItem>.unmodifiable(
+        pendingCluster,
+      );
+      final running = clusterItems.any((it) => it.isRunning);
+      final activeItem = clusterItems.where((it) => it.isRunning).lastOrNull;
+      final started = clusterItems
+          .where(
+            (it) =>
+                it.record == null ||
+                it.record!.status != ToolCallStatus.prepared,
+          )
+          .length
+          .clamp(1, clusterItems.length);
+      rows.add(
+        ClusterChoreographyRow(
+          index: rows.length,
+          sectionIndex: sec,
+          stableId: 'cluster-${clusterItems.first.toolCallId}',
+          isActive: running,
+          folded: false,
+          stitches: [
+            for (final it in clusterItems)
+              stitchKindForTool(it.toolName, record: it.record),
+          ],
+          items: clusterItems,
+          summary: buildClusterSummary(clusterItems),
+          activeCount: started,
+          activeItemLabel: activeItem?.label,
+          lastActiveItemLabel: activeItem?.label ?? clusterItems.last.label,
+        ),
+      );
+    }
+    pendingCluster.clear();
+  }
 
   for (var i = 0; i < items.length; i++) {
     final item = items[i];
@@ -951,6 +1018,8 @@ List<_DraftSection> _buildDraftSections({
 
     switch (item) {
       case _RawThinking():
+        flushCluster();
+        sectionIndex++;
         final live =
             streaming &&
             isLastProcessItem &&
@@ -964,260 +1033,277 @@ List<_DraftSection> _buildDraftSections({
         final startedAt = item.parts.last.durationMs == null
             ? item.parts.last.startedAt
             : null;
-        final next = i + 1 < items.length ? items[i + 1] : null;
-        final followedByNarration = next is _RawText;
-
-        if (current == null) {
-          openNew()
-            ..thinking = item.text
-            ..thinkingStreaming = live
-            ..thinkingStartedAt = startedAt
-            ..thinkingDuration = duration;
-        } else if (current!.entries.isEmpty &&
-            current!.thinking == null &&
-            current!.narration == null) {
-          current!
-            ..thinking = item.text
-            ..thinkingStreaming = live
-            ..thinkingStartedAt = startedAt
-            ..thinkingDuration = duration;
-        } else if (followedByNarration ||
-            (!_lastToolFailed(current!, records) &&
-                current!.entries.isNotEmpty &&
-                _hasSubstantiveWork(current!, records))) {
-          // 紧接旁白或已完成一个完整阶段后进入下一轮思考：自动开启新段并收起上一段。
-          openNew()
-            ..thinking = item.text
-            ..thinkingStreaming = live
-            ..thinkingStartedAt = startedAt
-            ..thinkingDuration = duration;
-        } else {
-          // 失败后或同阶段内补充思考：作为紧凑段内思考行（`.r-think`）留在当前段内。
-          current!.entries.add(
-            _DraftInlineThinking(
-              stableId: 'inline-think-${message.id}-${inlineThinkOrdinal++}',
-              reasoning: item.text,
-              streaming: live,
-              startedAt: startedAt,
-              duration: duration,
-            ),
-          );
-        }
+        final slice = _cachedThinkingSlice(item.text);
+        rows.add(
+          ThinkingChoreographyRow(
+            index: rows.length,
+            sectionIndex: currentSec(),
+            stableId: 'think-${message.id}-${thinkOrdinal++}',
+            isActive: live,
+            folded: false,
+            stitches: const [StitchKind.think],
+            reasoning: item.text,
+            heading: slice.heading,
+            body: slice.body,
+            streaming: live,
+            startedAt: startedAt,
+            duration: duration,
+          ),
+        );
 
       case _RawText():
+        flushCluster();
+        if (sectionIndex < 0) sectionIndex = 0;
         final live = streaming && isLastProcessItem;
-        if (current == null ||
-            current!.entries.isNotEmpty ||
-            current!.narration != null) {
-          openNew()
-            ..narration = item.text.trim()
-            ..narrationStreaming = live;
-        } else {
-          current!
-            ..narration = item.text.trim()
-            ..narrationStreaming = live;
-        }
+        rows.add(
+          NarrationChoreographyRow(
+            index: rows.length,
+            sectionIndex: currentSec(),
+            stableId: 'narr-${message.id}-${narrOrdinal++}',
+            isActive: live,
+            folded: false,
+            text: item.text.trim(),
+            streaming: live,
+          ),
+        );
 
       case _RawTool(:final toolCallId):
-        current ??= openNew();
-        current!.entries.add(_DraftTool(toolCallId));
-
-      case _RawIncompleteTool(:final part, :final ordinal):
-        current ??= openNew();
-        current!.entries.add(
-          _DraftIncompleteTool(
-            stableId: 'incomplete-tool-${message.id}-${part.partId ?? ordinal}',
-            part: part,
-          ),
-        );
-    }
-  }
-
-  return sections;
-}
-
-bool _lastToolFailed(
-  _DraftSection section,
-  Map<String, ToolCallRecord> records,
-) {
-  for (var i = section.entries.length - 1; i >= 0; i--) {
-    final entry = section.entries[i];
-    if (entry is _DraftTool) {
-      final status = records[entry.toolCallId]?.status;
-      return status == ToolCallStatus.failed ||
-          status == ToolCallStatus.rejected ||
-          status == ToolCallStatus.cancelled;
-    }
-    if (entry is _DraftIncompleteTool) return true;
-  }
-  return false;
-}
-
-bool _hasSubstantiveWork(
-  _DraftSection section,
-  Map<String, ToolCallRecord> records,
-) {
-  var completedTools = 0;
-  for (final entry in section.entries) {
-    if (entry is _DraftTool) {
-      final rec = records[entry.toolCallId];
-      if (rec != null && rec.status == ToolCallStatus.succeeded) {
-        completedTools++;
-        if (rec.toolName == 'shell' ||
-            rec.toolName == 'android_shell' ||
-            rec.toolName == 'root_device' ||
-            rec.toolName == 'edit_file' ||
-            rec.toolName == 'write_file' ||
-            rec.toolName == 'mcp_call' ||
-            ((rec.toolName == 'manage_skill' || rec.toolName == 'manage_mcp') &&
-                rec.arguments['action'] != 'list')) {
-          return true;
-        }
-      }
-    }
-  }
-  return completedTools >= 2;
-}
-
-bool _sectionHasActiveTool(
-  _DraftSection section,
-  Map<String, ToolCallRecord> records,
-  Map<String, StreamingToolCall> streamingCalls,
-) {
-  for (final entry in section.entries) {
-    if (entry is _DraftTool) {
-      final rec = records[entry.toolCallId];
-      if (rec != null &&
-          (rec.status == ToolCallStatus.prepared ||
-              rec.status == ToolCallStatus.executing ||
-              rec.status == ToolCallStatus.awaitingConfirmation)) {
-        return true;
-      }
-      if (rec == null && streamingCalls.containsKey(entry.toolCallId)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-bool _sectionHasCompletedWork(
-  _DraftSection section,
-  Map<String, ToolCallRecord> records,
-) {
-  for (final entry in section.entries) {
-    if (entry is _DraftTool) {
-      final rec = records[entry.toolCallId];
-      if (rec != null &&
-          (rec.status == ToolCallStatus.succeeded ||
-              rec.status == ToolCallStatus.failed ||
-              rec.status == ToolCallStatus.rejected)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-List<ChoreographyRow> _buildSectionRows({
-  required _DraftSection draft,
-  required Map<String, ToolCallRecord> records,
-  required Map<String, StreamingToolCall> streamingCalls,
-}) {
-  final rows = <ChoreographyRow>[];
-  final pendingCluster = <InspectClusterItem>[];
-
-  void flushCluster() {
-    if (pendingCluster.isEmpty) return;
-    if (pendingCluster.length == 1) {
-      final single = pendingCluster.single;
-      rows.add(
-        ToolChoreographyRow(
-          stableId: 'tool-${single.toolCallId}',
-          isActive: single.isRunning,
-          toolCallId: single.toolCallId,
-          record: single.record,
-          streaming: single.streaming,
-          compactWhileRunning: true,
-        ),
-      );
-    } else {
-      final items = List<InspectClusterItem>.unmodifiable(pendingCluster);
-      final running = items.any((it) => it.isRunning);
-      final activeItem = items.where((it) => it.isRunning).lastOrNull;
-      rows.add(
-        ClusterChoreographyRow(
-          stableId: 'cluster-${items.first.toolCallId}',
-          isActive: running,
-          items: items,
-          summary: buildClusterSummary(items),
-          activeItemLabel: activeItem?.label,
-          lastActiveItemLabel: activeItem?.label ?? items.last.label,
-        ),
-      );
-    }
-    pendingCluster.clear();
-  }
-
-  for (final entry in draft.entries) {
-    switch (entry) {
-      case _DraftInlineThinking():
-        flushCluster();
-        rows.add(
-          InlineThinkingChoreographyRow(
-            stableId: entry.stableId,
-            isActive: entry.streaming,
-            reasoning: entry.reasoning,
-            streaming: entry.streaming,
-            startedAt: entry.startedAt,
-            duration: entry.duration,
-          ),
-        );
-      case _DraftIncompleteTool():
-        flushCluster();
-        rows.add(
-          IncompleteToolChoreographyRow(
-            stableId: entry.stableId,
-            part: entry.part,
-          ),
-        );
-      case _DraftTool(:final toolCallId):
+        if (sectionIndex < 0) sectionIndex = 0;
         final record = records[toolCallId];
-        final streaming = streamingCalls[toolCallId];
-        final toolName = record?.toolName ?? streaming?.toolName;
+        final streamingCall = streamingCalls[toolCallId];
+        final toolName = record?.toolName ?? streamingCall?.toolName;
         if (toolName != null &&
             isClusterableInspectTool(
               toolName,
               record: record,
-              streaming: streaming,
+              streaming: streamingCall,
             )) {
           pendingCluster.add(
             _buildInspectItem(
               toolCallId: toolCallId,
               toolName: toolName,
               record: record,
-              streaming: streaming,
+              streaming: streamingCall,
             ),
           );
         } else {
           flushCluster();
           final active = record != null
               ? ToolPresentation.isInFlight(record.status)
-              : (streaming?.isActive ?? false);
+              : (streamingCall?.isActive ?? false);
+          final stitch = toolName == null || toolName.isEmpty
+              ? StitchKind.act
+              : stitchKindForTool(toolName, record: record);
           rows.add(
             ToolChoreographyRow(
+              index: rows.length,
+              sectionIndex: currentSec(),
               stableId: 'tool-$toolCallId',
               isActive: active,
+              folded: false,
+              stitches: [stitch],
               toolCallId: toolCallId,
               record: record,
-              streaming: streaming,
+              streaming: streamingCall,
             ),
           );
         }
+
+      case _RawIncompleteTool(:final part, :final ordinal):
+        flushCluster();
+        if (sectionIndex < 0) sectionIndex = 0;
+        rows.add(
+          IncompleteToolChoreographyRow(
+            index: rows.length,
+            sectionIndex: currentSec(),
+            stableId: 'incomplete-tool-${message.id}-${part.partId ?? ordinal}',
+            folded: false,
+            stitches: [stitchKindForTool(part.toolName, incomplete: part)],
+            part: part,
+          ),
+        );
     }
   }
   flushCluster();
   return rows;
+}
+
+bool _hasCompletedWork(
+  List<ChoreographyRow> steps,
+  Map<String, ToolCallRecord> records,
+) {
+  for (final step in steps) {
+    switch (step) {
+      case ClusterChoreographyRow():
+        for (final it in step.items) {
+          final st = it.record?.status;
+          if (st == ToolCallStatus.succeeded ||
+              st == ToolCallStatus.failed ||
+              st == ToolCallStatus.rejected) {
+            return true;
+          }
+        }
+      case ToolChoreographyRow(:final toolCallId):
+        final st = records[toolCallId]?.status;
+        if (st == ToolCallStatus.succeeded ||
+            st == ToolCallStatus.failed ||
+            st == ToolCallStatus.rejected) {
+          return true;
+        }
+      case ThinkingChoreographyRow() ||
+          NarrationChoreographyRow() ||
+          IncompleteToolChoreographyRow():
+        break;
+    }
+  }
+  return false;
+}
+
+class _RailNode {
+  _RailNode({
+    required this.active,
+    this.confirming = false,
+    this.failed = false,
+    this.isErrorCard = false,
+    this.isStreamingFinal = false,
+  });
+
+  final bool active;
+  final bool confirming;
+  final bool failed;
+  final bool isErrorCard;
+  final bool isStreamingFinal;
+  QiaoyueLineTone top = QiaoyueLineTone.none;
+  QiaoyueLineTone bottom = QiaoyueLineTone.none;
+}
+
+({
+  List<ChoreographyRow> steps,
+  QiaoyueLineTone headerBottom,
+  QiaoyueLineTone stitchTop,
+  QiaoyueLineTone stitchBottom,
+  QiaoyueLineTone outcomeTop,
+  QiaoyueLineTone outcomeBottom,
+  QiaoyueLineTone finalAnswerTop,
+  QiaoyueLineTone finalAnswerBottom,
+})
+_wireVisibleRails({
+  required List<ChoreographyRow> steps,
+  required int foldCount,
+  required bool processExpanded,
+  required bool streaming,
+  required bool hasStitchRow,
+  required bool showOutcomeBar,
+  required bool hasFinalAnswer,
+  required bool isError,
+  required bool showEndActions,
+}) {
+  final openNodes = <_RailNode>[];
+  final headNode = _RailNode(active: false);
+  openNodes.add(headNode);
+
+  _RailNode? stitchNode;
+  if (hasStitchRow) {
+    stitchNode = _RailNode(active: false);
+    openNodes.add(stitchNode);
+  }
+
+  _RailNode? outcomeNode;
+  if (showOutcomeBar) {
+    outcomeNode = _RailNode(active: false);
+    openNodes.add(outcomeNode);
+  }
+
+  final stepNodes = <int, _RailNode>{};
+  for (var i = 0; i < steps.length; i++) {
+    final folded = i < foldCount;
+    if (folded && !processExpanded) continue;
+    final row = steps[i];
+    final confirming = row is ToolChoreographyRow && row.isAwaitingConfirmation;
+    final failed =
+        (row is ToolChoreographyRow && row.isFailed) ||
+        (row is IncompleteToolChoreographyRow && row.isInterrupted);
+    final node = _RailNode(
+      active: streaming && row.isActive,
+      confirming: confirming,
+      failed: failed,
+    );
+    stepNodes[i] = node;
+    openNodes.add(node);
+  }
+
+  if (processExpanded && !streaming && foldCount > 0) {
+    openNodes.add(_RailNode(active: false));
+  }
+
+  _RailNode? finalNode;
+  if (hasFinalAnswer) {
+    finalNode = _RailNode(active: false, isStreamingFinal: streaming);
+    openNodes.add(finalNode);
+  }
+
+  if (streaming && hasFinalAnswer) {
+    openNodes.add(_RailNode(active: true));
+  }
+
+  if (isError) {
+    openNodes.add(_RailNode(active: false, isErrorCard: true));
+  }
+
+  if (showEndActions) {
+    openNodes.add(_RailNode(active: false));
+  }
+
+  // 对齐原型：相邻展开行之间为丝线，通向活跃结的一段为茜色，待确认结之后止住，末行以下不画线。
+  for (var j = 0; j < openNodes.length; j++) {
+    final node = openNodes[j];
+    node.top = j == 0 ? QiaoyueLineTone.none : QiaoyueLineTone.thread;
+    node.bottom = j == openNodes.length - 1
+        ? QiaoyueLineTone.none
+        : QiaoyueLineTone.thread;
+  }
+  for (var j = 0; j < openNodes.length; j++) {
+    final node = openNodes[j];
+    if (node.active) {
+      if (j > 0) {
+        node.top = QiaoyueLineTone.accent;
+        openNodes[j - 1].bottom = QiaoyueLineTone.accent;
+      }
+    }
+    if (node.confirming) {
+      node.bottom = QiaoyueLineTone.none;
+      if (j + 1 < openNodes.length) {
+        openNodes[j + 1].top = QiaoyueLineTone.none;
+      }
+    }
+    if (node.isErrorCard && j > 0) {
+      node.top = QiaoyueLineTone.dashed;
+      openNodes[j - 1].bottom = QiaoyueLineTone.dashed;
+    }
+    if (node.isStreamingFinal) {
+      node.bottom = QiaoyueLineTone.accent;
+    }
+  }
+
+  final updatedSteps = <ChoreographyRow>[
+    for (var i = 0; i < steps.length; i++)
+      steps[i].withState(
+        folded: i < foldCount,
+        topLine: stepNodes[i]?.top ?? QiaoyueLineTone.thread,
+        bottomLine: stepNodes[i]?.bottom ?? QiaoyueLineTone.thread,
+      ),
+  ];
+
+  return (
+    steps: updatedSteps,
+    headerBottom: headNode.bottom,
+    stitchTop: stitchNode?.top ?? QiaoyueLineTone.none,
+    stitchBottom: stitchNode?.bottom ?? QiaoyueLineTone.none,
+    outcomeTop: outcomeNode?.top ?? QiaoyueLineTone.thread,
+    outcomeBottom: outcomeNode?.bottom ?? QiaoyueLineTone.none,
+    finalAnswerTop: finalNode?.top ?? QiaoyueLineTone.thread,
+    finalAnswerBottom: finalNode?.bottom ?? QiaoyueLineTone.none,
+  );
 }
 
 InspectClusterItem _buildInspectItem({
@@ -1234,7 +1320,9 @@ InspectClusterItem _buildInspectItem({
   final running = record != null
       ? ToolPresentation.isInFlight(record.status)
       : (streaming?.isActive ?? true);
-  final metric = running || record == null ? null : _inspectMetric(record);
+  final metric = running || record == null
+      ? null
+      : _derivedMetricsFor(record).inspectMetric;
   return InspectClusterItem(
     toolCallId: toolCallId,
     toolName: toolName,
@@ -1324,14 +1412,84 @@ String _inspectLabel(
   };
 }
 
-String? _inspectMetric(ToolCallRecord record) {
+/// 不可变 [ToolCallRecord] 的派生指标缓存（弱引用，避免流式帧重复解析 JSON / 计算 Myers diff）。
+class _DerivedToolMetrics {
+  _DerivedToolMetrics({
+    required this.isImageRead,
+    required this.inspectMetric,
+    required this.diffAdded,
+    required this.diffRemoved,
+  });
+
+  final bool isImageRead;
+  final String? inspectMetric;
+  final int diffAdded;
+  final int diffRemoved;
+}
+
+final Expando<_DerivedToolMetrics> _toolMetricsCache =
+    Expando<_DerivedToolMetrics>('TurnChoreography.toolMetrics');
+
+_DerivedToolMetrics _derivedMetricsFor(ToolCallRecord record) {
+  final cached = _toolMetricsCache[record];
+  if (cached != null) return cached;
+
+  final isImage = record.toolName == 'read_file' && _isImageReadRecord(record);
+  final inspectMetric = _inspectKindFor(record.toolName) != null
+      ? _computeInspectMetric(record)
+      : null;
+
+  var added = 0;
+  var removed = 0;
+  if (record.status == ToolCallStatus.succeeded &&
+      (record.toolName == 'edit_file' || record.toolName == 'write_file')) {
+    final diff = ToolCallDisplay.fromRecord(record).diff;
+    if (diff != null) {
+      for (final line in diff) {
+        if (line.kind == ToolDiffKind.added) {
+          added++;
+        } else if (line.kind == ToolDiffKind.removed) {
+          removed++;
+        }
+      }
+    }
+  }
+
+  final computed = _DerivedToolMetrics(
+    isImageRead: isImage,
+    inspectMetric: inspectMetric,
+    diffAdded: added,
+    diffRemoved: removed,
+  );
+  _toolMetricsCache[record] = computed;
+  return computed;
+}
+
+// 思考小节解析的小容量缓存（流式过程中除末尾块外其余思考文本保持引用不变）。
+final List<(String, ThinkingPreviewSlice)> _thinkingSliceCache = [];
+
+ThinkingPreviewSlice _cachedThinkingSlice(String text) {
+  for (var i = _thinkingSliceCache.length - 1; i >= 0; i--) {
+    if (identical(_thinkingSliceCache[i].$1, text)) {
+      return _thinkingSliceCache[i].$2;
+    }
+  }
+  final parsed = parseActiveThinkingSlice(text);
+  _thinkingSliceCache.add((text, parsed));
+  if (_thinkingSliceCache.length > 24) {
+    _thinkingSliceCache.removeAt(0);
+  }
+  return parsed;
+}
+
+String? _computeInspectMetric(ToolCallRecord record) {
   final raw = record.result;
   if (raw == null || raw.isEmpty) return null;
   switch (record.toolName) {
     case 'read_file':
       final text = _extractReadText(raw);
       if (text == null || text.isEmpty) return null;
-      final lineCount = '\n'.allMatches(text.trimRight()).length + 1;
+      final lineCount = _countNewlines(text.trimRight()) + 1;
       return '$lineCount 行';
     case 'list_files':
       try {
@@ -1396,7 +1554,7 @@ String? _inspectMetric(ToolCallRecord record) {
         if (decoded is Map<String, dynamic> && decoded['content'] is String) {
           final content = (decoded['content'] as String).trimRight();
           if (content.isEmpty) return null;
-          final lineCount = '\n'.allMatches(content).length + 1;
+          final lineCount = _countNewlines(content) + 1;
           return '$lineCount 行';
         }
       } on FormatException {
@@ -1418,6 +1576,14 @@ String? _inspectMetric(ToolCallRecord record) {
   return null;
 }
 
+int _countNewlines(String text) {
+  var count = 0;
+  for (var i = 0; i < text.length; i++) {
+    if (text.codeUnitAt(i) == 0x0A) count++;
+  }
+  return count;
+}
+
 String? _extractReadText(String raw) {
   try {
     final decoded = jsonDecode(raw);
@@ -1430,11 +1596,15 @@ String? _extractReadText(String raw) {
   return raw;
 }
 
-/// 生成「查阅」聚合行摘要（对标原型 `clusterSum`：如 `读 5 个文件，列出 src/，搜索 cron`）。
+/// 生成「查阅」聚合行摘要（如 `列出 src/ · 读 3 个文件 · 搜索 1 次`）。
 String buildClusterSummary(List<InspectClusterItem> items) {
   final done = items.where((it) => !it.isRunning).toList();
   final source = done.isEmpty ? items : done;
   final parts = <String>[];
+
+  for (final item in source.where((it) => it.kind == InspectKind.list)) {
+    parts.add('列出 ${item.shortTarget.isEmpty ? './' : item.shortTarget}');
+  }
 
   final reads = source.where((it) => it.kind == InspectKind.read).toList();
   if (reads.length == 1) {
@@ -1444,9 +1614,6 @@ String buildClusterSummary(List<InspectClusterItem> items) {
     parts.add('读 ${reads.length} 个文件');
   }
 
-  for (final item in source.where((it) => it.kind == InspectKind.list)) {
-    parts.add('列出 ${item.shortTarget.isEmpty ? './' : item.shortTarget}');
-  }
   final greps = source.where((it) => it.kind == InspectKind.grep).toList();
   if (greps.length == 1) {
     parts.add(
@@ -1489,92 +1656,7 @@ String buildClusterSummary(List<InspectClusterItem> items) {
     parts.add('查看应用');
   }
 
-  return parts.isEmpty ? '…' : parts.join('，');
-}
-
-List<ChoreographySection> _wireSectionRails({
-  required List<ChoreographySection> sections,
-  required bool streaming,
-  required bool hasTailBelowSections,
-  required bool isError,
-}) {
-  // 把全部段的抬头与步骤排成有序结链，按原型公式推导每段丝线的上下色调。
-  final nodes = <({bool active, bool failed, bool confirming})>[];
-  final headerNodeIndices = <int, int>{};
-  final rowNodeIndices = <(int, int), int>{};
-
-  for (var si = 0; si < sections.length; si++) {
-    final s = sections[si];
-    if (s.hasHeader) {
-      headerNodeIndices[si] = nodes.length;
-      nodes.add((
-        active: streaming && s.headerActive,
-        failed: false,
-        confirming: false,
-      ));
-    }
-    for (var ri = 0; ri < s.rows.length; ri++) {
-      final row = s.rows[ri];
-      var failed = false;
-      var confirming = false;
-      if (row is ToolChoreographyRow) {
-        final st = row.record?.status;
-        failed = st == ToolCallStatus.failed;
-        confirming = st == ToolCallStatus.awaitingConfirmation;
-      } else if (row is IncompleteToolChoreographyRow) {
-        failed = row.part.reason == IncompleteToolCallReason.interrupted;
-      }
-      rowNodeIndices[(si, ri)] = nodes.length;
-      nodes.add((
-        active: streaming && row.isActive,
-        failed: failed,
-        confirming: confirming,
-      ));
-    }
-  }
-
-  QiaoyueLineTone topFor(int idx) {
-    final n = nodes[idx];
-    return n.active ? QiaoyueLineTone.accent : QiaoyueLineTone.thread;
-  }
-
-  QiaoyueLineTone bottomFor(int idx) {
-    final n = nodes[idx];
-    final isLast = idx == nodes.length - 1;
-    if (n.confirming) return QiaoyueLineTone.none;
-    if (streaming && isLast && !hasTailBelowSections) {
-      return QiaoyueLineTone.none;
-    }
-    if (isLast && !hasTailBelowSections) return QiaoyueLineTone.none;
-    if (!isLast && nodes[idx + 1].active) return QiaoyueLineTone.accent;
-    if (n.failed && isLast && isError) return QiaoyueLineTone.dashed;
-    return QiaoyueLineTone.thread;
-  }
-
-  return [
-    for (var si = 0; si < sections.length; si++)
-      sections[si].copyWith(
-        headerTopLine: headerNodeIndices.containsKey(si)
-            ? topFor(headerNodeIndices[si]!)
-            : QiaoyueLineTone.thread,
-        headerBottomLine: headerNodeIndices.containsKey(si)
-            ? bottomFor(headerNodeIndices[si]!)
-            : QiaoyueLineTone.thread,
-        rows: [
-          for (var ri = 0; ri < sections[si].rows.length; ri++)
-            sections[si].rows[ri].withRails(
-              topLine: topFor(rowNodeIndices[(si, ri)]!),
-              bottomLine: bottomFor(rowNodeIndices[(si, ri)]!),
-            ),
-        ],
-      ),
-  ];
-}
-
-bool _sectionFirstNodeActive(ChoreographySection section) {
-  if (section.hasHeader) return section.headerActive;
-  if (section.rows.isNotEmpty) return section.rows.first.isActive;
-  return false;
+  return parts.isEmpty ? '…' : parts.join(' · ');
 }
 
 List<TurnOutcomeFile> _aggregateOutcomeFiles(
@@ -1592,24 +1674,11 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
     final rawPath = (rec.arguments['path'] as String?)?.trim() ?? '';
     if (rawPath.isEmpty) continue;
 
-    final display = ToolCallDisplay.fromRecord(rec);
-    final diff = display.diff;
-    var added = 0;
-    var removed = 0;
-    if (diff != null) {
-      for (final line in diff) {
-        if (line.kind == ToolDiffKind.added) {
-          added++;
-        } else if (line.kind == ToolDiffKind.removed) {
-          removed++;
-        }
-      }
-    }
-
+    final metrics = _derivedMetricsFor(rec);
     final existing = acc[rawPath];
     if (existing != null) {
-      existing.added += added;
-      existing.removed += removed;
+      existing.added += metrics.diffAdded;
+      existing.removed += metrics.diffRemoved;
       existing.toolCallIds.add(rec.id);
     } else {
       orderedPaths.add(rawPath);
@@ -1618,8 +1687,8 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
         path: rawPath,
         fileName: split.fileName,
         directory: split.directory,
-        added: added,
-        removed: removed,
+        added: metrics.diffAdded,
+        removed: metrics.diffRemoved,
         toolCallIds: [rec.id],
       );
     }
@@ -1653,6 +1722,7 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
   required Map<String, ToolCallRecord> records,
   required int outcomeFileCount,
 }) {
+  var dirsListed = 0;
   var filesRead = 0;
   var searches = 0;
   var commands = 0;
@@ -1685,17 +1755,18 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
     if (status == ToolCallStatus.failed) {
       if (isCmd) {
         failedCommands++;
+        commands++;
       } else {
         failedOthers++;
       }
-      if (isCmd) commands++;
       continue;
     }
-    // succeeded
     if (failedCommands > 0 && isCmd) succeededCommandAfterFail = true;
     if (failedCommands + failedOthers > 0) succeededAnyAfterFail = true;
 
     switch (rec.toolName) {
+      case 'list_files':
+        dirsListed++;
       case 'read_file':
         filesRead++;
       case 'grep' || 'find' || 'web_search' || 'mcp_search':
@@ -1717,8 +1788,7 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
           'scroll' ||
           'input_text':
         deviceActions++;
-      case 'list_files' || 'system_info':
-        // 辅助探索不单独占摘要字数，若全轮只有它们再兜底
+      case 'system_info':
         break;
       default:
         otherTools++;
@@ -1726,13 +1796,14 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
   }
 
   final parts = <String>[
+    if (dirsListed > 0) '列目录',
     if (filesRead > 0) '读 $filesRead 个文件',
     if (searches > 0) '搜索 $searches 次',
-    if (commands > 0) '$commands 条命令',
     if (outcomeFileCount > 0)
       '改 $outcomeFileCount 个文件'
     else if (edits > 0)
       '改 $edits 个文件',
+    if (commands > 0) '$commands 条命令',
     if (webFetches > 0) '抓取 $webFetches 个网页',
     if (httpRequests > 0) '$httpRequests 次请求',
     if (deviceActions > 0) '$deviceActions 次设备操作',
@@ -1897,47 +1968,6 @@ class _RawIncompleteTool extends _RawItem {
   const _RawIncompleteTool(this.part, this.ordinal);
   final IncompleteToolCallPart part;
   final int ordinal;
-}
-
-class _DraftSection {
-  String? narration;
-  bool narrationStreaming = false;
-  String? thinking;
-  bool thinkingStreaming = false;
-  DateTime? thinkingStartedAt;
-  Duration? thinkingDuration;
-  final List<_DraftEntry> entries = <_DraftEntry>[];
-}
-
-sealed class _DraftEntry {
-  const _DraftEntry();
-}
-
-class _DraftInlineThinking extends _DraftEntry {
-  const _DraftInlineThinking({
-    required this.stableId,
-    required this.reasoning,
-    required this.streaming,
-    this.startedAt,
-    this.duration,
-  });
-
-  final String stableId;
-  final String reasoning;
-  final bool streaming;
-  final DateTime? startedAt;
-  final Duration? duration;
-}
-
-class _DraftTool extends _DraftEntry {
-  const _DraftTool(this.toolCallId);
-  final String toolCallId;
-}
-
-class _DraftIncompleteTool extends _DraftEntry {
-  const _DraftIncompleteTool({required this.stableId, required this.part});
-  final String stableId;
-  final IncompleteToolCallPart part;
 }
 
 class _OutcomeAccumulator {

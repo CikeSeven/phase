@@ -38,8 +38,23 @@ import 'tool_search_panel.dart';
 import 'tool_skill_panel.dart';
 import 'tool_terminal_panel.dart';
 
-/// 巧月工具卡片：支持收起单行（36dp）、行内展开、抬升运行/确认卡（圆角 14）三种形态，
-/// 按 18+ 工具类型渲染对应专用面板。
+/// 工具卡片所处的编排渲染模式。
+enum ToolCardDisplayMode {
+  /// 独立卡片或历史展开视图（默认完成即收起，手动展开限高 `240dp`）。
+  standalone,
+
+  /// 滚动窗口内默认形态（运行中抬升为卡片，完成后去框保留 `108dp` 预览不跳高）。
+  windowPreview,
+
+  /// 滚动窗口内被用户点开钉住的形态（无框平铺，限高 `320ms` 平滑扩至 `420dp`，箭头朝上）。
+  windowPinned,
+
+  /// 刚被挤出滚动窗口时的第一拍收起态（去框、内边距归零、体部 440ms 合上）。
+  windowClosing,
+}
+
+/// 巧月工具卡片：支持独立单行/展开、滚动窗口 `CARD_ON ↔ CARD_FLAT ↔ CARD_OFF` 零跳高切换
+/// 与抬升运行/确认卡（圆角 14），按 18+ 工具类型渲染对应专用面板。
 class ToolCard extends StatefulWidget {
   const ToolCard({
     required this.record,
@@ -49,6 +64,8 @@ class ToolCard extends StatefulWidget {
     this.onOpenImage,
     this.grouped = false,
     this.compactWhileRunning = false,
+    this.displayMode = ToolCardDisplayMode.standalone,
+    this.onTogglePinned,
     super.key,
   });
 
@@ -58,6 +75,12 @@ class ToolCard extends StatefulWidget {
 
   /// 单次只读工具在运行中保持 36dp 紧凑单行，不抬升空白卡片。
   final bool compactWhileRunning;
+
+  /// 编排渲染模式；默认 [ToolCardDisplayMode.standalone] 保持独立卡片既有行为。
+  final ToolCardDisplayMode displayMode;
+
+  /// 滚动窗口内点按已完成工具标题时触发，用于切换钉住态（`108dp ↔ 420dp`）。
+  final VoidCallback? onTogglePinned;
   final List<Attachment> artifacts;
   final void Function(Attachment attachment)? onOpenArtifact;
   final void Function(Attachment attachment, Object heroTag)? onOpenImage;
@@ -100,10 +123,35 @@ class _ToolCardState extends State<ToolCard>
   @override
   bool get wantKeepAlive => _userToggled;
 
+  bool get _inRollingWindow =>
+      widget.displayMode != ToolCardDisplayMode.standalone;
+
+  bool get _isWindowPreview =>
+      widget.displayMode == ToolCardDisplayMode.windowPreview ||
+      widget.displayMode == ToolCardDisplayMode.windowClosing;
+
+  bool get _isWindowPinned =>
+      widget.displayMode == ToolCardDisplayMode.windowPinned;
+
+  double get _panelMaxHeight => switch (widget.displayMode) {
+    ToolCardDisplayMode.standalone => 240.0,
+    ToolCardDisplayMode.windowPreview ||
+    ToolCardDisplayMode.windowClosing => 108.0,
+    ToolCardDisplayMode.windowPinned => 420.0,
+  };
+
   bool get _isElevated =>
       ToolCard.isElevatedStatus(widget.record.status) &&
       !(widget.compactWhileRunning &&
           widget.record.status != ToolCallStatus.awaitingConfirmation);
+
+  bool get _isBodyOpen => switch (widget.displayMode) {
+    ToolCardDisplayMode.standalone => _isElevated || _expanded,
+    ToolCardDisplayMode.windowPreview =>
+      _isElevated || !ToolPresentation.isInFlight(widget.record.status),
+    ToolCardDisplayMode.windowPinned => true,
+    ToolCardDisplayMode.windowClosing => false,
+  };
 
   @override
   void didChangeDependencies() {
@@ -225,7 +273,8 @@ class _ToolCardState extends State<ToolCard>
       _outputSpanKey = null;
       _submittedConfirmationId = null;
       updateKeepAlive();
-    } else if ((_expanded || _isElevated) &&
+    } else if (_isBodyOpen &&
+        !_isWindowPreview &&
         ToolPresentation.isInFlight(widget.record.status) &&
         oldWidget.record.result != widget.record.result) {
       _scheduleScrollToEnd();
@@ -235,7 +284,14 @@ class _ToolCardState extends State<ToolCard>
   }
 
   void _toggle() {
-    if (_isElevated) return;
+    if (_isElevated ||
+        widget.displayMode == ToolCardDisplayMode.windowClosing) {
+      return;
+    }
+    if (_inRollingWindow && widget.onTogglePinned != null) {
+      widget.onTogglePinned!();
+      return;
+    }
     final ctx = _headerKey.currentContext;
     if (ctx != null) {
       ContentExpansionNotification(anchor: ctx).dispatch(context);
@@ -248,7 +304,7 @@ class _ToolCardState extends State<ToolCard>
   }
 
   void _scheduleScrollToEnd() {
-    if (!mounted || (!_expanded && !_isElevated) || _scrollToEndScheduled) {
+    if (!mounted || !_isBodyOpen || _isWindowPreview || _scrollToEndScheduled) {
       return;
     }
     _scrollToEndScheduled = true;
@@ -380,12 +436,17 @@ class _ToolCardState extends State<ToolCard>
     final qy = context.qy;
     final record = widget.record;
     final elevated = _isElevated;
+    final inWindow = _inRollingWindow;
+    final isClosing = widget.displayMode == ToolCardDisplayMode.windowClosing;
+    final isPinned = _isWindowPinned;
     final failed = record.status == ToolCallStatus.failed;
     final awaiting = record.status == ToolCallStatus.awaitingConfirmation;
     final inFlight = ToolPresentation.isInFlight(record.status);
     final generatedImage = record.toolName == 'generate_image';
     final generatedVideo = record.toolName == 'generate_video';
-    final isOpen = elevated || _expanded;
+    final isOpen = _isBodyOpen;
+    final useWindowCardGeometry =
+        inWindow && !isClosing && (elevated || !inFlight);
 
     final needsHeaderDisplay =
         isOpen ||
@@ -422,193 +483,253 @@ class _ToolCardState extends State<ToolCard>
     final activeConfirmation = confirmActions?.activeConfirmation;
     final matchesActiveConfirmation =
         activeConfirmation != null && activeConfirmation.record.id == record.id;
+
+    // 箭头朝向严格对齐设计稿：执行中隐藏，窗口预览态朝下（+90°），钉住全文朝上（-90°），独立卡朝右↔朝下。
+    final double? chevronTurns = inWindow
+        ? (elevated
+              ? 0.0
+              : isClosing
+              ? 0.0
+              : isPinned
+              ? -0.25
+              : 0.25)
+        : null;
+    final canTapHeader = !elevated && !isClosing;
+
     final header = Semantics(
       key: _headerKey,
-      button: !elevated,
-      expanded: isOpen,
+      button: canTapHeader,
+      expanded: inWindow ? isPinned : isOpen,
+      hint: isPinned ? '已固定展开，再次点按取消固定' : null,
       child: InkWell(
         key: ValueKey('tool-toggle-${record.id}'),
         borderRadius: AppRadius.tagAll,
-        onTap: elevated ? null : _toggle,
+        onTap: canTapHeader ? _toggle : null,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 36),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(
-              children: [
-                TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(end: iconColor),
-                  duration: reduced
-                      ? Duration.zero
-                      : const Duration(milliseconds: 240),
-                  curve: Curves.easeOut,
-                  builder: (_, color, _) => Icon(
-                    ToolPresentation.icon(record.toolName),
-                    size: 16,
-                    color: color ?? iconColor,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (description != null)
-                  Expanded(
-                    child: Text(
-                      description,
-                      key: ValueKey('tool-description-${record.id}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 18 / 13,
-                        fontWeight: elevated
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: qy.ink,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final maxStatusWidth = (constraints.maxWidth - 72.0).clamp(
+                  0.0,
+                  double.infinity,
+                );
+                return Row(
+                  children: [
+                    TweenAnimationBuilder<Color?>(
+                      tween: ColorTween(end: iconColor),
+                      duration: reduced
+                          ? Duration.zero
+                          : const Duration(milliseconds: 240),
+                      curve: Curves.easeOut,
+                      builder: (_, color, _) => Icon(
+                        ToolPresentation.icon(record.toolName),
+                        size: 16,
+                        color: color ?? iconColor,
                       ),
                     ),
-                  )
-                else
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final hasDetail = detail != null && detail.isNotEmpty;
-                        final titleMaxWidth =
-                            (constraints.maxWidth - (hasDetail ? 8.0 : 0.0))
-                                .clamp(0.0, double.infinity);
-                        return Row(
-                          children: [
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: titleMaxWidth,
-                              ),
-                              child: Text(
-                                ToolCallDisplay.title(record),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  height: 18 / 13,
-                                  fontWeight: elevated
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                  color: qy.ink,
+                    const SizedBox(width: 8),
+                    if (description != null)
+                      Expanded(
+                        child: Text(
+                          description,
+                          key: ValueKey('tool-description-${record.id}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 18 / 13,
+                            fontWeight: elevated && !inWindow
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: qy.ink,
+                          ),
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, innerConstraints) {
+                            final hasDetail =
+                                detail != null && detail.isNotEmpty;
+                            final titleMaxWidth =
+                                (innerConstraints.maxWidth -
+                                        (hasDetail ? 8.0 : 0.0))
+                                    .clamp(0.0, double.infinity);
+                            return Row(
+                              children: [
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: titleMaxWidth,
+                                  ),
+                                  child: Text(
+                                    ToolCallDisplay.title(record),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      height: 18 / 13,
+                                      fontWeight: elevated && !inWindow
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: qy.ink,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                            if (hasDetail) ...[
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  detail,
-                                  key: ValueKey('tool-detail-${record.id}'),
+                                if (hasDetail) ...[
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      detail,
+                                      key: ValueKey('tool-detail-${record.id}'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        height: 18 / 13,
+                                        color: qy.ink2,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxStatusWidth),
+                      child:
+                          headerDisplay?.diff != null &&
+                              record.status == ToolCallStatus.succeeded &&
+                              (_diffAdded > 0 || _diffRemoved > 0)
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    '+$_diffAdded',
+                                    key: ValueKey(
+                                      'tool-diff-added-${record.id}',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: QiaoyueTypography.mono(
+                                      fontSize: 12,
+                                      height: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: qy.addInk,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    '−$_diffRemoved',
+                                    key: ValueKey(
+                                      'tool-diff-removed-${record.id}',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: QiaoyueTypography.mono(
+                                      fontSize: 12,
+                                      height: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: qy.delInk,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : ValueListenableBuilder<DateTime>(
+                              valueListenable: _clock,
+                              builder: (_, now, _) {
+                                final statusText = Text(
+                                  _rightStatusText(
+                                    record,
+                                    now,
+                                    confirmationExpiresAt:
+                                        matchesActiveConfirmation
+                                        ? activeConfirmation.expiresAt
+                                        : null,
+                                  ),
+                                  key: ValueKey('tool-status-${record.id}'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 13,
-                                    height: 18 / 13,
-                                    color: qy.ink2,
+                                    fontSize: 12,
+                                    height: 16 / 12,
+                                    fontWeight: (inFlight || failed)
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: statusColor,
+                                    fontFeatures:
+                                        QiaoyueTypography.tabularFeatures,
                                   ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        );
-                      },
+                                );
+                                if (!awaiting) return statusText;
+                                // 对齐原型 .mt.pill：高 22dp、圆角 8、茜晕底 + 茜色粗体状态胶囊（命令确认无倒计时，仅显示「等你确认」）。
+                                return Container(
+                                  height: 22,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: qy.halo,
+                                    borderRadius: AppRadius.tagAll,
+                                  ),
+                                  child: statusText,
+                                );
+                              },
+                            ),
                     ),
-                  ),
-                const SizedBox(width: 8),
-                if (headerDisplay?.diff != null &&
-                    record.status == ToolCallStatus.succeeded &&
-                    (_diffAdded > 0 || _diffRemoved > 0))
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '+$_diffAdded',
-                        key: ValueKey('tool-diff-added-${record.id}'),
-                        style: QiaoyueTypography.mono(
-                          fontSize: 12,
-                          height: 16,
-                          fontWeight: FontWeight.w600,
-                          color: qy.addInk,
-                        ),
+                    const SizedBox(width: 4),
+                    AnimatedOpacity(
+                      opacity: elevated ? 0 : 1,
+                      duration: reduced
+                          ? Duration.zero
+                          : const Duration(milliseconds: 160),
+                      curve: Curves.easeOut,
+                      child: AppExpansionArrow(
+                        expanded: isOpen,
+                        turnsOverride: chevronTurns,
+                        color: qy.ink2,
                       ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '−$_diffRemoved',
-                        key: ValueKey('tool-diff-removed-${record.id}'),
-                        style: QiaoyueTypography.mono(
-                          fontSize: 12,
-                          height: 16,
-                          fontWeight: FontWeight.w600,
-                          color: qy.delInk,
-                        ),
-                      ),
-                    ],
-                  )
-                else
-                  ValueListenableBuilder<DateTime>(
-                    valueListenable: _clock,
-                    builder: (_, now, _) {
-                      final statusText = Text(
-                        _rightStatusText(
-                          record,
-                          now,
-                          confirmationExpiresAt: matchesActiveConfirmation
-                              ? activeConfirmation.expiresAt
-                              : null,
-                        ),
-                        key: ValueKey('tool-status-${record.id}'),
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 16 / 12,
-                          fontWeight: (inFlight || failed)
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: statusColor,
-                          fontFeatures: QiaoyueTypography.tabularFeatures,
-                        ),
-                      );
-                      if (!awaiting) return statusText;
-                      // 对齐原型 .mt.pill：高 22dp、圆角 8、茜晕底 + 茜色粗体状态胶囊（命令确认无倒计时，仅显示「等你确认」）。
-                      return Container(
-                        height: 22,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: qy.halo,
-                          borderRadius: AppRadius.tagAll,
-                        ),
-                        child: statusText,
-                      );
-                    },
-                  ),
-                const SizedBox(width: 4),
-                AnimatedOpacity(
-                  opacity: elevated ? 0 : 1,
-                  duration: reduced
-                      ? Duration.zero
-                      : const Duration(milliseconds: 160),
-                  curve: Curves.easeOut,
-                  child: AppExpansionArrow(expanded: isOpen, color: qy.ink2),
-                ),
-              ],
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
       ),
     );
 
-    final body = QiaoyueCollapsible.toolBody(
-      key: ValueKey('tool-expansion-${record.id}'),
-      expanded: isOpen,
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          top: elevated ? 6 : 4,
-          bottom: elevated ? 0 : 8,
-        ),
-        child: _buildExpandedPanel(context, record, mediaArtifacts),
-      ),
-    );
+    final bodyPadding = inWindow
+        ? const EdgeInsets.fromLTRB(0, 2, 0, 6)
+        : EdgeInsets.only(top: elevated ? 6 : 4, bottom: elevated ? 0 : 8);
+
+    final body = inWindow
+        ? QiaoyueCollapsible.rollingPanel(
+            key: ValueKey('tool-expansion-${record.id}'),
+            expanded: isOpen,
+            maintainState: false,
+            builder: (context) => Padding(
+              padding: bodyPadding,
+              child: _buildExpandedPanel(context, record, mediaArtifacts),
+            ),
+          )
+        : QiaoyueCollapsible.toolBody(
+            key: ValueKey('tool-expansion-${record.id}'),
+            expanded: isOpen,
+            builder: (context) => Padding(
+              padding: bodyPadding,
+              child: _buildExpandedPanel(context, record, mediaArtifacts),
+            ),
+          );
 
     final confirmFooter = QiaoyueCollapsible(
       key: ValueKey('tool-confirm-footer-${record.id}'),
@@ -637,19 +758,41 @@ class _ToolCardState extends State<ToolCard>
           )
         : null;
 
-    // 统一容器平滑过渡收起单行 ↔ 抬升卡片（360ms 临界阻尼，与原型 .tb/.card 一致）。
+    // 滚动窗口内 CARD_ON（14,4,14,10）↔ CARD_FLAT（0,4,0,10）上下留白恒定（零跳高），
+    // 被挤出窗口时切为 CARD_OFF（0,0）；独立卡片保持原有抬升/单行边距。
+    final EdgeInsetsGeometry cardMargin;
+    final EdgeInsetsGeometry cardPadding;
+    if (inWindow) {
+      if (useWindowCardGeometry) {
+        cardMargin = const EdgeInsets.fromLTRB(0, 2, 0, 8);
+        cardPadding = elevated
+            ? const EdgeInsets.fromLTRB(14, 4, 14, 10)
+            : const EdgeInsets.fromLTRB(0, 4, 0, 10);
+      } else {
+        cardMargin = EdgeInsets.zero;
+        cardPadding = EdgeInsets.zero;
+      }
+    } else {
+      cardMargin = elevated
+          ? const EdgeInsets.only(bottom: 6)
+          : EdgeInsets.zero;
+      cardPadding = elevated
+          ? const EdgeInsets.fromLTRB(14, 3, 14, 14)
+          : EdgeInsets.zero;
+    }
+
     return AnimatedContainer(
       key: ValueKey('tool-card-${record.id}'),
       duration: reduced ? Duration.zero : AppMotion.toolCardBody,
-      curve: AppMotion.toolCardBodyCurve,
-      margin: elevated ? const EdgeInsets.only(bottom: 6) : EdgeInsets.zero,
-      padding: elevated
-          ? const EdgeInsets.fromLTRB(14, 3, 14, 14)
-          : EdgeInsets.zero,
+      curve: inWindow ? AppMotion.rollingCurve : AppMotion.toolCardBodyCurve,
+      margin: cardMargin,
+      padding: cardPadding,
       decoration: BoxDecoration(
-        color: elevated ? qy.surface : Colors.transparent,
+        color: elevated && !isClosing ? qy.surface : Colors.transparent,
         borderRadius: AppRadius.cardAll,
-        border: Border.all(color: elevated ? qy.line : Colors.transparent),
+        border: Border.all(
+          color: elevated && !isClosing ? qy.line : Colors.transparent,
+        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -769,8 +912,22 @@ class _ToolCardState extends State<ToolCard>
     Widget wrapWithExtras(
       Widget panel, {
       List<({Attachment artifact, String label})> extraArtifacts = const [],
+      bool clampInWindow = true,
     }) {
-      if (!isStorageError && extraArtifacts.isEmpty) return panel;
+      Widget resolvedPanel = panel;
+      if (clampInWindow && _inRollingWindow) {
+        resolvedPanel = AnimatedMaxHeightBox(
+          maxHeight: _panelMaxHeight,
+          child: SingleChildScrollView(
+            primary: false,
+            physics: _isWindowPreview
+                ? const NeverScrollableScrollPhysics()
+                : null,
+            child: panel,
+          ),
+        );
+      }
+      if (!isStorageError && extraArtifacts.isEmpty) return resolvedPanel;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -779,7 +936,7 @@ class _ToolCardState extends State<ToolCard>
             _buildStorageErrorBanner(context),
             const SizedBox(height: 8),
           ],
-          panel,
+          resolvedPanel,
           if (extraArtifacts.isNotEmpty) ...[
             const SizedBox(height: 8),
             _buildArtifactList(context, record, extraArtifacts, display),
@@ -804,10 +961,14 @@ class _ToolCardState extends State<ToolCard>
         ToolTerminalPanel(
           record: record,
           display: display,
-          open: _expanded || _isElevated,
+          open: _isBodyOpen,
+          maxOutputHeight: _panelMaxHeight,
+          previewMode: _isWindowPreview,
+          animateMaxHeight: _inRollingWindow,
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: artifacts,
+        clampInWindow: false,
       );
     }
 
@@ -827,6 +988,7 @@ class _ToolCardState extends State<ToolCard>
       return wrapWithExtras(
         _buildFilePanel(context, record, display, artifacts),
         extraArtifacts: extra,
+        clampInWindow: false,
       );
     }
 
@@ -1219,7 +1381,7 @@ class _ToolCardState extends State<ToolCard>
                   tooltip: display.copyLabel,
                   onPressed: () => _copy(
                     context,
-                    display.copyText ?? output,
+                    display.resolveCopyText() ?? output,
                     display.copyLabel,
                   ),
                   icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
@@ -1229,59 +1391,65 @@ class _ToolCardState extends State<ToolCard>
           ),
           const QiaoyueDashedDivider(),
           if (hasDiff)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (n) =>
-                    _handleOverscroll(n, (f) => _followInput = f),
-                child: SingleChildScrollView(
-                  key: PageStorageKey('tool-input-${record.id}'),
-                  controller: _inputController,
-                  primary: false,
-                  child: display.diff!.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(
-                            '（空文件）',
-                            style: TextStyle(fontSize: 12, color: qy.ink2),
-                          ),
-                        )
-                      : ToolDiffView(
+            _wrapFileHeightBox(
+              display.diff!.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        '（空文件）',
+                        style: TextStyle(fontSize: 12, color: qy.ink2),
+                      ),
+                    )
+                  : _isWindowPreview
+                  ? SingleChildScrollView(
+                      key: PageStorageKey('tool-input-${record.id}'),
+                      reverse: true,
+                      primary: false,
+                      physics: const NeverScrollableScrollPhysics(),
+                      child: ToolDiffView(
+                        lines: display.diff!,
+                        language: lang,
+                        showLineNumbers: record.toolName == 'write_file',
+                        previewMode: true,
+                      ),
+                    )
+                  : display.diff!.length > 400
+                  ? NotificationListener<ScrollNotification>(
+                      onNotification: (n) =>
+                          _handleOverscroll(n, (f) => _followInput = f),
+                      child: ToolDiffView(
+                        lines: display.diff!,
+                        language: lang,
+                        showLineNumbers: record.toolName == 'write_file',
+                        virtualizedHeight: _panelMaxHeight,
+                        verticalController: _inputController,
+                        scrollKey: PageStorageKey('tool-input-${record.id}'),
+                      ),
+                    )
+                  : NotificationListener<ScrollNotification>(
+                      onNotification: (n) =>
+                          _handleOverscroll(n, (f) => _followInput = f),
+                      child: SingleChildScrollView(
+                        key: PageStorageKey('tool-input-${record.id}'),
+                        controller: _inputController,
+                        primary: false,
+                        child: ToolDiffView(
                           lines: display.diff!,
                           language: lang,
                           showLineNumbers: record.toolName == 'write_file',
                         ),
-                ),
-              ),
+                      ),
+                    ),
             )
           else if (output.isNotEmpty)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (n) =>
-                    _handleOverscroll(n, (f) => _followOutput = f),
-                child: SingleChildScrollView(
-                  key: PageStorageKey('tool-output-${record.id}'),
-                  controller: _outputController,
-                  primary: false,
-                  child: SelectionArea(
-                    child: readPage != null && readPage.content.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Text(
-                              '（空文件）',
-                              key: ValueKey('tool-result-${record.id}'),
-                              style: TextStyle(fontSize: 12, color: qy.ink2),
-                            ),
-                          )
-                        : ToolCodeView(
-                            code: readPage?.content ?? output,
-                            language: lang,
-                            startLine: readPage?.startLine,
-                            textKey: ValueKey('tool-result-${record.id}'),
-                          ),
-                  ),
-                ),
+            _wrapFileHeightBox(
+              _buildFileCodeContent(
+                context,
+                record: record,
+                code: readPage?.content ?? output,
+                language: lang,
+                startLine: readPage?.startLine,
+                isEmptyRead: readPage != null && readPage.content.isEmpty,
               ),
             )
           else
@@ -1289,7 +1457,7 @@ class _ToolCardState extends State<ToolCard>
               padding: const EdgeInsets.all(12),
               child: _buildRunningPlaceholder(record),
             ),
-          if (hasDiff && !failed && output.isNotEmpty) ...[
+          if (hasDiff && !failed && output.isNotEmpty && !_isWindowPreview) ...[
             const QiaoyueDashedDivider(),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1339,6 +1507,89 @@ class _ToolCardState extends State<ToolCard>
       );
     }
     return card;
+  }
+
+  Widget _wrapFileHeightBox(Widget child) {
+    if (_inRollingWindow) {
+      return AnimatedMaxHeightBox(maxHeight: _panelMaxHeight, child: child);
+    }
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: _panelMaxHeight),
+      child: child,
+    );
+  }
+
+  Widget _buildFileCodeContent(
+    BuildContext context, {
+    required ToolCallRecord record,
+    required String code,
+    required String? language,
+    required int? startLine,
+    required bool isEmptyRead,
+  }) {
+    final qy = context.qy;
+    if (isEmptyRead) {
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          '（空文件）',
+          key: ValueKey('tool-result-${record.id}'),
+          style: TextStyle(fontSize: 12, color: qy.ink2),
+        ),
+      );
+    }
+    if (_isWindowPreview) {
+      return SingleChildScrollView(
+        key: PageStorageKey('tool-output-${record.id}'),
+        reverse: true,
+        primary: false,
+        physics: const NeverScrollableScrollPhysics(),
+        child: ToolCodeView(
+          code: code,
+          language: language,
+          startLine: startLine,
+          textKey: ValueKey('tool-result-${record.id}'),
+          previewMode: true,
+        ),
+      );
+    }
+    var lineCount = 1;
+    for (var i = 0; i < code.length; i++) {
+      if (code.codeUnitAt(i) == 0x0A) {
+        lineCount++;
+        if (lineCount > 120) break;
+      }
+    }
+    if (lineCount > 120) {
+      return NotificationListener<ScrollNotification>(
+        onNotification: (n) => _handleOverscroll(n, (f) => _followOutput = f),
+        child: ToolCodeView(
+          code: code,
+          language: language,
+          startLine: startLine,
+          textKey: ValueKey('tool-result-${record.id}'),
+          virtualizedHeight: _panelMaxHeight,
+          verticalController: _outputController,
+          scrollKey: PageStorageKey('tool-output-${record.id}'),
+        ),
+      );
+    }
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) => _handleOverscroll(n, (f) => _followOutput = f),
+      child: SingleChildScrollView(
+        key: PageStorageKey('tool-output-${record.id}'),
+        controller: _outputController,
+        primary: false,
+        child: SelectionArea(
+          child: ToolCodeView(
+            code: code,
+            language: language,
+            startLine: startLine,
+            textKey: ValueKey('tool-result-${record.id}'),
+          ),
+        ),
+      ),
+    );
   }
 
   /// 目录浏览面板（list_files）。

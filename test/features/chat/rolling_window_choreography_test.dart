@@ -1,0 +1,1042 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/core/theme/app_motion.dart';
+import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/data/models/chat_message.dart';
+import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/tool_call_record.dart';
+import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/repositories/tool_call_repository.dart';
+import 'package:phase/features/chat/chat_transcript.dart';
+import 'package:phase/features/chat/choreography_primitives.dart';
+import 'package:phase/features/chat/qiaoyue_thread_rail.dart';
+import 'package:phase/features/chat/turn_bead_flight.dart';
+import 'package:phase/features/chat/turn_choreography.dart';
+import 'package:phase/features/chat/turn_section_widgets.dart';
+import 'package:phase/features/chat/turn_sticky_header_layout.dart';
+import 'package:phase/features/tools/tool_card.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+class _MemoryToolCalls implements ToolCallRepository {
+  _MemoryToolCalls(this._records);
+
+  final Map<String, ToolCallRecord> _records;
+
+  @override
+  Stream<ToolCallRecord> watchById(String id) {
+    final record = _records[id];
+    if (record == null) return const Stream.empty();
+    return Stream.value(record);
+  }
+
+  @override
+  Stream<Map<String, ToolCallRecord>> watchByIds(List<String> ids) =>
+      Stream.value({
+        for (final id in ids)
+          if (_records[id] != null) id: _records[id]!,
+      });
+
+  @override
+  Future<ToolCallRecord> getById(String id) async => _records[id]!;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  final baseTime = DateTime(2026, 12, 7, 18, 0);
+
+  ToolCallRecord makeRecord({
+    required String id,
+    required String toolName,
+    ToolCallStatus status = ToolCallStatus.succeeded,
+    Map<String, dynamic> arguments = const {},
+    String? result,
+    DateTime? startedAt,
+    DateTime? finishedAt,
+  }) {
+    final start = startedAt ?? baseTime;
+    final end =
+        finishedAt ??
+        (status == ToolCallStatus.succeeded ||
+                status == ToolCallStatus.failed ||
+                status == ToolCallStatus.rejected ||
+                status == ToolCallStatus.cancelled
+            ? start.add(const Duration(seconds: 2))
+            : null);
+    return ToolCallRecord(
+      id: id,
+      runId: 'run-rw',
+      assistantMessageId: 'a-rw',
+      toolName: toolName,
+      arguments: arguments,
+      channel: ExecutionChannel.app,
+      defaultPolicy: ToolPolicy.allow,
+      status: status,
+      result: result,
+      createdAt: start,
+      startedAt: start,
+      finishedAt: end,
+    );
+  }
+
+  /// 构造包含 N 条交替思考与 shell 工具的过程消息（每条各占窗口 1 项）。
+  ({ChatMessage message, Map<String, ToolCallRecord> records})
+  buildStepSequence({
+    required int stepCount,
+    bool streaming = true,
+    bool lastActive = false,
+    String? finalAnswer,
+    String messageId = 'a-rw',
+  }) {
+    final parts = <MessagePart>[];
+    final records = <String, ToolCallRecord>{};
+    for (var i = 0; i < stepCount; i++) {
+      final isLast = i == stepCount - 1;
+      if (i.isEven) {
+        parts.add(
+          ReasoningPart(
+            publicText: '### 思考小节 $i\n正在分析第 $i 步执行链路与并发锁时序，确认边界条件与状态流转。',
+            durationMs: (isLast && lastActive) ? null : 2000,
+            startedAt: baseTime.add(Duration(seconds: i * 2)),
+          ),
+        );
+      } else {
+        final tcId = 'tc-$i';
+        parts.add(ToolCallPart(toolCallId: tcId));
+        final outLines = List.generate(
+          10,
+          (l) => 'step $i output line $l: ok',
+        ).join('\n');
+        records[tcId] = makeRecord(
+          id: tcId,
+          toolName: 'shell',
+          status: (isLast && lastActive)
+              ? ToolCallStatus.executing
+              : ToolCallStatus.succeeded,
+          arguments: {
+            'command': 'flutter test test/step_$i.dart',
+            'description': '运行第 $i 步测试',
+          },
+          result:
+              '{"stdout":"${outLines.replaceAll('\n', '\\n')}","stderr":"","exitCode":0}',
+        );
+      }
+    }
+    if (finalAnswer != null) {
+      parts.add(TextPart(text: finalAnswer));
+    }
+    return (
+      message: ChatMessage(
+        id: messageId,
+        conversationId: 'c-rw',
+        role: ChatRole.assistant,
+        status: streaming ? MessageStatus.streaming : MessageStatus.completed,
+        modelLabel: '相月',
+        parts: parts,
+        createdAt: baseTime,
+      ),
+      records: records,
+    );
+  }
+
+  group('滚动窗口编排规则（Spec §1-§7）', () {
+    test('窗口容量 W = 3..6 精确折叠、终答流出期不提前折叠、完成后全部收起', () {
+      for (final w in const [3, 4, 5, 6]) {
+        // <= W 条时不折叠、无针脚行。
+        final within = buildStepSequence(stepCount: w, streaming: true);
+        final rWithin = compileTurnChoreography(
+          message: within.message,
+          isRunning: true,
+          isError: false,
+          showEndActions: false,
+          windowSize: w,
+          records: within.records,
+        );
+        expect(rWithin.foldCount, 0, reason: 'W=$w 时 $w 条不应折叠');
+        expect(rWithin.hasStitchRow, isFalse);
+
+        // W + 2 条时仅折叠最早 2 条。
+        final overflow = buildStepSequence(
+          stepCount: w + 2,
+          streaming: true,
+          finalAnswer: '正在流式写出最终结论第一段……',
+        );
+        final rStreamingAnswer = compileTurnChoreography(
+          message: overflow.message,
+          isRunning: true,
+          isError: false,
+          showEndActions: false,
+          windowSize: w,
+          records: overflow.records,
+        );
+        expect(rStreamingAnswer.foldCount, 2, reason: '终答流式期间窗口内 W 条应保留在原位');
+        expect(rStreamingAnswer.hasFinalAnswer, isTrue);
+        expect(rStreamingAnswer.finalAnswerStreaming, isTrue);
+        expect(rStreamingAnswer.showLiveCursor, isTrue);
+
+        // 回复完成后全部收进针脚行。
+        final done = buildStepSequence(
+          stepCount: w + 2,
+          streaming: false,
+          finalAnswer: '已修复并验证完成。',
+        );
+        final rDone = compileTurnChoreography(
+          message: done.message,
+          isRunning: false,
+          isError: false,
+          showEndActions: true,
+          windowSize: w,
+          records: done.records,
+        );
+        expect(rDone.foldCount, w + 2);
+        expect(rDone.showLiveCursor, isFalse);
+      }
+    });
+
+    test('活跃中步骤永远不被挤出窗口，且多钉住取最小序号为屏障', () {
+      final seq = buildStepSequence(stepCount: 8, streaming: true);
+      // 令 index = 1 的 shell 仍处于运行中（模拟并行工具先发后完）。
+      final modifiedRecords = Map<String, ToolCallRecord>.of(seq.records);
+      modifiedRecords['tc-1'] = makeRecord(
+        id: 'tc-1',
+        toolName: 'shell',
+        status: ToolCallStatus.executing,
+        arguments: const {'command': 'long-task'},
+      );
+      final res = compileTurnChoreography(
+        message: seq.message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        windowSize: 4,
+        records: modifiedRecords,
+      );
+      expect(res.foldCount, 1);
+      expect(res.steps[0].folded, isTrue);
+      expect(res.steps[1].folded, isFalse);
+
+      // 钉住 index = 2，即使后续到了 8 条也只折到 2。
+      final pinnedRes = compileTurnChoreography(
+        message: seq.message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        windowSize: 4,
+        pinIndex: 2,
+        records: seq.records,
+      );
+      expect(pinnedRes.foldCount, 2);
+    });
+  });
+
+  group('状态切换零高度跳动与工具卡片三态', () {
+    testWidgets('思考、查阅、Shell 与 Edit 在进行中 → 完成瞬间高度变化严格为 0dp', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Widget wrap(Widget child) => MaterialApp(
+        theme: AppTheme.light(),
+        builder: (context, inner) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: inner!,
+        ),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 370, child: child),
+          ),
+        ),
+      );
+
+      // 1) 思考行：live -> done 零跳高。
+      final longThinking =
+          '### 梳理登录态链路\n'
+          '用户反馈偶发被踢回登录页，先检查 token 存储与刷新调用点，确认并发 401 时是否互相覆盖，再决定加单飞锁与原子写入。';
+      await tester.pumpWidget(
+        wrap(
+          ProcessThinkingRow(
+            row: ThinkingChoreographyRow(
+              index: 0,
+              sectionIndex: 0,
+              stableId: 'think-z-0',
+              isActive: true,
+              folded: false,
+              stitches: const [StitchKind.think],
+              reasoning: longThinking,
+              heading: '梳理登录态链路',
+              body: longThinking.split('\n').last,
+              streaming: true,
+              startedAt: baseTime,
+              topLine: QiaoyueLineTone.accent,
+              bottomLine: QiaoyueLineTone.none,
+            ),
+            inWindow: true,
+            pinned: false,
+            animateEntrance: false,
+          ),
+        ),
+      );
+      final thinkLiveHeight = tester
+          .getSize(find.byType(ProcessThinkingRow))
+          .height;
+
+      await tester.pumpWidget(
+        wrap(
+          ProcessThinkingRow(
+            row: ThinkingChoreographyRow(
+              index: 0,
+              sectionIndex: 0,
+              stableId: 'think-z-0',
+              isActive: false,
+              folded: false,
+              stitches: const [StitchKind.think],
+              reasoning: longThinking,
+              heading: '梳理登录态链路',
+              body: longThinking.split('\n').last,
+              streaming: false,
+              duration: const Duration(seconds: 3),
+              topLine: QiaoyueLineTone.thread,
+              bottomLine: QiaoyueLineTone.thread,
+            ),
+            inWindow: true,
+            pinned: false,
+            animateEntrance: false,
+          ),
+        ),
+      );
+      final thinkDoneHeight = tester
+          .getSize(find.byType(ProcessThinkingRow))
+          .height;
+      expect(thinkDoneHeight, closeTo(thinkLiveHeight, 0.5));
+
+      // 2) 查阅聚合行：running -> done 零跳高。
+      final itemsLive = [
+        const InspectClusterItem(
+          toolCallId: 'r1',
+          toolName: 'read_file',
+          kind: InspectKind.read,
+          label: '读取 auth_service.dart',
+          shortTarget: 'auth_service.dart',
+          isRunning: false,
+        ),
+        const InspectClusterItem(
+          toolCallId: 'r2',
+          toolName: 'grep',
+          kind: InspectKind.grep,
+          label: '搜索 refreshToken',
+          shortTarget: 'refreshToken',
+          isRunning: true,
+        ),
+      ];
+      await tester.pumpWidget(
+        wrap(
+          InspectClusterRow(
+            row: ClusterChoreographyRow(
+              index: 1,
+              sectionIndex: 0,
+              stableId: 'cluster-r1',
+              isActive: true,
+              folded: false,
+              stitches: const [StitchKind.read, StitchKind.read],
+              items: itemsLive,
+              summary: '读 1 个文件 · 搜索 refreshToken',
+              activeCount: 2,
+              activeItemLabel: '搜索 refreshToken',
+              topLine: QiaoyueLineTone.accent,
+              bottomLine: QiaoyueLineTone.none,
+            ),
+            attachments: const {},
+            inWindow: true,
+            pinned: false,
+            animateEntrance: false,
+          ),
+        ),
+      );
+      final clusterLiveHeight = tester
+          .getSize(find.byType(InspectClusterRow))
+          .height;
+
+      await tester.pumpWidget(
+        wrap(
+          InspectClusterRow(
+            row: ClusterChoreographyRow(
+              index: 1,
+              sectionIndex: 0,
+              stableId: 'cluster-r1',
+              isActive: false,
+              folded: false,
+              stitches: const [StitchKind.read, StitchKind.read],
+              items: [
+                itemsLive[0],
+                const InspectClusterItem(
+                  toolCallId: 'r2',
+                  toolName: 'grep',
+                  kind: InspectKind.grep,
+                  label: '搜索 refreshToken',
+                  shortTarget: 'refreshToken',
+                  isRunning: false,
+                ),
+              ],
+              summary: '读 1 个文件 · 搜索 refreshToken',
+              activeCount: 2,
+              topLine: QiaoyueLineTone.thread,
+              bottomLine: QiaoyueLineTone.thread,
+            ),
+            attachments: const {},
+            inWindow: true,
+            pinned: false,
+            animateEntrance: false,
+          ),
+        ),
+      );
+      final clusterDoneHeight = tester
+          .getSize(find.byType(InspectClusterRow))
+          .height;
+      expect(clusterDoneHeight, closeTo(clusterLiveHeight, 0.5));
+
+      // 3) Shell 工具卡：CARD_ON -> CARD_FLAT 零跳高。
+      final shellOut = List.generate(12, (i) => 'line $i output').join('\\n');
+      final shellRunning = makeRecord(
+        id: 'sh-z',
+        toolName: 'shell',
+        status: ToolCallStatus.executing,
+        arguments: const {
+          'command': 'flutter test test/auth',
+          'description': '运行认证测试',
+        },
+        result: '{"stdout":"$shellOut","stderr":"","exitCode":0}',
+      );
+      final shellDone = makeRecord(
+        id: 'sh-z',
+        toolName: 'shell',
+        status: ToolCallStatus.succeeded,
+        arguments: shellRunning.arguments,
+        result: shellRunning.result,
+      );
+      await tester.pumpWidget(
+        wrap(
+          ToolCard(
+            record: shellRunning,
+            displayMode: ToolCardDisplayMode.windowPreview,
+          ),
+        ),
+      );
+      final shellLiveHeight = tester.getSize(find.byType(ToolCard)).height;
+
+      await tester.pumpWidget(
+        wrap(
+          ToolCard(
+            record: shellDone,
+            displayMode: ToolCardDisplayMode.windowPreview,
+          ),
+        ),
+      );
+      final shellDoneHeight = tester.getSize(find.byType(ToolCard)).height;
+      expect(shellDoneHeight, closeTo(shellLiveHeight, 0.5));
+
+      // 4) Edit 工具卡：CARD_ON -> CARD_FLAT 零跳高。
+      final editArgs = {
+        'path': 'lib/data/api_client.dart',
+        'edits': [
+          {
+            'oldText': List.generate(8, (i) => 'old line $i').join('\n'),
+            'newText': List.generate(8, (i) => 'new line $i').join('\n'),
+          },
+        ],
+      };
+      await tester.pumpWidget(
+        wrap(
+          ToolCard(
+            record: makeRecord(
+              id: 'ed-z',
+              toolName: 'edit_file',
+              status: ToolCallStatus.executing,
+              arguments: editArgs,
+            ),
+            displayMode: ToolCardDisplayMode.windowPreview,
+          ),
+        ),
+      );
+      final editLiveHeight = tester.getSize(find.byType(ToolCard)).height;
+
+      await tester.pumpWidget(
+        wrap(
+          ToolCard(
+            record: makeRecord(
+              id: 'ed-z',
+              toolName: 'edit_file',
+              status: ToolCallStatus.succeeded,
+              arguments: editArgs,
+              result: '已替换 1 处文本。',
+            ),
+            displayMode: ToolCardDisplayMode.windowPreview,
+          ),
+        ),
+      );
+      final editDoneHeight = tester.getSize(find.byType(ToolCard)).height;
+      expect(editDoneHeight, closeTo(editLiveHeight, 0.5));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('工具卡片钉住切换平滑从 108dp 扩至 420dp，失败输出保留可见并带退出码描边胶囊', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final bigOut = List.generate(
+        30,
+        (i) => '00:0$i test case #$i failed assertion',
+      ).join('\\n');
+      final failedShell = makeRecord(
+        id: 'sh-fail',
+        toolName: 'shell',
+        status: ToolCallStatus.failed,
+        arguments: const {
+          'command': 'flutter test test/auth',
+          'description': '运行认证相关测试',
+        },
+        result: '{"stdout":"$bigOut","stderr":"","exitCode":1}',
+      );
+
+      var mode = ToolCardDisplayMode.windowPreview;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: StatefulBuilder(
+                builder: (context, setState) => ToolCard(
+                  record: failedShell,
+                  displayMode: mode,
+                  onTogglePinned: () => setState(() {
+                    mode = mode == ToolCardDisplayMode.windowPinned
+                        ? ToolCardDisplayMode.windowPreview
+                        : ToolCardDisplayMode.windowPinned;
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('退出码 1'), findsOneWidget);
+      final previewHeight = tester.getSize(find.byType(ToolCard)).height;
+
+      // 点按标题钉住 -> 限高从 108dp 平滑扩至 420dp。
+      await tester.tap(find.byKey(const ValueKey('tool-toggle-sh-fail')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      final midHeight = tester.getSize(find.byType(ToolCard)).height;
+      await tester.pumpAndSettle();
+      final pinnedHeight = tester.getSize(find.byType(ToolCard)).height;
+
+      expect(midHeight, greaterThan(previewHeight));
+      expect(pinnedHeight, greaterThan(previewHeight + 180));
+
+      // 再次点按取消钉住 -> 回到 108dp 预览高度。
+      await tester.tap(find.byKey(const ValueKey('tool-toggle-sh-fail')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(ToolCard)).height,
+        closeTo(previewHeight, 1.0),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('退场动效曲线合规（docs/rules/motion.md）', () {
+    test('rollingCurve 与 rollingReverseCurve 均起手即动、末尾缓停，绝不倒放减速曲线', () {
+      final forwardAt20 = AppMotion.rollingCurve.transform(0.20);
+      final reverseAt20 = AppMotion.rollingReverseCurve.transform(0.20);
+      // 正向：20% 时长已完成 > 35% 行程。
+      expect(forwardAt20, greaterThan(0.35));
+      // Flutter CurvedAnimation 反向评估公式：1 - reverseCurve.transform(1 - t)。
+      // 收起开始后经过 20% 时长（t = 0.80），已完成行程 = 1 - (1 - reverseCurve(0.20)) = reverseCurve(0.20)。
+      // 等等：CurvedAnimation.reverse 在 value=0.8 时返回 reverseCurve.transform(0.8)，
+      // 所以从 1.0 降到 0.0 的已收起比例 = 1 - reverseCurve.transform(0.80)！
+      final collapsedFractionAt20 =
+          1.0 - AppMotion.rollingReverseCurve.transform(0.80);
+      final collapsedFractionAt80 =
+          1.0 - AppMotion.rollingReverseCurve.transform(0.20);
+      expect(
+        collapsedFractionAt20,
+        greaterThan(0.35),
+        reason: '收起前 20% 时长必须立刻启动并完成 > 35% 行程',
+      );
+      expect(
+        collapsedFractionAt80,
+        greaterThan(0.90),
+        reason: '收起末尾 20% 时长平缓落停',
+      );
+      expect(reverseAt20, lessThan(0.15));
+    });
+
+    testWidgets(
+      'QiaoyueCollapsible.rollingPanel 与 rollingRow 两拍收起、20% 时长超 40% 且中途反向连续',
+      (tester) async {
+        const panelKey = ValueKey('rolling-panel-motion');
+        const rowKey = ValueKey('rolling-row-motion');
+        const targetHeight = 200.0;
+
+        Widget wrap(Widget child) => MaterialApp(
+          home: Scaffold(
+            body: Align(alignment: Alignment.topCenter, child: child),
+          ),
+        );
+
+        // 1) rollingPanel：440ms，无延迟，20% 时长（88ms）已完成 > 40% 收起，中途反向下一帧连续。
+        await tester.pumpWidget(
+          wrap(
+            QiaoyueCollapsible.rollingPanel(
+              key: panelKey,
+              expanded: true,
+              builder: (_) => const SizedBox(height: targetHeight),
+            ),
+          ),
+        );
+        expect(tester.getSize(find.byKey(panelKey)).height, targetHeight);
+
+        await tester.pumpWidget(
+          wrap(
+            QiaoyueCollapsible.rollingPanel(
+              key: panelKey,
+              expanded: false,
+              builder: (_) => const SizedBox(height: targetHeight),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 88));
+        final at20 = tester.getSize(find.byKey(panelKey)).height;
+        expect(
+          targetHeight - at20,
+          greaterThan(targetHeight * 0.40),
+          reason: '收起 20% 时长（88ms）高度收缩必须超过 40%',
+        );
+
+        // 中途反向展开：首帧连续无跳变，随后递增回满高。
+        await tester.pumpWidget(
+          wrap(
+            QiaoyueCollapsible.rollingPanel(
+              key: panelKey,
+              expanded: true,
+              builder: (_) => const SizedBox(height: targetHeight),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.getSize(find.byKey(panelKey)).height, closeTo(at20, 1.5));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.getSize(find.byKey(panelKey)).height, greaterThan(at20));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byKey(panelKey)).height, targetHeight);
+
+        // 2) rollingRow：160ms 两拍延迟后再起手即收，结束后触发 onCollapsed。
+        var collapsedCalled = false;
+        await tester.pumpWidget(
+          wrap(
+            QiaoyueCollapsible.rollingRow(
+              key: rowKey,
+              expanded: true,
+              onCollapsed: () => collapsedCalled = true,
+              builder: (_) => const SizedBox(height: targetHeight),
+            ),
+          ),
+        );
+        expect(tester.getSize(find.byKey(rowKey)).height, targetHeight);
+
+        await tester.pumpWidget(
+          wrap(
+            QiaoyueCollapsible.rollingRow(
+              key: rowKey,
+              expanded: false,
+              onCollapsed: () => collapsedCalled = true,
+              builder: (_) => const SizedBox(height: targetHeight),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          tester.getSize(find.byKey(rowKey)).height,
+          targetHeight,
+          reason: '160ms 延迟内整行保持原高，等待第一拍体部先合上',
+        );
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 88));
+        expect(
+          targetHeight - tester.getSize(find.byKey(rowKey)).height,
+          greaterThan(targetHeight * 0.40),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byKey(rowKey)).height, 0);
+        expect(collapsedCalled, isTrue);
+      },
+    );
+  });
+
+  group('ChatTranscript 集成：吸顶针脚、珠子飞行、多钉住、自由上滑与 6dp 归底解钉', () {
+    testWidgets('80 步超长单轮持续挤出，活跃组件树严格 O(W) 裁剪，珠子飞行完即停 Ticker', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final userMsg = ChatMessage(
+        id: 'u-80',
+        conversationId: 'c-rw',
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '帮我彻底排查并发刷新并补齐测试')],
+        createdAt: baseTime,
+      );
+
+      final allRecords = <String, ToolCallRecord>{};
+      final messagesNotifier = ValueNotifier<List<ChatMessage>>([userMsg]);
+      final generatingNotifier = ValueNotifier<bool>(true);
+      addTearDown(messagesNotifier.dispose);
+      addTearDown(generatingNotifier.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _MemoryToolCalls(allRecords),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: Listenable.merge([
+                  messagesNotifier,
+                  generatingNotifier,
+                ]),
+                builder: (_, _) => ChatTranscript(
+                  conversationId: 'c-rw',
+                  messages: messagesNotifier.value,
+                  isGenerating: generatingNotifier.value,
+                  topPadding: 64,
+                  bottomPadding: 96,
+                  windowSize: 4,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 32));
+
+      // 逐步推送到第 5 步触发首次挤出与珠子起飞。
+      for (var step = 1; step <= 6; step++) {
+        final seq = buildStepSequence(stepCount: step, streaming: true);
+        allRecords.addAll(seq.records);
+        messagesNotifier.value = [userMsg, seq.message];
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      final overlay = tester.widget<TurnBeadFlightOverlay>(
+        find.byType(TurnBeadFlightOverlay),
+      );
+      final beadCtrl = overlay.controller;
+      expect(beadCtrl.debugSpawnedCount, greaterThan(0));
+      expect(beadCtrl.debugTickerActive, isTrue);
+
+      // 快速推进到 80 步并等待所有收起与 64 颗错峰 70ms 飞行珠子（≈5.4s）全部落定。
+      final seq80 = buildStepSequence(stepCount: 80, streaming: true);
+      allRecords.addAll(seq80.records);
+      messagesNotifier.value = [userMsg, seq80.message];
+      for (var i = 0; i < 125; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      // 活跃组件树严格 O(W)：仅保留窗口内 4 条，绝不挂载 80 条。
+      final mountedProcessWidgets =
+          find.byType(ProcessThinkingRow).evaluate().length +
+          find.byType(ToolCard).evaluate().length +
+          find.byType(InspectClusterRow).evaluate().length;
+      expect(mountedProcessWidgets, lessThanOrEqualTo(5));
+      expect(find.text('已收起 76 条'), findsOneWidget);
+
+      // 珠子全部落地后 Ticker 立刻停止。
+      expect(beadCtrl.hasActiveBeads, isFalse);
+      expect(beadCtrl.debugTickerActive, isFalse);
+
+      // 贴底精确跟随：无下沉回弹。
+      final scrollPos = tester
+          .widget<CustomScrollView>(
+            find.byKey(const ValueKey('transcript-c-rw')),
+          )
+          .controller!
+          .position;
+      expect(scrollPos.extentAfter, lessThanOrEqualTo(2.0));
+
+      // 完成回复：剩余 4 条全部收进针脚行，指示针脚淡出后无活跃动画。
+      final done80 = buildStepSequence(
+        stepCount: 80,
+        streaming: false,
+        finalAnswer: '已完成全部 80 步检查与修复。',
+      );
+      messagesNotifier.value = [userMsg, done80.message];
+      generatingNotifier.value = false;
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(beadCtrl.debugTickerActive, isFalse);
+      expect(find.byType(ToolCard), findsNothing);
+      expect(
+        find.textContaining('已完成全部 80 步检查与修复。', findRichText: true),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('用户自由上滑不被拉回，多钉住暂停收起，滑回底部 ≤6dp 或点回到底部自动解钉', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final history = List.generate(
+        10,
+        (i) => ChatMessage(
+          id: 'h-$i',
+          conversationId: 'c-pin',
+          role: i.isEven ? ChatRole.user : ChatRole.assistant,
+          status: MessageStatus.completed,
+          parts: [TextPart(text: '历史轮次 #$i\n用于填满上方视口以验证自由上滑与吸顶针脚行。')],
+          createdAt: baseTime.subtract(Duration(minutes: 20 - i)),
+        ),
+      );
+
+      final allRecords = <String, ToolCallRecord>{};
+      final seq6 = buildStepSequence(
+        stepCount: 6,
+        streaming: true,
+        messageId: 'a-pin',
+      );
+      allRecords.addAll(seq6.records);
+
+      final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+        ...history,
+        seq6.message,
+      ]);
+      addTearDown(messagesNotifier.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _MemoryToolCalls(allRecords),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: ValueListenableBuilder<List<ChatMessage>>(
+                valueListenable: messagesNotifier,
+                builder: (_, msgs, _) => ChatTranscript(
+                  conversationId: 'c-pin',
+                  messages: msgs,
+                  isGenerating: true,
+                  topPadding: 56,
+                  bottomPadding: 88,
+                  windowSize: 4,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scrollFinder = find.byKey(const ValueKey('transcript-c-pin'));
+      ScrollPosition pos() =>
+          tester.widget<CustomScrollView>(scrollFinder).controller!.position;
+
+      // 初始 6 步 W=4 -> 已收起 2 条（steps[0], steps[1]），steps[2..5] 在窗口内。
+      expect(find.text('已收起 2 条'), findsOneWidget);
+      expect(pos().extentAfter, lessThan(2.0));
+
+      // 1) 点开窗口内的 tool tc-3（index = 3）将其钉住。
+      await tester.tap(find.byKey(const ValueKey('tool-toggle-tc-3')));
+      await tester.pumpAndSettle();
+
+      // 追加到 10 步：因为 index=3 被钉住，foldCount 停在 3（steps[3..9] 全部保留不收起）！
+      final seq10 = buildStepSequence(
+        stepCount: 10,
+        streaming: true,
+        messageId: 'a-pin',
+      );
+      allRecords.addAll(seq10.records);
+      messagesNotifier.value = [...history, seq10.message];
+      await tester.pumpAndSettle();
+      expect(find.text('已收起 3 条'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tool-card-tc-3')), findsOneWidget);
+      expect(find.byTooltip('回到底部'), findsOneWidget);
+
+      // 2) 用户自由往上滑看历史：新消息继续涌入时，绝不被往下拉！
+      await tester.drag(scrollFinder, const Offset(0, 320));
+      await tester.pumpAndSettle();
+      final userScrollOffset = pos().pixels;
+      expect(pos().extentAfter, greaterThan(100));
+
+      final seq12 = buildStepSequence(
+        stepCount: 12,
+        streaming: true,
+        messageId: 'a-pin',
+      );
+      allRecords.addAll(seq12.records);
+      messagesNotifier.value = [...history, seq12.message];
+      await tester.pumpAndSettle();
+      expect(pos().pixels, closeTo(userScrollOffset, 1.5));
+
+      // 3) 点按「回到底部」：自动解除全部钉住，已暂停的消息立刻收进针脚行并贴底！
+      await tester.tap(find.byTooltip('回到底部'));
+      await tester.pumpAndSettle();
+      expect(find.text('已收起 8 条'), findsOneWidget);
+      expect(pos().extentAfter, lessThan(2.0));
+      expect(find.byTooltip('回到底部'), findsNothing);
+
+      // 4) 再次钉住窗口内一条（tc-9，index=9），追加到 14 步，然后用户手动拖到底部 ≤6dp 自动解钉。
+      await tester.tap(find.byKey(const ValueKey('tool-toggle-tc-9')));
+      await tester.pumpAndSettle();
+      final seq14 = buildStepSequence(
+        stepCount: 14,
+        streaming: true,
+        messageId: 'a-pin',
+      );
+      allRecords.addAll(seq14.records);
+      messagesNotifier.value = [...history, seq14.message];
+      await tester.pumpAndSettle();
+      expect(find.text('已收起 9 条'), findsOneWidget);
+
+      await tester.drag(scrollFinder, const Offset(0, -2400));
+      await tester.pumpAndSettle();
+      expect(pos().extentAfter, lessThanOrEqualTo(6.0));
+      expect(find.text('已收起 10 条'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('吸顶针脚行在长轮次内随滚动贴顶且在吸顶态可点击展开历史', (tester) async {
+      tester.view.physicalSize = const Size(390, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final seq = buildStepSequence(
+        stepCount: 8,
+        streaming: false,
+        finalAnswer: List.generate(
+          40,
+          (i) => '最终回答第 $i 行：验证长回答滚动时顶部针脚行贴顶吸住。',
+        ).join('\n\n'),
+        messageId: 'a-sticky',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _MemoryToolCalls(seq.records),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: ChatTranscript(
+                conversationId: 'c-sticky',
+                messages: [seq.message],
+                topPadding: 48,
+                bottomPadding: 64,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 长回答位于底部，吸顶针脚行应贴在 topPadding=48 附近并处于吸顶态。
+      final stickyRender = tester.renderObject<RenderTurnStickyHeaderLayout>(
+        find.byType(TurnStickyHeaderLayout),
+      );
+      expect(stickyRender.debugStickyOffset, greaterThan(10.0));
+
+      final stitchRect = tester.getRect(
+        find.byKey(const ValueKey('turn-stitch-toggle')),
+      );
+      expect(stitchRect.top, greaterThanOrEqualTo(48.0));
+      expect(stitchRect.top, lessThan(140.0));
+
+      // 吸顶态直接点击针脚行可以正常展开历史过程。
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('turn-collapse-process')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('减少动画模式下零珠子生成、零残留 Ticker；浅深双主题与 2.0x 大字窄屏零溢出', (tester) async {
+      final seq = buildStepSequence(
+        stepCount: 6,
+        streaming: true,
+        lastActive: true,
+        messageId: 'a-a11y',
+      );
+
+      for (final dark in const [false, true]) {
+        for (final scale in const [1.0, 2.0]) {
+          tester.view.physicalSize = const Size(320, 760);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                toolCallRepositoryProvider.overrideWith(
+                  (_) => _MemoryToolCalls(seq.records),
+                ),
+              ],
+              child: MaterialApp(
+                theme: dark ? AppTheme.dark() : AppTheme.light(),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    disableAnimations: true,
+                    textScaler: TextScaler.linear(scale),
+                  ),
+                  child: child!,
+                ),
+                home: Scaffold(
+                  body: ChatTranscript(
+                    conversationId: 'c-a11y-$dark-$scale',
+                    messages: [seq.message],
+                    isGenerating: true,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final overlay = tester.widget<TurnBeadFlightOverlay>(
+            find.byType(TurnBeadFlightOverlay),
+          );
+          expect(overlay.controller.debugSpawnedCount, 0);
+          expect(overlay.controller.debugTickerActive, isFalse);
+          expect(tester.hasRunningAnimations, isFalse);
+          expect(tester.takeException(), isNull);
+        }
+      }
+    });
+  });
+}

@@ -16,12 +16,16 @@ class ResolvedToolCard extends ConsumerWidget {
     this.onOpenImage,
     this.grouped = false,
     this.compactWhileRunning = false,
+    this.displayMode = ToolCardDisplayMode.standalone,
+    this.onTogglePinned,
     super.key,
   });
 
   final ToolCallRecord record;
   final bool grouped;
   final bool compactWhileRunning;
+  final ToolCardDisplayMode displayMode;
+  final VoidCallback? onTogglePinned;
   final List<Attachment> artifacts;
   final void Function(Attachment)? onOpenArtifact;
   final void Function(Attachment, Object)? onOpenImage;
@@ -41,6 +45,8 @@ class ResolvedToolCard extends ConsumerWidget {
       record: record,
       grouped: grouped,
       compactWhileRunning: compactWhileRunning,
+      displayMode: displayMode,
+      onTogglePinned: onTogglePinned,
       appName: appName,
       artifacts: artifacts,
       onOpenArtifact: onOpenArtifact,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -20,6 +21,9 @@ import 'chat_return_to_bottom_button.dart';
 import 'chat_selection_area.dart';
 import 'chat_turn_tail_spacer.dart';
 import 'message_bubble.dart';
+import 'turn_bead_flight.dart';
+import 'turn_choreography.dart';
+import 'turn_sticky_header_layout.dart';
 
 class _TranscriptEntry {
   const _TranscriptEntry({required this.key, required this.widget});
@@ -41,6 +45,7 @@ class _CachedMessageEntries {
     required this.isEditing,
     required this.canEdit,
     required this.onEditUserMessage,
+    required this.windowSize,
     required this.entries,
   });
 
@@ -55,7 +60,36 @@ class _CachedMessageEntries {
   final bool canEdit;
   final void Function(ChatMessage message, List<Attachment> attachments)?
   onEditUserMessage;
+  final int windowSize;
   final List<_TranscriptEntry> entries;
+}
+
+class _PinAnchorState {
+  _PinAnchorState({
+    required this.turnId,
+    required this.earliestPinIndex,
+    required this.anchorRowKey,
+    required this.stickyHeaderKey,
+    this.lastViewportTop,
+  });
+
+  final String turnId;
+  final int earliestPinIndex;
+  final GlobalKey anchorRowKey;
+  final GlobalKey? stickyHeaderKey;
+  double? lastViewportTop;
+}
+
+class _PinRevealState {
+  _PinRevealState({
+    required this.rowKey,
+    required this.stickyHeaderKey,
+    required this.remainingMs,
+  });
+
+  final GlobalKey rowKey;
+  final GlobalKey? stickyHeaderKey;
+  double remainingMs;
 }
 
 /// 仓库消息的纯 UI 阅读区；用户回看时保持位置，靠近底部才跟随增量。
@@ -78,6 +112,7 @@ class ChatTranscript extends StatefulWidget {
     this.bottomPadding = 0,
     this.extraTopPaddingListenable,
     this.bottomPaddingListenable,
+    this.windowSize = kDefaultChoreographyWindowSize,
   });
 
   final String conversationId;
@@ -117,14 +152,20 @@ class ChatTranscript extends StatefulWidget {
   /// 动态输入栏高度，变更仅刷新底部占位与回到底部按钮位置，不重建消息树。
   final ValueListenable<double>? bottomPaddingListenable;
 
+  /// 滚动窗口容量（规范允许 3–6，默认 4）。
+  final int windowSize;
+
   @override
   State<ChatTranscript> createState() => _ChatTranscriptState();
 }
 
 class _ChatTranscriptState extends State<ChatTranscript>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   /// 判定「还在底部」的容差：惯性回弹与亚像素抖动不解除底部跟随。
   static const _bottomThreshold = 8.0;
+
+  /// 钉住期间用户滑回距底 6dp 以内即解除暂停收起并恢复跟随。
+  static const _unpinBottomThreshold = 6.0;
 
   /// 流式生成中用户主动朝最新方向滑回底部时的恢复跟随容差（约一行正文高度），
   /// 避免惯性刚落底的瞬间 AI 新吐出一行而未接住跟随。
@@ -144,7 +185,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   final _scrollController = ScrollController(keepScrollOffset: false);
   final _centerKey = UniqueKey();
+  final _viewportKey = GlobalKey(debugLabel: 'chat-transcript-viewport');
   final _turnMetrics = TurnTailMetrics();
+  final _beadController = TurnBeadFlightController();
+  final _stickyTopInset = ValueNotifier<double>(0.0);
+  final _releasePinsEpoch = ValueNotifier<int>(0);
 
   final _messageCache = <String, _CachedMessageEntries>{};
   final _knownMessageIds = <String>{};
@@ -154,8 +199,14 @@ class _ChatTranscriptState extends State<ChatTranscript>
   Map<Key, int> _forwardIndices = const {};
 
   Ticker? _followTicker;
-  Duration? _followLastElapsed;
   int _followIdleFrames = 0;
+
+  Ticker? _pinTicker;
+  Duration? _pinLastElapsed;
+  _PinAnchorState? _pinAnchor;
+  _PinRevealState? _pinReveal;
+  bool _pinCompensationScheduled = false;
+  DateTime? _lastUserInputAt;
 
   bool _tailAnchored = false;
   int _anchorIndex = 0;
@@ -188,6 +239,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
   @override
   void initState() {
     super.initState();
+    _beadController.attachTickerProvider(this);
+    _syncStickyTopInset();
     for (final m in widget.messages) {
       _knownMessageIds.add(m.id);
     }
@@ -199,6 +252,14 @@ class _ChatTranscriptState extends State<ChatTranscript>
     widget.extraTopPaddingListenable?.addListener(_onDynamicPaddingChanged);
     widget.bottomPaddingListenable?.addListener(_onDynamicPaddingChanged);
     _scheduleReconcile();
+  }
+
+  void _syncStickyTopInset() {
+    final next =
+        widget.topPadding + (widget.extraTopPaddingListenable?.value ?? 0.0);
+    if ((_stickyTopInset.value - next).abs() > 0.01) {
+      _stickyTopInset.value = next;
+    }
   }
 
   /// 全新会话发出第一条消息时挂载即启用轮次动态留白，保证思考/卡片起伏时视口稳定。
@@ -224,6 +285,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
     if (AppMotion.reduce(context)) {
       _stopFollowTicker();
+      _beadController.clearAll();
     }
     if (_returningToBottom && AppMotion.reduce(context)) {
       _cancelReturnToBottom(stopScroll: true);
@@ -290,6 +352,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
       );
       widget.bottomPaddingListenable?.addListener(_onDynamicPaddingChanged);
     }
+    if (oldWidget.topPadding != widget.topPadding ||
+        oldWidget.extraTopPaddingListenable !=
+            widget.extraTopPaddingListenable) {
+      _syncStickyTopInset();
+    }
 
     final conversationChanged =
         oldWidget.conversationId != widget.conversationId;
@@ -300,11 +367,14 @@ class _ChatTranscriptState extends State<ChatTranscript>
         oldWidget.isGenerating != widget.isGenerating ||
         oldWidget.onRegenerate != widget.onRegenerate ||
         oldWidget.editingMessageId != widget.editingMessageId ||
-        oldWidget.onEditUserMessage != widget.onEditUserMessage;
+        oldWidget.onEditUserMessage != widget.onEditUserMessage ||
+        oldWidget.windowSize != widget.windowSize;
 
     String? newPinnedUserId;
     if (conversationChanged) {
       _stopFollowTicker();
+      _clearPinState();
+      _beadController.clearAll();
       _cancelReturnToBottom();
       _messageCache.clear();
       _knownMessageIds
@@ -315,6 +385,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _initPinnedTurnForInitialState();
       _pendingPinNewTurn = false;
       _readingAnchor = null;
+      _lastUserInputAt = null;
       _followTail = true;
       _userScrolling = false;
       _showReturnToBottom = false;
@@ -363,6 +434,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
     if (newPinnedUserId != null) {
       _pinnedTurnUserId = newPinnedUserId;
       _stopFollowTicker();
+      _clearPinState();
+      _releasePinsEpoch.value++;
       _cancelReturnToBottom();
       _readingAnchor = null;
       _userScrolling = false;
@@ -404,7 +477,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
         inputsChanged ||
         oldWidget.topPadding != widget.topPadding ||
         oldWidget.bottomPadding != widget.bottomPadding) {
-      if (_followTail || _readingAnchor != null) {
+      if (_pinAnchor != null && !_followTail) {
+        _schedulePinCompensation();
+      } else if (_followTail || _readingAnchor != null) {
         if (_shouldUseSmoothFollow) {
           _ensureFollowTicker();
         } else {
@@ -414,6 +489,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
     if (!widget.isGenerating) {
       _stopFollowTicker();
+      if (_pinAnchor != null) {
+        _clearPinState();
+      }
     }
   }
 
@@ -466,6 +544,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       !_returningToBottom &&
       !_pendingPinNewTurn &&
       _readingAnchor == null &&
+      _pinAnchor == null &&
       !AppMotion.reduce(context) &&
       TickerMode.valuesOf(context).enabled;
 
@@ -477,14 +556,12 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _followIdleFrames = 0;
     _followTicker ??= createTicker(_onFollowTick);
     if (!_followTicker!.isActive) {
-      _followLastElapsed = null;
       _followTicker!.start();
     }
   }
 
   void _stopFollowTicker() {
     _followTicker?.stop();
-    _followLastElapsed = null;
     _followIdleFrames = 0;
   }
 
@@ -496,9 +573,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
   }
 
-  /// 对齐交互原型 `followStep`：内容沿弹簧长高时按帧平滑插值贴底；
-  /// 内容骤缩（工具卡完成收起、阶段折叠、思考预览窗收起）时立即对齐新底部，
-  /// 避免停留在越界坐标触发框架回弹打断跟随。
+  /// 对齐滚动窗口规范：跟随时逐帧精确贴底（阈值 `1.0px`），不做滞后追赶，
+  /// 避免上方步骤两拍收起或展开时下方内容先下沉再回弹；用户一上滑立刻停止跟随绝不拉回。
   void _onFollowTick(Duration elapsed) {
     if (!_shouldUseSmoothFollow || !_scrollController.hasClients) {
       _stopFollowTicker();
@@ -506,28 +582,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
     final position = _scrollController.position;
     if (!position.hasContentDimensions) return;
-    final dtSec = _followLastElapsed == null
-        ? (1 / 60)
-        : ((elapsed - _followLastElapsed!).inMicroseconds / 1000000.0).clamp(
-            0.001,
-            0.05,
-          );
-    _followLastElapsed = elapsed;
 
     final diff = position.maxScrollExtent - position.pixels;
-    if (diff > 0.5) {
-      _followIdleFrames = 0;
-      final factor = 1.0 - math.pow(1.0 - 0.22, dtSec * 60.0);
-      final step = diff < 2.0 ? diff : diff * factor;
-      final target = (position.pixels + step).clamp(
-        position.minScrollExtent,
-        position.maxScrollExtent,
-      );
-      _programmaticScroll = true;
-      _scrollController.jumpTo(target);
-      _programmaticScroll = false;
-      _syncReturnButton(position);
-    } else if (diff < -0.5) {
+    if (diff.abs() > 1.0) {
       _followIdleFrames = 0;
       final target = position.maxScrollExtent.clamp(
         position.minScrollExtent,
@@ -545,10 +602,266 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
   }
 
+  void _onPinUpdated({
+    required String turnId,
+    required int earliestPinIndex,
+    required GlobalKey anchorRowKey,
+    required GlobalKey? stickyHeaderKey,
+    GlobalKey? revealRowKey,
+  }) {
+    if (!mounted) return;
+    _pendingPinNewTurn = false;
+    _stopFollowTicker();
+    _cancelReturnToBottom(stopScroll: true);
+    _readingAnchor = null;
+    _followTail = false;
+    _userScrolling = false;
+    _lastUserInputAt = null;
+    _pinAnchor = _PinAnchorState(
+      turnId: turnId,
+      earliestPinIndex: earliestPinIndex,
+      anchorRowKey: anchorRowKey,
+      stickyHeaderKey: stickyHeaderKey,
+      lastViewportTop: _rowTopInViewport(anchorRowKey),
+    );
+    if (revealRowKey != null) {
+      final reduced = AppMotion.reduce(context);
+      _pinReveal = _PinRevealState(
+        rowKey: revealRowKey,
+        stickyHeaderKey: stickyHeaderKey,
+        remainingMs: reduced ? 0.0 : 900.0,
+      );
+      if (reduced) {
+        _stopPinTicker();
+        _schedulePinCompensation();
+      } else {
+        _ensurePinTicker();
+      }
+    } else {
+      _pinReveal = null;
+      _stopPinTicker();
+    }
+    if (_scrollController.hasClients &&
+        _scrollController.position.hasContentDimensions) {
+      _syncReturnButton(_scrollController.position);
+    }
+  }
+
+  void _onPinCleared(String turnId, {required bool resumeFollow}) {
+    if (!mounted) return;
+    if (_pinAnchor != null && _pinAnchor!.turnId != turnId) return;
+    _clearPinState();
+    if (resumeFollow) {
+      _followTail = true;
+      _scrollingTowardLatest = false;
+      _triggerFollow();
+    }
+    if (_scrollController.hasClients &&
+        _scrollController.position.hasContentDimensions) {
+      _syncReturnButton(_scrollController.position);
+    }
+  }
+
+  void _onRequestFollow() {
+    if (!mounted) return;
+    if (_followTail &&
+        !_userScrolling &&
+        !_returningToBottom &&
+        !_pendingPinNewTurn &&
+        _pinAnchor == null) {
+      _triggerFollow();
+    }
+  }
+
+  void _clearPinState() {
+    _pinAnchor = null;
+    _pinReveal = null;
+    _stopPinTicker();
+  }
+
+  void _ensurePinTicker() {
+    if (!mounted || (_pinAnchor == null && _pinReveal == null)) {
+      _stopPinTicker();
+      return;
+    }
+    if (!TickerMode.valuesOf(context).enabled || AppMotion.reduce(context)) {
+      _stopPinTicker();
+      return;
+    }
+    _pinTicker ??= createTicker(_onPinTick);
+    if (!_pinTicker!.isActive) {
+      _pinLastElapsed = null;
+      _pinTicker!.start();
+    }
+  }
+
+  void _stopPinTicker() {
+    _pinTicker?.stop();
+    _pinLastElapsed = null;
+  }
+
+  void _schedulePinCompensation() {
+    if (_pinCompensationScheduled || _pinAnchor == null) return;
+    _pinCompensationScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pinCompensationScheduled = false;
+      if (!mounted || _pinAnchor == null) return;
+      _runPinAnchorAndRevealStep(deltaMs: 16.0);
+    });
+  }
+
+  void _onPinTick(Duration elapsed) {
+    if (!mounted || (_pinAnchor == null && _pinReveal == null)) {
+      _stopPinTicker();
+      return;
+    }
+    final deltaMs = _pinLastElapsed == null
+        ? 16.0
+        : ((elapsed - _pinLastElapsed!).inMicroseconds / 1000.0).clamp(
+            0.0,
+            50.0,
+          );
+    _pinLastElapsed = elapsed;
+    _runPinAnchorAndRevealStep(deltaMs: deltaMs);
+    if (_pinReveal == null) {
+      _stopPinTicker();
+    }
+  }
+
+  bool get _isUserRecentlyInteracting {
+    if (_userScrolling) return true;
+    final last = _lastUserInputAt;
+    if (last == null) return false;
+    return DateTime.now().difference(last).inMilliseconds < 350;
+  }
+
+  RenderBox? _renderBoxOf(GlobalKey? key) {
+    final ro = key?.currentContext?.findRenderObject();
+    if (ro is RenderBox && ro.attached && ro.hasSize && !ro.size.isEmpty) {
+      return ro;
+    }
+    return null;
+  }
+
+  double? _rowTopInViewport(GlobalKey rowKey) {
+    final vp = _renderBoxOf(_viewportKey);
+    final row = _renderBoxOf(rowKey);
+    if (vp == null || row == null) return null;
+    final top = vp.globalToLocal(row.localToGlobal(Offset.zero)).dy;
+    return top.isFinite ? top : null;
+  }
+
+  /// 对齐原型 `holdPinned` + `reveal`：
+  /// 上方较早消息收起引起内容上移时，以最早钉住行为锚点反向补偿；
+  /// 点开新项后 900ms 内把该项滚进吸顶针脚行下方的可视区；用户拖动时只刷新锚点绝不抢滚动。
+  void _runPinAnchorAndRevealStep({required double deltaMs}) {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions) return;
+    final vp = _renderBoxOf(_viewportKey);
+    if (vp == null) return;
+
+    final busy = _isUserRecentlyInteracting;
+    final anchor = _pinAnchor;
+    final anchorTopBefore = anchor == null
+        ? null
+        : _rowTopInViewport(anchor.anchorRowKey);
+    var totalAppliedScroll = 0.0;
+
+    if (anchor != null &&
+        anchorTopBefore != null &&
+        anchor.lastViewportTop != null &&
+        !busy) {
+      final delta = anchorTopBefore - anchor.lastViewportTop!;
+      if (delta.abs() > 0.5) {
+        final target = (position.pixels + delta).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        final applied = target - position.pixels;
+        if (applied.abs() > 0.5) {
+          _programmaticScroll = true;
+          _scrollController.jumpTo(target);
+          _programmaticScroll = false;
+          totalAppliedScroll += applied;
+        }
+      }
+    }
+
+    final reveal = _pinReveal;
+    if (reveal != null) {
+      final reduced = AppMotion.reduce(context);
+      final expiredAfterStep = reduced || (reveal.remainingMs - deltaMs) <= 0;
+      reveal.remainingMs -= deltaMs;
+      if (!busy) {
+        final rowBox = _renderBoxOf(reveal.rowKey);
+        if (rowBox != null) {
+          final rawRowTop = vp
+              .globalToLocal(rowBox.localToGlobal(Offset.zero))
+              .dy;
+          // 扣除本帧已执行的锚点补偿滚动，避免依赖尚未刷新的下一帧渲染变换。
+          final rowTop = rawRowTop - totalAppliedScroll;
+          final rowBottom = rowTop + rowBox.size.height;
+          var stickyBottom = _stickyTopInset.value;
+          final skBox = _renderBoxOf(reveal.stickyHeaderKey);
+          if (skBox != null) {
+            final skBottom = vp
+                .globalToLocal(
+                  skBox.localToGlobal(Offset(0, skBox.size.height)),
+                )
+                .dy;
+            if (skBottom.isFinite && skBottom > stickyBottom) {
+              stickyBottom = skBottom;
+            }
+          }
+          final topLimit = stickyBottom + 8.0;
+          final bottomInset =
+              widget.bottomPaddingListenable?.value ?? widget.bottomPadding;
+          final bottomLimit = vp.size.height - bottomInset - 12.0;
+          final room = rowTop - topLimit;
+          final desired = room < 0
+              ? room
+              : math.min(math.max(0.0, rowBottom - bottomLimit), room);
+          if (desired.abs() > 0.5) {
+            final step = reduced
+                ? desired
+                : (desired > 0
+                      ? math.max(1.0, desired * 0.25)
+                      : math.min(-1.0, desired * 0.25));
+            final target = (position.pixels + step).clamp(
+              position.minScrollExtent,
+              position.maxScrollExtent,
+            );
+            final applied = target - position.pixels;
+            if (applied.abs() > 0.5) {
+              _programmaticScroll = true;
+              _scrollController.jumpTo(target);
+              _programmaticScroll = false;
+              totalAppliedScroll += applied;
+            }
+          }
+        }
+      }
+      if (expiredAfterStep) {
+        _pinReveal = null;
+      }
+    }
+
+    // jumpTo 不会同步刷新 RenderObject 变换，按实测位移直接推算新视口顶边，杜绝跨帧往复抖动。
+    if (anchor != null && anchorTopBefore != null) {
+      anchor.lastViewportTop = anchorTopBefore - totalAppliedScroll;
+    }
+    _syncReturnButton(position);
+  }
+
   @override
   void dispose() {
     _selectionController?.removeListener(_onTextSelectionChanged);
     _followTicker?.dispose();
+    _pinTicker?.dispose();
+    _beadController.dispose();
+    _stickyTopInset.dispose();
+    _releasePinsEpoch.dispose();
     widget.extraTopPaddingListenable?.removeListener(_onDynamicPaddingChanged);
     widget.bottomPaddingListenable?.removeListener(_onDynamicPaddingChanged);
     _scrollController.dispose();
@@ -557,8 +870,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   void _onDynamicPaddingChanged() {
     if (!mounted) return;
+    _syncStickyTopInset();
     if (_returningToBottom || _pendingPinNewTurn) return;
-    if (_followTail || _readingAnchor != null) {
+    if (_pinAnchor != null && !_followTail) {
+      _schedulePinCompensation();
+    } else if (_followTail || _readingAnchor != null) {
       _triggerFollow();
     }
   }
@@ -596,6 +912,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
         oldMsgs.length != count ||
         !identical(oldWidget.attachments, widget.attachments) ||
         oldWidget.isGenerating != widget.isGenerating ||
+        oldWidget.windowSize != widget.windowSize ||
         oldWidget.onRegenerate != widget.onRegenerate ||
         oldWidget.editingMessageId != widget.editingMessageId ||
         oldWidget.onEditUserMessage != widget.onEditUserMessage ||
@@ -732,7 +1049,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
         cached.userActionsExpanded == userActionsExpanded &&
         cached.isEditing == isEditing &&
         cached.canEdit == canEdit &&
-        cached.onEditUserMessage == effectiveOnEdit) {
+        cached.onEditUserMessage == effectiveOnEdit &&
+        cached.windowSize == widget.windowSize) {
       return cached.entries;
     }
 
@@ -757,6 +1075,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       isEditing: isEditing,
       canEdit: canEdit,
       onEditUserMessage: effectiveOnEdit,
+      windowSize: widget.windowSize,
       entries: built,
     );
     return built;
@@ -881,6 +1200,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
           attachments: widget.attachments,
           isRunning: isRunning,
           showFailure: showFailure,
+          windowSize: widget.windowSize,
           animateUserEntrance: isUser && _newlySentUserIds.contains(message.id),
           userActionsExpanded: isUser ? userActionsExpanded : null,
           isEditing: isEditing,
@@ -900,11 +1220,14 @@ class _ChatTranscriptState extends State<ChatTranscript>
     ];
   }
 
-  bool _shouldShowReturnButton(ScrollMetrics metrics) =>
-      !_followTail &&
-      !_returningToBottom &&
-      _scrollingTowardLatest &&
-      metrics.extentAfter > _returnButtonThreshold;
+  bool _shouldShowReturnButton(ScrollMetrics metrics) {
+    if (_followTail || _returningToBottom) return false;
+    if (_pinAnchor != null || widget.isGenerating) {
+      return metrics.extentAfter > 8.0;
+    }
+    return _scrollingTowardLatest &&
+        metrics.extentAfter > _returnButtonThreshold;
+  }
 
   void _syncReturnButton(ScrollMetrics metrics) {
     final showButton = _shouldShowReturnButton(metrics);
@@ -991,6 +1314,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
   }
 
   void _beginUserScroll(ScrollMetrics metrics) {
+    _lastUserInputAt = DateTime.now();
     _pendingPinNewTurn = false;
     _stopFollowTicker();
     _readingAnchor = null;
@@ -1055,6 +1379,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     } else if (notification is ScrollUpdateNotification &&
         _userScrolling &&
         !notification.metrics.outOfRange) {
+      _lastUserInputAt = DateTime.now();
       final delta = notification.scrollDelta ?? 0;
       // 同时覆盖内层思考/工具滚到边界后移交给外层的滚动。
       if (delta.abs() > 0.5) {
@@ -1067,7 +1392,13 @@ class _ChatTranscriptState extends State<ChatTranscript>
       if (notification.metrics.extentAfter <= _bottomThreshold) {
         _touchedBottomDuringScroll = true;
       }
+      if (_pinAnchor != null) {
+        _pinAnchor!.lastViewportTop = _rowTopInViewport(
+          _pinAnchor!.anchorRowKey,
+        );
+      }
     } else if (notification is ScrollEndNotification && _userScrolling) {
+      _lastUserInputAt = DateTime.now();
       _userScrolling = false;
       final metrics = notification.metrics;
       final startExtentAfter = _dragStartExtentAfter;
@@ -1077,16 +1408,33 @@ class _ChatTranscriptState extends State<ChatTranscript>
           (_draggedTowardHistory ||
               (startExtentAfter != null &&
                   metrics.extentAfter > startExtentAfter + 0.5));
-      final attachThreshold = widget.isGenerating && _scrollingTowardLatest
-          ? (_touchedBottomDuringScroll
-                ? _streamingTouchedBottomThreshold
-                : _streamingAttachThreshold)
-          : _bottomThreshold;
-      // 向上回看哪怕只离开底部一小段也不拉回；滑到底部或停在底部时恢复跟随。
-      _followTail =
-          !(movedAwayFromTail && metrics.extentAfter > 0.5) &&
-          metrics.extentAfter <= attachThreshold;
-      if (_followTail) _scrollingTowardLatest = false;
+      if (_pinAnchor != null) {
+        // 钉住期间用户主动滑回底部（≤ 6dp）即解除全部钉住并恢复跟随；其余位置自由停驻。
+        final returnedToBottom =
+            !movedAwayFromTail && metrics.extentAfter <= _unpinBottomThreshold;
+        if (returnedToBottom) {
+          _followTail = true;
+          _scrollingTowardLatest = false;
+          _clearPinState();
+          _releasePinsEpoch.value++;
+        } else {
+          _followTail = false;
+          _pinAnchor!.lastViewportTop = _rowTopInViewport(
+            _pinAnchor!.anchorRowKey,
+          );
+        }
+      } else {
+        final attachThreshold = widget.isGenerating && _scrollingTowardLatest
+            ? (_touchedBottomDuringScroll
+                  ? _streamingTouchedBottomThreshold
+                  : _streamingAttachThreshold)
+            : _bottomThreshold;
+        // 向上回看哪怕只离开底部一小段也不拉回；滑到底部或停在底部时恢复跟随。
+        _followTail =
+            !(movedAwayFromTail && metrics.extentAfter > 0.5) &&
+            metrics.extentAfter <= attachThreshold;
+        if (_followTail) _scrollingTowardLatest = false;
+      }
       _resetDragTracking();
       needsReconcile = _followTail && metrics.extentAfter > 0.5;
     }
@@ -1117,7 +1465,13 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _scrollController.hasClients &&
       identical(position, _scrollController.position);
 
-  Future<void> _returnToBottom() => _animateToLatest(forNewTurn: false);
+  Future<void> _returnToBottom() {
+    if (_pinAnchor != null) {
+      _clearPinState();
+      _releasePinsEpoch.value++;
+    }
+    return _animateToLatest(forNewTurn: false);
+  }
 
   /// 平滑滚动到最新位置：
   /// - `forNewTurn == true`：用户发出新消息后将新消息平滑滚至视口顶部（底下留白）；
@@ -1330,61 +1684,89 @@ class _ChatTranscriptState extends State<ChatTranscript>
       attachments: widget.attachments,
       workingDirectory: widget.workingDirectory,
       allowedLocalRoots: widget.allowedLocalRoots,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 840),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              NotificationListener<SizeChangedLayoutNotification>(
-                onNotification: (_) {
-                  if (_shouldUseSmoothFollow) {
-                    _ensureFollowTicker();
-                  } else if (_followTail || _readingAnchor != null) {
-                    _scheduleReconcile();
-                  }
-                  return false;
-                },
-                child: NotificationListener<ScrollMetricsNotification>(
-                  onNotification: (notification) {
-                    if (notification.depth == 0) {
-                      if (_shouldUseSmoothFollow) {
-                        _ensureFollowTicker();
-                      } else if (_followTail ||
-                          _readingAnchor != null ||
-                          (_tailAnchored &&
-                              notification.metrics.minScrollExtent >= -0.5) ||
-                          _shouldShowReturnButton(notification.metrics) !=
-                              _showReturnToBottom) {
-                        _scheduleReconcile();
-                      }
+      child: ChatTranscriptChoreographyScope(
+        stickyTopInset: _stickyTopInset,
+        beadController: _beadController,
+        releasePinsEpoch: _releasePinsEpoch,
+        onPinUpdated: _onPinUpdated,
+        onPinCleared: _onPinCleared,
+        onRequestFollow: _onRequestFollow,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 840),
+            child: Stack(
+              key: _viewportKey,
+              fit: StackFit.expand,
+              children: [
+                NotificationListener<SizeChangedLayoutNotification>(
+                  onNotification: (_) {
+                    if (_pinAnchor != null && !_followTail) {
+                      _schedulePinCompensation();
+                    } else if (_shouldUseSmoothFollow) {
+                      _ensureFollowTicker();
+                    } else if (_followTail || _readingAnchor != null) {
+                      _scheduleReconcile();
                     }
                     return false;
                   },
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _onScroll,
-                    child: NotificationListener<ContentExpansionNotification>(
-                      onNotification: _onContentExpansion,
-                      child: Listener(
-                        // 手指按下即撤销续滚，避免 animateTo 完成后再次抢走手势。
-                        onPointerDown: (_) => _cancelReturnToBottom(),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTap: _selectedUserMessageId == null
-                              ? null
-                              : _dismissUserActions,
-                          child: RepaintBoundary(
-                            child: CustomScrollView(
-                              key: ValueKey(
-                                'transcript-${widget.conversationId}',
+                  child: NotificationListener<ScrollMetricsNotification>(
+                    onNotification: (notification) {
+                      if (notification.depth == 0 && !_programmaticScroll) {
+                        if (_pinAnchor != null && !_followTail) {
+                          _schedulePinCompensation();
+                        } else if (_shouldUseSmoothFollow) {
+                          _ensureFollowTicker();
+                        } else if (_followTail ||
+                            _readingAnchor != null ||
+                            (_tailAnchored &&
+                                notification.metrics.minScrollExtent >= -0.5) ||
+                            _shouldShowReturnButton(notification.metrics) !=
+                                _showReturnToBottom) {
+                          _scheduleReconcile();
+                        }
+                      }
+                      return false;
+                    },
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onScroll,
+                      child: NotificationListener<ContentExpansionNotification>(
+                        onNotification: _onContentExpansion,
+                        child: Listener(
+                          // 手指按下或滚轮向上回滚即刻交出滚动控制权，绝不和用户抢滚动。
+                          onPointerDown: (_) {
+                            _lastUserInputAt = DateTime.now();
+                            _cancelReturnToBottom();
+                          },
+                          onPointerSignal: (event) {
+                            if (event is PointerScrollEvent) {
+                              _lastUserInputAt = DateTime.now();
+                              if (event.scrollDelta.dy < 0) {
+                                _pendingPinNewTurn = false;
+                                _stopFollowTicker();
+                                _cancelReturnToBottom();
+                                _followTail = false;
+                              }
+                            }
+                          },
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onTap: _selectedUserMessageId == null
+                                ? null
+                                : _dismissUserActions,
+                            child: RepaintBoundary(
+                              child: CustomScrollView(
+                                key: ValueKey(
+                                  'transcript-${widget.conversationId}',
+                                ),
+                                controller: _scrollController,
+                                scrollCacheExtent:
+                                    const ScrollCacheExtent.pixels(
+                                      _cacheExtent,
+                                    ),
+                                anchor: _tailAnchored ? 1.0 : 0.0,
+                                center: _tailAnchored ? _centerKey : null,
+                                slivers: _buildSlivers(),
                               ),
-                              controller: _scrollController,
-                              scrollCacheExtent: const ScrollCacheExtent.pixels(
-                                _cacheExtent,
-                              ),
-                              anchor: _tailAnchored ? 1.0 : 0.0,
-                              center: _tailAnchored ? _centerKey : null,
-                              slivers: _buildSlivers(),
                             ),
                           ),
                         ),
@@ -1392,26 +1774,27 @@ class _ChatTranscriptState extends State<ChatTranscript>
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                right: AppSpacing.l,
-                bottom: dynamicBottom == null
-                    ? AppSpacing.m + widget.bottomPadding
-                    : 0,
-                child: dynamicBottom == null
-                    ? returnButton
-                    : ValueListenableBuilder<double>(
-                        valueListenable: dynamicBottom,
-                        child: returnButton,
-                        builder: (_, bottom, child) => Padding(
-                          padding: EdgeInsets.only(
-                            bottom: AppSpacing.m + bottom,
+                TurnBeadFlightOverlay(controller: _beadController),
+                Positioned(
+                  right: AppSpacing.l,
+                  bottom: dynamicBottom == null
+                      ? AppSpacing.m + widget.bottomPadding
+                      : 0,
+                  child: dynamicBottom == null
+                      ? returnButton
+                      : ValueListenableBuilder<double>(
+                          valueListenable: dynamicBottom,
+                          child: returnButton,
+                          builder: (_, bottom, child) => Padding(
+                            padding: EdgeInsets.only(
+                              bottom: AppSpacing.m + bottom,
+                            ),
+                            child: child,
                           ),
-                          child: child,
                         ),
-                      ),
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
