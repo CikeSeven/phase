@@ -74,6 +74,7 @@
 - 必须：浅色（素绢）与深色（墨纸）主题下均保证文字、图标与状态对比度可读；颜色取自主题令牌，禁止散写与语义脱节的硬编码颜色。
 - 必须：所有内置工具均须按语义解析入参与回执并渲染巧月结构化工具卡片（含收起摘要、展开详情、待确认预览与失败诊断，展示前脱敏）；禁止落入通用兜底面板直接倾倒原始 JSON（细则见 [docs/rules/tool_cards.md](./docs/rules/tool_cards.md)）。
 - 禁止：违背 [DESIGN.md](./DESIGN.md) 的渐变填充、常态毛玻璃模糊、按下缩放（`scale`）以及用 Emoji 或文字代替功能图标（功能图标统一来自 `lucide_icons_flutter`）。
+- 必须：收起、关闭与退场动效起手即动、末尾缓停；禁止把减速 / 弹簧曲线直接作为反向曲线倒放（细则见 [docs/rules/motion.md](./docs/rules/motion.md)）。
 - 必须：UI 改动交付时给出可复现检查清单（步骤 + 预期），并在浅色与深色主题下确认。
 - 例外：可访问性修复或平台组件约束导致偏离时，在代码注释中说明原因。
 
@@ -140,3 +141,4 @@
 | 改动涉及 | 先读文档 |
 |---|---|
 | 新增或修改内置工具、工具入参 / 回执结构、工具卡片或确认底板展示 | [docs/rules/tool_cards.md](./docs/rules/tool_cards.md)、[DESIGN.md §5](./DESIGN.md) |
+| 新增或修改动画控制器、折展 / 弹出 / 退场曲线（`reverseCurve`、`switchOutCurve`、`Hero` 曲线） | [docs/rules/motion.md](./docs/rules/motion.md)、[DESIGN.md §7](./DESIGN.md) |
