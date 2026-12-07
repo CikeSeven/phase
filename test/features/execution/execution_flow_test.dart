@@ -120,34 +120,16 @@ void main() {
   });
 
   test('工作区 shell 与搜索工具在已授权无障碍或悬浮窗时也不挂载设备悬浮窗', () async {
-    final processes = LocalProcessDriver();
+    final rgBin = await _createRgFixtureBin();
+    addTearDown(() async {
+      if (await rgBin.exists()) await rgBin.delete(recursive: true);
+    });
+    final processes = LocalProcessDriver(
+      environment: {'PATH': '${rgBin.path}:/usr/bin:/bin'},
+    );
     addTearDown(processes.dispose);
-    final h = await ToolLoopHarness.create(processes: processes);
-    final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
-    driver
-      ..accessibilityConnected = true
-      ..overlayAllowed = true;
-    final repository = await h.container.read(
-      workspaceRepositoryProvider.future,
-    );
-    await repository.saveEnvironment(
-      RuntimeEnvironment(
-        phase: EnvironmentPhase.ready,
-        rootPath: repository.filesystem.layout.rootfs,
-        revision: 'fixture',
-      ),
-    );
-    final assistants = await h.container.read(
-      assistantRepositoryProvider.future,
-    );
-    final assistant = await assistants.ensureDefault();
-    final chats = await h.container.read(conversationRepositoryProvider.future);
-    final chat = await chats.createConversation(assistantId: assistant.id);
-    final workspace = (await repository.get(chat.workspaceId!))!;
-    await File('${workspace.rootPath}/note.txt').writeAsString('hello phase\n');
-    await h.controller().openConversation(chat.id);
-    h.onConfirmation = (_) async => ToolDecision.approved;
-    h.provider.turns.addAll([
+    final (:harness, :driver) = await _prepareWorkspaceHarness(processes);
+    harness.provider.turns.addAll([
       toolTurn(
         callId: 'shell-call',
         toolName: 'shell',
@@ -166,16 +148,133 @@ void main() {
       textTurn('工作区命令和搜索都已完成'),
     ]);
 
-    await h.controller().send('查看工作区文件并运行命令');
+    await harness.controller().send('查看工作区文件并运行命令');
 
-    final records = await h.recordsByCall();
+    final records = await harness.recordsByCall();
     expect(records['shell-call']!.status, ToolCallStatus.succeeded);
     expect(records['find-call']!.status, ToolCallStatus.succeeded);
+    expect(records['find-call']!.result, contains('note.txt'));
     expect(records['grep-call']!.status, ToolCallStatus.succeeded);
+    expect(records['grep-call']!.result, contains('note.txt:1: hello phase'));
+    final rgCalls = await File('${rgBin.path}/rg.calls').readAsLines();
+    expect(rgCalls, hasLength(2));
+    expect(rgCalls.first, contains('--files'));
+    expect(rgCalls.last, contains('--json'));
     expect(processes.calls, hasLength(3));
+    expect(processes.owners, isEmpty);
     expect(driver.deviceTasks.where((isDevice) => isDevice), isEmpty);
     expect(driver.starts, isEmpty);
-    expect(h.container.read(executionControllerProvider).runId, isNull);
-    expect((await h.latestRun()).status, RunStatus.completed);
+    expect(harness.container.read(executionControllerProvider).runId, isNull);
+    expect((await harness.latestRun()).status, RunStatus.completed);
   });
+
+  test('缺少搜索依赖时 find 与 grep 如实失败且同样不挂载设备悬浮窗', () async {
+    final emptyBin = await Directory.systemTemp.createTemp('phase_empty_bin_');
+    addTearDown(() async {
+      if (await emptyBin.exists()) await emptyBin.delete(recursive: true);
+    });
+    final processes = LocalProcessDriver(environment: {'PATH': emptyBin.path});
+    addTearDown(processes.dispose);
+    final (:harness, :driver) = await _prepareWorkspaceHarness(processes);
+    harness.provider.turns.addAll([
+      toolTurn(
+        callId: 'find-call',
+        toolName: 'find',
+        arguments: jsonEncode({'pattern': '*.txt'}),
+      ),
+      toolTurn(
+        callId: 'grep-call',
+        toolName: 'grep',
+        arguments: jsonEncode({'pattern': 'hello'}),
+      ),
+      textTurn('缺少搜索依赖'),
+    ]);
+
+    await harness.controller().send('搜索工作区文件');
+
+    final records = await harness.recordsByCall();
+    expect(records['find-call']!.status, ToolCallStatus.failed);
+    expect(records['find-call']!.errorCode, 'searchDependencyMissing');
+    expect(records['grep-call']!.status, ToolCallStatus.failed);
+    expect(records['grep-call']!.errorCode, 'searchDependencyMissing');
+    expect(processes.calls, hasLength(2));
+    expect(processes.owners, isEmpty);
+    expect(driver.deviceTasks.where((isDevice) => isDevice), isEmpty);
+    expect(driver.starts, isEmpty);
+    expect(harness.container.read(executionControllerProvider).runId, isNull);
+    expect((await harness.latestRun()).status, RunStatus.completed);
+  });
+}
+
+Future<({ToolLoopHarness harness, FakeChannelDriver driver})>
+_prepareWorkspaceHarness(LocalProcessDriver processes) async {
+  final harness = await ToolLoopHarness.create(processes: processes);
+  final driver =
+      harness.container.read(channelDriverProvider) as FakeChannelDriver;
+  driver
+    ..accessibilityConnected = true
+    ..overlayAllowed = true;
+  final repository = await harness.container.read(
+    workspaceRepositoryProvider.future,
+  );
+  await repository.saveEnvironment(
+    RuntimeEnvironment(
+      phase: EnvironmentPhase.ready,
+      rootPath: repository.filesystem.layout.rootfs,
+      revision: 'fixture',
+    ),
+  );
+  final assistants = await harness.container.read(
+    assistantRepositoryProvider.future,
+  );
+  final assistant = await assistants.ensureDefault();
+  final chats = await harness.container.read(
+    conversationRepositoryProvider.future,
+  );
+  final chat = await chats.createConversation(assistantId: assistant.id);
+  final workspace = (await repository.get(chat.workspaceId!))!;
+  await File('${workspace.rootPath}/note.txt').writeAsString('hello phase\n');
+  await harness.controller().openConversation(chat.id);
+  harness.onConfirmation = (_) async => ToolDecision.approved;
+  return (harness: harness, driver: driver);
+}
+
+/// 提供自包含的 `rg` 测试替身，避免测试隐式依赖宿主机 `/usr/bin/rg`（CI 镜像未预装 ripgrep）。
+Future<Directory> _createRgFixtureBin() async {
+  final bin = await Directory.systemTemp.createTemp('phase_rg_fixture_');
+  await File('${bin.path}/rg.files')
+      .writeAsBytes([...utf8.encode('note.txt'), 0]);
+  await File('${bin.path}/rg.grep').writeAsString(
+    '${jsonEncode({
+      'type': 'match',
+      'data': {
+        'path': {'text': 'note.txt'},
+        'lines': {'text': 'hello phase\n'},
+        'line_number': 1,
+      },
+    })}\n',
+  );
+  final script = File('${bin.path}/rg');
+  await script.writeAsString(
+    '#!/bin/sh\n'
+    '[ -f note.txt ] || exit 2\n'
+    'printf "%s\\n" "\$*" >> "\$0.calls"\n'
+    'for arg in "\$@"; do\n'
+    '  if [ "\$arg" = "--files" ]; then\n'
+    '    cat "\$0.files"\n'
+    '    exit 0\n'
+    '  fi\n'
+    'done\n'
+    'cat "\$0.grep"\n',
+  );
+  final chmod = await Process.run('chmod', ['+x', script.path]);
+  if (chmod.exitCode != 0) {
+    throw ProcessException(
+      'chmod',
+      ['+x', script.path],
+      '${chmod.stderr}',
+      chmod.exitCode,
+    );
+  }
+  return bin;
 }
