@@ -19,7 +19,9 @@ Future<ToolLoopHarness> longConversation() async {
   final h = await ToolLoopHarness.create(
     registry: ToolRegistry([]),
     models: const [
-      ProfileModel(id: 'model-a', contextWindow: 16500, maxOutputTokens: 1000),
+      // 工具 Schema 新增 description 与运行态提示扩展后，18000 窗口保证第 2 轮低于
+      // 0.8 触发线、第 3 轮落在触发线与预算上限之间。
+      ProfileModel(id: 'model-a', contextWindow: 18000, maxOutputTokens: 1000),
     ],
   );
   h.provider.turns.addAll([textTurn('old ' * 1900), textTurn('recent ' * 320)]);

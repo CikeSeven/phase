@@ -28,6 +28,7 @@ import 'package:phase/features/chat/conversation_drawer.dart';
 import 'package:phase/features/chat/qiaoyue_thread_rail.dart';
 import 'package:phase/features/chat/tool_confirmation_host.dart';
 import 'package:phase/features/chat/tool_confirmation_sheet.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/features/execution/execution_controller.dart';
@@ -41,6 +42,7 @@ import 'package:phase/features/tools/tool_permission_rules_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_channel_driver.dart';
+import '../../support/fake_command_channel_driver.dart';
 
 class _TestSetupApi extends ExecutionSetupApi {
   final opened = <PermissionScreen>[];
@@ -202,17 +204,20 @@ void main() {
         await settings.writeExecutionScope(const ExecutionScope());
         final api = _TestSetupApi();
         final driver = FakeChannelDriver();
+        final commandDriver = FakeCommandChannelDriver();
         final container = ProviderContainer(
           overrides: [
             sharedPreferencesProvider.overrideWith((_) => prefs),
             settingsStorageProvider.overrideWith((_) => settings),
             executionSetupApiProvider.overrideWith((_) => api),
             channelDriverProvider.overrideWith((_) => driver),
+            commandChannelDriverProvider.overrideWith((_) => commandDriver),
           ],
         );
         addTearDown(() async {
           container.dispose();
           await driver.dispose();
+          await commandDriver.dispose();
         });
 
         await tester.pumpWidget(
@@ -227,7 +232,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        await tester.tap(find.text('去授权'));
+        await tester.tap(find.text('授权无障碍'));
         // 含循环呼吸光晕，使用有限帧推进避免无限动画等待超时。
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 450));
