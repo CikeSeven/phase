@@ -1084,7 +1084,8 @@ void main() {
         find.byKey(const ValueKey('chat-agent-mode')),
       );
       final usageRect = tester.getRect(usage);
-      expect(usageRect.left, greaterThanOrEqualTo(modeRect.right));
+      // 模式与圆环紧邻，可见间距只由模式尾内边距与圆环触区留白构成。
+      expect(usageRect.left, closeTo(modeRect.right, .01));
       expect(usageRect.center.dy, closeTo(modeRect.center.dy, 2));
       expect(
         usageRect.top,
