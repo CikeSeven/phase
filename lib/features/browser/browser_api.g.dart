@@ -113,6 +113,10 @@ int _deepHash(Object? value) {
 
 enum BrowserNavigationDirection { url, back, forward, reload }
 
+enum BrowserScrollDirection { down, up, top, bottom }
+
+enum BrowserConsoleLevel { all, warn, error }
+
 class BrowserTabInfo {
   BrowserTabInfo({
     required this.tabId,
@@ -417,6 +421,171 @@ class BrowserSnapshot {
   }
 }
 
+class BrowserConsoleEntry {
+  BrowserConsoleEntry({
+    required this.level,
+    required this.message,
+    this.source,
+    this.lineNumber,
+    required this.timestampMs,
+  });
+
+  String level;
+
+  String message;
+
+  String? source;
+
+  int? lineNumber;
+
+  int timestampMs;
+
+  List<Object?> _toList() {
+    return <Object?>[level, message, source, lineNumber, timestampMs];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserConsoleEntry decode(Object result) {
+    result as List<Object?>;
+    return BrowserConsoleEntry(
+      level: result[0]! as String,
+      message: result[1]! as String,
+      source: result[2] as String?,
+      lineNumber: result[3] as int?,
+      timestampMs: result[4]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserConsoleEntry || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(level, other.level) &&
+        _deepEquals(message, other.message) &&
+        _deepEquals(source, other.source) &&
+        _deepEquals(lineNumber, other.lineNumber) &&
+        _deepEquals(timestampMs, other.timestampMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserConsoleEntry(level: $level, message: $message, source: $source, lineNumber: $lineNumber, timestampMs: $timestampMs)';
+  }
+}
+
+/// 归一化操作坐标与目标元信息（0.0–1.0 视口比例），供右侧工作台可视化叠加层直接渲染。
+class BrowserActionAnchor {
+  BrowserActionAnchor({
+    this.normX,
+    this.normY,
+    this.normRectX,
+    this.normRectY,
+    this.normRectW,
+    this.normRectH,
+    this.normEndX,
+    this.normEndY,
+    this.targetName,
+    this.isPassword = false,
+  });
+
+  double? normX;
+
+  double? normY;
+
+  double? normRectX;
+
+  double? normRectY;
+
+  double? normRectW;
+
+  double? normRectH;
+
+  double? normEndX;
+
+  double? normEndY;
+
+  String? targetName;
+
+  bool isPassword;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      normX,
+      normY,
+      normRectX,
+      normRectY,
+      normRectW,
+      normRectH,
+      normEndX,
+      normEndY,
+      targetName,
+      isPassword,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserActionAnchor decode(Object result) {
+    result as List<Object?>;
+    return BrowserActionAnchor(
+      normX: result[0] as double?,
+      normY: result[1] as double?,
+      normRectX: result[2] as double?,
+      normRectY: result[3] as double?,
+      normRectW: result[4] as double?,
+      normRectH: result[5] as double?,
+      normEndX: result[6] as double?,
+      normEndY: result[7] as double?,
+      targetName: result[8] as String?,
+      isPassword: result[9]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserActionAnchor || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(normX, other.normX) &&
+        _deepEquals(normY, other.normY) &&
+        _deepEquals(normRectX, other.normRectX) &&
+        _deepEquals(normRectY, other.normRectY) &&
+        _deepEquals(normRectW, other.normRectW) &&
+        _deepEquals(normRectH, other.normRectH) &&
+        _deepEquals(normEndX, other.normEndX) &&
+        _deepEquals(normEndY, other.normEndY) &&
+        _deepEquals(targetName, other.targetName) &&
+        _deepEquals(isPassword, other.isPassword);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserActionAnchor(normX: $normX, normY: $normY, normRectX: $normRectX, normRectY: $normRectY, normRectW: $normRectW, normRectH: $normRectH, normEndX: $normEndX, normEndY: $normEndY, targetName: $targetName, isPassword: $isPassword)';
+  }
+}
+
 class BrowserNavigateRequest {
   BrowserNavigateRequest({
     required this.ownerId,
@@ -605,6 +774,405 @@ class BrowserScreenshotRequest {
   }
 }
 
+class BrowserClickRequest {
+  BrowserClickRequest({
+    required this.ownerId,
+    this.tabId,
+    this.ref,
+    this.x,
+    this.y,
+    this.timeoutMs = 15000,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  String? ref;
+
+  double? x;
+
+  double? y;
+
+  int timeoutMs;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, ref, x, y, timeoutMs];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserClickRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserClickRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      ref: result[2] as String?,
+      x: result[3] as double?,
+      y: result[4] as double?,
+      timeoutMs: result[5]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserClickRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(ref, other.ref) &&
+        _deepEquals(x, other.x) &&
+        _deepEquals(y, other.y) &&
+        _deepEquals(timeoutMs, other.timeoutMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserClickRequest(ownerId: $ownerId, tabId: $tabId, ref: $ref, x: $x, y: $y, timeoutMs: $timeoutMs)';
+  }
+}
+
+class BrowserTypeRequest {
+  BrowserTypeRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.ref,
+    required this.text,
+    this.clear = true,
+    this.submit = false,
+    this.timeoutMs = 15000,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  String ref;
+
+  String text;
+
+  bool clear;
+
+  bool submit;
+
+  int timeoutMs;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, ref, text, clear, submit, timeoutMs];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserTypeRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserTypeRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      ref: result[2]! as String,
+      text: result[3]! as String,
+      clear: result[4]! as bool,
+      submit: result[5]! as bool,
+      timeoutMs: result[6]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserTypeRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(ref, other.ref) &&
+        _deepEquals(text, other.text) &&
+        _deepEquals(clear, other.clear) &&
+        _deepEquals(submit, other.submit) &&
+        _deepEquals(timeoutMs, other.timeoutMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserTypeRequest(ownerId: $ownerId, tabId: $tabId, ref: $ref, text: $text, clear: $clear, submit: $submit, timeoutMs: $timeoutMs)';
+  }
+}
+
+class BrowserSelectRequest {
+  BrowserSelectRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.ref,
+    this.value,
+    this.label,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  String ref;
+
+  String? value;
+
+  String? label;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, ref, value, label];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserSelectRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserSelectRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      ref: result[2]! as String,
+      value: result[3] as String?,
+      label: result[4] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserSelectRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(ref, other.ref) &&
+        _deepEquals(value, other.value) &&
+        _deepEquals(label, other.label);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserSelectRequest(ownerId: $ownerId, tabId: $tabId, ref: $ref, value: $value, label: $label)';
+  }
+}
+
+class BrowserScrollRequest {
+  BrowserScrollRequest({
+    required this.ownerId,
+    this.tabId,
+    this.direction = BrowserScrollDirection.down,
+    this.deltaY,
+    this.ref,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  BrowserScrollDirection direction;
+
+  int? deltaY;
+
+  String? ref;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, direction, deltaY, ref];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserScrollRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserScrollRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      direction: result[2]! as BrowserScrollDirection,
+      deltaY: result[3] as int?,
+      ref: result[4] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserScrollRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(direction, other.direction) &&
+        _deepEquals(deltaY, other.deltaY) &&
+        _deepEquals(ref, other.ref);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserScrollRequest(ownerId: $ownerId, tabId: $tabId, direction: $direction, deltaY: $deltaY, ref: $ref)';
+  }
+}
+
+class BrowserWaitRequest {
+  BrowserWaitRequest({
+    required this.ownerId,
+    this.tabId,
+    this.ms,
+    this.text,
+    this.selector,
+    this.timeoutMs = 10000,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  int? ms;
+
+  String? text;
+
+  String? selector;
+
+  int timeoutMs;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, ms, text, selector, timeoutMs];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserWaitRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserWaitRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      ms: result[2] as int?,
+      text: result[3] as String?,
+      selector: result[4] as String?,
+      timeoutMs: result[5]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserWaitRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(ms, other.ms) &&
+        _deepEquals(text, other.text) &&
+        _deepEquals(selector, other.selector) &&
+        _deepEquals(timeoutMs, other.timeoutMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserWaitRequest(ownerId: $ownerId, tabId: $tabId, ms: $ms, text: $text, selector: $selector, timeoutMs: $timeoutMs)';
+  }
+}
+
+class BrowserConsoleRequest {
+  BrowserConsoleRequest({
+    required this.ownerId,
+    this.tabId,
+    this.level = BrowserConsoleLevel.all,
+    this.limit = 30,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  BrowserConsoleLevel level;
+
+  int limit;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, level, limit];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserConsoleRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserConsoleRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      level: result[2]! as BrowserConsoleLevel,
+      limit: result[3]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserConsoleRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(level, other.level) &&
+        _deepEquals(limit, other.limit);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserConsoleRequest(ownerId: $ownerId, tabId: $tabId, level: $level, limit: $limit)';
+  }
+}
+
 class BrowserCloseRequest {
   BrowserCloseRequest({
     required this.ownerId,
@@ -669,6 +1237,20 @@ class BrowserResult {
     this.screenshotWidth,
     this.screenshotHeight,
     this.closedCount,
+    this.navigated,
+    this.anchor,
+    this.selectedValue,
+    this.selectedLabel,
+    this.scrollY,
+    this.scrollHeight,
+    this.viewportHeight,
+    this.movedPx,
+    this.atTop,
+    this.atBottom,
+    this.matchedCondition,
+    this.waitedMs,
+    this.consoleEntries = const [],
+    this.totalConsoleEntries,
     this.errorCode,
     this.errorMessage,
   });
@@ -689,6 +1271,34 @@ class BrowserResult {
 
   int? closedCount;
 
+  bool? navigated;
+
+  BrowserActionAnchor? anchor;
+
+  String? selectedValue;
+
+  String? selectedLabel;
+
+  int? scrollY;
+
+  int? scrollHeight;
+
+  int? viewportHeight;
+
+  int? movedPx;
+
+  bool? atTop;
+
+  bool? atBottom;
+
+  String? matchedCondition;
+
+  int? waitedMs;
+
+  List<BrowserConsoleEntry> consoleEntries;
+
+  int? totalConsoleEntries;
+
   String? errorCode;
 
   String? errorMessage;
@@ -703,6 +1313,20 @@ class BrowserResult {
       screenshotWidth,
       screenshotHeight,
       closedCount,
+      navigated,
+      anchor,
+      selectedValue,
+      selectedLabel,
+      scrollY,
+      scrollHeight,
+      viewportHeight,
+      movedPx,
+      atTop,
+      atBottom,
+      matchedCondition,
+      waitedMs,
+      consoleEntries,
+      totalConsoleEntries,
       errorCode,
       errorMessage,
     ];
@@ -723,8 +1347,23 @@ class BrowserResult {
       screenshotWidth: result[5] as int?,
       screenshotHeight: result[6] as int?,
       closedCount: result[7] as int?,
-      errorCode: result[8] as String?,
-      errorMessage: result[9] as String?,
+      navigated: result[8] as bool?,
+      anchor: result[9] as BrowserActionAnchor?,
+      selectedValue: result[10] as String?,
+      selectedLabel: result[11] as String?,
+      scrollY: result[12] as int?,
+      scrollHeight: result[13] as int?,
+      viewportHeight: result[14] as int?,
+      movedPx: result[15] as int?,
+      atTop: result[16] as bool?,
+      atBottom: result[17] as bool?,
+      matchedCondition: result[18] as String?,
+      waitedMs: result[19] as int?,
+      consoleEntries: (result[20]! as List<Object?>)
+          .cast<BrowserConsoleEntry>(),
+      totalConsoleEntries: result[21] as int?,
+      errorCode: result[22] as String?,
+      errorMessage: result[23] as String?,
     );
   }
 
@@ -745,6 +1384,20 @@ class BrowserResult {
         _deepEquals(screenshotWidth, other.screenshotWidth) &&
         _deepEquals(screenshotHeight, other.screenshotHeight) &&
         _deepEquals(closedCount, other.closedCount) &&
+        _deepEquals(navigated, other.navigated) &&
+        _deepEquals(anchor, other.anchor) &&
+        _deepEquals(selectedValue, other.selectedValue) &&
+        _deepEquals(selectedLabel, other.selectedLabel) &&
+        _deepEquals(scrollY, other.scrollY) &&
+        _deepEquals(scrollHeight, other.scrollHeight) &&
+        _deepEquals(viewportHeight, other.viewportHeight) &&
+        _deepEquals(movedPx, other.movedPx) &&
+        _deepEquals(atTop, other.atTop) &&
+        _deepEquals(atBottom, other.atBottom) &&
+        _deepEquals(matchedCondition, other.matchedCondition) &&
+        _deepEquals(waitedMs, other.waitedMs) &&
+        _deepEquals(consoleEntries, other.consoleEntries) &&
+        _deepEquals(totalConsoleEntries, other.totalConsoleEntries) &&
         _deepEquals(errorCode, other.errorCode) &&
         _deepEquals(errorMessage, other.errorMessage);
   }
@@ -755,7 +1408,7 @@ class BrowserResult {
 
   @override
   String toString() {
-    return 'BrowserResult(ok: $ok, tab: $tab, tabs: $tabs, snapshot: $snapshot, screenshotPath: $screenshotPath, screenshotWidth: $screenshotWidth, screenshotHeight: $screenshotHeight, closedCount: $closedCount, errorCode: $errorCode, errorMessage: $errorMessage)';
+    return 'BrowserResult(ok: $ok, tab: $tab, tabs: $tabs, snapshot: $snapshot, screenshotPath: $screenshotPath, screenshotWidth: $screenshotWidth, screenshotHeight: $screenshotHeight, closedCount: $closedCount, navigated: $navigated, anchor: $anchor, selectedValue: $selectedValue, selectedLabel: $selectedLabel, scrollY: $scrollY, scrollHeight: $scrollHeight, viewportHeight: $viewportHeight, movedPx: $movedPx, atTop: $atTop, atBottom: $atBottom, matchedCondition: $matchedCondition, waitedMs: $waitedMs, consoleEntries: $consoleEntries, totalConsoleEntries: $totalConsoleEntries, errorCode: $errorCode, errorMessage: $errorMessage)';
   }
 }
 
@@ -869,35 +1522,65 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is BrowserNavigationDirection) {
       buffer.putUint8(129);
       writeValue(buffer, value.index);
-    } else if (value is BrowserTabInfo) {
+    } else if (value is BrowserScrollDirection) {
       buffer.putUint8(130);
-      writeValue(buffer, value.encode());
-    } else if (value is BrowserInteractiveElement) {
+      writeValue(buffer, value.index);
+    } else if (value is BrowserConsoleLevel) {
       buffer.putUint8(131);
-      writeValue(buffer, value.encode());
-    } else if (value is BrowserSnapshot) {
+      writeValue(buffer, value.index);
+    } else if (value is BrowserTabInfo) {
       buffer.putUint8(132);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserNavigateRequest) {
+    } else if (value is BrowserInteractiveElement) {
       buffer.putUint8(133);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserSnapshotRequest) {
+    } else if (value is BrowserSnapshot) {
       buffer.putUint8(134);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserScreenshotRequest) {
+    } else if (value is BrowserConsoleEntry) {
       buffer.putUint8(135);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserCloseRequest) {
+    } else if (value is BrowserActionAnchor) {
       buffer.putUint8(136);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserResult) {
+    } else if (value is BrowserNavigateRequest) {
       buffer.putUint8(137);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserCreateTabRequest) {
+    } else if (value is BrowserSnapshotRequest) {
       buffer.putUint8(138);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserTabActionRequest) {
+    } else if (value is BrowserScreenshotRequest) {
       buffer.putUint8(139);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserClickRequest) {
+      buffer.putUint8(140);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserTypeRequest) {
+      buffer.putUint8(141);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserSelectRequest) {
+      buffer.putUint8(142);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserScrollRequest) {
+      buffer.putUint8(143);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserWaitRequest) {
+      buffer.putUint8(144);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserConsoleRequest) {
+      buffer.putUint8(145);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserCloseRequest) {
+      buffer.putUint8(146);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserResult) {
+      buffer.putUint8(147);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserCreateTabRequest) {
+      buffer.putUint8(148);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserTabActionRequest) {
+      buffer.putUint8(149);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -911,24 +1594,46 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : BrowserNavigationDirection.values[value];
       case 130:
-        return BrowserTabInfo.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : BrowserScrollDirection.values[value];
       case 131:
-        return BrowserInteractiveElement.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : BrowserConsoleLevel.values[value];
       case 132:
-        return BrowserSnapshot.decode(readValue(buffer)!);
+        return BrowserTabInfo.decode(readValue(buffer)!);
       case 133:
-        return BrowserNavigateRequest.decode(readValue(buffer)!);
+        return BrowserInteractiveElement.decode(readValue(buffer)!);
       case 134:
-        return BrowserSnapshotRequest.decode(readValue(buffer)!);
+        return BrowserSnapshot.decode(readValue(buffer)!);
       case 135:
-        return BrowserScreenshotRequest.decode(readValue(buffer)!);
+        return BrowserConsoleEntry.decode(readValue(buffer)!);
       case 136:
-        return BrowserCloseRequest.decode(readValue(buffer)!);
+        return BrowserActionAnchor.decode(readValue(buffer)!);
       case 137:
-        return BrowserResult.decode(readValue(buffer)!);
+        return BrowserNavigateRequest.decode(readValue(buffer)!);
       case 138:
-        return BrowserCreateTabRequest.decode(readValue(buffer)!);
+        return BrowserSnapshotRequest.decode(readValue(buffer)!);
       case 139:
+        return BrowserScreenshotRequest.decode(readValue(buffer)!);
+      case 140:
+        return BrowserClickRequest.decode(readValue(buffer)!);
+      case 141:
+        return BrowserTypeRequest.decode(readValue(buffer)!);
+      case 142:
+        return BrowserSelectRequest.decode(readValue(buffer)!);
+      case 143:
+        return BrowserScrollRequest.decode(readValue(buffer)!);
+      case 144:
+        return BrowserWaitRequest.decode(readValue(buffer)!);
+      case 145:
+        return BrowserConsoleRequest.decode(readValue(buffer)!);
+      case 146:
+        return BrowserCloseRequest.decode(readValue(buffer)!);
+      case 147:
+        return BrowserResult.decode(readValue(buffer)!);
+      case 148:
+        return BrowserCreateTabRequest.decode(readValue(buffer)!);
+      case 149:
         return BrowserTabActionRequest.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -998,6 +1703,132 @@ class BrowserHostApi {
   Future<BrowserResult> screenshot(BrowserScreenshotRequest request) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.phase.BrowserHostApi.screenshot$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> click(BrowserClickRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.click$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> type(BrowserTypeRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.type$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> select(BrowserSelectRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.select$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> scroll(BrowserScrollRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.scroll$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> wait(BrowserWaitRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.wait$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> console(BrowserConsoleRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.console$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,

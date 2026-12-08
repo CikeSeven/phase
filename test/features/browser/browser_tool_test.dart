@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/permission_mode.dart';
+import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_permission.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/models/tool_source.dart';
@@ -11,6 +12,7 @@ import 'package:phase/features/browser/browser_api.g.dart';
 import 'package:phase/features/browser/browser_driver.dart';
 import 'package:phase/features/browser/browser_tool.dart';
 import 'package:phase/features/tools/tool.dart';
+import 'package:phase/features/tools/tool_permission_grants.dart';
 import 'package:phase/features/tools/tool_permission_policy.dart';
 
 void main() {
@@ -443,18 +445,347 @@ void main() {
       );
       expect(allowed.policy, ToolPolicy.allow);
     });
+
+    test('交互动作 click/type/select/scroll 与只读动作 wait/console 主流程与脱敏验证', () async {
+      final tool = BrowserTool(() => driver);
+
+      // 1. click（按 ref）
+      driver.nextClick = BrowserResult(
+        ok: true,
+        tab: BrowserTabInfo(
+          tabId: 'tab_1',
+          url: 'https://example.com/result',
+          title: '结果页',
+          active: true,
+          canGoBack: true,
+          canGoForward: false,
+          loading: false,
+        ),
+        navigated: true,
+        anchor: BrowserActionAnchor(normX: 0.5, normY: 0.4, targetName: '检索'),
+      );
+      final clickOut = await tool.execute(
+        const {'action': 'click', 'ref': 'e3'},
+        makeContext(),
+        RunCancellation(),
+      );
+      expect(clickOut.ok, isTrue);
+      expect(driver.lastClickRequest?.ref, 'e3');
+      final clickJson = jsonDecode(clickOut.content) as Map<String, dynamic>;
+      expect(clickJson['navigated'], isTrue);
+      expect(clickJson['targetName'], '检索');
+
+      // 2. type（密码框绝不在回执或描述中泄漏明文）
+      driver.nextType = BrowserResult(
+        ok: true,
+        tab: BrowserTabInfo(
+          tabId: 'tab_1',
+          url: 'https://example.com/login',
+          title: '登录',
+          active: true,
+          canGoBack: false,
+          canGoForward: false,
+          loading: false,
+        ),
+        navigated: false,
+        anchor: BrowserActionAnchor(
+          normX: 0.4,
+          normY: 0.3,
+          targetName: '登录密码',
+          isPassword: true,
+        ),
+      );
+      const secretPwd = 'MyUltraSecret#99';
+      expect(
+        tool.describeAction(const {
+          'action': 'type',
+          'ref': 'e2',
+          'text': secretPwd,
+          'submit': true,
+        }),
+        isNot(contains(secretPwd)),
+      );
+      final typeOut = await tool.execute(
+        const {
+          'action': 'type',
+          'ref': 'e2',
+          'text': secretPwd,
+          'submit': true,
+        },
+        makeContext(),
+        RunCancellation(),
+      );
+      expect(typeOut.ok, isTrue);
+      expect(typeOut.content, isNot(contains(secretPwd)));
+      final typeJson = jsonDecode(typeOut.content) as Map<String, dynamic>;
+      expect(typeJson['isPassword'], isTrue);
+      expect(typeJson['length'], secretPwd.length);
+      expect(typeJson['submitted'], isTrue);
+
+      // 3. select
+      driver.nextSelect = BrowserResult(
+        ok: true,
+        selectedValue: 'zh',
+        selectedLabel: '简体中文',
+      );
+      final selectOut = await tool.execute(
+        const {'action': 'select', 'ref': 'e5', 'label': '简体中文'},
+        makeContext(),
+        RunCancellation(),
+      );
+      expect(selectOut.ok, isTrue);
+      expect(driver.lastSelectRequest?.label, '简体中文');
+      final selectJson = jsonDecode(selectOut.content) as Map<String, dynamic>;
+      expect(selectJson['selectedValue'], 'zh');
+      expect(selectJson['selectedLabel'], '简体中文');
+
+      // 4. scroll
+      driver.nextScroll = BrowserResult(
+        ok: true,
+        scrollY: 640,
+        scrollHeight: 2400,
+        viewportHeight: 800,
+        movedPx: 640,
+        atTop: false,
+        atBottom: false,
+      );
+      final scrollOut = await tool.execute(
+        const {'action': 'scroll', 'direction': 'down'},
+        makeContext(),
+        RunCancellation(),
+      );
+      expect(scrollOut.ok, isTrue);
+      expect(driver.lastScrollRequest?.direction, BrowserScrollDirection.down);
+      final scrollJson = jsonDecode(scrollOut.content) as Map<String, dynamic>;
+      expect(scrollJson['movedPx'], 640);
+
+      // 5. wait
+      driver.nextWait = BrowserResult(
+        ok: true,
+        matchedCondition: 'text',
+        waitedMs: 420,
+      );
+      final waitOut = await tool.execute(
+        const {'action': 'wait', 'text': '加载完成', 'timeoutMs': 5000},
+        makeContext(),
+        RunCancellation(),
+      );
+      expect(waitOut.ok, isTrue);
+      expect(driver.lastWaitRequest?.text, '加载完成');
+      final waitJson = jsonDecode(waitOut.content) as Map<String, dynamic>;
+      expect(waitJson['matchedCondition'], 'text');
+      expect(waitJson['waitedMs'], 420);
+
+      // 6. console
+      driver.nextConsole = BrowserResult(
+        ok: true,
+        totalConsoleEntries: 2,
+        consoleEntries: [
+          BrowserConsoleEntry(
+            level: 'error',
+            message: 'TypeError: x is null',
+            source: 'https://example.com/app.js',
+            lineNumber: 42,
+            timestampMs: 1700000000000,
+          ),
+        ],
+      );
+      final consoleOut = await tool.execute(
+        const {'action': 'console', 'level': 'error', 'limit': 10},
+        makeContext(),
+        RunCancellation(),
+      );
+      expect(consoleOut.ok, isTrue);
+      expect(driver.lastConsoleRequest?.level, BrowserConsoleLevel.error);
+      expect(driver.lastConsoleRequest?.limit, 10);
+      final consoleJson =
+          jsonDecode(consoleOut.content) as Map<String, dynamic>;
+      expect((consoleJson['entries'] as List).length, 1);
+      expect((consoleJson['entries'] as List).first['level'], 'error');
+    });
+
+    test('新交互动作参数校验覆盖非法组合与越界值', () {
+      final tool = BrowserTool(() => driver);
+      expect(tool.validateArguments(const {'action': 'click'}), isNotNull);
+      expect(
+        tool.validateArguments(const {
+          'action': 'click',
+          'ref': 'e1',
+          'x': 10,
+          'y': 20,
+        }),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {'action': 'click', 'x': 10}),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {'action': 'type', 'ref': 'e1'}),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {'action': 'select', 'ref': 'e1'}),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {
+          'action': 'select',
+          'ref': 'e1',
+          'value': 'a',
+          'label': 'A',
+        }),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {'action': 'scroll', 'direction': 'left'}),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {'action': 'scroll', 'deltaY': 99999}),
+        isNotNull,
+      );
+      expect(tool.validateArguments(const {'action': 'wait'}), isNotNull);
+      expect(
+        tool.validateArguments(const {
+          'action': 'wait',
+          'ms': 500,
+          'text': 'hi',
+        }),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {'action': 'console', 'level': 'verbose'}),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {'action': 'console', 'limit': 0}),
+        isNotNull,
+      );
+    });
+
+    test('wait/console 在审批模式默认放行，交互动作支持本轮浏览器范围临时授权', () {
+      final tool = BrowserTool(() => driver);
+
+      for (final readArgs in const [
+        {'action': 'wait', 'ms': 200},
+        {'action': 'console', 'level': 'error'},
+      ]) {
+        final d = evaluateToolPermission(
+          mode: PermissionMode.basic,
+          tool: tool,
+          arguments: readArgs,
+          snapshotPolicy: ToolPolicy.ask,
+        );
+        expect(d.policy, ToolPolicy.allow);
+      }
+
+      final navDecision = evaluateToolPermission(
+        mode: PermissionMode.basic,
+        tool: tool,
+        arguments: const {'action': 'navigate', 'url': 'https://example.com'},
+        snapshotPolicy: ToolPolicy.ask,
+      );
+      expect(navDecision.policy, ToolPolicy.ask);
+      expect(navDecision.request.approvalCategory, browserOperationsPolicyKey);
+      expect(navDecision.canApproveForRun, isTrue);
+
+      final clickDecision = evaluateToolPermission(
+        mode: PermissionMode.basic,
+        tool: tool,
+        arguments: const {'action': 'click', 'ref': 'e1'},
+        snapshotPolicy: ToolPolicy.ask,
+      );
+      expect(clickDecision.policy, ToolPolicy.ask);
+      expect(
+        clickDecision.request.approvalCategory,
+        browserOperationsPolicyKey,
+      );
+      expect(clickDecision.canApproveForRun, isTrue);
+
+      // 发放一次本轮浏览器授权后，同轮后续 click/type/scroll 均直接命中该授权
+      final grants = ToolPermissionGrants();
+      final cancellation = RunCancellation();
+      grants.bind('run-1', cancellation);
+      final registry = ToolRegistry([tool]);
+      final navRecord = ToolCallRecord(
+        id: 'tc-nav',
+        runId: 'run-1',
+        assistantMessageId: 'msg-1',
+        toolName: 'browser',
+        arguments: const {'action': 'navigate', 'url': 'https://example.com'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.ask,
+        status: ToolCallStatus.awaitingConfirmation,
+        createdAt: DateTime(2026, 12, 8),
+      );
+      grants.issue(
+        record: navRecord,
+        tool: tool,
+        decision: navDecision,
+        scope: PermissionGrantScope.run,
+        rulesRevision: 'rev-1',
+        registry: registry,
+        enabledTools: const {'browser'},
+      );
+
+      final clickRecord = ToolCallRecord(
+        id: 'tc-click',
+        runId: 'run-1',
+        assistantMessageId: 'msg-1',
+        toolName: 'browser',
+        arguments: const {'action': 'click', 'ref': 'e1'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.ask,
+        status: ToolCallStatus.awaitingConfirmation,
+        createdAt: DateTime(2026, 12, 8),
+      );
+      final matched = grants.find(
+        record: clickRecord,
+        tool: tool,
+        decision: clickDecision,
+        rulesRevision: 'rev-1',
+      );
+      expect(matched, isNotNull);
+      expect(matched!.scope, PermissionGrantScope.run);
+      expect(matched.approvalCategory, browserOperationsPolicyKey);
+
+      // 运行取消后，本轮临时授权自动失效
+      cancellation.cancel();
+      expect(
+        grants.find(
+          record: clickRecord,
+          tool: tool,
+          decision: clickDecision,
+          rulesRevision: 'rev-1',
+        ),
+        isNull,
+      );
+    });
   });
 }
 
 class _FakeBrowserDriver implements BrowserDriver {
   BrowserNavigateRequest? lastNavigateRequest;
   BrowserSnapshotRequest? lastSnapshotRequest;
+  BrowserClickRequest? lastClickRequest;
+  BrowserTypeRequest? lastTypeRequest;
+  BrowserSelectRequest? lastSelectRequest;
+  BrowserScrollRequest? lastScrollRequest;
+  BrowserWaitRequest? lastWaitRequest;
+  BrowserConsoleRequest? lastConsoleRequest;
   BrowserCloseRequest? lastCloseRequest;
   int screenshotCallCount = 0;
 
   BrowserResult nextNavigate = BrowserResult(ok: true);
   BrowserResult nextSnapshot = BrowserResult(ok: true);
   BrowserResult nextScreenshot = BrowserResult(ok: true);
+  BrowserResult nextClick = BrowserResult(ok: true);
+  BrowserResult nextType = BrowserResult(ok: true);
+  BrowserResult nextSelect = BrowserResult(ok: true);
+  BrowserResult nextScroll = BrowserResult(ok: true);
+  BrowserResult nextWait = BrowserResult(ok: true);
+  BrowserResult nextConsole = BrowserResult(ok: true);
   BrowserResult nextTabs = BrowserResult(ok: true);
   BrowserResult nextClose = BrowserResult(ok: true);
 
@@ -489,6 +820,62 @@ class _FakeBrowserDriver implements BrowserDriver {
     cancellation.throwIfCancelled();
     screenshotCallCount++;
     return nextScreenshot;
+  }
+
+  @override
+  Future<BrowserResult> click(
+    BrowserClickRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    lastClickRequest = request;
+    return nextClick;
+  }
+
+  @override
+  Future<BrowserResult> type(
+    BrowserTypeRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    lastTypeRequest = request;
+    return nextType;
+  }
+
+  @override
+  Future<BrowserResult> select(
+    BrowserSelectRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    lastSelectRequest = request;
+    return nextSelect;
+  }
+
+  @override
+  Future<BrowserResult> scroll(
+    BrowserScrollRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    lastScrollRequest = request;
+    return nextScroll;
+  }
+
+  @override
+  Future<BrowserResult> wait(
+    BrowserWaitRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    lastWaitRequest = request;
+    return nextWait;
+  }
+
+  @override
+  Future<BrowserResult> console(BrowserConsoleRequest request) async {
+    lastConsoleRequest = request;
+    return nextConsole;
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../tools/tool.dart';
@@ -29,7 +30,10 @@ class WorkbenchController extends _$WorkbenchController
 
   StreamSubscription<BrowserDriverEvent>? _eventSub;
   final Map<String, Completer<bool>> _takeoverGates = {};
+  final Map<String, Timer> _cueFadeTimers = {};
   final Map<String, Timer> _cueClearTimers = {};
+  final Map<String, WorkbenchStepMarker> _lastMarkers = {};
+  final Map<String, bool> _stepUsedAutoLabel = {};
   final Map<String, String> _localBindTargets = {};
   int _localTabSeq = 1;
   int _stepSeq = 1;
@@ -42,16 +46,27 @@ class WorkbenchController extends _$WorkbenchController
     ref.onDispose(() {
       unawaited(_eventSub?.cancel());
       _eventSub = null;
+      for (final timer in _cueFadeTimers.values) {
+        timer.cancel();
+      }
+      _cueFadeTimers.clear();
       for (final timer in _cueClearTimers.values) {
         timer.cancel();
       }
       _cueClearTimers.clear();
+      _lastMarkers.clear();
+      _stepUsedAutoLabel.clear();
       for (final gate in _takeoverGates.values) {
         if (!gate.isCompleted) gate.complete(false);
       }
       _takeoverGates.clear();
     });
     return const {};
+  }
+
+  void _cancelCueTimers(String ownerId) {
+    _cueFadeTimers.remove(ownerId)?.cancel();
+    _cueClearTimers.remove(ownerId)?.cancel();
   }
 
   OwnerWorkbenchState stateFor(String ownerId) =>
@@ -327,6 +342,10 @@ class WorkbenchController extends _$WorkbenchController
       }
     }
     final closingAgentTab = current.agentTabId == tabId;
+    if (closingAgentTab) {
+      _cancelCueTimers(ownerId);
+      _lastMarkers.remove(ownerId);
+    }
     _updateOwner(
       ownerId,
       (c) => c.copyWith(
@@ -543,6 +562,8 @@ class WorkbenchController extends _$WorkbenchController
 
   /// 用户点击「接管操作」：立即暂停相月，解除网页屏蔽，允许用户直接触控操作。
   void takeOver(String ownerId, {String? prompt}) {
+    _cancelCueTimers(ownerId);
+    _lastMarkers.remove(ownerId);
     final current = stateFor(ownerId);
     final gate = _takeoverGates[ownerId];
     if (gate == null || gate.isCompleted) {
@@ -592,7 +613,9 @@ class WorkbenchController extends _$WorkbenchController
 
   /// 会话运行结束或停止时收口相月操作态（保留标签内容供用户继续浏览）。
   void endAgentSession(String ownerId) {
-    _cueClearTimers.remove(ownerId)?.cancel();
+    _cancelCueTimers(ownerId);
+    _lastMarkers.remove(ownerId);
+    _stepUsedAutoLabel.remove(ownerId);
     final gate = _takeoverGates.remove(ownerId);
     if (gate != null && !gate.isCompleted) {
       gate.complete(false);
@@ -640,9 +663,11 @@ class WorkbenchController extends _$WorkbenchController
       if (!resumed) throw const ToolCancelled();
     }
 
-    _cueClearTimers.remove(ownerId)?.cancel();
+    _cancelCueTimers(ownerId);
     final now = DateTime.now();
     final requestedTabId = (arguments['tabId'] as String?)?.trim();
+    final explicitDesc = (arguments['description'] as String?)?.trim();
+    _stepUsedAutoLabel[ownerId] = explicitDesc == null || explicitDesc.isEmpty;
     final stepLabel = _formatStepLabel(action, arguments);
 
     _updateOwner(ownerId, (current) {
@@ -686,15 +711,45 @@ class WorkbenchController extends _$WorkbenchController
     String? title,
     bool? canGoBack,
     bool? canGoForward,
+    BrowserActionAnchor? anchor,
+    String? typedPreview,
+    bool isPassword = false,
+    String? selectedLabel,
+    int? movedPx,
+    bool? navigated,
     required bool ok,
     String? errorMessage,
   }) {
     final now = DateTime.now();
+    final usedAutoLabel = _stepUsedAutoLabel.remove(ownerId) ?? false;
+    var hasInteractiveCue = false;
+
     _updateOwner(ownerId, (current) {
       final updatedSteps = [...current.steps];
+      final stepNumber = updatedSteps.isEmpty
+          ? 1
+          : updatedSteps.last.stepNumber;
       if (updatedSteps.isNotEmpty && updatedSteps.last.isRunning) {
         final last = updatedSteps.last;
+        var refinedLabel = last.label;
+        if (ok && usedAutoLabel) {
+          final targetName = anchor?.targetName?.trim();
+          if (action == 'click' &&
+              targetName != null &&
+              targetName.isNotEmpty) {
+            refinedLabel = '点击「$targetName」';
+          } else if (action == 'type' &&
+              targetName != null &&
+              targetName.isNotEmpty) {
+            refinedLabel = '在「$targetName」中输入';
+          } else if (action == 'select' &&
+              selectedLabel != null &&
+              selectedLabel.isNotEmpty) {
+            refinedLabel = '选择「$selectedLabel」';
+          }
+        }
         updatedSteps[updatedSteps.length - 1] = last.copyWith(
+          label: refinedLabel,
           durationMs: now
               .difference(last.startedAt)
               .inMilliseconds
@@ -726,7 +781,11 @@ class WorkbenchController extends _$WorkbenchController
           );
         } else if (action == 'navigate' ||
             action == 'snapshot' ||
-            action == 'screenshot') {
+            action == 'screenshot' ||
+            action == 'click' ||
+            action == 'type' ||
+            action == 'select' ||
+            action == 'scroll') {
           updatedTabs.add(
             WorkbenchTab(
               id: resolvedTabId,
@@ -744,21 +803,120 @@ class WorkbenchController extends _$WorkbenchController
         }
       }
 
+      // 根据原生返回的真实归一化坐标驱动工作台实时可视化叠加层。
+      WorkbenchOperationCue? nextCue = current.activeCue;
+      if (ok && resolvedTabId != null) {
+        final rect = _rectFromAnchor(anchor);
+        final point = _pointFromAnchor(anchor);
+        switch (action) {
+          case 'click':
+          case 'select':
+            if (point != null) {
+              final prev = _lastMarkers[ownerId];
+              nextCue = WorkbenchOperationCue(
+                kind: WorkbenchCueKind.click,
+                tabId: resolvedTabId,
+                stepNumber: stepNumber,
+                normalizedPoint: point,
+                normalizedRect: rect,
+                previousMarker: prev,
+              );
+              _lastMarkers[ownerId] = WorkbenchStepMarker(
+                stepNumber: stepNumber,
+                normalizedPoint: point,
+                normalizedRect: rect,
+              );
+              hasInteractiveCue = true;
+            }
+          case 'type':
+            if (point != null || rect != null) {
+              final resolvedPoint = point ?? rect!.center;
+              nextCue = WorkbenchOperationCue(
+                kind: WorkbenchCueKind.type,
+                tabId: resolvedTabId,
+                stepNumber: stepNumber,
+                normalizedPoint: resolvedPoint,
+                normalizedRect: rect,
+                typingPreview: typedPreview,
+                isPassword: isPassword,
+              );
+              _lastMarkers[ownerId] = WorkbenchStepMarker(
+                stepNumber: stepNumber,
+                normalizedPoint: resolvedPoint,
+                normalizedRect: rect,
+              );
+              hasInteractiveCue = true;
+            }
+          case 'scroll':
+            final start = point ?? const Offset(0.84, 0.72);
+            final end = (anchor?.normEndX != null && anchor?.normEndY != null)
+                ? Offset(
+                    anchor!.normEndX!.clamp(0.0, 1.0),
+                    anchor.normEndY!.clamp(0.0, 1.0),
+                  )
+                : Offset(0.84, (movedPx ?? 1) >= 0 ? 0.26 : 0.74);
+            nextCue = WorkbenchOperationCue(
+              kind: WorkbenchCueKind.scroll,
+              tabId: resolvedTabId,
+              stepNumber: stepNumber,
+              normalizedPoint: start,
+              normalizedEndPoint: end,
+            );
+            hasInteractiveCue = true;
+        }
+      }
+
       return current.copyWith(
         tabs: updatedTabs,
         activeTabId: current.activeTabId ?? resolvedTabId,
         agentTabId: resolvedTabId,
         steps: updatedSteps,
+        activeCue: nextCue,
+        clearActiveCue: nextCue == null,
       );
     });
 
-    // 短暂保留读取页面取景角标以便用户感知，随后自动收起。
-    _cueClearTimers.remove(ownerId)?.cancel();
-    _cueClearTimers[ownerId] = Timer(const Duration(milliseconds: 420), () {
-      _cueClearTimers.remove(ownerId);
+    // 短暂保留视觉反馈，随后平滑淡出（300ms）再清理叠加层。
+    _cancelCueTimers(ownerId);
+    final holdMs = hasInteractiveCue ? 520 : 420;
+    _cueFadeTimers[ownerId] = Timer(Duration(milliseconds: holdMs), () {
+      _cueFadeTimers.remove(ownerId);
       if (!ref.mounted || !state.containsKey(ownerId)) return;
-      _updateOwner(ownerId, (c) => c.copyWith(clearActiveCue: true));
+      final cue = stateFor(ownerId).activeCue;
+      if (cue == null) return;
+      _updateOwner(
+        ownerId,
+        (c) => c.copyWith(activeCue: cue.copyWith(fadingOut: true)),
+      );
+      _cueClearTimers[ownerId] = Timer(const Duration(milliseconds: 300), () {
+        _cueClearTimers.remove(ownerId);
+        if (!ref.mounted || !state.containsKey(ownerId)) return;
+        _updateOwner(ownerId, (c) => c.copyWith(clearActiveCue: true));
+      });
     });
+  }
+
+  static Offset? _pointFromAnchor(BrowserActionAnchor? anchor) {
+    final x = anchor?.normX;
+    final y = anchor?.normY;
+    if (x == null || y == null || !x.isFinite || !y.isFinite) return null;
+    return Offset(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+  }
+
+  static Rect? _rectFromAnchor(BrowserActionAnchor? anchor) {
+    final x = anchor?.normRectX;
+    final y = anchor?.normRectY;
+    final w = anchor?.normRectW;
+    final h = anchor?.normRectH;
+    if (x == null || y == null || w == null || h == null) return null;
+    if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite) return null;
+    if (w <= 0 || h <= 0) return null;
+    return Rect.fromLTWH(
+      x.clamp(0.0, 1.0),
+      y.clamp(0.0, 1.0),
+      w.clamp(0.0, 1.0),
+      h.clamp(0.0, 1.0),
+    );
   }
 
   /// 供测试注入任意状态与可视化信号。
@@ -782,6 +940,51 @@ class WorkbenchController extends _$WorkbenchController
       },
       'snapshot' => '读取页面',
       'screenshot' => '读取页面',
+      'click' => () {
+        final ref = (args['ref'] as String?)?.trim();
+        if (ref != null && ref.isNotEmpty) return '点击 $ref';
+        final x = args['x'];
+        final y = args['y'];
+        if (x is num && y is num) {
+          return '点击 (${x.round()}, ${y.round()})';
+        }
+        return '点击页面元素';
+      }(),
+      'type' => () {
+        final ref = (args['ref'] as String?)?.trim();
+        final submit = args['submit'] == true;
+        final target = (ref != null && ref.isNotEmpty) ? ref : '输入框';
+        return submit ? '在 $target 输入并提交' : '在 $target 输入内容';
+      }(),
+      'select' => () {
+        final chosen = ((args['label'] ?? args['value']) as String?)?.trim();
+        return (chosen != null && chosen.isNotEmpty) ? '选择「$chosen」' : '选择下拉项';
+      }(),
+      'scroll' => () {
+        final deltaY = args['deltaY'];
+        if (deltaY is int) {
+          return deltaY >= 0 ? '向下滚动 ${deltaY}px' : '向上滚动 ${-deltaY}px';
+        }
+        return switch (args['direction']) {
+          'up' => '向上滚动页面',
+          'top' => '回到页面顶部',
+          'bottom' => '滚动到页面底部',
+          _ => '向下滚动页面',
+        };
+      }(),
+      'wait' => () {
+        final text = (args['text'] as String?)?.trim();
+        if (text != null && text.isNotEmpty) {
+          final clipped = text.length > 14 ? '${text.substring(0, 14)}…' : text;
+          return '等待「$clipped」';
+        }
+        final sel = (args['selector'] as String?)?.trim();
+        if (sel != null && sel.isNotEmpty) return '等待页面元素';
+        final ms = args['ms'];
+        if (ms is int) return '等待 ${ms}ms';
+        return '等待页面就绪';
+      }(),
+      'console' => '查看控制台日志',
       'tabs' => '查看标签页',
       'close' => args['all'] == true ? '关闭全部标签' : '关闭标签',
       _ => '操作浏览器',

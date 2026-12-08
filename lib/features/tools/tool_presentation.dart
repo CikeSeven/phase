@@ -9,6 +9,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
+import '../browser/browser_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'tool_output_presentation.dart';
@@ -209,7 +210,8 @@ class ToolPresentation {
   /// 用户决定文案；未要求确认时为 null。
   static String decisionLabel(ToolCallRecord record) =>
       switch (record.decision) {
-        ToolDecision.approvedForRun => '允许本轮操作应用',
+        ToolDecision.approvedForRun =>
+          record.toolName == 'browser' ? '允许本轮浏览器操作' : '允许本轮操作应用',
         ToolDecision.approved =>
           record.permission == null &&
                   record.source?.kind != ToolSourceKind.mcp &&
@@ -236,11 +238,37 @@ class ToolPresentation {
             : record.toolName];
     final details = <ToolParameterDetail>[];
     final seen = <String>{};
+    final browserView = record.toolName == 'browser'
+        ? BrowserToolViewData.fromRecord(record)
+        : null;
+    Object? sanitizeArgValue(String key, Object? raw) {
+      if (browserView == null) return raw;
+      if (key == 'url' && raw is String) {
+        final safe = sanitizeBrowserUrlForDisplay(raw);
+        return safe.isEmpty ? raw : safe;
+      }
+      if (key == 'text' &&
+          browserView.action == 'type' &&
+          browserView.isPassword) {
+        return '•' * browserView.typedLength.clamp(4, 12);
+      }
+      if (key == 'action' && raw is String) {
+        return browserView.actionLabel;
+      }
+      return raw;
+    }
+
     if (labels != null) {
       for (final entry in labels.entries) {
         if (!arguments.containsKey(entry.key)) continue;
         seen.add(entry.key);
-        details.add(_detail(entry.key, entry.value, arguments[entry.key]));
+        details.add(
+          _detail(
+            entry.key,
+            entry.value,
+            sanitizeArgValue(entry.key, arguments[entry.key]),
+          ),
+        );
       }
     }
     for (final entry in arguments.entries) {
@@ -250,7 +278,9 @@ class ToolPresentation {
               entry.key == 'description'
           ? '操作目的'
           : entry.key;
-      details.add(_detail(entry.key, label, entry.value));
+      details.add(
+        _detail(entry.key, label, sanitizeArgValue(entry.key, entry.value)),
+      );
     }
     return details;
   }
@@ -266,11 +296,24 @@ class ToolPresentation {
     'browser': {
       'action': '浏览器操作',
       'url': '网页地址',
-      'direction': '导航方向',
+      'direction': '方向',
       'tabId': '目标标签',
       'newTab': '新标签打开',
       'maxChars': '正文上限',
       'maxElements': '元素上限',
+      'ref': '元素引用',
+      'x': '视口 X 坐标',
+      'y': '视口 Y 坐标',
+      'text': '文本内容',
+      'clear': '清空原内容',
+      'submit': '提交表单',
+      'value': '选项值',
+      'label': '选项名称',
+      'deltaY': '滚动像素',
+      'ms': '等待毫秒',
+      'selector': 'CSS 选择器',
+      'level': '日志级别',
+      'limit': '条数上限',
       'all': '关闭全部',
       'timeoutMs': '超时（毫秒）',
     },

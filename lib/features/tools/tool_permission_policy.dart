@@ -130,6 +130,8 @@ ToolPermissionRequest permissionRequestFor(
                 tool is VisualTool ||
                 tool is ShizukuDisplayTool)
         ? applicationOperationsPolicyKey
+        : tool is BrowserTool
+        ? browserOperationsPolicyKey
         : null,
   );
 }
@@ -191,8 +193,11 @@ ToolPermissionDecision evaluateToolPermission({
   return decision(policy, switch (policy) {
     ToolPolicy.allow =>
       mode == PermissionMode.fullAccess ? '放行模式默认直接执行' : '宿主默认允许此操作',
-    ToolPolicy.ask =>
-      request.approvalCategory != null ? '应用操作需要批准本次或本轮范围' : '此操作需要本次确认',
+    ToolPolicy.ask => switch (request.approvalCategory) {
+      applicationOperationsPolicyKey => '应用操作需要批准本次或本轮范围',
+      browserOperationsPolicyKey => '浏览器操作需要批准本次或本轮范围',
+      _ => '此操作需要本次确认',
+    },
     ToolPolicy.deny => '当前模式禁止此操作',
   });
 }

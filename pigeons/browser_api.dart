@@ -11,6 +11,10 @@ import 'package:pigeon/pigeon.dart';
 )
 enum BrowserNavigationDirection { url, back, forward, reload }
 
+enum BrowserScrollDirection { down, up, top, bottom }
+
+enum BrowserConsoleLevel { all, warn, error }
+
 class BrowserTabInfo {
   BrowserTabInfo({
     required this.tabId,
@@ -93,6 +97,49 @@ class BrowserSnapshot {
   bool canGoForward;
 }
 
+class BrowserConsoleEntry {
+  BrowserConsoleEntry({
+    required this.level,
+    required this.message,
+    this.source,
+    this.lineNumber,
+    required this.timestampMs,
+  });
+
+  String level;
+  String message;
+  String? source;
+  int? lineNumber;
+  int timestampMs;
+}
+
+/// 归一化操作坐标与目标元信息（0.0–1.0 视口比例），供右侧工作台可视化叠加层直接渲染。
+class BrowserActionAnchor {
+  BrowserActionAnchor({
+    this.normX,
+    this.normY,
+    this.normRectX,
+    this.normRectY,
+    this.normRectW,
+    this.normRectH,
+    this.normEndX,
+    this.normEndY,
+    this.targetName,
+    this.isPassword = false,
+  });
+
+  double? normX;
+  double? normY;
+  double? normRectX;
+  double? normRectY;
+  double? normRectW;
+  double? normRectH;
+  double? normEndX;
+  double? normEndY;
+  String? targetName;
+  bool isPassword;
+}
+
 class BrowserNavigateRequest {
   BrowserNavigateRequest({
     required this.ownerId,
@@ -139,6 +186,108 @@ class BrowserScreenshotRequest {
   int timeoutMs;
 }
 
+class BrowserClickRequest {
+  BrowserClickRequest({
+    required this.ownerId,
+    this.tabId,
+    this.ref,
+    this.x,
+    this.y,
+    this.timeoutMs = 15000,
+  });
+
+  String ownerId;
+  String? tabId;
+  String? ref;
+  double? x;
+  double? y;
+  int timeoutMs;
+}
+
+class BrowserTypeRequest {
+  BrowserTypeRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.ref,
+    required this.text,
+    this.clear = true,
+    this.submit = false,
+    this.timeoutMs = 15000,
+  });
+
+  String ownerId;
+  String? tabId;
+  String ref;
+  String text;
+  bool clear;
+  bool submit;
+  int timeoutMs;
+}
+
+class BrowserSelectRequest {
+  BrowserSelectRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.ref,
+    this.value,
+    this.label,
+  });
+
+  String ownerId;
+  String? tabId;
+  String ref;
+  String? value;
+  String? label;
+}
+
+class BrowserScrollRequest {
+  BrowserScrollRequest({
+    required this.ownerId,
+    this.tabId,
+    this.direction = BrowserScrollDirection.down,
+    this.deltaY,
+    this.ref,
+  });
+
+  String ownerId;
+  String? tabId;
+  BrowserScrollDirection direction;
+  int? deltaY;
+  String? ref;
+}
+
+class BrowserWaitRequest {
+  BrowserWaitRequest({
+    required this.ownerId,
+    this.tabId,
+    this.ms,
+    this.text,
+    this.selector,
+    this.timeoutMs = 10000,
+  });
+
+  String ownerId;
+  String? tabId;
+  int? ms;
+  String? text;
+  String? selector;
+  int timeoutMs;
+}
+
+class BrowserConsoleRequest {
+  BrowserConsoleRequest({
+    required this.ownerId,
+    this.tabId,
+    this.level = BrowserConsoleLevel.all,
+    this.limit = 30,
+  });
+
+  String ownerId;
+  String? tabId;
+  BrowserConsoleLevel level;
+  int limit;
+}
+
 class BrowserCloseRequest {
   BrowserCloseRequest({
     required this.ownerId,
@@ -161,6 +310,20 @@ class BrowserResult {
     this.screenshotWidth,
     this.screenshotHeight,
     this.closedCount,
+    this.navigated,
+    this.anchor,
+    this.selectedValue,
+    this.selectedLabel,
+    this.scrollY,
+    this.scrollHeight,
+    this.viewportHeight,
+    this.movedPx,
+    this.atTop,
+    this.atBottom,
+    this.matchedCondition,
+    this.waitedMs,
+    this.consoleEntries = const [],
+    this.totalConsoleEntries,
     this.errorCode,
     this.errorMessage,
   });
@@ -173,15 +336,26 @@ class BrowserResult {
   int? screenshotWidth;
   int? screenshotHeight;
   int? closedCount;
+  bool? navigated;
+  BrowserActionAnchor? anchor;
+  String? selectedValue;
+  String? selectedLabel;
+  int? scrollY;
+  int? scrollHeight;
+  int? viewportHeight;
+  int? movedPx;
+  bool? atTop;
+  bool? atBottom;
+  String? matchedCondition;
+  int? waitedMs;
+  List<BrowserConsoleEntry> consoleEntries;
+  int? totalConsoleEntries;
   String? errorCode;
   String? errorMessage;
 }
 
 class BrowserCreateTabRequest {
-  BrowserCreateTabRequest({
-    required this.ownerId,
-    this.initialUrl,
-  });
+  BrowserCreateTabRequest({required this.ownerId, this.initialUrl});
 
   String ownerId;
   String? initialUrl;
@@ -207,6 +381,18 @@ abstract class BrowserHostApi {
   BrowserResult snapshot(BrowserSnapshotRequest request);
   @async
   BrowserResult screenshot(BrowserScreenshotRequest request);
+  @async
+  BrowserResult click(BrowserClickRequest request);
+  @async
+  BrowserResult type(BrowserTypeRequest request);
+  @async
+  BrowserResult select(BrowserSelectRequest request);
+  @async
+  BrowserResult scroll(BrowserScrollRequest request);
+  @async
+  BrowserResult wait(BrowserWaitRequest request);
+  @async
+  BrowserResult console(BrowserConsoleRequest request);
   @async
   BrowserResult listTabs(String ownerId);
   @async

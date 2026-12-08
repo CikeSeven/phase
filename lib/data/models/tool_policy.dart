@@ -6,6 +6,7 @@ enum ToolPolicy { allow, ask, deny }
 const commandExecutionPolicyKey = 'command_execution';
 
 const applicationOperationsPolicyKey = 'app_operations';
+const browserOperationsPolicyKey = 'browser_operations';
 const virtualDisplayTools = {'shizuku_display', 'root_display'};
 const applicationOperationTools = {
   'open_app',

@@ -1,0 +1,546 @@
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_radius.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/qiaoyue_primitives.dart';
+import 'browser_tool_presentation.dart';
+
+/// `browser` 面板公共线框容器（圆角 10、等宽代码底色与虚线分隔）。
+class BrowserPanelFrame extends StatelessWidget {
+  const BrowserPanelFrame({
+    required this.header,
+    required this.children,
+    super.key,
+  });
+
+  final Widget header;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.code,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: header,
+          ),
+          if (children.isNotEmpty) ...[
+            const QiaoyueDashedDivider(),
+            ...children,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 面板内轻量复制按钮。
+class BrowserMiniCopyButton extends StatelessWidget {
+  const BrowserMiniCopyButton({
+    required this.tooltip,
+    required this.onPressed,
+    super.key,
+  });
+
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+    );
+  }
+}
+
+/// `click` / `type` / `select` / `scroll` / `wait` 的结构化回执视图。
+class BrowserActionResultView extends StatelessWidget {
+  const BrowserActionResultView({
+    required this.recordId,
+    required this.data,
+    super.key,
+  });
+
+  final String recordId;
+  final BrowserToolViewData data;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final (icon, pillLabel, pillTone) = switch (data.action) {
+      'click' => (
+        LucideIcons.pointer,
+        data.navigated ? '已跳转' : '已点击',
+        QiaoyuePillTone.ready,
+      ),
+      'type' => (
+        LucideIcons.textCursorInput,
+        data.submitted ? '已提交' : '已输入',
+        QiaoyuePillTone.ready,
+      ),
+      'select' => (LucideIcons.listChecks, '已选择', QiaoyuePillTone.ready),
+      'scroll' => (
+        LucideIcons.arrowUpDown,
+        data.atBottom ? '已到底部' : (data.atTop ? '已到顶部' : '已滚动'),
+        QiaoyuePillTone.neutral,
+      ),
+      'wait' => (
+        LucideIcons.hourglass,
+        data.waitedMs > 0 ? '${data.waitedMs}ms' : '已就绪',
+        QiaoyuePillTone.ready,
+      ),
+      _ => (LucideIcons.compass, '已完成', QiaoyuePillTone.ready),
+    };
+
+    return BrowserPanelFrame(
+      header: Row(
+        children: [
+          Icon(icon, size: 14, color: qy.ink2),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              data.actionLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: qy.ink,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          QiaoyueStatusPill(label: pillLabel, tone: pillTone),
+        ],
+      ),
+      children: [
+        Padding(
+          key: ValueKey('tool-result-$recordId'),
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ..._buildDetailRows(context, qy),
+              if (data.sanitizedUrl.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  data.sanitizedUrl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 11.5,
+                    height: 16,
+                    color: qy.ink2,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildDetailRows(BuildContext context, QiaoyueColors qy) {
+    switch (data.action) {
+      case 'click':
+        final targetText = data.targetName.isNotEmpty
+            ? data.targetName
+            : (data.clickPointLabel != null
+                  ? '页面坐标 ${data.clickPointLabel}'
+                  : '目标元素');
+        return [
+          Row(
+            children: [
+              if (data.ref.isNotEmpty) ...[
+                _RefBadge(refCode: data.ref),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  targetText,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (data.title.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              data.navigated ? '跳转到：${data.title}' : '所在页面：${data.title}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: qy.ink2),
+            ),
+          ],
+        ];
+      case 'type':
+        return [
+          Row(
+            children: [
+              if (data.ref.isNotEmpty) ...[
+                _RefBadge(refCode: data.ref),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  data.targetName.isNotEmpty ? data.targetName : '页面输入框',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              QiaoyueStatusPill(
+                label: data.isPassword
+                    ? '密码已隐藏 · ${data.typedLength} 字符'
+                    : '输入 ${data.typedLength} 字符',
+                tone: QiaoyuePillTone.neutral,
+              ),
+              if (data.submitted)
+                const QiaoyueStatusPill(
+                  label: '已提交表单',
+                  tone: QiaoyuePillTone.progress,
+                ),
+              if (data.navigated)
+                const QiaoyueStatusPill(
+                  label: '页面已跳转',
+                  tone: QiaoyuePillTone.ready,
+                ),
+            ],
+          ),
+        ];
+      case 'select':
+        return [
+          Row(
+            children: [
+              if (data.ref.isNotEmpty) ...[
+                _RefBadge(refCode: data.ref),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  data.selectedLabel.isNotEmpty
+                      ? '已选「${data.selectedLabel}」'
+                      : '已切换下拉选项',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ];
+      case 'scroll':
+        final movedLabel = data.movedPx == 0
+            ? '页面位置未变化'
+            : '${data.movedPx > 0 ? '向下移动' : '向上移动'} ${data.movedPx.abs()}px';
+        return [
+          Text(
+            movedLabel,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: qy.ink,
+              fontFeatures: QiaoyueTypography.tabularFeatures,
+            ),
+          ),
+          if (data.scrollHeight > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              '当前位置 ${data.scrollY} / ${data.scrollHeight}px',
+              style: QiaoyueTypography.mono(
+                fontSize: 11.5,
+                height: 16,
+                color: qy.ink2,
+              ),
+            ),
+          ],
+        ];
+      case 'wait':
+        final conditionText = switch (data.matchedCondition) {
+          'text' => '目标文本已出现在页面中',
+          'selector' => '目标页面元素已可见',
+          'ms' => '定时等待已完成',
+          _ => '页面内容已就绪',
+        };
+        return [
+          Text(
+            conditionText,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: qy.ink,
+            ),
+          ),
+          if (data.waitText.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              '目标文本：「${data.waitText}」',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: qy.ink2),
+            ),
+          ] else if (data.waitSelector.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              data.waitSelector,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: QiaoyueTypography.mono(
+                fontSize: 11.5,
+                height: 16,
+                color: qy.ink2,
+              ),
+            ),
+          ],
+        ];
+      default:
+        return [
+          Text(
+            data.actionLabel,
+            style: TextStyle(fontSize: 12.5, color: qy.ink2),
+          ),
+        ];
+    }
+  }
+}
+
+/// `console` 控制台日志结构化视图（限高滚动，按错误 / 警告 / 普通级别着色）。
+class BrowserConsoleView extends StatelessWidget {
+  const BrowserConsoleView({
+    required this.recordId,
+    required this.data,
+    this.onCopy,
+    super.key,
+  });
+
+  final String recordId;
+  final BrowserToolViewData data;
+  final void Function(String text, String label)? onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final copyText = [
+      for (final entry in data.consoleEntries)
+        '[${entry.levelLabel}] ${entry.message}'
+            '${entry.sourceLocation != null ? ' (${entry.sourceLocation})' : ''}',
+    ].join('\n');
+
+    return BrowserPanelFrame(
+      header: Row(
+        children: [
+          Icon(LucideIcons.terminal, size: 14, color: qy.ink2),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '控制台日志',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: qy.ink,
+              ),
+            ),
+          ),
+          Text(
+            '${data.consoleEntries.length} 条',
+            style: TextStyle(
+              fontSize: 12,
+              color: qy.ink2,
+              fontFeatures: QiaoyueTypography.tabularFeatures,
+            ),
+          ),
+          if (onCopy != null && copyText.isNotEmpty) ...[
+            const SizedBox(width: 4),
+            BrowserMiniCopyButton(
+              tooltip: '复制控制台日志',
+              onPressed: () => onCopy!(copyText, '控制台日志'),
+            ),
+          ],
+        ],
+      ),
+      children: [
+        if (data.consoleEntries.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              '当前页面暂无捕获到控制台日志',
+              key: ValueKey('tool-result-$recordId'),
+              style: TextStyle(fontSize: 12.5, color: qy.ink2),
+            ),
+          )
+        else
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: ListView.separated(
+              key: ValueKey('tool-result-$recordId'),
+              shrinkWrap: true,
+              primary: false,
+              itemCount: data.consoleEntries.length,
+              separatorBuilder: (_, _) =>
+                  const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+              itemBuilder: (_, index) {
+                final entry = data.consoleEntries[index];
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _ConsoleLevelPill(
+                            level: entry.level,
+                            label: entry.levelLabel,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              entry.message,
+                              style: QiaoyueTypography.mono(
+                                fontSize: 11.5,
+                                height: 17,
+                                color: entry.level == 'error' ? qy.err : qy.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (entry.sourceLocation != null) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          entry.sourceLocation!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: QiaoyueTypography.mono(
+                            fontSize: 11,
+                            height: 15,
+                            color: qy.ink3,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ConsoleLevelPill extends StatelessWidget {
+  const _ConsoleLevelPill({required this.level, required this.label});
+
+  final String level;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    if (level == 'error') {
+      final qy = context.qy;
+      return Container(
+        height: 22,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: qy.errBg,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: qy.errBorder),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: qy.err, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                height: 1.0,
+                color: qy.err,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return QiaoyueStatusPill(
+      label: label,
+      tone: (level == 'warn' || level == 'warning')
+          ? QiaoyuePillTone.warning
+          : QiaoyuePillTone.neutral,
+    );
+  }
+}
+
+class _RefBadge extends StatelessWidget {
+  const _RefBadge({required this.refCode});
+
+  final String refCode;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: qy.surface,
+        borderRadius: AppRadius.smallAll,
+        border: Border.all(color: qy.line),
+      ),
+      child: Text(
+        refCode,
+        style: QiaoyueTypography.mono(fontSize: 11, height: 15, color: qy.ink2),
+      ),
+    );
+  }
+}

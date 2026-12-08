@@ -12,6 +12,7 @@ import 'package:phase/features/chat/tool_confirmation_sheet.dart';
 import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_executor.dart';
+import 'package:phase/features/tools/tool_presentation.dart';
 
 void main() {
   ToolCallRecord makeRecord({
@@ -217,6 +218,135 @@ void main() {
         expect(find.textContaining('session=abc'), findsNothing);
         expect(tester.takeException(), isNull);
       });
+
+      testWidgets('交互动作 click/type(密码隐藏)/console 与元素未找到诊断渲染完整且无泄漏', (
+        tester,
+      ) async {
+        const secretPwd = 'TopSecretPwd#2026';
+
+        // 1. 密码输入确认预览严格遮蔽
+        final pwdConfirm = makeRecord(
+          id: 'type-pwd-confirm',
+          status: ToolCallStatus.awaitingConfirmation,
+          arguments: const {
+            'action': 'type',
+            'ref': 'e2',
+            'text': secretPwd,
+            'submit': true,
+            'description': '输入账号密码并登录',
+          },
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: pwdConfirm),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('填写网页内容'), findsWidgets);
+        expect(find.text('提交表单'), findsOneWidget);
+        expect(find.textContaining('密码内容（已隐藏'), findsOneWidget);
+        expect(find.textContaining(secretPwd), findsNothing);
+        expect(find.text('type'), findsNothing);
+
+        // 2. click 成功回执卡片
+        final clickDone = makeRecord(
+          id: 'click-done',
+          arguments: const {'action': 'click', 'ref': 'e4'},
+          result: jsonEncode({
+            'action': 'click',
+            'tabId': 'tab_1',
+            'url': 'https://example.com/orders?token=secret',
+            'title': '订单列表',
+            'ref': 'e4',
+            'targetName': '立即查询',
+            'navigated': true,
+          }),
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: clickDone),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('点击网页元素'), findsOneWidget);
+        expect(find.text('「立即查询」'), findsOneWidget);
+        expect(find.text('已跳转'), findsOneWidget);
+        await tester.tap(find.byKey(ValueKey('tool-toggle-${clickDone.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('e4'), findsOneWidget);
+        expect(find.text('立即查询'), findsOneWidget);
+        expect(find.text('https://example.com/orders'), findsOneWidget);
+        expect(find.textContaining('token=secret'), findsNothing);
+        expect(find.text('click'), findsNothing);
+
+        // 3. console 日志视图
+        final consoleDone = makeRecord(
+          id: 'console-done',
+          arguments: const {'action': 'console', 'level': 'warn'},
+          result: jsonEncode({
+            'action': 'console',
+            'tabId': 'tab_1',
+            'level': 'warn',
+            'total': 2,
+            'entries': [
+              {
+                'level': 'error',
+                'message': 'Uncaught TypeError: null ref',
+                'source': 'https://example.com/main.js',
+                'lineNumber': 88,
+                'timestampMs': 1700000000000,
+              },
+              {
+                'level': 'warn',
+                'message': 'Deprecated API called',
+                'timestampMs': 1700000001000,
+              },
+            ],
+          }),
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: consoleDone),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('查看控制台日志'), findsOneWidget);
+        expect(find.text('2 条日志'), findsWidgets);
+        await tester.tap(find.byKey(ValueKey('tool-toggle-${consoleDone.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('错误'), findsOneWidget);
+        expect(find.text('警告'), findsOneWidget);
+        expect(find.textContaining('Uncaught TypeError'), findsOneWidget);
+        expect(find.text('example.com/main.js:88'), findsOneWidget);
+
+        // 4. elementNotFound 结构化失败诊断
+        final notFound = makeRecord(
+          id: 'click-not-found',
+          status: ToolCallStatus.failed,
+          errorCode: 'elementNotFound',
+          arguments: const {'action': 'click', 'ref': 'e99'},
+          result: '未找到引用元素 e99，请重新 snapshot 获取最新引用',
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: notFound),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(ValueKey('tool-toggle-${notFound.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('未找到页面元素'), findsOneWidget);
+        expect(find.textContaining('重新读取网页快照'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
     });
   }
 
@@ -388,6 +518,39 @@ void main() {
         ),
         StitchKind.act,
       );
+      expect(
+        stitchKindForTool(
+          'browser',
+          record: makeRecord(arguments: const {'action': 'wait', 'ms': 300}),
+        ),
+        StitchKind.read,
+      );
+      expect(
+        stitchKindForTool(
+          'browser',
+          record: makeRecord(arguments: const {'action': 'console'}),
+        ),
+        StitchKind.read,
+      );
+      expect(
+        stitchKindForTool(
+          'browser',
+          record: makeRecord(arguments: const {'action': 'click', 'ref': 'e1'}),
+        ),
+        StitchKind.act,
+      );
+
+      final scrollScanner = StreamingToolArgumentScanner();
+      scrollScanner.addFragment('{"action":"scroll","direction":"up"}');
+      expect(
+        scrollScanner.snapshot(toolName: 'browser', isMcp: false).target,
+        '上滑',
+      );
+
+      final runApproved = makeRecord(
+        arguments: const {'action': 'click', 'ref': 'e1'},
+      ).copyWith(decision: ToolDecision.approvedForRun);
+      expect(ToolPresentation.decisionLabel(runApproved), '允许本轮浏览器操作');
     });
   });
 }

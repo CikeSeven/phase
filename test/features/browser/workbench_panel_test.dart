@@ -149,6 +149,118 @@ class _MemoryBrowserDriver implements BrowserDriver {
   ) async => BrowserResult(ok: false, errorCode: 'unsupported');
 
   @override
+  Future<BrowserResult> click(
+    BrowserClickRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    return BrowserResult(
+      ok: true,
+      tab: BrowserTabInfo(
+        tabId: request.tabId ?? 'tab_1',
+        url: 'https://library.example.com/detail',
+        title: '馆藏详情',
+        active: true,
+        canGoBack: true,
+        canGoForward: false,
+        loading: false,
+      ),
+      navigated: true,
+      anchor: BrowserActionAnchor(
+        normX: 0.72,
+        normY: 0.42,
+        normRectX: 0.62,
+        normRectY: 0.38,
+        normRectW: 0.2,
+        normRectH: 0.08,
+        targetName: '检索',
+      ),
+    );
+  }
+
+  @override
+  Future<BrowserResult> type(
+    BrowserTypeRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    final isPwd = request.ref == 'e_pwd';
+    return BrowserResult(
+      ok: true,
+      tab: BrowserTabInfo(
+        tabId: request.tabId ?? 'tab_1',
+        url: 'https://library.example.com/search',
+        title: '书目检索',
+        active: true,
+        canGoBack: false,
+        canGoForward: false,
+        loading: false,
+      ),
+      navigated: false,
+      anchor: BrowserActionAnchor(
+        normX: 0.45,
+        normY: 0.22,
+        normRectX: 0.1,
+        normRectY: 0.18,
+        normRectW: 0.7,
+        normRectH: 0.08,
+        targetName: isPwd ? '读者密码' : '书名检索框',
+        isPassword: isPwd,
+      ),
+    );
+  }
+
+  @override
+  Future<BrowserResult> select(
+    BrowserSelectRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    return BrowserResult(
+      ok: true,
+      selectedValue: request.value ?? 'all',
+      selectedLabel: request.label ?? '全部馆藏',
+      anchor: BrowserActionAnchor(normX: 0.3, normY: 0.28, targetName: '馆藏类型'),
+    );
+  }
+
+  @override
+  Future<BrowserResult> scroll(
+    BrowserScrollRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    return BrowserResult(
+      ok: true,
+      scrollY: 600,
+      scrollHeight: 2400,
+      viewportHeight: 740,
+      movedPx: 600,
+      atTop: false,
+      atBottom: false,
+      anchor: BrowserActionAnchor(
+        normX: 0.84,
+        normY: 0.72,
+        normEndX: 0.84,
+        normEndY: 0.26,
+      ),
+    );
+  }
+
+  @override
+  Future<BrowserResult> wait(
+    BrowserWaitRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    return BrowserResult(ok: true, matchedCondition: 'text', waitedMs: 120);
+  }
+
+  @override
+  Future<BrowserResult> console(BrowserConsoleRequest request) async =>
+      BrowserResult(ok: true, totalConsoleEntries: 0);
+
+  @override
   Future<BrowserResult> stopLoading(BrowserTabActionRequest request) async =>
       BrowserResult(ok: true);
 
@@ -1027,6 +1139,68 @@ void main() {
       expect(state.steps, hasLength(1));
       expect(state.steps.first.label, '读取页面');
       expect(state.steps.first.durationMs, isNotNull);
+    });
+
+    test('多步交互循环实时同步点击轨迹序号、密码脱敏输入叠加层与滚动箭头', () async {
+      final tempDir = Directory.systemTemp.createTempSync('wb_loop_test_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final container = ProviderContainer(
+        overrides: [browserDriverProvider.overrideWithValue(driver)],
+      );
+      addTearDown(container.dispose);
+
+      final workbench = container.read(workbenchControllerProvider.notifier);
+      final tool = BrowserTool(() => driver, observer: () => workbench);
+      final context = ToolContext(
+        conversationId: 'conv-loop',
+        runId: 'run-2',
+        toolCallId: 'call-loop',
+        storage: _StubToolStorage(tempDir.path),
+        attachments: const [],
+      );
+
+      // 1. 密码输入：生成 type cue 且绝不回显明文
+      const pwd = 'SecretLibrary#42';
+      final typeOut = await tool.execute(
+        const {'action': 'type', 'ref': 'e_pwd', 'text': pwd},
+        context,
+        RunCancellation(),
+      );
+      expect(typeOut.ok, isTrue);
+      var state = workbench.stateFor('conv-loop');
+      expect(state.activeCue?.kind, WorkbenchCueKind.type);
+      expect(state.activeCue?.isPassword, isTrue);
+      expect(state.activeCue?.typingPreview, isNot(contains(pwd)));
+      expect(state.steps.last.label, '在「读者密码」中输入');
+
+      // 2. 点击检索按钮：生成 click cue 并携带上一步 previousMarker 形成轨迹序号
+      final clickOut = await tool.execute(
+        const {'action': 'click', 'ref': 'e_submit'},
+        context,
+        RunCancellation(),
+      );
+      expect(clickOut.ok, isTrue);
+      state = workbench.stateFor('conv-loop');
+      expect(state.activeCue?.kind, WorkbenchCueKind.click);
+      expect(state.activeCue?.normalizedPoint, const Offset(0.72, 0.42));
+      expect(state.activeCue?.previousMarker, isNotNull);
+      expect(state.activeCue?.previousMarker?.stepNumber, 1);
+      expect(state.steps.last.label, '点击「检索」');
+
+      // 3. 向下滚动：生成 scroll cue 含起止坐标
+      final scrollOut = await tool.execute(
+        const {'action': 'scroll', 'direction': 'down'},
+        context,
+        RunCancellation(),
+      );
+      expect(scrollOut.ok, isTrue);
+      state = workbench.stateFor('conv-loop');
+      expect(state.activeCue?.kind, WorkbenchCueKind.scroll);
+      expect(state.activeCue?.normalizedPoint, const Offset(0.84, 0.72));
+      expect(state.activeCue?.normalizedEndPoint, const Offset(0.84, 0.26));
+
+      workbench.endAgentSession('conv-loop');
     });
   });
 }

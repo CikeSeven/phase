@@ -10,6 +10,7 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../browser/workbench/workbench_panel.dart';
 import 'browser_tool_presentation.dart';
+import 'tool_browser_interaction_views.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
 
@@ -99,6 +100,16 @@ class ToolBrowserPanel extends StatelessWidget {
             ?.artifact,
         onOpenArtifact: onOpenArtifact,
         onOpenImage: onOpenImage,
+      ),
+      'click' ||
+      'type' ||
+      'select' ||
+      'scroll' ||
+      'wait' => BrowserActionResultView(recordId: record.id, data: data),
+      'console' => BrowserConsoleView(
+        recordId: record.id,
+        data: data,
+        onCopy: onCopy,
       ),
       'tabs' => _BrowserTabsView(recordId: record.id, data: data),
       'close' => _BrowserCloseView(recordId: record.id, data: data),
@@ -228,6 +239,11 @@ class _BrowserConfirmationPreview extends StatelessWidget {
             const QiaoyueStatusPill(
               label: '全部标签',
               tone: QiaoyuePillTone.neutral,
+            )
+          else if (data.action == 'type' && data.submitted)
+            const QiaoyueStatusPill(
+              label: '提交表单',
+              tone: QiaoyuePillTone.progress,
             ),
         ],
       ),
@@ -277,10 +293,49 @@ class _BrowserConfirmationPreview extends StatelessWidget {
     );
   }
 
-  String _previewSummary(BrowserToolViewData data) => switch (data.direction) {
-    'back' => '在当前标签页返回上一页历史记录',
-    'forward' => '在当前标签页前进到下一页历史记录',
-    'reload' => '重新加载当前网页',
+  String _previewSummary(BrowserToolViewData data) => switch (data.action) {
+    'navigate' => switch (data.direction) {
+      'back' => '在当前标签页返回上一页历史记录',
+      'forward' => '在当前标签页前进到下一页历史记录',
+      'reload' => '重新加载当前网页',
+      _ => data.actionLabel,
+    },
+    'click' =>
+      data.ref.isNotEmpty
+          ? '点击页面元素 ${data.ref}'
+          : (data.clickPointLabel != null
+                ? '点击页面坐标 ${data.clickPointLabel}'
+                : '点击页面目标元素'),
+    'type' => () {
+      final target = data.ref.isNotEmpty ? '输入框 ${data.ref}' : '页面输入框';
+      final suffix = data.submitted ? '并提交表单' : '';
+      if (data.isPassword) {
+        return '在$target输入密码内容（已隐藏，${data.typedLength} 字符）$suffix';
+      }
+      if (data.confirmationTextPreview.isNotEmpty) {
+        return '在$target输入「${data.confirmationTextPreview}」$suffix';
+      }
+      return '在$target输入内容$suffix';
+    }(),
+    'select' =>
+      data.selectedLabel.isNotEmpty
+          ? '在下拉框 ${data.ref} 选择「${data.selectedLabel}」'
+          : '在下拉框 ${data.ref} 选择目标项',
+    'scroll' =>
+      data.deltaY != null
+          ? '${data.deltaY! >= 0 ? '向下' : '向上'}滚动网页 ${data.deltaY!.abs()}px'
+          : data.actionLabel,
+    'wait' =>
+      data.waitText.isNotEmpty
+          ? '等待网页出现「${data.waitText}」'
+          : (data.waitSelector.isNotEmpty
+                ? '等待页面元素 ${data.waitSelector} 可见'
+                : (data.waitMs != null ? '等待页面稳定 ${data.waitMs}ms' : '等待网页就绪')),
+    'console' => switch (data.consoleLevel) {
+      'error' => '读取当前网页的错误级别控制台日志',
+      'warn' => '读取当前网页的警告与错误控制台日志',
+      _ => '读取当前网页的控制台日志',
+    },
     _ => data.actionLabel,
   };
 }

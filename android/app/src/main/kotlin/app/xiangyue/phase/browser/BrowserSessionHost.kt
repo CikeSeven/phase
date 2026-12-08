@@ -8,8 +8,11 @@ import android.graphics.Canvas
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
@@ -24,7 +27,12 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import app.xiangyue.phase.bridge.browser.BrowserActionAnchor
+import app.xiangyue.phase.bridge.browser.BrowserClickRequest
 import app.xiangyue.phase.bridge.browser.BrowserCloseRequest
+import app.xiangyue.phase.bridge.browser.BrowserConsoleEntry
+import app.xiangyue.phase.bridge.browser.BrowserConsoleLevel
+import app.xiangyue.phase.bridge.browser.BrowserConsoleRequest
 import app.xiangyue.phase.bridge.browser.BrowserCreateTabRequest
 import app.xiangyue.phase.bridge.browser.BrowserFlutterApi
 import app.xiangyue.phase.bridge.browser.BrowserHostApi
@@ -32,9 +40,13 @@ import app.xiangyue.phase.bridge.browser.BrowserNavigateRequest
 import app.xiangyue.phase.bridge.browser.BrowserNavigationDirection
 import app.xiangyue.phase.bridge.browser.BrowserResult
 import app.xiangyue.phase.bridge.browser.BrowserScreenshotRequest
+import app.xiangyue.phase.bridge.browser.BrowserScrollRequest
+import app.xiangyue.phase.bridge.browser.BrowserSelectRequest
 import app.xiangyue.phase.bridge.browser.BrowserSnapshotRequest
 import app.xiangyue.phase.bridge.browser.BrowserTabActionRequest
 import app.xiangyue.phase.bridge.browser.BrowserTabInfo
+import app.xiangyue.phase.bridge.browser.BrowserTypeRequest
+import app.xiangyue.phase.bridge.browser.BrowserWaitRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,14 +90,36 @@ class BrowserSessionHost(
         val deferred: CompletableDeferred<BrowserResult>,
         val onCancel: () -> Unit,
     ) {
-        var timeoutRunnable: Runnable? = null
-        var settleRunnable: Runnable? = null
+        private val scheduledRunnables = mutableListOf<Runnable>()
+        var completed: Boolean = false
+            private set
+
+        fun postDelayed(handler: Handler, delayMs: Long, action: () -> Unit): Runnable {
+            lateinit var r: Runnable
+            r = Runnable {
+                scheduledRunnables.remove(r)
+                if (!completed) {
+                    action()
+                }
+            }
+            scheduledRunnables.add(r)
+            handler.postDelayed(r, delayMs)
+            return r
+        }
+
+        fun removeRunnable(handler: Handler, runnable: Runnable?) {
+            if (runnable == null) return
+            scheduledRunnables.remove(runnable)
+            handler.removeCallbacks(runnable)
+        }
 
         fun complete(result: BrowserResult, handler: Handler) {
-            timeoutRunnable?.let(handler::removeCallbacks)
-            settleRunnable?.let(handler::removeCallbacks)
-            timeoutRunnable = null
-            settleRunnable = null
+            if (completed) return
+            completed = true
+            for (r in scheduledRunnables) {
+                handler.removeCallbacks(r)
+            }
+            scheduledRunnables.clear()
             deferred.complete(result)
         }
     }
@@ -105,7 +139,9 @@ class BrowserSessionHost(
         var desktopMode: Boolean = false
         var lastUsedAtMs: Long = System.currentTimeMillis()
         var pendingNavigation: PendingNavigation? = null
+        var watchNavigation: PendingNavigationWatch? = null
         var attachedContainer: WeakReference<FrameLayout>? = null
+        val consoleLogs = ArrayDeque<BrowserConsoleEntry>()
 
         fun touch() {
             lastUsedAtMs = System.currentTimeMillis()
@@ -127,9 +163,17 @@ class BrowserSessionHost(
 
     private class PendingNavigation(
         val operation: PendingOperation,
+        val fromInteraction: Boolean = false,
+        var anchor: BrowserActionAnchor? = null,
     ) {
         var finishedOnce: Boolean = false
     }
+
+    private class PendingNavigationWatch(
+        val operation: PendingOperation,
+        var anchor: BrowserActionAnchor? = null,
+        var settleRunnable: Runnable? = null,
+    )
 
     /**
      * 将指定标签的原生 WebView 挂载到工作台前景 PlatformView 容器。
@@ -254,8 +298,7 @@ class BrowserSessionHost(
             }
 
             notifyTabsChanged(session)
-            BrowserResult(
-                ok = true,
+            okResult(
                 tab = tab.toInfo(session.activeTabId),
                 tabs = session.tabs.values.map { it.toInfo(session.activeTabId) },
             )
@@ -271,8 +314,7 @@ class BrowserSessionHost(
             session.activeTabId = tab.tabId
             tab.touch()
             notifyTabsChanged(session)
-            BrowserResult(
-                ok = true,
+            okResult(
                 tab = tab.toInfo(session.activeTabId),
                 tabs = session.tabs.values.map { it.toInfo(session.activeTabId) },
             )
@@ -292,8 +334,7 @@ class BrowserSessionHost(
                 tab.loading = false
             }
             notifyTabUpdated(session, tab)
-            BrowserResult(
-                ok = true,
+            okResult(
                 tab = tab.toInfo(session.activeTabId),
                 tabs = session.tabs.values.map { it.toInfo(session.activeTabId) },
             )
@@ -322,8 +363,7 @@ class BrowserSessionHost(
                 tab.webView.reload()
             }
             notifyTabUpdated(session, tab)
-            BrowserResult(
-                ok = true,
+            okResult(
                 tab = tab.toInfo(session.activeTabId),
                 tabs = session.tabs.values.map { it.toInfo(session.activeTabId) },
             )
@@ -415,7 +455,7 @@ class BrowserSessionHost(
             tab.errorMessage = null
 
             val timeoutMs = request.timeoutMs.coerceIn(3_000L, 60_000L)
-            val timeoutRunnable = Runnable {
+            op.postDelayed(mainHandler, timeoutMs) {
                 if (tab.pendingNavigation?.operation === op) {
                     tab.pendingNavigation = null
                     tab.loading = false
@@ -430,8 +470,6 @@ class BrowserSessionHost(
                     )
                 }
             }
-            op.timeoutRunnable = timeoutRunnable
-            mainHandler.postDelayed(timeoutRunnable, timeoutMs)
 
             try {
                 when (request.direction) {
@@ -488,15 +526,13 @@ class BrowserSessionHost(
             session.activeOperation = op
 
             val timeoutMs = request.timeoutMs.coerceIn(3_000L, 45_000L)
-            val timeoutRunnable = Runnable {
+            op.postDelayed(mainHandler, timeoutMs) {
                 if (session.activeOperation === op) session.activeOperation = null
                 op.complete(
                     errorResult("timeout", "读取页面快照超时"),
                     mainHandler,
                 )
             }
-            op.timeoutRunnable = timeoutRunnable
-            mainHandler.postDelayed(timeoutRunnable, timeoutMs)
 
             val script = BrowserDomScripts.buildSnapshotScript(
                 maxChars = request.maxChars.toInt(),
@@ -514,10 +550,8 @@ class BrowserSessionHost(
                         canGoForward = tab.webView.canGoForward(),
                     )
                     val result = when (parsed) {
-                        is BrowserDomScripts.ParseResult.Success -> BrowserResult(
-                            ok = true,
+                        is BrowserDomScripts.ParseResult.Success -> okResult(
                             tab = tab.toInfo(session.activeTabId),
-                            tabs = emptyList(),
                             snapshot = parsed.snapshot,
                         )
                         is BrowserDomScripts.ParseResult.Failure ->
@@ -580,23 +614,549 @@ class BrowserSessionHost(
                 return@withContext errorResult("screenshotFailed", "保存网页截图失败")
             }
 
-            BrowserResult(
-                ok = true,
+            okResult(
                 tab = tabInfo,
-                tabs = emptyList(),
                 screenshotPath = encoded.file.absolutePath,
                 screenshotWidth = encoded.width.toLong(),
                 screenshotHeight = encoded.height.toLong(),
             )
         }
 
+    override suspend fun click(request: BrowserClickRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val session = owners[request.ownerId.trim()]
+                ?: return@withContext errorResult("noActiveTab", "尚未打开浏览器标签，请先使用 navigate 打开网页")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+
+            val ref = request.ref?.trim()?.takeIf { it.isNotEmpty() }
+            val hasPoint = request.x != null && request.y != null
+            if (ref == null && !hasPoint) {
+                return@withContext errorResult("invalidArguments", "click 需要提供元素引用 ref 或页面坐标 (x, y)")
+            }
+
+            cancelPendingLocked(session, "已开始新的浏览器操作")
+            session.activeTabId = tab.tabId
+            tab.touch()
+            layoutWebView(tab.webView)
+
+            val urlBefore = tab.webView.url ?: tab.currentUrl
+            val deferred = CompletableDeferred<BrowserResult>()
+            lateinit var op: PendingOperation
+            op = PendingOperation(
+                deferred = deferred,
+                onCancel = {
+                    if (tab.watchNavigation?.operation === op) tab.watchNavigation = null
+                    if (tab.pendingNavigation?.operation === op) {
+                        tab.pendingNavigation = null
+                        tab.loading = false
+                        tab.webView.stopLoading()
+                        notifyTabUpdated(session, tab)
+                    }
+                },
+            )
+            session.activeOperation = op
+
+            val timeoutMs = request.timeoutMs.coerceIn(3_000L, 45_000L)
+            op.postDelayed(mainHandler, timeoutMs) {
+                if (tab.watchNavigation?.operation === op) tab.watchNavigation = null
+                if (tab.pendingNavigation?.operation === op) {
+                    tab.pendingNavigation = null
+                    tab.loading = false
+                    tab.progress = 0.0
+                    tab.webView.stopLoading()
+                    notifyTabUpdated(session, tab)
+                }
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(errorResult("timeout", "页面点击操作超时"), mainHandler)
+            }
+
+            val useNativeTouch =
+                tab.webView.isAttachedToWindow && tab.webView.width > 0 && tab.webView.height > 0
+
+            if (useNativeTouch) {
+                val locateScript = if (ref != null) {
+                    BrowserInteractionScripts.buildLocateForClickScript(ref)
+                } else {
+                    BrowserInteractionScripts.buildLocatePointScript(request.x!!, request.y!!)
+                }
+                try {
+                    tab.webView.evaluateJavascript(locateScript) { raw ->
+                        if (op.completed) return@evaluateJavascript
+                        when (val parsed = BrowserInteractionScripts.parseActionJson(raw, "clickFailed")) {
+                            is BrowserInteractionScripts.ActionParseResult.Failure -> {
+                                if (session.activeOperation === op) session.activeOperation = null
+                                op.complete(errorResult(parsed.errorCode, parsed.message), mainHandler)
+                            }
+                            is BrowserInteractionScripts.ActionParseResult.Success -> {
+                                val vw = (parsed.vw ?: 1.0).coerceAtLeast(1.0)
+                                val vh = (parsed.vh ?: 1.0).coerceAtLeast(1.0)
+                                val cx = parsed.cx ?: (vw / 2.0)
+                                val cy = parsed.cy ?: (vh / 2.0)
+                                val watch = PendingNavigationWatch(op, parsed.anchor)
+                                tab.watchNavigation = watch
+                                // 等待 scrollIntoView 渲染提交后再派发原生触摸，确保坐标对齐合成帧。
+                                op.postDelayed(mainHandler, SCROLL_SETTLE_DELAY_MS) {
+                                    val w = tab.webView.width.coerceAtLeast(2)
+                                    val h = tab.webView.height.coerceAtLeast(2)
+                                    val viewX = ((cx / vw) * w).toFloat().coerceIn(1f, (w - 1).toFloat())
+                                    val viewY = ((cy / vh) * h).toFloat().coerceIn(1f, (h - 1).toFloat())
+                                    val downTime = SystemClock.uptimeMillis()
+                                    val down = MotionEvent.obtain(
+                                        downTime,
+                                        downTime,
+                                        MotionEvent.ACTION_DOWN,
+                                        viewX,
+                                        viewY,
+                                        0,
+                                    )
+                                    try {
+                                        tab.webView.dispatchTouchEvent(down)
+                                    } finally {
+                                        down.recycle()
+                                    }
+                                    op.postDelayed(mainHandler, TOUCH_HOLD_DELAY_MS) {
+                                        val upTime = SystemClock.uptimeMillis()
+                                        val up = MotionEvent.obtain(
+                                            downTime,
+                                            upTime,
+                                            MotionEvent.ACTION_UP,
+                                            viewX,
+                                            viewY,
+                                            0,
+                                        )
+                                        try {
+                                            tab.webView.dispatchTouchEvent(up)
+                                        } finally {
+                                            up.recycle()
+                                        }
+                                        scheduleInteractionSettle(session, tab, op, watch, urlBefore)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    if (session.activeOperation === op) session.activeOperation = null
+                    op.complete(
+                        errorResult("clickFailed", "执行点击脚本失败：${e.message ?: "未知错误"}"),
+                        mainHandler,
+                    )
+                }
+            } else {
+                val watch = PendingNavigationWatch(op)
+                tab.watchNavigation = watch
+                val domScript = BrowserInteractionScripts.buildDomClickScript(ref, request.x, request.y)
+                try {
+                    tab.webView.evaluateJavascript(domScript) { raw ->
+                        if (op.completed) return@evaluateJavascript
+                        when (val parsed = BrowserInteractionScripts.parseActionJson(raw, "clickFailed")) {
+                            is BrowserInteractionScripts.ActionParseResult.Failure -> {
+                                if (tab.watchNavigation === watch) tab.watchNavigation = null
+                                if (tab.pendingNavigation?.operation === op) tab.pendingNavigation = null
+                                if (session.activeOperation === op) session.activeOperation = null
+                                op.complete(errorResult(parsed.errorCode, parsed.message), mainHandler)
+                            }
+                            is BrowserInteractionScripts.ActionParseResult.Success -> {
+                                watch.anchor = parsed.anchor
+                                tab.pendingNavigation?.takeIf { it.operation === op }?.let {
+                                    it.anchor = parsed.anchor
+                                }
+                                scheduleInteractionSettle(session, tab, op, watch, urlBefore)
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    if (tab.watchNavigation === watch) tab.watchNavigation = null
+                    if (session.activeOperation === op) session.activeOperation = null
+                    op.complete(
+                        errorResult("clickFailed", "执行 DOM 点击失败：${e.message ?: "未知错误"}"),
+                        mainHandler,
+                    )
+                }
+            }
+
+            deferred.await()
+        }
+
+    override suspend fun type(request: BrowserTypeRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val session = owners[request.ownerId.trim()]
+                ?: return@withContext errorResult("noActiveTab", "尚未打开浏览器标签，请先使用 navigate 打开网页")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+
+            val ref = request.ref.trim()
+            if (ref.isEmpty()) {
+                return@withContext errorResult("invalidArguments", "type 需要提供目标输入框引用 ref")
+            }
+
+            cancelPendingLocked(session, "已开始新的浏览器操作")
+            session.activeTabId = tab.tabId
+            tab.touch()
+            layoutWebView(tab.webView)
+
+            val urlBefore = tab.webView.url ?: tab.currentUrl
+            val deferred = CompletableDeferred<BrowserResult>()
+            lateinit var op: PendingOperation
+            op = PendingOperation(
+                deferred = deferred,
+                onCancel = {
+                    if (tab.watchNavigation?.operation === op) tab.watchNavigation = null
+                    if (tab.pendingNavigation?.operation === op) {
+                        tab.pendingNavigation = null
+                        tab.loading = false
+                        tab.webView.stopLoading()
+                        notifyTabUpdated(session, tab)
+                    }
+                },
+            )
+            session.activeOperation = op
+
+            val timeoutMs = request.timeoutMs.coerceIn(3_000L, 45_000L)
+            op.postDelayed(mainHandler, timeoutMs) {
+                if (tab.watchNavigation?.operation === op) tab.watchNavigation = null
+                if (tab.pendingNavigation?.operation === op) {
+                    tab.pendingNavigation = null
+                    tab.loading = false
+                    tab.progress = 0.0
+                    tab.webView.stopLoading()
+                    notifyTabUpdated(session, tab)
+                }
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(errorResult("timeout", "页面输入操作超时"), mainHandler)
+            }
+
+            val watch = if (request.submit) {
+                PendingNavigationWatch(op).also { tab.watchNavigation = it }
+            } else {
+                null
+            }
+            val script = BrowserInteractionScripts.buildTypeScript(
+                ref = ref,
+                text = request.text,
+                clear = request.clear,
+                submit = request.submit,
+            )
+            try {
+                tab.webView.evaluateJavascript(script) { raw ->
+                    if (op.completed) return@evaluateJavascript
+                    when (val parsed = BrowserInteractionScripts.parseActionJson(raw, "typeFailed")) {
+                        is BrowserInteractionScripts.ActionParseResult.Failure -> {
+                            if (watch != null && tab.watchNavigation === watch) tab.watchNavigation = null
+                            if (tab.pendingNavigation?.operation === op) tab.pendingNavigation = null
+                            if (session.activeOperation === op) session.activeOperation = null
+                            op.complete(errorResult(parsed.errorCode, parsed.message), mainHandler)
+                        }
+                        is BrowserInteractionScripts.ActionParseResult.Success -> {
+                            if (watch != null) {
+                                watch.anchor = parsed.anchor
+                                tab.pendingNavigation?.takeIf { it.operation === op }?.let {
+                                    it.anchor = parsed.anchor
+                                }
+                                scheduleInteractionSettle(session, tab, op, watch, urlBefore)
+                            } else {
+                                op.postDelayed(mainHandler, TYPE_SETTLE_DELAY_MS) {
+                                    if (session.activeOperation === op) session.activeOperation = null
+                                    op.complete(
+                                        okResult(
+                                            tab = tab.toInfo(session.activeTabId),
+                                            navigated = false,
+                                            anchor = parsed.anchor,
+                                        ),
+                                        mainHandler,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                if (watch != null && tab.watchNavigation === watch) tab.watchNavigation = null
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(
+                    errorResult("typeFailed", "执行输入脚本失败：${e.message ?: "未知错误"}"),
+                    mainHandler,
+                )
+            }
+
+            deferred.await()
+        }
+
+    override suspend fun select(request: BrowserSelectRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val session = owners[request.ownerId.trim()]
+                ?: return@withContext errorResult("noActiveTab", "尚未打开浏览器标签，请先使用 navigate 打开网页")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+
+            val ref = request.ref.trim()
+            if (ref.isEmpty() || (request.value == null && request.label == null)) {
+                return@withContext errorResult("invalidArguments", "select 需要提供 ref 以及 value 或 label")
+            }
+
+            cancelPendingLocked(session, "已开始新的浏览器操作")
+            session.activeTabId = tab.tabId
+            tab.touch()
+            layoutWebView(tab.webView)
+
+            val deferred = CompletableDeferred<BrowserResult>()
+            val op = PendingOperation(deferred = deferred, onCancel = {})
+            session.activeOperation = op
+            op.postDelayed(mainHandler, DEFAULT_SCRIPT_TIMEOUT_MS) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(errorResult("timeout", "选择下拉框选项超时"), mainHandler)
+            }
+
+            val script = BrowserInteractionScripts.buildSelectScript(
+                ref = ref,
+                value = request.value,
+                label = request.label,
+            )
+            try {
+                tab.webView.evaluateJavascript(script) { raw ->
+                    if (op.completed) return@evaluateJavascript
+                    if (session.activeOperation === op) session.activeOperation = null
+                    val result = when (val parsed = BrowserInteractionScripts.parseActionJson(raw, "selectFailed")) {
+                        is BrowserInteractionScripts.ActionParseResult.Failure ->
+                            errorResult(parsed.errorCode, parsed.message)
+                        is BrowserInteractionScripts.ActionParseResult.Success -> okResult(
+                            tab = tab.toInfo(session.activeTabId),
+                            anchor = parsed.anchor,
+                            selectedValue = parsed.selectedValue,
+                            selectedLabel = parsed.selectedLabel,
+                        )
+                    }
+                    op.complete(result, mainHandler)
+                }
+            } catch (e: Throwable) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(
+                    errorResult("selectFailed", "执行下拉选择失败：${e.message ?: "未知错误"}"),
+                    mainHandler,
+                )
+            }
+
+            deferred.await()
+        }
+
+    override suspend fun scroll(request: BrowserScrollRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val session = owners[request.ownerId.trim()]
+                ?: return@withContext errorResult("noActiveTab", "尚未打开浏览器标签，请先使用 navigate 打开网页")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+
+            cancelPendingLocked(session, "已开始新的浏览器操作")
+            session.activeTabId = tab.tabId
+            tab.touch()
+            layoutWebView(tab.webView)
+
+            val deferred = CompletableDeferred<BrowserResult>()
+            val op = PendingOperation(deferred = deferred, onCancel = {})
+            session.activeOperation = op
+            op.postDelayed(mainHandler, DEFAULT_SCRIPT_TIMEOUT_MS) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(errorResult("timeout", "滚动页面超时"), mainHandler)
+            }
+
+            val script = BrowserInteractionScripts.buildScrollScript(
+                direction = request.direction,
+                deltaY = request.deltaY?.toInt(),
+                ref = request.ref?.trim()?.takeIf { it.isNotEmpty() },
+            )
+            try {
+                tab.webView.evaluateJavascript(script) { raw ->
+                    if (op.completed) return@evaluateJavascript
+                    if (session.activeOperation === op) session.activeOperation = null
+                    val result = when (val parsed = BrowserInteractionScripts.parseActionJson(raw, "scrollFailed")) {
+                        is BrowserInteractionScripts.ActionParseResult.Failure ->
+                            errorResult(parsed.errorCode, parsed.message)
+                        is BrowserInteractionScripts.ActionParseResult.Success -> okResult(
+                            tab = tab.toInfo(session.activeTabId),
+                            anchor = parsed.anchor,
+                            scrollY = parsed.scrollY,
+                            scrollHeight = parsed.scrollHeight,
+                            viewportHeight = parsed.viewportHeight,
+                            movedPx = parsed.movedPx,
+                            atTop = parsed.atTop,
+                            atBottom = parsed.atBottom,
+                        )
+                    }
+                    op.complete(result, mainHandler)
+                }
+            } catch (e: Throwable) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(
+                    errorResult("scrollFailed", "执行滚动失败：${e.message ?: "未知错误"}"),
+                    mainHandler,
+                )
+            }
+
+            deferred.await()
+        }
+
+    override suspend fun wait(request: BrowserWaitRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val session = owners[request.ownerId.trim()]
+                ?: return@withContext errorResult("noActiveTab", "尚未打开浏览器标签，请先使用 navigate 打开网页")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+
+            val waitText = request.text?.takeIf { it.isNotBlank() }
+            val waitSelector = request.selector?.takeIf { it.isNotBlank() }
+            val waitMs = request.ms
+            if (waitText == null && waitSelector == null && waitMs == null) {
+                return@withContext errorResult("invalidArguments", "wait 至少需要指定 ms、text 或 selector 之一")
+            }
+
+            cancelPendingLocked(session, "已开始新的浏览器操作")
+            session.activeTabId = tab.tabId
+            tab.touch()
+            layoutWebView(tab.webView)
+
+            val startMs = SystemClock.uptimeMillis()
+            val deferred = CompletableDeferred<BrowserResult>()
+            val op = PendingOperation(deferred = deferred, onCancel = {})
+            session.activeOperation = op
+
+            if (waitText == null && waitSelector == null) {
+                val boundedMs = (waitMs ?: 500L).coerceIn(50L, 30_000L)
+                op.postDelayed(mainHandler, boundedMs) {
+                    if (session.activeOperation === op) session.activeOperation = null
+                    op.complete(
+                        okResult(
+                            tab = tab.toInfo(session.activeTabId),
+                            matchedCondition = "ms",
+                            waitedMs = (SystemClock.uptimeMillis() - startMs).coerceAtLeast(0L),
+                        ),
+                        mainHandler,
+                    )
+                }
+                return@withContext deferred.await()
+            }
+
+            val timeoutMs = request.timeoutMs.coerceIn(1_000L, 30_000L)
+            op.postDelayed(mainHandler, timeoutMs) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(
+                    errorResult("waitTimeout", "等待目标内容出现超时（${timeoutMs / 1000} 秒）"),
+                    mainHandler,
+                )
+            }
+
+            val probeScript = BrowserInteractionScripts.buildWaitProbeScript(
+                text = waitText,
+                selector = waitSelector,
+            )
+            fun poll() {
+                if (op.completed) return
+                try {
+                    tab.webView.evaluateJavascript(probeScript) { raw ->
+                        if (op.completed) return@evaluateJavascript
+                        when (val parsed = BrowserInteractionScripts.parseActionJson(raw, "waitFailed")) {
+                            is BrowserInteractionScripts.ActionParseResult.Failure -> {
+                                if (session.activeOperation === op) session.activeOperation = null
+                                op.complete(errorResult(parsed.errorCode, parsed.message), mainHandler)
+                            }
+                            is BrowserInteractionScripts.ActionParseResult.Success -> {
+                                if (parsed.matched) {
+                                    if (session.activeOperation === op) session.activeOperation = null
+                                    op.complete(
+                                        okResult(
+                                            tab = tab.toInfo(session.activeTabId),
+                                            matchedCondition = parsed.matchedCondition,
+                                            waitedMs = (SystemClock.uptimeMillis() - startMs).coerceAtLeast(0L),
+                                        ),
+                                        mainHandler,
+                                    )
+                                } else {
+                                    op.postDelayed(mainHandler, WAIT_POLL_INTERVAL_MS) { poll() }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    if (session.activeOperation === op) session.activeOperation = null
+                    op.complete(
+                        errorResult("waitFailed", "页面条件探测失败：${e.message ?: "未知错误"}"),
+                        mainHandler,
+                    )
+                }
+            }
+            poll()
+
+            deferred.await()
+        }
+
+    override suspend fun console(request: BrowserConsoleRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val session = owners[request.ownerId.trim()]
+                ?: return@withContext errorResult("noActiveTab", "尚未打开浏览器标签，请先使用 navigate 打开网页")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+
+            tab.touch()
+            val filtered = when (request.level) {
+                BrowserConsoleLevel.ALL -> tab.consoleLogs.toList()
+                BrowserConsoleLevel.WARN -> tab.consoleLogs.filter { it.level == "warn" || it.level == "error" }
+                BrowserConsoleLevel.ERROR -> tab.consoleLogs.filter { it.level == "error" }
+            }
+            val limit = request.limit.toInt().coerceIn(1, MAX_CONSOLE_ENTRIES)
+            val slice = if (filtered.size > limit) filtered.takeLast(limit) else filtered
+            BrowserResult(
+                ok = true,
+                tab = tab.toInfo(session.activeTabId),
+                tabs = emptyList(),
+                consoleEntries = slice,
+                totalConsoleEntries = filtered.size.toLong(),
+            )
+        }
+
+    /**
+     * 点击或表单提交后观察是否触发主文档导航：
+     * - 若已由 `onPageStarted` 升级为 `pendingNavigation`，则交由 `onPageFinished` 统一收口；
+     * - 否则等待短暂沉降窗口，顺便检测 SPA 前端路由是否已切换 URL。
+     */
+    private fun scheduleInteractionSettle(
+        session: OwnerSession,
+        tab: BrowserTab,
+        op: PendingOperation,
+        watch: PendingNavigationWatch,
+        urlBefore: String,
+    ) {
+        if (op.completed) return
+        if (tab.pendingNavigation?.operation === op) {
+            return
+        }
+        if (tab.watchNavigation !== watch) {
+            return
+        }
+        watch.settleRunnable = op.postDelayed(mainHandler, INTERACTION_SETTLE_DELAY_MS) {
+            if (tab.pendingNavigation?.operation === op) return@postDelayed
+            if (tab.watchNavigation === watch) {
+                tab.watchNavigation = null
+            }
+            if (session.activeOperation === op) session.activeOperation = null
+            val urlAfter = tab.webView.url ?: tab.currentUrl
+            val spaNavigated = urlAfter.isNotBlank() && urlAfter != urlBefore
+            op.complete(
+                okResult(
+                    tab = tab.toInfo(session.activeTabId),
+                    navigated = spaNavigated,
+                    anchor = watch.anchor,
+                ),
+                mainHandler,
+            )
+        }
+    }
+
     override suspend fun listTabs(ownerId: String): BrowserResult =
         withContext(Dispatchers.Main.immediate) {
             val session = owners[ownerId.trim()]
             val tabs = session?.tabs?.values?.map { it.toInfo(session.activeTabId) } ?: emptyList()
             val active = session?.activeTabId?.let { session.tabs[it]?.toInfo(session.activeTabId) }
-            BrowserResult(
-                ok = true,
+            okResult(
                 tab = active,
                 tabs = tabs,
             )
@@ -606,7 +1166,7 @@ class BrowserSessionHost(
         withContext(Dispatchers.Main.immediate) {
             val ownerId = request.ownerId.trim()
             val session = owners[ownerId]
-                ?: return@withContext BrowserResult(ok = true, tabs = emptyList(), closedCount = 0L)
+                ?: return@withContext okResult(closedCount = 0L)
 
             cancelPendingLocked(session, "浏览器标签已关闭")
             var closed = 0L
@@ -622,7 +1182,7 @@ class BrowserSessionHost(
             } else {
                 val targetId = request.tabId ?: session.activeTabId
                 if (targetId == null) {
-                    return@withContext BrowserResult(ok = true, tabs = emptyList(), closedCount = 0L)
+                    return@withContext okResult(closedCount = 0L)
                 }
                 val tab = session.tabs.remove(targetId)
                     ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
@@ -641,8 +1201,7 @@ class BrowserSessionHost(
                 s.tabs.values.map { it.toInfo(s.activeTabId) }
             } ?: emptyList()
             notifyTabsChangedRaw(ownerId, remaining, remainingOwner?.activeTabId)
-            BrowserResult(
-                ok = true,
+            okResult(
                 tab = remaining.firstOrNull { it.active },
                 tabs = remaining,
                 closedCount = closed,
@@ -725,7 +1284,7 @@ class BrowserSessionHost(
         for (owner in owners.values) {
             if (owner.activeOperation != null) continue
             for (tab in owner.tabs.values) {
-                if (tab.pendingNavigation != null) continue
+                if (tab.pendingNavigation != null || tab.watchNavigation != null) continue
                 if (tab.attachedContainer?.get() != null) continue
                 if (candidateTab == null || tab.lastUsedAtMs < candidateTab.lastUsedAtMs) {
                     candidateOwner = owner
@@ -753,6 +1312,11 @@ class BrowserSessionHost(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView(webView: WebView): String {
+        // 参考 ViaX NativeWebViewDefaults：保证焦点、手势缩放与 UTF-8 默认编码。
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.isScrollbarFadingEnabled = true
+
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -764,8 +1328,11 @@ class BrowserSessionHost(
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        settings.builtInZoomControls = false
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
         settings.displayZoomControls = false
+        settings.defaultTextEncodingName = "UTF-8"
+        settings.minimumFontSize = 1
         settings.mediaPlaybackRequiresUserGesture = true
 
         val normalizedUa = BrowserUrlPolicy.normalizeMobileUserAgent(settings.userAgentString.orEmpty())
@@ -846,6 +1413,13 @@ class BrowserSessionHost(
             override fun onPermissionRequest(request: PermissionRequest?) {
                 request?.deny()
             }
+
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if (consoleMessage != null) {
+                    recordConsoleMessage(tab, consoleMessage)
+                }
+                return true
+            }
         }
 
         tab.webView.webViewClient = object : WebViewClient() {
@@ -869,6 +1443,20 @@ class BrowserSessionHost(
                 if (!url.isNullOrBlank()) {
                     tab.currentUrl = url
                 }
+                // 新文档开始加载时重置本页控制台环形缓冲。
+                tab.consoleLogs.clear()
+                tab.watchNavigation?.let { watch ->
+                    tab.watchNavigation = null
+                    watch.operation.removeRunnable(mainHandler, watch.settleRunnable)
+                    watch.settleRunnable = null
+                    if (!watch.operation.completed) {
+                        tab.pendingNavigation = PendingNavigation(
+                            operation = watch.operation,
+                            fromInteraction = true,
+                            anchor = watch.anchor,
+                        )
+                    }
+                }
                 tab.loading = true
                 tab.progress = tab.progress.coerceAtLeast(0.08)
                 tab.errorMessage = null
@@ -883,6 +1471,9 @@ class BrowserSessionHost(
                 if (!title.isNullOrBlank()) {
                     tab.currentTitle = title.trim()
                 }
+                if (tab.desktopMode) {
+                    view?.evaluateJavascript(BrowserInteractionScripts.buildDesktopViewportScript(), null)
+                }
                 tab.loading = false
                 tab.progress = 1.0
                 flushCookiesQuietly()
@@ -892,24 +1483,22 @@ class BrowserSessionHost(
                 if (pending.finishedOnce) return
                 pending.finishedOnce = true
                 // 给单页应用短暂水合时间，避免刚触发 onPageFinished 时 DOM 仍为空壳。
-                val settle = Runnable {
-                    if (tab.pendingNavigation !== pending) return@Runnable
+                pending.operation.postDelayed(mainHandler, PAGE_SETTLE_DELAY_MS) {
+                    if (tab.pendingNavigation !== pending) return@postDelayed
                     tab.pendingNavigation = null
                     val session = owners[tab.ownerId]
                     if (session?.activeOperation === pending.operation) {
                         session.activeOperation = null
                     }
                     pending.operation.complete(
-                        BrowserResult(
-                            ok = true,
+                        okResult(
                             tab = tab.toInfo(session?.activeTabId),
-                            tabs = emptyList(),
+                            navigated = if (pending.fromInteraction) true else null,
+                            anchor = pending.anchor,
                         ),
                         mainHandler,
                     )
                 }
-                pending.operation.settleRunnable = settle
-                mainHandler.postDelayed(settle, PAGE_SETTLE_DELAY_MS)
             }
 
             override fun onReceivedError(
@@ -1021,14 +1610,51 @@ class BrowserSessionHost(
         return widthPx to heightPx
     }
 
+    private fun recordConsoleMessage(tab: BrowserTab, consoleMessage: ConsoleMessage) {
+        val rawMessage = consoleMessage.message()?.trim().orEmpty()
+        if (rawMessage.isEmpty()) return
+        val level = when (consoleMessage.messageLevel()) {
+            ConsoleMessage.MessageLevel.ERROR -> "error"
+            ConsoleMessage.MessageLevel.WARNING -> "warn"
+            ConsoleMessage.MessageLevel.DEBUG -> "debug"
+            ConsoleMessage.MessageLevel.TIP -> "info"
+            ConsoleMessage.MessageLevel.LOG, null -> "log"
+        }
+        val clippedMessage = if (rawMessage.length > MAX_CONSOLE_MESSAGE_CHARS) {
+            rawMessage.substring(0, MAX_CONSOLE_MESSAGE_CHARS) + "…"
+        } else {
+            rawMessage
+        }
+        val safeSource = BrowserUrlPolicy.sanitizeUrlForDisplay(consoleMessage.sourceId())
+            .takeIf { it.isNotEmpty() }
+        val line = consoleMessage.lineNumber().takeIf { it > 0 }?.toLong()
+        if (tab.consoleLogs.size >= MAX_CONSOLE_ENTRIES) {
+            tab.consoleLogs.removeFirst()
+        }
+        tab.consoleLogs.addLast(
+            BrowserConsoleEntry(
+                level = level,
+                message = clippedMessage,
+                source = safeSource,
+                lineNumber = line,
+                timestampMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
     private fun destroyTabLocked(tab: BrowserTab) {
         tab.pendingNavigation = null
+        tab.watchNavigation = null
+        tab.consoleLogs.clear()
         pendingContainers.remove(tab.ownerId to tab.tabId)
         tab.attachedContainer = null
         try {
             (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
             tab.contextWrapper.baseContext = context.applicationContext
             tab.webView.stopLoading()
+            // 参考 ViaX NativeWebViewDisposal：销毁前禁用 JS 并清理历史，避免残余回调触发。
+            tab.webView.settings.javaScriptEnabled = false
+            tab.webView.clearHistory()
             tab.webView.onPause()
             tab.webView.webChromeClient = null
             tab.webView.webViewClient = WebViewClient()
@@ -1097,9 +1723,57 @@ class BrowserSessionHost(
         }
     }
 
+    private fun okResult(
+        tab: BrowserTabInfo? = null,
+        tabs: List<BrowserTabInfo> = emptyList(),
+        snapshot: app.xiangyue.phase.bridge.browser.BrowserSnapshot? = null,
+        screenshotPath: String? = null,
+        screenshotWidth: Long? = null,
+        screenshotHeight: Long? = null,
+        closedCount: Long? = null,
+        navigated: Boolean? = null,
+        anchor: BrowserActionAnchor? = null,
+        selectedValue: String? = null,
+        selectedLabel: String? = null,
+        scrollY: Long? = null,
+        scrollHeight: Long? = null,
+        viewportHeight: Long? = null,
+        movedPx: Long? = null,
+        atTop: Boolean? = null,
+        atBottom: Boolean? = null,
+        matchedCondition: String? = null,
+        waitedMs: Long? = null,
+        consoleEntries: List<BrowserConsoleEntry> = emptyList(),
+        totalConsoleEntries: Long? = null,
+    ): BrowserResult = BrowserResult(
+        ok = true,
+        tab = tab,
+        tabs = tabs,
+        snapshot = snapshot,
+        screenshotPath = screenshotPath,
+        screenshotWidth = screenshotWidth,
+        screenshotHeight = screenshotHeight,
+        closedCount = closedCount,
+        navigated = navigated,
+        anchor = anchor,
+        selectedValue = selectedValue,
+        selectedLabel = selectedLabel,
+        scrollY = scrollY,
+        scrollHeight = scrollHeight,
+        viewportHeight = viewportHeight,
+        movedPx = movedPx,
+        atTop = atTop,
+        atBottom = atBottom,
+        matchedCondition = matchedCondition,
+        waitedMs = waitedMs,
+        consoleEntries = consoleEntries,
+        totalConsoleEntries = totalConsoleEntries,
+    )
+
     private fun errorResult(errorCode: String, message: String): BrowserResult = BrowserResult(
         ok = false,
         tabs = emptyList(),
+        consoleEntries = emptyList(),
         errorCode = errorCode,
         errorMessage = message,
     )
@@ -1110,6 +1784,14 @@ class BrowserSessionHost(
         private const val VIEWPORT_WIDTH_DP = 412
         private const val VIEWPORT_HEIGHT_DP = 820
         private const val PAGE_SETTLE_DELAY_MS = 250L
+        private const val SCROLL_SETTLE_DELAY_MS = 50L
+        private const val TOUCH_HOLD_DELAY_MS = 35L
+        private const val INTERACTION_SETTLE_DELAY_MS = 280L
+        private const val TYPE_SETTLE_DELAY_MS = 200L
+        private const val DEFAULT_SCRIPT_TIMEOUT_MS = 10_000L
+        private const val WAIT_POLL_INTERVAL_MS = 200L
+        private const val MAX_CONSOLE_ENTRIES = 100
+        private const val MAX_CONSOLE_MESSAGE_CHARS = 500
         private const val MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024
         private const val SCREENSHOT_CACHE_DIR = "browser_screenshots"
         private const val SCREENSHOT_TTL_MS = 30 * 60 * 1000L

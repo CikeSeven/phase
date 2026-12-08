@@ -49,6 +49,27 @@ abstract interface class BrowserDriver {
     BrowserScreenshotRequest request,
     RunCancellation cancellation,
   );
+  Future<BrowserResult> click(
+    BrowserClickRequest request,
+    RunCancellation cancellation,
+  );
+  Future<BrowserResult> type(
+    BrowserTypeRequest request,
+    RunCancellation cancellation,
+  );
+  Future<BrowserResult> select(
+    BrowserSelectRequest request,
+    RunCancellation cancellation,
+  );
+  Future<BrowserResult> scroll(
+    BrowserScrollRequest request,
+    RunCancellation cancellation,
+  );
+  Future<BrowserResult> wait(
+    BrowserWaitRequest request,
+    RunCancellation cancellation,
+  );
+  Future<BrowserResult> console(BrowserConsoleRequest request);
   Future<BrowserResult> listTabs(String ownerId);
   Future<BrowserResult> createTab(BrowserCreateTabRequest request);
   Future<BrowserResult> selectTab(BrowserTabActionRequest request);
@@ -144,6 +165,54 @@ class PlatformBrowserDriver implements BrowserDriver, BrowserFlutterApi {
     cancellation,
     () => _host.screenshot(request),
   );
+
+  @override
+  Future<BrowserResult> click(
+    BrowserClickRequest request,
+    RunCancellation cancellation,
+  ) => _runCancellable(
+    request.ownerId,
+    cancellation,
+    () => _host.click(request),
+  );
+
+  @override
+  Future<BrowserResult> type(
+    BrowserTypeRequest request,
+    RunCancellation cancellation,
+  ) =>
+      _runCancellable(request.ownerId, cancellation, () => _host.type(request));
+
+  @override
+  Future<BrowserResult> select(
+    BrowserSelectRequest request,
+    RunCancellation cancellation,
+  ) => _runCancellable(
+    request.ownerId,
+    cancellation,
+    () => _host.select(request),
+  );
+
+  @override
+  Future<BrowserResult> scroll(
+    BrowserScrollRequest request,
+    RunCancellation cancellation,
+  ) => _runCancellable(
+    request.ownerId,
+    cancellation,
+    () => _host.scroll(request),
+  );
+
+  @override
+  Future<BrowserResult> wait(
+    BrowserWaitRequest request,
+    RunCancellation cancellation,
+  ) =>
+      _runCancellable(request.ownerId, cancellation, () => _host.wait(request));
+
+  @override
+  Future<BrowserResult> console(BrowserConsoleRequest request) =>
+      _runBoundary(() => _host.console(request));
 
   @override
   Future<BrowserResult> listTabs(String ownerId) =>

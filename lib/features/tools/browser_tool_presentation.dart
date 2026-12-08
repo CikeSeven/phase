@@ -7,7 +7,7 @@ import '../browser/browser_tool.dart';
 ///
 /// 职责边界：
 /// - 输入：单条 `browser` [ToolCallRecord] 或流式动作字段；
-/// - 输出：已脱敏 URL、无英文动作枚举泄漏的中文文案及强类型视图模型；
+/// - 输出：已脱敏 URL 与密码、无英文动作枚举泄漏的中文文案及强类型视图模型；
 /// - 副作用：无。
 String browserActionLabel(
   String? action, {
@@ -22,6 +22,17 @@ String browserActionLabel(
   },
   'snapshot' => '读取网页快照',
   'screenshot' => '截取网页画面',
+  'click' => '点击网页元素',
+  'type' => '填写网页内容',
+  'select' => '选择网页下拉项',
+  'scroll' => switch (direction) {
+    'up' => '向上滚动网页',
+    'top' => '回到网页顶部',
+    'bottom' => '滚动到网页底部',
+    _ => '向下滚动网页',
+  },
+  'wait' => '等待网页就绪',
+  'console' => '查看控制台日志',
   'tabs' => '查看浏览器标签',
   'close' => closeAll ? '关闭全部标签' : '关闭浏览器标签',
   _ => '内置浏览器',
@@ -38,6 +49,17 @@ String? browserActionShortLabel(String? action, {String? direction}) =>
       },
       'snapshot' => '快照',
       'screenshot' => '截图',
+      'click' => '点击',
+      'type' => '输入',
+      'select' => '选择',
+      'scroll' => switch (direction) {
+        'up' => '上滑',
+        'top' => '回顶',
+        'bottom' => '到底',
+        _ => '下滑',
+      },
+      'wait' => '等待',
+      'console' => '控制台',
       'tabs' => '标签',
       'close' => '关闭',
       _ => null,
@@ -68,6 +90,43 @@ String? browserToolDetail(ToolCallRecord record) {
       if (data.title.isNotEmpty) return data.title;
       if (data.compactUrl.isNotEmpty) return data.compactUrl;
       return null;
+    case 'click':
+      if (data.targetName.isNotEmpty) return '「${data.targetName}」';
+      if (data.ref.isNotEmpty) return '元素 ${data.ref}';
+      if (data.clickPointLabel != null) return '坐标 ${data.clickPointLabel}';
+      return data.title.isNotEmpty ? data.title : null;
+    case 'type':
+      if (data.targetName.isNotEmpty) return '「${data.targetName}」';
+      if (data.ref.isNotEmpty) return '输入框 ${data.ref}';
+      return null;
+    case 'select':
+      if (data.selectedLabel.isNotEmpty) return '「${data.selectedLabel}」';
+      if (data.ref.isNotEmpty) return '下拉框 ${data.ref}';
+      return null;
+    case 'scroll':
+      if (data.deltaY != null) {
+        final d = data.deltaY!;
+        return '${d >= 0 ? '向下' : '向上'} ${d.abs()}px';
+      }
+      if (data.title.isNotEmpty) return data.title;
+      return null;
+    case 'wait':
+      if (data.waitText.isNotEmpty) {
+        final clipped = data.waitText.length > 20
+            ? '${data.waitText.substring(0, 20)}…'
+            : data.waitText;
+        return '等待「$clipped」';
+      }
+      if (data.waitSelector.isNotEmpty) return '等待页面元素';
+      if (data.waitMs != null) return '${data.waitMs}ms';
+      return null;
+    case 'console':
+      if (data.hasResult) return '${data.consoleEntries.length} 条日志';
+      return switch (data.consoleLevel) {
+        'error' => '仅错误日志',
+        'warn' => '警告与错误',
+        _ => null,
+      };
     case 'tabs':
       if (data.hasResult) return '${data.tabs.length} 个标签';
       return null;
@@ -96,6 +155,23 @@ String? browserToolRightSummary(ToolCallRecord record) {
       data.screenshotWidth > 0 && data.screenshotHeight > 0
           ? '${data.screenshotWidth}×${data.screenshotHeight}'
           : '已截图',
+    'click' => data.navigated ? '已跳转' : '已点击',
+    'type' =>
+      data.submitted
+          ? (data.navigated ? '已提交跳转' : '已提交')
+          : (data.typedLength > 0 ? '输入 ${data.typedLength} 字' : '已输入'),
+    'select' => data.selectedLabel.isNotEmpty ? data.selectedLabel : '已选择',
+    'scroll' =>
+      data.atBottom
+          ? '已到底部'
+          : (data.atTop
+                ? '已到顶部'
+                : (data.movedPx != 0
+                      ? '${data.movedPx > 0 ? '下滑' : '上滑'} ${data.movedPx.abs()}px'
+                      : '已滚动')),
+    'wait' => data.waitedMs > 0 ? '耗时 ${data.waitedMs}ms' : '已就绪',
+    'console' =>
+      data.consoleEntries.isEmpty ? '无日志' : '${data.consoleEntries.length} 条日志',
     'tabs' => '${data.tabs.length} 个标签',
     'close' => '关闭 ${data.closedCount} 个',
     _ => null,
@@ -129,6 +205,59 @@ String? presentBrowserToolOutput(
         if (data.sanitizedUrl.isNotEmpty) '页面地址：${data.sanitizedUrl}',
         if (data.screenshotWidth > 0 && data.screenshotHeight > 0)
           '截图尺寸：${data.screenshotWidth}×${data.screenshotHeight}',
+      ].join('\n');
+    case 'click':
+      return [
+        if (data.targetName.isNotEmpty)
+          '已点击目标：${data.targetName}'
+        else if (data.ref.isNotEmpty)
+          '已点击元素：${data.ref}'
+        else if (data.clickPointLabel != null)
+          '已点击坐标：${data.clickPointLabel}',
+        if (data.navigated) '页面已发生跳转',
+        if (data.title.isNotEmpty) '当前页面：${data.title}',
+        if (data.sanitizedUrl.isNotEmpty) '页面地址：${data.sanitizedUrl}',
+      ].join('\n');
+    case 'type':
+      return [
+        if (data.targetName.isNotEmpty)
+          '目标输入框：${data.targetName}'
+        else if (data.ref.isNotEmpty)
+          '目标输入框：${data.ref}',
+        data.isPassword
+            ? '已输入密码内容（${data.typedLength} 字符，已隐藏）'
+            : '已输入 ${data.typedLength} 字符',
+        if (data.submitted) '已提交表单',
+        if (data.navigated) '页面已发生跳转',
+        if (data.sanitizedUrl.isNotEmpty) '页面地址：${data.sanitizedUrl}',
+      ].join('\n');
+    case 'select':
+      return [
+        if (data.ref.isNotEmpty) '目标下拉框：${data.ref}',
+        if (data.selectedLabel.isNotEmpty) '已选选项：${data.selectedLabel}',
+        if (data.sanitizedUrl.isNotEmpty) '页面地址：${data.sanitizedUrl}',
+      ].join('\n');
+    case 'scroll':
+      return [
+        '滚动方向：${browserActionLabel('scroll', direction: data.direction)}',
+        '移动距离：${data.movedPx >= 0 ? '向下' : '向上'} ${data.movedPx.abs()}px',
+        if (data.scrollHeight > 0)
+          '当前位置：${data.scrollY} / ${data.scrollHeight}px',
+        if (data.atTop) '已到达顶部',
+        if (data.atBottom) '已到达底部',
+      ].join('\n');
+    case 'wait':
+      return [
+        '等待条件：${_matchedConditionLabel(data.matchedCondition)}',
+        '等待耗时：${data.waitedMs}ms',
+        if (data.title.isNotEmpty) '当前页面：${data.title}',
+      ].join('\n');
+    case 'console':
+      if (data.consoleEntries.isEmpty) return '当前页面暂无控制台日志';
+      return [
+        for (final entry in data.consoleEntries)
+          '[${entry.levelLabel}] ${entry.message}'
+              '${entry.sourceLocation != null ? ' (${entry.sourceLocation})' : ''}',
       ].join('\n');
     case 'tabs':
       if (data.tabs.isEmpty) return '当前会话暂无已打开的浏览器标签';
@@ -180,6 +309,30 @@ class BrowserTabViewItem {
   final bool loading;
 }
 
+class BrowserConsoleViewItem {
+  const BrowserConsoleViewItem({
+    required this.level,
+    required this.levelLabel,
+    required this.message,
+    this.source,
+    this.lineNumber,
+  });
+
+  final String level;
+  final String levelLabel;
+  final String message;
+  final String? source;
+  final int? lineNumber;
+
+  String? get sourceLocation {
+    final s = source?.trim();
+    if (s == null || s.isEmpty) return null;
+    final compact = compactBrowserUrlForDisplay(s);
+    final base = compact.isNotEmpty ? compact : s;
+    return lineNumber != null ? '$base:$lineNumber' : base;
+  }
+}
+
 class BrowserErrorDiagnosis {
   const BrowserErrorDiagnosis({
     required this.title,
@@ -216,6 +369,30 @@ class BrowserToolViewData {
     this.canGoForward = false,
     this.screenshotWidth = 0,
     this.screenshotHeight = 0,
+    this.ref = '',
+    this.targetName = '',
+    this.clickX,
+    this.clickY,
+    this.navigated = false,
+    this.typedLength = 0,
+    this.confirmationTextPreview = '',
+    this.isPassword = false,
+    this.clearBeforeType = true,
+    this.submitted = false,
+    this.selectedValue = '',
+    this.selectedLabel = '',
+    this.deltaY,
+    this.movedPx = 0,
+    this.atTop = false,
+    this.atBottom = false,
+    this.waitMs,
+    this.waitText = '',
+    this.waitSelector = '',
+    this.matchedCondition = '',
+    this.waitedMs = 0,
+    this.consoleLevel = 'all',
+    this.consoleEntries = const [],
+    this.totalConsoleEntries = 0,
     this.tabs = const [],
     this.closedCount = 0,
     this.remainingTabs = 0,
@@ -245,11 +422,40 @@ class BrowserToolViewData {
   final bool canGoForward;
   final int screenshotWidth;
   final int screenshotHeight;
+  final String ref;
+  final String targetName;
+  final double? clickX;
+  final double? clickY;
+  final bool navigated;
+  final int typedLength;
+  final String confirmationTextPreview;
+  final bool isPassword;
+  final bool clearBeforeType;
+  final bool submitted;
+  final String selectedValue;
+  final String selectedLabel;
+  final int? deltaY;
+  final int movedPx;
+  final bool atTop;
+  final bool atBottom;
+  final int? waitMs;
+  final String waitText;
+  final String waitSelector;
+  final String matchedCondition;
+  final int waitedMs;
+  final String consoleLevel;
+  final List<BrowserConsoleViewItem> consoleEntries;
+  final int totalConsoleEntries;
   final List<BrowserTabViewItem> tabs;
   final int closedCount;
   final int remainingTabs;
   final int? timeoutSeconds;
   final BrowserErrorDiagnosis? error;
+
+  String? get clickPointLabel {
+    if (clickX == null || clickY == null) return null;
+    return '(${clickX!.round()}, ${clickY!.round()})';
+  }
 
   factory BrowserToolViewData.fromRecord(ToolCallRecord record) {
     Map<String, dynamic>? decoded;
@@ -281,19 +487,22 @@ class BrowserToolViewData {
     final compactUrl = compactBrowserUrlForDisplay(rawUrl);
     final title = (decoded?['title'] as String?)?.trim() ?? '';
     final timeoutMs = args['timeoutMs'] as int?;
+    final ref = ((decoded?['ref'] as String?) ?? (args['ref'] as String?) ?? '')
+        .trim();
+    final targetName = (decoded?['targetName'] as String?)?.trim() ?? '';
 
     final rawElements = decoded?['elements'];
     final elements = <BrowserElementViewItem>[];
     if (rawElements is List) {
       for (final item in rawElements) {
         if (item is! Map<String, dynamic>) continue;
-        final ref = (item['ref'] as String?)?.trim() ?? '';
-        if (ref.isEmpty) continue;
+        final elRef = (item['ref'] as String?)?.trim() ?? '';
+        if (elRef.isEmpty) continue;
         final role =
             (item['role'] as String?) ?? (item['tag'] as String?) ?? '';
         elements.add(
           BrowserElementViewItem(
-            ref: ref,
+            ref: elRef,
             roleLabel: _roleLabel(role),
             name: (item['name'] as String?)?.trim() ?? '',
             value: (item['value'] as String?)?.trim(),
@@ -323,13 +532,58 @@ class BrowserToolViewData {
       }
     }
 
+    final rawConsole = decoded?['entries'];
+    final consoleEntries = <BrowserConsoleViewItem>[];
+    if (rawConsole is List) {
+      for (final item in rawConsole) {
+        if (item is! Map<String, dynamic>) continue;
+        final level = (item['level'] as String?)?.trim().toLowerCase() ?? 'log';
+        final msg = (item['message'] as String?)?.trim() ?? '';
+        if (msg.isEmpty) continue;
+        consoleEntries.add(
+          BrowserConsoleViewItem(
+            level: level,
+            levelLabel: _consoleLevelLabel(level),
+            message: msg,
+            source: (item['source'] as String?)?.trim(),
+            lineNumber: (item['lineNumber'] as num?)?.toInt(),
+          ),
+        );
+      }
+    }
+
     final viewport = decoded?['viewport'];
     final viewportWidth = viewport is Map
         ? (viewport['width'] as num?)?.toInt() ?? 0
         : 0;
     final viewportHeight = viewport is Map
         ? (viewport['height'] as num?)?.toInt() ?? 0
-        : 0;
+        : (decoded?['viewportHeight'] as num?)?.toInt() ?? 0;
+
+    final rawArgText = args['text'] is String ? args['text'] as String : '';
+    final isPasswordResult = decoded?['isPassword'] == true;
+    final descHint = (args['description'] as String?) ?? '';
+    final looksSensitive =
+        isPasswordResult || _looksLikeSensitiveInput(descHint, targetName);
+    final typedLength =
+        (decoded?['length'] as num?)?.toInt() ??
+        (action == 'type' ? rawArgText.length : 0);
+    final confirmationTextPreview = action != 'type'
+        ? ''
+        : looksSensitive
+        ? '•' * typedLength.clamp(4, 12)
+        : (rawArgText.length > 60
+              ? '${rawArgText.substring(0, 60)}…'
+              : rawArgText);
+
+    final selectedValue =
+        (decoded?['selectedValue'] as String?)?.trim() ??
+        (args['value'] as String?)?.trim() ??
+        '';
+    final selectedLabel =
+        (decoded?['selectedLabel'] as String?)?.trim() ??
+        (args['label'] as String?)?.trim() ??
+        selectedValue;
 
     final failed = record.status == ToolCallStatus.failed;
     final error = failed ? _diagnoseError(record, sanitizedUrl) : null;
@@ -362,6 +616,32 @@ class BrowserToolViewData {
       canGoForward: decoded?['canGoForward'] == true,
       screenshotWidth: (decoded?['width'] as num?)?.toInt() ?? 0,
       screenshotHeight: (decoded?['height'] as num?)?.toInt() ?? 0,
+      ref: ref,
+      targetName: targetName,
+      clickX: ((decoded?['x'] ?? args['x']) as num?)?.toDouble(),
+      clickY: ((decoded?['y'] ?? args['y']) as num?)?.toDouble(),
+      navigated: decoded?['navigated'] == true,
+      typedLength: typedLength,
+      confirmationTextPreview: confirmationTextPreview,
+      isPassword: looksSensitive,
+      clearBeforeType: args['clear'] as bool? ?? true,
+      submitted: decoded?['submitted'] == true || args['submit'] == true,
+      selectedValue: selectedValue,
+      selectedLabel: selectedLabel,
+      deltaY: (args['deltaY'] as num?)?.toInt(),
+      movedPx: (decoded?['movedPx'] as num?)?.toInt() ?? 0,
+      atTop: decoded?['atTop'] == true,
+      atBottom: decoded?['atBottom'] == true,
+      waitMs: (args['ms'] as num?)?.toInt(),
+      waitText: action == 'wait' ? rawArgText.trim() : '',
+      waitSelector: (args['selector'] as String?)?.trim() ?? '',
+      matchedCondition: (decoded?['matchedCondition'] as String?)?.trim() ?? '',
+      waitedMs: (decoded?['waitedMs'] as num?)?.toInt() ?? 0,
+      consoleLevel:
+          (decoded?['level'] as String?) ?? (args['level'] as String?) ?? 'all',
+      consoleEntries: consoleEntries,
+      totalConsoleEntries:
+          (decoded?['total'] as num?)?.toInt() ?? consoleEntries.length,
       tabs: tabs,
       closedCount: (decoded?['closedCount'] as num?)?.toInt() ?? 0,
       remainingTabs: (decoded?['remainingTabs'] as num?)?.toInt() ?? 0,
@@ -370,6 +650,39 @@ class BrowserToolViewData {
     );
   }
 }
+
+bool _looksLikeSensitiveInput(String description, String targetName) {
+  final combined = '$description $targetName'.toLowerCase();
+  const hints = [
+    'password',
+    'passwd',
+    'pwd',
+    'secret',
+    'token',
+    'api_key',
+    'apikey',
+    '密码',
+    '口令',
+    '密钥',
+    '验证码',
+  ];
+  return hints.any(combined.contains);
+}
+
+String _consoleLevelLabel(String level) => switch (level) {
+  'error' => '错误',
+  'warn' || 'warning' => '警告',
+  'info' => '信息',
+  'debug' => '调试',
+  _ => '日志',
+};
+
+String _matchedConditionLabel(String condition) => switch (condition) {
+  'text' => '目标文本已出现',
+  'selector' => '目标元素已可见',
+  'ms' => '定时等待完成',
+  _ => '页面已就绪',
+};
 
 String _roleLabel(String role) => switch (role.toLowerCase()) {
   'link' || 'a' => '链接',
@@ -402,6 +715,11 @@ BrowserErrorDiagnosis _diagnoseError(
       message: message,
       hint: '请确认网络连接或稍后重试。',
     ),
+    'waitTimeout' => BrowserErrorDiagnosis(
+      title: '等待页面内容超时',
+      message: message,
+      hint: '目标文本或元素在等待上限内未出现，可先检查当前页面状态。',
+    ),
     'networkError' => BrowserErrorDiagnosis(
       title: '网页加载失败',
       message: message,
@@ -422,7 +740,42 @@ BrowserErrorDiagnosis _diagnoseError(
     'noActiveTab' || 'tabNotFound' => BrowserErrorDiagnosis(
       title: '未找到活动标签',
       message: message,
-      hint: '请先打开网页后再执行读取或截图。',
+      hint: '请先打开网页后再执行读取或交互操作。',
+    ),
+    'elementNotFound' => BrowserErrorDiagnosis(
+      title: '未找到页面元素',
+      message: message,
+      hint: '页面可能已刷新或结构已变化，重新读取网页快照可获取最新元素引用。',
+    ),
+    'elementDisabled' => BrowserErrorDiagnosis(
+      title: '元素当前不可用',
+      message: message,
+      hint: '目标按钮或输入框处于禁用或只读状态。',
+    ),
+    'elementNotVisible' => BrowserErrorDiagnosis(
+      title: '元素当前不可见',
+      message: message,
+      hint: '目标元素已隐藏或尺寸为零，可先滚动页面或等待其展示。',
+    ),
+    'notEditable' => BrowserErrorDiagnosis(
+      title: '目标不是可输入框',
+      message: message,
+      hint: '请改选文本框、搜索框或可编辑区域后再输入内容。',
+    ),
+    'notSelect' => BrowserErrorDiagnosis(
+      title: '目标不是下拉选择框',
+      message: message,
+      hint: '非原生下拉菜单可先用点击展开，再点击目标选项。',
+    ),
+    'optionNotFound' => BrowserErrorDiagnosis(
+      title: '未找到匹配的下拉项',
+      message: message,
+      hint: '请核对目标选项名称或值后重试。',
+    ),
+    'invalidSelector' => BrowserErrorDiagnosis(
+      title: 'CSS 选择器语法无效',
+      message: message,
+      hint: '请提供合法的 CSS 选择器，或改用文本条件等待。',
     ),
     'renderProcessGone' => BrowserErrorDiagnosis(
       title: '网页渲染异常退出',

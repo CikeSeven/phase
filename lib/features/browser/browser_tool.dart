@@ -5,9 +5,9 @@ import '../../../data/models/tool_policy.dart';
 import '../tools/tool.dart';
 import 'browser_api.g.dart';
 import 'browser_driver.dart';
+import 'browser_tool_schema.dart';
 import 'workbench/workbench_models.dart';
 
-const _maxBrowserUrlLength = 4096;
 const _maxBrowserScreenshotBytes = 4 * 1024 * 1024;
 const _pngSignature = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -37,29 +37,27 @@ String compactBrowserUrlForDisplay(String? raw) {
   return '${uri.host}$port$path';
 }
 
-/// 聚合式内置浏览器工具：以 `action` 分派导航、快照、截图、标签查询与关闭。
+/// 聚合式内置浏览器工具：以 `action` 分派导航、快照、截图、交互操作、等待、控制台与标签管理。
 ///
 /// 职责边界：
 /// - 输入：模型传入的 JSON 参数与当前会话上下文（按 `conversationId` 隔离标签池）；
 /// - 输出：结构化 JSON 回执（截图同步登记为会话图片产物并清理临时文件）；
-/// - 副作用：驱动原生 WebView 会话；全局共享 Cookie 持久保留登录态。
+/// - 副作用：驱动原生 WebView 会话并向右侧工作台同步归一化操作坐标；全局共享 Cookie 持久保留登录态。
 class BrowserTool extends Tool {
   const BrowserTool(this.driver, {this.supportsImages = true, this.observer});
 
   static const toolName = 'browser';
-  static const actions = [
-    'navigate',
-    'snapshot',
-    'screenshot',
-    'tabs',
-    'close',
-  ];
-  static const navigationDirections = ['back', 'forward', 'reload'];
+  static const actions = browserToolActions;
+  static const navigationDirections = browserNavigationDirections;
+  static const scrollDirections = browserScrollDirections;
+  static const consoleLevels = browserConsoleLevels;
 
-  /// 审批模式下默认直接放行的低风险/只读动作。
+  /// 审批模式下默认直接放行的只读与清理动作。
   static bool isReadOnlyAction(Map<String, dynamic> arguments) => const {
     'snapshot',
     'screenshot',
+    'wait',
+    'console',
     'tabs',
     'close',
   }.contains(arguments['action']);
@@ -74,15 +72,19 @@ class BrowserTool extends Tool {
   @override
   String get description =>
       '操作内置浏览器会话：打开或切换网页（navigate）、读取页面正文与可见交互元素（snapshot）、'
-      '截取页面画面（screenshot）、列出标签（tabs）或关闭标签（close）。';
+      '截取页面画面（screenshot）、点击元素或坐标（click）、输入文本（type）、选择下拉项（select）、'
+      '滚动页面（scroll）、等待内容出现（wait）、读取控制台日志（console）、'
+      '列出标签（tabs）或关闭标签（close）。';
 
   @override
-  String? get promptSnippet => '操作内置浏览器打开网页、读取页面快照或截图';
+  String? get promptSnippet => '操作内置浏览器打开网页、读取快照与截图，并执行点击、输入、下拉选择、滚动、等待与控制台查看';
 
   @override
   List<String> get promptGuidelines => const [
-    '浏览网页时先用 navigate 打开页面，再用 snapshot 读取正文和可交互元素；需要确认视觉布局时再调用 screenshot。',
-    'navigate 支持传入 url，或使用 direction（back/forward/reload）在当前标签页内导航。',
+    '浏览或操作网页时先用 navigate 打开页面，再用 snapshot 读取正文和带 ref 的可见交互元素；需要确认视觉布局时再调用 screenshot。',
+    '执行 click / type / select 时优先使用最近一次 snapshot 返回的 ref；页面发生跳转或局部更新后重新调用 snapshot 获取最新 ref。',
+    'navigate 支持传入 url，或使用 direction（back/forward/reload）在当前标签页内导航；scroll 支持 direction（down/up/top/bottom）或像素偏移 deltaY。',
+    '遇到需要用户登录、扫码、验证码或支付确认的页面时，调用 wait_for_user 请用户在右侧工作台操作完成后再继续。',
   ];
 
   @override
@@ -92,183 +94,15 @@ class BrowserTool extends Tool {
   ToolPolicy get defaultPolicy => ToolPolicy.ask;
 
   @override
-  Map<String, dynamic> get inputSchema => const {
-    'type': 'object',
-    'additionalProperties': false,
-    'properties': {
-      'action': {
-        'type': 'string',
-        'enum': actions,
-        'description': '浏览器动作：navigate、snapshot、screenshot、tabs 或 close',
-      },
-      'description': toolDescriptionSchemaProperty,
-      'url': {
-        'type': 'string',
-        'description': 'action=navigate 时要打开的 http 或 https 网址',
-      },
-      'direction': {
-        'type': 'string',
-        'enum': navigationDirections,
-        'description': 'action=navigate 时的历史导航方向（与 url 二选一）',
-      },
-      'tabId': {'type': 'string', 'description': '目标标签 ID；省略时操作当前活动标签'},
-      'newTab': {
-        'type': 'boolean',
-        'description': 'action=navigate 且提供 url 时是否在新标签打开',
-      },
-      'maxChars': {
-        'type': 'integer',
-        'minimum': 500,
-        'maximum': 32000,
-        'description': 'action=snapshot 时正文最大字符数（默认 12000）',
-      },
-      'maxElements': {
-        'type': 'integer',
-        'minimum': 10,
-        'maximum': 150,
-        'description': 'action=snapshot 时可见交互元素最大条数（默认 60）',
-      },
-      'all': {'type': 'boolean', 'description': 'action=close 时是否关闭当前会话全部标签'},
-      'timeoutMs': {
-        'type': 'integer',
-        'minimum': 3000,
-        'maximum': 60000,
-        'description': '单次等待超时（毫秒）',
-      },
-    },
-    'required': ['action'],
-  };
+  Map<String, dynamic> get inputSchema => browserToolInputSchema;
 
   @override
-  String? validateArguments(Map<String, dynamic> arguments) {
-    final action = arguments['action'];
-    final allowedKeys = switch (action) {
-      'navigate' => const {
-        'action',
-        'url',
-        'direction',
-        'tabId',
-        'newTab',
-        'timeoutMs',
-      },
-      'snapshot' => const {
-        'action',
-        'tabId',
-        'maxChars',
-        'maxElements',
-        'timeoutMs',
-      },
-      'screenshot' => const {'action', 'tabId', 'timeoutMs'},
-      'tabs' => const {'action'},
-      'close' => const {'action', 'tabId', 'all'},
-      _ => const <String>{},
-    };
-    if (allowedKeys.isEmpty) {
-      return 'action 必须是 ${actions.join('/')} 之一';
-    }
-    if (arguments.keys.any(
-      (key) => key != 'description' && !allowedKeys.contains(key),
-    )) {
-      return '请仅填写当前浏览器动作需要的参数';
-    }
-
-    final description = arguments['description'];
-    if (description != null &&
-        (description is! String || description.contains('\u0000'))) {
-      return 'description 必须是有效字符串';
-    }
-
-    final tabId = arguments['tabId'];
-    if (tabId != null) {
-      if (tabId is! String ||
-          tabId.trim().isEmpty ||
-          tabId.length > 64 ||
-          tabId.contains('\u0000')) {
-        return 'tabId 必须是非空字符串';
-      }
-    }
-
-    final timeoutMs = arguments['timeoutMs'];
-    if (timeoutMs != null &&
-        (timeoutMs is! int || timeoutMs < 3000 || timeoutMs > 60000)) {
-      return 'timeoutMs 必须是 3000–60000 的整数毫秒';
-    }
-
-    switch (action) {
-      case 'navigate':
-        final rawUrl = arguments['url'];
-        final rawDirection = arguments['direction'];
-        final hasUrl = rawUrl != null;
-        final hasDirection = rawDirection != null;
-        if (hasUrl == hasDirection) {
-          return 'navigate 必须提供 url 或 direction（二选一）';
-        }
-        if (hasUrl) {
-          final urlError = _validateNavigationUrl(rawUrl);
-          if (urlError != null) return urlError;
-        }
-        if (hasDirection) {
-          if (rawDirection is! String ||
-              !navigationDirections.contains(rawDirection)) {
-            return 'direction 必须是 back、forward 或 reload';
-          }
-          if (arguments['newTab'] == true) {
-            return '使用 direction 历史导航时不能同时指定 newTab';
-          }
-        }
-        final newTab = arguments['newTab'];
-        if (newTab != null && newTab is! bool) {
-          return 'newTab 必须是布尔值';
-        }
-      case 'snapshot':
-        final maxChars = arguments['maxChars'];
-        if (maxChars != null &&
-            (maxChars is! int || maxChars < 500 || maxChars > 32000)) {
-          return 'maxChars 必须是 500–32000 的整数';
-        }
-        final maxElements = arguments['maxElements'];
-        if (maxElements != null &&
-            (maxElements is! int || maxElements < 10 || maxElements > 150)) {
-          return 'maxElements 必须是 10–150 的整数';
-        }
-      case 'close':
-        final closeAll = arguments['all'];
-        if (closeAll != null && closeAll is! bool) {
-          return 'all 必须是布尔值';
-        }
-        if (closeAll == true && tabId != null) {
-          return '关闭全部标签时不能同时指定 tabId';
-        }
-    }
-    return null;
-  }
+  String? validateArguments(Map<String, dynamic> arguments) =>
+      validateBrowserToolArguments(arguments);
 
   @override
-  String describeAction(Map<String, dynamic> arguments) {
-    final action = arguments['action'] as String?;
-    switch (action) {
-      case 'navigate':
-        final direction = arguments['direction'] as String?;
-        if (direction == 'back') return '在内置浏览器后退到上一页';
-        if (direction == 'forward') return '在内置浏览器前进到下一页';
-        if (direction == 'reload') return '刷新当前浏览器网页';
-        final safeUrl = sanitizeBrowserUrlForDisplay(
-          arguments['url'] as String?,
-        );
-        final prefix = arguments['newTab'] == true ? '在新标签打开网页' : '在内置浏览器打开网页';
-        return safeUrl.isEmpty ? prefix : '$prefix $safeUrl';
-      case 'snapshot':
-        return '读取当前网页正文与交互元素快照';
-      case 'screenshot':
-        return '截取当前网页画面';
-      case 'tabs':
-        return '查看当前会话的浏览器标签列表';
-      case 'close':
-        return arguments['all'] == true ? '关闭当前会话的全部浏览器标签' : '关闭当前浏览器标签';
-      default:
-        return '操作内置浏览器';
-    }
-  }
+  String describeAction(Map<String, dynamic> arguments) =>
+      describeBrowserToolAction(arguments);
 
   @override
   Future<ToolOutcome> execute(
@@ -296,9 +130,9 @@ class BrowserTool extends Tool {
       );
     }
 
-    late final ToolOutcome outcome;
+    late final _BrowserActionReport report;
     try {
-      outcome = switch (action) {
+      report = switch (action) {
         'navigate' => await _executeNavigate(
           arguments,
           ownerId,
@@ -318,11 +152,34 @@ class BrowserTool extends Tool {
           tabId,
           cancellation,
         ),
+        'click' => await _executeClick(arguments, ownerId, tabId, cancellation),
+        'type' => await _executeType(arguments, ownerId, tabId, cancellation),
+        'select' => await _executeSelect(
+          arguments,
+          ownerId,
+          tabId,
+          cancellation,
+        ),
+        'scroll' => await _executeScroll(
+          arguments,
+          ownerId,
+          tabId,
+          cancellation,
+        ),
+        'wait' => await _executeWait(arguments, ownerId, tabId, cancellation),
+        'console' => await _executeConsole(
+          arguments,
+          ownerId,
+          tabId,
+          cancellation,
+        ),
         'tabs' => await _executeTabs(ownerId, cancellation),
         'close' => await _executeClose(arguments, ownerId, tabId, cancellation),
-        _ => const ToolOutcome.failure(
-          '不支持的浏览器动作',
-          errorCode: 'invalidArguments',
+        _ => const _BrowserActionReport(
+          outcome: ToolOutcome.failure(
+            '不支持的浏览器动作',
+            errorCode: 'invalidArguments',
+          ),
         ),
       };
     } catch (error) {
@@ -336,6 +193,7 @@ class BrowserTool extends Tool {
       rethrow;
     }
 
+    final outcome = report.outcome;
     if (wb != null) {
       Map<String, dynamic>? payload;
       if (outcome.ok) {
@@ -354,6 +212,12 @@ class BrowserTool extends Tool {
         title: payload?['title'] as String?,
         canGoBack: payload?['canGoBack'] as bool?,
         canGoForward: payload?['canGoForward'] as bool?,
+        anchor: report.anchor,
+        typedPreview: report.typedPreview,
+        isPassword: report.isPassword,
+        selectedLabel: report.selectedLabel,
+        movedPx: report.movedPx,
+        navigated: report.navigated,
         ok: outcome.ok,
         errorMessage: outcome.ok ? null : outcome.content,
       );
@@ -361,7 +225,7 @@ class BrowserTool extends Tool {
     return outcome;
   }
 
-  Future<ToolOutcome> _executeNavigate(
+  Future<_BrowserActionReport> _executeNavigate(
     Map<String, dynamic> arguments,
     String ownerId,
     String? tabId,
@@ -386,23 +250,28 @@ class BrowserTool extends Tool {
       cancellation,
     );
     if (!result.ok) {
-      return _failureFromResult(result, '网页加载失败');
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '网页加载失败'),
+      );
     }
     final tab = result.tab;
-    return ToolOutcome.success(
-      jsonEncode({
-        'action': 'navigate',
-        'direction': ?rawDirection,
-        'tabId': tab?.tabId ?? tabId ?? '',
-        'url': tab?.url ?? (arguments['url'] as String? ?? ''),
-        'title': tab?.title ?? '',
-        'canGoBack': tab?.canGoBack ?? false,
-        'canGoForward': tab?.canGoForward ?? false,
-      }),
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'navigate',
+          'direction': ?rawDirection,
+          'tabId': tab?.tabId ?? tabId ?? '',
+          'url': tab?.url ?? (arguments['url'] as String? ?? ''),
+          'title': tab?.title ?? '',
+          'canGoBack': tab?.canGoBack ?? false,
+          'canGoForward': tab?.canGoForward ?? false,
+        }),
+      ),
+      navigated: true,
     );
   }
 
-  Future<ToolOutcome> _executeSnapshot(
+  Future<_BrowserActionReport> _executeSnapshot(
     Map<String, dynamic> arguments,
     String ownerId,
     String? tabId,
@@ -419,48 +288,52 @@ class BrowserTool extends Tool {
       cancellation,
     );
     if (!result.ok || result.snapshot == null) {
-      return _failureFromResult(result, '读取网页快照失败');
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '读取网页快照失败'),
+      );
     }
     final snap = result.snapshot!;
-    return ToolOutcome.success(
-      jsonEncode({
-        'action': 'snapshot',
-        'tabId': snap.tabId,
-        'url': snap.url,
-        'title': snap.title,
-        'text': snap.text,
-        'textTruncated': snap.textTruncated,
-        'elements': [
-          for (final element in snap.elements)
-            {
-              'ref': element.ref,
-              'role': element.role,
-              'tag': element.tag,
-              if (element.name.isNotEmpty) 'name': element.name,
-              if (element.value != null && element.value!.isNotEmpty)
-                'value': element.value,
-              if (element.href != null && element.href!.isNotEmpty)
-                'href': element.href,
-              if (element.inputType != null && element.inputType!.isNotEmpty)
-                'inputType': element.inputType,
-              if (element.disabled) 'disabled': true,
-            },
-        ],
-        'elementsTruncated': snap.elementsTruncated,
-        'totalElements': snap.totalElements,
-        'scrollY': snap.scrollY,
-        'scrollHeight': snap.scrollHeight,
-        'viewport': {
-          'width': snap.viewportWidth,
-          'height': snap.viewportHeight,
-        },
-        'canGoBack': snap.canGoBack,
-        'canGoForward': snap.canGoForward,
-      }),
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'snapshot',
+          'tabId': snap.tabId,
+          'url': snap.url,
+          'title': snap.title,
+          'text': snap.text,
+          'textTruncated': snap.textTruncated,
+          'elements': [
+            for (final element in snap.elements)
+              {
+                'ref': element.ref,
+                'role': element.role,
+                'tag': element.tag,
+                if (element.name.isNotEmpty) 'name': element.name,
+                if (element.value != null && element.value!.isNotEmpty)
+                  'value': element.value,
+                if (element.href != null && element.href!.isNotEmpty)
+                  'href': element.href,
+                if (element.inputType != null && element.inputType!.isNotEmpty)
+                  'inputType': element.inputType,
+                if (element.disabled) 'disabled': true,
+              },
+          ],
+          'elementsTruncated': snap.elementsTruncated,
+          'totalElements': snap.totalElements,
+          'scrollY': snap.scrollY,
+          'scrollHeight': snap.scrollHeight,
+          'viewport': {
+            'width': snap.viewportWidth,
+            'height': snap.viewportHeight,
+          },
+          'canGoBack': snap.canGoBack,
+          'canGoForward': snap.canGoForward,
+        }),
+      ),
     );
   }
 
-  Future<ToolOutcome> _executeScreenshot(
+  Future<_BrowserActionReport> _executeScreenshot(
     Map<String, dynamic> arguments,
     ToolContext context,
     String ownerId,
@@ -468,9 +341,11 @@ class BrowserTool extends Tool {
     RunCancellation cancellation,
   ) async {
     if (!supportsImages) {
-      return const ToolOutcome.failure(
-        '当前模型不支持图片输入，无法查看网页截图；请改用 snapshot 读取页面正文与交互元素。',
-        errorCode: 'unsupportedModelCapability',
+      return const _BrowserActionReport(
+        outcome: ToolOutcome.failure(
+          '当前模型不支持图片输入，无法查看网页截图；请改用 snapshot 读取页面正文与交互元素。',
+          errorCode: 'unsupportedModelCapability',
+        ),
       );
     }
     final result = await driver().screenshot(
@@ -482,29 +357,37 @@ class BrowserTool extends Tool {
       cancellation,
     );
     if (!result.ok) {
-      return _failureFromResult(result, '截取网页画面失败');
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '截取网页画面失败'),
+      );
     }
     final path = result.screenshotPath;
     if (path == null || path.isEmpty) {
-      return const ToolOutcome.failure(
-        '网页截图未返回有效图片文件',
-        errorCode: 'screenshotFailed',
+      return const _BrowserActionReport(
+        outcome: ToolOutcome.failure(
+          '网页截图未返回有效图片文件',
+          errorCode: 'screenshotFailed',
+        ),
       );
     }
     final file = File(path);
     late final List<int> bytes;
     try {
       if (!await file.exists()) {
-        return const ToolOutcome.failure(
-          '网页截图临时文件不存在',
-          errorCode: 'screenshotFailed',
+        return const _BrowserActionReport(
+          outcome: ToolOutcome.failure(
+            '网页截图临时文件不存在',
+            errorCode: 'screenshotFailed',
+          ),
         );
       }
       final length = await file.length();
       if (length <= 0 || length > _maxBrowserScreenshotBytes) {
-        return const ToolOutcome.failure(
-          '网页截图文件大小超出限制',
-          errorCode: 'screenshotFailed',
+        return const _BrowserActionReport(
+          outcome: ToolOutcome.failure(
+            '网页截图文件大小超出限制',
+            errorCode: 'screenshotFailed',
+          ),
         );
       }
       bytes = await file.readAsBytes();
@@ -516,9 +399,11 @@ class BrowserTool extends Tool {
       }
     }
     if (!_hasPngSignature(bytes)) {
-      return const ToolOutcome.failure(
-        '网页截图格式无效（非 PNG 图片）',
-        errorCode: 'screenshotFailed',
+      return const _BrowserActionReport(
+        outcome: ToolOutcome.failure(
+          '网页截图格式无效（非 PNG 图片）',
+          errorCode: 'screenshotFailed',
+        ),
       );
     }
     cancellation.throwIfCancelled();
@@ -529,50 +414,352 @@ class BrowserTool extends Tool {
       bytes: bytes,
     );
     final tab = result.tab;
-    return ToolOutcome.success(
-      jsonEncode({
-        'action': 'screenshot',
-        'tabId': tab?.tabId ?? tabId ?? '',
-        'url': tab?.url ?? '',
-        'title': tab?.title ?? '',
-        if (result.screenshotWidth != null) 'width': result.screenshotWidth,
-        if (result.screenshotHeight != null) 'height': result.screenshotHeight,
-        'artifactId': saved.id,
-      }),
-      artifacts: [saved.id],
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'screenshot',
+          'tabId': tab?.tabId ?? tabId ?? '',
+          'url': tab?.url ?? '',
+          'title': tab?.title ?? '',
+          if (result.screenshotWidth != null) 'width': result.screenshotWidth,
+          if (result.screenshotHeight != null)
+            'height': result.screenshotHeight,
+          'artifactId': saved.id,
+        }),
+        artifacts: [saved.id],
+      ),
     );
   }
 
-  Future<ToolOutcome> _executeTabs(
+  Future<_BrowserActionReport> _executeClick(
+    Map<String, dynamic> arguments,
+    String ownerId,
+    String? tabId,
+    RunCancellation cancellation,
+  ) async {
+    final ref = (arguments['ref'] as String?)?.trim();
+    final x = (arguments['x'] as num?)?.toDouble();
+    final y = (arguments['y'] as num?)?.toDouble();
+    final result = await driver().click(
+      BrowserClickRequest(
+        ownerId: ownerId,
+        tabId: tabId,
+        ref: ref,
+        x: x,
+        y: y,
+        timeoutMs: arguments['timeoutMs'] as int? ?? 15000,
+      ),
+      cancellation,
+    );
+    if (!result.ok) {
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '点击网页元素失败'),
+      );
+    }
+    final tab = result.tab;
+    final targetName = result.anchor?.targetName;
+    final navigated = result.navigated ?? false;
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'click',
+          'tabId': tab?.tabId ?? tabId ?? '',
+          'url': tab?.url ?? '',
+          'title': tab?.title ?? '',
+          if (ref != null && ref.isNotEmpty) 'ref': ref,
+          'x': ?x,
+          'y': ?y,
+          if (targetName != null && targetName.isNotEmpty)
+            'targetName': targetName,
+          'navigated': navigated,
+          'canGoBack': tab?.canGoBack ?? false,
+          'canGoForward': tab?.canGoForward ?? false,
+        }),
+      ),
+      anchor: result.anchor,
+      navigated: navigated,
+    );
+  }
+
+  Future<_BrowserActionReport> _executeType(
+    Map<String, dynamic> arguments,
+    String ownerId,
+    String? tabId,
+    RunCancellation cancellation,
+  ) async {
+    final ref = (arguments['ref'] as String).trim();
+    final text = arguments['text'] as String;
+    final clear = arguments['clear'] as bool? ?? true;
+    final submit = arguments['submit'] as bool? ?? false;
+    final result = await driver().type(
+      BrowserTypeRequest(
+        ownerId: ownerId,
+        tabId: tabId,
+        ref: ref,
+        text: text,
+        clear: clear,
+        submit: submit,
+        timeoutMs: arguments['timeoutMs'] as int? ?? 15000,
+      ),
+      cancellation,
+    );
+    if (!result.ok) {
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '在网页输入框输入文本失败'),
+      );
+    }
+    final tab = result.tab;
+    final isPassword = result.anchor?.isPassword ?? false;
+    final targetName = result.anchor?.targetName;
+    final navigated = result.navigated ?? false;
+    // 密码框在工作台预览与回执中均脱敏，绝不回显明文。
+    final preview = isPassword
+        ? '•' * text.length.clamp(1, 12)
+        : (text.length > 28 ? '${text.substring(0, 28)}…' : text);
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'type',
+          'tabId': tab?.tabId ?? tabId ?? '',
+          'url': tab?.url ?? '',
+          'title': tab?.title ?? '',
+          'ref': ref,
+          if (targetName != null && targetName.isNotEmpty)
+            'targetName': targetName,
+          'length': text.length,
+          if (isPassword) 'isPassword': true,
+          if (submit) 'submitted': true,
+          'navigated': navigated,
+          'canGoBack': tab?.canGoBack ?? false,
+          'canGoForward': tab?.canGoForward ?? false,
+        }),
+      ),
+      anchor: result.anchor,
+      typedPreview: preview,
+      isPassword: isPassword,
+      navigated: navigated,
+    );
+  }
+
+  Future<_BrowserActionReport> _executeSelect(
+    Map<String, dynamic> arguments,
+    String ownerId,
+    String? tabId,
+    RunCancellation cancellation,
+  ) async {
+    final ref = (arguments['ref'] as String).trim();
+    final result = await driver().select(
+      BrowserSelectRequest(
+        ownerId: ownerId,
+        tabId: tabId,
+        ref: ref,
+        value: arguments['value'] as String?,
+        label: arguments['label'] as String?,
+      ),
+      cancellation,
+    );
+    if (!result.ok) {
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '选择网页下拉项失败'),
+      );
+    }
+    final tab = result.tab;
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'select',
+          'tabId': tab?.tabId ?? tabId ?? '',
+          'url': tab?.url ?? '',
+          'title': tab?.title ?? '',
+          'ref': ref,
+          if (result.selectedValue != null)
+            'selectedValue': result.selectedValue,
+          if (result.selectedLabel != null)
+            'selectedLabel': result.selectedLabel,
+        }),
+      ),
+      anchor: result.anchor,
+      selectedLabel: result.selectedLabel ?? result.selectedValue,
+    );
+  }
+
+  Future<_BrowserActionReport> _executeScroll(
+    Map<String, dynamic> arguments,
+    String ownerId,
+    String? tabId,
+    RunCancellation cancellation,
+  ) async {
+    final rawDirection = (arguments['direction'] as String?) ?? 'down';
+    final direction = switch (rawDirection) {
+      'up' => BrowserScrollDirection.up,
+      'top' => BrowserScrollDirection.top,
+      'bottom' => BrowserScrollDirection.bottom,
+      _ => BrowserScrollDirection.down,
+    };
+    final ref = (arguments['ref'] as String?)?.trim();
+    final result = await driver().scroll(
+      BrowserScrollRequest(
+        ownerId: ownerId,
+        tabId: tabId,
+        direction: direction,
+        deltaY: arguments['deltaY'] as int?,
+        ref: ref,
+      ),
+      cancellation,
+    );
+    if (!result.ok) {
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '滚动网页失败'),
+      );
+    }
+    final tab = result.tab;
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'scroll',
+          'tabId': tab?.tabId ?? tabId ?? '',
+          'url': tab?.url ?? '',
+          'title': tab?.title ?? '',
+          'direction': rawDirection,
+          if (ref != null && ref.isNotEmpty) 'ref': ref,
+          if (result.scrollY != null) 'scrollY': result.scrollY,
+          if (result.scrollHeight != null) 'scrollHeight': result.scrollHeight,
+          if (result.viewportHeight != null)
+            'viewportHeight': result.viewportHeight,
+          if (result.movedPx != null) 'movedPx': result.movedPx,
+          if (result.atTop != null) 'atTop': result.atTop,
+          if (result.atBottom != null) 'atBottom': result.atBottom,
+        }),
+      ),
+      anchor: result.anchor,
+      movedPx: result.movedPx,
+    );
+  }
+
+  Future<_BrowserActionReport> _executeWait(
+    Map<String, dynamic> arguments,
+    String ownerId,
+    String? tabId,
+    RunCancellation cancellation,
+  ) async {
+    final result = await driver().wait(
+      BrowserWaitRequest(
+        ownerId: ownerId,
+        tabId: tabId,
+        ms: arguments['ms'] as int?,
+        text: (arguments['text'] as String?)?.trim(),
+        selector: (arguments['selector'] as String?)?.trim(),
+        timeoutMs: arguments['timeoutMs'] as int? ?? 10000,
+      ),
+      cancellation,
+    );
+    if (!result.ok) {
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '等待网页内容超时'),
+      );
+    }
+    final tab = result.tab;
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'wait',
+          'tabId': tab?.tabId ?? tabId ?? '',
+          'url': tab?.url ?? '',
+          'title': tab?.title ?? '',
+          if (result.matchedCondition != null)
+            'matchedCondition': result.matchedCondition,
+          if (result.waitedMs != null) 'waitedMs': result.waitedMs,
+        }),
+      ),
+    );
+  }
+
+  Future<_BrowserActionReport> _executeConsole(
+    Map<String, dynamic> arguments,
+    String ownerId,
+    String? tabId,
+    RunCancellation cancellation,
+  ) async {
+    final rawLevel = (arguments['level'] as String?) ?? 'all';
+    final level = switch (rawLevel) {
+      'warn' => BrowserConsoleLevel.warn,
+      'error' => BrowserConsoleLevel.error,
+      _ => BrowserConsoleLevel.all,
+    };
+    final result = await driver().console(
+      BrowserConsoleRequest(
+        ownerId: ownerId,
+        tabId: tabId,
+        level: level,
+        limit: arguments['limit'] as int? ?? 30,
+      ),
+    );
+    cancellation.throwIfCancelled();
+    if (!result.ok) {
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '读取网页控制台日志失败'),
+      );
+    }
+    final tab = result.tab;
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'console',
+          'tabId': tab?.tabId ?? tabId ?? '',
+          'url': tab?.url ?? '',
+          'title': tab?.title ?? '',
+          'level': rawLevel,
+          'total': result.totalConsoleEntries ?? result.consoleEntries.length,
+          'entries': [
+            for (final entry in result.consoleEntries)
+              {
+                'level': entry.level,
+                'message': entry.message,
+                if (entry.source != null && entry.source!.isNotEmpty)
+                  'source': entry.source,
+                if (entry.lineNumber != null) 'lineNumber': entry.lineNumber,
+                'timestampMs': entry.timestampMs,
+              },
+          ],
+        }),
+      ),
+    );
+  }
+
+  Future<_BrowserActionReport> _executeTabs(
     String ownerId,
     RunCancellation cancellation,
   ) async {
     final result = await driver().listTabs(ownerId);
     cancellation.throwIfCancelled();
     if (!result.ok) {
-      return _failureFromResult(result, '获取浏览器标签列表失败');
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '获取浏览器标签列表失败'),
+      );
     }
-    return ToolOutcome.success(
-      jsonEncode({
-        'action': 'tabs',
-        'activeTabId': result.tab?.tabId,
-        'tabs': [
-          for (final tab in result.tabs)
-            {
-              'tabId': tab.tabId,
-              'url': tab.url,
-              'title': tab.title,
-              'active': tab.active,
-              'canGoBack': tab.canGoBack,
-              'canGoForward': tab.canGoForward,
-              'loading': tab.loading,
-            },
-        ],
-      }),
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'tabs',
+          'activeTabId': result.tab?.tabId,
+          'tabs': [
+            for (final tab in result.tabs)
+              {
+                'tabId': tab.tabId,
+                'url': tab.url,
+                'title': tab.title,
+                'active': tab.active,
+                'canGoBack': tab.canGoBack,
+                'canGoForward': tab.canGoForward,
+                'loading': tab.loading,
+              },
+          ],
+        }),
+      ),
     );
   }
 
-  Future<ToolOutcome> _executeClose(
+  Future<_BrowserActionReport> _executeClose(
     Map<String, dynamic> arguments,
     String ownerId,
     String? tabId,
@@ -587,15 +774,19 @@ class BrowserTool extends Tool {
     );
     cancellation.throwIfCancelled();
     if (!result.ok) {
-      return _failureFromResult(result, '关闭浏览器标签失败');
+      return _BrowserActionReport(
+        outcome: _failureFromResult(result, '关闭浏览器标签失败'),
+      );
     }
-    return ToolOutcome.success(
-      jsonEncode({
-        'action': 'close',
-        'closedCount': result.closedCount ?? 0,
-        'remainingTabs': result.tabs.length,
-        'activeTabId': result.tab?.tabId,
-      }),
+    return _BrowserActionReport(
+      outcome: ToolOutcome.success(
+        jsonEncode({
+          'action': 'close',
+          'closedCount': result.closedCount ?? 0,
+          'remainingTabs': result.tabs.length,
+          'activeTabId': result.tab?.tabId,
+        }),
+      ),
     );
   }
 
@@ -608,35 +799,24 @@ class BrowserTool extends Tool {
   }
 }
 
-String? _validateNavigationUrl(Object? raw) {
-  if (raw is! String) return 'url 必须是字符串';
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return 'url 不能为空';
-  if (trimmed.length > _maxBrowserUrlLength) return 'url 长度超出上限';
-  if (trimmed.contains('\u0000') ||
-      trimmed.contains('\r') ||
-      trimmed.contains('\n')) {
-    return 'url 不能包含控制字符';
-  }
-  final schemeMatch = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*):')
-      .firstMatch(trimmed);
-  if (schemeMatch != null) {
-    final scheme = schemeMatch.group(1)!.toLowerCase();
-    if (scheme != 'http' && scheme != 'https') {
-      return '仅允许打开 http 或 https 网址';
-    }
-  }
-  final uri = Uri.tryParse(trimmed);
-  if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
-    return '请提供完整的 http 或 https 网址';
-  }
-  if (uri.scheme != 'http' && uri.scheme != 'https') {
-    return '仅允许打开 http 或 https 网址';
-  }
-  if (uri.userInfo.isNotEmpty) {
-    return '不允许在网址中携带认证信息';
-  }
-  return null;
+class _BrowserActionReport {
+  const _BrowserActionReport({
+    required this.outcome,
+    this.anchor,
+    this.typedPreview,
+    this.isPassword = false,
+    this.selectedLabel,
+    this.movedPx,
+    this.navigated,
+  });
+
+  final ToolOutcome outcome;
+  final BrowserActionAnchor? anchor;
+  final String? typedPreview;
+  final bool isPassword;
+  final String? selectedLabel;
+  final int? movedPx;
+  final bool? navigated;
 }
 
 bool _hasPngSignature(List<int> bytes) {

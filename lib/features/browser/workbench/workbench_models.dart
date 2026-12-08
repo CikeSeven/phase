@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../../tools/tool.dart';
+import '../browser_api.g.dart';
 
 /// 右侧工作台标签类型（对齐设计稿 04 / 05 / 06 / 08）。
 enum WorkbenchTabKind { browser, files, sideAsk }
@@ -310,6 +311,12 @@ abstract interface class BrowserWorkbenchObserver {
     String? title,
     bool? canGoBack,
     bool? canGoForward,
+    BrowserActionAnchor? anchor,
+    String? typedPreview,
+    bool isPassword = false,
+    String? selectedLabel,
+    int? movedPx,
+    bool? navigated,
     required bool ok,
     String? errorMessage,
   });

@@ -50,6 +50,15 @@ object BrowserDomScripts {
                     .trim();
                 }
                 var bodyText = document.body ? (document.body.innerText || document.body.textContent || '') : '';
+                var iframes = document.getElementsByTagName('iframe');
+                for (var f = 0; f < iframes.length; f++) {
+                  try {
+                    if (iframes[f].contentDocument && iframes[f].contentDocument.body) {
+                      var frameText = iframes[f].contentDocument.body.innerText || '';
+                      if (frameText) bodyText += '\n' + frameText;
+                    }
+                  } catch (_) {}
+                }
                 var cleaned = cleanText(bodyText);
                 var textTruncated = cleaned.length > maxChars;
                 var textOut = textTruncated ? cleaned.slice(0, maxChars) : cleaned;

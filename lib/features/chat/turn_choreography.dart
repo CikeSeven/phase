@@ -587,7 +587,11 @@ StitchKind stitchKindForTool(
   }
   if (toolName == 'browser') {
     final action = record?.arguments['action'] as String?;
-    if (action == 'snapshot' || action == 'screenshot' || action == 'tabs') {
+    if (action == 'snapshot' ||
+        action == 'screenshot' ||
+        action == 'wait' ||
+        action == 'console' ||
+        action == 'tabs') {
       return StitchKind.read;
     }
     return StitchKind.act;

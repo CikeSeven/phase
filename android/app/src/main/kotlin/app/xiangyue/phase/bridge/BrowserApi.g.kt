@@ -214,6 +214,31 @@ enum class BrowserNavigationDirection(val raw: Int) {
   }
 }
 
+enum class BrowserScrollDirection(val raw: Int) {
+  DOWN(0),
+  UP(1),
+  TOP(2),
+  BOTTOM(3);
+
+  companion object {
+    fun ofRaw(raw: Int): BrowserScrollDirection? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
+enum class BrowserConsoleLevel(val raw: Int) {
+  ALL(0),
+  WARN(1),
+  ERROR(2);
+
+  companion object {
+    fun ofRaw(raw: Int): BrowserConsoleLevel? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
 /** Generated class from Pigeon that represents data sent in messages. */
 data class BrowserTabInfo (
   val tabId: String,
@@ -442,6 +467,136 @@ data class BrowserSnapshot (
 }
 
 /** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserConsoleEntry (
+  val level: String,
+  val message: String,
+  val source: String? = null,
+  val lineNumber: Long? = null,
+  val timestampMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserConsoleEntry {
+      val level = pigeonVar_list[0] as String
+      val message = pigeonVar_list[1] as String
+      val source = pigeonVar_list[2] as String?
+      val lineNumber = pigeonVar_list[3] as Long?
+      val timestampMs = pigeonVar_list[4] as Long
+      return BrowserConsoleEntry(level, message, source, lineNumber, timestampMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      level,
+      message,
+      source,
+      lineNumber,
+      timestampMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserConsoleEntry
+    return BrowserApiPigeonUtils.deepEquals(this.level, other.level) && BrowserApiPigeonUtils.deepEquals(this.message, other.message) && BrowserApiPigeonUtils.deepEquals(this.source, other.source) && BrowserApiPigeonUtils.deepEquals(this.lineNumber, other.lineNumber) && BrowserApiPigeonUtils.deepEquals(this.timestampMs, other.timestampMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.level)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.message)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.source)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.lineNumber)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.timestampMs)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserConsoleEntry(level=$level, message=$message, source=$source, lineNumber=$lineNumber, timestampMs=$timestampMs)"
+  }
+}
+
+/**
+ * 归一化操作坐标与目标元信息（0.0–1.0 视口比例），供右侧工作台可视化叠加层直接渲染。
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class BrowserActionAnchor (
+  val normX: Double? = null,
+  val normY: Double? = null,
+  val normRectX: Double? = null,
+  val normRectY: Double? = null,
+  val normRectW: Double? = null,
+  val normRectH: Double? = null,
+  val normEndX: Double? = null,
+  val normEndY: Double? = null,
+  val targetName: String? = null,
+  val isPassword: Boolean
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserActionAnchor {
+      val normX = pigeonVar_list[0] as Double?
+      val normY = pigeonVar_list[1] as Double?
+      val normRectX = pigeonVar_list[2] as Double?
+      val normRectY = pigeonVar_list[3] as Double?
+      val normRectW = pigeonVar_list[4] as Double?
+      val normRectH = pigeonVar_list[5] as Double?
+      val normEndX = pigeonVar_list[6] as Double?
+      val normEndY = pigeonVar_list[7] as Double?
+      val targetName = pigeonVar_list[8] as String?
+      val isPassword = pigeonVar_list[9] as Boolean
+      return BrowserActionAnchor(normX, normY, normRectX, normRectY, normRectW, normRectH, normEndX, normEndY, targetName, isPassword)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      normX,
+      normY,
+      normRectX,
+      normRectY,
+      normRectW,
+      normRectH,
+      normEndX,
+      normEndY,
+      targetName,
+      isPassword,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserActionAnchor
+    return BrowserApiPigeonUtils.deepEquals(this.normX, other.normX) && BrowserApiPigeonUtils.deepEquals(this.normY, other.normY) && BrowserApiPigeonUtils.deepEquals(this.normRectX, other.normRectX) && BrowserApiPigeonUtils.deepEquals(this.normRectY, other.normRectY) && BrowserApiPigeonUtils.deepEquals(this.normRectW, other.normRectW) && BrowserApiPigeonUtils.deepEquals(this.normRectH, other.normRectH) && BrowserApiPigeonUtils.deepEquals(this.normEndX, other.normEndX) && BrowserApiPigeonUtils.deepEquals(this.normEndY, other.normEndY) && BrowserApiPigeonUtils.deepEquals(this.targetName, other.targetName) && BrowserApiPigeonUtils.deepEquals(this.isPassword, other.isPassword)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.normX)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.normY)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.normRectX)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.normRectY)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.normRectW)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.normRectH)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.normEndX)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.normEndY)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.targetName)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.isPassword)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserActionAnchor(normX=$normX, normY=$normY, normRectX=$normRectX, normRectY=$normRectY, normRectW=$normRectW, normRectH=$normRectH, normEndX=$normEndX, normEndY=$normEndY, targetName=$targetName, isPassword=$isPassword)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
 data class BrowserNavigateRequest (
   val ownerId: String,
   val tabId: String? = null,
@@ -597,6 +752,336 @@ data class BrowserScreenshotRequest (
 }
 
 /** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserClickRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val ref: String? = null,
+  val x: Double? = null,
+  val y: Double? = null,
+  val timeoutMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserClickRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val ref = pigeonVar_list[2] as String?
+      val x = pigeonVar_list[3] as Double?
+      val y = pigeonVar_list[4] as Double?
+      val timeoutMs = pigeonVar_list[5] as Long
+      return BrowserClickRequest(ownerId, tabId, ref, x, y, timeoutMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      ref,
+      x,
+      y,
+      timeoutMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserClickRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.ref, other.ref) && BrowserApiPigeonUtils.deepEquals(this.x, other.x) && BrowserApiPigeonUtils.deepEquals(this.y, other.y) && BrowserApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ref)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.x)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.y)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.timeoutMs)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserClickRequest(ownerId=$ownerId, tabId=$tabId, ref=$ref, x=$x, y=$y, timeoutMs=$timeoutMs)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserTypeRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val ref: String,
+  val text: String,
+  val clear: Boolean,
+  val submit: Boolean,
+  val timeoutMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserTypeRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val ref = pigeonVar_list[2] as String
+      val text = pigeonVar_list[3] as String
+      val clear = pigeonVar_list[4] as Boolean
+      val submit = pigeonVar_list[5] as Boolean
+      val timeoutMs = pigeonVar_list[6] as Long
+      return BrowserTypeRequest(ownerId, tabId, ref, text, clear, submit, timeoutMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      ref,
+      text,
+      clear,
+      submit,
+      timeoutMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserTypeRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.ref, other.ref) && BrowserApiPigeonUtils.deepEquals(this.text, other.text) && BrowserApiPigeonUtils.deepEquals(this.clear, other.clear) && BrowserApiPigeonUtils.deepEquals(this.submit, other.submit) && BrowserApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ref)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.text)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.clear)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.submit)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.timeoutMs)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserTypeRequest(ownerId=$ownerId, tabId=$tabId, ref=$ref, text=$text, clear=$clear, submit=$submit, timeoutMs=$timeoutMs)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserSelectRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val ref: String,
+  val value: String? = null,
+  val label: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserSelectRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val ref = pigeonVar_list[2] as String
+      val value = pigeonVar_list[3] as String?
+      val label = pigeonVar_list[4] as String?
+      return BrowserSelectRequest(ownerId, tabId, ref, value, label)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      ref,
+      value,
+      label,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserSelectRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.ref, other.ref) && BrowserApiPigeonUtils.deepEquals(this.value, other.value) && BrowserApiPigeonUtils.deepEquals(this.label, other.label)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ref)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.value)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.label)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserSelectRequest(ownerId=$ownerId, tabId=$tabId, ref=$ref, value=$value, label=$label)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserScrollRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val direction: BrowserScrollDirection,
+  val deltaY: Long? = null,
+  val ref: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserScrollRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val direction = pigeonVar_list[2] as BrowserScrollDirection
+      val deltaY = pigeonVar_list[3] as Long?
+      val ref = pigeonVar_list[4] as String?
+      return BrowserScrollRequest(ownerId, tabId, direction, deltaY, ref)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      direction,
+      deltaY,
+      ref,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserScrollRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.direction, other.direction) && BrowserApiPigeonUtils.deepEquals(this.deltaY, other.deltaY) && BrowserApiPigeonUtils.deepEquals(this.ref, other.ref)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.direction)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.deltaY)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ref)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserScrollRequest(ownerId=$ownerId, tabId=$tabId, direction=$direction, deltaY=$deltaY, ref=$ref)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserWaitRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val ms: Long? = null,
+  val text: String? = null,
+  val selector: String? = null,
+  val timeoutMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserWaitRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val ms = pigeonVar_list[2] as Long?
+      val text = pigeonVar_list[3] as String?
+      val selector = pigeonVar_list[4] as String?
+      val timeoutMs = pigeonVar_list[5] as Long
+      return BrowserWaitRequest(ownerId, tabId, ms, text, selector, timeoutMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      ms,
+      text,
+      selector,
+      timeoutMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserWaitRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.ms, other.ms) && BrowserApiPigeonUtils.deepEquals(this.text, other.text) && BrowserApiPigeonUtils.deepEquals(this.selector, other.selector) && BrowserApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ms)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.text)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.selector)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.timeoutMs)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserWaitRequest(ownerId=$ownerId, tabId=$tabId, ms=$ms, text=$text, selector=$selector, timeoutMs=$timeoutMs)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserConsoleRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val level: BrowserConsoleLevel,
+  val limit: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserConsoleRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val level = pigeonVar_list[2] as BrowserConsoleLevel
+      val limit = pigeonVar_list[3] as Long
+      return BrowserConsoleRequest(ownerId, tabId, level, limit)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      level,
+      limit,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserConsoleRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.level, other.level) && BrowserApiPigeonUtils.deepEquals(this.limit, other.limit)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.level)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.limit)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserConsoleRequest(ownerId=$ownerId, tabId=$tabId, level=$level, limit=$limit)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
 data class BrowserCloseRequest (
   val ownerId: String,
   val tabId: String? = null,
@@ -651,6 +1136,20 @@ data class BrowserResult (
   val screenshotWidth: Long? = null,
   val screenshotHeight: Long? = null,
   val closedCount: Long? = null,
+  val navigated: Boolean? = null,
+  val anchor: BrowserActionAnchor? = null,
+  val selectedValue: String? = null,
+  val selectedLabel: String? = null,
+  val scrollY: Long? = null,
+  val scrollHeight: Long? = null,
+  val viewportHeight: Long? = null,
+  val movedPx: Long? = null,
+  val atTop: Boolean? = null,
+  val atBottom: Boolean? = null,
+  val matchedCondition: String? = null,
+  val waitedMs: Long? = null,
+  val consoleEntries: List<BrowserConsoleEntry>,
+  val totalConsoleEntries: Long? = null,
   val errorCode: String? = null,
   val errorMessage: String? = null
 )
@@ -665,9 +1164,23 @@ data class BrowserResult (
       val screenshotWidth = pigeonVar_list[5] as Long?
       val screenshotHeight = pigeonVar_list[6] as Long?
       val closedCount = pigeonVar_list[7] as Long?
-      val errorCode = pigeonVar_list[8] as String?
-      val errorMessage = pigeonVar_list[9] as String?
-      return BrowserResult(ok, tab, tabs, snapshot, screenshotPath, screenshotWidth, screenshotHeight, closedCount, errorCode, errorMessage)
+      val navigated = pigeonVar_list[8] as Boolean?
+      val anchor = pigeonVar_list[9] as BrowserActionAnchor?
+      val selectedValue = pigeonVar_list[10] as String?
+      val selectedLabel = pigeonVar_list[11] as String?
+      val scrollY = pigeonVar_list[12] as Long?
+      val scrollHeight = pigeonVar_list[13] as Long?
+      val viewportHeight = pigeonVar_list[14] as Long?
+      val movedPx = pigeonVar_list[15] as Long?
+      val atTop = pigeonVar_list[16] as Boolean?
+      val atBottom = pigeonVar_list[17] as Boolean?
+      val matchedCondition = pigeonVar_list[18] as String?
+      val waitedMs = pigeonVar_list[19] as Long?
+      val consoleEntries = pigeonVar_list[20] as List<BrowserConsoleEntry>
+      val totalConsoleEntries = pigeonVar_list[21] as Long?
+      val errorCode = pigeonVar_list[22] as String?
+      val errorMessage = pigeonVar_list[23] as String?
+      return BrowserResult(ok, tab, tabs, snapshot, screenshotPath, screenshotWidth, screenshotHeight, closedCount, navigated, anchor, selectedValue, selectedLabel, scrollY, scrollHeight, viewportHeight, movedPx, atTop, atBottom, matchedCondition, waitedMs, consoleEntries, totalConsoleEntries, errorCode, errorMessage)
     }
   }
   fun toList(): List<Any?> {
@@ -680,6 +1193,20 @@ data class BrowserResult (
       screenshotWidth,
       screenshotHeight,
       closedCount,
+      navigated,
+      anchor,
+      selectedValue,
+      selectedLabel,
+      scrollY,
+      scrollHeight,
+      viewportHeight,
+      movedPx,
+      atTop,
+      atBottom,
+      matchedCondition,
+      waitedMs,
+      consoleEntries,
+      totalConsoleEntries,
       errorCode,
       errorMessage,
     )
@@ -692,7 +1219,7 @@ data class BrowserResult (
       return true
     }
     val other = other as BrowserResult
-    return BrowserApiPigeonUtils.deepEquals(this.ok, other.ok) && BrowserApiPigeonUtils.deepEquals(this.tab, other.tab) && BrowserApiPigeonUtils.deepEquals(this.tabs, other.tabs) && BrowserApiPigeonUtils.deepEquals(this.snapshot, other.snapshot) && BrowserApiPigeonUtils.deepEquals(this.screenshotPath, other.screenshotPath) && BrowserApiPigeonUtils.deepEquals(this.screenshotWidth, other.screenshotWidth) && BrowserApiPigeonUtils.deepEquals(this.screenshotHeight, other.screenshotHeight) && BrowserApiPigeonUtils.deepEquals(this.closedCount, other.closedCount) && BrowserApiPigeonUtils.deepEquals(this.errorCode, other.errorCode) && BrowserApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
+    return BrowserApiPigeonUtils.deepEquals(this.ok, other.ok) && BrowserApiPigeonUtils.deepEquals(this.tab, other.tab) && BrowserApiPigeonUtils.deepEquals(this.tabs, other.tabs) && BrowserApiPigeonUtils.deepEquals(this.snapshot, other.snapshot) && BrowserApiPigeonUtils.deepEquals(this.screenshotPath, other.screenshotPath) && BrowserApiPigeonUtils.deepEquals(this.screenshotWidth, other.screenshotWidth) && BrowserApiPigeonUtils.deepEquals(this.screenshotHeight, other.screenshotHeight) && BrowserApiPigeonUtils.deepEquals(this.closedCount, other.closedCount) && BrowserApiPigeonUtils.deepEquals(this.navigated, other.navigated) && BrowserApiPigeonUtils.deepEquals(this.anchor, other.anchor) && BrowserApiPigeonUtils.deepEquals(this.selectedValue, other.selectedValue) && BrowserApiPigeonUtils.deepEquals(this.selectedLabel, other.selectedLabel) && BrowserApiPigeonUtils.deepEquals(this.scrollY, other.scrollY) && BrowserApiPigeonUtils.deepEquals(this.scrollHeight, other.scrollHeight) && BrowserApiPigeonUtils.deepEquals(this.viewportHeight, other.viewportHeight) && BrowserApiPigeonUtils.deepEquals(this.movedPx, other.movedPx) && BrowserApiPigeonUtils.deepEquals(this.atTop, other.atTop) && BrowserApiPigeonUtils.deepEquals(this.atBottom, other.atBottom) && BrowserApiPigeonUtils.deepEquals(this.matchedCondition, other.matchedCondition) && BrowserApiPigeonUtils.deepEquals(this.waitedMs, other.waitedMs) && BrowserApiPigeonUtils.deepEquals(this.consoleEntries, other.consoleEntries) && BrowserApiPigeonUtils.deepEquals(this.totalConsoleEntries, other.totalConsoleEntries) && BrowserApiPigeonUtils.deepEquals(this.errorCode, other.errorCode) && BrowserApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
   }
 
   override fun hashCode(): Int {
@@ -705,12 +1232,26 @@ data class BrowserResult (
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.screenshotWidth)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.screenshotHeight)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.closedCount)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.navigated)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.anchor)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.selectedValue)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.selectedLabel)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.scrollY)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.scrollHeight)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.viewportHeight)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.movedPx)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.atTop)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.atBottom)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.matchedCondition)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.waitedMs)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.consoleEntries)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.totalConsoleEntries)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.errorCode)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.errorMessage)
     return result
   }
   override fun toString(): String {
-    return "BrowserResult(ok=$ok, tab=$tab, tabs=$tabs, snapshot=$snapshot, screenshotPath=$screenshotPath, screenshotWidth=$screenshotWidth, screenshotHeight=$screenshotHeight, closedCount=$closedCount, errorCode=$errorCode, errorMessage=$errorMessage)"
+    return "BrowserResult(ok=$ok, tab=$tab, tabs=$tabs, snapshot=$snapshot, screenshotPath=$screenshotPath, screenshotWidth=$screenshotWidth, screenshotHeight=$screenshotHeight, closedCount=$closedCount, navigated=$navigated, anchor=$anchor, selectedValue=$selectedValue, selectedLabel=$selectedLabel, scrollY=$scrollY, scrollHeight=$scrollHeight, viewportHeight=$viewportHeight, movedPx=$movedPx, atTop=$atTop, atBottom=$atBottom, matchedCondition=$matchedCondition, waitedMs=$waitedMs, consoleEntries=$consoleEntries, totalConsoleEntries=$totalConsoleEntries, errorCode=$errorCode, errorMessage=$errorMessage)"
   }
 }
 
@@ -808,51 +1349,101 @@ private open class BrowserApiPigeonCodec : StandardMessageCodec() {
         }
       }
       130.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserTabInfo.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          BrowserScrollDirection.ofRaw(it.toInt())
         }
       }
       131.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserInteractiveElement.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          BrowserConsoleLevel.ofRaw(it.toInt())
         }
       }
       132.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserSnapshot.fromList(it)
+          BrowserTabInfo.fromList(it)
         }
       }
       133.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserNavigateRequest.fromList(it)
+          BrowserInteractiveElement.fromList(it)
         }
       }
       134.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserSnapshotRequest.fromList(it)
+          BrowserSnapshot.fromList(it)
         }
       }
       135.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserScreenshotRequest.fromList(it)
+          BrowserConsoleEntry.fromList(it)
         }
       }
       136.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserCloseRequest.fromList(it)
+          BrowserActionAnchor.fromList(it)
         }
       }
       137.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserResult.fromList(it)
+          BrowserNavigateRequest.fromList(it)
         }
       }
       138.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserCreateTabRequest.fromList(it)
+          BrowserSnapshotRequest.fromList(it)
         }
       }
       139.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserScreenshotRequest.fromList(it)
+        }
+      }
+      140.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserClickRequest.fromList(it)
+        }
+      }
+      141.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserTypeRequest.fromList(it)
+        }
+      }
+      142.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserSelectRequest.fromList(it)
+        }
+      }
+      143.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserScrollRequest.fromList(it)
+        }
+      }
+      144.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserWaitRequest.fromList(it)
+        }
+      }
+      145.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserConsoleRequest.fromList(it)
+        }
+      }
+      146.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserCloseRequest.fromList(it)
+        }
+      }
+      147.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserResult.fromList(it)
+        }
+      }
+      148.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserCreateTabRequest.fromList(it)
+        }
+      }
+      149.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           BrowserTabActionRequest.fromList(it)
         }
@@ -866,44 +1457,84 @@ private open class BrowserApiPigeonCodec : StandardMessageCodec() {
         stream.write(129)
         writeValue(stream, value.raw.toLong())
       }
-      is BrowserTabInfo -> {
+      is BrowserScrollDirection -> {
         stream.write(130)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is BrowserInteractiveElement -> {
+      is BrowserConsoleLevel -> {
         stream.write(131)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is BrowserSnapshot -> {
+      is BrowserTabInfo -> {
         stream.write(132)
         writeValue(stream, value.toList())
       }
-      is BrowserNavigateRequest -> {
+      is BrowserInteractiveElement -> {
         stream.write(133)
         writeValue(stream, value.toList())
       }
-      is BrowserSnapshotRequest -> {
+      is BrowserSnapshot -> {
         stream.write(134)
         writeValue(stream, value.toList())
       }
-      is BrowserScreenshotRequest -> {
+      is BrowserConsoleEntry -> {
         stream.write(135)
         writeValue(stream, value.toList())
       }
-      is BrowserCloseRequest -> {
+      is BrowserActionAnchor -> {
         stream.write(136)
         writeValue(stream, value.toList())
       }
-      is BrowserResult -> {
+      is BrowserNavigateRequest -> {
         stream.write(137)
         writeValue(stream, value.toList())
       }
-      is BrowserCreateTabRequest -> {
+      is BrowserSnapshotRequest -> {
         stream.write(138)
         writeValue(stream, value.toList())
       }
-      is BrowserTabActionRequest -> {
+      is BrowserScreenshotRequest -> {
         stream.write(139)
+        writeValue(stream, value.toList())
+      }
+      is BrowserClickRequest -> {
+        stream.write(140)
+        writeValue(stream, value.toList())
+      }
+      is BrowserTypeRequest -> {
+        stream.write(141)
+        writeValue(stream, value.toList())
+      }
+      is BrowserSelectRequest -> {
+        stream.write(142)
+        writeValue(stream, value.toList())
+      }
+      is BrowserScrollRequest -> {
+        stream.write(143)
+        writeValue(stream, value.toList())
+      }
+      is BrowserWaitRequest -> {
+        stream.write(144)
+        writeValue(stream, value.toList())
+      }
+      is BrowserConsoleRequest -> {
+        stream.write(145)
+        writeValue(stream, value.toList())
+      }
+      is BrowserCloseRequest -> {
+        stream.write(146)
+        writeValue(stream, value.toList())
+      }
+      is BrowserResult -> {
+        stream.write(147)
+        writeValue(stream, value.toList())
+      }
+      is BrowserCreateTabRequest -> {
+        stream.write(148)
+        writeValue(stream, value.toList())
+      }
+      is BrowserTabActionRequest -> {
+        stream.write(149)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -917,6 +1548,12 @@ interface BrowserHostApi {
   suspend fun navigate(request: BrowserNavigateRequest): BrowserResult
   suspend fun snapshot(request: BrowserSnapshotRequest): BrowserResult
   suspend fun screenshot(request: BrowserScreenshotRequest): BrowserResult
+  suspend fun click(request: BrowserClickRequest): BrowserResult
+  suspend fun type(request: BrowserTypeRequest): BrowserResult
+  suspend fun select(request: BrowserSelectRequest): BrowserResult
+  suspend fun scroll(request: BrowserScrollRequest): BrowserResult
+  suspend fun wait(request: BrowserWaitRequest): BrowserResult
+  suspend fun console(request: BrowserConsoleRequest): BrowserResult
   suspend fun listTabs(ownerId: String): BrowserResult
   suspend fun createTab(request: BrowserCreateTabRequest): BrowserResult
   suspend fun selectTab(request: BrowserTabActionRequest): BrowserResult
@@ -982,6 +1619,120 @@ interface BrowserHostApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.screenshot(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.click$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserClickRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.click(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.type$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserTypeRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.type(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.select$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserSelectRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.select(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.scroll$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserScrollRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.scroll(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.wait$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserWaitRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.wait(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.console$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserConsoleRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.console(requestArg))
               } catch (exception: Throwable) {
                 BrowserApiPigeonUtils.wrapError(exception)
               }
