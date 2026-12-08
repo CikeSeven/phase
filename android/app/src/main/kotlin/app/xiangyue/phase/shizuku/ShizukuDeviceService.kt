@@ -38,7 +38,8 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
     private val activities by lazy { privileged.getSystemService(ActivityManager::class.java) }
     private val mainScreen by lazy { MainScreenDriver(privileged) }
     private val owners = ConcurrentHashMap<String, Owner>()
-    private val ended = ConcurrentHashMap.newKeySet<String>()
+    private val endedLock = Any()
+    private val ended = LinkedHashSet<String>()
     private val jobs = ConcurrentHashMap<String, Job>()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
     private val lock = Any()
@@ -72,7 +73,7 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
         try {
             check(ID.matches(ownerId) && ID.matches(callId))
             synchronized(lock) {
-                check(ownerId !in ended)
+                synchronized(endedLock) { check(ownerId !in ended) }
                 owner = owners[ownerId] ?: run {
                     val death = IBinder.DeathRecipient { runCatching { releaseOwned(ownerId) } }
                     client.linkToDeath(death, 0)
@@ -91,6 +92,7 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
             }
             runCatching { screenshot.close() }
             jobs.remove(key)
+            cancelled.remove(key)
             runCatching { callback.finished(result) }
         }
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -404,7 +406,17 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
         if (failed) throw DeviceFault("displayReleaseFailed")
     }
     private fun releaseOwned(ownerId: String) {
-        ended.add(ownerId)
+        synchronized(endedLock) {
+            if (ended.size >= 4096) {
+                val oldest = ended.iterator()
+                if (oldest.hasNext()) {
+                    oldest.next()
+                    oldest.remove()
+                }
+            }
+            ended.add(ownerId)
+        }
+        cancelled.removeIf { it.startsWith("$ownerId/") }
         mainScreen.clearOwner(ownerId)
         synchronized(lock) {
             owners.remove(ownerId)?.let { owner ->

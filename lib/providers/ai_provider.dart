@@ -19,3 +19,15 @@ abstract class AiProvider {
   /// 流式对话。订阅取消必须即时终止底层请求（停止生成）。
   Stream<ChatChunk> streamChat(ChatRequest request);
 }
+
+/// 持有底层 HTTP 连接池的协议实现，用毕须释放避免空闲连接泄漏。
+abstract interface class CloseableAiProvider implements AiProvider {
+  void close();
+}
+
+/// 安全释放可选的 [AiProvider] 底层连接池（对无状态测试替身为空操作）。
+void closeAiProvider(AiProvider? provider) {
+  if (provider is CloseableAiProvider) {
+    provider.close();
+  }
+}

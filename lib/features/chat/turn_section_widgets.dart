@@ -826,43 +826,46 @@ class _ClusterDetailItemRow extends StatelessWidget {
       child: InkWell(
         borderRadius: AppRadius.tagAll,
         onTap: onTap,
-        child: SizedBox(
-          height: 28,
-          child: Row(
-            children: [
-              Text(
-                ordinal,
-                style: QiaoyueTypography.mono(
-                  fontSize: 12,
-                  height: 18,
-                  color: qy.ink3,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 18 / 12,
-                    color: qy.ink2,
-                  ),
-                ),
-              ),
-              if (item.metric != null && item.metric!.isNotEmpty) ...[
-                const SizedBox(width: 8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 28),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
                 Text(
-                  item.metric!,
+                  ordinal,
                   style: QiaoyueTypography.mono(
                     fontSize: 12,
                     height: 18,
-                    color: qy.ink2,
+                    color: qy.ink3,
                   ),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 18 / 12,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ),
+                if (item.metric != null && item.metric!.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    item.metric!,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 18,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -896,22 +899,25 @@ class CollapseProcessRow extends StatelessWidget {
             key: const ValueKey('turn-collapse-process'),
             borderRadius: AppRadius.tagAll,
             onTap: onCollapse,
-            child: SizedBox(
-              height: 36,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(LucideIcons.chevronUp, size: 16, color: qy.ink2),
-                  const SizedBox(width: 6),
-                  Text(
-                    '收起过程',
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 20 / 13,
-                      color: qy.ink2,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.chevronUp, size: 16, color: qy.ink2),
+                    const SizedBox(width: 6),
+                    Text(
+                      '收起过程',
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 20 / 13,
+                        color: qy.ink2,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

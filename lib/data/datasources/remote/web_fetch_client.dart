@@ -217,7 +217,11 @@ class WebFetchClient {
             if (location == null || hop == maxRedirects) {
               throw const WebFailure('redirectLimit', '网页重定向无效或次数超过上限');
             }
-            uri = validateUrl(uri.resolve(location).toString());
+            try {
+              uri = validateUrl(uri.resolve(location).toString());
+            } on FormatException {
+              throw const WebFailure('invalidUrl', '网页重定向地址格式无效');
+            }
             continue;
           }
           final body = await consume(response);

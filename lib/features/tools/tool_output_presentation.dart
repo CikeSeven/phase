@@ -66,6 +66,67 @@ String presentToolOutput(ToolCallRecord record, String result) {
                   if (decoded['nextOffset'] != null) '还有更多任务',
                 ].join('\n\n');
         }
+      case 'install_packages':
+        final parts = <String>[];
+        if (decoded['profiles'] case final List profiles) {
+          for (final entry in profiles) {
+            if (entry is Map) {
+              final label =
+                  (entry['label'] as String?) ?? '${entry['id'] ?? '依赖'}';
+              final version = entry['version'] as String?;
+              parts.add(
+                version != null && version.isNotEmpty
+                    ? '$label：$version'
+                    : label,
+              );
+            }
+          }
+        }
+        if (decoded['outputTail'] case final List tail) {
+          final lines = tail.whereType<String>().where(
+            (s) => s.trim().isNotEmpty,
+          );
+          if (lines.isNotEmpty) parts.add(lines.join('\n'));
+        }
+        if (decoded['error'] case final String error when error.isNotEmpty) {
+          parts.add(error);
+        }
+        if (parts.isNotEmpty) return parts.join('\n');
+      case 'read_history':
+        if (decoded['content'] case final String content) {
+          return decoded['complete'] == false
+              ? '$content\n\n…（历史记录尚未读完）'
+              : content;
+        }
+        if (decoded['error'] case final String error when error.isNotEmpty) {
+          return error;
+        }
+      case 'web_search' || 'web_fetch':
+        if (decoded['error'] case final String error when error.isNotEmpty) {
+          return error;
+        }
+        if (decoded['message'] case final String msg when msg.isNotEmpty) {
+          return msg;
+        }
+      case 'read_memory' || 'write_memory':
+        if (decoded['error'] case final String error when error.isNotEmpty) {
+          return error;
+        }
+        if (decoded['message'] case final String msg when msg.isNotEmpty) {
+          return msg;
+        }
+        if (decoded['content'] case final String content) return content;
+      case 'generate_image' || 'generate_video':
+        if (decoded['error'] case final String error when error.isNotEmpty) {
+          return error;
+        }
+        if (decoded['message'] case final String msg when msg.isNotEmpty) {
+          return msg;
+        }
+        if (decoded['text'] case final String text when text.isNotEmpty) {
+          return text;
+        }
+        return record.toolName == 'generate_image' ? '已生成图片' : '已生成视频';
       case 'read_file':
         if (decoded['type'] == 'image') {
           return _contentWithDetails('已读取图片', decoded, const {
@@ -91,7 +152,12 @@ String presentToolOutput(ToolCallRecord record, String result) {
         if (listing != null) return listing;
         if (decoded['reason'] case final String reason) return reason;
         if (decoded['error'] case final String error) return error;
-      case 'read_skill' || 'manage_skill' || 'manage_mcp' || 'mcp_search':
+      case 'read_skill' ||
+          'manage_skill' ||
+          'manage_mcp' ||
+          'mcp_search' ||
+          'mcp_resource' ||
+          'mcp_prompt':
         final formatted = presentExtensionToolOutput(record, decoded);
         if (formatted != null) return formatted;
       case 'browser':

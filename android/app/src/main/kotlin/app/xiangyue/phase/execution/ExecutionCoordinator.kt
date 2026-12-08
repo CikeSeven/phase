@@ -150,10 +150,12 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         }
         @Suppress("DEPRECATION")
         val sharedStorageRoot = Environment.getExternalStorageDirectory().absolutePath
-        val sharedExchangeDirectory = java.io.File(
+        val sharedExchangeFile = java.io.File(
             context.getExternalFilesDir(null) ?: java.io.File(context.noBackupFilesDir, "shared"),
             "shared",
-        ).apply { mkdirs() }.absolutePath
+        )
+        scope.launch(Dispatchers.IO) { runCatching { sharedExchangeFile.mkdirs() } }
+        val sharedExchangeDirectory = sharedExchangeFile.absolutePath
         val rootAvailable = rootDisplay.mainScreenAvailable()
         val shizukuAvailable = shizuku.mainScreenAvailable()
         val ignoringBatteryOptimizations = BackgroundKeepAliveSettings.isIgnoringBatteryOptimizations(context)

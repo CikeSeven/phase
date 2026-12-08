@@ -497,151 +497,155 @@ class SubAgentLoopHost implements AgentLoopHost {
         selection.profile,
         resolvedCreds,
       );
-      final requestId = generateId();
-      await requests.prepare(
-        ModelRequestRecord(
-          id: requestId,
-          conversationId: childRun.conversationId,
-          runId: childRun.id,
-          logicalTurn: logicalTurn,
-          attemptIndex: attempt,
-          purpose: ModelRequestPurpose.subagent,
-          profileId: selection.profile.id,
-          protocol: selection.profile.protocol.name,
-          requestedModelId: selection.model,
-          assistantMessageId: null,
-          contextSnapshot: {'profile': profile.id},
-          createdAt: DateTime.now(),
-        ),
-      );
-      await requests.start(
-        requestId,
-        onStart: () => runs.countModelAttempt(childRun.id),
-      );
-      if (isCancelled) {
-        await requests.cancelBeforeStart(requestId, undoAttempt: true);
-        return StreamedTurn(
-          messageId: turnMessageId,
-          parts: const [],
-          toolCalls: const [],
-          cancelled: true,
-        );
-      }
-      _requestCount++;
-
-      final request = ChatRequest(
-        modelId: selection.model,
-        systemPrompt: systemPrompt,
-        messages: List<ResolvedMessage>.unmodifiable(_history),
-        tools: tools,
-        reasoningEffort: selection.supportsReasoning
-            ? selection.effort
-            : ReasoningEffort.off,
-        temperature: temperature,
-        topP: topP,
-        maxOutputTokens: maxOutputTokens,
-        extraBody: extraBody,
-      );
-
-      final outcome = await _consumeModelStream(
-        provider: provider,
-        request: request,
-        resolvedCreds: resolvedCreds,
-        allowToolCalls: allowToolCalls,
-      );
-
-      final usage = outcome.usage;
-      if (usage != null) _accumulateUsage(usage);
-
-      if (isCancelled) {
-        await requests.settle(
-          requestId,
-          status: ModelRequestStatus.cancelled,
-          usage: usage,
-          revision: outcome.usageRevision,
-          responseModelId: outcome.responseModel,
-        );
-        return StreamedTurn(
-          messageId: turnMessageId,
-          parts: const [],
-          toolCalls: const [],
-          cancelled: true,
-        );
-      }
-
-      if (outcome.error case final error?) {
-        final safeError = error.displayMessage(
-          apiKey: resolvedCreds.apiKey,
-          extraSecrets: resolvedCreds.redactionSecrets,
-        );
-        await requests.settle(
-          requestId,
-          status: ModelRequestStatus.failed,
-          usage: usage,
-          revision: outcome.usageRevision,
-          responseModelId: outcome.responseModel,
-          errorCode: error.category.name,
-        );
-
-        final canFailover =
-            (error.category == ProviderErrorCategory.auth ||
-                error.category == ProviderErrorCategory.rateLimit ||
-                error.category == ProviderErrorCategory.quota) &&
-            resolvedCreds.apiKeyId != null;
-        if (canFailover) {
-          failedKeyIds.add(resolvedCreds.apiKeyId!);
-          if (credentials.hasFallbackKey(selection.profile, failedKeyIds)) {
-            liveTracker?.updateStage(
-              parentToolCallId,
-              stage: '切换备用密钥重试',
-              immediate: true,
-            );
-            continue;
-          }
-        }
-
-        _lastTurnFailed = true;
-        _lastTurnHadToolCalls = false;
-        _terminalError = safeError;
-        _terminalReason = error.category.name;
-        return StreamedTurn(
-          messageId: turnMessageId,
-          parts: const [],
-          toolCalls: const [],
-          failed: true,
-        );
-      }
-
-      await requests.settle(
-        requestId,
-        status: ModelRequestStatus.completed,
-        usage: usage,
-        revision: outcome.usageRevision,
-        usageComplete: outcome.complete,
-        responseModelId: outcome.responseModel,
-      );
-
-      if (outcome.assistantText.trim().isNotEmpty) {
-        _lastAssistantText = outcome.assistantText.trim();
-      }
-      _lastTurnFailed = false;
-      _lastTurnHadToolCalls = outcome.toolCalls.isNotEmpty;
-
-      if (outcome.resolvedParts.isNotEmpty) {
-        _history.add(
-          ResolvedMessage(
-            role: ChatRole.assistant,
-            parts: outcome.resolvedParts,
-            sameModel: true,
+      try {
+        final requestId = generateId();
+        await requests.prepare(
+          ModelRequestRecord(
+            id: requestId,
+            conversationId: childRun.conversationId,
+            runId: childRun.id,
+            logicalTurn: logicalTurn,
+            attemptIndex: attempt,
+            purpose: ModelRequestPurpose.subagent,
+            profileId: selection.profile.id,
+            protocol: selection.profile.protocol.name,
+            requestedModelId: selection.model,
+            assistantMessageId: null,
+            contextSnapshot: {'profile': profile.id},
+            createdAt: DateTime.now(),
           ),
         );
-      }
+        await requests.start(
+          requestId,
+          onStart: () => runs.countModelAttempt(childRun.id),
+        );
+        if (isCancelled) {
+          await requests.cancelBeforeStart(requestId, undoAttempt: true);
+          return StreamedTurn(
+            messageId: turnMessageId,
+            parts: const [],
+            toolCalls: const [],
+            cancelled: true,
+          );
+        }
+        _requestCount++;
 
-      return StreamedTurn(
-        messageId: turnMessageId,
-        parts: outcome.messageParts,
-        toolCalls: outcome.toolCalls,
-      );
+        final request = ChatRequest(
+          modelId: selection.model,
+          systemPrompt: systemPrompt,
+          messages: List<ResolvedMessage>.unmodifiable(_history),
+          tools: tools,
+          reasoningEffort: selection.supportsReasoning
+              ? selection.effort
+              : ReasoningEffort.off,
+          temperature: temperature,
+          topP: topP,
+          maxOutputTokens: maxOutputTokens,
+          extraBody: extraBody,
+        );
+
+        final outcome = await _consumeModelStream(
+          provider: provider,
+          request: request,
+          resolvedCreds: resolvedCreds,
+          allowToolCalls: allowToolCalls,
+        );
+
+        final usage = outcome.usage;
+        if (usage != null) _accumulateUsage(usage);
+
+        if (isCancelled) {
+          await requests.settle(
+            requestId,
+            status: ModelRequestStatus.cancelled,
+            usage: usage,
+            revision: outcome.usageRevision,
+            responseModelId: outcome.responseModel,
+          );
+          return StreamedTurn(
+            messageId: turnMessageId,
+            parts: const [],
+            toolCalls: const [],
+            cancelled: true,
+          );
+        }
+
+        if (outcome.error case final error?) {
+          final safeError = error.displayMessage(
+            apiKey: resolvedCreds.apiKey,
+            extraSecrets: resolvedCreds.redactionSecrets,
+          );
+          await requests.settle(
+            requestId,
+            status: ModelRequestStatus.failed,
+            usage: usage,
+            revision: outcome.usageRevision,
+            responseModelId: outcome.responseModel,
+            errorCode: error.category.name,
+          );
+
+          final canFailover =
+              (error.category == ProviderErrorCategory.auth ||
+                  error.category == ProviderErrorCategory.rateLimit ||
+                  error.category == ProviderErrorCategory.quota) &&
+              resolvedCreds.apiKeyId != null;
+          if (canFailover) {
+            failedKeyIds.add(resolvedCreds.apiKeyId!);
+            if (credentials.hasFallbackKey(selection.profile, failedKeyIds)) {
+              liveTracker?.updateStage(
+                parentToolCallId,
+                stage: '切换备用密钥重试',
+                immediate: true,
+              );
+              continue;
+            }
+          }
+
+          _lastTurnFailed = true;
+          _lastTurnHadToolCalls = false;
+          _terminalError = safeError;
+          _terminalReason = error.category.name;
+          return StreamedTurn(
+            messageId: turnMessageId,
+            parts: const [],
+            toolCalls: const [],
+            failed: true,
+          );
+        }
+
+        await requests.settle(
+          requestId,
+          status: ModelRequestStatus.completed,
+          usage: usage,
+          revision: outcome.usageRevision,
+          usageComplete: outcome.complete,
+          responseModelId: outcome.responseModel,
+        );
+
+        if (outcome.assistantText.trim().isNotEmpty) {
+          _lastAssistantText = outcome.assistantText.trim();
+        }
+        _lastTurnFailed = false;
+        _lastTurnHadToolCalls = outcome.toolCalls.isNotEmpty;
+
+        if (outcome.resolvedParts.isNotEmpty) {
+          _history.add(
+            ResolvedMessage(
+              role: ChatRole.assistant,
+              parts: outcome.resolvedParts,
+              sameModel: true,
+            ),
+          );
+        }
+
+        return StreamedTurn(
+          messageId: turnMessageId,
+          parts: outcome.messageParts,
+          toolCalls: outcome.toolCalls,
+        );
+      } finally {
+        closeAiProvider(provider);
+      }
     }
   }
 
@@ -667,7 +671,12 @@ class SubAgentLoopHost implements AgentLoopHost {
     }
 
     final cancelSub = cancellation.whenCancelled.then((_) async {
-      await sub?.cancel();
+      if (done.isCompleted) return;
+      try {
+        await sub?.cancel();
+      } on Object {
+        // 取消订阅时的底层流异常不向上冒泡。
+      }
       finishStream();
     });
 
@@ -764,6 +773,13 @@ class SubAgentLoopHost implements AgentLoopHost {
     } finally {
       await sub?.cancel();
       unawaited(cancelSub);
+    }
+
+    if (streamError == null && !isCancelled && !complete) {
+      streamError = const ProviderError(
+        ProviderErrorCategory.incompleteResponse,
+        '模型流式响应在结束标记前中断，输出可能不完整',
+      );
     }
 
     if (streamError != null) {

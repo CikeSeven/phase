@@ -84,7 +84,11 @@ Uri resolveEndpoint(String baseUrl, String path) {
     throw const ProviderError(ProviderErrorCategory.config, '未填写服务商地址');
   }
   final base = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
-  return Uri.parse(base).resolve(path);
+  try {
+    return Uri.parse(base).resolve(path);
+  } on FormatException {
+    throw const ProviderError(ProviderErrorCategory.config, '服务商地址格式无效');
+  }
 }
 
 /// 读出错误响应的正文。

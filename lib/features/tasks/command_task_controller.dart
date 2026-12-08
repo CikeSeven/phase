@@ -311,6 +311,12 @@ class CommandTaskController extends _$CommandTaskController {
       if (existing.isNotEmpty) return existing.first;
     }
     _connectDriver();
+    if (workspace.isRemote || workspace.environmentRoot == null) {
+      throw const WorkspaceFailure(
+        'unsupportedRemoteBackground',
+        '远程 SSH 工作区暂不支持本地后台任务',
+      );
+    }
     final task = CommandTask(
       id: generateId(),
       conversationId: conversationId,

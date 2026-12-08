@@ -199,6 +199,8 @@ class BrowserSessionHost(
         var errorMessage: String? = null
         var desktopMode: Boolean = false
         var lastUsedAtMs: Long = System.currentTimeMillis()
+        var lastProgressNotifiedPct: Int = -1
+        var lastProgressNotifiedMs: Long = 0L
         var pendingNavigation: PendingNavigation? = null
         var watchNavigation: PendingNavigationWatch? = null
         var attachedContainer: WeakReference<FrameLayout>? = null
@@ -1273,8 +1275,10 @@ class BrowserSessionHost(
                     isCancelled = { cancelled.get() || op.completed },
                 )
                 mainHandler.post {
+                    if (op.completed) return@post
                     if (session.activeOperation === op) session.activeOperation = null
-                    val tabInfo = tab?.toInfo(session.activeTabId)
+                    val liveTab = tab?.takeIf { session.tabs[it.tabId] === it }
+                    val tabInfo = liveTab?.toInfo(session.activeTabId)
                     val out = when (res) {
                         is BrowserDownloadHelper.DownloadResult.Failure ->
                             errorResult(res.errorCode, res.message)
@@ -1332,6 +1336,12 @@ class BrowserSessionHost(
                 }
             }
             val base64 = encoded.first ?: return@withContext encoded.second!!
+
+            val currentSession = owners[request.ownerId.trim()]
+            if (currentSession !== session || session.tabs[tab.tabId] !== tab) {
+                return@withContext errorResult("tabNotFound", "上传准备期间浏览器标签已关闭")
+            }
+            cancelPendingLocked(session, "已开始新的浏览器操作")
 
             val deferred = CompletableDeferred<BrowserResult>()
             val op = PendingOperation(deferred = deferred, onCancel = {})
@@ -1673,8 +1683,18 @@ class BrowserSessionHost(
             }
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                tab.progress = (newProgress.coerceIn(0, 100)) / 100.0
-                tab.loading = newProgress < 100
+                val pct = newProgress.coerceIn(0, 100)
+                tab.progress = pct / 100.0
+                tab.loading = pct < 100
+                if (pct == tab.lastProgressNotifiedPct) return
+                val now = System.currentTimeMillis()
+                val shouldNotify = pct == 0 ||
+                    pct == 100 ||
+                    now - tab.lastProgressNotifiedMs >= 50L ||
+                    kotlin.math.abs(pct - tab.lastProgressNotifiedPct) >= 5
+                if (!shouldNotify) return
+                tab.lastProgressNotifiedPct = pct
+                tab.lastProgressNotifiedMs = now
                 owners[tab.ownerId]?.let { notifyTabUpdated(it, tab) }
             }
 

@@ -1088,23 +1088,25 @@ class _QiaoyueShimmerTextState extends State<QiaoyueShimmerText>
     if (AppMotion.reduce(context)) {
       return Text(widget.text, style: widget.style.copyWith(color: base));
     }
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (_, child) {
-        // 对齐原型 .shim: background-size 260% 100%, 38% -> 50% -> 62% 从右向左扫光。
-        final center = 1.6 - _controller.value * 3.2;
-        return ShaderMask(
-          blendMode: BlendMode.srcIn,
-          shaderCallback: (bounds) => LinearGradient(
-            begin: Alignment(center - 0.55, 0),
-            end: Alignment(center + 0.55, 0),
-            stops: const [0.0, 0.5, 1.0],
-            colors: [base, hi, base],
-          ).createShader(bounds),
-          child: child,
-        );
-      },
-      child: Text(widget.text, style: widget.style.copyWith(color: base)),
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (_, child) {
+          // 对齐原型 .shim: background-size 260% 100%, 38% -> 50% -> 62% 从右向左扫光。
+          final center = 1.6 - _controller.value * 3.2;
+          return ShaderMask(
+            blendMode: BlendMode.srcIn,
+            shaderCallback: (bounds) => LinearGradient(
+              begin: Alignment(center - 0.55, 0),
+              end: Alignment(center + 0.55, 0),
+              stops: const [0.0, 0.5, 1.0],
+              colors: [base, hi, base],
+            ).createShader(bounds),
+            child: child,
+          );
+        },
+        child: Text(widget.text, style: widget.style.copyWith(color: base)),
+      ),
     );
   }
 }
@@ -1147,32 +1149,34 @@ class _QiaoyueSkeletonBarsState extends State<QiaoyueSkeletonBars>
     final qy = context.qy;
     final reduced = AppMotion.reduce(context);
     const widths = [0.92, 0.82, 0.64];
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (_, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var i = 0; i < widget.lines; i++) ...[
-            if (i > 0) const SizedBox(height: 8),
-            FractionallySizedBox(
-              widthFactor: widths[i % widths.length],
-              child: Container(
-                height: 12,
-                decoration: BoxDecoration(
-                  borderRadius: AppRadius.tagAll,
-                  color: reduced ? qy.code : null,
-                  gradient: reduced
-                      ? null
-                      : LinearGradient(
-                          begin: Alignment(-1.5 + _controller.value * 3, 0),
-                          end: Alignment(-0.5 + _controller.value * 3, 0),
-                          colors: [qy.code, qy.track, qy.code],
-                        ),
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (_, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < widget.lines; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              FractionallySizedBox(
+                widthFactor: widths[i % widths.length],
+                child: Container(
+                  height: 12,
+                  decoration: BoxDecoration(
+                    borderRadius: AppRadius.tagAll,
+                    color: reduced ? qy.code : null,
+                    gradient: reduced
+                        ? null
+                        : LinearGradient(
+                            begin: Alignment(-1.5 + _controller.value * 3, 0),
+                            end: Alignment(-0.5 + _controller.value * 3, 0),
+                            colors: [qy.code, qy.track, qy.code],
+                          ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

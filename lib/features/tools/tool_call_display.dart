@@ -10,6 +10,7 @@ import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool.dart';
+import 'tool_builtin_panels.dart';
 import 'tool_diff.dart';
 import 'tool_presentation.dart';
 
@@ -78,10 +79,16 @@ class ToolCallDisplay {
       'manage_skill' ||
       'manage_mcp' ||
       'mcp_search' ||
-      'mcp_call' => extensionToolDetail(record),
-      'http_request' => '${args['method'] ?? 'GET'} ${args['url'] ?? ''}',
+      'mcp_call' ||
+      'mcp_resource' ||
+      'mcp_prompt' => extensionToolDetail(record),
+      'http_request' =>
+        '${(args['method'] as String? ?? 'GET').toUpperCase()} ${sanitizeHttpUrlForDisplay('${args['url'] ?? ''}')}',
       'web_search' => (args['queries'] as List? ?? const []).join('；'),
-      'web_fetch' => args['url'] as String?,
+      'web_fetch' =>
+        args['url'] is String
+            ? sanitizeHttpUrlForDisplay(args['url'] as String)
+            : null,
       'browser' => browserToolDetail(record),
       'delegate_task' => subagentToolDetail(record),
       _ => null,
@@ -228,6 +235,8 @@ class ToolCallDisplay {
             'manage_mcp' ||
             'mcp_search' ||
             'mcp_call' ||
+            'mcp_resource' ||
+            'mcp_prompt' ||
             'delegate_task':
           final rawResult = record.result;
           final effectiveOutput =
@@ -254,13 +263,39 @@ class ToolCallDisplay {
             copyLabel: '复制搜索模式',
             output: output,
           );
+        case 'task_list':
+          return ToolCallDisplay(
+            call: args['activeOnly'] == true ? '仅查看运行中后台任务' : null,
+            output: output,
+          );
+        case 'task_stop':
+          return ToolCallDisplay(
+            call: args['taskId'] is String ? '停止后台任务' : null,
+            output: output,
+          );
+        case 'read_history':
+          return ToolCallDisplay(output: output);
+        case 'system_info':
+          return ToolCallDisplay(output: output);
+        case 'read_memory':
+          return ToolCallDisplay(
+            call: args['query'] is String ? '检索：${args['query']}' : null,
+            output: output,
+          );
+        case 'write_memory':
+          return ToolCallDisplay(
+            call: args['content'] is String ? args['content'] as String : null,
+            output: output,
+          );
         case 'http_request':
           final body = args['body'];
+          final safeHeaders = args['headers'] is Map
+              ? sanitizeHttpHeadersForDisplay(args['headers'] as Map)
+              : const <String, String>{};
           return ToolCallDisplay(
             call: [
-              if (args['headers'] case final Map headers)
-                for (final entry in headers.entries)
-                  '${entry.key}: ${entry.value}',
+              for (final entry in safeHeaders.entries)
+                '${entry.key}: ${entry.value}',
               if (body is String && body.isNotEmpty) body,
             ].join('\n'),
             output: output,
@@ -305,31 +340,78 @@ class ToolCallDisplay {
     }
   }
 
+  static final Expando<_ShellArtifactMeta> _shellArtifactCache =
+      Expando<_ShellArtifactMeta>('ToolCallDisplay.shellArtifactCache');
+
+  static _ShellArtifactMeta _shellMetaFor(ToolCallRecord record) {
+    final cached = _shellArtifactCache[record];
+    if (cached != null) return cached;
+    var previewTruncated = false;
+    var outputIncomplete = false;
+    int? stdoutBytes;
+    int? stderrBytes;
+    final raw = record.result;
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        if (jsonDecode(raw) case final Map result) {
+          previewTruncated = result['previewTruncated'] == true;
+          outputIncomplete = result['outputIncomplete'] == true;
+          if (result['stdout'] case final String text) {
+            stdoutBytes = utf8.encode(text).length;
+          }
+          if (result['stderr'] case final String text) {
+            stderrBytes = utf8.encode(text).length;
+          }
+        }
+      } on FormatException {
+        // 不根据文件名隐藏未识别的结果。
+      }
+    }
+    final meta = _ShellArtifactMeta(
+      previewTruncated: previewTruncated,
+      outputIncomplete: outputIncomplete,
+      stdoutBytes: stdoutBytes,
+      stderrBytes: stderrBytes,
+    );
+    _shellArtifactCache[record] = meta;
+    return meta;
+  }
+
   /// 已完整显示的命令日志不再重复列成文件，用户生成的产物仍保留。
   static String? artifactLabel(ToolCallRecord record, Attachment artifact) {
     if (isBuiltIn(record) && (record.toolName == 'shell')) {
-      for (final stream in ['stdout', 'stderr']) {
-        if (artifact.name != '${record.id}-$stream.txt') continue;
-        try {
-          if (jsonDecode(record.result ?? '') case final Map result) {
-            if (result[stream] case final String text) {
-              // UTF-8 在预览边界被截开时，替换字符可能比原字节更长。
-              // 明确截断的日志不能靠重编码长度判断为已完整展示。
-              if (result['previewTruncated'] != true &&
-                  artifact.size <= utf8.encode(text).length) {
-                return null;
-              }
-              if (result['outputIncomplete'] == true) {
-                return stream == 'stdout' ? '已收集的命令输出' : '已收集的错误输出';
-              }
-              return stream == 'stdout' ? '完整命令输出' : '完整错误输出';
-            }
+      final isStdout = artifact.name == '${record.id}-stdout.txt';
+      final isStderr = !isStdout && artifact.name == '${record.id}-stderr.txt';
+      if (isStdout || isStderr) {
+        final meta = _shellMetaFor(record);
+        final byteLength = isStdout ? meta.stdoutBytes : meta.stderrBytes;
+        if (byteLength != null) {
+          // UTF-8 在预览边界被截开时，替换字符可能比原字节更长。
+          // 明确截断的日志不能靠重编码长度判断为已完整展示。
+          if (!meta.previewTruncated && artifact.size <= byteLength) {
+            return null;
           }
-        } on FormatException {
-          // 不根据文件名隐藏未识别的结果。
+          if (meta.outputIncomplete) {
+            return isStdout ? '已收集的命令输出' : '已收集的错误输出';
+          }
+          return isStdout ? '完整命令输出' : '完整错误输出';
         }
       }
     }
     return artifact.name;
   }
+}
+
+class _ShellArtifactMeta {
+  const _ShellArtifactMeta({
+    required this.previewTruncated,
+    required this.outputIncomplete,
+    required this.stdoutBytes,
+    required this.stderrBytes,
+  });
+
+  final bool previewTruncated;
+  final bool outputIncomplete;
+  final int? stdoutBytes;
+  final int? stderrBytes;
 }

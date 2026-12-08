@@ -100,6 +100,27 @@ class _RuleTarget {
   final ToolPermissionRule rule;
 }
 
+sealed class _RuleListEntry {
+  const _RuleListEntry();
+}
+
+final class _RuleGroupHeaderEntry extends _RuleListEntry {
+  const _RuleGroupHeaderEntry(this.title);
+  final String title;
+}
+
+final class _RuleGroupRowEntry extends _RuleListEntry {
+  const _RuleGroupRowEntry({
+    required this.target,
+    required this.isFirst,
+    required this.isLast,
+  });
+
+  final _RuleTarget target;
+  final bool isFirst;
+  final bool isLast;
+}
+
 /// 巧月工具规则页：按能力分组的分组卡片、搜索过滤、32dp 行尾规则菜单与恢复默认。
 class ToolPermissionRulesPage extends ConsumerStatefulWidget {
   const ToolPermissionRulesPage({super.key});
@@ -417,58 +438,143 @@ class _ToolPermissionRulesPageState
                   ),
             ].where((g) => g.items.isNotEmpty).toList();
 
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-              children: [
-                QiaoyueSearchBar(
-                  controller: _searchController,
-                  hintText: '搜索工具',
-                  onChanged: (_) => setState(() {}),
+            final rulesByKey = {for (final r in value) r.key: r};
+            final flatItems = <_RuleListEntry>[];
+            for (final group in visibleGroups) {
+              flatItems.add(_RuleGroupHeaderEntry(group.title));
+              for (var i = 0; i < group.items.length; i++) {
+                flatItems.add(
+                  _RuleGroupRowEntry(
+                    target: group.items[i],
+                    isFirst: i == 0,
+                    isLast: i == group.items.length - 1,
+                  ),
+                );
+              }
+            }
+
+            return CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: QiaoyueSearchBar(
+                      controller: _searchController,
+                      hintText: '搜索工具',
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
                 ),
-                if (visibleGroups.isEmpty) ...[
-                  const SizedBox(height: 20),
-                  Center(
-                    child: Text(
-                      '没有匹配的工具',
-                      style: TextStyle(fontSize: 14, color: qy.ink2),
+                if (visibleGroups.isEmpty)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: Center(
+                        child: Text(
+                          '没有匹配的工具',
+                          style: TextStyle(fontSize: 14, color: qy.ink2),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverList.builder(
+                      itemCount: flatItems.length,
+                      itemBuilder: (context, index) =>
+                          switch (flatItems[index]) {
+                            _RuleGroupHeaderEntry(:final title) => Padding(
+                              padding: const EdgeInsets.only(
+                                top: 20,
+                                bottom: 8,
+                              ),
+                              child: QiaoyueSectionHeader(title: title),
+                            ),
+                            _RuleGroupRowEntry(
+                              :final target,
+                              :final isFirst,
+                              :final isLast,
+                            ) =>
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: qy.surface,
+                                  borderRadius: BorderRadius.vertical(
+                                    top: isFirst
+                                        ? const Radius.circular(14)
+                                        : Radius.zero,
+                                    bottom: isLast
+                                        ? const Radius.circular(14)
+                                        : Radius.zero,
+                                  ),
+                                  border: Border(
+                                    top: isFirst
+                                        ? BorderSide(color: qy.line)
+                                        : BorderSide.none,
+                                    left: BorderSide(color: qy.line),
+                                    right: BorderSide(color: qy.line),
+                                    bottom: isLast
+                                        ? BorderSide(color: qy.line)
+                                        : BorderSide.none,
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (!isFirst)
+                                      Divider(
+                                        height: 1,
+                                        thickness: 1,
+                                        indent: 16,
+                                        color: qy.line,
+                                      ),
+                                    _buildRuleRow(
+                                      context,
+                                      target,
+                                      rulesByKey[target.rule.key],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          },
                     ),
                   ),
-                ] else
-                  for (final group in visibleGroups) ...[
-                    const SizedBox(height: 20),
-                    QiaoyueSectionHeader(title: group.title),
-                    const SizedBox(height: 8),
-                    QiaoyueGroupedCard(
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (final item in group.items)
-                          _buildRuleRow(context, item, value),
+                        if (servers.isLoading) ...[
+                          const SizedBox(height: 16),
+                          const Center(child: AppLoadingIndicator.small()),
+                        ],
+                        if (servers.hasError) ...[
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed: () =>
+                                  ref.invalidate(mcpServersProvider),
+                              icon: const Icon(LucideIcons.refreshCw, size: 15),
+                              label: const Text('重新读取 MCP 工具'),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            '修改立即生效；正在运行的任务从下一步开始使用新规则。',
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 18 / 12,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ),
                       ],
-                    ),
-                  ],
-                if (servers.isLoading) ...[
-                  const SizedBox(height: 16),
-                  const Center(child: AppLoadingIndicator.small()),
-                ],
-                if (servers.hasError) ...[
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => ref.invalidate(mcpServersProvider),
-                      icon: const Icon(LucideIcons.refreshCw, size: 15),
-                      label: const Text('重新读取 MCP 工具'),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                    '修改立即生效；正在运行的任务从下一步开始使用新规则。',
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 18 / 12,
-                      color: qy.ink2,
                     ),
                   ),
                 ),
@@ -483,10 +589,9 @@ class _ToolPermissionRulesPageState
   Widget _buildRuleRow(
     BuildContext context,
     _RuleTarget item,
-    List<ToolPermissionRule> rules,
+    ToolPermissionRule? saved,
   ) {
     final qy = context.qy;
-    final saved = rules.where((r) => r.key == item.rule.key).firstOrNull;
     final stale =
         saved?.policy == ToolPolicy.allow &&
         saved?.definitionRevision != null &&

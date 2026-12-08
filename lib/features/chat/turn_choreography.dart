@@ -84,6 +84,8 @@ enum InspectKind {
   history,
   skill,
   mcpSearch,
+  mcpResource,
+  mcpPrompt,
   tasks,
   apps,
 }
@@ -1329,6 +1331,8 @@ InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
   'read_history' => InspectKind.history,
   'read_skill' => InspectKind.skill,
   'mcp_search' => InspectKind.mcpSearch,
+  'mcp_resource' => InspectKind.mcpResource,
+  'mcp_prompt' => InspectKind.mcpPrompt,
   'task_list' => InspectKind.tasks,
   'list_apps' => InspectKind.apps,
   _ => null,
@@ -1349,6 +1353,8 @@ String _inspectTarget(
     'read_memory' => (args['query'] as String?) ?? '',
     'read_skill' => ((args['name'] ?? args['skillId']) as String?) ?? '',
     'mcp_search' => ((args['query'] ?? args['server']) as String?) ?? '',
+    'mcp_resource' => ((args['uri'] ?? args['server']) as String?) ?? '',
+    'mcp_prompt' => ((args['name'] ?? args['server']) as String?) ?? '',
     _ => '',
   };
 }
@@ -1390,6 +1396,8 @@ String _inspectLabel(
     InspectKind.history => '读取历史详情',
     InspectKind.skill => target.isEmpty ? '读取 Skill' : '读取 Skill $target',
     InspectKind.mcpSearch => target.isEmpty ? '搜索 MCP 工具' : '搜索 MCP「$target」',
+    InspectKind.mcpResource => target.isEmpty ? '查看 MCP 资源' : '读取资源 $target',
+    InspectKind.mcpPrompt => target.isEmpty ? '查看 MCP 提示词' : '获取提示词 $target',
     InspectKind.tasks => '查看后台任务',
     InspectKind.apps => '获取应用列表',
   };
@@ -1606,6 +1614,12 @@ String buildClusterSummary(List<InspectClusterItem> items) {
   }
   if (source.any((it) => it.kind == InspectKind.mcpSearch)) {
     parts.add('搜索 MCP');
+  }
+  if (source.any((it) => it.kind == InspectKind.mcpResource)) {
+    parts.add('读取 MCP 资源');
+  }
+  if (source.any((it) => it.kind == InspectKind.mcpPrompt)) {
+    parts.add('获取 MCP 提示词');
   }
   if (source.any((it) => it.kind == InspectKind.tasks)) {
     parts.add('查看任务');

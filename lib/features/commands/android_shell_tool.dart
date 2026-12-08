@@ -147,7 +147,11 @@ class AndroidShellTool extends Tool {
       unawaited(
         cancellation.whenCancelled.then((_) async {
           if (!active) return;
-          await channelDriver.cancelShell(id);
+          try {
+            await channelDriver.cancelShell(id);
+          } on Object {
+            // 取消命令通道异常不向上抛出未捕获异步错误。
+          }
         }),
       );
       final result = await execution;

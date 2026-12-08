@@ -31,6 +31,7 @@ class AppListLoadTransition extends StatelessWidget {
         ],
       ),
       switchInCurve: Curves.linear,
+      switchOutCurve: slideIn ? Curves.linear : Curves.easeIn,
       child: KeyedSubtree(
         key: ValueKey(child is AppListSkeleton),
         child: child,
@@ -44,6 +45,15 @@ class AppListLoadTransition extends StatelessWidget {
         child: child,
         builder: (context, inner) {
           final raw = progress.value;
+          final exiting =
+              progress.status == AnimationStatus.reverse ||
+              progress.status == AnimationStatus.dismissed;
+          if (exiting) {
+            final elapsed = (1.0 - raw).clamp(0.0, 1.0);
+            final opacity =
+                1.0 - Curves.easeOut.transform((elapsed * 1.8).clamp(0.0, 1.0));
+            return Opacity(opacity: opacity, child: inner);
+          }
           final opacity = Curves.easeOut.transform((raw * 1.8).clamp(0.0, 1.0));
           final t = AppMotion.contentRiseCurve.transform(raw);
           return Opacity(

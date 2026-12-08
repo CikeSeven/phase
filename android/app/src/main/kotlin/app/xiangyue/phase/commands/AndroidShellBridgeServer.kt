@@ -10,6 +10,8 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,7 +28,8 @@ class AndroidShellBridgeServer(
 ) {
     data class Endpoint(val url: String, val token: String)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val lock = Any()
     private val parentExecutions = ConcurrentHashMap<String, MutableSet<String>>()
 
@@ -69,7 +72,16 @@ class AndroidShellBridgeServer(
             } catch (_: Exception) {
                 break
             }
-            scope.launch { handleClient(client, token) }
+            scope.launch {
+                try {
+                    handleClient(client, token)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best-effort close on client timeout/reset without crashing host process.
+                    runCatching { client.close() }
+                }
+            }
         }
     }
 

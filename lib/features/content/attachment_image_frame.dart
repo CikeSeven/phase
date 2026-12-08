@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_motion.dart';
+import '../../core/theme/qiaoyue_colors.dart';
 
 Widget attachmentImageFrame(
   BuildContext context,
@@ -9,7 +10,7 @@ Widget attachmentImageFrame(
   bool synchronous,
 ) {
   if (synchronous || AppMotion.reduce(context)) return image;
-  final colors = Theme.of(context).colorScheme;
+  final placeholderColor = context.qy.track;
   return TweenAnimationBuilder<double>(
     tween: Tween(begin: 0, end: frame == null ? 0 : 1),
     duration: AppMotion.effects,
@@ -20,19 +21,7 @@ Widget attachmentImageFrame(
         : Stack(
             fit: StackFit.passthrough,
             children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      radius: 1.1,
-                      colors: [
-                        colors.surfaceContainerHighest,
-                        colors.surfaceContainerLow,
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              Positioned.fill(child: ColoredBox(color: placeholderColor)),
               Opacity(opacity: t, child: child),
             ],
           ),

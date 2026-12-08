@@ -40,11 +40,58 @@ class SkillRepository {
   final Directory? _legacyRoot;
   final AssetBundle? _bundledAssets;
   final SkillPackageReader? _packageReader;
+  SkillPackageReader? _ownedPackageReader;
 
   Future<void> _tail = Future.value();
 
   SkillPackageReader get packages =>
-      _packageReader ?? SkillPackageReader(_stagingRoot);
+      _packageReader ??
+      (_ownedPackageReader ??= SkillPackageReader(_stagingRoot));
+
+  void close() {
+    _ownedPackageReader?.close();
+    _ownedPackageReader = null;
+  }
+
+  /// 解析并校验 Skill 目录内路径，禁止任何符号链接或越出 [root] 目录。
+  Future<File> _resolveContainedFile(
+    String installedPath,
+    String relativePath, {
+    required bool mustExist,
+  }) async {
+    final canonicalRoot = await root.resolveSymbolicLinks();
+    final dirType = await FileSystemEntity.type(
+      installedPath,
+      followLinks: false,
+    );
+    if (dirType == FileSystemEntityType.link) {
+      throw const SkillFailure('linkUnsupported', 'Skill 目录不支持符号链接');
+    }
+    if (!await Directory(installedPath).exists()) {
+      throw const SkillFailure('missingInstallation', 'Skill 目录不存在');
+    }
+    final canonicalDir = await Directory(installedPath).resolveSymbolicLinks();
+    if (!p.isWithin(canonicalRoot, canonicalDir)) {
+      throw const SkillFailure('invalidPath', 'Skill 目录越出根目录');
+    }
+    final rel = skillRelativePath(relativePath);
+    var current = canonicalDir;
+    final parts = rel.split('/');
+    for (var i = 0; i < parts.length; i++) {
+      current = p.join(current, parts[i]);
+      if (!p.isWithin(canonicalDir, current)) {
+        throw const SkillFailure('invalidPath', 'Skill 资源路径越界');
+      }
+      final type = await FileSystemEntity.type(current, followLinks: false);
+      if (type == FileSystemEntityType.link) {
+        throw const SkillFailure('linkUnsupported', 'Skill 资源不支持符号链接');
+      }
+      if (mustExist && type == FileSystemEntityType.notFound) {
+        throw SkillFailure('missingResource', 'Skill 文件不存在：$rel');
+      }
+    }
+    return File(current);
+  }
 
   SkillInstallation _entry(SkillInstallationRow row) => SkillInstallation(
     snapshot: SkillSnapshot.fromJson(
@@ -124,20 +171,40 @@ class SkillRepository {
     final seenIds = <String>{};
     final seenNames = <String>{};
 
+    final canonicalRoot = await _files(() => root.resolveSymbolicLinks());
     final dirs = <Directory>[];
     await _files(() async {
       await for (final entity in root.list(followLinks: false)) {
         if (entity is Directory && !p.basename(entity.path).startsWith('.')) {
-          dirs.add(entity);
+          final resolved = await entity.resolveSymbolicLinks();
+          if (p.isWithin(canonicalRoot, resolved)) {
+            dirs.add(entity);
+          }
         }
       }
     });
     dirs.sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
 
+    final pending =
+        <
+          ({
+            String id,
+            String name,
+            SkillSnapshot snapshot,
+            DateTime installedAt,
+            bool enabled,
+          })
+        >[];
+
     for (final dir in dirs) {
       final slug = p.basename(dir.path);
-      final skillFile = File(p.join(dir.path, 'SKILL.md'));
-      if (!await skillFile.exists()) continue;
+      final skillFilePath = p.join(dir.path, 'SKILL.md');
+      final skillType = await FileSystemEntity.type(
+        skillFilePath,
+        followLinks: false,
+      );
+      if (skillType != FileSystemEntityType.file) continue;
+      final skillFile = File(skillFilePath);
       ParsedSkillFrontmatter parsed;
       try {
         parsed = parseSkillFrontmatter(
@@ -168,24 +235,72 @@ class SkillRepository {
       );
       final now = existing?.installedAt ?? DateTime.now();
       final enabled = existing?.enabled ?? true;
-      await _upsertRow(
+      pending.add((
         id: id,
         name: snapshot.name,
         snapshot: snapshot,
         installedAt: now,
         enabled: enabled,
-      );
+      ));
       seenIds.add(id);
     }
 
-    // 删除磁盘上已不存在的记录并清理助手引用。
+    // 在单事务中先清理孤儿及可能发生名称互换碰撞的行，再写入最新快照，避免 UNIQUE(name) 冲突。
     final orphanedIds = [
       for (final item in existingRows)
         if (!seenIds.contains(item.id)) item.id,
     ];
-    if (orphanedIds.isNotEmpty) {
-      await _removeRecordsAndAssistantBindings(orphanedIds);
-    }
+    final nextNames = {for (final item in pending) item.name};
+    final collidingIds = [
+      for (final item in existingRows)
+        if (seenIds.contains(item.id) &&
+            nextNames.contains(item.snapshot.name) &&
+            pending.any(
+              (next) => next.id != item.id && next.name == item.snapshot.name,
+            ))
+          item.id,
+    ];
+    await _records(
+      () => _db.transaction(() async {
+        if (orphanedIds.isNotEmpty) {
+          for (final id in orphanedIds) {
+            await (_db.delete(
+              _db.skillInstallations,
+            )..where((t) => t.id.equals(id))).go();
+          }
+          final removeSet = orphanedIds.toSet();
+          for (final row in await _db.select(_db.assistants).get()) {
+            final bound = (jsonDecode(row.skillIdsJson) as List).cast<String>();
+            final next = bound.where((id) => !removeSet.contains(id)).toList();
+            if (next.length == bound.length) continue;
+            await (_db.update(
+              _db.assistants,
+            )..where((t) => t.id.equals(row.id))).write(
+              AssistantsCompanion(skillIdsJson: Value(jsonEncode(next))),
+            );
+          }
+        }
+        for (final id in collidingIds) {
+          await (_db.delete(
+            _db.skillInstallations,
+          )..where((t) => t.id.equals(id))).go();
+        }
+        for (final item in pending) {
+          await _db
+              .into(_db.skillInstallations)
+              .insertOnConflictUpdate(
+                SkillInstallationsCompanion.insert(
+                  id: item.id,
+                  name: item.name,
+                  snapshotJson: jsonEncode(item.snapshot.toJson()),
+                  installedAt: item.installedAt,
+                  enabled: Value(item.enabled),
+                  deleting: const Value(false),
+                ),
+              );
+        }
+      }),
+    );
     return list();
   }
 
@@ -315,11 +430,11 @@ class SkillRepository {
     if (entry == null) {
       throw const SkillFailure('missingInstallation', 'Skill 不存在');
     }
-    final rel = skillRelativePath(relativePath);
-    final file = File(p.join(entry.snapshot.installedPath, rel));
-    if (!await file.exists()) {
-      throw SkillFailure('missingResource', 'Skill 文件不存在：$rel');
-    }
+    final file = await _resolveContainedFile(
+      entry.snapshot.installedPath,
+      relativePath,
+      mustExist: true,
+    );
     final bytes = await file.readAsBytes();
     if (bytes.any((b) => b == 0)) {
       throw const SkillFailure('binaryResource', '该文件是二进制内容，不支持文本编辑');
@@ -367,7 +482,7 @@ class SkillRepository {
       }
     }
     final dir = Directory(entry.snapshot.installedPath);
-    final file = File(p.join(dir.path, rel));
+    final file = await _resolveContainedFile(dir.path, rel, mustExist: false);
     await _files(() async {
       await file.parent.create(recursive: true);
       await file.writeAsString(content, flush: true);
@@ -400,7 +515,11 @@ class SkillRepository {
           throw const SkillFailure('cannotDeleteEntry', '不能删除入口文件 SKILL.md');
         }
         final dir = Directory(entry.snapshot.installedPath);
-        final file = File(p.join(dir.path, rel));
+        final file = await _resolveContainedFile(
+          dir.path,
+          rel,
+          mustExist: false,
+        );
         await _files(() async {
           if (await file.exists()) await file.delete();
         });
@@ -782,6 +901,7 @@ Future<SkillRepository> skillRepository(Ref ref) async {
     legacyRoot: legacyRoot,
     bundledAssets: rootBundle,
   );
+  ref.onDispose(repository.close);
   await repository.initialize();
   return repository;
 }

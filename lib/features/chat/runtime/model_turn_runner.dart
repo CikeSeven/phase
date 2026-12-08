@@ -538,16 +538,45 @@ class ModelTurnRunner {
       selection.profile,
       credentials,
     );
-    // 模型参数来自该模型的配置；未设置时不下发，由服务端默认决定。
-    final modelConfig = selection.profile.models
-        .where((model) => model.id == selection.model)
-        .firstOrNull;
-    final systemPrompt = contextSystemPrompt(_run.configuration);
-    final tools = _tools.definitions;
-    ContextBuild context;
     try {
-      context = await _buildContext(provider, messages, tools);
-    } on OperationFailure catch (failure) {
+      // 模型参数来自该模型的配置；未设置时不下发，由服务端默认决定。
+      final modelConfig = selection.profile.models
+          .where((model) => model.id == selection.model)
+          .firstOrNull;
+      final systemPrompt = contextSystemPrompt(_run.configuration);
+      final tools = _tools.definitions;
+      ContextBuild context;
+      try {
+        context = await _buildContext(provider, messages, tools);
+      } on OperationFailure catch (failure) {
+        if (isCancelled) {
+          return StreamedTurn(
+            messageId: parentId ?? '',
+            parts: const [],
+            toolCalls: const [],
+            cancelled: true,
+          );
+        }
+        final message = ChatMessage(
+          id: generateId(),
+          conversationId: _run.conversationId,
+          parentId: parentId,
+          runId: _run.id,
+          role: ChatRole.system,
+          status: MessageStatus.failed,
+          parts: [TextPart(text: '模型请求失败：${failure.userMessage}')],
+          createdAt: DateTime.now(),
+        );
+        await _repository.appendMessage(message);
+        _turnTailId = message.id;
+        _turnFailure = RunFinishReason.contextLimit;
+        return StreamedTurn(
+          messageId: message.id,
+          parts: message.parts,
+          toolCalls: const [],
+          failed: true,
+        );
+      }
       if (isCancelled) {
         return StreamedTurn(
           messageId: parentId ?? '',
@@ -556,159 +585,169 @@ class ModelTurnRunner {
           cancelled: true,
         );
       }
-      final message = ChatMessage(
-        id: generateId(),
-        conversationId: _run.conversationId,
-        parentId: parentId,
-        runId: _run.id,
-        role: ChatRole.system,
-        status: MessageStatus.failed,
-        parts: [TextPart(text: '模型请求失败：${failure.userMessage}')],
-        createdAt: DateTime.now(),
-      );
-      await _repository.appendMessage(message);
-      _turnTailId = message.id;
-      _turnFailure = RunFinishReason.contextLimit;
-      return StreamedTurn(
-        messageId: message.id,
-        parts: message.parts,
-        toolCalls: const [],
-        failed: true,
-      );
-    }
-    if (isCancelled) {
-      return StreamedTurn(
-        messageId: parentId ?? '',
-        parts: const [],
-        toolCalls: const [],
-        cancelled: true,
-      );
-    }
-    var request =
-        context.preparedRequest ??
-        ChatRequest(
-          modelId: selection.model,
-          systemPrompt: systemPrompt,
-          messages: context.messages,
-          tools: tools,
-          // 模型不支持推理时不下发任何推理字段。
-          reasoningEffort: selection.supportsReasoning
-              ? selection.effort
-              : ReasoningEffort.off,
-          temperature: modelConfig?.temperature,
-          topP: modelConfig?.topP,
-          maxOutputTokens: modelConfig?.maxOutputTokens,
-          extraBody: modelConfig?.extraBody,
-        );
-
-    final policy = _retryPolicy;
-    var recoveredContext = false;
-    var retries = 0;
-    var attemptParentId = parentId;
-    for (var attempt = 0; ; attempt++) {
-      _attemptIndex = attempt + 1;
-      {
-        // 重试仍显示并保存原请求输入，不把失败后的显示预览作为请求基准。
-        _observe(ChatContextMeasured(_run.id, _run.conversationId, context));
-      }
-      final turn = await _streamAttempt(
-        provider,
-        request,
-        parentId: attemptParentId,
-        inputMeasurement: context.measurement,
-        credentials: credentials,
-      );
-      if (isCancelled || turn.cancelled) return turn;
-      final error = _streamError;
-      if (error == null) return turn;
-      attemptParentId = _turnTailId ?? turn.messageId;
-      final safeErrorText = error.displayMessage(
-        apiKey: credentials.apiKey,
-        extraSecrets: credentials.redactionSecrets,
-      );
-      if (error.category == ProviderErrorCategory.contextLimit &&
-          !recoveredContext) {
-        recoveredContext = true;
-        final previousGeneration = context.measurement?.generation;
-        try {
-          context = await _buildContext(provider, messages, tools, force: true);
-        } on OperationFailure {
-          return turn;
-        }
-        if (isCancelled ||
-            context.measurement?.generation == previousGeneration) {
-          return turn;
-        }
-        request = context.preparedRequest!;
-        _observe(
-          ChatRetryChanged(
-            _run.id,
-            _run.conversationId,
-            ModelRetryState(
-              attempt: retries + 1,
-              maxRetries: policy.maxRetries,
-              delay: Duration.zero,
-              phase: ModelRetryPhase.requesting,
-              message: safeErrorText,
-            ),
-          ),
-        );
-        continue;
-      }
-
-      // 多 API Key 场景下鉴权/限流/配额失败时立即切到下一把未尝试的备用 Key。
-      final isKeyFailoverError =
-          error.category == ProviderErrorCategory.auth ||
-          error.category == ProviderErrorCategory.rateLimit ||
-          error.category == ProviderErrorCategory.quota;
-      if (isKeyFailoverError && credentials.apiKeyId != null) {
-        failedKeyIds.add(credentials.apiKeyId!);
-        if (_credentials.hasFallbackKey(selection.profile, failedKeyIds)) {
-          final nextCredentials = await _credentials.resolve(
-            selection.profile,
-            excludeApiKeyIds: failedKeyIds,
+      var request =
+          context.preparedRequest ??
+          ChatRequest(
+            modelId: selection.model,
+            systemPrompt: systemPrompt,
+            messages: context.messages,
+            tools: tools,
+            // 模型不支持推理时不下发任何推理字段。
+            reasoningEffort: selection.supportsReasoning
+                ? selection.effort
+                : ReasoningEffort.off,
+            temperature: modelConfig?.temperature,
+            topP: modelConfig?.topP,
+            maxOutputTokens: modelConfig?.maxOutputTokens,
+            extraBody: modelConfig?.extraBody,
           );
-          if (nextCredentials.apiKeyId != null &&
-              nextCredentials.apiKey.isNotEmpty) {
-            credentials = nextCredentials;
-            provider = buildAiProviderWithCredentials(
-              _buildProvider,
-              selection.profile,
-              credentials,
+
+      final policy = _retryPolicy;
+      var recoveredContext = false;
+      var retries = 0;
+      var attemptParentId = parentId;
+      for (var attempt = 0; ; attempt++) {
+        _attemptIndex = attempt + 1;
+        {
+          // 重试仍显示并保存原请求输入，不把失败后的显示预览作为请求基准。
+          _observe(ChatContextMeasured(_run.id, _run.conversationId, context));
+        }
+        final turn = await _streamAttempt(
+          provider,
+          request,
+          parentId: attemptParentId,
+          inputMeasurement: context.measurement,
+          credentials: credentials,
+        );
+        if (isCancelled || turn.cancelled) return turn;
+        final error = _streamError;
+        if (error == null) return turn;
+        attemptParentId = _turnTailId ?? turn.messageId;
+        final safeErrorText = error.displayMessage(
+          apiKey: credentials.apiKey,
+          extraSecrets: credentials.redactionSecrets,
+        );
+        if (error.category == ProviderErrorCategory.contextLimit &&
+            !recoveredContext) {
+          recoveredContext = true;
+          final previousGeneration = context.measurement?.generation;
+          try {
+            context = await _buildContext(
+              provider,
+              messages,
+              tools,
+              force: true,
             );
-            _observe(
-              ChatRetryChanged(
-                _run.id,
-                _run.conversationId,
-                ModelRetryState(
-                  attempt: failedKeyIds.length,
-                  maxRetries:
-                      selection.profile.gatewayConfig.enabledApiKeys.length,
-                  delay: Duration.zero,
-                  phase: ModelRetryPhase.requesting,
-                  message: safeErrorText,
-                ),
-              ),
-            );
-            _execution.updateActivity(
+          } on OperationFailure {
+            return turn;
+          }
+          if (isCancelled ||
+              context.measurement?.generation == previousGeneration) {
+            return turn;
+          }
+          request = context.preparedRequest!;
+          _observe(
+            ChatRetryChanged(
               _run.id,
-              _execution
-                  .activityFor(_run.id)
-                  .copyWith(
-                    phase: TaskPanelPhase.waitingModel,
-                    status: '正在切换备用密钥重试',
-                  ),
+              _run.conversationId,
+              ModelRetryState(
+                attempt: retries + 1,
+                maxRetries: policy.maxRetries,
+                delay: Duration.zero,
+                phase: ModelRetryPhase.requesting,
+                message: safeErrorText,
+              ),
+            ),
+          );
+          continue;
+        }
+
+        // 多 API Key 场景下鉴权/限流/配额失败时立即切到下一把未尝试的备用 Key。
+        final isKeyFailoverError =
+            error.category == ProviderErrorCategory.auth ||
+            error.category == ProviderErrorCategory.rateLimit ||
+            error.category == ProviderErrorCategory.quota;
+        if (isKeyFailoverError && credentials.apiKeyId != null) {
+          failedKeyIds.add(credentials.apiKeyId!);
+          if (_credentials.hasFallbackKey(selection.profile, failedKeyIds)) {
+            final nextCredentials = await _credentials.resolve(
+              selection.profile,
+              excludeApiKeyIds: failedKeyIds,
             );
-            continue;
+            if (nextCredentials.apiKeyId != null &&
+                nextCredentials.apiKey.isNotEmpty) {
+              credentials = nextCredentials;
+              closeAiProvider(provider);
+              provider = buildAiProviderWithCredentials(
+                _buildProvider,
+                selection.profile,
+                credentials,
+              );
+              _observe(
+                ChatRetryChanged(
+                  _run.id,
+                  _run.conversationId,
+                  ModelRetryState(
+                    attempt: failedKeyIds.length,
+                    maxRetries:
+                        selection.profile.gatewayConfig.enabledApiKeys.length,
+                    delay: Duration.zero,
+                    phase: ModelRetryPhase.requesting,
+                    message: safeErrorText,
+                  ),
+                ),
+              );
+              _execution.updateActivity(
+                _run.id,
+                _execution
+                    .activityFor(_run.id)
+                    .copyWith(
+                      phase: TaskPanelPhase.waitingModel,
+                      status: '正在切换备用密钥重试',
+                    ),
+              );
+              continue;
+            }
           }
         }
-      }
 
-      final retry = retries + 1;
-      final delay = policy.delayFor(error, retry);
-      if (delay == null) return turn;
-      retries = retry;
-      {
+        final retry = retries + 1;
+        final delay = policy.delayFor(error, retry);
+        if (delay == null) return turn;
+        retries = retry;
+        {
+          _observe(
+            ChatRetryChanged(
+              _run.id,
+              _run.conversationId,
+              ModelRetryState(
+                attempt: retry,
+                maxRetries: policy.maxRetries,
+                delay: delay,
+                retryAt: DateTime.now().add(delay),
+                message: safeErrorText,
+              ),
+            ),
+          );
+          _execution.updateActivity(
+            _run.id,
+            _execution
+                .activityFor(_run.id)
+                .copyWith(
+                  phase: TaskPanelPhase.waitingModel,
+                  status: '等待自动重试 $retry/${policy.maxRetries}',
+                ),
+          );
+        }
+        // 传输类超时/断连在回到前台或网络恢复时立即唤醒重试；限流等服务端退避仍遵守间隔。
+        final wakeSignal =
+            error.category == ProviderErrorCategory.network ||
+                error.category == ProviderErrorCategory.timeout ||
+                error.category == ProviderErrorCategory.incompleteResponse
+            ? _execution.resumeWakeStream()
+            : null;
+        await waitForModelRetry(delay, _cancellation, wakeSignal: wakeSignal);
+        if (isCancelled) return turn;
         _observe(
           ChatRetryChanged(
             _run.id,
@@ -717,7 +756,7 @@ class ModelTurnRunner {
               attempt: retry,
               maxRetries: policy.maxRetries,
               delay: delay,
-              retryAt: DateTime.now().add(delay),
+              phase: ModelRetryPhase.requesting,
               message: safeErrorText,
             ),
           ),
@@ -728,41 +767,12 @@ class ModelTurnRunner {
               .activityFor(_run.id)
               .copyWith(
                 phase: TaskPanelPhase.waitingModel,
-                status: '等待自动重试 $retry/${policy.maxRetries}',
+                status: '正在重试 $retry/${policy.maxRetries}',
               ),
         );
       }
-      // 传输类超时/断连在回到前台或网络恢复时立即唤醒重试；限流等服务端退避仍遵守间隔。
-      final wakeSignal =
-          error.category == ProviderErrorCategory.network ||
-              error.category == ProviderErrorCategory.timeout ||
-              error.category == ProviderErrorCategory.incompleteResponse
-          ? _execution.resumeWakeStream()
-          : null;
-      await waitForModelRetry(delay, _cancellation, wakeSignal: wakeSignal);
-      if (isCancelled) return turn;
-      _observe(
-        ChatRetryChanged(
-          _run.id,
-          _run.conversationId,
-          ModelRetryState(
-            attempt: retry,
-            maxRetries: policy.maxRetries,
-            delay: delay,
-            phase: ModelRetryPhase.requesting,
-            message: safeErrorText,
-          ),
-        ),
-      );
-      _execution.updateActivity(
-        _run.id,
-        _execution
-            .activityFor(_run.id)
-            .copyWith(
-              phase: TaskPanelPhase.waitingModel,
-              status: '正在重试 $retry/${policy.maxRetries}',
-            ),
-      );
+    } finally {
+      closeAiProvider(provider);
     }
   }
 

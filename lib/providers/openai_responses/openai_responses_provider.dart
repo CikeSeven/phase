@@ -15,7 +15,7 @@ import '../sse_transport.dart';
 import 'responses_decoder.dart';
 
 /// OpenAI Responses API 协议实现（POST {baseUrl}/responses）。
-class OpenAiResponsesProvider implements AiProvider {
+class OpenAiResponsesProvider implements CloseableAiProvider {
   factory OpenAiResponsesProvider({
     required ProviderProfile profile,
     required String apiKey,
@@ -28,6 +28,7 @@ class OpenAiResponsesProvider implements AiProvider {
       apiKey,
       customHeaders,
       dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
+      dio == null,
     );
   }
 
@@ -36,12 +37,19 @@ class OpenAiResponsesProvider implements AiProvider {
     this._apiKey,
     this._customHeaders,
     this._dio,
+    this._ownsDio,
   );
 
   final ProviderProfile _profile;
   final String _apiKey;
   final Map<String, String> _customHeaders;
   final Dio _dio;
+  final bool _ownsDio;
+
+  @override
+  void close() {
+    if (_ownsDio) _dio.close(force: true);
+  }
 
   @override
   ApiProtocol get protocol => ApiProtocol.openaiResponses;

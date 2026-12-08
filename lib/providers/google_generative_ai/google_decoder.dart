@@ -56,9 +56,9 @@ Future<Map<String, dynamic>> buildGooglePayload(
     previousWasTool = message.role == ChatRole.tool;
     contents.add({
       'role': message.role == ChatRole.assistant ? 'model' : 'user',
-      // Gemini 拒绝空 parts；没有内容时保留一个空文本占位。
+      // Gemini 拒绝空 parts；没有内容时保留一个可变空文本占位，允许后续 tool 结果追加。
       'parts': parts.isEmpty
-          ? const [
+          ? <Map<String, dynamic>>[
               <String, dynamic>{'text': ''},
             ]
           : parts,

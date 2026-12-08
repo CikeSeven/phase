@@ -65,7 +65,6 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
               controller: _idController,
               autofocus: true,
               autocorrect: false,
-              enableSuggestions: false,
               style: QiaoyueTypography.mono(
                 fontSize: 14,
                 height: 22,

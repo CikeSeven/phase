@@ -4,6 +4,7 @@ import '../../data/models/api_protocol.dart';
 import '../../data/models/provider_gateway.dart';
 import '../../data/models/provider_profile.dart';
 import 'ai_provider.dart';
+export 'ai_provider.dart' show closeAiProvider;
 import 'anthropic_messages/anthropic_messages_provider.dart';
 import 'google_generative_ai/google_generative_ai_provider.dart';
 import 'openai_completions/openai_completions_provider.dart';

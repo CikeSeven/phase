@@ -96,13 +96,47 @@ class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
                       ),
                     ),
                   )
-                : ListView(
+                : ListView.builder(
                     key: const ValueKey('assistant-model-options'),
                     padding: const EdgeInsets.only(bottom: 12),
-                    children: [
-                      QiaoyueGroupedCard(
-                        children: [
-                          for (final option in options)
+                    itemCount: options.length,
+                    itemBuilder: (context, index) {
+                      final option = options[index];
+                      final isFirst = index == 0;
+                      final isLast = index == options.length - 1;
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: qy.surface,
+                          borderRadius: BorderRadius.vertical(
+                            top: isFirst
+                                ? const Radius.circular(14)
+                                : Radius.zero,
+                            bottom: isLast
+                                ? const Radius.circular(14)
+                                : Radius.zero,
+                          ),
+                          border: Border(
+                            top: isFirst
+                                ? BorderSide(color: qy.line)
+                                : BorderSide.none,
+                            left: BorderSide(color: qy.line),
+                            right: BorderSide(color: qy.line),
+                            bottom: isLast
+                                ? BorderSide(color: qy.line)
+                                : BorderSide.none,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!isFirst)
+                              Divider(
+                                height: 1,
+                                thickness: 1,
+                                indent: 16,
+                                color: qy.line,
+                              ),
                             _ModelOption(
                               profile: option.profile,
                               model: option.model,
@@ -121,9 +155,10 @@ class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
                                 ),
                               ),
                             ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      );
+                    },
                   ),
           ),
         ],

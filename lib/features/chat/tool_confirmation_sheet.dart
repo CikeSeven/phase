@@ -19,6 +19,7 @@ import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
 import '../tools/shell_command_highlighter.dart';
 import '../tools/tool_browser_panel.dart';
+import '../tools/tool_builtin_panels.dart';
 import '../tools/tool_call_display.dart';
 import '../tools/tool_code_view.dart';
 import '../tools/tool_diff.dart';
@@ -26,6 +27,7 @@ import '../tools/tool_diff_view.dart';
 import '../tools/tool_executor.dart';
 import '../tools/tool_manage_mcp_panel.dart';
 import '../tools/tool_mcp_proxy_panel.dart';
+import '../tools/tool_mcp_resource_prompt_panel.dart';
 import '../tools/tool_presentation.dart';
 import '../tools/tool_skill_panel.dart';
 import '../tools/tool_subagent_panel.dart';
@@ -263,6 +265,12 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
       ),
       'write_file' || 'edit_file' => _FileOperationCard(record: record),
       'http_request' => _HttpRequestCard(record: record),
+      'install_packages' => ToolInstallPackagesPanel(
+        record: record,
+        output: '',
+      ),
+      'web_search' ||
+      'web_fetch' => ToolWebPreviewPanel(record: record, output: ''),
       'browser' => ToolBrowserPanel(
         record: record,
         onCopy: (text, label) => _copyText(context, text, label),
@@ -276,6 +284,11 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         onCopy: (text, label) => _copyText(context, text, label),
       ),
       'mcp_call' => ToolMcpCallPanel(
+        record: record,
+        output: '',
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'mcp_resource' || 'mcp_prompt' => ToolMcpResourcePromptPanel(
         record: record,
         output: '',
         onCopy: (text, label) => _copyText(context, text, label),
@@ -599,8 +612,11 @@ class _HttpRequestCard extends StatelessWidget {
     final qy = context.qy;
     final args = record.arguments;
     final method = (args['method'] as String? ?? 'GET').toUpperCase();
-    final url = args['url'] as String? ?? '';
-    final headers = args['headers'];
+    final url = sanitizeHttpUrlForDisplay(args['url'] as String? ?? '');
+    final rawHeaders = args['headers'];
+    final headers = rawHeaders is Map
+        ? sanitizeHttpHeadersForDisplay(rawHeaders)
+        : rawHeaders;
     final body = args['body'];
 
     return Column(

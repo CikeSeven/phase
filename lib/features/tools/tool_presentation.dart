@@ -13,6 +13,7 @@ import '../browser/browser_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
+import 'tool_builtin_panels.dart';
 import 'tool_output_presentation.dart';
 
 /// 权限模式对应的语义图标：输入栏按钮、浮层菜单与设置项共用同一映射。
@@ -68,11 +69,19 @@ class ToolPresentation {
     'manage_mcp' => LucideIcons.plug,
     'mcp_search' => LucideIcons.search,
     'mcp_call' => LucideIcons.plug,
+    'mcp_resource' => LucideIcons.database,
+    'mcp_prompt' => LucideIcons.messageSquareCode,
     'delegate_task' => LucideIcons.gitBranch,
     'write_file' => LucideIcons.save,
     'edit_file' => LucideIcons.filePen,
     'list_files' => LucideIcons.folderOpen,
     'http_request' => LucideIcons.globe,
+    'list_apps' => LucideIcons.layoutGrid,
+    'open_app' => LucideIcons.appWindow,
+    'inspect_ui' => LucideIcons.scanSearch,
+    'click_node' => LucideIcons.mousePointerClick,
+    'scroll' => LucideIcons.chevronsUpDown,
+    'input_text' => LucideIcons.keyboard,
     'capture_screen' => LucideIcons.scan,
     'shizuku_display' || 'root_display' => LucideIcons.smartphone,
     'root_device' => LucideIcons.terminal,
@@ -109,7 +118,7 @@ class ToolPresentation {
 
   static String recordChannelLabel(ToolCallRecord record) =>
       record.source?.kind == ToolSourceKind.mcp
-      ? '远程 MCP'
+      ? 'MCP 服务'
       : channelLabel(record.channel);
 
   static String toolLabel(String toolName) => switch (toolName) {
@@ -124,6 +133,8 @@ class ToolPresentation {
     'manage_mcp' => '管理 MCP',
     'mcp_search' => '搜索 MCP 工具',
     'mcp_call' => '调用 MCP 工具',
+    'mcp_resource' => 'MCP 资源',
+    'mcp_prompt' => 'MCP 提示词',
     'delegate_task' => '委派子任务',
     'shell' => '执行命令',
     'android_shell' => 'Android Shell',
@@ -248,6 +259,17 @@ class ToolPresentation {
         ? BrowserToolViewData.fromRecord(record)
         : null;
     Object? sanitizeArgValue(String key, Object? raw) {
+      if (record.toolName == 'http_request') {
+        if (key == 'url' && raw is String) {
+          return sanitizeHttpUrlForDisplay(raw);
+        }
+        if (key == 'headers' && raw is Map) {
+          return sanitizeHttpHeadersForDisplay(raw);
+        }
+      }
+      if (record.toolName == 'web_fetch' && key == 'url' && raw is String) {
+        return sanitizeHttpUrlForDisplay(raw);
+      }
       if (record.toolName == 'delegate_task') {
         if (key == 'profile' && raw is String) {
           return subagentProfileLabel(raw);
@@ -447,6 +469,41 @@ class ToolPresentation {
       'headers': '请求头',
       'body': '请求正文',
     },
+    'mcp_resource': {'action': '操作', 'server': 'MCP 服务', 'uri': '资源 URI'},
+    'mcp_prompt': {
+      'action': '操作',
+      'server': 'MCP 服务',
+      'name': '提示词名称',
+      'arguments': '模板参数',
+    },
+    'generate_image': {
+      'prompt': '生图提示词',
+      'aspectRatio': '画面比例',
+      'size': '输出尺寸',
+      'quality': '画质档位',
+    },
+    'generate_video': {
+      'prompt': '视频提示词',
+      'aspectRatio': '画面比例',
+      'resolution': '分辨率',
+      'duration': '时长（秒）',
+      'generateAudio': '生成音频',
+    },
+    'wait_for_user': {'prompt': '提示说明'},
+    'system_info': {},
+    'install_packages': {},
+    'list_apps': {
+      'query': '筛选关键词',
+      'sort': '排序方式',
+      'offset': '起始条目',
+      'limit': '返回数量',
+    },
+    'open_app': {'packageName': '目标应用'},
+    'inspect_ui': {'packageName': '目标应用'},
+    'click_node': {'nodeId': '控件编号', 'packageName': '目标应用'},
+    'scroll': {'nodeId': '控件编号', 'direction': '滚动方向', 'packageName': '目标应用'},
+    'input_text': {'nodeId': '控件编号', 'text': '输入文本', 'packageName': '目标应用'},
+    'capture_screen': {'packageName': '目标应用'},
   };
 
   /// 正文类参数按多行展示；其余按单行值展示。

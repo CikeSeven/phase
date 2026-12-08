@@ -698,8 +698,8 @@ class _ConsoleLevelPill extends StatelessWidget {
     if (level == 'error') {
       final qy = context.qy;
       return Container(
-        height: 22,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        constraints: const BoxConstraints(minHeight: 22),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
           color: qy.errBg,
           borderRadius: BorderRadius.circular(11),

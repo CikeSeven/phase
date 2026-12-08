@@ -324,8 +324,8 @@ class _ThinkingSectionViewportState extends State<_ThinkingSectionViewport>
     with SingleTickerProviderStateMixin {
   static const int _staticTailThreshold = 4200;
   static const int _staticTailKeep = 2400;
-  static const int _liveTailThreshold = 16000;
-  static const int _liveTailKeep = 6000;
+  static const int _liveTailThreshold = 3200;
+  static const int _liveTailKeep = 1600;
   static const int _maxDrainSteps = 3;
 
   final _scrollController = ScrollController();
@@ -684,44 +684,46 @@ class _ThinkingSectionViewportState extends State<_ThinkingSectionViewport>
       ),
     );
 
-    return AnimatedBuilder(
-      animation: _scrollMaskController,
-      child: bodyScroll,
-      builder: (context, child) {
-        final mask = _reduced ? 0.0 : _scrollMaskController.value;
-        final needTopFade = _hasScrolled || mask > 0.01;
-        final needBottomFade = _hasMoreBelow && mask > 0.01;
-        if (!needTopFade && !needBottomFade) return child!;
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _scrollMaskController,
+        child: bodyScroll,
+        builder: (context, child) {
+          final mask = _reduced ? 0.0 : _scrollMaskController.value;
+          final needTopFade = _hasScrolled || mask > 0.01;
+          final needBottomFade = _hasMoreBelow && mask > 0.01;
+          if (!needTopFade && !needBottomFade) return child!;
 
-        return ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (bounds) {
-            final h = math.max(20.0, bounds.height);
-            // 滑行中在顶缘柔和溶出离开行；静止落位后收敛至 5dp 极轻柔边，确保首行保留的旧末行完全清晰。
-            final topFadePx = 5.0 + 11.0 * mask;
-            final topStop = (topFadePx / h).clamp(0.03, 0.35);
-            final topEdgeAlpha = (0.65 * (1.0 - mask)).clamp(0.0, 1.0);
-            final bottomFadePx = needBottomFade ? 12.0 * mask : 0.0;
-            final bottomStop = ((h - bottomFadePx) / h).clamp(0.65, 1.0);
-            final bottomEdgeAlpha = needBottomFade
-                ? (1.0 - 0.85 * mask).clamp(0.0, 1.0)
-                : 1.0;
+          return ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) {
+              final h = math.max(20.0, bounds.height);
+              // 滑行中在顶缘柔和溶出离开行；静止落位后收敛至 5dp 极轻柔边，确保首行保留的旧末行完全清晰。
+              final topFadePx = 5.0 + 11.0 * mask;
+              final topStop = (topFadePx / h).clamp(0.03, 0.35);
+              final topEdgeAlpha = (0.65 * (1.0 - mask)).clamp(0.0, 1.0);
+              final bottomFadePx = needBottomFade ? 12.0 * mask : 0.0;
+              final bottomStop = ((h - bottomFadePx) / h).clamp(0.65, 1.0);
+              final bottomEdgeAlpha = needBottomFade
+                  ? (1.0 - 0.85 * mask).clamp(0.0, 1.0)
+                  : 1.0;
 
-            return LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: [0.0, topStop, bottomStop, 1.0],
-              colors: [
-                Color.fromRGBO(0, 0, 0, needTopFade ? topEdgeAlpha : 1.0),
-                Colors.black,
-                Colors.black,
-                Color.fromRGBO(0, 0, 0, bottomEdgeAlpha),
-              ],
-            ).createShader(bounds);
-          },
-          child: child,
-        );
-      },
+              return LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, topStop, bottomStop, 1.0],
+                colors: [
+                  Color.fromRGBO(0, 0, 0, needTopFade ? topEdgeAlpha : 1.0),
+                  Colors.black,
+                  Colors.black,
+                  Color.fromRGBO(0, 0, 0, bottomEdgeAlpha),
+                ],
+              ).createShader(bounds);
+            },
+            child: child,
+          );
+        },
+      ),
     );
   }
 }

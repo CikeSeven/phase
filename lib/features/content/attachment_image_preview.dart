@@ -155,17 +155,14 @@ class _AttachmentImagePreviewState extends State<AttachmentImagePreview>
       onLongPressCancel: _dismiss,
       child: AnimatedBuilder(
         animation: _progress,
-        builder: (_, child) => Transform.scale(
-          scale: 1 - .035 * _progress.value,
-          child: DecoratedBox(
-            position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(
-                alpha: .15 * _progress.value.clamp(0, 1),
-              ),
+        builder: (_, child) => DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(
+              alpha: .15 * _progress.value.clamp(0, 1),
             ),
-            child: child,
           ),
+          child: child,
         ),
         child: Hero(tag: _tag, child: widget.child),
       ),

@@ -50,7 +50,7 @@ class ExecutionService : Service() {
         if (intent?.action == ACTION_STOP_ALL) {
             runOwners.keys.toList().forEach { runtime.coordinator.stopFromSystem(it) }
             processOwners.keys.toList().forEach { runtime.processes.stopFromSystem(it) }
-            refreshOrStop()
+            refreshOrStop(startId)
             return START_NOT_STICKY
         }
         val processOwner = intent?.getStringExtra(PROCESS_OWNER)
@@ -60,10 +60,11 @@ class ExecutionService : Service() {
                 if (runOwners.containsKey(processOwner)) {
                     runtime.coordinator.stopFromSystem(processOwner)
                 }
+                stopSafelyIfIdle(startId)
                 return START_NOT_STICKY
             }
             if (!runtime.processes.expectsStart(processOwner)) {
-                if (runOwners.isEmpty() && processOwners.isEmpty()) stopSelf(startId)
+                stopSafelyIfIdle(startId)
                 return START_NOT_STICKY
             }
             processOwners[processOwner] = intent.getStringExtra(TASK_LABEL) ?: "Linux 任务"
@@ -78,16 +79,19 @@ class ExecutionService : Service() {
             return START_NOT_STICKY
         }
         val id = intent?.getStringExtra(RUN_ID)
-        if (id == null) { stopSelf(startId); return START_NOT_STICKY }
+        if (id == null) {
+            stopSafelyIfIdle(startId)
+            return START_NOT_STICKY
+        }
         if (intent.action == ACTION_STOP) {
             runtime.coordinator.stopFromSystem(id)
             if (processOwners.containsKey(id)) runtime.processes.stopFromSystem(id)
-            if (runOwners.isEmpty() && processOwners.isEmpty()) stopSelf(startId)
+            stopSafelyIfIdle(startId)
             return START_NOT_STICKY
         }
         if (!runtime.coordinator.expectsStart(id)) {
             // An old start intent must not stop or relabel a newer task's service.
-            if (runOwners.isEmpty() && processOwners.isEmpty()) stopSelf(startId)
+            stopSafelyIfIdle(startId)
             return START_NOT_STICKY
         }
         runOwners[id] = intent.getBooleanExtra(DEVICE_TASK, false)
@@ -170,14 +174,39 @@ class ExecutionService : Service() {
         refreshOrStop()
     }
 
-    private fun refreshOrStop() {
+    private fun stopSafelyIfIdle(startId: Int) {
+        if (runOwners.isNotEmpty() || processOwners.isNotEmpty()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Android 8+ requires startForeground() before stopSelf() when launched via startForegroundService.
+            runCatching {
+                val value = notification()
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        value,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, value)
+                }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
+        }
+        stopSelf(startId)
+    }
+
+    private fun refreshOrStop(startId: Int? = null) {
         if (runOwners.isEmpty() && processOwners.isEmpty()) {
             activePhaseLabel = null
             stopKeepAliveLoop()
             unregisterNetworkMonitor()
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            if (startId != null) {
+                stopSafelyIfIdle(startId)
+            } else {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
             releaseLocks()
-            stopSelf()
         } else {
             updateForeground()
         }

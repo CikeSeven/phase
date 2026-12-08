@@ -254,14 +254,23 @@ class ChatContextCoordinator {
     final summary = await _resolveSummaryTarget();
     final resolver = credentials ?? ProviderCredentialResolver(keys);
     final resolved = await resolver.resolve(prepared.profile);
-    return _preparedBuild(
-      prepared,
-      cancellation,
-      buildAiProviderWithCredentials(buildProvider, prepared.profile, resolved),
-      measureOnly: false,
-      summaryTarget: summary.target,
-      summaryUnavailableNotice: summary.unavailableNotice,
+    final provider = buildAiProviderWithCredentials(
+      buildProvider,
+      prepared.profile,
+      resolved,
     );
+    try {
+      return await _preparedBuild(
+        prepared,
+        cancellation,
+        provider,
+        measureOnly: false,
+        summaryTarget: summary.target,
+        summaryUnavailableNotice: summary.unavailableNotice,
+      );
+    } finally {
+      closeAiProvider(provider);
+    }
   }
 
   Future<ContextBuild> buildForRun({

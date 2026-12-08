@@ -68,7 +68,9 @@ class _MediaGenerationSettingsDialogState
 
   @override
   void dispose() {
-    _catalogRequest?.complete();
+    if (_catalogRequest != null && !_catalogRequest!.isCompleted) {
+      _catalogRequest!.complete();
+    }
     _custom.dispose();
     super.dispose();
   }
@@ -106,7 +108,9 @@ class _MediaGenerationSettingsDialogState
   Future<void> _loadVideoModels() async {
     final repository = widget.repository;
     if (repository is! VideoGenerationRepository) return;
-    _catalogRequest?.complete();
+    if (_catalogRequest != null && !_catalogRequest!.isCompleted) {
+      _catalogRequest!.complete();
+    }
     final request = Completer<void>();
     setState(() {
       _catalogRequest = _profileId.isEmpty ? null : request;
@@ -424,7 +428,6 @@ class _MediaGenerationSettingsDialogState
               minLines: 2,
               maxLines: 6,
               autocorrect: false,
-              enableSuggestions: false,
               smartQuotesType: SmartQuotesType.disabled,
               style: QiaoyueTypography.mono(
                 fontSize: 13,

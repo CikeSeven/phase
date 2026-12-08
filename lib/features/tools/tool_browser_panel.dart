@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -46,7 +44,7 @@ class ToolBrowserPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final data = BrowserToolViewData.fromRecord(record);
     final openWorkbench = onOpenWorkbench ?? WorkbenchHostScope.openOf(context);
-    final targetTabId = _extractTargetTabId(record);
+    final targetTabId = data.tabId;
 
     Widget attachWorkbenchButton(Widget panel) {
       if (openWorkbench == null || data.action == 'close') return panel;
@@ -140,25 +138,6 @@ class ToolBrowserPanel extends StatelessWidget {
   }
 }
 
-String? _extractTargetTabId(ToolCallRecord record) {
-  final rawResult = record.result;
-  if (rawResult != null && rawResult.trim().isNotEmpty) {
-    try {
-      final decoded = jsonDecode(rawResult);
-      if (decoded is Map<String, dynamic>) {
-        final tabId =
-            (decoded['tabId'] as String?) ??
-            (decoded['activeTabId'] as String?);
-        if (tabId != null && tabId.trim().isNotEmpty) return tabId.trim();
-      }
-    } on FormatException {
-      // 非 JSON 结果回退至入参 tabId。
-    }
-  }
-  final argTab = (record.arguments['tabId'] as String?)?.trim();
-  return (argTab != null && argTab.isNotEmpty) ? argTab : null;
-}
-
 class _OpenWorkbenchButton extends StatelessWidget {
   const _OpenWorkbenchButton({required this.onPressed});
 
@@ -167,8 +146,8 @@ class _OpenWorkbenchButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return SizedBox(
-      height: 36,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 36),
       child: OutlinedButton.icon(
         key: const ValueKey('browser-open-in-workbench'),
         onPressed: onPressed,

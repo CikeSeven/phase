@@ -174,6 +174,7 @@ class SubAgentRunner {
 
   PermissionMode _livePermissionMode;
   Map<String, ToolPolicy> _liveParentPolicies;
+  bool _running = false;
   String? _activeChildRunId;
   ToolExecutor? _activeChildExecutor;
   RunCancellation? _activeChildCancellation;
@@ -223,268 +224,278 @@ class SubAgentRunner {
     ToolProgress? onProgress,
   }) async {
     final startedAt = DateTime.now();
-    if (_activeChildRunId != null) {
+    if (_running || _activeChildRunId != null) {
       throw const OperationFailure('当前已有正在执行的子任务，单次运行最多同时运行一个子代理。');
     }
-
-    // 1. 预算校验：0 表示不限；同时受用户安全阀、调用方指定上限与父任务剩余总轮次共同约束。
-    final routing = settings.readModelRouting();
-    var effectiveMaxTurns = routing.subagentDefaultMaxTurns;
-    if (request.requestedMaxTurns != null) {
-      final requested = request.requestedMaxTurns!.clamp(
-        2,
-        ModelRoutingConfig.maxSubagentMaxTurns,
-      );
-      effectiveMaxTurns = effectiveMaxTurns == 0
-          ? requested
-          : (requested < effectiveMaxTurns ? requested : effectiveMaxTurns);
-    }
-    if (parentRun.maxTurns > 0) {
-      final remaining = parentRun.maxTurns - parentRun.turnCount;
-      if (remaining <= 0) {
-        throw const OperationFailure('父任务轮次预算已耗尽，无法继续委派子任务。');
-      }
-      if (effectiveMaxTurns == 0 || effectiveMaxTurns > remaining) {
-        effectiveMaxTurns = remaining;
-      }
-    }
-
-    // 2. 子代理模型解析：严格按配置解析并重算能力，失效时明确失败，不隐式降级。
-    final allProfiles = await profiles.listProfiles();
-    final resolvedRole = resolveModelRole(
-      role: ModelRoutingRole.subagent,
-      routing: routing,
-      profiles: allProfiles,
-      mainSelection: parentSelection,
-    );
-    if (resolvedRole.isUnavailable || resolvedRole.selection == null) {
-      throw OperationFailure(
-        '子代理指定模型不可用（${resolvedRole.unavailableReason ?? '配置已失效'}），'
-        '请在「设置 › 模型路由」重新选择或恢复跟随主模型。',
-      );
-    }
-    final childSelection = resolvedRole.selection!;
-    final childModelConfig = childSelection.profile.models
-        .where((m) => m.id == childSelection.model)
-        .firstOrNull;
-    final catalog =
-        modelCatalog ??
-        (loadModelCatalog != null
-            ? await loadModelCatalog!()
-            : ModelCatalog.empty);
-    final childLimits = resolveContextLimits(
-      presetId: childSelection.profile.presetId,
-      modelId: childSelection.model,
-      userContextWindow: childModelConfig?.contextWindow,
-      userMaxOutputTokens: childModelConfig?.maxOutputTokens,
-      catalog: catalog,
-    );
-
-    // 3. 工具与权限单调交集：基于父运行时工具池过滤，禁止嵌套委派与越权。
-    final parentConfig = parentRun.configuration;
-    final intersectedNames = intersectSubagentTools(
-      profile: request.profile,
-      parentEnabledTools: parentConfig.enabledTools,
-      childSupportsTools: childSelection.supportsTools,
-      childSupportsImages: childSelection.supportsImages,
-    );
-    final childToolList = <Tool>[];
-    for (final tool in parentTools()) {
-      if (!intersectedNames.contains(tool.name)) continue;
-      if (tool is ShellTool) {
-        // 子代理命令禁止脱离父运行转入后台自动续答任务队列。
-        childToolList.add(
-          ShellTool(
-            workspace: tool.workspace,
-            driver: tool.driver,
-            files: tool.files,
-            tasks: null,
-          ),
+    _running = true;
+    String? childRunId;
+    var childRunCreated = false;
+    var executionStarted = false;
+    var liveTrackerStarted = false;
+    var terminalStage = '已完成';
+    try {
+      // 1. 预算校验：0 表示不限；同时受用户安全阀、调用方指定上限与父任务剩余总轮次共同约束。
+      final routing = settings.readModelRouting();
+      var effectiveMaxTurns = routing.subagentDefaultMaxTurns;
+      if (request.requestedMaxTurns != null) {
+        final requested = request.requestedMaxTurns!.clamp(
+          2,
+          ModelRoutingConfig.maxSubagentMaxTurns,
         );
-      } else if (tool is BrowserTool) {
-        childToolList.add(
-          BrowserTool(
-            tool.driver,
-            supportsImages: childSelection.supportsImages,
-            observer: tool.observer,
-          ),
-        );
-      } else {
-        childToolList.add(tool);
+        effectiveMaxTurns = effectiveMaxTurns == 0
+            ? requested
+            : (requested < effectiveMaxTurns ? requested : effectiveMaxTurns);
       }
-    }
-    final childRegistry = ToolRegistry(childToolList);
-    final childEnabledTools = {for (final tool in childToolList) tool.name};
-    final childPolicies = intersectSubagentPolicies(
-      profile: request.profile,
-      childTools: childToolList,
-      parentPolicies: _liveParentPolicies,
-      mode: _livePermissionMode,
-    );
+      if (parentRun.maxTurns > 0) {
+        final remaining = parentRun.maxTurns - parentRun.turnCount;
+        if (remaining <= 0) {
+          throw const OperationFailure('父任务轮次预算已耗尽，无法继续委派子任务。');
+        }
+        if (effectiveMaxTurns == 0 || effectiveMaxTurns > remaining) {
+          effectiveMaxTurns = remaining;
+        }
+      }
 
-    // 4. 创建并持久化子 AgentRun，登记 ExecutionController 与父取消联动。
-    final childRunId = generateId();
-    final childCancellation = RunCancellation();
-    _activeChildRunId = childRunId;
-    _activeChildCancellation = childCancellation;
-
-    final systemPrompt = buildSubagentSystemPrompt(
-      profile: request.profile,
-      workspacePath: parentContext.workspaceDirectory,
-      hasTools: childEnabledTools.isNotEmpty,
-      maxTurns: effectiveMaxTurns,
-    );
-    final initialPrompt = _composeInitialUserPrompt(request);
-
-    final childConfig = RunConfiguration(
-      mode: _livePermissionMode,
-      contextWindow: childLimits.contextWindow,
-      contextWindowSource: childLimits.source.name,
-      catalogMaxOutputTokens: childLimits.catalogMaxOutputTokens,
-      memoryScope: parentConfig.memoryScope,
-      connection: RunConnection(
-        profileId: childSelection.profile.id,
-        protocol: childSelection.profile.protocol.name,
-        baseUrl: childSelection.profile.baseUrl,
-        requiresKey: childSelection.profile.requiresKey,
+      // 2. 子代理模型解析：严格按配置解析并重算能力，失效时明确失败，不隐式降级。
+      final allProfiles = await profiles.listProfiles();
+      final resolvedRole = resolveModelRole(
+        role: ModelRoutingRole.subagent,
+        routing: routing,
+        profiles: allProfiles,
+        mainSelection: parentSelection,
+      );
+      if (resolvedRole.isUnavailable || resolvedRole.selection == null) {
+        throw OperationFailure(
+          '子代理指定模型不可用（${resolvedRole.unavailableReason ?? '配置已失效'}），'
+          '请在「设置 › 模型路由」重新选择或恢复跟随主模型。',
+        );
+      }
+      final childSelection = resolvedRole.selection!;
+      final childModelConfig = childSelection.profile.models
+          .where((m) => m.id == childSelection.model)
+          .firstOrNull;
+      final catalog =
+          modelCatalog ??
+          (loadModelCatalog != null
+              ? await loadModelCatalog!()
+              : ModelCatalog.empty);
+      final childLimits = resolveContextLimits(
         presetId: childSelection.profile.presetId,
-        gatewayConfig: childSelection.profile.gatewayConfig,
-      ),
-      modelSelection: model.ModelSelection(
-        profileId: childSelection.profile.id,
         modelId: childSelection.model,
-        reasoningEffort: childSelection.effort,
+        userContextWindow: childModelConfig?.contextWindow,
+        userMaxOutputTokens: childModelConfig?.maxOutputTokens,
+        catalog: catalog,
+      );
+
+      // 3. 工具与权限单调交集：基于父运行时工具池过滤，禁止嵌套委派与越权。
+      final parentConfig = parentRun.configuration;
+      final intersectedNames = intersectSubagentTools(
+        profile: request.profile,
+        parentEnabledTools: parentConfig.enabledTools,
+        childSupportsTools: childSelection.supportsTools,
+        childSupportsImages: childSelection.supportsImages,
+      );
+      final childToolList = <Tool>[];
+      for (final tool in parentTools()) {
+        if (!intersectedNames.contains(tool.name)) continue;
+        if (tool is ShellTool) {
+          // 子代理命令禁止脱离父运行转入后台自动续答任务队列。
+          childToolList.add(
+            ShellTool(
+              workspace: tool.workspace,
+              driver: tool.driver,
+              files: tool.files,
+              tasks: null,
+              ssh: tool.ssh,
+            ),
+          );
+        } else if (tool is BrowserTool) {
+          childToolList.add(
+            BrowserTool(
+              tool.driver,
+              supportsImages: childSelection.supportsImages,
+              observer: tool.observer,
+            ),
+          );
+        } else {
+          childToolList.add(tool);
+        }
+      }
+      final childRegistry = ToolRegistry(childToolList);
+      final childEnabledTools = {for (final tool in childToolList) tool.name};
+      final childPolicies = intersectSubagentPolicies(
+        profile: request.profile,
+        childTools: childToolList,
+        parentPolicies: _liveParentPolicies,
+        mode: _livePermissionMode,
+      );
+
+      // 4. 创建并持久化子 AgentRun，登记 ExecutionController 与父取消联动。
+      final runId = generateId();
+      childRunId = runId;
+      final childCancellation = RunCancellation();
+      _activeChildRunId = runId;
+      _activeChildCancellation = childCancellation;
+
+      final systemPrompt = buildSubagentSystemPrompt(
+        profile: request.profile,
+        workspacePath: parentContext.workspaceDirectory,
+        hasTools: childEnabledTools.isNotEmpty,
+        maxTurns: effectiveMaxTurns,
+      );
+      final initialPrompt = _composeInitialUserPrompt(request);
+
+      final childConfig = RunConfiguration(
+        mode: _livePermissionMode,
+        contextWindow: childLimits.contextWindow,
+        contextWindowSource: childLimits.source.name,
+        catalogMaxOutputTokens: childLimits.catalogMaxOutputTokens,
+        memoryScope: parentConfig.memoryScope,
+        connection: RunConnection(
+          profileId: childSelection.profile.id,
+          protocol: childSelection.profile.protocol.name,
+          baseUrl: childSelection.profile.baseUrl,
+          requiresKey: childSelection.profile.requiresKey,
+          presetId: childSelection.profile.presetId,
+          gatewayConfig: childSelection.profile.gatewayConfig,
+        ),
+        modelSelection: model.ModelSelection(
+          profileId: childSelection.profile.id,
+          modelId: childSelection.model,
+          reasoningEffort: childSelection.effort,
+          temperature: childModelConfig?.temperature,
+          topP: childModelConfig?.topP,
+          maxOutputTokens: childModelConfig?.maxOutputTokens,
+          extraBody: childModelConfig?.extraBody,
+        ),
+        systemPrompt: systemPrompt,
+        toolSnapshots: [for (final tool in childToolList) tool.snapshot],
+        skills: parentConfig.skills,
+        workspace: parentConfig.workspace,
+        commandChannels: parentConfig.commandChannels,
+        mcpServers: parentConfig.mcpServers,
+        executionScope: parentConfig.executionScope,
+        webSearch: parentConfig.webSearch,
+        enabledTools: childEnabledTools,
+        toolPolicies: childPolicies,
+        permissionRules: parentConfig.permissionRules,
+        supportsReasoning: childSelection.supportsReasoning,
+        supportsImages: childSelection.supportsImages,
+        supportsTools: childSelection.supportsTools,
+        compatOverrides: childSelection.profile.compatOverrides,
+      );
+
+      final childRun = await runs.create(
+        AgentRun(
+          id: runId,
+          conversationId: parentRun.conversationId,
+          assistantId: parentRun.assistantId,
+          parentRunId: parentRun.id,
+          agentId: request.profile.id,
+          parentToolCallId: parentContext.toolCallId,
+          inputMessageId: 'subagent/$runId/input',
+          configuration: childConfig,
+          maxTurns: effectiveMaxTurns,
+          createdAt: startedAt,
+        ),
+      );
+      childRunCreated = true;
+
+      final childExecutor = ToolExecutor(
+        permissionMode: _livePermissionMode,
+        permissionRules: parentConfig.permissionRules,
+        currentRules: settings.readToolPermissionRules,
+        registry: childRegistry,
+        toolCalls: calls,
+        runs: runs,
+        onConfirmationRequired: (confirmRequest) =>
+            execution.confirm(confirmRequest, childCancellation),
+        onConfirmationRelaxed: onConfirmationRelaxed,
+        currentPolicy: (tool) async {
+          final liveParent = await parentCurrentPolicy(tool);
+          if (liveParent == ToolPolicy.deny) return ToolPolicy.deny;
+          final liveParentSnap =
+              _liveParentPolicies[tool.policyKey] ?? ToolPolicy.allow;
+          if (liveParentSnap == ToolPolicy.deny) return ToolPolicy.deny;
+          return stricterToolPolicy(liveParent, liveParentSnap);
+        },
+        prepareChannel: (tool, arguments) async {
+          if (parentConfig.workspace?.isRemote != true &&
+              ((tool is ShellTool &&
+                      arguments['background'] != true &&
+                      arguments['yieldMs'] == null) ||
+                  tool is WorkspaceSearchTool)) {
+            await processDriver?.beginTask(
+              runId,
+              tool is ShellTool ? '子任务命令' : '子任务搜索',
+            );
+          }
+          if (tool.usesPlatform(arguments)) {
+            await execution.ensureDeviceHost(
+              runId,
+              deviceTask: tool.channel == ExecutionChannel.accessibility,
+            );
+          }
+        },
+      );
+      _activeChildExecutor = childExecutor;
+
+      execution.beginRun(
+        runId,
+        parentRunId: parentRun.id,
+        stop: childCancellation.cancel,
+        scope: parentConfig.executionScope,
+        taskTitle: request.description,
+      );
+      executionStarted = true;
+      if (parentCancellation.isCancelled) {
+        childCancellation.cancel();
+      }
+      unawaited(
+        parentCancellation.whenCancelled.then((_) {
+          childCancellation.cancel();
+          execution.stopRun(runId);
+        }),
+      );
+
+      liveTracker?.start(
+        parentToolCallId: parentContext.toolCallId,
+        parentRunId: parentRun.id,
+        childRunId: runId,
+        profile: request.profile,
+        description: request.description,
+        modelLabel: childModelConfig?.label ?? childSelection.model,
+        profileName: childSelection.profile.name,
+        maxTurns: effectiveMaxTurns,
+      );
+      liveTrackerStarted = true;
+
+      final host = SubAgentLoopHost(
+        parentToolCallId: parentContext.toolCallId,
+        childRun: childRun,
+        profile: request.profile,
+        selection: childSelection,
+        systemPrompt: systemPrompt,
+        initialUserPrompt: initialPrompt,
+        registry: childRegistry,
+        executor: childExecutor,
+        enabledTools: childEnabledTools,
+        toolPolicies: childPolicies,
+        parentContext: parentContext,
+        cancellation: childCancellation,
+        runs: runs,
+        requests: requests,
+        credentials: credentials ?? ProviderCredentialResolver(keys),
+        buildProvider: buildProvider,
+        maxTurns: effectiveMaxTurns,
         temperature: childModelConfig?.temperature,
         topP: childModelConfig?.topP,
         maxOutputTokens: childModelConfig?.maxOutputTokens,
         extraBody: childModelConfig?.extraBody,
-      ),
-      systemPrompt: systemPrompt,
-      toolSnapshots: [for (final tool in childToolList) tool.snapshot],
-      skills: parentConfig.skills,
-      workspace: parentConfig.workspace,
-      commandChannels: parentConfig.commandChannels,
-      mcpServers: parentConfig.mcpServers,
-      executionScope: parentConfig.executionScope,
-      webSearch: parentConfig.webSearch,
-      enabledTools: childEnabledTools,
-      toolPolicies: childPolicies,
-      permissionRules: parentConfig.permissionRules,
-      supportsReasoning: childSelection.supportsReasoning,
-      supportsImages: childSelection.supportsImages,
-      supportsTools: childSelection.supportsTools,
-      compatOverrides: childSelection.profile.compatOverrides,
-    );
+        liveTracker: liveTracker,
+        onProgress: onProgress,
+      );
 
-    final childRun = await runs.create(
-      AgentRun(
-        id: childRunId,
-        conversationId: parentRun.conversationId,
-        assistantId: parentRun.assistantId,
-        parentRunId: parentRun.id,
-        agentId: request.profile.id,
-        parentToolCallId: parentContext.toolCallId,
-        inputMessageId: 'subagent/$childRunId/input',
-        configuration: childConfig,
-        maxTurns: effectiveMaxTurns,
-        createdAt: startedAt,
-      ),
-    );
-
-    final childExecutor = ToolExecutor(
-      permissionMode: _livePermissionMode,
-      permissionRules: parentConfig.permissionRules,
-      currentRules: settings.readToolPermissionRules,
-      registry: childRegistry,
-      toolCalls: calls,
-      runs: runs,
-      onConfirmationRequired: (confirmRequest) =>
-          execution.confirm(confirmRequest, childCancellation),
-      onConfirmationRelaxed: onConfirmationRelaxed,
-      currentPolicy: (tool) async {
-        final liveParent = await parentCurrentPolicy(tool);
-        if (liveParent == ToolPolicy.deny) return ToolPolicy.deny;
-        final liveParentSnap =
-            _liveParentPolicies[tool.policyKey] ?? ToolPolicy.allow;
-        if (liveParentSnap == ToolPolicy.deny) return ToolPolicy.deny;
-        return stricterToolPolicy(liveParent, liveParentSnap);
-      },
-      prepareChannel: (tool, arguments) async {
-        if ((tool is ShellTool &&
-                arguments['background'] != true &&
-                arguments['yieldMs'] == null) ||
-            tool is WorkspaceSearchTool) {
-          await processDriver?.beginTask(
-            childRunId,
-            tool is ShellTool ? '子任务命令' : '子任务搜索',
-          );
-        }
-        if (tool.usesPlatform(arguments)) {
-          await execution.ensureDeviceHost(
-            childRunId,
-            deviceTask: tool.channel == ExecutionChannel.accessibility,
-          );
-        }
-      },
-    );
-    _activeChildExecutor = childExecutor;
-
-    execution.beginRun(
-      childRunId,
-      parentRunId: parentRun.id,
-      stop: childCancellation.cancel,
-      scope: parentConfig.executionScope,
-      taskTitle: request.description,
-    );
-    if (parentCancellation.isCancelled) {
-      childCancellation.cancel();
-    }
-    unawaited(
-      parentCancellation.whenCancelled.then((_) {
-        childCancellation.cancel();
-        execution.stopRun(childRunId);
-      }),
-    );
-
-    liveTracker?.start(
-      parentToolCallId: parentContext.toolCallId,
-      parentRunId: parentRun.id,
-      childRunId: childRunId,
-      profile: request.profile,
-      description: request.description,
-      modelLabel: childModelConfig?.label ?? childSelection.model,
-      profileName: childSelection.profile.name,
-      maxTurns: effectiveMaxTurns,
-    );
-
-    final host = SubAgentLoopHost(
-      parentToolCallId: parentContext.toolCallId,
-      childRun: childRun,
-      profile: request.profile,
-      selection: childSelection,
-      systemPrompt: systemPrompt,
-      initialUserPrompt: initialPrompt,
-      registry: childRegistry,
-      executor: childExecutor,
-      enabledTools: childEnabledTools,
-      toolPolicies: childPolicies,
-      parentContext: parentContext,
-      cancellation: childCancellation,
-      runs: runs,
-      requests: requests,
-      credentials: credentials ?? ProviderCredentialResolver(keys),
-      buildProvider: buildProvider,
-      maxTurns: effectiveMaxTurns,
-      temperature: childModelConfig?.temperature,
-      topP: childModelConfig?.topP,
-      maxOutputTokens: childModelConfig?.maxOutputTokens,
-      extraBody: childModelConfig?.extraBody,
-      liveTracker: liveTracker,
-      onProgress: onProgress,
-    );
-
-    var terminalStage = '已完成';
-    try {
       await AgentLoop(
         host,
         maxTurns: effectiveMaxTurns == 0 ? null : effectiveMaxTurns,
@@ -558,17 +569,13 @@ class SubAgentRunner {
         }
       }
 
-      await runs.finish(
-        childRunId,
-        status: runStatus,
-        finishReason: finishReason,
-      );
+      await runs.finish(runId, status: runStatus, finishReason: finishReason);
 
       return SubAgentTaskResult(
         status: status,
         profile: request.profile,
         description: request.description,
-        childRunId: childRunId,
+        childRunId: runId,
         modelProfileId: childSelection.profile.id,
         modelProfileName: childSelection.profile.name,
         modelId: childSelection.model,
@@ -587,33 +594,42 @@ class SubAgentRunner {
       );
     } on Object {
       terminalStage = '已失败';
-      try {
-        await runs.finish(
-          childRunId,
-          status: RunStatus.failed,
-          finishReason: RunFinishReason.executionError,
-        );
-      } on Object {
-        // 清理阶段不覆盖原始异常。
+      if (childRunCreated && childRunId != null) {
+        try {
+          await runs.finish(
+            childRunId,
+            status: RunStatus.failed,
+            finishReason: RunFinishReason.executionError,
+          );
+        } on Object {
+          // 清理阶段不覆盖原始异常。
+        }
       }
       rethrow;
     } finally {
-      try {
-        processDriver?.endTask(childRunId);
-      } on Object {
-        // 独立清理。
+      if (childRunId != null) {
+        try {
+          await processDriver?.endTask(childRunId);
+        } on Object {
+          // 独立清理。
+        }
+        if (executionStarted) {
+          try {
+            await execution.endRun(childRunId);
+          } on Object {
+            // 独立清理。
+          }
+        }
       }
-      try {
-        await execution.endRun(childRunId);
-      } on Object {
-        // 独立清理。
+      if (liveTrackerStarted) {
+        liveTracker?.finish(parentContext.toolCallId, stage: terminalStage);
       }
-      liveTracker?.finish(parentContext.toolCallId, stage: terminalStage);
-      if (_activeChildRunId == childRunId) {
+      if (childRunId == null || _activeChildRunId == childRunId) {
         _activeChildRunId = null;
         _activeChildExecutor = null;
         _activeChildCancellation = null;
       }
+      _running = false;
     }
   }
 

@@ -601,38 +601,46 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
       );
     }
 
-    // 撑满可用宽度：避免 growHeightOnEntrance 的 Align 放松宽度约束后，
-    // 短正文或结尾操作栏等窄子项被缩窄并带动左侧丝线偏离轨道。
-    Widget painted = SizedBox(
-      width: double.infinity,
-      child: CustomPaint(
-        painter: _QiaoyueThreadPainter(
-          qy: qy,
-          repaint: paintRepaint,
-          centerX: widget.centerX,
-          topLine: widget.topLine,
-          fromTopLine: _fromTopLine,
-          bottomLine: widget.bottomLine,
-          fromBottomLine: _fromBottomLine,
-          knot: widget.knot,
-          fromKnot: _fromKnot,
-          baseKnotY: widget.knotY,
-          fromKnotY: _fromKnotY,
-          toKnotY: _toKnotY,
-          stacked: widget.stacked,
-          accentStacked: widget.accentStacked,
-          hideKnot: widget.hideKnot,
-          breathe: _breathe,
-          entrance: _entrance,
-          morph: _morph,
-          lineFade: _lineFade,
-          stackScale: _stackScale,
-          stackFade: _stackFade,
-          failShake: _failShake,
-          reduced: _reduced,
+    // 将丝线轨道 CustomPaint 隔离到独立 RepaintBoundary 兄弟层，
+    // 呼吸/变形/抖动动画高频重绘时不再牵连正文或工具卡片子树重绘。
+    Widget painted = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _QiaoyueThreadPainter(
+                  qy: qy,
+                  repaint: paintRepaint,
+                  centerX: widget.centerX,
+                  topLine: widget.topLine,
+                  fromTopLine: _fromTopLine,
+                  bottomLine: widget.bottomLine,
+                  fromBottomLine: _fromBottomLine,
+                  knot: widget.knot,
+                  fromKnot: _fromKnot,
+                  baseKnotY: widget.knotY,
+                  fromKnotY: _fromKnotY,
+                  toKnotY: _toKnotY,
+                  stacked: widget.stacked,
+                  accentStacked: widget.accentStacked,
+                  hideKnot: widget.hideKnot,
+                  breathe: _breathe,
+                  entrance: _entrance,
+                  morph: _morph,
+                  lineFade: _lineFade,
+                  stackScale: _stackScale,
+                  stackFade: _stackFade,
+                  failShake: _failShake,
+                  reduced: _reduced,
+                ),
+              ),
+            ),
+          ),
         ),
-        child: content,
-      ),
+        SizedBox(width: double.infinity, child: content),
+      ],
     );
 
     if (_entrance != null && widget.growHeightOnEntrance && !_reduced) {
@@ -1104,17 +1112,19 @@ class _QiaoyueLiveDiamondBadgeState extends State<QiaoyueLiveDiamondBadge>
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return ExcludeSemantics(
-      child: SizedBox(
-        width: 14,
-        height: 14,
-        child: CustomPaint(
-          painter: _MiniDiamondPainter(
-            accent: qy.accent,
-            halo: qy.halo,
-            bg: qy.surface,
-            confirming: widget.confirming,
-            breathe: _breathe,
+    return RepaintBoundary(
+      child: ExcludeSemantics(
+        child: SizedBox(
+          width: 14,
+          height: 14,
+          child: CustomPaint(
+            painter: _MiniDiamondPainter(
+              accent: qy.accent,
+              halo: qy.halo,
+              bg: qy.surface,
+              confirming: widget.confirming,
+              breathe: _breathe,
+            ),
           ),
         ),
       ),

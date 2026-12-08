@@ -67,7 +67,9 @@ class ArtifactStorage implements ToolStorage {
   }) => _fileOperation(() async {
     final directory = Directory(artifactsDirectory(conversationId));
     await directory.create(recursive: true);
-    final file = File(p.join(directory.path, _uniqueName(directory, name)));
+    final file = File(
+      p.join(directory.path, await _uniqueName(directory, name)),
+    );
     await file.writeAsBytes(bytes, flush: true);
     return _register(
       conversationId: conversationId,
@@ -85,7 +87,7 @@ class ArtifactStorage implements ToolStorage {
   Future<List<Attachment>> registerPendingArtifacts(String conversationId) =>
       _fileOperation(() async {
         final directory = Directory(artifactsDirectory(conversationId));
-        if (!directory.existsSync()) return const [];
+        if (!await directory.exists()) return const [];
         final known = {
           for (final attachment in await attachments(conversationId)) ...[
             p.normalize(attachment.localPath),
@@ -94,7 +96,7 @@ class ArtifactStorage implements ToolStorage {
           ],
         };
         final registered = <Attachment>[];
-        for (final entity in directory.listSync(
+        await for (final entity in directory.list(
           recursive: true,
           followLinks: false,
         )) {
@@ -165,15 +167,19 @@ class ArtifactStorage implements ToolStorage {
     }
   }
 
-  /// 同名产物不覆盖：登记的名字与磁盘文件名始终一一对应。
-  String _uniqueName(Directory directory, String name) {
-    final safe = p.basename(name.trim().isEmpty ? 'artifact' : name.trim());
-    if (!File(p.join(directory.path, safe)).existsSync()) return safe;
+  /// 同名产物不覆盖：登记的名字与磁盘文件名始终一一对应，且拒绝 `.`/`..`/路径分隔符。
+  Future<String> _uniqueName(Directory directory, String name) async {
+    final raw = p
+        .basename(name.replaceAll('\\', '/').trim())
+        .replaceAll(RegExp(r'[\x00-\x1f\x7f/]'), '_')
+        .trim();
+    final safe = raw.isEmpty || raw == '.' || raw == '..' ? 'artifact' : raw;
+    if (!await File(p.join(directory.path, safe)).exists()) return safe;
     final extension = p.extension(safe);
     final stem = safe.substring(0, safe.length - extension.length);
     for (var index = 1; ; index++) {
       final candidate = '$stem-$index$extension';
-      if (!File(p.join(directory.path, candidate)).existsSync()) {
+      if (!await File(p.join(directory.path, candidate)).exists()) {
         return candidate;
       }
     }

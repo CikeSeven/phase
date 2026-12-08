@@ -160,7 +160,8 @@ class ChatController extends _$ChatController {
   Future<void> setWorkingDirectory(String? path) async {
     final active = ref.read(activeConversationProvider);
     final isBusy = active.conversationId == null
-        ? (state.activeConversationId == null && state.isGenerating)
+        ? (_operations.any((op) => op.conversationId == null) ||
+              (state.activeConversationId == null && state.isGenerating))
         : _busyFor(active.conversationId);
     if (isBusy || state.savingPermissionMode) {
       throw const OperationFailure('请先结束当前操作再切换工作区');
@@ -418,7 +419,7 @@ class ChatController extends _$ChatController {
     } on Failure {
       rethrow;
     } on Exception catch (e, st) {
-      AppLogger.error(message, e, st);
+      AppLogger.error('$message (${e.runtimeType})', null, st);
       throw UnknownFailure(message, cause: e);
     }
   }
@@ -436,7 +437,8 @@ class ChatController extends _$ChatController {
     _checkPermissionSave();
     final activeId = ref.read(activeConversationProvider).conversationId;
     final isBusy = activeId == null
-        ? (state.activeConversationId == null && state.isGenerating)
+        ? (_operations.any((op) => op.conversationId == null) ||
+              (state.activeConversationId == null && state.isGenerating))
         : _busyFor(activeId);
     if (isBusy) return;
     final operation = _beginOperation(activeId);
@@ -987,8 +989,12 @@ class ChatController extends _$ChatController {
     final thread = await repository.getThread(conversationId);
     if (thread == null) return;
     if (thread.currentMessageId case final currentLeaf?) {
-      _preferredBranchLeaves['$conversationId::$currentBranchRootId'] =
-          currentLeaf;
+      final key = '$conversationId::$currentBranchRootId';
+      _preferredBranchLeaves.remove(key);
+      if (_preferredBranchLeaves.length >= 256) {
+        _preferredBranchLeaves.remove(_preferredBranchLeaves.keys.first);
+      }
+      _preferredBranchLeaves[key] = currentLeaf;
     }
     final targetLeaf = resolvePreferredLeaf(
       allMessages: thread.messages,
@@ -1411,6 +1417,10 @@ class ChatController extends _$ChatController {
             .stopConversation(conversationId);
       }
       await repository.deleteConversation(conversationId);
+      final branchPrefix = '$conversationId::';
+      _preferredBranchLeaves.removeWhere(
+        (key, _) => key.startsWith(branchPrefix),
+      );
       unawaited(ref.read(browserDriverProvider).releaseOwner(conversationId));
       if (ref.mounted) {
         ref

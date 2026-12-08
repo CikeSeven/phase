@@ -584,7 +584,12 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
         profile,
         credentials,
       );
-      final fetched = await provider.listModels();
+      final List<ProfileModel> fetched;
+      try {
+        fetched = await provider.listModels();
+      } finally {
+        closeAiProvider(provider);
+      }
       if (!mounted || requestId != _testRequestId) return;
       final ids = fetched
           .map((model) => model.id)

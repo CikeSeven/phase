@@ -77,19 +77,30 @@ class ToolSearchPanel extends StatelessWidget {
         }
         continue;
       }
+      if (rendered >= maxRows) {
+        if (_matchRow.hasMatch(line)) {
+          matchCount++;
+        } else if (!_contextRow.hasMatch(line)) {
+          notices.add(line);
+        }
+        continue;
+      }
       final row = _parseGrepRow(line);
       if (row == null) {
         notices.add(line);
         continue;
       }
       if (row.match) matchCount++;
-      if (rendered++ >= maxRows) continue;
+      rendered++;
       if (files.isEmpty || files.last.path != row.path) {
         files.add(_GrepFile(row.path));
       }
       files.last.rows.add(row);
     }
 
+    final itemCount = findFiles ? paths.length : files.length;
+    final matcher = findFiles ? null : _matcher();
+    final useFixedHeightList = itemCount > 6;
     final summary = findFiles ? '$matchCount 个文件' : '$matchCount 处匹配';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -129,22 +140,25 @@ class ToolSearchPanel extends StatelessWidget {
         if (files.isNotEmpty || paths.isNotEmpty) ...[
           const SizedBox(height: 8),
           Container(
+            height: useFixedHeightList ? 240 : null,
             decoration: BoxDecoration(
               color: qy.code,
               borderRadius: AppRadius.innerAll,
               border: Border.all(color: qy.line),
             ),
             clipBehavior: Clip.antiAlias,
-            constraints: const BoxConstraints(maxHeight: 240),
+            constraints: useFixedHeightList
+                ? null
+                : const BoxConstraints(maxHeight: 240),
             child: ListView.separated(
-              shrinkWrap: true,
+              shrinkWrap: !useFixedHeightList,
               primary: false,
               padding: const EdgeInsets.symmetric(vertical: 4),
-              itemCount: findFiles ? paths.length : files.length,
+              itemCount: itemCount,
               separatorBuilder: (_, _) => const QiaoyueDashedDivider(),
               itemBuilder: (context, i) => findFiles
                   ? _PathRow(path: paths[i])
-                  : _GrepFileBlock(file: files[i], matcher: _matcher()),
+                  : _GrepFileBlock(file: files[i], matcher: matcher!),
             ),
           ),
         ],

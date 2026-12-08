@@ -14,22 +14,35 @@ part 'command_task_repository.g.dart';
 
 class CommandTaskRepository {
   CommandTaskRepository(this.db);
+  static const int defaultCompletedLimit = 100;
+
   final AppDatabase db;
 
-  Future<List<CommandTask>> list() => _guard(() async {
+  /// 返回全部运行中任务以及最近 [completedLimit] 条已结束任务（为 null 时返回全量）。
+  Future<List<CommandTask>> list({
+    int? completedLimit = defaultCompletedLimit,
+  }) => _guard(() async {
     final configuration = db.commandTasks.configurationJson;
     final rows =
         await (db.selectOnly(db.commandTasks)
               ..addColumns([configuration])
               ..orderBy([OrderingTerm.desc(db.commandTasks.createdAt)]))
             .get();
-    return rows
-        .map(
-          (row) => CommandTask.fromJson(
-            jsonDecode(row.read(configuration)!) as Map<String, dynamic>,
-          ),
-        )
-        .toList();
+    final result = <CommandTask>[];
+    var completed = 0;
+    for (final row in rows) {
+      final task = CommandTask.fromJson(
+        jsonDecode(row.read(configuration)!) as Map<String, dynamic>,
+      );
+      if (task.status.active) {
+        result.add(task);
+        continue;
+      }
+      if (completedLimit != null && completed >= completedLimit) continue;
+      completed++;
+      result.add(task);
+    }
+    return result;
   });
 
   Future<CommandTaskData?> get(String id) => _guard(() async {

@@ -252,7 +252,18 @@ class SubAgentCardViewModel {
     return seconds == 0 ? '$minutes 分' : '$minutes 分 $seconds 秒';
   }
 
+  static final Expando<SubAgentCardViewModel> _recordCache =
+      Expando<SubAgentCardViewModel>('SubAgentCardViewModel.recordCache');
+
   factory SubAgentCardViewModel.fromRecord(ToolCallRecord record) {
+    final cached = _recordCache[record];
+    if (cached != null) return cached;
+    final built = _buildFromRecord(record);
+    _recordCache[record] = built;
+    return built;
+  }
+
+  static SubAgentCardViewModel _buildFromRecord(ToolCallRecord record) {
     Map<String, dynamic>? decoded;
     final raw = record.result;
     if (raw != null && raw.trim().startsWith('{')) {

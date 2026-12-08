@@ -141,7 +141,6 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
                   minLines: 2,
                   maxLines: 6,
                   autocorrect: false,
-                  enableSuggestions: false,
                   smartDashesType: SmartDashesType.disabled,
                   smartQuotesType: SmartQuotesType.disabled,
                   keyboardType: TextInputType.multiline,

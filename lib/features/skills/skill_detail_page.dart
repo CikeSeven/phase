@@ -59,7 +59,6 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
           controller: pathController,
           autofocus: true,
           autocorrect: false,
-          enableSuggestions: false,
           style: QiaoyueTypography.mono(
             fontSize: 13.5,
             height: 20,

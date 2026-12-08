@@ -201,6 +201,7 @@ class ConversationTitleGenerator {
         }
         rethrow;
       } finally {
+        closeAiProvider(provider);
         if (ownsCancellation) activeCancellation.cancel();
       }
     } on Object {

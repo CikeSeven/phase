@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -189,7 +190,10 @@ bool isSvgMedia(String? mimeType, String path) =>
     mimeType == 'image/svg+xml' || p.extension(path).toLowerCase() == '.svg';
 
 /// Markdown 图片组件：按解析结果分别使用 `Image.file` / `SvgPicture.file` / `Image.network`。
-class ChatMarkdownImage extends StatelessWidget {
+///
+/// 解析结果按 `(url, scope)` 缓存在 State 中，避免高频滚动或流式刷新时反复执行路径与存在性校验；
+/// 合成附件的 `stat()` 延迟到用户点击预览时异步执行。
+class ChatMarkdownImage extends StatefulWidget {
   const ChatMarkdownImage({
     required this.url,
     this.width,
@@ -202,16 +206,73 @@ class ChatMarkdownImage extends StatelessWidget {
   final double? height;
 
   @override
+  State<ChatMarkdownImage> createState() => _ChatMarkdownImageState();
+}
+
+class _ChatMarkdownImageState extends State<ChatMarkdownImage> {
+  ResolvedMarkdownMedia? _resolved;
+
+  Map<String, Attachment> _lastAttachments = const {};
+  String? _lastWorkingDirectory;
+  List<String> _lastAllowedRoots = const [];
+  bool _lastAllowShared = true;
+  String? _lastUrl;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncResolution();
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatMarkdownImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _syncResolution();
+    }
+  }
+
+  void _syncResolution() {
+    final scope = ChatMarkdownMediaScope.maybeOf(context);
+    final attachments = scope?.attachments ?? const <String, Attachment>{};
+    final workingDirectory = scope?.workingDirectory;
+    final allowedLocalRoots = scope?.allowedLocalRoots ?? const <String>[];
+    final allowShared = scope?.allowAndroidSharedStorage ?? true;
+
+    final unchanged =
+        _lastUrl == widget.url &&
+        mapEquals(_lastAttachments, attachments) &&
+        _lastWorkingDirectory == workingDirectory &&
+        listEquals(_lastAllowedRoots, allowedLocalRoots) &&
+        _lastAllowShared == allowShared;
+    if (unchanged && _resolved != null) return;
+
+    _lastUrl = widget.url;
+    _lastAttachments = attachments;
+    _lastWorkingDirectory = workingDirectory;
+    _lastAllowedRoots = allowedLocalRoots;
+    _lastAllowShared = allowShared;
+
+    _resolved = resolveMarkdownMedia(
+      widget.url,
+      attachments: attachments,
+      workingDirectory: workingDirectory,
+      allowedLocalRoots: allowedLocalRoots,
+      allowAndroidSharedStorage: allowShared,
+    );
+  }
+
+  Future<void> _openLocalImage(File file, Attachment? attachment) async {
+    final viewerAttachment =
+        attachment ?? await _syntheticAttachmentAsync(file);
+    if (!mounted) return;
+    await showToolArtifact(context, viewerAttachment);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final scope = ChatMarkdownMediaScope.maybeOf(context);
-    final resolved = resolveMarkdownMedia(
-      url,
-      attachments: scope?.attachments ?? const {},
-      workingDirectory: scope?.workingDirectory,
-      allowedLocalRoots: scope?.allowedLocalRoots ?? const [],
-      allowAndroidSharedStorage: scope?.allowAndroidSharedStorage ?? true,
-    );
+    final resolved = _resolved ?? const InvalidMarkdownMedia();
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final maxCacheHeight = (360 * dpr).round().clamp(360, 1440);
 
@@ -222,8 +283,8 @@ class ChatMarkdownImage extends StatelessWidget {
       case NetworkMarkdownMedia(:final url):
         content = Image.network(
           url,
-          width: width,
-          height: height,
+          width: widget.width,
+          height: widget.height,
           cacheHeight: maxCacheHeight,
           fit: BoxFit.contain,
           loadingBuilder: (context, child, loadingProgress) {
@@ -248,20 +309,19 @@ class ChatMarkdownImage extends StatelessWidget {
           errorBuilder: (context, _, _) => _ImageErrorPlaceholder(qy: qy),
         );
       case LocalMarkdownMedia(:final file, :final isSvg, :final attachment):
-        final viewerAttachment = attachment ?? _syntheticAttachment(file);
-        onTap = () => showToolArtifact(context, viewerAttachment);
+        onTap = () => unawaited(_openLocalImage(file, attachment));
         content = isSvg
             ? SvgPicture.file(
                 file,
-                width: width,
-                height: height,
+                width: widget.width,
+                height: widget.height,
                 fit: BoxFit.contain,
                 errorBuilder: (context, _, _) => _ImageErrorPlaceholder(qy: qy),
               )
             : Image.file(
                 file,
-                width: width,
-                height: height,
+                width: widget.width,
+                height: widget.height,
                 cacheHeight: maxCacheHeight,
                 fit: BoxFit.contain,
                 frameBuilder: attachmentImageFrame,
@@ -578,9 +638,45 @@ String? _tryDecodeUri(String raw) {
   }
 }
 
-bool _hasUriScheme(String value) {
-  final match = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').firstMatch(value);
-  return match != null;
+final RegExp _uriSchemePattern = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:');
+
+bool _hasUriScheme(String value) => _uriSchemePattern.hasMatch(value);
+
+Future<String> _canonicalPathAsync(String path) async {
+  final normalized = p.normalize(p.absolute(path));
+  try {
+    return await File(normalized).resolveSymbolicLinks();
+  } on FileSystemException {
+    try {
+      return await Directory(normalized).resolveSymbolicLinks();
+    } on FileSystemException {
+      return normalized;
+    }
+  }
+}
+
+Future<Attachment> _syntheticAttachmentAsync(File file) async {
+  final canonical = await _canonicalPathAsync(file.path);
+  final name = p.basename(canonical);
+  final mime = lookupMimeType(canonical) ?? 'application/octet-stream';
+  var size = 0;
+  var modified = DateTime.now();
+  try {
+    final stat = await file.stat();
+    size = stat.size;
+    modified = stat.modified;
+  } on FileSystemException {
+    // 忽略 stat 异常，保留默认值。
+  }
+  return Attachment(
+    id: 'local:${canonical.hashCode.toUnsigned(32)}',
+    kind: AttachmentKind.artifact,
+    name: name,
+    mimeType: mime,
+    size: size,
+    localPath: canonical,
+    createdAt: modified,
+  );
 }
 
 Attachment _syntheticAttachment(File file) {

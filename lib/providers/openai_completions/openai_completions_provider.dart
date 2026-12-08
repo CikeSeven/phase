@@ -251,7 +251,7 @@ void _applyReasoningEffort(
 ///
 /// DeepSeek、Ollama、自定义网关等复用本协议，差异由
 /// [OpenAiCompat]（baseUrl 嗅探 + profile 覆盖）声明。
-class OpenAiCompletionsProvider implements AiProvider {
+class OpenAiCompletionsProvider implements CloseableAiProvider {
   factory OpenAiCompletionsProvider({
     required ProviderProfile profile,
     required String apiKey,
@@ -264,6 +264,7 @@ class OpenAiCompletionsProvider implements AiProvider {
       apiKey,
       customHeaders,
       dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
+      dio == null,
     );
   }
 
@@ -272,12 +273,19 @@ class OpenAiCompletionsProvider implements AiProvider {
     this._apiKey,
     this._customHeaders,
     this._dio,
+    this._ownsDio,
   );
 
   final ProviderProfile _profile;
   final String _apiKey;
   final Map<String, String> _customHeaders;
   final Dio _dio;
+  final bool _ownsDio;
+
+  @override
+  void close() {
+    if (_ownsDio) _dio.close(force: true);
+  }
 
   OpenAiCompat get _compat =>
       OpenAiCompat.resolve(_profile.baseUrl, _profile.compatOverrides);

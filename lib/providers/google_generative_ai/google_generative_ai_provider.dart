@@ -16,7 +16,7 @@ import 'google_decoder.dart';
 
 /// Google Generative AI 协议实现
 ///（POST {baseUrl}/v1beta/models/{model}:streamGenerateContent?alt=sse）。
-class GoogleGenerativeAiProvider implements AiProvider {
+class GoogleGenerativeAiProvider implements CloseableAiProvider {
   factory GoogleGenerativeAiProvider({
     required ProviderProfile profile,
     required String apiKey,
@@ -29,6 +29,7 @@ class GoogleGenerativeAiProvider implements AiProvider {
       apiKey,
       customHeaders,
       dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
+      dio == null,
     );
   }
 
@@ -37,12 +38,19 @@ class GoogleGenerativeAiProvider implements AiProvider {
     this._apiKey,
     this._customHeaders,
     this._dio,
+    this._ownsDio,
   );
 
   final ProviderProfile _profile;
   final String _apiKey;
   final Map<String, String> _customHeaders;
   final Dio _dio;
+  final bool _ownsDio;
+
+  @override
+  void close() {
+    if (_ownsDio) _dio.close(force: true);
+  }
 
   @override
   ApiProtocol get protocol => ApiProtocol.googleGenerativeAi;

@@ -278,7 +278,8 @@ class PreparedSkill {
 /// 将目录、ZIP 或 GitHub 仓库整理到临时目录并校验基本结构（不执行包内脚本）。
 class SkillPackageReader {
   SkillPackageReader(this.stagingRoot, {Dio? dio})
-    : _dio =
+    : _ownsDio = dio == null,
+      _dio =
           dio ??
           Dio(
             BaseOptions(
@@ -289,7 +290,14 @@ class SkillPackageReader {
           );
 
   final Directory stagingRoot;
+  final bool _ownsDio;
   final Dio _dio;
+
+  void close() {
+    if (_ownsDio) {
+      _dio.close(force: true);
+    }
+  }
 
   Future<PreparedSkill> prepare(
     String sourcePath, {
@@ -576,6 +584,11 @@ class SkillPackageReader {
       if (file.isDirectory) {
         await Directory(destPath).create(recursive: true);
         continue;
+      }
+      if (file.size < 0 ||
+          file.size > SkillLimits.fileBytes ||
+          total + file.size > SkillLimits.totalBytes) {
+        _tooLarge();
       }
       final content = file.content;
       total += content.length;

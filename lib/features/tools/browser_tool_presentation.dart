@@ -398,6 +398,7 @@ class BrowserToolViewData {
     required this.action,
     required this.actionLabel,
     required this.hasResult,
+    this.tabId,
     this.direction,
     this.newTab = false,
     this.closeAll = false,
@@ -463,6 +464,7 @@ class BrowserToolViewData {
   final String action;
   final String actionLabel;
   final bool hasResult;
+  final String? tabId;
   final String? direction;
   final bool newTab;
   final bool closeAll;
@@ -529,7 +531,12 @@ class BrowserToolViewData {
     return '(${clickX!.round()}, ${clickY!.round()})';
   }
 
+  static final Expando<BrowserToolViewData> _recordCache =
+      Expando<BrowserToolViewData>('BrowserToolViewData.recordCache');
+
   factory BrowserToolViewData.fromRecord(ToolCallRecord record) {
+    final cached = _recordCache[record];
+    if (cached != null) return cached;
     Map<String, dynamic>? decoded;
     final raw = record.result;
     if (raw != null && raw.isNotEmpty) {
@@ -540,7 +547,9 @@ class BrowserToolViewData {
         decoded = null;
       }
     }
-    return BrowserToolViewData.fromDecoded(record, decoded);
+    final built = BrowserToolViewData.fromDecoded(record, decoded);
+    _recordCache[record] = built;
+    return built;
   }
 
   factory BrowserToolViewData.fromDecoded(
@@ -659,6 +668,11 @@ class BrowserToolViewData {
 
     final failed = record.status == ToolCallStatus.failed;
     final error = failed ? _diagnoseError(record, sanitizedUrl) : null;
+    final rawTabId =
+        (decoded?['tabId'] as String?)?.trim() ??
+        (decoded?['activeTabId'] as String?)?.trim() ??
+        (args['tabId'] as String?)?.trim();
+    final tabId = rawTabId != null && rawTabId.isNotEmpty ? rawTabId : null;
 
     return BrowserToolViewData(
       action: action,
@@ -668,6 +682,7 @@ class BrowserToolViewData {
         closeAll: closeAll,
       ),
       hasResult: decoded != null && !failed,
+      tabId: tabId,
       direction: direction,
       newTab: newTab,
       closeAll: closeAll,

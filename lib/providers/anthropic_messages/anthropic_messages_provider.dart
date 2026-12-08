@@ -15,7 +15,7 @@ import '../sse_transport.dart';
 import 'anthropic_decoder.dart';
 
 /// Anthropic Messages API 协议实现（POST {baseUrl}/v1/messages）。
-class AnthropicMessagesProvider implements AiProvider {
+class AnthropicMessagesProvider implements CloseableAiProvider {
   factory AnthropicMessagesProvider({
     required ProviderProfile profile,
     required String apiKey,
@@ -28,6 +28,7 @@ class AnthropicMessagesProvider implements AiProvider {
       apiKey,
       customHeaders,
       dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
+      dio == null,
     );
   }
 
@@ -36,12 +37,19 @@ class AnthropicMessagesProvider implements AiProvider {
     this._apiKey,
     this._customHeaders,
     this._dio,
+    this._ownsDio,
   );
 
   final ProviderProfile _profile;
   final String _apiKey;
   final Map<String, String> _customHeaders;
   final Dio _dio;
+  final bool _ownsDio;
+
+  @override
+  void close() {
+    if (_ownsDio) _dio.close(force: true);
+  }
 
   static const _anthropicVersion = '2023-06-01';
 

@@ -233,7 +233,6 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
               controller: _githubController,
               enabled: !state.busy,
               autocorrect: false,
-              enableSuggestions: false,
               keyboardType: TextInputType.url,
               style: monoStyle,
               onSubmitted: (_) => _fetchGitHub(),

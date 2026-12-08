@@ -493,12 +493,13 @@ class _ResponsesStreamDecoder {
   ) {
     if (value is! String || value.isEmpty) return null;
     if (!snapshot) {
-      tool.arguments += value;
+      tool.arguments.write(value);
       return value;
     }
-    if (!value.startsWith(tool.arguments)) return null;
-    final suffix = value.substring(tool.arguments.length);
-    tool.arguments = value;
+    final current = tool.arguments.toString();
+    if (!value.startsWith(current)) return null;
+    final suffix = value.substring(current.length);
+    if (suffix.isNotEmpty) tool.arguments.write(suffix);
     return suffix.isEmpty ? null : suffix;
   }
 
@@ -554,21 +555,21 @@ class _ResponsesStreamDecoder {
         for (final entry in parts) {
           if (!finish && !item.complete && entry.key.$2 != nextIndex) break;
           final part = entry.value;
-          final suffix = part.text.substring(part.emitted.length);
           final isReasoning = channel != _ResponseChannel.content;
           final previous = isReasoning ? _lastReasoningPart : _lastContentPart;
           // 只能追加，不能把旧段的快照后缀错插到后来段后面。
           final canAppend =
               !part.complete ||
-              part.emitted.isEmpty ||
+              part.emittedLength == 0 ||
               identical(previous, part);
-          if (suffix.isNotEmpty && canAppend) {
-            var text = suffix;
+          if (part.hasPending && canAppend) {
+            final hadEmitted = part.emittedLength > 0;
+            var text = part.consumePending();
             if (previous != null &&
                 !identical(previous, part) &&
                 item.separateParts) {
               text = '\n\n$text';
-              if (part.emitted.isEmpty) part.prefix = '\n\n';
+              if (!hadEmitted) part.prefix = '\n\n';
             }
             // 同一个 part 的增量落到同一个块：key 用 part 本身，
             // partId 由组装器按首现顺序分配。
@@ -579,7 +580,6 @@ class _ResponsesStreamDecoder {
               _parts.text(part, text);
               _lastContentPart = part;
             }
-            part.emitted = part.text;
           }
           // pi 的 output_item.done 以完整公开摘要收口。晚到修订不能拼到
           // 后续段落末尾，也不能只留在回放 metadata 而丢掉显示/落库内容。
@@ -648,7 +648,7 @@ class _ResponseItem {
     if (value is! String) return;
     final part = parts.putIfAbsent((channel, index), _ResponsePart.new);
     if (snapshot) {
-      if (value.startsWith(part.text)) part.text = value;
+      part.applySnapshot(value);
       if (authoritative &&
           channel != _ResponseChannel.content &&
           value.isNotEmpty) {
@@ -656,7 +656,7 @@ class _ResponseItem {
       }
       part.complete = true;
     } else if (!part.complete) {
-      part.text += value;
+      part.append(value);
     }
   }
 }
@@ -665,22 +665,61 @@ class _ResponseItem {
 class _ResponseToolCall {
   String? callId;
   String? name;
-  var arguments = '';
+  final arguments = StringBuffer();
   var complete = false;
 }
 
 class _ResponsePart {
-  var text = '';
-  var emitted = '';
+  final _text = StringBuffer();
+  final _pending = StringBuffer();
+  int emittedLength = 0;
   var prefix = '';
   String? finalText;
   var complete = false;
 
+  bool get hasPending => _pending.isNotEmpty;
+
+  void append(String chunk) {
+    if (chunk.isEmpty) return;
+    _text.write(chunk);
+    _pending.write(chunk);
+  }
+
+  void applySnapshot(String value) {
+    final current = _text.toString();
+    if (!value.startsWith(current)) return;
+    final extra = value.substring(current.length);
+    if (extra.isNotEmpty) {
+      _text.write(extra);
+      _pending.write(extra);
+    }
+  }
+
+  String consumePending() {
+    if (_pending.isEmpty) return '';
+    final out = _pending.toString();
+    _pending.clear();
+    emittedLength = _text.length;
+    return out;
+  }
+
   void merge(_ResponsePart other) {
-    if (other.text.startsWith(text)) text = other.text;
-    if (other.emitted.startsWith(emitted) && text.startsWith(other.emitted)) {
-      emitted = other.emitted;
+    final current = _text.toString();
+    final otherText = other._text.toString();
+    if (otherText.startsWith(current)) {
+      final extra = otherText.substring(current.length);
+      if (extra.isNotEmpty) {
+        _text.write(extra);
+        _pending.write(extra);
+      }
+    }
+    if (other.emittedLength > emittedLength &&
+        other.emittedLength <= _text.length) {
+      emittedLength = other.emittedLength;
       prefix = other.prefix;
+      _pending
+        ..clear()
+        ..write(_text.toString().substring(emittedLength));
     }
     finalText ??= other.finalText;
     complete |= other.complete;

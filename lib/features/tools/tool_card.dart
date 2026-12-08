@@ -12,7 +12,6 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_expansion.dart';
-import '../../../core/widgets/app_linear_progress_indicator.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/content_expansion_notification.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
@@ -29,12 +28,14 @@ import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool_browser_panel.dart';
+import 'tool_builtin_panels.dart';
 import 'tool_call_display.dart';
 import 'tool_code_view.dart';
 import 'tool_diff.dart';
 import 'tool_diff_view.dart';
 import 'tool_manage_mcp_panel.dart';
 import 'tool_mcp_proxy_panel.dart';
+import 'tool_mcp_resource_prompt_panel.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
 import 'tool_search_panel.dart';
@@ -688,11 +689,14 @@ class _ToolCardState extends State<ToolCard>
                                   ),
                                 );
                                 if (!awaiting) return statusText;
-                                // 对齐原型 .mt.pill：高 22dp、圆角 8、茜晕底 + 茜色粗体状态胶囊（命令确认无倒计时，仅显示「等你确认」）。
+                                // 对齐原型 .mt.pill：最小高 22dp、圆角 8、茜晕底 + 茜色粗体状态胶囊（大字体下可自然增高不裁剪）。
                                 return Container(
-                                  height: 22,
+                                  constraints: const BoxConstraints(
+                                    minHeight: 22,
+                                  ),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
+                                    vertical: 2,
                                   ),
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
@@ -1038,19 +1042,29 @@ class _ToolCardState extends State<ToolCard>
     }
 
     // 6. 网页搜索 / 抓取（web_search / web_fetch）
-    if (display.webSearch != null || display.webFetch != null) {
-      final rawQueries = record.arguments['queries'];
-      final queries = rawQueries is List
-          ? rawQueries
-                .whereType<String>()
-                .where((q) => q.trim().isNotEmpty)
-                .toList()
-          : const <String>[];
+    if (record.toolName == 'web_search' || record.toolName == 'web_fetch') {
+      if (display.webSearch != null || display.webFetch != null) {
+        final rawQueries = record.arguments['queries'];
+        final queries = rawQueries is List
+            ? rawQueries
+                  .whereType<String>()
+                  .where((q) => q.trim().isNotEmpty)
+                  .toList()
+            : const <String>[];
+        return wrapWithExtras(
+          WebToolResultView(
+            search: display.webSearch,
+            fetch: display.webFetch,
+            queries: queries,
+          ),
+          extraArtifacts: artifacts,
+        );
+      }
       return wrapWithExtras(
-        WebToolResultView(
-          search: display.webSearch,
-          fetch: display.webFetch,
-          queries: queries,
+        ToolWebPreviewPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
         ),
         extraArtifacts: artifacts,
       );
@@ -1131,8 +1145,62 @@ class _ToolCardState extends State<ToolCard>
     // 11. 依赖安装（install_packages）
     if (record.toolName == 'install_packages') {
       return wrapWithExtras(
-        _buildInstallPackagesPanel(context, record, display),
+        ToolInstallPackagesPanel(record: record, output: display.output ?? ''),
         extraArtifacts: artifacts,
+      );
+    }
+
+    // 11b. 历史读取（read_history）
+    if (record.toolName == 'read_history') {
+      return wrapWithExtras(
+        ToolReadHistoryPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+
+    // 11c. 后台任务管理（task_list / task_output / task_stop）
+    if (record.toolName == 'task_list' ||
+        record.toolName == 'task_output' ||
+        record.toolName == 'task_stop') {
+      return wrapWithExtras(
+        ToolTaskPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+
+    // 11d. 媒体生成、等待用户、系统时间与无障碍控件工具
+    if (record.toolName == 'generate_image' ||
+        record.toolName == 'generate_video' ||
+        record.toolName == 'wait_for_user' ||
+        record.toolName == 'system_info' ||
+        record.toolName == 'list_apps' ||
+        record.toolName == 'inspect_ui' ||
+        record.toolName == 'click_node' ||
+        record.toolName == 'scroll' ||
+        record.toolName == 'input_text') {
+      final extraArtifacts =
+          record.toolName == 'generate_image' ||
+              record.toolName == 'generate_video'
+          ? const <({Attachment artifact, String label})>[]
+          : artifacts;
+      return wrapWithExtras(
+        ToolStructuredInfoPanel(
+          record: record,
+          display: display,
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: extraArtifacts,
       );
     }
 
@@ -1183,6 +1251,17 @@ class _ToolCardState extends State<ToolCard>
     if (record.toolName == 'mcp_call') {
       return wrapWithExtras(
         ToolMcpCallPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+    if (record.toolName == 'mcp_resource' || record.toolName == 'mcp_prompt') {
+      return wrapWithExtras(
+        ToolMcpResourcePromptPanel(
           record: record,
           output: display.output ?? '',
           runningPlaceholder: _buildRunningPlaceholder(record),
@@ -1808,10 +1887,20 @@ class _ToolCardState extends State<ToolCard>
     final qy = context.qy;
     final method = (record.arguments['method'] as String? ?? 'GET')
         .toUpperCase();
-    final url = (record.arguments['url'] as String?) ?? '';
-    final output = display.output ?? '';
+    final safeUrl = sanitizeHttpUrlForDisplay(
+      (record.arguments['url'] as String?) ?? '',
+    );
+    final rawHeaders = record.arguments['headers'];
+    final safeHeaders = rawHeaders is Map
+        ? sanitizeHttpHeadersForDisplay(rawHeaders)
+        : const <String, String>{};
+    final rawBody = record.arguments['body'] as String? ?? '';
+    final awaiting = record.status == ToolCallStatus.awaitingConfirmation;
+    final output = awaiting ? '' : (display.output ?? '');
     final failed = record.status == ToolCallStatus.failed;
-    final statusMatch = RegExp(r'\b([1-5]\d\d)\b').firstMatch(output);
+    final statusMatch = output.isEmpty
+        ? null
+        : RegExp(r'\b([1-5]\d\d)\b').firstMatch(output);
     final statusCode = int.tryParse(statusMatch?.group(1) ?? '');
     final okStatus = statusCode != null && statusCode < 400;
 
@@ -1852,7 +1941,7 @@ class _ToolCardState extends State<ToolCard>
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    url,
+                    safeUrl,
                     key: ValueKey('tool-arguments-${record.id}'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -1866,10 +1955,47 @@ class _ToolCardState extends State<ToolCard>
               ],
             ),
           ),
-          if (statusCode != null || failed) ...[
+          if (awaiting && (safeHeaders.isNotEmpty || rawBody.isNotEmpty)) ...[
+            const QiaoyueDashedDivider(),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 160),
+              child: SingleChildScrollView(
+                primary: false,
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final entry in safeHeaders.entries)
+                      Text(
+                        '${entry.key}: ${entry.value}',
+                        style: QiaoyueTypography.mono(
+                          fontSize: 11.5,
+                          height: 17,
+                          color: qy.ink2,
+                        ),
+                      ),
+                    if (rawBody.isNotEmpty) ...[
+                      if (safeHeaders.isNotEmpty) const SizedBox(height: 6),
+                      Text(
+                        rawBody,
+                        maxLines: 6,
+                        overflow: TextOverflow.ellipsis,
+                        style: QiaoyueTypography.mono(
+                          fontSize: 11.5,
+                          height: 17,
+                          color: qy.ink,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (!awaiting && (statusCode != null || failed)) ...[
             const QiaoyueDashedDivider(),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              padding: const EdgeInsets.fromLTRB(10, 2, 2, 2),
               child: Row(
                 children: [
                   QiaoyueStatusPill(
@@ -1880,9 +2006,14 @@ class _ToolCardState extends State<ToolCard>
                   ),
                   const Spacer(),
                   if (output.isNotEmpty)
-                    InkWell(
-                      onTap: () => _copy(context, output, '复制响应'),
-                      child: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                    IconButton(
+                      tooltip: '复制响应',
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
+                      ),
+                      onPressed: () => _copy(context, output, '复制响应'),
+                      icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
                     ),
                 ],
               ),
@@ -1902,7 +2033,7 @@ class _ToolCardState extends State<ToolCard>
                 ),
               ),
             ),
-          ] else if (ToolPresentation.isInFlight(record.status))
+          ] else if (!awaiting && ToolPresentation.isInFlight(record.status))
             Padding(
               padding: const EdgeInsets.all(12),
               child: _buildRunningPlaceholder(record),
@@ -2167,7 +2298,7 @@ class _ToolCardState extends State<ToolCard>
                     Expanded(
                       child: Text(
                         actions[i] is Map
-                            ? const JsonEncoder().convert(actions[i])
+                            ? '手势步骤（${(actions[i] as Map)['type'] ?? '自定义'}）'
                             : '${actions[i]}',
                         style: TextStyle(
                           fontSize: 12.5,
@@ -2214,9 +2345,19 @@ class _ToolCardState extends State<ToolCard>
     ToolCallDisplay display,
   ) {
     final qy = context.qy;
+    final failed = record.status == ToolCallStatus.failed;
+    if (failed) {
+      return _buildErrorBanner(
+        context,
+        display.output?.isNotEmpty == true ? display.output! : '记忆操作失败',
+      );
+    }
     final scope = (record.arguments['scope'] as String?) ?? '全局';
-    final content =
-        (record.arguments['content'] as String?) ?? (display.output ?? '');
+    final content = record.toolName == 'write_memory'
+        ? ((record.arguments['content'] as String?) ?? (display.output ?? ''))
+        : (display.output?.isNotEmpty == true
+              ? display.output!
+              : (record.arguments['query'] as String? ?? ''));
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -2253,80 +2394,6 @@ class _ToolCardState extends State<ToolCard>
     );
   }
 
-  /// 依赖安装面板（install_packages）。
-  Widget _buildInstallPackagesPanel(
-    BuildContext context,
-    ToolCallRecord record,
-    ToolCallDisplay display,
-  ) {
-    final qy = context.qy;
-    final rawPackages = record.arguments['packages'];
-    final packages = rawPackages is List
-        ? rawPackages.map((e) => '$e').toList()
-        : <String>[];
-    final inFlight = ToolPresentation.isInFlight(record.status);
-    final done = record.status == ToolCallStatus.succeeded;
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: qy.surface,
-        borderRadius: AppRadius.innerAll,
-        border: Border.all(color: qy.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < packages.length; i++) ...[
-            if (i > 0) const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    packages[i],
-                    style: QiaoyueTypography.mono(
-                      fontSize: 12.5,
-                      height: 18,
-                      fontWeight: FontWeight.w600,
-                      color: qy.ink,
-                    ),
-                  ),
-                ),
-                Text(
-                  inFlight ? '安装中…' : (done ? '已安装' : '已停止'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: inFlight ? qy.accent : qy.ink2,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            AppLinearProgressIndicator(
-              value: done ? 1.0 : (inFlight ? null : 0.0),
-              color: inFlight ? qy.accent : qy.ink2,
-            ),
-          ],
-          if (display.output != null && display.output!.isNotEmpty) ...[
-            if (packages.isNotEmpty) const SizedBox(height: 10),
-            Text(
-              display.output!,
-              key: ValueKey('tool-result-${record.id}'),
-              maxLines: 8,
-              overflow: TextOverflow.ellipsis,
-              style: QiaoyueTypography.mono(
-                fontSize: 11.5,
-                height: 17,
-                color: qy.ink2,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
   /// MCP 工具卡片面板（MCP 墨底标牌 + 服务名 + 工具名 + 虚线参数表 + 结果）。
   Widget _buildMcpPanel(
     BuildContext context,
@@ -2334,7 +2401,13 @@ class _ToolCardState extends State<ToolCard>
     ToolCallDisplay display,
   ) {
     final qy = context.qy;
-    final serverName = record.source?.id ?? 'MCP';
+    final rawTarget = record.target?.trim();
+    final targetServer = rawTarget != null && rawTarget.contains(' · ')
+        ? rawTarget.split(' · ').first.trim()
+        : null;
+    final serverName = (targetServer != null && targetServer.isNotEmpty)
+        ? targetServer
+        : (record.source?.id ?? 'MCP');
     final toolName = record.source?.originalName ?? record.toolName;
     final args = record.arguments;
     final output = display.output ?? '';

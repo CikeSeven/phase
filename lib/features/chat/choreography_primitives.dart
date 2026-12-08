@@ -411,9 +411,13 @@ class _FadeChunk {
 class _StreamingFadeTextState extends State<StreamingFadeText>
     with SingleTickerProviderStateMixin {
   static const _maxActiveChunks = 24;
+  static const _settledSegmentChars = 2048;
 
   Ticker? _ticker;
-  String _settled = '';
+  // 已稳定前缀分片落盘为固定上限的段列表 + StringBuffer 尾段，避免长流式输出 O(N^2) 重复拷贝整串。
+  final List<String> _settledSegments = <String>[];
+  final StringBuffer _settledTail = StringBuffer();
+  String? _settledTailCache;
   String _lastText = '';
   final List<_FadeChunk> _active = <_FadeChunk>[];
   int _clockMs = 0;
@@ -427,8 +431,16 @@ class _StreamingFadeTextState extends State<StreamingFadeText>
     _lastText = widget.text;
     if (widget.streaming && widget.text.isNotEmpty) {
       _active.add(_FadeChunk(widget.text, 0));
-    } else {
-      _settled = widget.text;
+    }
+  }
+
+  void _appendSettled(String text) {
+    if (text.isEmpty) return;
+    _settledTail.write(text);
+    _settledTailCache = null;
+    if (_settledTail.length >= _settledSegmentChars) {
+      _settledSegments.add(_settledTail.toString());
+      _settledTail.clear();
     }
   }
 
@@ -457,11 +469,15 @@ class _StreamingFadeTextState extends State<StreamingFadeText>
     if (widget.text.startsWith(_lastText) &&
         widget.text.length > _lastText.length) {
       final delta = widget.text.substring(_lastText.length);
+      if (_active.isEmpty && _settledSegments.isEmpty && _settledTail.isEmpty) {
+        // 此前处于静止直出态，增量到达时先将旧正文记入稳定段以保持拼合一致。
+        _appendSettled(_lastText);
+      }
       _lastText = widget.text;
       _active.add(_FadeChunk(delta, _clockMs));
       // 合并过早的小片段，防止高频流式推送时 Span 列表无限增长。
       while (_active.length > _maxActiveChunks) {
-        _settled += _active.removeAt(0).text;
+        _appendSettled(_active.removeAt(0).text);
       }
       _ensureTicker();
     } else {
@@ -471,7 +487,9 @@ class _StreamingFadeTextState extends State<StreamingFadeText>
   }
 
   void _settleAll() {
-    _settled = _lastText;
+    _settledSegments.clear();
+    _settledTail.clear();
+    _settledTailCache = null;
     _active.clear();
     _ticker?.stop();
   }
@@ -493,9 +511,12 @@ class _StreamingFadeTextState extends State<StreamingFadeText>
     _clockMs = elapsed.inMilliseconds;
     final fadeMs = _fadeMs;
     while (_active.isNotEmpty && _clockMs - _active.first.startMs >= fadeMs) {
-      _settled += _active.removeAt(0).text;
+      _appendSettled(_active.removeAt(0).text);
     }
     if (_active.isEmpty) {
+      _settledSegments.clear();
+      _settledTail.clear();
+      _settledTailCache = null;
       _ticker?.stop();
     }
     setState(() {});
@@ -518,12 +539,16 @@ class _StreamingFadeTextState extends State<StreamingFadeText>
     }
     final baseColor = widget.style.color ?? context.qy.ink;
     final fadeMs = _fadeMs;
+    final tailText = _settledTail.isNotEmpty
+        ? (_settledTailCache ??= _settledTail.toString())
+        : null;
     return Text.rich(
       strutStyle: widget.strutStyle,
       TextSpan(
         style: widget.style,
         children: [
-          if (_settled.isNotEmpty) TextSpan(text: _settled),
+          for (final segment in _settledSegments) TextSpan(text: segment),
+          if (tailText != null) TextSpan(text: tailText),
           for (final chunk in _active)
             TextSpan(
               text: chunk.text,

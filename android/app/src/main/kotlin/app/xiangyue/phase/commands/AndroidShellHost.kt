@@ -217,9 +217,23 @@ class AndroidShellHost(
                 val timedOut = exitCode == null && !handle.cancelled.get()
                 if (exitCode == null) {
                     runCatching { remote.destroy() }
+                    runCatching { outPfd?.close() }
+                    runCatching { errPfd?.close() }
                 }
-                val (stdout, outTruncated) = runCatching { stdoutJob.await() }.getOrDefault("" to false)
-                val (stderr, errTruncated) = runCatching { stderrJob.await() }.getOrDefault("" to false)
+                val (stdout, outTruncated) = withTimeoutOrNull(1_000L) {
+                    runCatching { stdoutJob.await() }.getOrDefault("" to false)
+                } ?: run {
+                    stdoutJob.cancel()
+                    runCatching { outPfd?.close() }
+                    "" to false
+                }
+                val (stderr, errTruncated) = withTimeoutOrNull(1_000L) {
+                    runCatching { stderrJob.await() }.getOrDefault("" to false)
+                } ?: run {
+                    stderrJob.cancel()
+                    runCatching { errPfd?.close() }
+                    "" to false
+                }
                 val status = when {
                     handle.cancelled.get() -> "cancelled"
                     timedOut -> "timedOut"
@@ -272,9 +286,23 @@ class AndroidShellHost(
                 val timedOut = exitCode == null && !handle.cancelled.get()
                 if (exitCode == null) {
                     runCatching { process.destroyForcibly() }
+                    runCatching { process.inputStream.close() }
+                    runCatching { process.errorStream.close() }
                 }
-                val (stdout, outTruncated) = runCatching { stdoutJob.await() }.getOrDefault("" to false)
-                val (stderr, errTruncated) = runCatching { stderrJob.await() }.getOrDefault("" to false)
+                val (stdout, outTruncated) = withTimeoutOrNull(1_000L) {
+                    runCatching { stdoutJob.await() }.getOrDefault("" to false)
+                } ?: run {
+                    stdoutJob.cancel()
+                    runCatching { process.inputStream.close() }
+                    "" to false
+                }
+                val (stderr, errTruncated) = withTimeoutOrNull(1_000L) {
+                    runCatching { stderrJob.await() }.getOrDefault("" to false)
+                } ?: run {
+                    stderrJob.cancel()
+                    runCatching { process.errorStream.close() }
+                    "" to false
+                }
                 val status = when {
                     handle.cancelled.get() -> "cancelled"
                     timedOut -> "timedOut"

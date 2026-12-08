@@ -172,117 +172,175 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
             return e.content.toLowerCase().contains(query);
           }).toList();
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  '在助手里设置读写范围；写入时按会话的权限模式处理。',
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 20 / 13,
-                    color: qy.ink2,
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          '在助手里设置读写范围；写入时按会话的权限模式处理。',
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 20 / 13,
+                            color: qy.ink2,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      QiaoyueSearchBar(
+                        controller: _search,
+                        hintText: '搜索记忆',
+                        onChanged: (_) => setState(() {}),
+                      ),
+                      const SizedBox(height: 14),
+                      QiaoyueSegmentedControl<String>(
+                        value: activeScope,
+                        options: scopeOptions,
+                        onChanged: (value) =>
+                            setState(() => _selectedScope = value),
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        QiaoyueStatusBanner(
+                          icon: LucideIcons.circleAlert,
+                          title: _error!,
+                          tone: QiaoyuePillTone.warning,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
-              QiaoyueSearchBar(
-                controller: _search,
-                hintText: '搜索记忆',
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: 14),
-              QiaoyueSegmentedControl<String>(
-                value: activeScope,
-                options: scopeOptions,
-                onChanged: (value) => setState(() => _selectedScope = value),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                QiaoyueStatusBanner(
-                  icon: LucideIcons.circleAlert,
-                  title: _error!,
-                  tone: QiaoyuePillTone.warning,
-                ),
-              ],
-              const SizedBox(height: 10),
               if (items.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 32),
-                  child: AppEmptyState(
-                    title: '还没有长期记忆',
-                    message: '手动添加偏好，或在助手编辑中开启记忆写入。',
-                    action: FilledButton.icon(
-                      style: AppControlStyle.inkPrimary(context),
-                      onPressed: () => showAppDialog<void>(
-                        context: context,
-                        builder: (_) => const MemoryEditor(),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 32, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: AppEmptyState(
+                      title: '还没有长期记忆',
+                      message: '手动添加偏好，或在助手编辑中开启记忆写入。',
+                      action: FilledButton.icon(
+                        style: AppControlStyle.inkPrimary(context),
+                        onPressed: () => showAppDialog<void>(
+                          context: context,
+                          builder: (_) => const MemoryEditor(),
+                        ),
+                        icon: const Icon(LucideIcons.plus, size: 18),
+                        label: const Text('添加记忆'),
                       ),
-                      icon: const Icon(LucideIcons.plus, size: 18),
-                      label: const Text('添加记忆'),
                     ),
                   ),
                 )
               else if (filtered.isEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 28,
-                  ),
-                  decoration: BoxDecoration(
-                    color: qy.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: qy.line),
-                  ),
-                  child: Center(
-                    child: Text(
-                      '暂无匹配的记忆',
-                      style: TextStyle(fontSize: 14, color: qy.ink2),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverToBoxAdapter(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 28,
+                      ),
+                      decoration: BoxDecoration(
+                        color: qy.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: qy.line),
+                      ),
+                      child: Center(
+                        child: Text(
+                          '暂无匹配的记忆',
+                          style: TextStyle(fontSize: 14, color: qy.ink2),
+                        ),
+                      ),
                     ),
                   ),
                 )
               else
-                QiaoyueGroupedCard(
-                  children: [
-                    for (final entry in filtered)
-                      QiaoyueSettingsRow(
-                        title: entry.content,
-                        subtitle:
-                            '${entry.assistantId == null ? '全局' : names[entry.assistantId] ?? '已删除的助手'} · '
-                            '${_formatDate(entry.updatedAt)}'
-                            '${entry.enabled ? '' : ' · 已停用'}',
-                        showChevron: false,
-                        trailing: AppElasticSwitch(
-                          value: entry.enabled,
-                          onChanged: _busyIds.contains(entry.id)
-                              ? null
-                              : (v) => _toggleEnabled(entry, v),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverList.builder(
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final entry = filtered[index];
+                      final isFirst = index == 0;
+                      final isLast = index == filtered.length - 1;
+                      final borderRadius = BorderRadius.vertical(
+                        top: isFirst ? const Radius.circular(14) : Radius.zero,
+                        bottom: isLast
+                            ? const Radius.circular(14)
+                            : Radius.zero,
+                      );
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: qy.surface,
+                          borderRadius: borderRadius,
+                          border: Border(
+                            top: isFirst
+                                ? BorderSide(color: qy.line)
+                                : BorderSide.none,
+                            left: BorderSide(color: qy.line),
+                            right: BorderSide(color: qy.line),
+                            bottom: isLast
+                                ? BorderSide(color: qy.line)
+                                : BorderSide.none,
+                          ),
                         ),
-                        onTap: _busyIds.contains(entry.id)
-                            ? null
-                            : () => showAppDialog<void>(
-                                context: context,
-                                builder: (_) => MemoryEditor(
-                                  entry: entry,
-                                  onDelete: () => _delete(entry),
-                                ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!isFirst)
+                              Divider(
+                                height: 1,
+                                thickness: 1,
+                                indent: 16,
+                                color: qy.line,
                               ),
-                        onLongPress: _busyIds.contains(entry.id)
-                            ? null
-                            : () => _delete(entry),
-                      ),
-                  ],
+                            QiaoyueSettingsRow(
+                              title: entry.content,
+                              subtitle:
+                                  '${entry.assistantId == null ? '全局' : names[entry.assistantId] ?? '已删除的助手'} · '
+                                  '${_formatDate(entry.updatedAt)}'
+                                  '${entry.enabled ? '' : ' · 已停用'}',
+                              showChevron: false,
+                              trailing: AppElasticSwitch(
+                                value: entry.enabled,
+                                onChanged: _busyIds.contains(entry.id)
+                                    ? null
+                                    : (v) => _toggleEnabled(entry, v),
+                              ),
+                              onTap: _busyIds.contains(entry.id)
+                                  ? null
+                                  : () => showAppDialog<void>(
+                                      context: context,
+                                      builder: (_) => MemoryEditor(
+                                        entry: entry,
+                                        onDelete: () => _delete(entry),
+                                      ),
+                                    ),
+                              onLongPress: _busyIds.contains(entry.id)
+                                  ? null
+                                  : () => _delete(entry),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  '删除后不再参与检索，历史对话里的文字仍然保留。点一条记忆可编辑或删除。',
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 18 / 12,
-                    color: qy.ink2,
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    '删除后不再参与检索，历史对话里的文字仍然保留。点一条记忆可编辑或删除。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 18 / 12,
+                      color: qy.ink2,
+                    ),
                   ),
                 ),
               ),
