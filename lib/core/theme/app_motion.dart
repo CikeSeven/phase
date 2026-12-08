@@ -52,7 +52,13 @@ abstract final class AppMotion {
   static const thinkingPreviewCollapse = Duration(milliseconds: 460);
   static const thinkingPreviewFade = Duration(milliseconds: 320);
   static const thinkingStepDwell = Duration(milliseconds: 1100);
-  static const thinkingStepScroll = Duration(milliseconds: 240);
+  static const thinkingStepDwellCatchUp = Duration(milliseconds: 780);
+  static const thinkingDrainStepDwell = Duration(milliseconds: 700);
+  static const thinkingStepScrollMin = Duration(milliseconds: 280);
+  static const thinkingStepScroll = Duration(milliseconds: 460);
+  static const thinkingSectionSwitch = Duration(milliseconds: 360);
+  static const thinkingHoldMin = Duration(milliseconds: 1500);
+  static const thinkingHoldMax = Duration(milliseconds: 2500);
   static const toolCardBody = Duration(milliseconds: 360);
   static const toolCardBodyFade = Duration(milliseconds: 220);
   static const stitchIn = Duration(milliseconds: 360);
@@ -197,6 +203,9 @@ abstract final class AppMotion {
   /// 滚动窗口编排折展、卡片切换、限高放宽与针脚弹入曲线（cubic-bezier(.2,.8,.2,1)）。
   static const Curve rollingCurve = Cubic(0.2, 0.8, 0.2, 1);
   static final Curve rollingReverseCurve = rollingCurve.flipped;
+
+  /// 思考流式预览窗步进滑行曲线：起手柔和便于视线锁定末行上移，末尾平滑缓停。
+  static const Curve thinkingStepCurve = Cubic(0.32, 0.0, 0.20, 1.0);
 
   // 反向曲线令牌（细则见 docs/rules/motion.md）：CurvedAnimation.reverseCurve、Hero.reverseCurve、
   // AnimatedSwitcher.switchOutCurve 与 AnimationStyle.reverseCurve 在收起 / 关闭时按

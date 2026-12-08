@@ -2,7 +2,7 @@
 ///
 /// 输入：编译自 [compileTurnChoreography] 的扁平 [ChoreographyRow] 子类与滚动窗口状态（`inWindow` / `pinned` / `hideKnot`）。
 /// 输出：严格对齐滚动窗口规范的丝线轨道行，思考与查阅在「进行中 → 已完成」瞬间零高度跳动，
-/// 思考三行预览采用 O(1) 尾部切片与顶部 20dp 渐隐遮罩，超长思考全文走固定限高虚拟化分块列表。
+/// 思考五行预览复用 [LiveThinkingWindow] 保留末行平滑步进展示，超长思考全文走固定限高虚拟化分块列表。
 /// 副作用：运行中的抬头与思考行各自维护本地计时 `Timer`，离开运行态或卸载时立刻取消。
 library;
 
@@ -193,9 +193,9 @@ class _TurnHeaderRowState extends State<TurnHeaderRow> {
 /// 巧月滚动窗口思考行（对标交互原型 `isThink`）：
 ///
 /// - 进行中：标题行显示「思考中 · 小节标题」（无标题时「思考中…」）+ 实时 `X.X 秒`，
-///   下方展开 3 行底对齐渐隐预览窗（`60dp`，顶部 `20dp` 渐隐）；
-/// - 完成后（仍在窗口内）：同位退色为「小节标题 / 已思考」+ `X 秒`，预览窗保持展开不跳高；
-/// - 窗口内点开（钉住）：圆结变茜色、箭头朝上、收起 3 行预览并展开完整思考（最高 `420dp`）；
+///   下方展开 5 行平滑步进预览窗（保留上一屏末行衔接阅读，最高 `100dp`）；
+/// - 完成后（仍在窗口内）：同位退色为「小节标题 / 已思考」+ `X 秒`，继续排空末尾堆积行且零跳高；
+/// - 窗口内点开（钉住）：圆结变茜色、箭头朝上、收起 5 行预览并展开完整思考（最高 `420dp`）；
 /// - 展开历史过程查看时：默认收起单行，点按原地展开/收起全文。
 class ProcessThinkingRow extends StatefulWidget {
   const ProcessThinkingRow({
@@ -333,7 +333,6 @@ class _ProcessThinkingRowState extends State<ProcessThinkingRow> {
 
     final titleText = _isLive ? _liveTitle : _doneTitle;
     final semanticsLabel = pinned ? '已固定展开，$titleText' : titleText;
-    final peekSource = row.body.isNotEmpty ? row.body : row.reasoning;
 
     return QiaoyueThreadRow(
       topLine: row.topLine,
@@ -419,13 +418,13 @@ class _ProcessThinkingRowState extends State<ProcessThinkingRow> {
             QiaoyueCollapsible.rollingPanel(
               expanded: peekOpen,
               maintainState: false,
-              builder: (context) => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: _ThinkingThreeLinePeek(
-                  key: ValueKey('process-thinking-peek-${row.stableId}'),
-                  text: peekSource,
-                  onTap: canToggle ? _handleTap : null,
-                ),
+              builder: (context) => LiveThinkingWindow(
+                key: ValueKey('process-thinking-peek-${row.stableId}'),
+                text: row.reasoning,
+                streaming: _isLive,
+                showHeading: false,
+                bottomPadding: 10,
+                onTap: canToggle ? _handleTap : null,
               ),
             ),
           if (hasContent)
@@ -449,79 +448,6 @@ class _ProcessThinkingRowState extends State<ProcessThinkingRow> {
         ],
       ),
     );
-  }
-}
-
-/// 思考三行底对齐预览窗：固定最多显示 3 行（默认 60dp，随系统字号缩放），
-/// 顶部 `20dp` 渐隐遮罩，并仅截取末尾 480 字保证超长思考流式 O(1) 渲染。
-class _ThinkingThreeLinePeek extends StatelessWidget {
-  const _ThinkingThreeLinePeek({required this.text, this.onTap, super.key});
-
-  static const int _maxPreviewChars = 480;
-
-  final String text;
-  final VoidCallback? onTap;
-
-  static String _tailSlice(String raw) {
-    if (raw.length <= _maxPreviewChars) return raw;
-    var start = raw.length - _maxPreviewChars;
-    if (start > 0 &&
-        start < raw.length &&
-        (raw.codeUnitAt(start) & 0xFC00) == 0xDC00) {
-      start++;
-    }
-    return raw.substring(start);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    final scaler = MediaQuery.textScalerOf(context);
-    final lineHeight = scaler.scale(13) * (20 / 13);
-    final maxHeight = (lineHeight * 3).ceilToDouble();
-    final clipped = _tailSlice(text);
-
-    // reverse: true 使溢出内容天然底对齐，且不足 3 行时自动贴合实际行高，零额外滚动控制器开销。
-    Widget view = ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (bounds) {
-          if (bounds.height <= lineHeight * 1.5) {
-            return const LinearGradient(colors: [Colors.black, Colors.black])
-                .createShader(bounds);
-          }
-          final fadeStop = (20.0 / bounds.height).clamp(0.08, 0.55);
-          return LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: [0.0, fadeStop, 1.0],
-            colors: const [Colors.transparent, Colors.black, Colors.black],
-          ).createShader(bounds);
-        },
-        child: SingleChildScrollView(
-          reverse: true,
-          primary: false,
-          physics: const NeverScrollableScrollPhysics(),
-          child: SizedBox(
-            width: double.infinity,
-            child: Text(
-              clipped,
-              style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink2),
-            ),
-          ),
-        ),
-      ),
-    );
-
-    if (onTap != null) {
-      view = GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: view,
-      );
-    }
-    return view;
   }
 }
 

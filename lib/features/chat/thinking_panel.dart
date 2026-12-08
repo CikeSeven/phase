@@ -12,11 +12,12 @@ import '../../core/widgets/content_expansion_notification.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import 'choreography_primitives.dart';
 
-/// 巧月思考行（对标交互原型 `.r-think` + `.tp` 四行预览窗 + `.rsn` 行内全文）。
+/// 巧月思考行（对标交互原型 `.r-think` + `.tp` 五行预览窗 + `.rsn` 行内全文）。
 ///
 /// 输入：思考正文 [reasoning]、是否流式 [streaming]、起止计时与紧凑模式开关 [compact]。
-/// 输出：进行中展示微光「思考中… X.X 秒」与标题锚定、节奏化步进滚行的 4 行预览窗；
-/// 标题整行（横向与工具卡片同宽）及预览区均可随时点按展开全文，完成后预览窗按 460ms 临界阻尼收起。
+/// 输出：进行中展示微光「思考中… X.X 秒」与标题锚定、保留末行平滑步进的 5 行预览窗；
+/// 标题整行（横向与工具卡片同宽）及预览区均可随时点按展开全文；思考结束后先平滑展示末尾堆积行，
+/// 再按末尾内容停留 1.5s~2.5s 后以 460ms 临界阻尼收起预览窗。
 class ThinkingPanel extends StatefulWidget {
   const ThinkingPanel({
     required this.reasoning,
@@ -47,10 +48,19 @@ class _ThinkingPanelState extends State<ThinkingPanel>
   final _clock = ValueNotifier(DateTime.now());
   bool _expanded = false;
   bool _userToggled = false;
+  bool _hasStreamedLive = false;
+  bool _holdingPostStreamPeek = false;
   Timer? _ticker;
+  Timer? _postStreamHoldTimer;
 
   @override
   bool get wantKeepAlive => _userToggled;
+
+  @override
+  void initState() {
+    super.initState();
+    _hasStreamedLive = widget.streaming && widget.reasoning.isNotEmpty;
+  }
 
   @override
   void didChangeDependencies() {
@@ -61,14 +71,51 @@ class _ThinkingPanelState extends State<ThinkingPanel>
   @override
   void didUpdateWidget(covariant ThinkingPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.streaming && widget.reasoning.isNotEmpty) {
+      _hasStreamedLive = true;
+      if (_holdingPostStreamPeek) {
+        _cancelPostStreamHold();
+      }
+    } else if (oldWidget.streaming &&
+        !widget.streaming &&
+        _hasStreamedLive &&
+        !_expanded &&
+        !_userToggled &&
+        widget.reasoning.isNotEmpty) {
+      // 思考刚结束且用户未手动展开/折叠：保留 5 行预览窗继续平滑排空尾部堆积行，
+      // 排空完成后根据末尾内容停留 1.5s~2.5s 再自动收起。
+      _postStreamHoldTimer?.cancel();
+      _postStreamHoldTimer = null;
+      _holdingPostStreamPeek = true;
+    } else if (widget.reasoning.isEmpty && _holdingPostStreamPeek) {
+      _cancelPostStreamHold();
+    }
     _syncTicker();
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _postStreamHoldTimer?.cancel();
     _clock.dispose();
     super.dispose();
+  }
+
+  void _cancelPostStreamHold() {
+    _postStreamHoldTimer?.cancel();
+    _postStreamHoldTimer = null;
+    _holdingPostStreamPeek = false;
+  }
+
+  void _handleLivePreviewSettled(String visibleTail) {
+    if (!mounted || !_holdingPostStreamPeek || widget.streaming) return;
+    _postStreamHoldTimer?.cancel();
+    final holdDuration = computeThinkingPostStreamHold(visibleTail);
+    _postStreamHoldTimer = Timer(holdDuration, () {
+      _postStreamHoldTimer = null;
+      if (!mounted || !_holdingPostStreamPeek) return;
+      setState(() => _holdingPostStreamPeek = false);
+    });
   }
 
   void _syncTicker() {
@@ -93,7 +140,10 @@ class _ThinkingPanelState extends State<ThinkingPanel>
     if (ctx != null) {
       ContentExpansionNotification(anchor: ctx).dispatch(context);
     }
+    _postStreamHoldTimer?.cancel();
+    _postStreamHoldTimer = null;
     setState(() {
+      _holdingPostStreamPeek = false;
       _expanded = !_expanded;
       _userToggled = true;
     });
@@ -146,7 +196,10 @@ class _ThinkingPanelState extends State<ThinkingPanel>
 
     final hasReasoning = widget.reasoning.isNotEmpty;
     final showLivePeek =
-        widget.streaming && !_expanded && !_userToggled && hasReasoning;
+        (widget.streaming || _holdingPostStreamPeek) &&
+        !_expanded &&
+        !_userToggled &&
+        hasReasoning;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -201,6 +254,7 @@ class _ThinkingPanelState extends State<ThinkingPanel>
             text: widget.reasoning,
             streaming: widget.streaming,
             onTap: _toggle,
+            onFinishSettled: _handleLivePreviewSettled,
           ),
         ),
         QiaoyueCollapsible.toolBody(
