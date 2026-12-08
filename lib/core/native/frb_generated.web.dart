@@ -8,6 +8,7 @@
 
 import 'api.dart';
 import 'api/doc_api.dart';
+import 'api/net_api.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -26,6 +27,13 @@ abstract class PhaseCoreApiApiImplPlatform
   });
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  RustStreamSink<FfiTurnFrameBatch>
+  dco_decode_StreamSink_ffi_turn_frame_batch_Sse(dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -38,13 +46,37 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiDocPatch dco_decode_box_autoadd_ffi_doc_patch(dynamic raw);
 
   @protected
+  FfiHttpRequest dco_decode_box_autoadd_ffi_http_request(dynamic raw);
+
+  @protected
+  FfiHttpResponse dco_decode_box_autoadd_ffi_http_response(dynamic raw);
+
+  @protected
+  FfiNetError dco_decode_box_autoadd_ffi_net_error(dynamic raw);
+
+  @protected
   FfiRenderBlock dco_decode_box_autoadd_ffi_render_block(dynamic raw);
+
+  @protected
+  FfiTokenUsage dco_decode_box_autoadd_ffi_token_usage(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  BigInt dco_decode_box_autoadd_u_64(dynamic raw);
+
+  @protected
   double dco_decode_f_64(dynamic raw);
+
+  @protected
+  FfiApiProtocol dco_decode_ffi_api_protocol(dynamic raw);
 
   @protected
   FfiBlockKind dco_decode_ffi_block_kind(dynamic raw);
@@ -86,6 +118,18 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiFootnoteEntry dco_decode_ffi_footnote_entry(dynamic raw);
 
   @protected
+  FfiHeaderEntry dco_decode_ffi_header_entry(dynamic raw);
+
+  @protected
+  FfiHttpRequest dco_decode_ffi_http_request(dynamic raw);
+
+  @protected
+  FfiHttpResponse dco_decode_ffi_http_response(dynamic raw);
+
+  @protected
+  FfiHttpResult dco_decode_ffi_http_result(dynamic raw);
+
+  @protected
   FfiInlineKind dco_decode_ffi_inline_kind(dynamic raw);
 
   @protected
@@ -96,6 +140,30 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   FfiMediaKind dco_decode_ffi_media_kind(dynamic raw);
+
+  @protected
+  FfiNetError dco_decode_ffi_net_error(dynamic raw);
+
+  @protected
+  FfiNetErrorCategory dco_decode_ffi_net_error_category(dynamic raw);
+
+  @protected
+  FfiPartKind dco_decode_ffi_part_kind(dynamic raw);
+
+  @protected
+  FfiPoolStats dco_decode_ffi_pool_stats(dynamic raw);
+
+  @protected
+  FfiProtoEvent dco_decode_ffi_proto_event(dynamic raw);
+
+  @protected
+  FfiProtoEventKind dco_decode_ffi_proto_event_kind(dynamic raw);
+
+  @protected
+  FfiProxyConfig dco_decode_ffi_proxy_config(dynamic raw);
+
+  @protected
+  FfiProxyMode dco_decode_ffi_proxy_mode(dynamic raw);
 
   @protected
   FfiRenderBlock dco_decode_ffi_render_block(dynamic raw);
@@ -110,7 +178,16 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiTableRow dco_decode_ffi_table_row(dynamic raw);
 
   @protected
+  FfiTokenUsage dco_decode_ffi_token_usage(dynamic raw);
+
+  @protected
+  FfiTurnFrameBatch dco_decode_ffi_turn_frame_batch(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -134,10 +211,16 @@ abstract class PhaseCoreApiApiImplPlatform
   List<FfiFootnoteEntry> dco_decode_list_ffi_footnote_entry(dynamic raw);
 
   @protected
+  List<FfiHeaderEntry> dco_decode_list_ffi_header_entry(dynamic raw);
+
+  @protected
   List<FfiInlineSpan> dco_decode_list_ffi_inline_span(dynamic raw);
 
   @protected
   List<FfiListItem> dco_decode_list_ffi_list_item(dynamic raw);
+
+  @protected
+  List<FfiProtoEvent> dco_decode_list_ffi_proto_event(dynamic raw);
 
   @protected
   List<FfiRenderBlock> dco_decode_list_ffi_render_block(dynamic raw);
@@ -158,6 +241,9 @@ abstract class PhaseCoreApiApiImplPlatform
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
 
   @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -170,10 +256,31 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiDocPatch? dco_decode_opt_box_autoadd_ffi_doc_patch(dynamic raw);
 
   @protected
+  FfiHttpResponse? dco_decode_opt_box_autoadd_ffi_http_response(dynamic raw);
+
+  @protected
+  FfiNetError? dco_decode_opt_box_autoadd_ffi_net_error(dynamic raw);
+
+  @protected
   FfiRenderBlock? dco_decode_opt_box_autoadd_ffi_render_block(dynamic raw);
 
   @protected
+  FfiTokenUsage? dco_decode_opt_box_autoadd_ffi_token_usage(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  int dco_decode_u_16(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -186,6 +293,13 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<FfiTurnFrameBatch>
+  sse_decode_StreamSink_ffi_turn_frame_batch_Sse(SseDeserializer deserializer);
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -202,15 +316,47 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  FfiHttpRequest sse_decode_box_autoadd_ffi_http_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FfiHttpResponse sse_decode_box_autoadd_ffi_http_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FfiNetError sse_decode_box_autoadd_ffi_net_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FfiRenderBlock sse_decode_box_autoadd_ffi_render_block(
     SseDeserializer deserializer,
   );
 
   @protected
+  FfiTokenUsage sse_decode_box_autoadd_ffi_token_usage(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  FfiApiProtocol sse_decode_ffi_api_protocol(SseDeserializer deserializer);
 
   @protected
   FfiBlockKind sse_decode_ffi_block_kind(SseDeserializer deserializer);
@@ -254,6 +400,18 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiFootnoteEntry sse_decode_ffi_footnote_entry(SseDeserializer deserializer);
 
   @protected
+  FfiHeaderEntry sse_decode_ffi_header_entry(SseDeserializer deserializer);
+
+  @protected
+  FfiHttpRequest sse_decode_ffi_http_request(SseDeserializer deserializer);
+
+  @protected
+  FfiHttpResponse sse_decode_ffi_http_response(SseDeserializer deserializer);
+
+  @protected
+  FfiHttpResult sse_decode_ffi_http_result(SseDeserializer deserializer);
+
+  @protected
   FfiInlineKind sse_decode_ffi_inline_kind(SseDeserializer deserializer);
 
   @protected
@@ -264,6 +422,34 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   FfiMediaKind sse_decode_ffi_media_kind(SseDeserializer deserializer);
+
+  @protected
+  FfiNetError sse_decode_ffi_net_error(SseDeserializer deserializer);
+
+  @protected
+  FfiNetErrorCategory sse_decode_ffi_net_error_category(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FfiPartKind sse_decode_ffi_part_kind(SseDeserializer deserializer);
+
+  @protected
+  FfiPoolStats sse_decode_ffi_pool_stats(SseDeserializer deserializer);
+
+  @protected
+  FfiProtoEvent sse_decode_ffi_proto_event(SseDeserializer deserializer);
+
+  @protected
+  FfiProtoEventKind sse_decode_ffi_proto_event_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FfiProxyConfig sse_decode_ffi_proxy_config(SseDeserializer deserializer);
+
+  @protected
+  FfiProxyMode sse_decode_ffi_proxy_mode(SseDeserializer deserializer);
 
   @protected
   FfiRenderBlock sse_decode_ffi_render_block(SseDeserializer deserializer);
@@ -280,7 +466,18 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiTableRow sse_decode_ffi_table_row(SseDeserializer deserializer);
 
   @protected
+  FfiTokenUsage sse_decode_ffi_token_usage(SseDeserializer deserializer);
+
+  @protected
+  FfiTurnFrameBatch sse_decode_ffi_turn_frame_batch(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -310,12 +507,22 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  List<FfiHeaderEntry> sse_decode_list_ffi_header_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<FfiInlineSpan> sse_decode_list_ffi_inline_span(
     SseDeserializer deserializer,
   );
 
   @protected
   List<FfiListItem> sse_decode_list_ffi_list_item(SseDeserializer deserializer);
+
+  @protected
+  List<FfiProtoEvent> sse_decode_list_ffi_proto_event(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<FfiRenderBlock> sse_decode_list_ffi_render_block(
@@ -342,6 +549,9 @@ abstract class PhaseCoreApiApiImplPlatform
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
 
   @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -356,12 +566,39 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  FfiHttpResponse? sse_decode_opt_box_autoadd_ffi_http_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FfiNetError? sse_decode_opt_box_autoadd_ffi_net_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FfiRenderBlock? sse_decode_opt_box_autoadd_ffi_render_block(
     SseDeserializer deserializer,
   );
 
   @protected
+  FfiTokenUsage? sse_decode_opt_box_autoadd_ffi_token_usage(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -374,6 +611,18 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_ffi_turn_frame_batch_Sse(
+    RustStreamSink<FfiTurnFrameBatch> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
@@ -391,16 +640,58 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  void sse_encode_box_autoadd_ffi_http_request(
+    FfiHttpRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_ffi_http_response(
+    FfiHttpResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_ffi_net_error(
+    FfiNetError self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_ffi_render_block(
     FfiRenderBlock self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_box_autoadd_ffi_token_usage(
+    FfiTokenUsage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_api_protocol(
+    FfiApiProtocol self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_ffi_block_kind(FfiBlockKind self, SseSerializer serializer);
@@ -460,6 +751,27 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  void sse_encode_ffi_header_entry(
+    FfiHeaderEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_http_request(
+    FfiHttpRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_http_response(
+    FfiHttpResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_http_result(FfiHttpResult self, SseSerializer serializer);
+
+  @protected
   void sse_encode_ffi_inline_kind(FfiInlineKind self, SseSerializer serializer);
 
   @protected
@@ -470,6 +782,39 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   void sse_encode_ffi_media_kind(FfiMediaKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_net_error(FfiNetError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_net_error_category(
+    FfiNetErrorCategory self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_part_kind(FfiPartKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_pool_stats(FfiPoolStats self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_proto_event(FfiProtoEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_proto_event_kind(
+    FfiProtoEventKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_proxy_config(
+    FfiProxyConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_proxy_mode(FfiProxyMode self, SseSerializer serializer);
 
   @protected
   void sse_encode_ffi_render_block(
@@ -490,7 +835,19 @@ abstract class PhaseCoreApiApiImplPlatform
   void sse_encode_ffi_table_row(FfiTableRow self, SseSerializer serializer);
 
   @protected
+  void sse_encode_ffi_token_usage(FfiTokenUsage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_turn_frame_batch(
+    FfiTurnFrameBatch self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -532,6 +889,12 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  void sse_encode_list_ffi_header_entry(
+    List<FfiHeaderEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_ffi_inline_span(
     List<FfiInlineSpan> self,
     SseSerializer serializer,
@@ -540,6 +903,12 @@ abstract class PhaseCoreApiApiImplPlatform
   @protected
   void sse_encode_list_ffi_list_item(
     List<FfiListItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ffi_proto_event(
+    List<FfiProtoEvent> self,
     SseSerializer serializer,
   );
 
@@ -580,6 +949,9 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -598,13 +970,46 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_ffi_http_response(
+    FfiHttpResponse? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_ffi_net_error(
+    FfiNetError? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_ffi_render_block(
     FfiRenderBlock? self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_ffi_token_usage(
+    FfiTokenUsage? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

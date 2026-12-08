@@ -5,6 +5,7 @@
 
 import 'api.dart';
 import 'api/doc_api.dart';
+import 'api/net_api.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -70,7 +71,7 @@ class PhaseCoreApi
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 591275497;
+  int get rustContentHash => -145167514;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -112,6 +113,35 @@ abstract class PhaseCoreApiApi extends BaseApi {
     required BigInt sessionId,
     required String text,
     required bool finished,
+  });
+
+  bool crateApiNetApiNetCancelStream({required BigInt streamId});
+
+  FfiTurnFrameBatch crateApiNetApiNetDecodeSseBytes({
+    required FfiApiProtocol protocol,
+    required List<int> bytes,
+  });
+
+  Future<FfiHttpResult> crateApiNetApiNetHttpRequest({
+    required BigInt streamId,
+    required FfiHttpRequest request,
+  });
+
+  void crateApiNetApiNetOnNetworkChanged();
+
+  FfiPoolStats crateApiNetApiNetPoolStats();
+
+  void crateApiNetApiNetSetSystemProxy({
+    String? host,
+    int? port,
+    required List<String> exclusions,
+  });
+
+  Stream<FfiTurnFrameBatch> crateApiNetApiNetStreamChat({
+    required BigInt streamId,
+    required FfiApiProtocol protocol,
+    required FfiHttpRequest request,
+    required BigInt coalesceMs,
   });
 }
 
@@ -394,6 +424,230 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
         argNames: ['sessionId', 'text', 'finished'],
       );
 
+  @override
+  bool crateApiNetApiNetCancelStream({required BigInt streamId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_64(streamId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNetApiNetCancelStreamConstMeta,
+        argValues: [streamId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNetApiNetCancelStreamConstMeta =>
+      const TaskConstMeta(
+        debugName: 'net_cancel_stream',
+        argNames: ['streamId'],
+      );
+
+  @override
+  FfiTurnFrameBatch crateApiNetApiNetDecodeSseBytes({
+    required FfiApiProtocol protocol,
+    required List<int> bytes,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_ffi_api_protocol(protocol, serializer);
+          sse_encode_list_prim_u_8_loose(bytes, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ffi_turn_frame_batch,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNetApiNetDecodeSseBytesConstMeta,
+        argValues: [protocol, bytes],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNetApiNetDecodeSseBytesConstMeta =>
+      const TaskConstMeta(
+        debugName: 'net_decode_sse_bytes',
+        argNames: ['protocol', 'bytes'],
+      );
+
+  @override
+  Future<FfiHttpResult> crateApiNetApiNetHttpRequest({
+    required BigInt streamId,
+    required FfiHttpRequest request,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_64(streamId, serializer);
+          sse_encode_box_autoadd_ffi_http_request(request, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ffi_http_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNetApiNetHttpRequestConstMeta,
+        argValues: [streamId, request],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNetApiNetHttpRequestConstMeta =>
+      const TaskConstMeta(
+        debugName: 'net_http_request',
+        argNames: ['streamId', 'request'],
+      );
+
+  @override
+  void crateApiNetApiNetOnNetworkChanged() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNetApiNetOnNetworkChangedConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNetApiNetOnNetworkChangedConstMeta =>
+      const TaskConstMeta(debugName: 'net_on_network_changed', argNames: []);
+
+  @override
+  FfiPoolStats crateApiNetApiNetPoolStats() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ffi_pool_stats,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNetApiNetPoolStatsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNetApiNetPoolStatsConstMeta =>
+      const TaskConstMeta(debugName: 'net_pool_stats', argNames: []);
+
+  @override
+  void crateApiNetApiNetSetSystemProxy({
+    String? host,
+    int? port,
+    required List<String> exclusions,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_opt_String(host, serializer);
+          sse_encode_opt_box_autoadd_u_16(port, serializer);
+          sse_encode_list_String(exclusions, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNetApiNetSetSystemProxyConstMeta,
+        argValues: [host, port, exclusions],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNetApiNetSetSystemProxyConstMeta =>
+      const TaskConstMeta(
+        debugName: 'net_set_system_proxy',
+        argNames: ['host', 'port', 'exclusions'],
+      );
+
+  @override
+  Stream<FfiTurnFrameBatch> crateApiNetApiNetStreamChat({
+    required BigInt streamId,
+    required FfiApiProtocol protocol,
+    required FfiHttpRequest request,
+    required BigInt coalesceMs,
+  }) {
+    final sink = RustStreamSink<FfiTurnFrameBatch>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_u_64(streamId, serializer);
+            sse_encode_ffi_api_protocol(protocol, serializer);
+            sse_encode_box_autoadd_ffi_http_request(request, serializer);
+            sse_encode_u_64(coalesceMs, serializer);
+            sse_encode_StreamSink_ffi_turn_frame_batch_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 17,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateApiNetApiNetStreamChatConstMeta,
+          argValues: [streamId, protocol, request, coalesceMs, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiNetApiNetStreamChatConstMeta =>
+      const TaskConstMeta(
+        debugName: 'net_stream_chat',
+        argNames: ['streamId', 'protocol', 'request', 'coalesceMs', 'sink'],
+      );
+
+  @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
+
+  @protected
+  RustStreamSink<FfiTurnFrameBatch>
+  dco_decode_StreamSink_ffi_turn_frame_batch_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
   @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -419,9 +673,45 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  FfiHttpRequest dco_decode_box_autoadd_ffi_http_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ffi_http_request(raw);
+  }
+
+  @protected
+  FfiHttpResponse dco_decode_box_autoadd_ffi_http_response(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ffi_http_response(raw);
+  }
+
+  @protected
+  FfiNetError dco_decode_box_autoadd_ffi_net_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ffi_net_error(raw);
+  }
+
+  @protected
   FfiRenderBlock dco_decode_box_autoadd_ffi_render_block(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_ffi_render_block(raw);
+  }
+
+  @protected
+  FfiTokenUsage dco_decode_box_autoadd_ffi_token_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ffi_token_usage(raw);
+  }
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_i_64(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -431,9 +721,21 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  BigInt dco_decode_box_autoadd_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_u_64(raw);
+  }
+
+  @protected
   double dco_decode_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
+  }
+
+  @protected
+  FfiApiProtocol dco_decode_ffi_api_protocol(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FfiApiProtocol.values[raw as int];
   }
 
   @protected
@@ -569,6 +871,63 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  FfiHeaderEntry dco_decode_ffi_header_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return FfiHeaderEntry(
+      name: dco_decode_String(arr[0]),
+      value: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  FfiHttpRequest dco_decode_ffi_http_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return FfiHttpRequest(
+      method: dco_decode_String(arr[0]),
+      url: dco_decode_String(arr[1]),
+      headers: dco_decode_list_ffi_header_entry(arr[2]),
+      body: dco_decode_list_prim_u_8_strict(arr[3]),
+      proxy: dco_decode_ffi_proxy_config(arr[4]),
+      connectTimeoutMs: dco_decode_u_64(arr[5]),
+      firstByteTimeoutMs: dco_decode_u_64(arr[6]),
+      chunkIdleTimeoutMs: dco_decode_u_64(arr[7]),
+      hedge1Ms: dco_decode_opt_box_autoadd_u_64(arr[8]),
+      hedge2Ms: dco_decode_opt_box_autoadd_u_64(arr[9]),
+    );
+  }
+
+  @protected
+  FfiHttpResponse dco_decode_ffi_http_response(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return FfiHttpResponse(
+      status: dco_decode_u_16(arr[0]),
+      headers: dco_decode_list_ffi_header_entry(arr[1]),
+      body: dco_decode_list_prim_u_8_strict(arr[2]),
+    );
+  }
+
+  @protected
+  FfiHttpResult dco_decode_ffi_http_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return FfiHttpResult(
+      response: dco_decode_opt_box_autoadd_ffi_http_response(arr[0]),
+      error: dco_decode_opt_box_autoadd_ffi_net_error(arr[1]),
+    );
+  }
+
+  @protected
   FfiInlineKind dco_decode_ffi_inline_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return FfiInlineKind.values[raw as int];
@@ -611,6 +970,98 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   FfiMediaKind dco_decode_ffi_media_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return FfiMediaKind.values[raw as int];
+  }
+
+  @protected
+  FfiNetError dco_decode_ffi_net_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return FfiNetError(
+      category: dco_decode_ffi_net_error_category(arr[0]),
+      message: dco_decode_String(arr[1]),
+      retryable: dco_decode_bool(arr[2]),
+      retryAfterMs: dco_decode_opt_box_autoadd_u_64(arr[3]),
+      zeroByteConnect: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  FfiNetErrorCategory dco_decode_ffi_net_error_category(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FfiNetErrorCategory.values[raw as int];
+  }
+
+  @protected
+  FfiPartKind dco_decode_ffi_part_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FfiPartKind.values[raw as int];
+  }
+
+  @protected
+  FfiPoolStats dco_decode_ffi_pool_stats(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return FfiPoolStats(
+      poolGeneration: dco_decode_u_64(arr[0]),
+      cachedPools: dco_decode_u_64(arr[1]),
+      totalRequests: dco_decode_u_64(arr[2]),
+      totalDials: dco_decode_u_64(arr[3]),
+      hedgedWins: dco_decode_u_64(arr[4]),
+      evictions: dco_decode_u_64(arr[5]),
+    );
+  }
+
+  @protected
+  FfiProtoEvent dco_decode_ffi_proto_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    return FfiProtoEvent(
+      kind: dco_decode_ffi_proto_event_kind(arr[0]),
+      partId: dco_decode_String(arr[1]),
+      partKind: dco_decode_ffi_part_kind(arr[2]),
+      text: dco_decode_String(arr[3]),
+      callId: dco_decode_opt_String(arr[4]),
+      toolName: dco_decode_opt_String(arr[5]),
+      argumentsFragment: dco_decode_opt_String(arr[6]),
+      providerDataJson: dco_decode_opt_String(arr[7]),
+      usage: dco_decode_opt_box_autoadd_ffi_token_usage(arr[8]),
+      hasVisibleContent: dco_decode_bool(arr[9]),
+      complete: dco_decode_bool(arr[10]),
+      error: dco_decode_opt_box_autoadd_ffi_net_error(arr[11]),
+    );
+  }
+
+  @protected
+  FfiProtoEventKind dco_decode_ffi_proto_event_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FfiProtoEventKind.values[raw as int];
+  }
+
+  @protected
+  FfiProxyConfig dco_decode_ffi_proxy_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return FfiProxyConfig(
+      mode: dco_decode_ffi_proxy_mode(arr[0]),
+      host: dco_decode_opt_String(arr[1]),
+      port: dco_decode_opt_box_autoadd_u_16(arr[2]),
+      username: dco_decode_opt_String(arr[3]),
+      password: dco_decode_opt_String(arr[4]),
+    );
+  }
+
+  @protected
+  FfiProxyMode dco_decode_ffi_proxy_mode(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FfiProxyMode.values[raw as int];
   }
 
   @protected
@@ -684,9 +1135,49 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  FfiTokenUsage dco_decode_ffi_token_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    return FfiTokenUsage(
+      promptTokens: dco_decode_opt_box_autoadd_i_64(arr[0]),
+      uncachedInputTokens: dco_decode_opt_box_autoadd_i_64(arr[1]),
+      cacheReadTokens: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      cacheWriteTokens: dco_decode_opt_box_autoadd_i_64(arr[3]),
+      cacheWrite1HTokens: dco_decode_opt_box_autoadd_i_64(arr[4]),
+      outputTokens: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      reasoningTokens: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      totalTokens: dco_decode_opt_box_autoadd_i_64(arr[7]),
+      derivedMask: dco_decode_u_32(arr[8]),
+      reportedMask: dco_decode_u_32(arr[9]),
+      invalidMask: dco_decode_u_32(arr[10]),
+    );
+  }
+
+  @protected
+  FfiTurnFrameBatch dco_decode_ffi_turn_frame_batch(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return FfiTurnFrameBatch(
+      events: dco_decode_list_ffi_proto_event(arr[0]),
+      isTerminal: dco_decode_bool(arr[1]),
+      transportError: dco_decode_opt_box_autoadd_ffi_net_error(arr[2]),
+    );
+  }
+
+  @protected
   int dco_decode_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
   }
 
   @protected
@@ -732,6 +1223,12 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  List<FfiHeaderEntry> dco_decode_list_ffi_header_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_ffi_header_entry).toList();
+  }
+
+  @protected
   List<FfiInlineSpan> dco_decode_list_ffi_inline_span(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_ffi_inline_span).toList();
@@ -741,6 +1238,12 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   List<FfiListItem> dco_decode_list_ffi_list_item(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_ffi_list_item).toList();
+  }
+
+  @protected
+  List<FfiProtoEvent> dco_decode_list_ffi_proto_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_ffi_proto_event).toList();
   }
 
   @protected
@@ -780,6 +1283,12 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as List<int>;
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -804,15 +1313,57 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  FfiHttpResponse? dco_decode_opt_box_autoadd_ffi_http_response(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_ffi_http_response(raw);
+  }
+
+  @protected
+  FfiNetError? dco_decode_opt_box_autoadd_ffi_net_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_ffi_net_error(raw);
+  }
+
+  @protected
   FfiRenderBlock? dco_decode_opt_box_autoadd_ffi_render_block(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_ffi_render_block(raw);
   }
 
   @protected
+  FfiTokenUsage? dco_decode_opt_box_autoadd_ffi_token_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_ffi_token_usage(raw);
+  }
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_16(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_64(raw);
+  }
+
+  @protected
+  int dco_decode_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -837,6 +1388,20 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   void dco_decode_unit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return;
+  }
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
+  }
+
+  @protected
+  RustStreamSink<FfiTurnFrameBatch>
+  sse_decode_StreamSink_ffi_turn_frame_batch_Sse(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
   }
 
   @protected
@@ -867,11 +1432,55 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  FfiHttpRequest sse_decode_box_autoadd_ffi_http_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ffi_http_request(deserializer));
+  }
+
+  @protected
+  FfiHttpResponse sse_decode_box_autoadd_ffi_http_response(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ffi_http_response(deserializer));
+  }
+
+  @protected
+  FfiNetError sse_decode_box_autoadd_ffi_net_error(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ffi_net_error(deserializer));
+  }
+
+  @protected
   FfiRenderBlock sse_decode_box_autoadd_ffi_render_block(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_ffi_render_block(deserializer));
+  }
+
+  @protected
+  FfiTokenUsage sse_decode_box_autoadd_ffi_token_usage(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ffi_token_usage(deserializer));
+  }
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_16(deserializer));
   }
 
   @protected
@@ -881,9 +1490,22 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_64(deserializer));
+  }
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getFloat64();
+  }
+
+  @protected
+  FfiApiProtocol sse_decode_ffi_api_protocol(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return FfiApiProtocol.values[inner];
   }
 
   @protected
@@ -1025,6 +1647,64 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  FfiHeaderEntry sse_decode_ffi_header_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_value = sse_decode_String(deserializer);
+    return FfiHeaderEntry(name: var_name, value: var_value);
+  }
+
+  @protected
+  FfiHttpRequest sse_decode_ffi_http_request(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_method = sse_decode_String(deserializer);
+    var var_url = sse_decode_String(deserializer);
+    var var_headers = sse_decode_list_ffi_header_entry(deserializer);
+    var var_body = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_proxy = sse_decode_ffi_proxy_config(deserializer);
+    var var_connectTimeoutMs = sse_decode_u_64(deserializer);
+    var var_firstByteTimeoutMs = sse_decode_u_64(deserializer);
+    var var_chunkIdleTimeoutMs = sse_decode_u_64(deserializer);
+    var var_hedge1Ms = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_hedge2Ms = sse_decode_opt_box_autoadd_u_64(deserializer);
+    return FfiHttpRequest(
+      method: var_method,
+      url: var_url,
+      headers: var_headers,
+      body: var_body,
+      proxy: var_proxy,
+      connectTimeoutMs: var_connectTimeoutMs,
+      firstByteTimeoutMs: var_firstByteTimeoutMs,
+      chunkIdleTimeoutMs: var_chunkIdleTimeoutMs,
+      hedge1Ms: var_hedge1Ms,
+      hedge2Ms: var_hedge2Ms,
+    );
+  }
+
+  @protected
+  FfiHttpResponse sse_decode_ffi_http_response(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_status = sse_decode_u_16(deserializer);
+    var var_headers = sse_decode_list_ffi_header_entry(deserializer);
+    var var_body = sse_decode_list_prim_u_8_strict(deserializer);
+    return FfiHttpResponse(
+      status: var_status,
+      headers: var_headers,
+      body: var_body,
+    );
+  }
+
+  @protected
+  FfiHttpResult sse_decode_ffi_http_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_response = sse_decode_opt_box_autoadd_ffi_http_response(
+      deserializer,
+    );
+    var var_error = sse_decode_opt_box_autoadd_ffi_net_error(deserializer);
+    return FfiHttpResult(response: var_response, error: var_error);
+  }
+
+  @protected
   FfiInlineKind sse_decode_ffi_inline_kind(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -1076,6 +1756,122 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return FfiMediaKind.values[inner];
+  }
+
+  @protected
+  FfiNetError sse_decode_ffi_net_error(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_category = sse_decode_ffi_net_error_category(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_retryable = sse_decode_bool(deserializer);
+    var var_retryAfterMs = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_zeroByteConnect = sse_decode_bool(deserializer);
+    return FfiNetError(
+      category: var_category,
+      message: var_message,
+      retryable: var_retryable,
+      retryAfterMs: var_retryAfterMs,
+      zeroByteConnect: var_zeroByteConnect,
+    );
+  }
+
+  @protected
+  FfiNetErrorCategory sse_decode_ffi_net_error_category(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return FfiNetErrorCategory.values[inner];
+  }
+
+  @protected
+  FfiPartKind sse_decode_ffi_part_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return FfiPartKind.values[inner];
+  }
+
+  @protected
+  FfiPoolStats sse_decode_ffi_pool_stats(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_poolGeneration = sse_decode_u_64(deserializer);
+    var var_cachedPools = sse_decode_u_64(deserializer);
+    var var_totalRequests = sse_decode_u_64(deserializer);
+    var var_totalDials = sse_decode_u_64(deserializer);
+    var var_hedgedWins = sse_decode_u_64(deserializer);
+    var var_evictions = sse_decode_u_64(deserializer);
+    return FfiPoolStats(
+      poolGeneration: var_poolGeneration,
+      cachedPools: var_cachedPools,
+      totalRequests: var_totalRequests,
+      totalDials: var_totalDials,
+      hedgedWins: var_hedgedWins,
+      evictions: var_evictions,
+    );
+  }
+
+  @protected
+  FfiProtoEvent sse_decode_ffi_proto_event(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_ffi_proto_event_kind(deserializer);
+    var var_partId = sse_decode_String(deserializer);
+    var var_partKind = sse_decode_ffi_part_kind(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    var var_callId = sse_decode_opt_String(deserializer);
+    var var_toolName = sse_decode_opt_String(deserializer);
+    var var_argumentsFragment = sse_decode_opt_String(deserializer);
+    var var_providerDataJson = sse_decode_opt_String(deserializer);
+    var var_usage = sse_decode_opt_box_autoadd_ffi_token_usage(deserializer);
+    var var_hasVisibleContent = sse_decode_bool(deserializer);
+    var var_complete = sse_decode_bool(deserializer);
+    var var_error = sse_decode_opt_box_autoadd_ffi_net_error(deserializer);
+    return FfiProtoEvent(
+      kind: var_kind,
+      partId: var_partId,
+      partKind: var_partKind,
+      text: var_text,
+      callId: var_callId,
+      toolName: var_toolName,
+      argumentsFragment: var_argumentsFragment,
+      providerDataJson: var_providerDataJson,
+      usage: var_usage,
+      hasVisibleContent: var_hasVisibleContent,
+      complete: var_complete,
+      error: var_error,
+    );
+  }
+
+  @protected
+  FfiProtoEventKind sse_decode_ffi_proto_event_kind(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return FfiProtoEventKind.values[inner];
+  }
+
+  @protected
+  FfiProxyConfig sse_decode_ffi_proxy_config(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_mode = sse_decode_ffi_proxy_mode(deserializer);
+    var var_host = sse_decode_opt_String(deserializer);
+    var var_port = sse_decode_opt_box_autoadd_u_16(deserializer);
+    var var_username = sse_decode_opt_String(deserializer);
+    var var_password = sse_decode_opt_String(deserializer);
+    return FfiProxyConfig(
+      mode: var_mode,
+      host: var_host,
+      port: var_port,
+      username: var_username,
+      password: var_password,
+    );
+  }
+
+  @protected
+  FfiProxyMode sse_decode_ffi_proxy_mode(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return FfiProxyMode.values[inner];
   }
 
   @protected
@@ -1176,9 +1972,61 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  FfiTokenUsage sse_decode_ffi_token_usage(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_promptTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_uncachedInputTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_cacheReadTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_cacheWriteTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_cacheWrite1HTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_outputTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_reasoningTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_totalTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_derivedMask = sse_decode_u_32(deserializer);
+    var var_reportedMask = sse_decode_u_32(deserializer);
+    var var_invalidMask = sse_decode_u_32(deserializer);
+    return FfiTokenUsage(
+      promptTokens: var_promptTokens,
+      uncachedInputTokens: var_uncachedInputTokens,
+      cacheReadTokens: var_cacheReadTokens,
+      cacheWriteTokens: var_cacheWriteTokens,
+      cacheWrite1HTokens: var_cacheWrite1HTokens,
+      outputTokens: var_outputTokens,
+      reasoningTokens: var_reasoningTokens,
+      totalTokens: var_totalTokens,
+      derivedMask: var_derivedMask,
+      reportedMask: var_reportedMask,
+      invalidMask: var_invalidMask,
+    );
+  }
+
+  @protected
+  FfiTurnFrameBatch sse_decode_ffi_turn_frame_batch(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_events = sse_decode_list_ffi_proto_event(deserializer);
+    var var_isTerminal = sse_decode_bool(deserializer);
+    var var_transportError = sse_decode_opt_box_autoadd_ffi_net_error(
+      deserializer,
+    );
+    return FfiTurnFrameBatch(
+      events: var_events,
+      isTerminal: var_isTerminal,
+      transportError: var_transportError,
+    );
+  }
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
   }
 
   @protected
@@ -1276,6 +2124,20 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  List<FfiHeaderEntry> sse_decode_list_ffi_header_entry(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FfiHeaderEntry>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_ffi_header_entry(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<FfiInlineSpan> sse_decode_list_ffi_inline_span(
     SseDeserializer deserializer,
   ) {
@@ -1299,6 +2161,20 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     var ans_ = <FfiListItem>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_ffi_list_item(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FfiProtoEvent> sse_decode_list_ffi_proto_event(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FfiProtoEvent>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_ffi_proto_event(deserializer));
     }
     return ans_;
   }
@@ -1374,6 +2250,13 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -1416,6 +2299,32 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  FfiHttpResponse? sse_decode_opt_box_autoadd_ffi_http_response(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_ffi_http_response(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FfiNetError? sse_decode_opt_box_autoadd_ffi_net_error(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_ffi_net_error(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   FfiRenderBlock? sse_decode_opt_box_autoadd_ffi_render_block(
     SseDeserializer deserializer,
   ) {
@@ -1423,6 +2332,41 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_ffi_render_block(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  FfiTokenUsage? sse_decode_opt_box_autoadd_ffi_token_usage(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_ffi_token_usage(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_16(deserializer));
     } else {
       return null;
     }
@@ -1437,6 +2381,23 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     } else {
       return null;
     }
+  }
+
+  @protected
+  BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint16();
   }
 
   @protected
@@ -1460,6 +2421,32 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   @protected
   void sse_decode_unit(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_StreamSink_ffi_turn_frame_batch_Sse(
+    RustStreamSink<FfiTurnFrameBatch> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ffi_turn_frame_batch,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
   }
 
   @protected
@@ -1490,6 +2477,33 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  void sse_encode_box_autoadd_ffi_http_request(
+    FfiHttpRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ffi_http_request(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_ffi_http_response(
+    FfiHttpResponse self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ffi_http_response(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_ffi_net_error(
+    FfiNetError self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ffi_net_error(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_ffi_render_block(
     FfiRenderBlock self,
     SseSerializer serializer,
@@ -1499,15 +2513,54 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  void sse_encode_box_autoadd_ffi_token_usage(
+    FfiTokenUsage self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ffi_token_usage(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_16(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self, serializer);
   }
 
   @protected
+  void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self, serializer);
+  }
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putFloat64(self);
+  }
+
+  @protected
+  void sse_encode_ffi_api_protocol(
+    FfiApiProtocol self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -1629,6 +2682,55 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  void sse_encode_ffi_header_entry(
+    FfiHeaderEntry self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.value, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_http_request(
+    FfiHttpRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.method, serializer);
+    sse_encode_String(self.url, serializer);
+    sse_encode_list_ffi_header_entry(self.headers, serializer);
+    sse_encode_list_prim_u_8_strict(self.body, serializer);
+    sse_encode_ffi_proxy_config(self.proxy, serializer);
+    sse_encode_u_64(self.connectTimeoutMs, serializer);
+    sse_encode_u_64(self.firstByteTimeoutMs, serializer);
+    sse_encode_u_64(self.chunkIdleTimeoutMs, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.hedge1Ms, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.hedge2Ms, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_http_response(
+    FfiHttpResponse self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_16(self.status, serializer);
+    sse_encode_list_ffi_header_entry(self.headers, serializer);
+    sse_encode_list_prim_u_8_strict(self.body, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_http_result(
+    FfiHttpResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_ffi_http_response(self.response, serializer);
+    sse_encode_opt_box_autoadd_ffi_net_error(self.error, serializer);
+  }
+
+  @protected
   void sse_encode_ffi_inline_kind(
     FfiInlineKind self,
     SseSerializer serializer,
@@ -1665,6 +2767,90 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
 
   @protected
   void sse_encode_ffi_media_kind(FfiMediaKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_net_error(FfiNetError self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ffi_net_error_category(self.category, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_bool(self.retryable, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.retryAfterMs, serializer);
+    sse_encode_bool(self.zeroByteConnect, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_net_error_category(
+    FfiNetErrorCategory self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_part_kind(FfiPartKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_pool_stats(FfiPoolStats self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self.poolGeneration, serializer);
+    sse_encode_u_64(self.cachedPools, serializer);
+    sse_encode_u_64(self.totalRequests, serializer);
+    sse_encode_u_64(self.totalDials, serializer);
+    sse_encode_u_64(self.hedgedWins, serializer);
+    sse_encode_u_64(self.evictions, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_proto_event(
+    FfiProtoEvent self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ffi_proto_event_kind(self.kind, serializer);
+    sse_encode_String(self.partId, serializer);
+    sse_encode_ffi_part_kind(self.partKind, serializer);
+    sse_encode_String(self.text, serializer);
+    sse_encode_opt_String(self.callId, serializer);
+    sse_encode_opt_String(self.toolName, serializer);
+    sse_encode_opt_String(self.argumentsFragment, serializer);
+    sse_encode_opt_String(self.providerDataJson, serializer);
+    sse_encode_opt_box_autoadd_ffi_token_usage(self.usage, serializer);
+    sse_encode_bool(self.hasVisibleContent, serializer);
+    sse_encode_bool(self.complete, serializer);
+    sse_encode_opt_box_autoadd_ffi_net_error(self.error, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_proto_event_kind(
+    FfiProtoEventKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_proxy_config(
+    FfiProxyConfig self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ffi_proxy_mode(self.mode, serializer);
+    sse_encode_opt_String(self.host, serializer);
+    sse_encode_opt_box_autoadd_u_16(self.port, serializer);
+    sse_encode_opt_String(self.username, serializer);
+    sse_encode_opt_String(self.password, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_proxy_mode(FfiProxyMode self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
   }
@@ -1733,9 +2919,45 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  void sse_encode_ffi_token_usage(
+    FfiTokenUsage self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_i_64(self.promptTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.uncachedInputTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.cacheReadTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.cacheWriteTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.cacheWrite1HTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.outputTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.reasoningTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.totalTokens, serializer);
+    sse_encode_u_32(self.derivedMask, serializer);
+    sse_encode_u_32(self.reportedMask, serializer);
+    sse_encode_u_32(self.invalidMask, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_turn_frame_batch(
+    FfiTurnFrameBatch self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_ffi_proto_event(self.events, serializer);
+    sse_encode_bool(self.isTerminal, serializer);
+    sse_encode_opt_box_autoadd_ffi_net_error(self.transportError, serializer);
+  }
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putInt32(self);
+  }
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
   }
 
   @protected
@@ -1820,6 +3042,18 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  void sse_encode_list_ffi_header_entry(
+    List<FfiHeaderEntry> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_ffi_header_entry(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_ffi_inline_span(
     List<FfiInlineSpan> self,
     SseSerializer serializer,
@@ -1840,6 +3074,18 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_ffi_list_item(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_ffi_proto_event(
+    List<FfiProtoEvent> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_ffi_proto_event(item, serializer);
     }
   }
 
@@ -1912,6 +3158,18 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  void sse_encode_list_prim_u_8_loose(
+    List<int> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint8List(
+      self is Uint8List ? self : Uint8List.fromList(self),
+    );
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -1955,6 +3213,32 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_ffi_http_response(
+    FfiHttpResponse? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_ffi_http_response(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_ffi_net_error(
+    FfiNetError? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_ffi_net_error(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_ffi_render_block(
     FfiRenderBlock? self,
     SseSerializer serializer,
@@ -1968,6 +3252,42 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_ffi_token_usage(
+    FfiTokenUsage? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_ffi_token_usage(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_16(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1975,6 +3295,22 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     if (self != null) {
       sse_encode_box_autoadd_u_32(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint16(self);
   }
 
   @protected

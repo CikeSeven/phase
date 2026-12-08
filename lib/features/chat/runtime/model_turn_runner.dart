@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../../../core/error/failure.dart';
 import '../../../core/error/provider_error.dart';
+import '../../../core/native/phase_net_client.dart';
 import '../../../core/utils/id.dart';
 import '../../../core/utils/logger.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
@@ -136,12 +137,18 @@ class ModelTurnRunner {
   final AiProvider Function(ProviderProfile, String) _buildProvider;
   final ModelRetryPolicy _retryPolicy;
   final ChatContextCoordinator _contexts;
-  static const _flushInterval = Duration(milliseconds: 100);
-  static const _publishInterval = Duration(milliseconds: 50);
+  // 落库降频至 500ms（终态立即落盘），降低流式期 SQLite 加密序列化写入压力；
+  // 界面发布对齐 Rust 16ms 帧合批，悬浮窗活动状态按 120ms 节流推送。
+  static const _flushInterval = Duration(milliseconds: 500);
+  static const _publishInterval = Duration(milliseconds: 16);
+  static const _activityPushInterval = Duration(milliseconds: 120);
+  static const _silentFastRetryDelay = Duration(milliseconds: 500);
   StreamSubscription<ChatChunk>? _subscription;
   Completer<void>? _doneCompleter;
   Timer? _flushTimer;
   Timer? _publishTimer;
+  DateTime? _lastActivityPushAt;
+  TaskPanelPhase? _lastActivityPhase;
   String? _streamingMessageId;
   ProviderError? _streamError;
   bool _acceptingChunks = false;
@@ -310,6 +317,35 @@ class ModelTurnRunner {
       try {
         if (!isCancelled) {
           await _consume(provider, request);
+          // 0 字节建连/首包前失败（网络切换/瞬时丢包）先静默 500ms 快速重连一次，
+          // 复用当前助手消息不刷屏报错、不消耗常规重试配额。
+          if (!isCancelled &&
+              !_stoppedManually &&
+              _liveParts.isEmpty &&
+              _streamError != null &&
+              _streamError!.cause is ZeroByteConnectCause &&
+              (_streamError!.category == ProviderErrorCategory.network ||
+                  _streamError!.category == ProviderErrorCategory.timeout)) {
+            _streamError = null;
+            _responseComplete = false;
+            _execution.updateActivity(
+              run.id,
+              _execution
+                  .activityFor(run.id)
+                  .copyWith(
+                    phase: TaskPanelPhase.waitingModel,
+                    status: '重新连接中…',
+                  ),
+            );
+            await waitForModelRetry(
+              _silentFastRetryDelay,
+              _cancellation,
+              wakeSignal: _execution.resumeWakeStream(),
+            );
+            if (!isCancelled && !_stoppedManually) {
+              await _consume(provider, request, countAttempt: false);
+            }
+          }
         }
       } finally {
         _finishThinking();
@@ -777,17 +813,23 @@ class ModelTurnRunner {
   }
 
   /// 订阅一次请求的事件流，直到结束、出错或被停止。
-  Future<void> _consume(AiProvider provider, ChatRequest request) async {
+  Future<void> _consume(
+    AiProvider provider,
+    ChatRequest request, {
+    bool countAttempt = true,
+  }) async {
     if (isCancelled) return;
-    await _requests.start(
-      _requestId!,
-      onStart: () async {
-        await _runs.countModelAttempt(_run.id);
-      },
-    );
-    if (isCancelled) {
-      await _requests.cancelBeforeStart(_requestId!, undoAttempt: true);
-      return;
+    if (countAttempt) {
+      await _requests.start(
+        _requestId!,
+        onStart: () async {
+          await _runs.countModelAttempt(_run.id);
+        },
+      );
+      if (isCancelled) {
+        await _requests.cancelBeforeStart(_requestId!, undoAttempt: true);
+        return;
+      }
     }
     final done = Completer<void>();
     StreamSubscription<ChatChunk>? subscription;
@@ -1035,7 +1077,7 @@ class ModelTurnRunner {
   }
 
   /// 把累积的流式内容合批发布到界面；定时器停在这里，下一次增量再起。
-  void _publishNow() {
+  void _publishNow({bool forceActivity = false}) {
     _publishTimer = null;
     if (_liveParts.isEmpty) return;
     final streamingTools = _streamingToolCallsFromLive(_liveParts);
@@ -1065,6 +1107,16 @@ class ModelTurnRunner {
       PartKind.toolCall => TaskPanelPhase.preparingTool,
       _ => TaskPanelPhase.waitingModel,
     };
+    final now = DateTime.now();
+    final phaseChanged = _lastActivityPhase != phase;
+    if (!forceActivity &&
+        !phaseChanged &&
+        _lastActivityPushAt != null &&
+        now.difference(_lastActivityPushAt!) < _activityPushInterval) {
+      return;
+    }
+    _lastActivityPushAt = now;
+    _lastActivityPhase = phase;
     final activity = _execution.activityFor(runId);
     final messageId = _streamingMessageId;
     if (messageId == null) return;
@@ -1162,7 +1214,7 @@ class ModelTurnRunner {
   void _publishImmediately() {
     _publishTimer?.cancel();
     _publishTimer = null;
-    _publishNow();
+    _publishNow(forceActivity: true);
   }
 
   void _flushNow() {

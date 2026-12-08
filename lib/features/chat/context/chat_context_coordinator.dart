@@ -55,16 +55,23 @@ class ChatContextCoordinator {
   final AiProvider Function(ProviderProfile, String) buildProvider;
 
   /// 解析「摘要与标题」分派模型；未配置时返回双 null（沿用主模型），失效时返回不可用说明。
-  Future<({SummaryModelTarget? target, String? unavailableNotice})>
+  Future<
+    ({
+      SummaryModelTarget? target,
+      String? unavailableNotice,
+      void Function() dispose,
+    })
+  >
   _resolveSummaryTarget() async {
+    void noop() {}
     final activeSettings = settings;
     final profileRepo = profiles;
     if (activeSettings == null || profileRepo == null) {
-      return (target: null, unavailableNotice: null);
+      return (target: null, unavailableNotice: null, dispose: noop);
     }
     final routing = activeSettings.readModelRouting();
     if (routing.summaryAndTitle == null) {
-      return (target: null, unavailableNotice: null);
+      return (target: null, unavailableNotice: null, dispose: noop);
     }
     final allProfiles = await profileRepo.listProfiles();
     final resolved = resolveModelRole(
@@ -73,13 +80,14 @@ class ChatContextCoordinator {
       profiles: allProfiles,
     );
     if (resolved.isFollowingMain) {
-      return (target: null, unavailableNotice: null);
+      return (target: null, unavailableNotice: null, dispose: noop);
     }
     if (resolved.isUnavailable || resolved.selection == null) {
       return (
         target: null,
         unavailableNotice:
             '摘要指定模型不可用（${resolved.unavailableReason ?? '配置已失效'}），未执行摘要',
+        dispose: noop,
       );
     }
     final routed = resolved.selection!;
@@ -125,6 +133,10 @@ class ChatContextCoordinator {
         },
       ),
       unavailableNotice: null,
+      dispose: () {
+        closeAiProvider(cachedProvider);
+        cachedProvider = null;
+      },
     );
   }
 
@@ -240,12 +252,19 @@ class ChatContextCoordinator {
   Future<ContextBuild> measure(
     PreparedContext prepared,
     RunCancellation cancellation,
-  ) => _preparedBuild(
-    prepared,
-    cancellation,
-    buildProvider(prepared.profile, ''),
-    measureOnly: true,
-  );
+  ) async {
+    final provider = buildProvider(prepared.profile, '');
+    try {
+      return await _preparedBuild(
+        prepared,
+        cancellation,
+        provider,
+        measureOnly: true,
+      );
+    } finally {
+      closeAiProvider(provider);
+    }
+  }
 
   Future<ContextBuild> compact(
     PreparedContext prepared,
@@ -269,6 +288,7 @@ class ChatContextCoordinator {
         summaryUnavailableNotice: summary.unavailableNotice,
       );
     } finally {
+      summary.dispose();
       closeAiProvider(provider);
     }
   }
@@ -288,63 +308,67 @@ class ChatContextCoordinator {
   }) async {
     final config = run.configuration;
     final summary = measureOnly
-        ? (target: null, unavailableNotice: null)
+        ? (target: null, unavailableNotice: null, dispose: () {})
         : await _resolveSummaryTarget();
-    return CompactionCoordinator(
-      summaries: summaries,
-      requests: requests,
-    ).build(
-      conversationId: run.conversationId,
-      runId: run.id,
-      branchHeadId: (await conversations.getThread(run.conversationId))!
-          .currentMessageId!,
-      profile: selection.profile,
-      provider: provider,
-      request: ChatRequest(
-        modelId: selection.model,
-        messages: messages,
-        systemPrompt: contextSystemPrompt(config),
-        tools: tools,
-        reasoningEffort: config.supportsReasoning
-            ? config.modelSelection.reasoningEffort
-            : ReasoningEffort.off,
-        temperature: config.modelSelection.temperature,
-        topP: config.modelSelection.topP,
-        maxOutputTokens: config.modelSelection.maxOutputTokens,
-        extraBody: config.modelSelection.extraBody,
-      ),
-      cancellation: cancellation,
-      protectedIds: {
-        run.inputMessageId,
-        ?messages
-            .where((m) => m.role == ChatRole.user)
-            .lastOrNull
-            ?.sourceMessageId,
-      },
-      canReadHistory: tools.any((tool) => tool.name == 'read_history'),
-      canReadHistoryNow: () async =>
-          tools.any((tool) => tool.name == 'read_history'),
-      reloadMessages: () async {
-        final thread = await conversations.getThread(run.conversationId);
-        return thread == null
-            ? const []
-            : resolve(
-                messages: thread.branch,
-                attachments: attachments,
-                selection: selection,
-                registry: registry,
-              );
-      },
-      contextWindow: config.contextWindow,
-      windowSource: config.resolvedWindowSource,
-      catalogMaxOutputTokens: config.catalogMaxOutputTokens,
-      policy: config.contextPolicy,
-      force: force,
-      measureOnly: measureOnly,
-      summaryTarget: summary.target,
-      summaryUnavailableNotice: summary.unavailableNotice,
-      onSummarizing: onSummarizing,
-    );
+    try {
+      return await CompactionCoordinator(
+        summaries: summaries,
+        requests: requests,
+      ).build(
+        conversationId: run.conversationId,
+        runId: run.id,
+        branchHeadId: (await conversations.getThread(run.conversationId))!
+            .currentMessageId!,
+        profile: selection.profile,
+        provider: provider,
+        request: ChatRequest(
+          modelId: selection.model,
+          messages: messages,
+          systemPrompt: contextSystemPrompt(config),
+          tools: tools,
+          reasoningEffort: config.supportsReasoning
+              ? config.modelSelection.reasoningEffort
+              : ReasoningEffort.off,
+          temperature: config.modelSelection.temperature,
+          topP: config.modelSelection.topP,
+          maxOutputTokens: config.modelSelection.maxOutputTokens,
+          extraBody: config.modelSelection.extraBody,
+        ),
+        cancellation: cancellation,
+        protectedIds: {
+          run.inputMessageId,
+          ?messages
+              .where((m) => m.role == ChatRole.user)
+              .lastOrNull
+              ?.sourceMessageId,
+        },
+        canReadHistory: tools.any((tool) => tool.name == 'read_history'),
+        canReadHistoryNow: () async =>
+            tools.any((tool) => tool.name == 'read_history'),
+        reloadMessages: () async {
+          final thread = await conversations.getThread(run.conversationId);
+          return thread == null
+              ? const []
+              : resolve(
+                  messages: thread.branch,
+                  attachments: attachments,
+                  selection: selection,
+                  registry: registry,
+                );
+        },
+        contextWindow: config.contextWindow,
+        windowSource: config.resolvedWindowSource,
+        catalogMaxOutputTokens: config.catalogMaxOutputTokens,
+        policy: config.contextPolicy,
+        force: force,
+        measureOnly: measureOnly,
+        summaryTarget: summary.target,
+        summaryUnavailableNotice: summary.unavailableNotice,
+        onSummarizing: onSummarizing,
+      );
+    } finally {
+      summary.dispose();
+    }
   }
 
   /// 结果收口后仅刷新展示；不触发摘要、准入或新的 API 请求。
@@ -358,6 +382,7 @@ class ChatContextCoordinator {
     required ChatRunObserver observe,
   }) async {
     if (cancellation.isCancelled) return;
+    AiProvider? tempProvider;
     try {
       final thread = await conversations.getThread(run.conversationId);
       if (thread == null || cancellation.isCancelled) return;
@@ -368,12 +393,13 @@ class ChatContextCoordinator {
         registry: registry,
       );
       if (cancellation.isCancelled) return;
+      tempProvider = buildProvider(selection.profile, '');
       final context = await buildForRun(
         run: run,
         selection: selection,
         registry: registry,
         tools: tools,
-        provider: buildProvider(selection.profile, ''),
+        provider: tempProvider,
         messages: messages,
         attachments: attachments,
         cancellation: cancellation,
@@ -386,6 +412,8 @@ class ChatContextCoordinator {
       rethrow;
     } catch (_) {
       AppLogger.warning('更新上下文占用失败，保留上次显示');
+    } finally {
+      closeAiProvider(tempProvider);
     }
   }
 }

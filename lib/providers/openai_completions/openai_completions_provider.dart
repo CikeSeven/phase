@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import '../../core/native/phase_core.dart';
+import '../../core/native/phase_net_client.dart';
 import '../../data/datasources/remote/dio_client.dart';
 import '../../data/models/api_protocol.dart';
 import '../../data/models/chat_chunk.dart';
@@ -263,8 +265,8 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
       profile,
       apiKey,
       customHeaders,
-      dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
-      dio == null,
+      proxy,
+      dio,
     );
   }
 
@@ -272,19 +274,27 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
     this._profile,
     this._apiKey,
     this._customHeaders,
-    this._dio,
-    this._ownsDio,
+    this._proxy,
+    this._injectedDio,
   );
 
   final ProviderProfile _profile;
   final String _apiKey;
   final Map<String, String> _customHeaders;
-  final Dio _dio;
-  final bool _ownsDio;
+  final ResolvedProxyConfig _proxy;
+  final Dio? _injectedDio;
+  Dio? _fallbackDio;
+
+  bool get _useRustDirect => _injectedDio == null && PhaseCore.isInitialized;
+
+  Dio get _dio =>
+      _injectedDio ??
+      (_fallbackDio ??= createAppDio(baseUrl: _profile.baseUrl, proxy: _proxy));
 
   @override
   void close() {
-    if (_ownsDio) _dio.close(force: true);
+    _fallbackDio?.close(force: true);
+    _fallbackDio = null;
   }
 
   OpenAiCompat get _compat =>
@@ -309,9 +319,20 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
           supportsImages: modelSupportsImages(_profile, request.modelId),
           supportsReasoning: modelSupportsReasoning(_profile, request.modelId),
         );
+    final uri = resolveEndpoint(_profile.baseUrl, 'chat/completions');
+    if (_useRustDirect) {
+      yield* PhaseNetClient.streamChat(
+        protocol: protocol,
+        uri: uri,
+        payload: payload,
+        headers: _headers,
+        proxy: _proxy,
+      );
+      return;
+    }
     yield* postSseStream(
       dio: _dio,
-      uri: resolveEndpoint(_profile.baseUrl, 'chat/completions'),
+      uri: uri,
       payload: payload,
       headers: _headers,
       decode: OpenAiSseDecoder.decode,
@@ -320,9 +341,24 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
 
   @override
   Future<List<ProfileModel>> listModels() async {
+    final uri = resolveEndpoint(_profile.baseUrl, 'models');
+    if (_useRustDirect) {
+      final json = await PhaseNetClient.getJson(
+        uri,
+        headers: _headers,
+        proxy: _proxy,
+      );
+      final data = json?['data'];
+      if (data is! List) return const [];
+      return [
+        for (final item in data)
+          if (item is Map<String, dynamic> && item['id'] is String)
+            ProfileModel(id: item['id'] as String),
+      ];
+    }
     try {
       final response = await _dio.getUri<Map<String, dynamic>>(
-        resolveEndpoint(_profile.baseUrl, 'models'),
+        uri,
         options: Options(headers: _headers),
       );
       final data = response.data?['data'];

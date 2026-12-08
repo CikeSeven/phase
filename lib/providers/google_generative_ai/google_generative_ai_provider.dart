@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
 
+import '../../core/native/phase_core.dart';
+import '../../core/native/phase_net_client.dart';
 import '../../data/datasources/remote/dio_client.dart';
 import '../../data/models/api_protocol.dart';
 import '../../data/models/chat_chunk.dart';
@@ -28,8 +30,8 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
       profile,
       apiKey,
       customHeaders,
-      dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
-      dio == null,
+      proxy,
+      dio,
     );
   }
 
@@ -37,19 +39,27 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
     this._profile,
     this._apiKey,
     this._customHeaders,
-    this._dio,
-    this._ownsDio,
+    this._proxy,
+    this._injectedDio,
   );
 
   final ProviderProfile _profile;
   final String _apiKey;
   final Map<String, String> _customHeaders;
-  final Dio _dio;
-  final bool _ownsDio;
+  final ResolvedProxyConfig _proxy;
+  final Dio? _injectedDio;
+  Dio? _fallbackDio;
+
+  bool get _useRustDirect => _injectedDio == null && PhaseCore.isInitialized;
+
+  Dio get _dio =>
+      _injectedDio ??
+      (_fallbackDio ??= createAppDio(baseUrl: _profile.baseUrl, proxy: _proxy));
 
   @override
   void close() {
-    if (_ownsDio) _dio.close(force: true);
+    _fallbackDio?.close(force: true);
+    _fallbackDio = null;
   }
 
   @override
@@ -63,22 +73,31 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
 
   @override
   Stream<ChatChunk> streamChat(ChatRequest request) async* {
+    final payload =
+        request.preparedPayload ??
+        await buildGooglePayload(
+          request,
+          supportsImages: modelSupportsImages(_profile, request.modelId),
+          supportsReasoning: modelSupportsReasoning(_profile, request.modelId),
+        );
+    final uri = resolveEndpoint(
+      _profile.baseUrl,
+      'v1beta/models/${request.modelId}:streamGenerateContent?alt=sse',
+    );
+    if (_useRustDirect) {
+      yield* PhaseNetClient.streamChat(
+        protocol: protocol,
+        uri: uri,
+        payload: payload,
+        headers: _headers,
+        proxy: _proxy,
+      );
+      return;
+    }
     yield* postSseStream(
       dio: _dio,
-      uri: resolveEndpoint(
-        _profile.baseUrl,
-        'v1beta/models/${request.modelId}:streamGenerateContent?alt=sse',
-      ),
-      payload:
-          request.preparedPayload ??
-          await buildGooglePayload(
-            request,
-            supportsImages: modelSupportsImages(_profile, request.modelId),
-            supportsReasoning: modelSupportsReasoning(
-              _profile,
-              request.modelId,
-            ),
-          ),
+      uri: uri,
+      payload: payload,
       headers: _headers,
       // 协议状态块写入当次模型 id，与后续请求绑定。
       decode: GoogleSseDecoder.decode,
@@ -87,9 +106,30 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
 
   @override
   Future<List<ProfileModel>> listModels() async {
+    final uri = resolveEndpoint(_profile.baseUrl, 'v1beta/models');
+    if (_useRustDirect) {
+      final json = await PhaseNetClient.getJson(
+        uri,
+        headers: _headers,
+        proxy: _proxy,
+      );
+      final models = json?['models'];
+      if (models is! List) return const [];
+      return [
+        for (final item in models)
+          if (item is Map<String, dynamic> && item['name'] is String)
+            ProfileModel(
+              // name 形如 models/gemini-x，调用时只需要 id 部分。
+              id: (item['name'] as String).replaceFirst('models/', ''),
+              displayName: item['displayName'] is String
+                  ? item['displayName'] as String
+                  : null,
+            ),
+      ];
+    }
     try {
       final response = await _dio.getUri<Map<String, dynamic>>(
-        resolveEndpoint(_profile.baseUrl, 'v1beta/models'),
+        uri,
         options: Options(headers: _headers),
       );
       final models = response.data?['models'];
@@ -100,7 +140,6 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
         for (final item in models)
           if (item is Map<String, dynamic> && item['name'] is String)
             ProfileModel(
-              // name 形如 models/gemini-x，调用时只需要 id 部分。
               id: (item['name'] as String).replaceFirst('models/', ''),
               displayName: item['displayName'] is String
                   ? item['displayName'] as String

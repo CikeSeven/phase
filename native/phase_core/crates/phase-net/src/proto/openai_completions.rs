@@ -1,0 +1,249 @@
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+
+use crate::error::map_protocol_error;
+use crate::proto::part_assembler::PartAssembler;
+use crate::proto::{ApiProtocol, ProtoEvent, ProtocolStreamDecoder};
+use crate::think_tag::ThinkTagSplitter;
+use crate::usage::UsageDecoder;
+
+/// OpenAI Chat Completions SSE stream decoder with exact parity to
+/// `lib/providers/openai_completions/sse_decoder.dart`.
+pub struct OpenAiCompletionsDecoder {
+    parts: PartAssembler,
+    think: ThinkTagSplitter,
+    usage_decoder: UsageDecoder,
+    details: BTreeMap<i64, Map<String, Value>>,
+    terminated: bool,
+    finished: bool,
+    normal_finish: Option<bool>,
+}
+
+impl Default for OpenAiCompletionsDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OpenAiCompletionsDecoder {
+    pub fn new() -> Self {
+        Self {
+            parts: PartAssembler::new(),
+            think: ThinkTagSplitter::new(),
+            usage_decoder: UsageDecoder::new(ApiProtocol::OpenaiCompletions),
+            details: BTreeMap::new(),
+            terminated: false,
+            finished: false,
+            normal_finish: None,
+        }
+    }
+
+    fn finish_with(&mut self, complete: Option<bool>) -> Vec<ProtoEvent> {
+        if self.is_done() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let (tail_content, tail_reasoning) = self.think.flush();
+        if !tail_reasoning.is_empty() {
+            self.parts.reasoning(0, &tail_reasoning, None, &mut out);
+        }
+        if !tail_content.is_empty() {
+            self.parts.text(0, &tail_content, &mut out);
+        }
+        self.finished = true;
+        let resolved_complete = complete.unwrap_or(self.normal_finish == Some(true));
+        self.parts.finish(None, resolved_complete, &mut out);
+        out
+    }
+
+    fn parse_choice(&mut self, choice: &Map<String, Value>, out: &mut Vec<ProtoEvent>) {
+        if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+            self.normal_finish = Some(matches!(reason, "stop" | "tool_calls" | "function_call"));
+        }
+        let Some(delta) = choice.get("delta").and_then(Value::as_object) else {
+            return;
+        };
+
+        if let Some((text, provider_data)) = self.parse_reasoning(delta) {
+            self.parts.reasoning(0, &text, provider_data, out);
+        }
+
+        if let Some(content) = delta.get("content").and_then(Value::as_str) {
+            if !content.is_empty() {
+                let (c, r) = self.think.push(content);
+                if !r.is_empty() {
+                    self.parts.reasoning(0, &r, None, out);
+                }
+                if !c.is_empty() {
+                    self.parts.text(0, &c, out);
+                }
+            }
+        }
+
+        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+            for call in calls {
+                let Some(call_obj) = call.as_object() else {
+                    continue;
+                };
+                let index = call_obj
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let call_id = call_obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+                let func = call_obj.get("function").and_then(Value::as_object);
+                let tool_name = func
+                    .and_then(|f| f.get("name"))
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+                let arguments_fragment = func
+                    .and_then(|f| f.get("arguments"))
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+                self.parts
+                    .tool_call(index, call_id, tool_name, arguments_fragment, None, out);
+            }
+        }
+    }
+
+    fn parse_reasoning(
+        &mut self,
+        delta: &Map<String, Value>,
+    ) -> Option<(String, Option<Map<String, Value>>)> {
+        for field in ["reasoning_content", "reasoning", "reasoning_text"] {
+            if let Some(text) = delta.get(field).and_then(Value::as_str) {
+                if !text.is_empty() {
+                    let mut pd = Map::new();
+                    pd.insert("field".to_string(), Value::String(field.to_string()));
+                    return Some((text.to_string(), Some(pd)));
+                }
+            }
+        }
+        let details = delta.get("reasoning_details").and_then(Value::as_array)?;
+        self.accumulate_details(details);
+        let mut reasoning = String::new();
+        for detail in details {
+            let Some(obj) = detail.as_object() else {
+                continue;
+            };
+            match obj.get("type").and_then(Value::as_str) {
+                Some("reasoning.text") => {
+                    if let Some(text) = obj.get("text").and_then(Value::as_str) {
+                        reasoning.push_str(text);
+                    }
+                }
+                Some("reasoning.summary") => {
+                    if let Some(summary) = obj.get("summary").and_then(Value::as_str) {
+                        reasoning.push_str(summary);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if reasoning.is_empty() && self.details.is_empty() {
+            return None;
+        }
+        let ordered: Vec<Value> = self
+            .details
+            .values()
+            .cloned()
+            .map(Value::Object)
+            .collect();
+        let mut pd = Map::new();
+        pd.insert("details".to_string(), Value::Array(ordered));
+        Some((reasoning, Some(pd)))
+    }
+
+    fn accumulate_details(&mut self, details: &[Value]) {
+        for detail in details {
+            let Some(entry) = detail.as_object() else {
+                continue;
+            };
+            let key = entry
+                .get("index")
+                .and_then(Value::as_i64)
+                .unwrap_or(self.details.len() as i64);
+            let Some(existing) = self.details.get_mut(&key) else {
+                self.details.insert(key, entry.clone());
+                continue;
+            };
+            for field in ["text", "summary", "data"] {
+                if let Some(fragment) = entry.get(field).and_then(Value::as_str) {
+                    if fragment.is_empty() {
+                        continue;
+                    }
+                    let next = match existing.get(field).and_then(Value::as_str) {
+                        Some(cur) => format!("{cur}{fragment}"),
+                        None => fragment.to_string(),
+                    };
+                    existing.insert(field.to_string(), Value::String(next));
+                }
+            }
+            for field in ["type", "id", "signature"] {
+                if let Some(val) = entry.get(field) {
+                    if !val.is_null() {
+                        existing.insert(field.to_string(), val.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl ProtocolStreamDecoder for OpenAiCompletionsDecoder {
+    fn is_done(&self) -> bool {
+        self.terminated || self.finished
+    }
+
+    fn parse(&mut self, payload: &str) -> Vec<ProtoEvent> {
+        if self.is_done() {
+            return Vec::new();
+        }
+        let data = payload.trim();
+        if data.is_empty() {
+            return Vec::new();
+        }
+        if data == "[DONE]" {
+            let complete = Some(self.normal_finish.unwrap_or(true));
+            return self.finish_with(complete);
+        }
+        let Ok(decoded) = serde_json::from_str::<Value>(data) else {
+            return Vec::new();
+        };
+        let Some(obj) = decoded.as_object() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Some(model) = obj.get("model").and_then(Value::as_str) {
+            if !model.is_empty() {
+                out.push(ProtoEvent::ResponseModel(model.to_string()));
+            }
+        }
+        if let Some(error) = obj.get("error") {
+            if !error.is_null() {
+                self.terminated = true;
+                out.push(ProtoEvent::ResponseError(map_protocol_error(error)));
+                return out;
+            }
+        }
+        if let Some(usage) = self.usage_decoder.add(obj.get("usage")) {
+            out.push(ProtoEvent::Usage(usage));
+        }
+        if let Some(first_choice) = obj
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_object)
+        {
+            self.parse_choice(first_choice, &mut out);
+        }
+        out
+    }
+
+    fn finish(&mut self) -> Vec<ProtoEvent> {
+        self.finish_with(None)
+    }
+}

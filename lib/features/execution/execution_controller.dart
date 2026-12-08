@@ -4,6 +4,8 @@ import 'dart:io' show Platform;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../core/native/phase_core.dart';
+import '../../../core/native/phase_net_client.dart';
 import '../../../core/utils/logger.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/execution_scope.dart';
@@ -675,7 +677,8 @@ class ExecutionController extends _$ExecutionController {
         unawaited(_receivePanelMessage(event));
       case NativeCapabilities():
         // 能力变更（含切回前台或网络恢复）不授予工具权限，也不自动继续已停止的任务；
-        // 但可唤醒正处于网络/超时退避中的模型重试。
+        // 但立即驱逐底层连接池失效句柄并唤醒正处于网络/超时退避中的模型重试。
+        if (PhaseCore.isInitialized) PhaseNetClient.onNetworkChanged();
         _notifyResumeWake();
         break;
     }

@@ -3,10 +3,6 @@ package app.xiangyue.phase.execution
 import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -32,7 +28,6 @@ class ExecutionService : Service() {
     private val processOwners = linkedMapOf<String, String>()
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var keepAliveJob: Job? = null
     private var activePhaseLabel: String? = null
 
@@ -199,7 +194,6 @@ class ExecutionService : Service() {
         if (runOwners.isEmpty() && processOwners.isEmpty()) {
             activePhaseLabel = null
             stopKeepAliveLoop()
-            unregisterNetworkMonitor()
             if (startId != null) {
                 stopSafelyIfIdle(startId)
             } else {
@@ -214,7 +208,6 @@ class ExecutionService : Service() {
 
     private fun updateForeground() {
         acquireLocks()
-        registerNetworkMonitor()
         startKeepAliveLoop()
         val value = notification()
         if (Build.VERSION.SDK_INT >= 34) {
@@ -273,32 +266,8 @@ class ExecutionService : Service() {
         keepAliveJob = null
     }
 
-    private fun registerNetworkMonitor() {
-        if (networkCallback != null) return
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                runtime.coordinator.networkChanged()
-            }
-        }
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        val registered = runCatching { cm.registerNetworkCallback(request, callback) }.isSuccess
-        if (registered) networkCallback = callback
-    }
-
-    private fun unregisterNetworkMonitor() {
-        val callback = networkCallback ?: return
-        networkCallback = null
-        runCatching {
-            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
-        }
-    }
-
     override fun onDestroy() {
         stopKeepAliveLoop()
-        unregisterNetworkMonitor()
         serviceScope.cancel()
         runtime.processes.serviceStopped(this)
         runtime.coordinator.serviceDestroyed(this, runOwners.keys.toSet())

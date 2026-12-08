@@ -1,4 +1,5 @@
 pub mod doc_api;
+pub mod net_api;
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn core_version() -> String {
