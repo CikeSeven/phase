@@ -1622,7 +1622,8 @@ void main() {
           expect(find.byType(ToolScreenshotPreview), findsNothing);
           expect(tester.getSize(find.byType(ToolCard)).height, lessThan(48.0));
 
-          // 5) 异常/边界：非截图类 browser snapshot 仍按 108dp 窗口预览限高，失败截图正常展示错误横幅。
+          // 5) 异常/边界：browser snapshot 在 windowPreview 改由面板内部限高 96dp（不套外层 108dp 裁切，钉住时扩至 220dp），
+          // 无截图产物的非浏览器工具仍保留外层 108dp 窗口预览限高，失败截图正常展示错误横幅。
           final snapshotRecord = ToolCallRecord(
             id: 'tc-browser-snap-$dark',
             runId: 'run-img',
@@ -1648,6 +1649,70 @@ void main() {
             wrap(
               ToolCard(
                 record: snapshotRecord,
+                displayMode: ToolCardDisplayMode.windowPreview,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(
+              of: find.byType(ToolCard),
+              matching: find.byType(AnimatedMaxHeightBox),
+            ),
+            findsNothing,
+          );
+          final snapshotScrollFinder = find.byKey(
+            ValueKey('tool-result-${snapshotRecord.id}'),
+          );
+          expect(
+            tester.getSize(snapshotScrollFinder).height,
+            lessThanOrEqualTo(96.0 + 0.5),
+          );
+          expect(
+            tester.widget<SingleChildScrollView>(snapshotScrollFinder).physics,
+            isA<NeverScrollableScrollPhysics>(),
+          );
+
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: snapshotRecord,
+                displayMode: ToolCardDisplayMode.windowPinned,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester.getSize(snapshotScrollFinder).height,
+            greaterThan(96.0),
+          );
+          expect(
+            tester.getSize(snapshotScrollFinder).height,
+            lessThanOrEqualTo(220.0 + 0.5),
+          );
+          expect(
+            tester.widget<SingleChildScrollView>(snapshotScrollFinder).physics,
+            isNull,
+          );
+
+          final nonImageGestureRecord = ToolCallRecord(
+            id: 'tc-gesture-no-shot-$dark',
+            runId: 'run-img',
+            assistantMessageId: 'a-img',
+            toolName: 'perform_gestures',
+            arguments: const {'actions': <Object>[]},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: List.generate(20, (i) => '第 $i 步手势执行完成').join('\n'),
+            createdAt: baseTime,
+            startedAt: baseTime,
+            finishedAt: baseTime.add(const Duration(seconds: 1)),
+          );
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: nonImageGestureRecord,
                 displayMode: ToolCardDisplayMode.windowPreview,
               ),
             ),
