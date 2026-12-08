@@ -58,7 +58,6 @@ abstract final class AppMotion {
   static const stitchIn = Duration(milliseconds: 360);
   static const stitchBaseDelay = Duration(milliseconds: 80);
   static const stitchStaggerStep = Duration(milliseconds: 28);
-  static const chipIn = Duration(milliseconds: 420);
   static const tokenFade = Duration(milliseconds: 320);
   static const termLineFade = Duration(milliseconds: 260);
   static const codeLineFade = Duration(milliseconds: 220);

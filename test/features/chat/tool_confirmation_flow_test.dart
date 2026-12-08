@@ -391,10 +391,11 @@ void main() {
     expect(record.decision, ToolDecision.approved);
     expect((await _run(harness)).status, RunStatus.completed);
 
-    // 批准落盘并收口后：过程收进针脚汇总行、产出条展示文件与 +2 −0，点开针脚行后查看工具卡片与 Diff。
+    // 批准落盘并收口后：过程收进针脚汇总行，不渲染独立修改文件列表；点开针脚行后可查看工具卡片与 Diff。
     expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsOneWidget);
-    expect(find.byKey(const ValueKey('turn-outcome-header')), findsOneWidget);
-    expect(find.text('summary.md'), findsOneWidget);
+    expect(find.byKey(const ValueKey('turn-outcome-header')), findsNothing);
+    expect(find.text('改动 1 个文件'), findsNothing);
+    expect(find.text('已改动 1 个文件'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
     await _settle(tester);
     expect(find.byType(ToolCard), findsOneWidget);

@@ -9,7 +9,7 @@ import '../../core/theme/qiaoyue_colors.dart';
 
 /// 丝线节点（结）形态。
 enum QiaoyueKnotKind {
-  /// 无节点，仅延续左侧丝线（正文段落、产出条等）。
+  /// 无节点，仅延续左侧丝线（正文段落等）。
   none,
 
   /// 助手轮次起笔结（进行中 / 已完成，10dp 实心茜圆）。

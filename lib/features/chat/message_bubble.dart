@@ -38,7 +38,7 @@ import 'turn_choreography.dart';
 import 'turn_choreography_providers.dart';
 import 'turn_choreography_scope.dart';
 import 'turn_section_widgets.dart';
-import 'turn_stitch_and_outcome.dart';
+import 'turn_stitch_row.dart';
 import 'user_message_bubble.dart';
 
 /// 判断消息是否包含非空正文文本，不触发整条文本拼接分配。
@@ -407,7 +407,7 @@ Widget _buildActivityGroupWidget({
 
 /// 巧月消息渲染（严格对标「相月消息编排」交互原型）：
 /// - 用户消息：右对齐最大 78% 色块（圆角 12、内边距 10/14），新发送时 420ms 标准弹簧抬升入场；
-/// - 助手消息：无气泡直落画布，左侧 26dp 丝线轨道贯通「抬头 → 针脚汇总 → 改动产出条 →
+/// - 助手消息：无气泡直落画布，左侧 26dp 丝线轨道贯通「抬头 → 针脚汇总 →
 ///   可折展阶段段落（旁白 / 思考三行窗 / 查阅聚合 / 工具卡）→ 最终回答 → 结尾操作栏」。
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
@@ -1155,15 +1155,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
 
     final showCollapseButton =
         _processExpanded && !activeTurn && choreography.hasFoldedSteps;
-    final hasVisibleSteps =
-        (_processExpanded && historySteps.isNotEmpty) ||
-        windowAndEvictingSteps.any((s) => !s.folded);
-    final hasBelowOutcome =
-        hasVisibleSteps ||
-        showCollapseButton ||
-        choreography.hasFinalAnswer ||
-        isError ||
-        showEndActions;
     final hasBelowCollapse =
         choreography.hasFinalAnswer || isError || showEndActions;
     final hasBelowFinalAnswer = isError || showEndActions;
@@ -1231,14 +1222,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               turnHeader,
-              if (choreography.showOutcomeBar)
-                TurnOutcomeBar(
-                  choreography: choreography,
-                  running: activeTurn,
-                  records: records,
-                  animateEntrance: activeTurn,
-                  hasBelow: hasBelowOutcome,
-                ),
               if (historySteps.isNotEmpty)
                 QiaoyueCollapsible.rollingPanel(
                   key: const ValueKey('turn-history-panel'),

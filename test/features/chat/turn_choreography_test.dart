@@ -19,7 +19,7 @@ import 'package:phase/features/chat/streaming_tool_call.dart';
 import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/chat/turn_choreography_providers.dart';
 import 'package:phase/features/chat/turn_section_widgets.dart';
-import 'package:phase/features/chat/turn_stitch_and_outcome.dart';
+import 'package:phase/features/chat/turn_stitch_row.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_diff_view.dart';
 
@@ -67,7 +67,7 @@ void main() {
   }
 
   group('compileTurnChoreography 纯函数编排', () {
-    test('完整多段任务：只读聚类、单次读取、失败后内联思考、产出聚合与针脚总结', () {
+    test('完整多段任务：只读聚类、单次读取、失败后内联思考、去重文件汇总与针脚总结', () {
       final records = <String, ToolCallRecord>{
         // 第 1 段：7 项只读查阅 + 1 条 shell
         'r1': toolRecord(
@@ -227,20 +227,11 @@ void main() {
           .firstWhere((r) => r.toolCallId == 'r_one');
       expect(singleRead.compactWhileRunning, isTrue);
 
-      // 产出文件聚合：scheduler.py 两次编辑合并为 1 条并累加增删行。
-      expect(result.hasOutcomeBar, isTrue);
-      expect(result.showOutcomeBar, isTrue);
-      expect(result.outcomeFiles.map((f) => f.fileName), [
-        'scheduler.py',
-        'config.yaml',
-      ]);
-      expect(result.outcomeFiles.first.toolCallIds, ['e1', 'e3']);
-      expect(result.outcomeFiles.first.added, 2);
-      expect(result.outcomeFiles.first.removed, 1);
-      expect(result.outcomeAddedTotal, 3);
-      expect(result.outcomeRemovedTotal, 1);
+      // 无独立改动产出条时，针脚汇总行与最终回答之间丝线直接贯通。
+      expect(result.stitchBottomLine, QiaoyueLineTone.thread);
+      expect(result.finalAnswerTopLine, QiaoyueLineTone.thread);
 
-      // 针脚包含段间间隔与失败针脚，且带失败恢复说明。
+      // 针脚包含段间间隔与失败针脚，且带失败恢复说明；同文件多次编辑仍按去重文件数统计。
       expect(
         result.foldedStitches.any((s) => s.kind == StitchKind.gap),
         isTrue,
@@ -365,7 +356,6 @@ void main() {
 
       expect(result.hasProcess, isFalse);
       expect(result.hasStitchRow, isFalse);
-      expect(result.hasOutcomeBar, isFalse);
       expect(result.standaloneThinking, hasLength(1));
       expect(result.finalAnswer, '这是直接回答。');
     });
@@ -574,7 +564,7 @@ void main() {
       );
     }
 
-    testWidgets('针脚行展开/收起过程、产出芯片拉起 Diff 底板并可切换文件', (tester) async {
+    testWidgets('针脚行展开/收起过程且不展示独立修改文件列表，展开后可查看工具 Diff', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -647,31 +637,23 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 终态默认折叠：可见针脚行、产出条与最终回答；详细工具行尚未挂载。
+      // 终态默认折叠：可见针脚行与最终回答，不展示独立修改文件列表；详细工具行尚未挂载。
       expect(find.byType(TurnStitchRow), findsOneWidget);
       expect(find.text('工作了 26 秒'), findsOneWidget);
-      expect(find.byType(TurnOutcomeBar), findsOneWidget);
-      expect(find.text('改动 2 个文件'), findsOneWidget);
-      expect(find.text('scheduler.py'), findsOneWidget);
-      expect(find.text('config.yaml'), findsOneWidget);
+      expect(find.textContaining('改 2 个文件'), findsOneWidget);
+      expect(find.byKey(const ValueKey('turn-outcome-header')), findsNothing);
+      expect(find.text('改动 2 个文件'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('outcome-chip-src/scheduler.py')),
+        findsNothing,
+      );
+      expect(find.text('scheduler.py'), findsNothing);
+      expect(find.text('config.yaml'), findsNothing);
       expect(find.text('改动已经完成，时区已修正。', findRichText: true), findsOneWidget);
       expect(find.byType(InspectClusterRow), findsNothing);
       expect(find.byKey(const ValueKey('turn-collapse-process')), findsNothing);
 
-      // 点击产出芯片弹出 Diff 底板，并可切换到第二个文件。
-      await tester.tap(
-        find.byKey(const ValueKey('outcome-chip-src/scheduler.py')),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(ToolDiffView), findsOneWidget);
-      expect(find.textContaining('tz = CST'), findsOneWidget);
-      await tester.tap(find.text('config.yaml').last);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Asia/Shanghai'), findsOneWidget);
-      Navigator.of(tester.element(find.byType(ToolDiffView))).pop();
-      await tester.pumpAndSettle();
-
-      // 点击针脚行展开完整过程，显示查阅聚类与底部「收起过程」按钮。
+      // 点击针脚行展开完整过程，显示查阅聚类、工具卡片与底部「收起过程」按钮。
       await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
       await tester.pumpAndSettle();
       expect(find.byType(InspectClusterRow), findsOneWidget);
@@ -682,17 +664,106 @@ void main() {
         findsOneWidget,
       );
 
+      // 展开历史编辑工具卡片可查看完整 Diff 明细。
+      final editToggle = find.byKey(const ValueKey('tool-toggle-e1'));
+      await tester.ensureVisible(editToggle);
+      await tester.tap(editToggle);
+      await tester.pumpAndSettle();
+      expect(find.byType(ToolDiffView), findsOneWidget);
+      expect(find.textContaining('tz = CST'), findsOneWidget);
+
       // 展开查阅聚类明细。
-      await tester.tap(find.byKey(const ValueKey('cluster-toggle-cluster-r1')));
+      final clusterToggle = find.byKey(
+        const ValueKey('cluster-toggle-cluster-r1'),
+      );
+      await tester.ensureVisible(clusterToggle);
+      await tester.tap(clusterToggle);
       await tester.pumpAndSettle();
       expect(find.text('读取 main.py'), findsOneWidget);
       expect(find.text('列出 src/'), findsOneWidget);
 
       // 点击底部「收起过程」重新折叠全部段落。
-      await tester.tap(find.byKey(const ValueKey('turn-collapse-process')));
+      final collapseBtn = find.byKey(const ValueKey('turn-collapse-process'));
+      await tester.ensureVisible(collapseBtn);
+      await tester.tap(collapseBtn);
       await tester.pumpAndSettle();
       expect(find.byType(InspectClusterRow), findsNothing);
       expect(find.byKey(const ValueKey('turn-collapse-process')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('边界：运行中编辑步骤已收进针脚且深色主题下同样不渲染修改文件列表', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final records = <String, ToolCallRecord>{
+        'e1': toolRecord(
+          id: 'e1',
+          toolName: 'edit_file',
+          arguments: const {
+            'path': 'lib/app.dart',
+            'edits': [
+              {'oldText': 'a = 1\n', 'newText': 'a = 2\n'},
+            ],
+          },
+          result: 'ok',
+        ),
+        's1': toolRecord(
+          id: 's1',
+          toolName: 'shell',
+          arguments: const {'command': 'flutter test'},
+          result: '{"stdout":"ok","stderr":"","exitCode":0}',
+        ),
+        's2': toolRecord(
+          id: 's2',
+          toolName: 'shell',
+          status: ToolCallStatus.executing,
+          arguments: const {'command': 'flutter analyze'},
+        ),
+      };
+
+      final message = ChatMessage(
+        id: 'm-ui-running-edit',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.streaming,
+        modelLabel: '相月',
+        createdAt: baseTime,
+        parts: const [
+          ReasoningPart(publicText: '第一步修改文件。', durationMs: 1000),
+          ToolCallPart(toolCallId: 'e1'),
+          ReasoningPart(publicText: '第二步运行测试。', durationMs: 1000),
+          ToolCallPart(toolCallId: 's1'),
+          ReasoningPart(publicText: '第三步静态分析。', durationMs: 1000),
+          ToolCallPart(toolCallId: 's2'),
+        ],
+      );
+
+      await tester.pumpWidget(
+        wrapApp(
+          MessageBubble(
+            message: message,
+            isRunning: true,
+            windowSize: 4,
+            toolRecordsOverride: records,
+            runTimingOverride: TurnRunTiming(
+              createdAt: baseTime,
+              status: RunStatus.running,
+            ),
+          ),
+          dark: true,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(TurnStitchRow), findsOneWidget);
+      expect(find.byKey(const ValueKey('turn-outcome-header')), findsNothing);
+      expect(find.textContaining('已改动 1 个文件'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('outcome-chip-lib/app.dart')),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
 

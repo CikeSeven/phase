@@ -2,7 +2,7 @@
 ///
 /// 输入：[ChatMessage]、工具执行记录映射、流式工具快照、窗口大小 [windowSize] 与钉住序号 [pinIndex]。
 /// 输出：无副作用的 [TurnChoreography] 视图模型，包含扁平步骤列表、窗口折叠划分、
-/// 针脚序列、产出文件聚合、总结文案与整条丝线轨道着色。
+/// 针脚序列、总结文案与整条丝线轨道着色。
 /// 副作用：无 UI 副作用；使用弱引用 [Expando] 缓存不可变 [ToolCallRecord] 的派生指标以实现高频流式 O(1) 重编。
 library;
 
@@ -13,8 +13,6 @@ import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_source.dart';
-import '../tools/tool_call_display.dart';
-import '../tools/tool_diff.dart';
 import '../tools/tool_presentation.dart';
 import 'live_thinking_window.dart';
 import 'qiaoyue_thread_rail.dart';
@@ -70,25 +68,6 @@ class TurnStitch {
   final int sectionIndex;
 
   bool get isGap => kind == StitchKind.gap;
-}
-
-/// 产出汇总中的单个已改动文件（聚合本轮同一文件的全部 edit/write diff）。
-class TurnOutcomeFile {
-  const TurnOutcomeFile({
-    required this.path,
-    required this.fileName,
-    required this.directory,
-    required this.added,
-    required this.removed,
-    required this.toolCallIds,
-  });
-
-  final String path;
-  final String fileName;
-  final String directory;
-  final int added;
-  final int removed;
-  final List<String> toolCallIds;
 }
 
 /// 查阅聚合行内的子项类别。
@@ -429,16 +408,10 @@ class TurnChoreography {
     required this.foldedStepCount,
     required this.totalStepCount,
     required this.summaryText,
-    required this.outcomeFiles,
-    required this.outcomeAddedTotal,
-    required this.outcomeRemovedTotal,
-    required this.showOutcomeBar,
     required this.standaloneThinking,
     required this.headerBottomLine,
     required this.stitchTopLine,
     required this.stitchBottomLine,
-    this.outcomeTopLine = QiaoyueLineTone.thread,
-    this.outcomeBottomLine = QiaoyueLineTone.thread,
     this.finalAnswerTopLine = QiaoyueLineTone.thread,
     this.finalAnswerBottomLine = QiaoyueLineTone.none,
     this.showLiveCursor = false,
@@ -475,12 +448,6 @@ class TurnChoreography {
   final Duration? totalDuration;
   final String summaryText;
   final String? failureNote;
-  final List<TurnOutcomeFile> outcomeFiles;
-  final int outcomeAddedTotal;
-  final int outcomeRemovedTotal;
-
-  /// 是否在当前时刻展示文件改动产出条（运行中仅在改动已折入针脚或回复完成后出现，避免窗口内状态切换跳高）。
-  final bool showOutcomeBar;
 
   final String? finalAnswer;
   final bool finalAnswerStreaming;
@@ -491,13 +458,10 @@ class TurnChoreography {
   final QiaoyueLineTone headerBottomLine;
   final QiaoyueLineTone stitchTopLine;
   final QiaoyueLineTone stitchBottomLine;
-  final QiaoyueLineTone outcomeTopLine;
-  final QiaoyueLineTone outcomeBottomLine;
   final QiaoyueLineTone finalAnswerTopLine;
   final QiaoyueLineTone finalAnswerBottomLine;
 
   bool get hasStitchRow => hasProcess && foldCount > 0;
-  bool get hasOutcomeBar => outcomeFiles.isNotEmpty;
   bool get hasFinalAnswer =>
       finalAnswer != null && finalAnswer!.trim().isNotEmpty;
   bool get hasFoldedSteps => foldCount > 0;
@@ -715,7 +679,6 @@ TurnChoreography compileTurnChoreography({
   var foldedStepCount = 0;
   var totalStepCount = 0;
   var prevSec = -1;
-  var hasFoldedEdit = false;
 
   for (var i = 0; i < draftSteps.length; i++) {
     final step = draftSteps[i];
@@ -724,12 +687,6 @@ TurnChoreography compileTurnChoreography({
 
     foldedItemCount++;
     foldedStepCount += step.stepCount;
-    if (step is ToolChoreographyRow &&
-        step.record?.status == ToolCallStatus.succeeded &&
-        (step.record!.toolName == 'edit_file' ||
-            step.record!.toolName == 'write_file')) {
-      hasFoldedEdit = true;
-    }
     if (step.stitches.isNotEmpty) {
       if (prevSec >= 0 && step.sectionIndex != prevSec) {
         foldedStitches.add(
@@ -757,23 +714,8 @@ TurnChoreography compileTurnChoreography({
     }
   }
 
-  // 汇总产出文件与增删行数（通过弱引用缓存避免流式阶段重复计算 diff）。
-  final outcomeFiles = _aggregateOutcomeFiles(raw, records);
-  final outcomeAddedTotal = outcomeFiles.fold<int>(0, (s, f) => s + f.added);
-  final outcomeRemovedTotal = outcomeFiles.fold<int>(
-    0,
-    (s, f) => s + f.removed,
-  );
-  // 运行中仅在编辑步骤已收进针脚或回合完成后才展示产出条，保证窗口内工具完成瞬间高度恒定。
-  final showOutcomeBar =
-      outcomeFiles.isNotEmpty && (!streaming || hasFoldedEdit);
-
   // 汇总针脚行底部总结与失败说明。
-  final (:summary, :failureNote) = _summarizeTurn(
-    raw: raw,
-    records: records,
-    outcomeFileCount: outcomeFiles.length,
-  );
+  final (:summary, :failureNote) = _summarizeTurn(raw: raw, records: records);
 
   // 对全部当前可见（未折叠或手动展开）的行统一计算左侧丝线色调。
   final hasStitchRow = foldCount > 0;
@@ -783,7 +725,6 @@ TurnChoreography compileTurnChoreography({
     processExpanded: processExpanded,
     streaming: streaming,
     hasStitchRow: hasStitchRow,
-    showOutcomeBar: showOutcomeBar,
     hasFinalAnswer: hasFinalAnswer,
     isError: isError,
     showEndActions: showEndActions,
@@ -801,18 +742,12 @@ TurnChoreography compileTurnChoreography({
     totalDuration: totalDuration,
     summaryText: summary,
     failureNote: failureNote,
-    outcomeFiles: outcomeFiles,
-    outcomeAddedTotal: outcomeAddedTotal,
-    outcomeRemovedTotal: outcomeRemovedTotal,
-    showOutcomeBar: showOutcomeBar,
     finalAnswer: finalAnswer,
     finalAnswerStreaming: streaming && hasFinalAnswer,
     standaloneThinking: const [],
     headerBottomLine: wired.headerBottom,
     stitchTopLine: wired.stitchTop,
     stitchBottomLine: wired.stitchBottom,
-    outcomeTopLine: wired.outcomeTop,
-    outcomeBottomLine: wired.outcomeBottom,
     finalAnswerTopLine: wired.finalAnswerTop,
     finalAnswerBottomLine: wired.finalAnswerBottom,
   );
@@ -898,10 +833,6 @@ TurnChoreography _compilePureAnswerTurn({
     totalStepCount: 0,
     totalDuration: totalDuration,
     summaryText: '',
-    outcomeFiles: const [],
-    outcomeAddedTotal: 0,
-    outcomeRemovedTotal: 0,
-    showOutcomeBar: false,
     finalAnswer: finalAnswer,
     finalAnswerStreaming: streaming && hasFinalAnswer,
     standaloneThinking: standalone,
@@ -1182,8 +1113,6 @@ class _RailNode {
   QiaoyueLineTone headerBottom,
   QiaoyueLineTone stitchTop,
   QiaoyueLineTone stitchBottom,
-  QiaoyueLineTone outcomeTop,
-  QiaoyueLineTone outcomeBottom,
   QiaoyueLineTone finalAnswerTop,
   QiaoyueLineTone finalAnswerBottom,
 })
@@ -1193,7 +1122,6 @@ _wireVisibleRails({
   required bool processExpanded,
   required bool streaming,
   required bool hasStitchRow,
-  required bool showOutcomeBar,
   required bool hasFinalAnswer,
   required bool isError,
   required bool showEndActions,
@@ -1206,12 +1134,6 @@ _wireVisibleRails({
   if (hasStitchRow) {
     stitchNode = _RailNode(active: false);
     openNodes.add(stitchNode);
-  }
-
-  _RailNode? outcomeNode;
-  if (showOutcomeBar) {
-    outcomeNode = _RailNode(active: false);
-    openNodes.add(outcomeNode);
   }
 
   final stepNodes = <int, _RailNode>{};
@@ -1299,8 +1221,6 @@ _wireVisibleRails({
     headerBottom: headNode.bottom,
     stitchTop: stitchNode?.top ?? QiaoyueLineTone.none,
     stitchBottom: stitchNode?.bottom ?? QiaoyueLineTone.none,
-    outcomeTop: outcomeNode?.top ?? QiaoyueLineTone.thread,
-    outcomeBottom: outcomeNode?.bottom ?? QiaoyueLineTone.none,
     finalAnswerTop: finalNode?.top ?? QiaoyueLineTone.thread,
     finalAnswerBottom: finalNode?.bottom ?? QiaoyueLineTone.none,
   );
@@ -1412,19 +1332,12 @@ String _inspectLabel(
   };
 }
 
-/// 不可变 [ToolCallRecord] 的派生指标缓存（弱引用，避免流式帧重复解析 JSON / 计算 Myers diff）。
+/// 不可变 [ToolCallRecord] 的派生指标缓存（弱引用，避免流式帧重复解析 JSON）。
 class _DerivedToolMetrics {
-  _DerivedToolMetrics({
-    required this.isImageRead,
-    required this.inspectMetric,
-    required this.diffAdded,
-    required this.diffRemoved,
-  });
+  _DerivedToolMetrics({required this.isImageRead, required this.inspectMetric});
 
   final bool isImageRead;
   final String? inspectMetric;
-  final int diffAdded;
-  final int diffRemoved;
 }
 
 final Expando<_DerivedToolMetrics> _toolMetricsCache =
@@ -1439,27 +1352,9 @@ _DerivedToolMetrics _derivedMetricsFor(ToolCallRecord record) {
       ? _computeInspectMetric(record)
       : null;
 
-  var added = 0;
-  var removed = 0;
-  if (record.status == ToolCallStatus.succeeded &&
-      (record.toolName == 'edit_file' || record.toolName == 'write_file')) {
-    final diff = ToolCallDisplay.fromRecord(record).diff;
-    if (diff != null) {
-      for (final line in diff) {
-        if (line.kind == ToolDiffKind.added) {
-          added++;
-        } else if (line.kind == ToolDiffKind.removed) {
-          removed++;
-        }
-      }
-    }
-  }
-
   final computed = _DerivedToolMetrics(
     isImageRead: isImage,
     inspectMetric: inspectMetric,
-    diffAdded: added,
-    diffRemoved: removed,
   );
   _toolMetricsCache[record] = computed;
   return computed;
@@ -1659,74 +1554,16 @@ String buildClusterSummary(List<InspectClusterItem> items) {
   return parts.isEmpty ? '…' : parts.join(' · ');
 }
 
-List<TurnOutcomeFile> _aggregateOutcomeFiles(
-  List<_RawItem> raw,
-  Map<String, ToolCallRecord> records,
-) {
-  final orderedPaths = <String>[];
-  final acc = <String, _OutcomeAccumulator>{};
-
-  for (final item in raw) {
-    if (item is! _RawTool) continue;
-    final rec = records[item.toolCallId];
-    if (rec == null || rec.status != ToolCallStatus.succeeded) continue;
-    if (rec.toolName != 'edit_file' && rec.toolName != 'write_file') continue;
-    final rawPath = (rec.arguments['path'] as String?)?.trim() ?? '';
-    if (rawPath.isEmpty) continue;
-
-    final metrics = _derivedMetricsFor(rec);
-    final existing = acc[rawPath];
-    if (existing != null) {
-      existing.added += metrics.diffAdded;
-      existing.removed += metrics.diffRemoved;
-      existing.toolCallIds.add(rec.id);
-    } else {
-      orderedPaths.add(rawPath);
-      final split = _splitFilePath(rawPath);
-      acc[rawPath] = _OutcomeAccumulator(
-        path: rawPath,
-        fileName: split.fileName,
-        directory: split.directory,
-        added: metrics.diffAdded,
-        removed: metrics.diffRemoved,
-        toolCallIds: [rec.id],
-      );
-    }
-  }
-
-  return [
-    for (final path in orderedPaths)
-      TurnOutcomeFile(
-        path: acc[path]!.path,
-        fileName: acc[path]!.fileName,
-        directory: acc[path]!.directory,
-        added: acc[path]!.added,
-        removed: acc[path]!.removed,
-        toolCallIds: List.unmodifiable(acc[path]!.toolCallIds),
-      ),
-  ];
-}
-
-({String fileName, String directory}) _splitFilePath(String path) {
-  final normalized = path.replaceAll('\\', '/');
-  final slash = normalized.lastIndexOf('/');
-  if (slash < 0) return (fileName: normalized, directory: '');
-  return (
-    fileName: normalized.substring(slash + 1),
-    directory: normalized.substring(0, slash + 1),
-  );
-}
-
 ({String summary, String? failureNote}) _summarizeTurn({
   required List<_RawItem> raw,
   required Map<String, ToolCallRecord> records,
-  required int outcomeFileCount,
 }) {
   var dirsListed = 0;
   var filesRead = 0;
   var searches = 0;
   var commands = 0;
   var edits = 0;
+  final editedFilePaths = <String>{};
   var webFetches = 0;
   var httpRequests = 0;
   var deviceActions = 0;
@@ -1775,6 +1612,8 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
         commands++;
       case 'edit_file' || 'write_file':
         edits++;
+        final rawPath = (rec.arguments['path'] as String?)?.trim() ?? '';
+        if (rawPath.isNotEmpty) editedFilePaths.add(rawPath);
       case 'web_fetch':
         webFetches++;
       case 'http_request':
@@ -1795,14 +1634,14 @@ List<TurnOutcomeFile> _aggregateOutcomeFiles(
     }
   }
 
+  final editedFileCount = editedFilePaths.isNotEmpty
+      ? editedFilePaths.length
+      : edits;
   final parts = <String>[
     if (dirsListed > 0) '列目录',
     if (filesRead > 0) '读 $filesRead 个文件',
     if (searches > 0) '搜索 $searches 次',
-    if (outcomeFileCount > 0)
-      '改 $outcomeFileCount 个文件'
-    else if (edits > 0)
-      '改 $edits 个文件',
+    if (editedFileCount > 0) '改 $editedFileCount 个文件',
     if (commands > 0) '$commands 条命令',
     if (webFetches > 0) '抓取 $webFetches 个网页',
     if (httpRequests > 0) '$httpRequests 次请求',
@@ -1968,22 +1807,4 @@ class _RawIncompleteTool extends _RawItem {
   const _RawIncompleteTool(this.part, this.ordinal);
   final IncompleteToolCallPart part;
   final int ordinal;
-}
-
-class _OutcomeAccumulator {
-  _OutcomeAccumulator({
-    required this.path,
-    required this.fileName,
-    required this.directory,
-    required this.added,
-    required this.removed,
-    required this.toolCallIds,
-  });
-
-  final String path;
-  final String fileName;
-  final String directory;
-  int added;
-  int removed;
-  final List<String> toolCallIds;
 }
