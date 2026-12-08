@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
@@ -53,8 +52,7 @@ class ToolCodeView extends StatelessWidget {
   final Key? scrollKey;
 
   static TextStyle codeStyle(QiaoyueColors qy) => TextStyle(
-    fontFamily: kGptMarkdownMonoFontFamily,
-    package: kGptMarkdownFontPackage,
+    fontFamily: 'monospace',
     fontFamilyFallback: QiaoyueTypography.monoFallback,
     fontSize: fontSize,
     height: lineHeight / fontSize,
@@ -62,8 +60,7 @@ class ToolCodeView extends StatelessWidget {
   );
 
   static const strut = StrutStyle(
-    fontFamily: kGptMarkdownMonoFontFamily,
-    package: kGptMarkdownFontPackage,
+    fontFamily: 'monospace',
     fontFamilyFallback: QiaoyueTypography.monoFallback,
     fontSize: fontSize,
     height: lineHeight / fontSize,

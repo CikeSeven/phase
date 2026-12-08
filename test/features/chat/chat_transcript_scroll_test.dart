@@ -146,7 +146,7 @@ void main() {
     await pump(history);
     expect(scrollPosition(tester).extentAfter, lessThan(1));
     final lastHistoryBottom = tester
-        .getBottomLeft(find.byKey(const ValueKey('h-29')))
+        .getBottomLeft(find.byKey(const ValueKey('h-29#footer')))
         .dy;
     expect(lastHistoryBottom, closeTo(720 - bottomPadding - AppSpacing.m, 1.5));
 
@@ -174,9 +174,12 @@ void main() {
       tester.getTopLeft(find.byKey(const ValueKey('u-new'))).dy,
       closeTo(expectedTop, 1.5),
     );
-    final replyRect1 = tester.getRect(find.byKey(const ValueKey('a-new')));
-    expect(replyRect1.top, closeTo(userBottom, 1.5));
-    expect(replyRect1.bottom, lessThan(720 - bottomPadding - 180));
+    final replyTop1 = tester.getTopLeft(find.byKey(const ValueKey('a-new'))).dy;
+    final replyBottom1 = tester
+        .getBottomLeft(find.byKey(const ValueKey('a-new#footer')))
+        .dy;
+    expect(replyTop1, closeTo(userBottom, 1.5));
+    expect(replyBottom1, lessThan(720 - bottomPadding - 180));
 
     // AI 继续增长但仍未超出一屏：用户消息仍锚定在顶部，AI 向下自然消耗留白。
     final replyMedium = replyShort.copyWith(
@@ -192,8 +195,8 @@ void main() {
       closeTo(expectedTop, 1.5),
     );
     expect(
-      tester.getRect(find.byKey(const ValueKey('a-new'))).bottom,
-      greaterThan(replyRect1.bottom),
+      tester.getBottomLeft(find.byKey(const ValueKey('a-new#footer'))).dy,
+      greaterThan(replyBottom1),
     );
 
     // AI 输出超过一屏：留白收尽并贴底跟随最新输出，用户消息自然滑出顶栏上方。
@@ -210,7 +213,7 @@ void main() {
     await pump([...history, userNew, replyLong], isGenerating: true);
     expect(scrollPosition(tester).extentAfter, lessThan(1));
     expect(
-      tester.getRect(find.byKey(const ValueKey('a-new'))).bottom,
+      tester.getBottomLeft(find.byKey(const ValueKey('a-new#footer'))).dy,
       closeTo(720 - bottomPadding - AppSpacing.m, 1.5),
     );
 

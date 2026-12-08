@@ -1,530 +1,214 @@
+import 'dart:collection';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
-import 'package:re_highlight/languages/bash.dart';
-import 'package:re_highlight/languages/c.dart';
-import 'package:re_highlight/languages/cpp.dart';
-import 'package:re_highlight/languages/csharp.dart';
-import 'package:re_highlight/languages/css.dart';
-import 'package:re_highlight/languages/dart.dart';
-import 'package:re_highlight/languages/diff.dart';
-import 'package:re_highlight/languages/dockerfile.dart';
-import 'package:re_highlight/languages/go.dart';
-import 'package:re_highlight/languages/ini.dart';
-import 'package:re_highlight/languages/java.dart';
-import 'package:re_highlight/languages/javascript.dart';
-import 'package:re_highlight/languages/json.dart';
-import 'package:re_highlight/languages/kotlin.dart';
-import 'package:re_highlight/languages/less.dart';
-import 'package:re_highlight/languages/lua.dart';
-import 'package:re_highlight/languages/makefile.dart';
-import 'package:re_highlight/languages/markdown.dart';
-import 'package:re_highlight/languages/pgsql.dart';
-import 'package:re_highlight/languages/php.dart';
-import 'package:re_highlight/languages/powershell.dart';
-import 'package:re_highlight/languages/python.dart';
-import 'package:re_highlight/languages/ruby.dart';
-import 'package:re_highlight/languages/rust.dart';
-import 'package:re_highlight/languages/scss.dart';
-import 'package:re_highlight/languages/shell.dart';
-import 'package:re_highlight/languages/sql.dart';
-import 'package:re_highlight/languages/swift.dart';
-import 'package:re_highlight/languages/typescript.dart';
-import 'package:re_highlight/languages/xml.dart';
-import 'package:re_highlight/languages/yaml.dart';
-import 'package:re_highlight/re_highlight.dart';
 
-import '../../../core/theme/qiaoyue_syntax.dart';
-import '../../../core/utils/logger.dart';
+import '../../core/native/phase_core.dart';
+import '../../core/theme/qiaoyue_syntax.dart';
 
-class _HighlightCacheKey {
-  _HighlightCacheKey(this.language, this.code)
-    : hashCode = Object.hash(language, code.length, code.hashCode);
+/// Parsed syntax highlight output backed by Rust `tree-sitter` UTF-16 flat triples:
+/// `[u16Start, u16End, slotId, ...]`.
+@immutable
+final class CodeHighlightData {
+  const CodeHighlightData({required this.runs});
 
-  final String language;
-  final String code;
+  /// Flat `[start, end, slot, ...]` UTF-16 triples.
+  final Uint32List runs;
 
-  @override
-  final int hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is _HighlightCacheKey &&
-          other.hashCode == hashCode &&
-          other.language == language &&
-          other.code == code;
+  bool get isEmpty => runs.isEmpty;
 }
 
-class _HighlightCacheEntry {
-  const _HighlightCacheEntry(this.result, this.charCount);
-
-  final HighlightResult? result;
-  final int charCount;
-}
-
-class _RenderCacheKey {
-  _RenderCacheKey({
-    required this.result,
-    required this.palette,
-    required this.baseColor,
-    required this.fontSize,
-    required this.fontWeightIndex,
-    required this.height,
-  }) : hashCode = Object.hash(
-         identityHashCode(result),
-         identityHashCode(palette),
-         baseColor,
-         fontSize,
-         fontWeightIndex,
-         height,
-       );
-
-  final HighlightResult result;
-  final QiaoyueSyntaxPalette palette;
-  final int baseColor;
-  final double? fontSize;
-  final int? fontWeightIndex;
-  final double? height;
-
-  @override
-  final int hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is _RenderCacheKey &&
-          other.hashCode == hashCode &&
-          identical(other.result, result) &&
-          identical(other.palette, palette) &&
-          other.baseColor == baseColor &&
-          other.fontSize == fontSize &&
-          other.fontWeightIndex == fontWeightIndex &&
-          other.height == height;
-}
-
+/// Syntax highlighting facade backed by Rust `phase-doc` (`tree-sitter` 20 languages +
+/// fast generic lexer fallback), mapping 1-byte Qiaoyue slots directly to
+/// [QiaoyueSyntaxPalette] with zero FFI cost on theme changes.
 abstract final class ChatCodeHighlighter {
-  /// 单块超过此长度跳过全量词法高亮，保证超长日志/转储不阻塞 UI 线程。
-  static const int _maxHighlightChars = 24000;
+  static const int _maxHighlightChars = 256 * 1024;
+  static const int _maxRenderCacheEntries = 192;
 
-  /// 解析结果 LRU 上限（条目数与总字符数双重约束）。
-  static const int _maxCacheEntries = 160;
-  static const int _maxCacheChars = 600000;
+  static final LinkedHashMap<Object, TextSpan> _renderCache =
+      LinkedHashMap<Object, TextSpan>();
 
-  static final _whitespaceSplit = RegExp(r'\s+');
-  static final _parseCache = <_HighlightCacheKey, _HighlightCacheEntry>{};
-  static int _cachedChars = 0;
-
-  static final _renderCache = <_RenderCacheKey, TextSpan>{};
-  static const int _maxRenderCacheEntries = 160;
-
-  /// 色板均为 const 单例，按身份缓存对应的作用域样式表。
-  static final _themeCache =
-      Map<QiaoyueSyntaxPalette, Map<String, TextStyle>>.identity();
-
-  static final _highlight = Highlight()
-    ..registerLanguages({
-      'bash': langBash,
-      'c': langC,
-      'cpp': langCpp,
-      'csharp': langCsharp,
-      'css': langCss,
-      'dart': langDart,
-      'diff': langDiff,
-      'dockerfile': langDockerfile,
-      'go': langGo,
-      'ini': langIni,
-      'java': langJava,
-      'javascript': langJavascript,
-      'json': langJson,
-      'kotlin': langKotlin,
-      'less': langLess,
-      'lua': langLua,
-      'makefile': langMakefile,
-      'markdown': langMarkdown,
-      'pgsql': langPgsql,
-      'php': langPhp,
-      'powershell': langPowershell,
-      'python': langPython,
-      'ruby': langRuby,
-      'rust': langRust,
-      'scss': langScss,
-      'shell': langShell,
-      'sql': langSql,
-      'swift': langSwift,
-      'typescript': langTypescript,
-      'xml': langXml,
-      'yaml': langYaml,
-    });
-
-  /// 明确的纯文本/日志标识直接跳过词法扫描，避免误触多语言猜测。
-  static const _plainLanguages = <String>{
+  static const Set<String> _plainLanguages = {
+    'plain',
+    'plaintext',
     'text',
     'txt',
-    'plaintext',
-    'plain',
     'log',
     'logs',
+    'csv',
+    'tsv',
     'output',
     'stdout',
     'stderr',
-    'csv',
-    'tsv',
-    'raw',
     'none',
-    'ascii',
+    'raw',
   };
 
-  static const _aliases = <String, String>{
-    'js': 'javascript',
-    'jsx': 'javascript',
-    'mjs': 'javascript',
-    'cjs': 'javascript',
-    'ts': 'typescript',
-    'tsx': 'typescript',
-    'mts': 'typescript',
-    'cts': 'typescript',
-    'py': 'python',
-    'py3': 'python',
-    'python3': 'python',
-    'sh': 'bash',
-    'shell': 'bash',
-    'zsh': 'bash',
-    'bash': 'bash',
-    'env': 'bash',
-    'html': 'xml',
-    'htm': 'xml',
-    'xhtml': 'xml',
-    'svg': 'xml',
-    'xml': 'xml',
-    'yml': 'yaml',
-    'yaml': 'yaml',
-    'md': 'markdown',
-    'markdown': 'markdown',
-    'c++': 'cpp',
-    'cpp': 'cpp',
-    'cc': 'cpp',
-    'cxx': 'cpp',
-    'hpp': 'cpp',
-    'h': 'c',
-    'c': 'c',
-    'c#': 'csharp',
-    'cs': 'csharp',
-    'csharp': 'csharp',
-    'golang': 'go',
-    'go': 'go',
-    'rs': 'rust',
-    'rust': 'rust',
-    'rb': 'ruby',
-    'ruby': 'ruby',
-    'kt': 'kotlin',
-    'kts': 'kotlin',
-    'kotlin': 'kotlin',
-    'json5': 'json',
-    'jsonc': 'json',
-    'json': 'json',
-    'docker': 'dockerfile',
-    'dockerfile': 'dockerfile',
-    'ps1': 'powershell',
-    'pwsh': 'powershell',
-    'powershell': 'powershell',
-    'make': 'makefile',
-    'makefile': 'makefile',
-    'patch': 'diff',
-    'diff': 'diff',
-    'postgres': 'pgsql',
-    'postgresql': 'pgsql',
-    'pgsql': 'pgsql',
-    'mysql': 'sql',
-    'sql': 'sql',
-    'sass': 'scss',
-    'scss': 'scss',
-    'less': 'less',
-    'ini': 'ini',
-    'toml': 'ini',
-    'properties': 'ini',
-    'conf': 'ini',
-    'gradle': 'java',
-    'groovy': 'java',
-    'lock': 'yaml',
-    'mod': 'go',
-    'lua': 'lua',
-    'php': 'php',
-    'dart': 'dart',
-    'java': 'java',
-    'swift': 'swift',
+  static const Map<String, String> _displayNames = {
+    'js': 'JavaScript',
+    'javascript': 'JavaScript',
+    'jsx': 'JSX',
+    'ts': 'TypeScript',
+    'typescript': 'TypeScript',
+    'tsx': 'TSX',
+    'py': 'Python',
+    'python': 'Python',
+    'dart': 'Dart',
+    'rs': 'Rust',
+    'rust': 'Rust',
+    'go': 'Go',
+    'java': 'Java',
+    'kt': 'Kotlin',
+    'kotlin': 'Kotlin',
+    'swift': 'Swift',
+    'c': 'C',
+    'cpp': 'C++',
+    'c++': 'C++',
+    'cs': 'C#',
+    'csharp': 'C#',
+    'sh': 'Shell',
+    'bash': 'Bash',
+    'zsh': 'Zsh',
+    'shell': 'Shell',
+    'json': 'JSON',
+    'yaml': 'YAML',
+    'yml': 'YAML',
+    'toml': 'TOML',
+    'xml': 'XML',
+    'html': 'HTML',
+    'css': 'CSS',
+    'scss': 'SCSS',
+    'sql': 'SQL',
+    'md': 'Markdown',
+    'markdown': 'Markdown',
+    'diff': 'Diff',
+    'dockerfile': 'Dockerfile',
   };
 
   static String formatLanguageName(String language) {
     final trimmed = language.trim();
     if (trimmed.isEmpty) return '代码';
-    final clean = trimmed.toLowerCase().split(_whitespaceSplit).first;
-    switch (clean) {
-      case 'js' || 'javascript':
-        return 'JavaScript';
-      case 'ts' || 'typescript':
-        return 'TypeScript';
-      case 'jsx':
-        return 'JSX';
-      case 'tsx':
-        return 'TSX';
-      case 'py' || 'python' || 'py3' || 'python3':
-        return 'Python';
-      case 'dart':
-        return 'Dart';
-      case 'rs' || 'rust':
-        return 'Rust';
-      case 'go' || 'golang':
-        return 'Go';
-      case 'c':
-        return 'C';
-      case 'cpp' || 'c++' || 'cc' || 'cxx':
-        return 'C++';
-      case 'cs' || 'c#' || 'csharp':
-        return 'C#';
-      case 'java':
-        return 'Java';
-      case 'kt' || 'kotlin' || 'kts':
-        return 'Kotlin';
-      case 'swift':
-        return 'Swift';
-      case 'html' || 'htm':
-        return 'HTML';
-      case 'css':
-        return 'CSS';
-      case 'scss' || 'sass':
-        return 'SCSS';
-      case 'less':
-        return 'Less';
-      case 'json' || 'jsonc' || 'json5':
-        return 'JSON';
-      case 'yaml' || 'yml':
-        return 'YAML';
-      case 'md' || 'markdown':
-        return 'Markdown';
-      case 'sql' || 'mysql':
-        return 'SQL';
-      case 'pgsql' || 'postgres' || 'postgresql':
-        return 'PostgreSQL';
-      case 'sh' || 'bash' || 'shell' || 'zsh':
-        return 'Shell';
-      case 'dockerfile' || 'docker':
-        return 'Dockerfile';
-      case 'xml' || 'svg':
-        return 'XML';
-      case 'php':
-        return 'PHP';
-      case 'rb' || 'ruby':
-        return 'Ruby';
-      case 'lua':
-        return 'Lua';
-      case 'powershell' || 'ps1' || 'pwsh':
-        return 'PowerShell';
-      case 'diff' || 'patch':
-        return 'Diff';
-      case 'makefile' || 'make':
-        return 'Makefile';
-      case 'ini' || 'toml':
-        return 'INI';
-      default:
-        if (clean.isEmpty) return '代码';
-        return clean[0].toUpperCase() + clean.substring(1);
-    }
+    final head = trimmed.split(RegExp(r'\s+')).first;
+    final lower = head.toLowerCase();
+    return _displayNames[lower] ?? head;
   }
 
-  /// O(1) 头部启发式语言识别，替代对全部 31 套词法规则做同步 `highlightAuto`。
-  static String? _guessLanguage(String code) {
-    final trimmed = code.trimLeft();
+  static String? languageForPath(String path) {
+    final trimmed = path.trim();
     if (trimmed.isEmpty) return null;
-    final sample = trimmed.length > 256 ? trimmed.substring(0, 256) : trimmed;
-
-    final first = sample.codeUnitAt(0);
-    if (first == 0x7B || first == 0x5B) {
-      // '{' 或 '['
-      final endTrimmed = code.trimRight();
-      if ((first == 0x7B && endTrimmed.endsWith('}')) ||
-          (first == 0x5B && endTrimmed.endsWith(']'))) {
-        if (sample.contains('"')) return 'json';
-      }
+    if (PhaseCore.isInitialized) {
+      return PhaseCore.doc.languageForPath(trimmed);
     }
-    if (sample.startsWith('diff --git ') ||
-        (sample.startsWith('--- ') && sample.contains('\n+++ '))) {
-      return 'diff';
-    }
-    if (sample.startsWith('#!/') || sample.startsWith(r'$ ')) {
-      return 'bash';
-    }
-    if (first == 0x3C &&
-        (sample.contains('</') ||
-            sample.contains('/>') ||
-            sample.startsWith('<!DOCTYPE') ||
-            sample.startsWith('<?xml'))) {
-      return 'xml';
-    }
-    final upper = sample.length > 32
-        ? sample.substring(0, 32).toUpperCase()
-        : sample.toUpperCase();
-    if (upper.startsWith('SELECT ') ||
-        upper.startsWith('INSERT ') ||
-        upper.startsWith('UPDATE ') ||
-        upper.startsWith('DELETE ') ||
-        upper.startsWith('CREATE TABLE ') ||
-        upper.startsWith('WITH ')) {
-      return 'sql';
-    }
-    if (sample.startsWith('FROM ') && sample.contains('\nRUN ')) {
-      return 'dockerfile';
-    }
-    if (sample.startsWith("import 'package:") ||
-        sample.startsWith("import 'dart:")) {
-      return 'dart';
-    }
-    if (sample.startsWith('def ') && sample.contains(':')) {
-      return 'python';
-    }
-    if (sample.startsWith('package ') && sample.contains('\nfunc ')) {
-      return 'go';
-    }
-    if (sample.startsWith('fn ') && sample.contains('{')) {
-      return 'rust';
-    }
-    return null;
+    return _fallbackLanguageForPath(trimmed);
   }
 
-  /// [cache] 为 false 时既不读也不写解析缓存：流式尾部预览每帧都是新文本，
-  /// 写入只会挤掉聊天代码块的有效缓存。
-  static HighlightResult? parse(
+  static CodeHighlightData? parse(
     String? language,
     String code, {
     bool cache = true,
   }) {
     if (code.isEmpty || code.length > _maxHighlightChars) return null;
-
-    String? resolved;
-    if (language != null && language.isNotEmpty) {
-      final raw = language.trim().toLowerCase().split(_whitespaceSplit).first;
-      if (_plainLanguages.contains(raw)) return null;
-      final candidate = _aliases[raw] ?? raw;
-      if (_highlight.getLanguage(candidate) != null) {
-        resolved = candidate;
-      }
-    }
-    resolved ??= _guessLanguage(code);
-    if (resolved == null) return null;
-
-    final key = _HighlightCacheKey(resolved, code);
-    final cached = cache ? _parseCache.remove(key) : null;
-    if (cached != null) {
-      _parseCache[key] = cached;
-      return cached.result;
-    }
-
-    HighlightResult? result;
-    try {
-      result = _highlight.highlight(code: code, language: resolved);
-    } catch (_) {
-      // 语法着色失败不能阻止阅读；不记录可能包含用户数据的异常和代码。
-      AppLogger.warning('Markdown code highlighting failed.');
+    final trimmedLang = language?.trim();
+    if (trimmedLang != null &&
+        trimmedLang.isNotEmpty &&
+        _plainLanguages.contains(trimmedLang.toLowerCase())) {
       return null;
     }
-
-    if (cache) _putCache(key, result, code.length);
-    return result;
+    if (!PhaseCore.isInitialized) return null;
+    final runs = PhaseCore.doc.highlightCodeSync(
+      (trimmedLang == null || trimmedLang.isEmpty) ? null : trimmedLang,
+      code,
+    );
+    if (runs.isEmpty) return null;
+    return CodeHighlightData(runs: runs);
   }
 
-  static void _putCache(
-    _HighlightCacheKey key,
-    HighlightResult? result,
-    int charCount,
-  ) {
-    _parseCache[key] = _HighlightCacheEntry(result, charCount);
-    _cachedChars += charCount;
-    while (_parseCache.length > _maxCacheEntries ||
-        _cachedChars > _maxCacheChars) {
-      final oldestKey = _parseCache.keys.first;
-      final removed = _parseCache.remove(oldestKey);
-      if (removed != null) _cachedChars -= removed.charCount;
-    }
-  }
-
-  static Map<String, TextStyle> _syntaxTheme(QiaoyueSyntaxPalette palette) =>
-      _themeCache[palette] ??= palette.buildHighlightTheme();
-
-  /// 按文件路径推断高亮语言；无扩展名的常见构建文件单独识别。
-  static String? languageForPath(String path) {
-    final cleanPath = path.split('?').first.split('#').first;
-    final filename = cleanPath.split('/').last.toLowerCase();
-    if (filename.isEmpty) return null;
-    if (filename == 'dockerfile') return 'dockerfile';
-    if (filename == 'makefile' || filename == 'cmakelists.txt') {
-      return 'makefile';
-    }
-    if (filename == '.gitignore' ||
-        filename == '.env' ||
-        filename.startsWith('.env.') ||
-        filename == '.bashrc' ||
-        filename == '.zshrc' ||
-        filename == '.profile') {
-      return 'bash';
-    }
-    final dot = filename.lastIndexOf('.');
-    if (dot == -1 || dot == filename.length - 1) return null;
-    final ext = filename.substring(dot + 1);
-    return switch (ext) {
-      'py' || 'pyw' => 'python',
-      'js' || 'mjs' || 'cjs' || 'jsx' => 'javascript',
-      'ts' || 'mts' || 'cts' || 'tsx' => 'typescript',
-      'yaml' || 'yml' || 'lock' => 'yaml',
-      'sh' || 'bash' || 'zsh' => 'bash',
-      'html' || 'htm' || 'xml' || 'svg' || 'xhtml' || 'plist' => 'xml',
-      'md' || 'markdown' => 'markdown',
-      'gradle' => 'java',
-      'txt' || 'log' || 'csv' || 'tsv' => null,
-      _ => _aliases[ext] ?? ext,
-    };
-  }
-
-  /// 渲染已解析结果；[palette] 缺省按当前主题明暗取素绢 / 墨纸色板，
-  /// 终端等固定深色底的容器显式传入 [QiaoyueSyntaxPalette.terminal]。
+  /// Renders zero-copy Rust UTF-16 highlight triples `[start, end, slot, ...]` into a
+  /// flat [TextSpan] styled with [QiaoyueSyntaxPalette].
   static TextSpan render(
     BuildContext context,
-    HighlightResult? result,
+    CodeHighlightData? result,
     String code,
     TextStyle style, {
     QiaoyueSyntaxPalette? palette,
     bool cache = true,
   }) {
-    if (result == null) return TextSpan(text: code, style: style);
+    if (code.isEmpty || result == null || result.runs.isEmpty) {
+      return TextSpan(text: code, style: style);
+    }
     final resolvedPalette = palette ?? QiaoyueSyntaxPalette.of(context);
-    final renderKey = _RenderCacheKey(
-      result: result,
-      palette: resolvedPalette,
-      baseColor: style.color?.toARGB32() ?? 0,
-      fontSize: style.fontSize,
-      fontWeightIndex: style.fontWeight?.value,
-      height: style.height,
-    );
-    final cached = cache ? _renderCache.remove(renderKey) : null;
-    if (cached != null) {
-      _renderCache[renderKey] = cached;
-      return cached;
+    final cacheKey = cache
+        ? (
+            identityHashCode(result.runs),
+            code.length,
+            resolvedPalette.keyword.toARGB32(),
+            style.fontSize,
+            style.color?.toARGB32(),
+          )
+        : null;
+    if (cacheKey != null) {
+      final hit = _renderCache.remove(cacheKey);
+      if (hit != null) {
+        _renderCache[cacheKey] = hit;
+        return hit;
+      }
     }
 
-    try {
-      final renderer = TextSpanRenderer(style, _syntaxTheme(resolvedPalette));
-      result.render(renderer);
-      final span = renderer.span ?? TextSpan(text: code, style: style);
-      if (!cache) return span;
-      _renderCache[renderKey] = span;
+    final span = renderFromRuns(
+      runs: result.runs,
+      code: code,
+      style: style,
+      palette: resolvedPalette,
+    );
+
+    if (cacheKey != null) {
+      _renderCache[cacheKey] = span;
       if (_renderCache.length > _maxRenderCacheEntries) {
         _renderCache.remove(_renderCache.keys.first);
       }
-      return span;
-    } catch (_) {
-      AppLogger.warning('Code coloring failed.');
-      return TextSpan(text: code, style: style);
     }
+    return span;
   }
 
-  /// 解析并渲染的便捷入口：无法识别语言或超出上限时返回纯文本 span。
+  /// Direct O(N) builder from flat UTF-16 triples — zero regex, zero recursion, zero FFI.
+  static TextSpan renderFromRuns({
+    required Uint32List runs,
+    required String code,
+    required TextStyle style,
+    required QiaoyueSyntaxPalette palette,
+  }) {
+    if (code.isEmpty || runs.isEmpty) {
+      return TextSpan(text: code, style: style);
+    }
+    final slotStyles = _buildSlotStyles(palette);
+    final children = <InlineSpan>[];
+    final codeLen = code.length;
+    var cursor = 0;
+
+    for (var i = 0; i + 2 < runs.length; i += 3) {
+      final start = runs[i];
+      final end = runs[i + 1];
+      final slot = runs[i + 2];
+      if (start < cursor || end <= start || end > codeLen) continue;
+      if (start > cursor) {
+        children.add(TextSpan(text: code.substring(cursor, start)));
+      }
+      final tokenStyle = slot < slotStyles.length ? slotStyles[slot] : null;
+      children.add(
+        TextSpan(text: code.substring(start, end), style: tokenStyle),
+      );
+      cursor = end;
+    }
+
+    if (cursor < codeLen) {
+      children.add(TextSpan(text: code.substring(cursor)));
+    }
+    if (children.isEmpty) {
+      return TextSpan(text: code, style: style);
+    }
+    return TextSpan(style: style, children: children);
+  }
+
   static TextSpan highlight(
     BuildContext context, {
     required String? language,
@@ -532,12 +216,58 @@ abstract final class ChatCodeHighlighter {
     required TextStyle style,
     QiaoyueSyntaxPalette? palette,
     bool cache = true,
-  }) => render(
-    context,
-    parse(language, code, cache: cache),
-    code,
-    style,
-    palette: palette,
-    cache: cache,
-  );
+  }) {
+    final parsed = parse(language, code, cache: cache);
+    return render(context, parsed, code, style, palette: palette, cache: cache);
+  }
+
+  static List<TextStyle?> _buildSlotStyles(QiaoyueSyntaxPalette p) => [
+    null, // 0 = plain
+    TextStyle(color: p.keyword, fontWeight: FontWeight.w600), // 1
+    TextStyle(color: p.function), // 2
+    TextStyle(color: p.type), // 3
+    TextStyle(color: p.string), // 4
+    TextStyle(color: p.number), // 5
+    TextStyle(color: p.command, fontWeight: FontWeight.w600), // 6
+    TextStyle(color: p.meta), // 7
+    TextStyle(color: p.comment, fontStyle: FontStyle.italic), // 8
+    TextStyle(color: p.punctuation), // 9
+    TextStyle(color: p.addition), // 10
+    TextStyle(color: p.deletion), // 11
+  ];
+
+  static String? _fallbackLanguageForPath(String path) {
+    final normalized = path.replaceAll('\\', '/');
+    final base = normalized.split('/').last.toLowerCase();
+    if (base == 'dockerfile' || base.startsWith('dockerfile.')) {
+      return 'dockerfile';
+    }
+    if (base == 'makefile' || base == 'gnumakefile') return 'makefile';
+    final dot = base.lastIndexOf('.');
+    if (dot < 0 || dot == base.length - 1) return null;
+    return switch (base.substring(dot + 1)) {
+      'dart' => 'dart',
+      'kt' || 'kts' => 'kotlin',
+      'java' => 'java',
+      'rs' => 'rust',
+      'py' || 'pyi' => 'python',
+      'js' || 'mjs' || 'cjs' || 'jsx' => 'javascript',
+      'ts' => 'typescript',
+      'tsx' => 'tsx',
+      'json' || 'arb' || 'jsonc' => 'json',
+      'yaml' || 'yml' => 'yaml',
+      'toml' => 'toml',
+      'md' || 'markdown' => 'markdown',
+      'sh' || 'bash' || 'zsh' => 'bash',
+      'c' || 'h' => 'c',
+      'cc' || 'cpp' || 'cxx' || 'hpp' || 'hh' => 'cpp',
+      'go' => 'go',
+      'swift' => 'swift',
+      'sql' => 'sql',
+      'html' || 'htm' || 'xml' || 'svg' => 'html',
+      'css' || 'scss' || 'less' => 'css',
+      'diff' || 'patch' => 'diff',
+      _ => null,
+    };
+  }
 }

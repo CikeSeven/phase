@@ -1,0 +1,22 @@
+[package]
+name = "phase-tools"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+lru.workspace = true
+imara-diff.workspace = true
+ignore = "0.4"
+grep-searcher = "0.1"
+grep-regex = "0.1"
+globset = "0.4"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+tar = "0.4"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+quick-xml = "0.37"
+lopdf = { version = "0.36", default-features = false }
+tiktoken-rs = "0.7"
+base64 = "0.22"

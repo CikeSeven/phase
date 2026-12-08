@@ -1,32 +1,43 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:re_highlight/re_highlight.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/theme/qiaoyue_syntax.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'chat_code_highlighter.dart';
 import 'chat_markdown_scroll_view.dart';
 
+/// Qiaoyue code block widget consuming precomputed Rust UTF-16 `Uint32List` highlights
+/// (or highlighting on-demand via Rust `ChatCodeHighlighter`). Preserves line numbers,
+/// soft-wrap toggle, one-tap copy, HTML preview entrypoint, and 0dp anti-jitter closing.
 class ChatCodeBlock extends StatefulWidget {
   const ChatCodeBlock({
     required this.language,
     required this.code,
     this.closed = true,
+    this.precomputedHighlights,
+    this.metaTitle,
     super.key,
   });
 
   final String language;
   final String code;
   final bool closed;
+
+  /// Optional flat `[u16Start, u16End, slotId, ...]` precomputed by `phase-doc`.
+  final Uint32List? precomputedHighlights;
+
+  /// Optional meta info from fence header (e.g. `title="app.dart"`).
+  final String? metaTitle;
 
   @override
   State<ChatCodeBlock> createState() => _ChatCodeBlockState();
@@ -40,7 +51,7 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
   String _langDisplay = '代码';
   String? _joinedLineNumbers;
   bool _isHtml = false;
-  HighlightResult? _highlight;
+  CodeHighlightData? _highlight;
   TextSpan? _span;
   (Brightness, int, int, int)? _spanThemeKey;
 
@@ -65,7 +76,11 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
     }
     if (oldWidget.code != widget.code ||
         oldWidget.language != widget.language ||
-        oldWidget.closed != widget.closed) {
+        oldWidget.closed != widget.closed ||
+        !identical(
+          oldWidget.precomputedHighlights,
+          widget.precomputedHighlights,
+        )) {
       _parseCode();
     }
   }
@@ -93,9 +108,6 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
     return buffer.toString();
   }
 
-  /// 统一规范化代码正文：闭合态去除末尾单个换行，流式未闭合态同步剥离末尾等待下一行的
-  /// 孤立换行或半截闭合围栏前缀（`` ` `` / `` `` `` / `~` / `~~`），确保行数单调递增、
-  /// 闭合瞬间高度变化严格为 0dp。
   static String _normalizeCode(String raw, {required bool closed}) {
     if (raw.isEmpty) return raw;
     if (closed) {
@@ -115,7 +127,7 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
   static bool _isPartialClosingFence(String trimmed) {
     if (trimmed.isEmpty || trimmed.length > 2) return false;
     final first = trimmed.codeUnitAt(0);
-    if (first != 0x60 && first != 0x7E) return false; // ` or ~
+    if (first != 0x60 && first != 0x7E) return false;
     for (var i = 1; i < trimmed.length; i++) {
       if (trimmed.codeUnitAt(i) != first) return false;
     }
@@ -123,7 +135,10 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
   }
 
   void _parseCode() {
-    final code = _normalizeCode(widget.code, closed: widget.closed);
+    final pre = widget.precomputedHighlights;
+    final code = pre != null
+        ? widget.code
+        : _normalizeCode(widget.code, closed: widget.closed);
     _normalized = code;
     _lineCount = _countLines(code);
     _joinedLineNumbers = _lineCount > _individualLineNumberLimit
@@ -131,9 +146,13 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
         : null;
     _langDisplay = ChatCodeHighlighter.formatLanguageName(widget.language);
     _isHtml = widget.language.trim().toLowerCase() == 'html';
-    _highlight = widget.closed
-        ? ChatCodeHighlighter.parse(widget.language, code)
-        : null;
+    if (pre != null && pre.isNotEmpty) {
+      _highlight = CodeHighlightData(runs: pre);
+    } else if (widget.closed) {
+      _highlight = ChatCodeHighlighter.parse(widget.language, code);
+    } else {
+      _highlight = null;
+    }
     _span = null;
     _spanThemeKey = null;
   }
@@ -153,8 +172,7 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
     );
 
     final codeStyle = TextStyle(
-      fontFamily: kGptMarkdownMonoFontFamily,
-      package: kGptMarkdownFontPackage,
+      fontFamily: 'monospace',
       fontFamilyFallback: QiaoyueTypography.monoFallback,
       fontSize: 12.5,
       height: 19 / 12.5,
@@ -168,12 +186,14 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
       qy.err.toARGB32(),
     );
     if (_span == null || _spanThemeKey != themeKey) {
-      _span = ChatCodeHighlighter.render(
-        context,
-        _highlight,
-        _normalized,
-        codeStyle,
-      );
+      _span = _highlight == null
+          ? TextSpan(text: _normalized, style: codeStyle)
+          : ChatCodeHighlighter.renderFromRuns(
+              runs: _highlight!.runs,
+              code: _normalized,
+              style: codeStyle,
+              palette: QiaoyueSyntaxPalette.of(context),
+            );
       _spanThemeKey = themeKey;
     }
 
@@ -197,95 +217,104 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                _langDisplay,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  height: 18 / 12,
-                                  color: qy.ink2,
-                                  fontWeight: FontWeight.w600,
+                SelectionContainer.disabled(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  widget.metaTitle != null &&
+                                          widget.metaTitle!.isNotEmpty
+                                      ? '$_langDisplay · ${widget.metaTitle}'
+                                      : _langDisplay,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    height: 18 / 12,
+                                    color: qy.ink2,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (_lineCount > 1) ...[
-                              const SizedBox(width: 6),
-                              Text(
-                                '$_lineCount 行',
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  height: 18 / 12,
-                                  color: qy.ink2,
-                                  fontFeatures:
-                                      QiaoyueTypography.tabularFeatures,
+                              if (_lineCount > 1) ...[
+                                const SizedBox(width: 6),
+                                Text(
+                                  '$_lineCount 行',
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    height: 18 / 12,
+                                    color: qy.ink2,
+                                    fontFeatures:
+                                        QiaoyueTypography.tabularFeatures,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                      if (_isHtml)
+                        if (_isHtml)
+                          IconButton(
+                            tooltip: '预览 HTML',
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size.square(36),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: EdgeInsets.zero,
+                            ),
+                            onPressed: _previewOpen ? null : _preview,
+                            icon: Icon(
+                              LucideIcons.eye,
+                              size: 16,
+                              color: qy.ink2,
+                            ),
+                          ),
                         IconButton(
-                          tooltip: '预览 HTML',
+                          tooltip: _wrapLines ? '单行横滚' : '自动折行',
                           style: IconButton.styleFrom(
                             minimumSize: const Size.square(36),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             padding: EdgeInsets.zero,
                           ),
-                          onPressed: _previewOpen ? null : _preview,
-                          icon: Icon(LucideIcons.eye, size: 16, color: qy.ink2),
-                        ),
-                      IconButton(
-                        tooltip: _wrapLines ? '单行横滚' : '自动折行',
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size.square(36),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: EdgeInsets.zero,
-                        ),
-                        onPressed: () =>
-                            setState(() => _wrapLines = !_wrapLines),
-                        icon: Icon(
-                          _wrapLines
-                              ? LucideIcons.alignLeft
-                              : LucideIcons.wrapText,
-                          size: 16,
-                          color: _wrapLines ? qy.accent : qy.ink2,
-                        ),
-                      ),
-                      Semantics(
-                        liveRegion: _copied,
-                        child: IconButton(
-                          tooltip: _copied ? '代码已复制' : '复制代码',
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size.square(36),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            padding: EdgeInsets.zero,
+                          onPressed: () =>
+                              setState(() => _wrapLines = !_wrapLines),
+                          icon: Icon(
+                            _wrapLines
+                                ? LucideIcons.alignLeft
+                                : LucideIcons.wrapText,
+                            size: 16,
+                            color: _wrapLines ? qy.accent : qy.ink2,
                           ),
-                          onPressed: _copy,
-                          icon: ExcludeSemantics(
-                            child: SizedBox.square(
-                              dimension: 16,
-                              child: reduced
-                                  ? copyIcon
-                                  : AnimatedSwitcher(
-                                      duration: AppMotion.effects,
-                                      child: copyIcon,
-                                    ),
+                        ),
+                        Semantics(
+                          liveRegion: _copied,
+                          child: IconButton(
+                            tooltip: _copied ? '代码已复制' : '复制代码',
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size.square(36),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: EdgeInsets.zero,
+                            ),
+                            onPressed: _copy,
+                            icon: ExcludeSemantics(
+                              child: SizedBox.square(
+                                dimension: 16,
+                                child: reduced
+                                    ? copyIcon
+                                    : AnimatedSwitcher(
+                                        duration: AppMotion.effects,
+                                        child: copyIcon,
+                                      ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 const QiaoyueDashedDivider(),
@@ -307,21 +336,24 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (showLineNumbers)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 12),
-                            child: _joinedLineNumbers != null
-                                ? Text(
-                                    _joinedLineNumbers!,
-                                    textAlign: TextAlign.right,
-                                    style: lineNumberStyle,
-                                  )
-                                : Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      for (var i = 1; i <= _lineCount; i++)
-                                        Text('$i', style: lineNumberStyle),
-                                    ],
-                                  ),
+                          SelectionContainer.disabled(
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 12),
+                              child: _joinedLineNumbers != null
+                                  ? Text(
+                                      _joinedLineNumbers!,
+                                      textAlign: TextAlign.right,
+                                      style: lineNumberStyle,
+                                    )
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        for (var i = 1; i <= _lineCount; i++)
+                                          Text('$i', style: lineNumberStyle),
+                                      ],
+                                    ),
+                            ),
                           ),
                         Text.rich(
                           _span!,

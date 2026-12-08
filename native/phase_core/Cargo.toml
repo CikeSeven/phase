@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/phase-doc",
+    "crates/phase-net",
+    "crates/phase-tools",
+    "crates/phase-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+bytes = "1.10"
+tokio = { version = "1.47", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures-util = "0.3"
+zeroize = { version = "1.8", features = ["derive"] }
+thiserror = "2.0"
+lru = "0.16"
+imara-diff = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

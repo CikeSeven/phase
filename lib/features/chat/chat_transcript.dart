@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../../core/native/phase_core.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/app_breathing_dots.dart';
@@ -16,7 +17,6 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
 import 'chat_jump_target.dart';
-import 'chat_markdown_blocks.dart';
 import 'chat_markdown_media.dart';
 import 'chat_retry_message.dart';
 import 'chat_return_to_bottom_button.dart';
@@ -24,6 +24,8 @@ import 'chat_selection_area.dart';
 import 'chat_turn_tail_spacer.dart';
 import 'message_branch_tree.dart';
 import 'message_bubble.dart';
+import 'qiaoyue_thread_rail.dart';
+import 'rendering/block_ir.dart';
 import 'turn_bead_flight.dart';
 import 'turn_choreography.dart';
 import 'turn_choreography_scope.dart';
@@ -33,6 +35,22 @@ class _TranscriptEntry {
 
   final Key key;
   final Widget widget;
+}
+
+class _TranscriptDocState {
+  _TranscriptDocState({
+    this.sessionId,
+    this.lastText = '',
+    this.lastStreaming = false,
+    this.blocks = const [],
+    this.footnotes = const {},
+  });
+
+  int? sessionId;
+  String lastText;
+  bool lastStreaming;
+  List<RenderBlock> blocks;
+  Map<String, FootnoteEntryIR> footnotes;
 }
 
 /// 一条消息的虚拟化切片缓存项：记录生成它时的输入，用于判断能否复用。
@@ -223,9 +241,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
   final _processAnchorTracker = TurnProcessAnchorTracker();
 
   final _messageCache = <String, _CachedMessageEntries>{};
+  final _docSessions = <String, _TranscriptDocState>{};
   final _knownMessageIds = <String>{};
   final _newlySentUserIds = <String>{};
-  final _sessionLiveMessageIds = <String>{};
   List<_TranscriptEntry> _entries = const [];
   Map<Key, int> _reverseIndices = const {};
   Map<Key, int> _forwardIndices = const {};
@@ -299,13 +317,82 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   void _recordInitialMessageState() {
     for (var i = 0; i < widget.messages.length; i++) {
-      final m = widget.messages[i];
-      _knownMessageIds.add(m.id);
-      if (m.status == MessageStatus.streaming ||
-          (widget.isGenerating && i == widget.messages.length - 1)) {
-        _sessionLiveMessageIds.add(m.id);
+      _knownMessageIds.add(widget.messages[i].id);
+    }
+  }
+
+  void _disposeDocSessions() {
+    if (PhaseCore.isInitialized) {
+      for (final state in _docSessions.values) {
+        final sid = state.sessionId;
+        if (sid != null) {
+          PhaseCore.doc.closeSession(sid);
+        }
       }
     }
+    _docSessions.clear();
+  }
+
+  ({List<RenderBlock> blocks, Map<String, FootnoteEntryIR> footnotes})
+  _resolveDocBlocks(String messageId, String text, {required bool streaming}) {
+    if (text.isEmpty || !PhaseCore.isInitialized) {
+      return (blocks: const [], footnotes: const {});
+    }
+    final existing = _docSessions[messageId];
+    if (existing != null &&
+        existing.lastText == text &&
+        existing.lastStreaming == streaming) {
+      return (blocks: existing.blocks, footnotes: existing.footnotes);
+    }
+
+    if (streaming || existing?.sessionId != null) {
+      final state =
+          existing ??
+          (_docSessions[messageId] = _TranscriptDocState(
+            sessionId: PhaseCore.doc.createSession(),
+          ));
+      final sid = state.sessionId ??= PhaseCore.doc.createSession();
+      final patch = PhaseCore.doc.setText(sid, text, finished: !streaming);
+      if (patch != null && patch.ops.isNotEmpty) {
+        final next = List<RenderBlock>.of(state.blocks);
+        applyDocPatch(next, patch);
+        state.blocks = next;
+        state.footnotes = _collectFootnotes(next);
+      }
+      state.lastText = text;
+      state.lastStreaming = streaming;
+      if (!streaming) {
+        PhaseCore.doc.closeSession(sid);
+        state.sessionId = null;
+      }
+      return (blocks: state.blocks, footnotes: state.footnotes);
+    }
+
+    final blocks = PhaseCore.doc.parseFullSync(text);
+    final footnotes = _collectFootnotes(blocks);
+    _docSessions[messageId] = _TranscriptDocState(
+      lastText: text,
+      lastStreaming: false,
+      blocks: blocks,
+      footnotes: footnotes,
+    );
+    return (blocks: blocks, footnotes: footnotes);
+  }
+
+  static Map<String, FootnoteEntryIR> _collectFootnotes(
+    List<RenderBlock> blocks,
+  ) {
+    Map<String, FootnoteEntryIR>? map;
+    for (final block in blocks) {
+      if (block.payload case final FootnoteListPayload fn) {
+        map ??= <String, FootnoteEntryIR>{};
+        for (final entry in fn.entries) {
+          map[entry.id] = entry;
+          map[entry.label] = entry;
+        }
+      }
+    }
+    return map ?? const {};
   }
 
   /// 全新会话发出第一条消息时挂载即启用轮次动态留白，保证思考/卡片起伏时视口稳定。
@@ -422,8 +509,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _beadController.clearAll();
       _cancelReturnToBottom();
       _messageCache.clear();
+      _disposeDocSessions();
       _knownMessageIds.clear();
-      _sessionLiveMessageIds.clear();
       _recordInitialMessageState();
       _newlySentUserIds.clear();
       _selectedUserMessageId = null;
@@ -593,17 +680,12 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _turnMetrics.clear();
       return;
     }
-    var hasVirtualizedReply = false;
-    for (var i = messageIndex + 1; i < widget.messages.length; i++) {
-      final cached = _messageCache[widget.messages[i].id];
-      if (cached != null && cached.entries.length > 1) {
-        hasVirtualizedReply = true;
-        break;
-      }
-    }
     final activeKeys = <Key>[
       for (var i = entryStart; i < _entries.length; i++) _entries[i].key,
     ];
+    // 统一 Sliver 下活跃回复本身由多个块级切片组成，只要条目总数仍在单屏可测范围内
+    // （≤ 24 片）即可精确累加高度驱动顶部锚定留白；超过 24 片时已远超一屏无需留白。
+    final hasVirtualizedReply = activeKeys.length > 24;
     _turnMetrics.syncActiveKeys(activeKeys, virtualized: hasVirtualizedReply);
   }
 
@@ -923,6 +1005,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _highlightTimer?.cancel();
     _highlightTimer = null;
     _pendingJumpAlignKey = null;
+    _disposeDocSessions();
     _entryBoxes.clear();
     _selectionController?.removeListener(_onTextSelectionChanged);
     _pinTicker?.dispose();
@@ -947,7 +1030,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
     final key = _highlightedEntryKey;
     if (key is! ValueKey<String>) return null;
     final raw = key.value;
-    if (raw == messageId || raw.startsWith('$messageId#slice-')) {
+    if (raw == messageId ||
+        raw.startsWith('$messageId#slice-') ||
+        raw.startsWith('$messageId#blk-')) {
       return key;
     }
     return null;
@@ -963,13 +1048,15 @@ class _ChatTranscriptState extends State<ChatTranscript>
         : extractSearchHighlightTerms(query);
     if (terms.isNotEmpty) {
       final slicePrefix = '$visibleId#slice-';
+      final blkPrefix = '$visibleId#blk-';
       for (var i = 0; i < _entries.length; i++) {
         final entry = _entries[i];
         final key = entry.key;
         if (key is ValueKey<String> &&
-            key.value.startsWith(slicePrefix) &&
+            (key.value.startsWith(slicePrefix) ||
+                key.value.startsWith(blkPrefix)) &&
             entry.widget is MessageMarkdownSlice) {
-          final lower = (entry.widget as MessageMarkdownSlice).text
+          final lower = (entry.widget as MessageMarkdownSlice).searchableText
               .toLowerCase();
           if (terms.any(lower.contains)) {
             return (index: i, key: key);
@@ -1159,8 +1246,15 @@ class _ChatTranscriptState extends State<ChatTranscript>
   void _initAnchorForConversation() {
     if (_entries.length > _tailAnchorThreshold) {
       _tailAnchored = true;
-      // 保留末项在正向 sliver 中，流式增长与末条卡片展开均向下扩展，不扰动上方历史坐标。
-      _anchorIndex = _entries.length - 1;
+      // 将最后一条消息的全部切片（Header + Blocks + Footer）完整放在正向 sliver 中，
+      // 确保流式增长、块扩展与尾部 O(K_tail) 快路径均向下扩展，不扰动上方历史坐标。
+      final lastMsgSlices = widget.messages.isEmpty
+          ? 1
+          : (_messageCache[widget.messages.last.id]?.entries.length ?? 1);
+      final candidate = _entries.length - lastMsgSlices;
+      _anchorIndex = candidate > 0
+          ? candidate
+          : (_entries.length - 1).clamp(0, _entries.length);
     } else {
       _tailAnchored = false;
       _anchorIndex = 0;
@@ -1180,7 +1274,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
     ),
   );
 
-  /// 流式增量快路径：若仅末尾一条消息变化且仍占单个切片，O(1) 就地更新尾部。
+  /// 流式增量快路径：若仅末尾一条消息变化，O(K_tail) 就地替换尾部切片并仅刷新前向索引，
+  /// 历史倒序索引零重建，支持流式单块与多块统一 Sliver 虚拟化。
   bool _tryFastUpdateTail(ChatTranscript oldWidget) {
     final oldMsgs = oldWidget.messages;
     final newMsgs = widget.messages;
@@ -1207,17 +1302,32 @@ class _ChatTranscriptState extends State<ChatTranscript>
       }
     }
     final oldTailCached = _messageCache[oldMsgs.last.id];
-    if (oldTailCached == null || oldTailCached.entries.length != 1) {
+    if (oldTailCached == null || oldTailCached.entries.isEmpty) {
       return false;
     }
-    final oldTailKey = oldTailCached.entries.single.key;
-    if (_entries.last.key != oldTailKey) return false;
+    final oldTailCount = oldTailCached.entries.length;
+    if (_entries.length < oldTailCount) return false;
+    final tailStart = _entries.length - oldTailCount;
+    // If tail-anchored and tail crosses anchor boundary, fall back to full rebuild.
+    if (_tailAnchored && tailStart < _anchorIndex) return false;
+    for (var i = 0; i < oldTailCount; i++) {
+      if (_entries[tailStart + i].key != oldTailCached.entries[i].key) {
+        return false;
+      }
+    }
 
     final updatedEntries = _entriesForMessage(count - 1);
-    if (updatedEntries.length != 1) return false;
-    final updated = updatedEntries.single;
-    _entries[_entries.length - 1] = updated;
-    if (updated.key != oldTailKey) {
+    var keysChanged = updatedEntries.length != oldTailCount;
+    if (!keysChanged) {
+      for (var i = 0; i < oldTailCount; i++) {
+        if (_entries[tailStart + i].key != updatedEntries[i].key) {
+          keysChanged = true;
+          break;
+        }
+      }
+    }
+    _entries.replaceRange(tailStart, _entries.length, updatedEntries);
+    if (keysChanged) {
       _rebuildForwardIndexMap();
       _syncTurnTailMetrics();
     }
@@ -1308,9 +1418,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
         following?.status != MessageStatus.failed;
     final isRunning = widget.isGenerating && index == messages.length - 1;
     final trackProcessAnchor = index == messages.length - 1;
-    if (isRunning || message.status == MessageStatus.streaming) {
-      _sessionLiveMessageIds.add(message.id);
-    }
     // 只有分支最后一条回答可以重新生成。
     final canRegenerate =
         widget.onRegenerate != null &&
@@ -1421,93 +1528,72 @@ class _ChatTranscriptState extends State<ChatTranscript>
     final hasTools = message.parts.any(
       (part) => part is ToolCallPart || part is IncompleteToolCallPart,
     );
-    // 本次打开会话期间经历过流式生成的长回答保持单气泡 Element 不拆切片，
-    // 防止流式完成瞬间整条消息被销毁重组引发高度估测跳动。
-    final canVirtualize =
+    final hasThinking = message.parts.any(
+      (part) => part is ReasoningPart && part.publicText.trim().isNotEmpty,
+    );
+    final isLive = isRunning || message.status == MessageStatus.streaming;
+
+    // 统一 Sliver 虚拟化路径（流式与完成态共用同一稳定 blockId Sliver 树，零销毁重组）：
+    // 对纯文本/多格式助手回复（含流式进行中与历史长回复），直接由 Rust `phase-doc` 拆分为
+    // 稳定 Key 的块级 Sliver；流式转完成态仅翻转 settled，严格 0dp 跳变。
+    final useUnifiedSlivers =
         message is! ChatRetryMessage &&
         message.role == ChatRole.assistant &&
-        !isRunning &&
         !isError &&
         !hasTools &&
-        message.status != MessageStatus.streaming &&
-        !_sessionLiveMessageIds.contains(message.id) &&
-        messageTextLength(message) >
-            ChatMarkdownBlocks.virtualizeThresholdChars;
+        !hasThinking &&
+        message.text.trim().isNotEmpty;
 
-    if (canVirtualize) {
-      final segments = splitMessageContentSegments(message);
-      final blocks = groupMessageRenderBlocks(
-        message: message,
-        segments: segments,
-        streaming: false,
+    if (useUnifiedSlivers) {
+      final doc = _resolveDocBlocks(
+        message.id,
+        message.text,
+        streaming: isLive,
       );
-      final bodySpecs = <Object>[];
-      for (final block in blocks) {
-        if (block case final MessageTextSegment textSegment) {
-          if (textSegment.text.length > ChatMarkdownBlocks.targetChunkChars) {
-            bodySpecs.addAll(ChatMarkdownBlocks.splitChunks(textSegment.text));
-          } else {
-            bodySpecs.add(textSegment.text);
-          }
-        } else {
-          bodySpecs.add(block);
-        }
-      }
-
-      if (bodySpecs.length >= 3) {
+      if (doc.blocks.isNotEmpty) {
         final slices = <_TranscriptEntry>[];
         final headerKey = ValueKey(message.id);
+        final headerBottomLine = isLive
+            ? QiaoyueLineTone.accent
+            : QiaoyueLineTone.thread;
         slices.add(
           _TranscriptEntry(
             key: headerKey,
             widget: MessageHeaderSlice(
               key: headerKey,
               message: message,
+              activeTurn: isRunning,
+              bottomLine: headerBottomLine,
               highlighted: highlightedKey == headerKey,
             ),
           ),
         );
 
-        var assignedFirstMarkdown = false;
-        final firstSegmentIsText =
-            segments.isNotEmpty && segments.first is MessageTextSegment;
-        for (var i = 0; i < bodySpecs.length; i++) {
-          final spec = bodySpecs[i];
-          final prevIsText = i > 0 && bodySpecs[i - 1] is String;
-          final nextIsText =
-              i + 1 < bodySpecs.length && bodySpecs[i + 1] is String;
-          final addBottomGap = i < bodySpecs.length - 1;
-          final sliceKey = ValueKey('${message.id}#slice-$i');
-          if (spec is String) {
-            final isFirst = !assignedFirstMarkdown && firstSegmentIsText;
-            assignedFirstMarkdown = true;
-            slices.add(
-              _TranscriptEntry(
+        for (var i = 0; i < doc.blocks.length; i++) {
+          final block = doc.blocks[i];
+          final isLast = i == doc.blocks.length - 1;
+          final sliceKey = ValueKey('${message.id}#blk-${block.blockId}');
+          final lineTone = isLive && isLast
+              ? QiaoyueLineTone.accent
+              : QiaoyueLineTone.thread;
+          slices.add(
+            _TranscriptEntry(
+              key: sliceKey,
+              widget: MessageMarkdownSlice(
                 key: sliceKey,
-                widget: MessageMarkdownSlice(
-                  key: sliceKey,
-                  text: spec,
-                  addBottomGap: nextIsText,
-                  isFirstSlice: !prevIsText,
-                  isFirstMarkdown: isFirst,
-                  highlighted: highlightedKey == sliceKey,
-                ),
+                text: block.plainText,
+                block: block,
+                streaming: isLive && !block.settled,
+                footnotesById: doc.footnotes,
+                topLine: isLive && i == 0 ? QiaoyueLineTone.accent : lineTone,
+                bottomLine: lineTone,
+                addBottomGap: !isLast,
+                isFirstSlice: i == 0,
+                isFirstMarkdown: i == 0,
+                highlighted: highlightedKey == sliceKey,
               ),
-            );
-          } else if (spec is MessageActivityGroupSpec) {
-            slices.add(
-              _TranscriptEntry(
-                key: sliceKey,
-                widget: MessageActivitySlice(
-                  key: sliceKey,
-                  conversationId: message.conversationId,
-                  attachments: widget.attachments,
-                  spec: spec,
-                  addBottomGap: addBottomGap,
-                ),
-              ),
-            );
-          }
+            ),
+          );
         }
 
         final footerKey = ValueKey('${message.id}#footer');
@@ -1517,6 +1603,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
             widget: MessageFooterSlice(
               key: footerKey,
               message: message,
+              isRunning: isRunning,
+              showStreamingCursor: isRunning && message.text.isNotEmpty,
               canRegenerate: canRegenerate,
               onRegenerate: onRegenerate,
               branchInfo: branchInfo,

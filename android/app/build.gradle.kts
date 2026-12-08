@@ -31,6 +31,7 @@ android {
     }
 
     sourceSets.getByName("main").jniLibs.srcDir("../../build/linux-native/jniLibs")
+    sourceSets.getByName("main").jniLibs.srcDir("../../build/rust-core/jniLibs")
     packaging.jniLibs.useLegacyPackaging = true
 
     buildTypes {
@@ -65,4 +66,11 @@ val buildLinuxNative by tasks.registering(Exec::class) {
     workingDir(rootProject.projectDir.parentFile)
     commandLine("bash", "tool/build_linux_native.sh", "${android.sdkDirectory}/ndk/${android.ndkVersion}")
 }
-tasks.named("preBuild").configure { dependsOn(buildLinuxNative) }
+val buildRustCore by tasks.registering(Exec::class) {
+    workingDir(rootProject.projectDir.parentFile)
+    commandLine("bash", "tool/build_rust_core.sh", "--android-only", "${android.sdkDirectory}/ndk/${android.ndkVersion}")
+}
+tasks.named("preBuild").configure {
+    dependsOn(buildLinuxNative)
+    dependsOn(buildRustCore)
+}

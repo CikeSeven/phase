@@ -1081,14 +1081,17 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 32));
 
-      final bubbleFinder = find.byKey(const ValueKey('a-giant'));
-      expect(bubbleFinder, findsOneWidget);
-      final bubbleElement = tester.element(bubbleFinder);
-      final mdHeightBefore = tester
-          .getSize(find.byKey(const ValueKey('message-markdown')))
-          .height;
+      // 统一 Sliver 虚拟化：超长流式回复在生成中即按稳定 blockId 切片虚拟化，
+      // 切换为 completed 时复用同一批 Sliver Element 且零高度跳动。
+      final visibleSlicesBefore = tester
+          .widgetList<MessageMarkdownSlice>(find.byType(MessageMarkdownSlice))
+          .toList();
+      expect(visibleSlicesBefore, isNotEmpty);
+      final trackedKey = visibleSlicesBefore.last.key!;
+      final trackedElement = tester.element(find.byKey(trackedKey));
+      final sliceHeightBefore = tester.getSize(find.byKey(trackedKey)).height;
 
-      // 切换为 completed：保持同一个 MessageBubble Element 且不拆成 MessageMarkdownSlice。
+      // 切换为 completed：保持同一个 MessageMarkdownSlice Element 且零高度跳动。
       messagesNotifier.value = [
         userMsg,
         liveMsg.copyWith(status: MessageStatus.completed),
@@ -1097,11 +1100,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 32));
 
-      expect(find.byType(MessageMarkdownSlice), findsNothing);
-      expect(identical(tester.element(bubbleFinder), bubbleElement), isTrue);
+      expect(find.byType(MessageMarkdownSlice), findsWidgets);
       expect(
-        tester.getSize(find.byKey(const ValueKey('message-markdown'))).height,
-        closeTo(mdHeightBefore, 0.01),
+        identical(tester.element(find.byKey(trackedKey)), trackedElement),
+        isTrue,
+      );
+      expect(
+        tester.getSize(find.byKey(trackedKey)).height,
+        closeTo(sliceHeightBefore, 0.01),
       );
       expect(scrollPosition(tester, id: 'c-giant').outOfRange, isFalse);
       expect(tester.takeException(), isNull);

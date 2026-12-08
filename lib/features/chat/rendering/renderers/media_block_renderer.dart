@@ -1,0 +1,62 @@
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_radius.dart';
+import '../../../../core/theme/app_spacing.dart';
+import '../../chat_markdown_media.dart';
+import '../block_ir.dart';
+import '../block_renderer.dart';
+
+/// Renders standalone media blocks (`Image`, `Audio`, `Video`, `File`) connected
+/// to [ChatMarkdownMediaScope].
+class MediaBlockRenderer implements BlockRenderer {
+  const MediaBlockRenderer();
+
+  @override
+  Widget build(RenderBlock block, BlockRenderContext ctx) {
+    final payload = block.payload as MediaBlockPayload;
+    if (payload.kind == MediaKindIR.image) {
+      return ChatMarkdownImage(url: payload.src);
+    }
+    final qy = ctx.colors;
+    final icon = switch (payload.kind) {
+      MediaKindIR.audio => LucideIcons.fileAudio,
+      MediaKindIR.video => LucideIcons.fileVideo,
+      MediaKindIR.file => LucideIcons.fileText,
+      MediaKindIR.image => LucideIcons.image,
+    };
+    final label = payload.alt.isNotEmpty
+        ? payload.alt
+        : (payload.title ?? payload.src);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
+      child: Container(
+        decoration: BoxDecoration(
+          color: qy.surface,
+          borderRadius: AppRadius.innerAll,
+          border: Border.all(color: qy.line),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: qy.ink2),
+            const SizedBox(width: AppSpacing.s),
+            Expanded(
+              child: ChatMarkdownLink(
+                url: payload.src,
+                span: TextSpan(
+                  text: label,
+                  style: ctx.baseTextStyle.copyWith(
+                    fontSize: 13.5,
+                    color: qy.accent,
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

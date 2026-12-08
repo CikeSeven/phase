@@ -177,10 +177,10 @@ void main() {
 
   test('按路径推断高亮语言，纯文本扩展名不强行着色', () {
     expect(ChatCodeHighlighter.languageForPath('lib/main.dart'), 'dart');
-    expect(ChatCodeHighlighter.languageForPath('src/App.TSX'), 'typescript');
+    expect(ChatCodeHighlighter.languageForPath('src/App.TSX'), 'tsx');
     expect(ChatCodeHighlighter.languageForPath('Dockerfile'), 'dockerfile');
     expect(ChatCodeHighlighter.languageForPath('.env.local'), 'bash');
-    expect(ChatCodeHighlighter.languageForPath('Cargo.toml'), 'ini');
+    expect(ChatCodeHighlighter.languageForPath('Cargo.toml'), 'toml');
     expect(ChatCodeHighlighter.languageForPath('notes.txt'), isNull);
     expect(ChatCodeHighlighter.languageForPath('LICENSE'), isNull);
   });

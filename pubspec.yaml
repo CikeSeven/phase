@@ -43,8 +43,8 @@ dependencies:
   shared_preferences: ^2.5.5
   flutter_secure_storage: ^11.0.0
   json_annotation: ^4.12.0
-  gpt_markdown: ^1.2.1
-  re_highlight: ^0.0.3
+  flutter_rust_bridge: 2.13.0
+  flutter_math_fork: ^0.7.4
   # HTML 代码预览；Android 实现用于关闭本地文件和内容 URI 访问。
   webview_flutter: ^4.14.1
   webview_flutter_android: ^4.14.1
@@ -112,6 +112,7 @@ flutter:
     - assets/models_catalog.json
     - assets/provider_logos/
     - assets/skills/skill-creator/SKILL.md
+    - assets/renderers/mermaid.min.js.gz
 
   # To add assets to your application, add an assets section, like this:
   # assets:

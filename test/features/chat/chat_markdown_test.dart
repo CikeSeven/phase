@@ -1,21 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
+import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/features/chat/chat_code_block.dart';
 import 'package:phase/features/chat/chat_markdown.dart';
 import 'package:phase/features/chat/chat_markdown_alert.dart';
 import 'package:phase/features/chat/chat_markdown_table.dart';
+import 'package:phase/features/chat/rendering/inline_span_builder.dart';
 
 void main() {
   Widget buildApp(Widget child, {Brightness brightness = Brightness.light}) {
     return MaterialApp(
-      theme: ThemeData(
-        brightness: brightness,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF6750A4),
-          brightness: brightness,
-        ),
-      ),
+      theme: brightness == Brightness.dark ? AppTheme.dark() : AppTheme.light(),
       home: Scaffold(body: child),
     );
   }
@@ -46,10 +41,9 @@ void main() {
       bool foundCodeSpan = false;
       for (final rich in findRichTexts(tester)) {
         void checkSpan(InlineSpan span) {
-          if (span is CodeTextSpan) {
+          if (span is PhaseInlineCodeSpan) {
             expect(span.text, 'inlineCode');
-            expect(span.codeStyle.padding?.horizontal, 0);
-            expect(span.codeStyle.borderWidth, 0);
+            expect(span.style?.fontFamily, 'monospace');
             foundCodeSpan = true;
           }
           if (span is TextSpan && span.children != null) {
@@ -81,7 +75,7 @@ void main() {
         bool foundCode = false;
         for (final rich in findRichTexts(tester)) {
           void checkSpan(InlineSpan span) {
-            if (span is CodeTextSpan) {
+            if (span is PhaseInlineCodeSpan) {
               expect(span.text, 'apiKey');
               foundCode = true;
             }
@@ -117,7 +111,7 @@ void main() {
       bool foundCodeInAlert = false;
       for (final rich in findRichTexts(tester, alertFinder)) {
         void checkSpan(InlineSpan span) {
-          if (span is CodeTextSpan) {
+          if (span is PhaseInlineCodeSpan) {
             expect(span.text, 'apiKey');
             foundCodeInAlert = true;
           }
@@ -155,7 +149,7 @@ void main() {
       bool foundTest = false;
       for (final rich in findRichTexts(tester, alertFinder)) {
         void checkSpan(InlineSpan span) {
-          if (span is CodeTextSpan) {
+          if (span is PhaseInlineCodeSpan) {
             if (span.text == 'baseUrl') foundBaseUrl = true;
             if (span.text == 'test') foundTest = true;
           }
@@ -187,7 +181,7 @@ void main() {
       bool foundCode = false;
       for (final rich in findRichTexts(tester, quoteFinder)) {
         void checkSpan(InlineSpan span) {
-          if (span is CodeTextSpan) {
+          if (span is PhaseInlineCodeSpan) {
             expect(span.text, 'inlineQuote');
             foundCode = true;
           }
@@ -221,7 +215,7 @@ void main() {
       final codeTexts = <String>{};
       for (final rich in findRichTexts(tester, tableFinder)) {
         void checkSpan(InlineSpan span) {
-          if (span is CodeTextSpan && span.text != null) {
+          if (span is PhaseInlineCodeSpan && span.text != null) {
             codeTexts.add(span.text!);
           }
           if (span is TextSpan && span.children != null) {
@@ -253,7 +247,7 @@ void main() {
       final codeTexts = <String>{};
       for (final rich in findRichTexts(tester)) {
         void checkSpan(InlineSpan span) {
-          if (span is CodeTextSpan && span.text != null) {
+          if (span is PhaseInlineCodeSpan && span.text != null) {
             codeTexts.add(span.text!);
           }
           if (span is TextSpan && span.children != null) {
@@ -281,7 +275,7 @@ void main() {
         bool foundCode = false;
         for (final rich in findRichTexts(tester)) {
           void checkSpan(InlineSpan span) {
-            if (span is CodeTextSpan) {
+            if (span is PhaseInlineCodeSpan) {
               expect(span.text, 'calculateEnergy(m, c)');
               foundCode = true;
             }
@@ -311,7 +305,7 @@ void main() {
         final codeTexts = <String>{};
         for (final rich in findRichTexts(tester)) {
           void checkSpan(InlineSpan span) {
-            if (span is CodeTextSpan && span.text != null) {
+            if (span is PhaseInlineCodeSpan && span.text != null) {
               codeTexts.add(span.text!);
             }
             if (span is TextSpan && span.children != null) {
@@ -344,7 +338,7 @@ void main() {
       bool foundCode = false;
       for (final rich in findRichTexts(tester)) {
         void checkSpan(InlineSpan span) {
-          if (span is CodeTextSpan && span.text == 'partialCode') {
+          if (span is PhaseInlineCodeSpan && span.text == 'partialCode') {
             foundCode = true;
           }
           if (span is TextSpan && span.children != null) {

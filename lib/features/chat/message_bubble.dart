@@ -30,6 +30,7 @@ import 'chat_selection_area.dart';
 import 'choreography_primitives.dart';
 import 'model_picker_sheet.dart';
 import 'qiaoyue_thread_rail.dart';
+import 'rendering/block_ir.dart';
 import 'streaming_tool_call.dart';
 import 'streaming_tool_card.dart';
 import 'system_message_bubble.dart';
@@ -2007,15 +2008,19 @@ class _IncompleteReplyCard extends StatelessWidget {
   }
 }
 
-/// 超长已完成助手消息的头部切片。
+/// 助手消息统一 Sliver 虚拟化头部切片（流式与完成态共用同一组件与稳定 Key）。
 class MessageHeaderSlice extends StatelessWidget {
   const MessageHeaderSlice({
     required this.message,
+    this.activeTurn = false,
+    this.bottomLine = QiaoyueLineTone.thread,
     this.highlighted = false,
     super.key,
   });
 
   final ChatMessage message;
+  final bool activeTurn;
+  final QiaoyueLineTone bottomLine;
   final bool highlighted;
 
   @override
@@ -2026,7 +2031,7 @@ class MessageHeaderSlice extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(0, AppSpacing.s, AppSpacing.page, 0),
         child: TurnHeaderRow(
           label: message.modelLabel ?? '相月',
-          activeTurn: false,
+          activeTurn: activeTurn,
           isError: false,
           isStopped: message.status == MessageStatus.cancelled,
           stepCount: 0,
@@ -2034,17 +2039,22 @@ class MessageHeaderSlice extends StatelessWidget {
           totalDuration: message.thinkingDurationMs == null
               ? null
               : Duration(milliseconds: message.thinkingDurationMs!),
-          bottomLine: QiaoyueLineTone.thread,
+          bottomLine: bottomLine,
         ),
       ),
     );
   }
 }
 
-/// 超长已完成助手消息的单块 Markdown 虚拟化切片。
+/// 助手消息单块 Markdown 虚拟化切片：直接消费 Rust 预解析的 [RenderBlock]（零重解析）。
 class MessageMarkdownSlice extends StatelessWidget {
   const MessageMarkdownSlice({
     required this.text,
+    this.block,
+    this.streaming = false,
+    this.footnotesById = const {},
+    this.topLine = QiaoyueLineTone.thread,
+    this.bottomLine = QiaoyueLineTone.thread,
     this.addBottomGap = false,
     this.isFirstSlice = false,
     this.isFirstMarkdown = false,
@@ -2053,36 +2063,54 @@ class MessageMarkdownSlice extends StatelessWidget {
   });
 
   final String text;
+  final RenderBlock? block;
+  final bool streaming;
+  final Map<String, FootnoteEntryIR> footnotesById;
+  final QiaoyueLineTone topLine;
+  final QiaoyueLineTone bottomLine;
   final bool addBottomGap;
   final bool isFirstSlice;
   final bool isFirstMarkdown;
   final bool highlighted;
 
+  String get searchableText => block?.plainText ?? text;
+
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final Widget body = block != null
+        ? ChatMarkdownBlockView(
+            key: isFirstMarkdown ? const ValueKey('message-markdown') : null,
+            block: block!,
+            streaming: streaming,
+            textColor: qy.ink,
+            footnotesById: footnotesById,
+          )
+        : ChatMarkdown(
+            key: isFirstMarkdown ? const ValueKey('message-markdown') : null,
+            text: text,
+            streaming: streaming,
+            textColor: qy.ink,
+          );
+    final hasSelectionAncestor = SelectionContainer.maybeOf(context) != null;
+    final selectable = hasSelectionAncestor
+        ? body
+        : ChatSelectionArea(child: body);
+
     return _SearchJumpHighlight(
       highlighted: highlighted,
       child: Padding(
         padding: const EdgeInsets.only(right: AppSpacing.page),
         child: QiaoyueThreadRow(
-          topLine: QiaoyueLineTone.thread,
-          bottomLine: QiaoyueLineTone.thread,
+          topLine: topLine,
+          bottomLine: bottomLine,
           knot: QiaoyueKnotKind.none,
           child: Padding(
             padding: EdgeInsets.only(
               top: isFirstSlice ? 5 : 0,
               bottom: addBottomGap ? ChatMarkdown.blockGap : 5,
             ),
-            child: ChatSelectionArea(
-              child: ChatMarkdown(
-                key: isFirstMarkdown
-                    ? const ValueKey('message-markdown')
-                    : null,
-                text: text,
-                textColor: qy.ink,
-              ),
-            ),
+            child: selectable,
           ),
         ),
       ),
@@ -2122,11 +2150,13 @@ class MessageActivitySlice extends StatelessWidget {
   }
 }
 
-/// 超长已完成助手消息的底部操作切片。
+/// 助手消息底部操作 / 流式生成尾标切片。
 class MessageFooterSlice extends StatelessWidget {
   const MessageFooterSlice({
     required this.message,
     required this.canRegenerate,
+    this.isRunning = false,
+    this.showStreamingCursor = false,
     this.onRegenerate,
     this.branchInfo,
     this.onSwitchBranch,
@@ -2137,6 +2167,8 @@ class MessageFooterSlice extends StatelessWidget {
 
   final ChatMessage message;
   final bool canRegenerate;
+  final bool isRunning;
+  final bool showStreamingCursor;
   final Future<void> Function()? onRegenerate;
   final MessageBranchInfo? branchInfo;
   final void Function(MessageBranchInfo info, String targetRootId)?
@@ -2146,6 +2178,31 @@ class MessageFooterSlice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isRunning) {
+      if (!showStreamingCursor) return const SizedBox.shrink();
+      final qy = context.qy;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(0, 0, AppSpacing.page, AppSpacing.s),
+        child: QiaoyueThreadRow(
+          key: const ValueKey('turn-streaming-tail-row'),
+          topLine: QiaoyueLineTone.accent,
+          bottomLine: QiaoyueLineTone.none,
+          knot: QiaoyueKnotKind.none,
+          animateEntrance: false,
+          growHeightOnEntrance: false,
+          slideContentOnEntrance: false,
+          child: Align(
+            key: const ValueKey('generation-cursor'),
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: _GenerationCursor(color: qy.accent),
+            ),
+          ),
+        ),
+      );
+    }
+
     final copyText = messageHasText(message) ? message.text : '';
     final canFork = onFork != null && (branchInfo?.canFork ?? false);
     final hasBranchSwitcher = branchInfo?.hasSiblings ?? false;

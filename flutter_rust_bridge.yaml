@@ -1,0 +1,6 @@
+rust_input: crate::api
+rust_root: native/phase_core/crates/phase-ffi
+dart_output: lib/core/native
+rust_output: native/phase_core/crates/phase-ffi/src/frb_generated.rs
+dart_entrypoint_class_name: PhaseCoreApi
+stop_on_error: true
