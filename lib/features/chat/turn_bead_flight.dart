@@ -40,7 +40,7 @@ class BeadSpawnRequest {
     required this.targetKind,
     required this.targetStitchKey,
     required this.fallbackStripKey,
-    this.stickyHeaderKey,
+    this.headerKey,
     this.onLand,
   });
 
@@ -60,8 +60,8 @@ class BeadSpawnRequest {
   /// 目标针脚尚未布局时的兜底针脚条 [GlobalKey]。
   final GlobalKey? fallbackStripKey;
 
-  /// 所属回合固定针脚头部的 [GlobalKey]，用于计算下沿起飞底线。
-  final GlobalKey? stickyHeaderKey;
+  /// 所属回合抬头与针脚行区域的 [GlobalKey]，用于计算下沿起飞底线。
+  final GlobalKey? headerKey;
 
   /// 珠子飞行进度到达 `0.66`（着陆交接）时触发一次。
   final VoidCallback? onLand;
@@ -189,13 +189,13 @@ class TurnBeadFlightController extends ChangeNotifier {
       if (!localStart.dx.isFinite || !localStart.dy.isFinite) continue;
 
       var floorY = 0.0;
-      final stickyBox = _boxOf(req.stickyHeaderKey);
-      if (stickyBox != null) {
-        final stickyBottom = overlayBox.globalToLocal(
-          stickyBox.localToGlobal(Offset(0, stickyBox.size.height)),
+      final headerBox = _boxOf(req.headerKey);
+      if (headerBox != null) {
+        final headerBottom = overlayBox.globalToLocal(
+          headerBox.localToGlobal(Offset(0, headerBox.size.height)),
         );
-        if (stickyBottom.dy.isFinite) {
-          floorY = stickyBottom.dy + 6.0;
+        if (headerBottom.dy.isFinite) {
+          floorY = headerBottom.dy + 6.0;
         }
       }
 
@@ -206,7 +206,7 @@ class TurnBeadFlightController extends ChangeNotifier {
       );
       final tx = targetCenter?.dx ?? (localStart.dx + 40.0);
       final ty = targetCenter?.dy ?? math.max(0.0, floorY - 14.0);
-      // 原位的结被固定针脚行挡住时，从针脚行下沿的丝线上起飞。
+      // 防止起飞点越过针脚行上沿，从针脚行下沿的丝线上起飞。
       final sy = math.max(floorY, localStart.dy);
 
       _beads.add(

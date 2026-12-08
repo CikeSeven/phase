@@ -23,7 +23,7 @@ import 'chat_turn_tail_spacer.dart';
 import 'message_bubble.dart';
 import 'turn_bead_flight.dart';
 import 'turn_choreography.dart';
-import 'turn_sticky_header_layout.dart';
+import 'turn_choreography_scope.dart';
 
 class _TranscriptEntry {
   const _TranscriptEntry({required this.key, required this.widget});
@@ -69,26 +69,19 @@ class _PinAnchorState {
     required this.turnId,
     required this.earliestPinIndex,
     required this.anchorRowKey,
-    required this.stickyHeaderKey,
     this.lastViewportTop,
   });
 
   final String turnId;
   final int earliestPinIndex;
   final GlobalKey anchorRowKey;
-  final GlobalKey? stickyHeaderKey;
   double? lastViewportTop;
 }
 
 class _PinRevealState {
-  _PinRevealState({
-    required this.rowKey,
-    required this.stickyHeaderKey,
-    required this.remainingMs,
-  });
+  _PinRevealState({required this.rowKey, required this.remainingMs});
 
   final GlobalKey rowKey;
-  final GlobalKey? stickyHeaderKey;
   double remainingMs;
 }
 
@@ -188,7 +181,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
   final _viewportKey = GlobalKey(debugLabel: 'chat-transcript-viewport');
   final _turnMetrics = TurnTailMetrics();
   final _beadController = TurnBeadFlightController();
-  final _stickyTopInset = ValueNotifier<double>(0.0);
   final _releasePinsEpoch = ValueNotifier<int>(0);
 
   final _messageCache = <String, _CachedMessageEntries>{};
@@ -240,7 +232,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
   void initState() {
     super.initState();
     _beadController.attachTickerProvider(this);
-    _syncStickyTopInset();
     for (final m in widget.messages) {
       _knownMessageIds.add(m.id);
     }
@@ -252,14 +243,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
     widget.extraTopPaddingListenable?.addListener(_onDynamicPaddingChanged);
     widget.bottomPaddingListenable?.addListener(_onDynamicPaddingChanged);
     _scheduleReconcile();
-  }
-
-  void _syncStickyTopInset() {
-    final next =
-        widget.topPadding + (widget.extraTopPaddingListenable?.value ?? 0.0);
-    if ((_stickyTopInset.value - next).abs() > 0.01) {
-      _stickyTopInset.value = next;
-    }
   }
 
   /// 全新会话发出第一条消息时挂载即启用轮次动态留白，保证思考/卡片起伏时视口稳定。
@@ -351,11 +334,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
         _onDynamicPaddingChanged,
       );
       widget.bottomPaddingListenable?.addListener(_onDynamicPaddingChanged);
-    }
-    if (oldWidget.topPadding != widget.topPadding ||
-        oldWidget.extraTopPaddingListenable !=
-            widget.extraTopPaddingListenable) {
-      _syncStickyTopInset();
     }
 
     final conversationChanged =
@@ -606,7 +584,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
     required String turnId,
     required int earliestPinIndex,
     required GlobalKey anchorRowKey,
-    required GlobalKey? stickyHeaderKey,
     GlobalKey? revealRowKey,
   }) {
     if (!mounted) return;
@@ -621,14 +598,12 @@ class _ChatTranscriptState extends State<ChatTranscript>
       turnId: turnId,
       earliestPinIndex: earliestPinIndex,
       anchorRowKey: anchorRowKey,
-      stickyHeaderKey: stickyHeaderKey,
       lastViewportTop: _rowTopInViewport(anchorRowKey),
     );
     if (revealRowKey != null) {
       final reduced = AppMotion.reduce(context);
       _pinReveal = _PinRevealState(
         rowKey: revealRowKey,
-        stickyHeaderKey: stickyHeaderKey,
         remainingMs: reduced ? 0.0 : 900.0,
       );
       if (reduced) {
@@ -753,7 +728,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   /// 对齐原型 `holdPinned` + `reveal`：
   /// 上方较早消息收起引起内容上移时，以最早钉住行为锚点反向补偿；
-  /// 点开新项后 900ms 内把该项滚进吸顶针脚行下方的可视区；用户拖动时只刷新锚点绝不抢滚动。
+  /// 点开新项后 900ms 内把该项滚进顶栏下方的可视区；用户拖动时只刷新锚点绝不抢滚动。
   void _runPinAnchorAndRevealStep({required double deltaMs}) {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
@@ -802,19 +777,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
           // 扣除本帧已执行的锚点补偿滚动，避免依赖尚未刷新的下一帧渲染变换。
           final rowTop = rawRowTop - totalAppliedScroll;
           final rowBottom = rowTop + rowBox.size.height;
-          var stickyBottom = _stickyTopInset.value;
-          final skBox = _renderBoxOf(reveal.stickyHeaderKey);
-          if (skBox != null) {
-            final skBottom = vp
-                .globalToLocal(
-                  skBox.localToGlobal(Offset(0, skBox.size.height)),
-                )
-                .dy;
-            if (skBottom.isFinite && skBottom > stickyBottom) {
-              stickyBottom = skBottom;
-            }
-          }
-          final topLimit = stickyBottom + 8.0;
+          final topInset =
+              widget.topPadding +
+              (widget.extraTopPaddingListenable?.value ?? 0.0);
+          final topLimit = topInset + 8.0;
           final bottomInset =
               widget.bottomPaddingListenable?.value ?? widget.bottomPadding;
           final bottomLimit = vp.size.height - bottomInset - 12.0;
@@ -860,7 +826,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _followTicker?.dispose();
     _pinTicker?.dispose();
     _beadController.dispose();
-    _stickyTopInset.dispose();
     _releasePinsEpoch.dispose();
     widget.extraTopPaddingListenable?.removeListener(_onDynamicPaddingChanged);
     widget.bottomPaddingListenable?.removeListener(_onDynamicPaddingChanged);
@@ -870,7 +835,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   void _onDynamicPaddingChanged() {
     if (!mounted) return;
-    _syncStickyTopInset();
     if (_returningToBottom || _pendingPinNewTurn) return;
     if (_pinAnchor != null && !_followTail) {
       _schedulePinCompensation();
@@ -1685,7 +1649,6 @@ class _ChatTranscriptState extends State<ChatTranscript>
       workingDirectory: widget.workingDirectory,
       allowedLocalRoots: widget.allowedLocalRoots,
       child: ChatTranscriptChoreographyScope(
-        stickyTopInset: _stickyTopInset,
         beadController: _beadController,
         releasePinsEpoch: _releasePinsEpoch,
         onPinUpdated: _onPinUpdated,

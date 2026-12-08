@@ -809,43 +809,45 @@ class _StitchLiveCursorState extends State<_StitchLiveCursor>
     final qy = context.qy;
     final listenable = Listenable.merge([?_breathe, ?_nudgeCtrl, ?_fadeCtrl]);
 
-    return AnimatedBuilder(
-      animation: listenable,
-      builder: (context, _) {
-        final opacity = _fadeCtrl?.value ?? 1.0;
-        if (opacity <= 0.005) return const SizedBox.shrink();
-        final pulse = _breathe == null
-            ? 0.5
-            : Curves.easeInOut.transform(_breathe!.value);
-        final spread = 2.0 + pulse * 2.0;
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: listenable,
+        builder: (context, _) {
+          final opacity = _fadeCtrl?.value ?? 1.0;
+          if (opacity <= 0.005) return const SizedBox.shrink();
+          final pulse = _breathe == null
+              ? 0.5
+              : Curves.easeInOut.transform(_breathe!.value);
+          final spread = 2.0 + pulse * 2.0;
 
-        final nudgeVal = _nudgeCtrl?.value ?? 0.0;
-        final isNudging =
-            _nudgeCtrl != null && _nudgeCtrl!.isAnimating && nudgeVal > 0;
-        final n = isNudging
-            ? _sampleNudge(nudgeVal)
-            : (dx: 0.0, sx: 1.0, sy: 1.0);
+          final nudgeVal = _nudgeCtrl?.value ?? 0.0;
+          final isNudging =
+              _nudgeCtrl != null && _nudgeCtrl!.isAnimating && nudgeVal > 0;
+          final n = isNudging
+              ? _sampleNudge(nudgeVal)
+              : (dx: 0.0, sx: 1.0, sy: 1.0);
 
-        Widget dot = Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: qy.bg,
-            border: Border.all(color: qy.accent, width: 2.0),
-            boxShadow: [BoxShadow(color: qy.halo, spreadRadius: spread)],
-          ),
-        );
-        if (isNudging) {
-          dot = Transform(
-            alignment: Alignment.center,
-            transform: Matrix4.translationValues(n.dx, 0, 0)
-              ..scaleByDouble(n.sx, n.sy, 1, 1),
-            child: dot,
+          Widget dot = Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: qy.bg,
+              border: Border.all(color: qy.accent, width: 2.0),
+              boxShadow: [BoxShadow(color: qy.halo, spreadRadius: spread)],
+            ),
           );
-        }
-        return Opacity(opacity: opacity, child: dot);
-      },
+          if (isNudging) {
+            dot = Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.translationValues(n.dx, 0, 0)
+                ..scaleByDouble(n.sx, n.sy, 1, 1),
+              child: dot,
+            );
+          }
+          return Opacity(opacity: opacity, child: dot);
+        },
+      ),
     );
   }
 }
