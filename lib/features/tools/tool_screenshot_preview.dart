@@ -15,6 +15,7 @@ class ToolScreenshotPreview extends StatelessWidget {
     this.onOpen,
     this.onOpenImage,
     this.semanticsLabel = '查看截图',
+    this.padding = const EdgeInsets.only(top: AppSpacing.s),
     super.key,
   });
 
@@ -22,10 +23,11 @@ class ToolScreenshotPreview extends StatelessWidget {
   final VoidCallback? onOpen;
   final ValueChanged<Object>? onOpenImage;
   final String semanticsLabel;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: AppSpacing.s),
+    padding: padding,
     child: Semantics(
       label: semanticsLabel,
       button: onOpen != null || onOpenImage != null,

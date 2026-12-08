@@ -313,8 +313,11 @@ class _ProcessThinkingRowState extends State<ProcessThinkingRow> {
     final hasContent = row.reasoning.trim().isNotEmpty;
     final inWindow = widget.inWindow;
     final pinned = inWindow && !_isLive && widget.pinned;
+    final windowCollapsed =
+        inWindow && !_isLive && !pinned && row.windowCollapsed;
     final fullOpen = inWindow ? pinned : _historyExpanded;
-    final peekOpen = hasContent && (_isLive || (inWindow && !fullOpen));
+    final peekOpen =
+        hasContent && (_isLive || (inWindow && !fullOpen && !windowCollapsed));
     final canToggle = hasContent && (!inWindow || !_isLive);
 
     // 对齐原型箭头方向：窗口预览态朝右、点开钉住后朝上（-90°）；历史展开态朝右 ↔ 朝下（+90°）。
@@ -456,28 +459,132 @@ class ProcessNarrationRow extends StatelessWidget {
   const ProcessNarrationRow({
     required this.row,
     required this.animateEntrance,
+    this.inWindow = false,
+    this.pinned = false,
+    this.onTogglePin,
     super.key,
   });
 
   final NarrationChoreographyRow row;
   final bool animateEntrance;
+  final bool inWindow;
+  final bool pinned;
+  final VoidCallback? onTogglePin;
 
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return QiaoyueThreadRow(
-      topLine: row.topLine,
-      bottomLine: row.bottomLine,
-      knot: QiaoyueKnotKind.none,
-      animateEntrance: animateEntrance,
-      child: Padding(
+    final collapsed =
+        inWindow && !row.streaming && row.windowCollapsed && !pinned;
+    final isPinned = inWindow && !row.streaming && pinned;
+    final compactLine = row.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    Widget content;
+    if (collapsed) {
+      content = Semantics(
+        button: onTogglePin != null,
+        expanded: false,
+        label: compactLine,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey('process-narration-toggle-${row.stableId}'),
+            borderRadius: AppRadius.tagAll,
+            onTap: onTogglePin,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        compactLine,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 20 / 13,
+                          color: qy.ink2,
+                        ),
+                      ),
+                    ),
+                    if (onTogglePin != null) ...[
+                      const SizedBox(width: 4),
+                      AppExpansionArrow(
+                        expanded: false,
+                        turnsOverride: 0.0,
+                        color: qy.ink2,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (isPinned) {
+      content = Semantics(
+        button: onTogglePin != null,
+        expanded: true,
+        label: '已固定展开，$compactLine',
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey('process-narration-toggle-${row.stableId}'),
+            borderRadius: AppRadius.tagAll,
+            onTap: onTogglePin,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: StreamingFadeText(
+                      text: row.text,
+                      streaming: row.streaming,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 22 / 14,
+                        color: qy.ink3,
+                      ),
+                    ),
+                  ),
+                  if (onTogglePin != null) ...[
+                    const SizedBox(width: 4),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: AppExpansionArrow(
+                        expanded: true,
+                        turnsOverride: -0.25,
+                        color: qy.ink2,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } else {
+      content = Padding(
         padding: const EdgeInsets.only(top: 6, bottom: 4),
         child: StreamingFadeText(
           text: row.text,
           streaming: row.streaming,
           style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink3),
         ),
-      ),
+      );
+    }
+
+    return QiaoyueThreadRow(
+      topLine: row.topLine,
+      bottomLine: row.bottomLine,
+      knot: QiaoyueKnotKind.none,
+      animateEntrance: animateEntrance,
+      child: content,
     );
   }
 }
