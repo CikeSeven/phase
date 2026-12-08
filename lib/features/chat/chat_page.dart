@@ -200,10 +200,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final ownerId =
         ref.read(activeConversationProvider).conversationId ??
         draftWorkbenchOwnerId;
+    final workbench = ref.read(workbenchControllerProvider.notifier);
+    // 同步预置初始空白标签，避免首帧滑入时先渲染空态再中途切换导致闪烁与卡顿。
+    workbench.prepareInitialTab(ownerId);
     if (tabId != null && tabId.isNotEmpty) {
-      ref
-          .read(workbenchControllerProvider.notifier)
-          .focusAgentBrowserTab(ownerId, preferredTabId: tabId);
+      workbench.focusAgentBrowserTab(ownerId, preferredTabId: tabId);
     }
     _workbenchDrawer.open();
   }
@@ -547,7 +548,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     child: DrawerPredictiveBackHost(
                       isOpenListenable: _drawerOpen,
                       pushBackController: _drawerPushBack,
-                      drawerWidth: drawerWidth,
                       onCommitClose: () =>
                           _scaffoldKey.currentState?.closeDrawer(),
                       child: ChatDrawerPushBackProbe(
@@ -770,6 +770,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       ownerId: workbenchOwnerId,
                       conversationTitle: conversationTitle,
                       workspacePath: customWorkingDir ?? '~/workspace',
+                      settledListenable: _workbenchDrawer.isSettledListenable,
                       onCollapse: _workbenchDrawer.close,
                     ),
                   ),

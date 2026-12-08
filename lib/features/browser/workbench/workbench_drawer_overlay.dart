@@ -1,11 +1,10 @@
-import 'dart:ui' show clampDouble, lerpDouble;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
+import '../../../core/theme/predictive_back_kinematics.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
 import '../../chat/chat_drawer_push_back.dart';
@@ -14,20 +13,26 @@ import '../../chat/chat_drawer_push_back.dart';
 ///
 /// 职责边界：
 /// - 输入：[open] / [close] 开关指令；
-/// - 输出：[progressListenable]（0 收起 → 1 铺满全屏）与 [isOpenListenable]；
-/// - 副作用：驱动内部 [AnimationController] 并在状态变化时回调页面级状态同步。
+/// - 输出：[progressListenable]（0 收起 → 1 铺满全屏）、[isOpenListenable] 与 [isSettledListenable]；
+/// - 副作用：驱动内部动画并在状态变化时回调页面级状态同步。
 class WorkbenchDrawerController {
   WorkbenchDrawerController({this.onChanged});
 
   final ValueChanged<bool>? onChanged;
   final ValueNotifier<bool> _isOpen = ValueNotifier<bool>(false);
   final ValueNotifier<double> _progress = ValueNotifier<double>(0);
+  final ValueNotifier<bool> _isSettled = ValueNotifier<bool>(false);
   _WorkbenchDrawerOverlayState? _state;
 
   ValueListenable<bool> get isOpenListenable => _isOpen;
   ValueListenable<double> get progressListenable => _progress;
+
+  /// 工作台是否已完全展开落稳（滑入动画完成且未处于预测返回手势中）。
+  ValueListenable<bool> get isSettledListenable => _isSettled;
+
   bool get isOpen => _isOpen.value;
   double get progress => _progress.value;
+  bool get isSettled => _isSettled.value;
 
   void _attach(_WorkbenchDrawerOverlayState state) {
     _state = state;
@@ -39,6 +44,11 @@ class WorkbenchDrawerController {
 
   void _syncProgress(double value) {
     _progress.value = value;
+  }
+
+  void _syncSettled(bool settled) {
+    if (_isSettled.value == settled) return;
+    _isSettled.value = settled;
   }
 
   void _syncOpen(bool open) {
@@ -55,14 +65,17 @@ class WorkbenchDrawerController {
     _state = null;
     _isOpen.dispose();
     _progress.dispose();
+    _isSettled.dispose();
   }
 }
 
-/// 铺满全屏的右侧工作台滑出容器（严格对齐设计稿 01）：
-/// - 仅通过按钮或系统返回 / Android 预测性返回手势开关，无左右边缘滑动手势；
-/// - 滑动与预测性返回拖动期间（0 < progress < 1）前缘（左侧）保持 20dp 圆角与向左阴影；
-/// - 展开落稳后（progress == 1）贴合全屏直角，避免四角露出暗色底角；
-/// - 经 [ChatDrawerPushBackProbe] 驱动聊天页向左侧缩成圆角卡片并在返回手势中同步复原。
+enum _WorkbenchBackPhase { idle, dragging, cancelling, committing }
+
+/// 铺满全屏的右侧工作台滑出容器：
+/// - 仅通过按钮或系统返回 / Android 预测性返回手势开合，无左右边缘滑动手势；
+/// - 预测性返回直接复用页面级 [PredictiveBackKinematics]（缩至 0.88、向手势对侧偏移、
+///   屏幕物理圆角与 1dp 描边、取消复原、确认向右滑出），与应用内其他页面保持完全一致；
+/// - 常规开合使用单次光栅化的 [RepaintBoundary] + GPU 仿射变换，零逐帧 `setState` 与阴影模糊开销。
 class WorkbenchDrawerOverlay extends StatefulWidget {
   const WorkbenchDrawerOverlay({
     required this.controller,
@@ -80,29 +93,40 @@ class WorkbenchDrawerOverlay extends StatefulWidget {
 }
 
 class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  static const double _maxBackRetract = 0.28;
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const Duration _backCancelDuration = Duration(milliseconds: 220);
-  static const Curve _backDragCurve = Curves.easeOutQuad;
-  static const Curve _backCancelCurve = Curves.easeOutCubic;
 
-  late final AnimationController _animation =
+  late final AnimationController _slideAnim =
       AnimationController(
           vsync: this,
           duration: AppMotion.drawerOpen,
           reverseDuration: AppMotion.drawerClose,
         )
-        ..addListener(_onAnimationTick)
-        ..addStatusListener(_onStatusChanged);
+        ..addListener(_onSlideTick)
+        ..addStatusListener(_onSlideStatusChanged);
+
+  late final AnimationController _backAnim = AnimationController(
+    vsync: this,
+    value: 1.0,
+  );
+
+  late final Listenable _combinedAnim = Listenable.merge([
+    _slideAnim,
+    _backAnim,
+  ]);
 
   LocalHistoryEntry? _historyEntry;
-  bool _backGestureActive = false;
-  double _backGestureStartValue = 1.0;
+  bool _visible = false;
+  _WorkbenchBackPhase _backPhase = _WorkbenchBackPhase.idle;
+  SwipeEdge _swipeEdge = SwipeEdge.left;
+  PredictiveBackSnapshot? _releaseSnapshot;
+  double _cancelStartRouteAnim = PredictiveBackKinematics.maxRouteAnim;
 
   bool get _canHandleBackGesture {
     if (!mounted) return false;
     if (AppMotion.reduce(context)) return false;
-    if (!widget.controller.isOpen || _animation.value <= 0.2) return false;
+    if (!widget.controller.isOpen || _slideAnim.value < 0.99) return false;
+    if (_backPhase != _WorkbenchBackPhase.idle) return false;
     if (AppMenuAnchor.hasOpenMenu) return false;
     return ModalRoute.isCurrentOf(context) == true;
   }
@@ -120,8 +144,11 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller._detach(this);
       widget.controller._attach(this);
-      widget.controller._syncProgress(_animation.value);
-      widget.controller._syncOpen(_animation.value > 0.5);
+      widget.controller._syncProgress(_slideAnim.value);
+      widget.controller._syncOpen(_slideAnim.value >= 0.5);
+      widget.controller._syncSettled(
+        _slideAnim.value >= 0.999 && _backPhase == _WorkbenchBackPhase.idle,
+      );
     }
   }
 
@@ -131,9 +158,10 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
     _historyEntry = null;
     WidgetsBinding.instance.removeObserver(this);
     widget.controller._detach(this);
-    _animation.removeListener(_onAnimationTick);
-    _animation.removeStatusListener(_onStatusChanged);
-    _animation.dispose();
+    _slideAnim.removeListener(_onSlideTick);
+    _slideAnim.removeStatusListener(_onSlideStatusChanged);
+    _slideAnim.dispose();
+    _backAnim.dispose();
     super.dispose();
   }
 
@@ -163,33 +191,53 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
     close();
   }
 
-  void _onAnimationTick() {
-    widget.controller._syncProgress(_animation.value);
-    widget.pushBackController.wake();
-    setState(() {});
+  void _onSlideTick() {
+    final value = _slideAnim.value;
+    widget.controller._syncProgress(value);
+    if (_backPhase == _WorkbenchBackPhase.idle) {
+      widget.pushBackController.wake();
+    }
   }
 
-  void _onStatusChanged(AnimationStatus status) {
+  void _onSlideStatusChanged(AnimationStatus status) {
     // animateTo(0.0) 结束时也会上报 AnimationStatus.completed，必须按实际进度判定开关态。
     if (status == AnimationStatus.completed ||
         status == AnimationStatus.dismissed) {
-      final isOpen = _animation.value >= 0.5;
+      final isOpen = _slideAnim.value >= 0.5;
       if (!isOpen) _removeHistoryEntry();
       widget.controller._syncOpen(isOpen);
+      widget.controller._syncSettled(
+        isOpen && _backPhase == _WorkbenchBackPhase.idle,
+      );
+      if (!isOpen && _backPhase == _WorkbenchBackPhase.idle && _visible) {
+        setState(() => _visible = false);
+      }
     }
   }
 
   void open() {
     FocusManager.instance.primaryFocus?.unfocus();
-    _backGestureActive = false;
+    _backAnim.stop();
     _ensureHistoryEntry();
     widget.pushBackController.wake();
     widget.controller._syncOpen(true);
+
+    final needsRebuild = !_visible || _backPhase != _WorkbenchBackPhase.idle;
+    if (needsRebuild) {
+      setState(() {
+        _visible = true;
+        _backPhase = _WorkbenchBackPhase.idle;
+        _releaseSnapshot = null;
+      });
+    }
+
     if (AppMotion.reduce(context)) {
-      _animation.value = 1.0;
+      _slideAnim.value = 1.0;
+      widget.controller._syncSettled(true);
       return;
     }
-    _animation.animateTo(
+    widget.controller._syncSettled(false);
+    _slideAnim.animateTo(
       1.0,
       duration: AppMotion.drawerOpen,
       curve: AppMotion.pageEnterCurve,
@@ -198,30 +246,48 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
 
   void close() {
     FocusManager.instance.primaryFocus?.unfocus();
-    _backGestureActive = false;
+    _backAnim.stop();
     _removeHistoryEntry();
     widget.pushBackController.wake();
     widget.controller._syncOpen(false);
-    if (_animation.value <= 0) return;
+    widget.controller._syncSettled(false);
+
+    if (_backPhase != _WorkbenchBackPhase.idle) {
+      setState(() {
+        _backPhase = _WorkbenchBackPhase.idle;
+        _releaseSnapshot = null;
+      });
+    }
+    if (_slideAnim.value <= 0) {
+      if (_visible) setState(() => _visible = false);
+      return;
+    }
     if (AppMotion.reduce(context)) {
-      _animation.value = 0.0;
+      _slideAnim.value = 0.0;
+      if (_visible) setState(() => _visible = false);
       return;
     }
     // 使用 pageExitCurve 直接从当前进度向 0 收拢，起手即动、末尾缓停（符合 docs/rules/motion.md）。
-    _animation.animateTo(
+    _slideAnim.animateTo(
       0.0,
       duration: AppMotion.drawerClose,
       curve: AppMotion.pageExitCurve,
     );
   }
 
-  void _applyBackProgress(double rawProgress) {
-    final eased = _backDragCurve.transform(clampDouble(rawProgress, 0, 1));
-    final minVal = (_backGestureStartValue - _maxBackRetract).clamp(0.0, 1.0);
-    _animation.value = lerpDouble(_backGestureStartValue, minVal, eased)!;
-  }
+  PredictiveBackSnapshot _captureBackSnapshot(
+    Size screenSize,
+    BorderRadius? displayRadii,
+  ) => PredictiveBackKinematics.computeDragSnapshot(
+    screenSize: screenSize,
+    displayRadii: displayRadii,
+    progress: PredictiveBackKinematics.dragProgressFromRouteAnim(
+      _backAnim.value,
+    ),
+    swipeEdge: _swipeEdge,
+  );
 
-  // WidgetsBindingObserver: Android 预测性返回手势回调。
+  // WidgetsBindingObserver: 复用 PredictiveBackKinematics 的页面级预测性返回手势。
 
   @override
   bool handleStartBackGesture(PredictiveBackEvent backEvent) {
@@ -229,94 +295,205 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
       return false;
     }
     FocusManager.instance.primaryFocus?.unfocus();
-    _backGestureActive = true;
-    _animation.stop();
-    _backGestureStartValue = _animation.value;
-    widget.pushBackController.wake();
-    _applyBackProgress(backEvent.progress);
+    _swipeEdge = backEvent.swipeEdge;
+    _releaseSnapshot = null;
+    _backAnim.stop();
+    _backAnim.value = PredictiveBackKinematics.routeAnimForDrag(
+      backEvent.progress,
+    );
+    widget.controller._syncSettled(false);
+    setState(() => _backPhase = _WorkbenchBackPhase.dragging);
     return true;
   }
 
   @override
   void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
-    if (!mounted || !_backGestureActive) return;
-    widget.pushBackController.wake();
-    _applyBackProgress(backEvent.progress);
-  }
-
-  @override
-  void handleCancelBackGesture() {
-    if (!mounted || !_backGestureActive) return;
-    _backGestureActive = false;
-    widget.pushBackController.wake();
-    if (_animation.value >= 0.999) {
-      _animation.value = 1.0;
-      return;
-    }
-    _animation.animateTo(
-      1.0,
-      duration: _backCancelDuration,
-      curve: _backCancelCurve,
+    if (!mounted || _backPhase != _WorkbenchBackPhase.dragging) return;
+    // 拖动期间仅更新 AnimationController.value，零 setState 开销。
+    _swipeEdge = backEvent.swipeEdge;
+    _backAnim.value = PredictiveBackKinematics.routeAnimForDrag(
+      backEvent.progress,
     );
   }
 
   @override
-  void handleCommitBackGesture() {
-    if (!mounted || !_backGestureActive) return;
-    _backGestureActive = false;
-    // 直接从当前已退缩的 _animation.value 起步丝滑收拢至 0，零跳变。
-    close();
+  void handleCancelBackGesture() {
+    if (!mounted || _backPhase != _WorkbenchBackPhase.dragging) return;
+    final snapshot = _captureBackSnapshot(
+      MediaQuery.sizeOf(context),
+      MediaQuery.maybeDisplayCornerRadiiOf(context),
+    );
+    _cancelStartRouteAnim = _backAnim.value;
+    setState(() {
+      _releaseSnapshot = snapshot;
+      _backPhase = _WorkbenchBackPhase.cancelling;
+    });
+    _backAnim
+        .animateTo(1.0, duration: _backCancelDuration, curve: Curves.linear)
+        .whenCompleteOrCancel(() {
+          if (!mounted || _backPhase != _WorkbenchBackPhase.cancelling) return;
+          setState(() {
+            _backPhase = _WorkbenchBackPhase.idle;
+            _releaseSnapshot = null;
+          });
+          widget.controller._syncSettled(_slideAnim.value >= 0.999);
+        });
   }
 
   @override
+  void handleCommitBackGesture() {
+    if (!mounted ||
+        (_backPhase != _WorkbenchBackPhase.dragging &&
+            _backPhase != _WorkbenchBackPhase.cancelling)) {
+      return;
+    }
+    final snapshot = _captureBackSnapshot(
+      MediaQuery.sizeOf(context),
+      MediaQuery.maybeDisplayCornerRadiiOf(context),
+    );
+    _removeHistoryEntry();
+    widget.controller._syncOpen(false);
+    widget.controller._syncSettled(false);
+    setState(() {
+      _releaseSnapshot = snapshot;
+      _backPhase = _WorkbenchBackPhase.committing;
+    });
+    _backAnim.value = 1.0;
+    _backAnim
+        .animateTo(0.0, duration: AppMotion.pageClose, curve: Curves.linear)
+        .whenCompleteOrCancel(() {
+          if (!mounted || _backPhase != _WorkbenchBackPhase.committing) return;
+          _slideAnim.value = 0.0;
+          widget.controller._syncProgress(0.0);
+          setState(() {
+            _backPhase = _WorkbenchBackPhase.idle;
+            _releaseSnapshot = null;
+            _visible = false;
+          });
+        });
+  }
+
+  PageTransitionVisuals _resolvePredictiveVisuals(
+    Size screenSize,
+    BorderRadius? displayRadii,
+  ) => switch (_backPhase) {
+    _WorkbenchBackPhase.dragging => PredictiveBackKinematics.fromDragSnapshot(
+      _captureBackSnapshot(screenSize, displayRadii),
+    ),
+    _WorkbenchBackPhase.cancelling =>
+      _releaseSnapshot == null
+          ? PageTransitionVisuals.idle
+          : PredictiveBackKinematics.resolveCancel(
+              snap: _releaseSnapshot!,
+              routeAnim: _backAnim.value,
+              cancelStartRouteAnim: _cancelStartRouteAnim,
+            ),
+    _WorkbenchBackPhase.committing =>
+      _releaseSnapshot == null
+          ? PageTransitionVisuals.idle
+          : PredictiveBackKinematics.resolveCommit(
+              screenSize: screenSize,
+              snap: _releaseSnapshot!,
+              routeAnim: _backAnim.value,
+            ),
+    _WorkbenchBackPhase.idle => PageTransitionVisuals.idle,
+  };
+
+  @override
   Widget build(BuildContext context) {
-    final t = _animation.value;
-    if (t <= 0) return const SizedBox.shrink();
+    if (!_visible) return const SizedBox.shrink();
 
     final qy = context.qy;
-    final size = MediaQuery.sizeOf(context);
+    final screenSize = MediaQuery.sizeOf(context);
+    final displayRadii = MediaQuery.maybeDisplayCornerRadiiOf(context);
     final dir = Directionality.of(context);
     final isLtr = dir == TextDirection.ltr;
-    final slideOffset = (1 - t) * size.width * (isLtr ? 1.0 : -1.0);
-    final sliding = t < 0.999;
-    final radius = sliding
-        ? BorderRadiusDirectional.horizontal(
-            start: const Radius.circular(AppRadius.sheet),
-          ).resolve(dir)
-        : BorderRadius.zero;
+    final inPredictiveBack = _backPhase != _WorkbenchBackPhase.idle;
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // 遮罩层：随露出进度渐显，点击可收起。
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: close,
-          child: ColoredBox(color: qy.scrim.withValues(alpha: qy.scrim.a * t)),
-        ),
-        Transform.translate(
-          offset: Offset(slideOffset, 0),
-          child: ChatDrawerPushBackProbe(
-            controller: widget.pushBackController,
-            side: ChatDrawerPushBackSide.end,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: sliding
-                    ? [
-                        BoxShadow(
-                          color: qy.shadow,
-                          blurRadius: 24,
-                          offset: Offset(isLtr ? -8 : 8, 0),
-                        ),
-                      ]
-                    : null,
+    // 始终保持固定 RepaintBoundary + ChatDrawerPushBackProbe 拓扑，避免 reparent
+    // 导致原生 AndroidView WebView 被重建，同时将面板缓存为单张 GPU 纹理高速合成。
+    final cachedContent = RepaintBoundary(child: widget.child);
+
+    return AnimatedBuilder(
+      animation: _combinedAnim,
+      child: cachedContent,
+      builder: (context, child) {
+        final double scrimAlpha;
+        final Matrix4 matrix;
+        final BorderRadius radius;
+        final Color? borderColor;
+
+        if (inPredictiveBack) {
+          final v = _resolvePredictiveVisuals(screenSize, displayRadii);
+          scrimAlpha = v.active && v.scrimFactor > 0.001
+              ? clampDouble(qy.scrim.a * v.scrimFactor, 0, 1)
+              : 0.0;
+          matrix = !v.active
+              ? Matrix4.identity()
+              : (Matrix4.translationValues(v.dx, 0, 0)
+                  ..scaleByDouble(v.scale, v.scale, 1, 1));
+          radius = v.radius;
+          borderColor = v.active && v.borderAlpha > 0.001
+              ? qy.line.withValues(alpha: clampDouble(v.borderAlpha, 0, 1))
+              : null;
+        } else {
+          final t = _slideAnim.value;
+          final sliding = t < 0.999;
+          final dx = (1 - t) * screenSize.width * (isLtr ? 1.0 : -1.0);
+          scrimAlpha = clampDouble(qy.scrim.a * t, 0, 1);
+          matrix = dx == 0
+              ? Matrix4.identity()
+              : Matrix4.translationValues(dx, 0, 0);
+          radius = sliding
+              ? BorderRadiusDirectional.horizontal(
+                  start: const Radius.circular(AppRadius.sheet),
+                ).resolve(dir)
+              : BorderRadius.zero;
+          borderColor = sliding ? qy.line.withValues(alpha: 0.85) : null;
+        }
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: inPredictiveBack ? null : close,
+              child: ColoredBox(
+                color: scrimAlpha > 0.001
+                    ? qy.scrim.withValues(alpha: scrimAlpha)
+                    : Colors.transparent,
               ),
-              child: ClipRRect(borderRadius: radius, child: widget.child),
             ),
-          ),
-        ),
-      ],
+            Transform(
+              alignment: Alignment.center,
+              transform: matrix,
+              child: ChatDrawerPushBackProbe(
+                controller: widget.pushBackController,
+                side: ChatDrawerPushBackSide.end,
+                // 预测性返回期间停用推压探针，使底层聊天页以 1.0 原尺寸呈现，
+                // 与其他页面的预测性返回观感完全一致（避免双层缩略卡片叠加）。
+                active: !inPredictiveBack,
+                child: DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: borderColor == null
+                      ? const BoxDecoration()
+                      : BoxDecoration(
+                          borderRadius: radius,
+                          border: Border.all(color: borderColor),
+                        ),
+                  child: ClipRRect(
+                    borderRadius: radius,
+                    clipBehavior: radius == BorderRadius.zero
+                        ? Clip.none
+                        : Clip.antiAlias,
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

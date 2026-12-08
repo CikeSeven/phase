@@ -30,6 +30,7 @@ class WorkbenchController extends _$WorkbenchController
   StreamSubscription<BrowserDriverEvent>? _eventSub;
   final Map<String, Completer<bool>> _takeoverGates = {};
   final Map<String, Timer> _cueClearTimers = {};
+  final Map<String, String> _localBindTargets = {};
   int _localTabSeq = 1;
   int _stepSeq = 1;
 
@@ -87,8 +88,10 @@ class WorkbenchController extends _$WorkbenchController
   ) {
     _updateOwner(ownerId, (current) {
       final nativeById = {for (final tab in nativeTabs) tab.tabId: tab};
+      final bindTargetId = _localBindTargets[ownerId];
       final merged = <WorkbenchTab>[];
       final seenNative = <String>{};
+      String? replacedActiveTarget;
 
       for (final existing in current.tabs) {
         if (!existing.isBrowser) {
@@ -101,7 +104,20 @@ class WorkbenchController extends _$WorkbenchController
           seenNative.add(updated.tabId);
           merged.add(_tabFromNative(updated));
         } else if (existing.nativeTabId == null) {
-          // 保留尚未绑定原生宿主的本地空白浏览器标签（如测试/非 Android 平台）。
+          // 当正在将本地占位标签绑定到原生标签，或已有原生标签覆盖初始空白占位时，原地替换。
+          final isBeingBound =
+              bindTargetId != null && existing.id == bindTargetId;
+          final isUnusedBlank =
+              nativeTabs.isNotEmpty && existing.url.trim().isEmpty;
+          if (isBeingBound || isUnusedBlank) {
+            if (current.activeTabId == existing.id) {
+              replacedActiveTarget =
+                  nativeActiveId ??
+                  (nativeTabs.isNotEmpty ? nativeTabs.last.tabId : null);
+            }
+            continue;
+          }
+          // 保留尚未绑定原生宿主的本地空白浏览器标签（如测试/非 Android 平台或懒创建空白页）。
           merged.add(existing);
         }
       }
@@ -112,7 +128,7 @@ class WorkbenchController extends _$WorkbenchController
         }
       }
 
-      String? nextActive = current.activeTabId;
+      String? nextActive = replacedActiveTarget ?? current.activeTabId;
       final activeExists =
           nextActive != null && merged.any((t) => t.id == nextActive);
       if (!activeExists) {
@@ -171,36 +187,52 @@ class WorkbenchController extends _$WorkbenchController
     nativeTabId: info.tabId,
   );
 
-  /// 同步原生宿主已存在的标签；若该会话尚无任何标签，则默认创建一个浏览器标签。
+  /// 同步预置本地空白浏览器标签（不触发 Android WebView 冷启动），
+  /// 使工作台首帧滑入即呈现完整浏览器界面，避免空态闪烁与主线程卡顿。
+  void prepareInitialTab(String ownerId) {
+    if (stateFor(ownerId).tabs.isNotEmpty) return;
+    _insertLocalTab(ownerId, WorkbenchTabKind.browser);
+  }
+
+  /// 同步原生宿主已存在的标签；仅做轻量内存查询，不为空白页提前初始化 WebView。
   Future<void> ensureInitialized(String ownerId) async {
     final current = stateFor(ownerId);
-    if (current.tabs.isNotEmpty) return;
-    try {
-      final listed = await ref.read(browserDriverProvider).listTabs(ownerId);
-      if (listed.ok && listed.tabs.isNotEmpty) {
-        _mergeNativeTabs(ownerId, listed.tabs, listed.tab?.tabId);
-        return;
+    final hasNativeBrowser = current.tabs.any(
+      (t) => t.isBrowser && t.nativeTabId != null,
+    );
+    if (!hasNativeBrowser) {
+      try {
+        final listed = await ref.read(browserDriverProvider).listTabs(ownerId);
+        if (listed.ok && listed.tabs.isNotEmpty) {
+          _mergeNativeTabs(ownerId, listed.tabs, listed.tab?.tabId);
+          return;
+        }
+      } catch (_) {
+        // 非 Android 平台或宿主未就绪时保留本地空白浏览器标签。
       }
-    } catch (_) {
-      // 非 Android 平台或宿主未就绪时降级到本地浏览器标签。
     }
     if (stateFor(ownerId).tabs.isEmpty) {
-      await addTab(ownerId, WorkbenchTabKind.browser);
+      prepareInitialTab(ownerId);
     }
   }
 
   /// 新建指定类型标签（浏览器 / 文件管理 / 侧问）并设为当前活动标签。
+  ///
+  /// 空白浏览器标签延迟至首次实际导航时才分配原生 WebView，消除冷启动主线程卡顿。
   Future<WorkbenchTab> addTab(
     String ownerId,
     WorkbenchTabKind kind, {
     String? initialUrl,
   }) async {
-    if (kind == WorkbenchTabKind.browser) {
+    final cleanUrl = initialUrl?.trim();
+    if (kind == WorkbenchTabKind.browser &&
+        cleanUrl != null &&
+        cleanUrl.isNotEmpty) {
       try {
         final result = await ref
             .read(browserDriverProvider)
             .createTab(
-              BrowserCreateTabRequest(ownerId: ownerId, initialUrl: initialUrl),
+              BrowserCreateTabRequest(ownerId: ownerId, initialUrl: cleanUrl),
             );
         if (result.ok && result.tab != null) {
           final tab = _tabFromNative(result.tab!);
@@ -212,7 +244,14 @@ class WorkbenchController extends _$WorkbenchController
         // 平台不支持原生 WebView 时创建纯 Dart 标签占位，便于桌面与测试验证 UI。
       }
     }
+    return _insertLocalTab(ownerId, kind, initialUrl: cleanUrl);
+  }
 
+  WorkbenchTab _insertLocalTab(
+    String ownerId,
+    WorkbenchTabKind kind, {
+    String? initialUrl,
+  }) {
     final id = switch (kind) {
       WorkbenchTabKind.browser => 'local_browser_${_localTabSeq++}',
       WorkbenchTabKind.files => 'files_${_localTabSeq++}',
@@ -348,6 +387,34 @@ class WorkbenchController extends _$WorkbenchController
       ];
       return c.copyWith(tabs: updated);
     });
+
+    if (tab.nativeTabId == null) {
+      // 懒绑定：本地空白标签在首次真正访问网址时才创建原生 WebView 并原地替换。
+      _localBindTargets[ownerId] = tabId;
+      try {
+        final created = await ref
+            .read(browserDriverProvider)
+            .createTab(
+              BrowserCreateTabRequest(ownerId: ownerId, initialUrl: normalized),
+            );
+        if (created.ok && created.tab != null) {
+          _mergeNativeTabs(ownerId, created.tabs, created.tab!.tabId);
+          _updateOwner(
+            ownerId,
+            (c) => c.copyWith(activeTabId: created.tab!.tabId),
+          );
+        } else {
+          _setTabError(ownerId, tabId, created.errorMessage ?? '网页加载失败');
+        }
+      } catch (error) {
+        _setTabError(ownerId, tabId, error.toString());
+      } finally {
+        if (_localBindTargets[ownerId] == tabId) {
+          _localBindTargets.remove(ownerId);
+        }
+      }
+      return;
+    }
 
     try {
       final result = await ref

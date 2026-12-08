@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -45,6 +46,7 @@ class WorkbenchPanel extends ConsumerStatefulWidget {
     this.conversationTitle,
     this.workspacePath = '~/workspace',
     this.viewportBuilder,
+    this.settledListenable,
     super.key,
   });
 
@@ -54,14 +56,53 @@ class WorkbenchPanel extends ConsumerStatefulWidget {
   final String workspacePath;
   final WorkbenchBrowserViewportBuilder? viewportBuilder;
 
+  /// 外层滑出容器的落稳通知；非空时延后原生标签同步至滑入动画结束后执行，避免动画中途抢占主线程。
+  final ValueListenable<bool>? settledListenable;
+
   @override
   ConsumerState<WorkbenchPanel> createState() => _WorkbenchPanelState();
 }
 
 class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
+  bool _syncedOwner = false;
+
   @override
   void initState() {
     super.initState();
+    widget.settledListenable?.addListener(_onSettledChanged);
+    _scheduleSyncIfReady();
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkbenchPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.settledListenable, widget.settledListenable)) {
+      oldWidget.settledListenable?.removeListener(_onSettledChanged);
+      widget.settledListenable?.addListener(_onSettledChanged);
+    }
+    if (oldWidget.ownerId != widget.ownerId) {
+      _syncedOwner = false;
+      _scheduleSyncIfReady();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.settledListenable?.removeListener(_onSettledChanged);
+    super.dispose();
+  }
+
+  void _onSettledChanged() {
+    if (widget.settledListenable?.value == true) {
+      _scheduleSyncIfReady();
+    }
+  }
+
+  void _scheduleSyncIfReady() {
+    if (_syncedOwner) return;
+    final settled = widget.settledListenable;
+    if (settled != null && !settled.value) return;
+    _syncedOwner = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(
@@ -70,21 +111,6 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
             .ensureInitialized(widget.ownerId),
       );
     });
-  }
-
-  @override
-  void didUpdateWidget(covariant WorkbenchPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.ownerId != widget.ownerId) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        unawaited(
-          ref
-              .read(workbenchControllerProvider.notifier)
-              .ensureInitialized(widget.ownerId),
-        );
-      });
-    }
   }
 
   Future<bool> _confirmStopAgentBeforeClose() async {

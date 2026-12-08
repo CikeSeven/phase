@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -8,18 +10,17 @@ import 'chat_drawer_push_back.dart';
 
 enum _DrawerBackPhase { idle, dragging, cancelling, committing }
 
-/// 为左侧会话侧栏接入 Android 预测性返回手势（`SystemChannels.backGesture`）。
+/// 为左侧会话侧栏接入与 [AppOptionSheet] 一致的贴边缩略预测性返回手势（`SystemChannels.backGesture`）。
 ///
 /// 职责边界：
-/// - 输入：[isOpenListenable]、[drawerWidth]、[pushBackController] 与 [onCommitClose]；
-/// - 输出：拖动期间沿收起方向平移内部子树（含 [ChatDrawerPushBackProbe]），
-///   同步带动聊天页卡片等比复原；取消时平滑回位，提交时保持当前退缩偏移并触发关闭，零跳变；
+/// - 输入：[isOpenListenable]、[pushBackController] 与 [onCommitClose]；
+/// - 输出：拖动期间以侧栏锚边中点（LTR 左缘中点）为锚点等比缩至 90% 并向退出方向轻移 24dp，
+///   取消时平滑回弹复原，提交时保持当前缩略基线交由 [Scaffold] 无缝向左滑出；
 /// - 副作用：仅在侧栏挂载期间注册 [WidgetsBindingObserver]，关闭卸载后自动注销。
 class DrawerPredictiveBackHost extends StatefulWidget {
   const DrawerPredictiveBackHost({
     required this.isOpenListenable,
     required this.pushBackController,
-    required this.drawerWidth,
     required this.onCommitClose,
     required this.child,
     super.key,
@@ -27,7 +28,6 @@ class DrawerPredictiveBackHost extends StatefulWidget {
 
   final ValueListenable<bool> isOpenListenable;
   final ChatDrawerPushBackController pushBackController;
-  final double drawerWidth;
   final VoidCallback onCommitClose;
   final Widget child;
 
@@ -38,17 +38,22 @@ class DrawerPredictiveBackHost extends StatefulWidget {
 
 class _DrawerPredictiveBackHostState extends State<DrawerPredictiveBackHost>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  static const double _maxRetractFraction = 0.24;
+  // 与 AppOptionSheet 预测性返回保持同一套物理比例与阻尼曲线：
+  // 以锚边中点等比缩至 90% 并向离场方向轻移 24dp，避免另造视觉样式。
+  static const double _minScale = 0.90;
+  static const double _maxExitShift = 24.0;
   static const Duration _cancelDuration = Duration(milliseconds: 220);
   static const Curve _dragCurve = Curves.easeOutQuad;
   static const Curve _cancelCurve = Curves.easeOutCubic;
 
-  late final AnimationController _retract = AnimationController(
+  late final AnimationController _dragProgress = AnimationController(
     vsync: this,
     value: 0,
-  )..addListener(_onRetractTick);
+  )..addListener(_onDragTick);
 
   _DrawerBackPhase _phase = _DrawerBackPhase.idle;
+  double _commitScale = 1.0;
+  double _commitShift = 0.0;
 
   bool get _canStartGesture {
     if (!mounted) return false;
@@ -78,20 +83,24 @@ class _DrawerPredictiveBackHostState extends State<DrawerPredictiveBackHost>
   void dispose() {
     widget.isOpenListenable.removeListener(_onOpenChanged);
     WidgetsBinding.instance.removeObserver(this);
-    _retract.removeListener(_onRetractTick);
-    _retract.dispose();
+    _dragProgress.removeListener(_onDragTick);
+    _dragProgress.dispose();
     super.dispose();
   }
 
-  void _onRetractTick() {
+  void _onDragTick() {
     widget.pushBackController.wake();
   }
 
   void _onOpenChanged() {
     if (widget.isOpenListenable.value &&
         _phase == _DrawerBackPhase.committing) {
-      _phase = _DrawerBackPhase.idle;
-      _retract.value = 0;
+      setState(() {
+        _phase = _DrawerBackPhase.idle;
+        _commitScale = 1.0;
+        _commitShift = 0.0;
+      });
+      _dragProgress.value = 0;
     }
   }
 
@@ -104,8 +113,8 @@ class _DrawerPredictiveBackHostState extends State<DrawerPredictiveBackHost>
     }
     FocusManager.instance.primaryFocus?.unfocus();
     _phase = _DrawerBackPhase.dragging;
-    _retract.stop();
-    _retract.value = _dragCurve.transform(
+    _dragProgress.stop();
+    _dragProgress.value = _dragCurve.transform(
       clampDouble(backEvent.progress, 0, 1),
     );
     widget.pushBackController.wake();
@@ -115,7 +124,7 @@ class _DrawerPredictiveBackHostState extends State<DrawerPredictiveBackHost>
   @override
   void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
     if (!mounted || _phase != _DrawerBackPhase.dragging) return;
-    _retract.value = _dragCurve.transform(
+    _dragProgress.value = _dragCurve.transform(
       clampDouble(backEvent.progress, 0, 1),
     );
     widget.pushBackController.wake();
@@ -124,13 +133,13 @@ class _DrawerPredictiveBackHostState extends State<DrawerPredictiveBackHost>
   @override
   void handleCancelBackGesture() {
     if (!mounted || _phase != _DrawerBackPhase.dragging) return;
-    if (_retract.value <= 0.001) {
-      _retract.value = 0;
+    if (_dragProgress.value <= 0.001) {
+      _dragProgress.value = 0;
       _phase = _DrawerBackPhase.idle;
       return;
     }
     _phase = _DrawerBackPhase.cancelling;
-    _retract
+    _dragProgress
         .animateTo(0, duration: _cancelDuration, curve: _cancelCurve)
         .whenCompleteOrCancel(() {
           if (!mounted || _phase != _DrawerBackPhase.cancelling) return;
@@ -145,24 +154,48 @@ class _DrawerPredictiveBackHostState extends State<DrawerPredictiveBackHost>
             _phase != _DrawerBackPhase.cancelling)) {
       return;
     }
-    _phase = _DrawerBackPhase.committing;
-    _retract.stop();
+    final t = _dragProgress.value;
+    _dragProgress.stop();
+    setState(() {
+      _commitScale = lerpDouble(1.0, _minScale, t)!;
+      _commitShift = lerpDouble(0.0, _maxExitShift, t)!;
+      _phase = _DrawerBackPhase.committing;
+    });
     widget.pushBackController.wake();
-    // 保持当前退缩偏移并交由 Scaffold 侧栏继续向左收起，避免释放瞬间先回弹再收起。
+    // 保持当前缩略基线并交由 Scaffold 侧栏继续向左收起，首帧零跳变。
     widget.onCommitClose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final sign = Directionality.of(context) == TextDirection.ltr ? -1.0 : 1.0;
+    final dir = Directionality.of(context);
+    final sign = dir == TextDirection.ltr ? -1.0 : 1.0;
+    final anchor = AlignmentDirectional.centerStart.resolve(dir);
     // 保持静息态与拖动期节点拓扑一致，避免子树 reparent 重置侧栏滚动与搜索状态。
     return AnimatedBuilder(
-      animation: _retract,
+      animation: _dragProgress,
       child: widget.child,
       builder: (context, child) {
-        final dx =
-            _retract.value * widget.drawerWidth * _maxRetractFraction * sign;
-        return Transform.translate(offset: Offset(dx, 0), child: child);
+        final double scale;
+        final double shift;
+        switch (_phase) {
+          case _DrawerBackPhase.idle:
+            scale = 1.0;
+            shift = 0.0;
+          case _DrawerBackPhase.dragging:
+          case _DrawerBackPhase.cancelling:
+            final t = _dragProgress.value;
+            scale = lerpDouble(1.0, _minScale, t)!;
+            shift = lerpDouble(0.0, _maxExitShift, t)!;
+          case _DrawerBackPhase.committing:
+            scale = _commitScale;
+            shift = _commitShift;
+        }
+        final matrix = scale == 1.0 && shift == 0.0
+            ? Matrix4.identity()
+            : (Matrix4.translationValues(shift * sign, 0, 0)
+                ..scaleByDouble(scale, scale, 1, 1));
+        return Transform(alignment: anchor, transform: matrix, child: child);
       },
     );
   }

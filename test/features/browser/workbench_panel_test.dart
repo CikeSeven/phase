@@ -24,6 +24,7 @@ class _MemoryBrowserDriver implements BrowserDriver {
   final _events = StreamController<BrowserDriverEvent>.broadcast();
   final Map<String, List<BrowserTabInfo>> tabsByOwner = {};
   int _seq = 1;
+  int createTabCount = 0;
   String? lastNavigatedUrl;
 
   @override
@@ -35,6 +36,10 @@ class _MemoryBrowserDriver implements BrowserDriver {
 
   @override
   Future<BrowserResult> createTab(BrowserCreateTabRequest request) async {
+    createTabCount += 1;
+    if (request.initialUrl != null) {
+      lastNavigatedUrl = request.initialUrl;
+    }
     final list = tabsByOwner.putIfAbsent(request.ownerId, () => []);
     for (final existing in list) {
       existing.active = false;
@@ -396,6 +401,34 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pump();
       expect(driver.lastNavigatedUrl, 'https://example.org/docs');
+    });
+
+    test('首次打开工作台与新建空白标签不触发原生 WebView 创建，直到真正导航才懒绑定并原地替换', () async {
+      final container = ProviderContainer(
+        overrides: [browserDriverProvider.overrideWithValue(driver)],
+      );
+      addTearDown(container.dispose);
+
+      final workbench = container.read(workbenchControllerProvider.notifier);
+      workbench.prepareInitialTab('conv-lazy');
+      await workbench.ensureInitialized('conv-lazy');
+
+      // 首次打开后立即可见一个空白标签，且未调用原生 createTab（零 WebView 冷启动开销）
+      expect(driver.createTabCount, 0);
+      final initialState = workbench.stateFor('conv-lazy');
+      expect(initialState.tabs, hasLength(1));
+      expect(initialState.tabs.first.nativeTabId, isNull);
+      final localId = initialState.tabs.first.id;
+
+      // 首次导航网址时懒创建原生标签并原地替换本地空白标签，不残留重复标签
+      await workbench.navigateUrl('conv-lazy', localId, 'example.org/hello');
+      expect(driver.createTabCount, 1);
+      expect(driver.lastNavigatedUrl, 'https://example.org/hello');
+      final afterNav = workbench.stateFor('conv-lazy');
+      expect(afterNav.tabs, hasLength(1));
+      expect(afterNav.tabs.first.nativeTabId, isNotNull);
+      expect(afterNav.tabs.first.url, 'https://example.org/hello');
+      expect(afterNav.activeTabId, afterNav.tabs.first.id);
     });
 
     testWidgets('非当前标签长按呼出菜单可关闭其他标签，窄屏 320dp 与墨纸深色模式零溢出', (tester) async {

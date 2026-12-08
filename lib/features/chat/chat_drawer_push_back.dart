@@ -240,55 +240,68 @@ class ChatDrawerPushBackProbe extends SingleChildRenderObjectWidget {
     required this.controller,
     required super.child,
     this.side = ChatDrawerPushBackSide.start,
+    this.active = true,
     super.key,
   });
 
   final ChatDrawerPushBackController controller;
   final ChatDrawerPushBackSide side;
 
+  /// 为 false 时保持节点拓扑不变（不触发子树 reparent），仅暂停向推压控制器上报几何。
+  final bool active;
+
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderPushBackProbe(controller, side);
+      _RenderPushBackProbe(controller, side, active);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
     (renderObject as _RenderPushBackProbe)
       ..controller = controller
-      ..side = side;
+      ..side = side
+      ..active = active;
   }
 }
 
 class _RenderPushBackProbe extends RenderProxyBox {
-  _RenderPushBackProbe(this._controller, this._side);
+  _RenderPushBackProbe(this._controller, this._side, this._active);
 
   ChatDrawerPushBackController _controller;
   ChatDrawerPushBackSide _side;
+  bool _active;
 
   ChatDrawerPushBackSide get side => _side;
 
   set side(ChatDrawerPushBackSide value) {
     if (value == _side) return;
-    if (attached) _controller._detachProbe(this);
+    if (attached && _active) _controller._detachProbe(this);
     _side = value;
-    if (attached) _controller._attachProbe(this);
+    if (attached && _active) _controller._attachProbe(this);
   }
 
   set controller(ChatDrawerPushBackController value) {
     if (identical(value, _controller)) return;
-    if (attached) _controller._detachProbe(this);
+    if (attached && _active) _controller._detachProbe(this);
     _controller = value;
-    if (attached) _controller._attachProbe(this);
+    if (attached && _active) _controller._attachProbe(this);
+  }
+
+  set active(bool value) {
+    if (value == _active) return;
+    if (attached && _active) _controller._detachProbe(this);
+    _active = value;
+    if (attached && _active) _controller._attachProbe(this);
   }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    _controller._attachProbe(this);
+    if (_active) _controller._attachProbe(this);
   }
 
   @override
   void detach() {
-    _controller._detachProbe(this);
+    if (_active) _controller._detachProbe(this);
     super.detach();
   }
 }

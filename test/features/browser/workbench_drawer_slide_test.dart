@@ -153,7 +153,6 @@ Future<_DualDrawerHost> _pumpDualDrawerStage(
                 drawer: DrawerPredictiveBackHost(
                   isOpenListenable: leftOpen,
                   pushBackController: pushBack,
-                  drawerWidth: _leftDrawerWidth,
                   onCommitClose: () => scaffoldKey.currentState?.closeDrawer(),
                   child: ChatDrawerPushBackProbe(
                     controller: pushBack,
@@ -288,14 +287,21 @@ void main() {
       expect(host.pushBack.progress, closeTo(1.0, 0.01));
     });
 
-    testWidgets('右侧工作台支持 Android 预测性返回（退缩、取消复原、提交关闭）与普通系统返回', (tester) async {
+    testWidgets('右侧工作台复用页面级预测性返回样式（缩放、对侧偏移、取消复原、向右滑出）与普通系统返回', (tester) async {
       final host = await _pumpDualDrawerStage(tester);
+      final surfaceFinder = find.byKey(
+        const ValueKey('right-workbench-surface'),
+      );
 
       host.workbench.open();
       await tester.pumpAndSettle();
       expect(host.workbench.isOpen, isTrue);
+      expect(
+        tester.getRect(surfaceFinder),
+        const Rect.fromLTWH(0, 0, 400, 800),
+      );
 
-      // 1. 触发预测性返回并拖动：工作台跟手向右退缩，聊天页同步放大回位
+      // 1. 左侧触发预测性返回：与 SettingsPage 一致缩小并向右侧（对侧）偏移，纵轴居中，底层聊天页复原为 1.0
       expect(
         await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
         isTrue,
@@ -308,17 +314,28 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      expect(host.workbench.progress, lessThan(0.9));
-      expect(host.workbench.progress, greaterThan(0.65));
-      expect(host.pushBack.progress, lessThan(0.92));
+
+      final leftDragged = tester.getRect(surfaceFinder);
+      expect(leftDragged.width, lessThan(_stageSize.width * 0.95));
+      expect(leftDragged.height, lessThan(_stageSize.height * 0.95));
+      expect(leftDragged.center.dy, closeTo(_stageSize.height / 2, 0.5));
+      expect(leftDragged.center.dx, greaterThan(_stageSize.width / 2 + 4));
+      expect(
+        leftDragged.left,
+        greaterThan(_stageSize.width - leftDragged.right),
+      );
+      expect(host.pushBack.progress, closeTo(0.0, 0.01));
 
       // 2. 取消返回：平滑复原至全屏展开
       await _backEvent(tester, 'cancelBackGesture');
       await tester.pumpAndSettle();
       expect(host.workbench.isOpen, isTrue);
-      expect(host.workbench.progress, closeTo(1.0, 0.01));
+      expect(
+        tester.getRect(surfaceFinder),
+        const Rect.fromLTWH(0, 0, 400, 800),
+      );
 
-      // 3. 再次拖动并提交返回：从当前退缩位置平滑滑出关闭，无跳回
+      // 3. 右侧触发预测性返回并提交：拖动期向左侧偏移，松手后从当前缩略位置向右滑出关闭
       expect(
         await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 1),
         isTrue,
@@ -330,17 +347,20 @@ void main() {
         swipeEdge: 1,
       );
       await tester.pump();
-      final beforeCommit = host.workbench.progress;
-      expect(beforeCommit, lessThan(0.85));
+      final beforeCommit = tester.getRect(surfaceFinder);
+      expect(beforeCommit.width, lessThan(_stageSize.width * 0.95));
+      expect(beforeCommit.center.dx, lessThan(_stageSize.width / 2 - 4));
 
       await _backEvent(tester, 'commitBackGesture');
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(host.workbench.progress, lessThan(beforeCommit));
+      await tester.pump(const Duration(milliseconds: 80));
+      final midCommit = tester.getRect(surfaceFinder);
+      expect(midCommit.left, greaterThan(beforeCommit.left + 40));
 
       await tester.pumpAndSettle();
       expect(host.workbench.isOpen, isFalse);
       expect(host.workbench.progress, closeTo(0.0, 0.01));
+      expect(surfaceFinder, findsNothing);
 
       // 4. 常规系统返回（三键返回 / LocalHistoryEntry）：关闭工作台且不退出根路由
       host.workbench.open();
@@ -353,7 +373,7 @@ void main() {
       expect(find.byKey(const ValueKey('chat-body-area')), findsOneWidget);
     });
 
-    testWidgets('左侧会话侧栏支持 Android 预测性返回（向左退缩同步放回聊天页、取消复原、提交关闭）', (
+    testWidgets('左侧会话侧栏沿用贴边缩略预测性返回样式（锚左中缩至 0.90 + 左移 24dp、取消复原、提交关闭）', (
       tester,
     ) async {
       final host = await _pumpDualDrawerStage(tester);
@@ -366,9 +386,13 @@ void main() {
         const ValueKey('left-conversation-drawer'),
       );
       expect(tester.getRect(drawerFinder).left, closeTo(0, 0.5));
+      expect(
+        tester.getRect(drawerFinder).height,
+        closeTo(_stageSize.height, 0.5),
+      );
       expect(host.pushBack.progress, closeTo(1.0, 0.01));
 
-      // 1. 开始并更新预测性返回：侧栏向左退缩，推压进度同步减小
+      // 1. 开始并更新预测性返回：以左缘中点等比缩小并向左轻移，推压进度同步减小
       expect(
         await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
         isTrue,
@@ -382,18 +406,25 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final retractedLeft = tester.getRect(drawerFinder).left;
-      expect(retractedLeft, lessThan(-30));
-      expect(host.pushBack.progress, lessThan(0.92));
+      final retractedRect = tester.getRect(drawerFinder);
+      expect(retractedRect.left, lessThan(-12));
+      expect(retractedRect.height, lessThan(_stageSize.height * 0.96));
+      expect(retractedRect.width, lessThan(_leftDrawerWidth * 0.96));
+      expect(retractedRect.center.dy, closeTo(_stageSize.height / 2, 0.5));
+      expect(host.pushBack.progress, lessThan(0.98));
 
-      // 2. 取消返回：平滑复原回 left == 0，不关闭侧栏
+      // 2. 取消返回：平滑复原回原尺寸与 left == 0，不关闭侧栏
       await _backEvent(tester, 'cancelBackGesture');
       await tester.pumpAndSettle();
       expect(host.leftOpen.value, isTrue);
       expect(tester.getRect(drawerFinder).left, closeTo(0, 0.5));
+      expect(
+        tester.getRect(drawerFinder).height,
+        closeTo(_stageSize.height, 0.5),
+      );
       expect(host.pushBack.progress, closeTo(1.0, 0.01));
 
-      // 3. 再次拖动并提交返回：保持退缩位置继续向左关闭，零右跳
+      // 3. 再次拖动并提交返回：保持缩略基线继续向左关闭，零右跳
       expect(
         await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 1),
         isTrue,
@@ -406,7 +437,7 @@ void main() {
       );
       await tester.pump();
       final beforeCommitLeft = tester.getRect(drawerFinder).left;
-      expect(beforeCommitLeft, lessThan(-30));
+      expect(beforeCommitLeft, lessThan(-12));
 
       await _backEvent(tester, 'commitBackGesture');
       await tester.pump();
