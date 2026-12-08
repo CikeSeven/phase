@@ -7,6 +7,7 @@ import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/features/browser/workbench/workbench_panel.dart';
 import 'package:phase/features/chat/streaming_tool_argument_scanner.dart';
 import 'package:phase/features/chat/tool_confirmation_sheet.dart';
 import 'package:phase/features/chat/turn_choreography.dart';
@@ -551,6 +552,107 @@ void main() {
         arguments: const {'action': 'click', 'ref': 'e1'},
       ).copyWith(decision: ToolDecision.approvedForRun);
       expect(ToolPresentation.decisionLabel(runApproved), '允许本轮浏览器操作');
+    });
+
+    testWidgets('消息生成中 windowPreview 模式下浏览器卡片与底部「在工作台查看」按钮不被 108dp 截断', (
+      tester,
+    ) async {
+      final records = <ToolCallRecord>[
+        makeRecord(
+          id: 'preview-nav',
+          arguments: const {
+            'action': 'navigate',
+            'url': 'https://example.com/articles/long-path',
+          },
+          result: jsonEncode({
+            'action': 'navigate',
+            'tabId': 'tab_nav',
+            'url': 'https://example.com/articles/long-path',
+            'title': '示例长标题文章页面',
+            'canGoBack': true,
+            'canGoForward': true,
+          }),
+        ),
+        makeRecord(
+          id: 'preview-snap',
+          arguments: const {'action': 'snapshot'},
+          result: jsonEncode({
+            'action': 'snapshot',
+            'tabId': 'tab_snap',
+            'url': 'https://example.com/docs',
+            'title': '长文档快照',
+            'text': List.filled(
+              20,
+              '这是一段很长的网页正文内容，用于验证预览态限高而不截断底部按钮。',
+            ).join('\n'),
+            'textTruncated': true,
+            'elements': const [],
+            'totalElements': 12,
+          }),
+        ),
+        makeRecord(
+          id: 'preview-click',
+          arguments: const {'action': 'click', 'ref': 'e3'},
+          result: jsonEncode({
+            'action': 'click',
+            'tabId': 'tab_click',
+            'url': 'https://example.com/orders',
+            'title': '订单详情',
+            'ref': 'e3',
+            'targetName': '查询订单状态',
+            'navigated': true,
+          }),
+        ),
+        makeRecord(
+          id: 'preview-exec',
+          status: ToolCallStatus.executing,
+          arguments: const {
+            'action': 'navigate',
+            'url': 'https://example.com/loading',
+            'tabId': 'tab_exec',
+          },
+        ),
+      ];
+
+      for (final record in records) {
+        String? openedTab;
+        await tester.pumpWidget(
+          buildHarness(
+            width: 340,
+            child: WorkbenchHostScope(
+              onOpenWorkbench: ({tabId}) => openedTab = tabId,
+              child: ToolCard(
+                record: record,
+                displayMode: ToolCardDisplayMode.windowPreview,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final cardFinder = find.byType(ToolCard);
+        final buttonFinder = find.byKey(
+          const ValueKey('browser-open-in-workbench'),
+        );
+        expect(buttonFinder, findsOneWidget, reason: record.id);
+
+        final cardRect = tester.getRect(cardFinder);
+        final buttonRect = tester.getRect(buttonFinder);
+        expect(
+          buttonRect.height,
+          greaterThanOrEqualTo(36.0),
+          reason: record.id,
+        );
+        expect(
+          buttonRect.bottom,
+          lessThanOrEqualTo(cardRect.bottom + 0.5),
+          reason: '${record.id} 底部「在工作台查看」不应超出 ToolCard 可视范围',
+        );
+
+        await tester.tap(buttonFinder);
+        expect(openedTab, isNotNull, reason: record.id);
+        expect(tester.takeException(), isNull, reason: record.id);
+      }
     });
   });
 }

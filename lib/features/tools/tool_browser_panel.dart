@@ -23,6 +23,7 @@ class ToolBrowserPanel extends StatelessWidget {
     required this.record,
     this.artifacts = const [],
     this.runningPlaceholder,
+    this.previewMode = false,
     this.onOpenArtifact,
     this.onOpenImage,
     this.onCopy,
@@ -33,6 +34,9 @@ class ToolBrowserPanel extends StatelessWidget {
   final ToolCallRecord record;
   final List<({Attachment artifact, String label})> artifacts;
   final Widget? runningPlaceholder;
+
+  /// 是否处于消息生成中的滚动窗口预览态；仅收紧内部长滚动内容区，不截断外层边框与底部操作按钮。
+  final bool previewMode;
   final ValueChanged<Attachment>? onOpenArtifact;
   final void Function(Attachment artifact, Object heroTag)? onOpenImage;
   final void Function(String text, String label)? onCopy;
@@ -89,6 +93,7 @@ class ToolBrowserPanel extends StatelessWidget {
       'snapshot' => _BrowserSnapshotView(
         recordId: record.id,
         data: data,
+        previewMode: previewMode,
         onCopy: onCopy,
       ),
       'screenshot' => _BrowserScreenshotView(
@@ -109,9 +114,14 @@ class ToolBrowserPanel extends StatelessWidget {
       'console' => BrowserConsoleView(
         recordId: record.id,
         data: data,
+        previewMode: previewMode,
         onCopy: onCopy,
       ),
-      'tabs' => _BrowserTabsView(recordId: record.id, data: data),
+      'tabs' => _BrowserTabsView(
+        recordId: record.id,
+        data: data,
+        previewMode: previewMode,
+      ),
       'close' => _BrowserCloseView(recordId: record.id, data: data),
       _ => _BrowserConfirmationPreview(recordId: record.id, data: data),
     };
@@ -439,11 +449,13 @@ class _BrowserSnapshotView extends StatelessWidget {
   const _BrowserSnapshotView({
     required this.recordId,
     required this.data,
+    this.previewMode = false,
     this.onCopy,
   });
 
   final String recordId;
   final BrowserToolViewData data;
+  final bool previewMode;
   final void Function(String text, String label)? onCopy;
 
   @override
@@ -518,10 +530,11 @@ class _BrowserSnapshotView extends StatelessWidget {
         ),
         const QiaoyueDashedDivider(indent: 12, endIndent: 12),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 220),
+          constraints: BoxConstraints(maxHeight: previewMode ? 96 : 220),
           child: SingleChildScrollView(
             key: ValueKey('tool-result-$recordId'),
             primary: false,
+            physics: previewMode ? const NeverScrollableScrollPhysics() : null,
             padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -711,10 +724,15 @@ class _BrowserScreenshotView extends StatelessWidget {
 }
 
 class _BrowserTabsView extends StatelessWidget {
-  const _BrowserTabsView({required this.recordId, required this.data});
+  const _BrowserTabsView({
+    required this.recordId,
+    required this.data,
+    this.previewMode = false,
+  });
 
   final String recordId;
   final BrowserToolViewData data;
+  final bool previewMode;
 
   @override
   Widget build(BuildContext context) {
@@ -756,11 +774,14 @@ class _BrowserTabsView extends StatelessWidget {
           )
         else
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
+            constraints: BoxConstraints(maxHeight: previewMode ? 96 : 220),
             child: ListView.separated(
               key: ValueKey('tool-result-$recordId'),
               shrinkWrap: true,
               primary: false,
+              physics: previewMode
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
               itemCount: data.tabs.length,
               separatorBuilder: (_, _) =>
                   const QiaoyueDashedDivider(indent: 12, endIndent: 12),

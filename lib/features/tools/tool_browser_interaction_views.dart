@@ -349,12 +349,14 @@ class BrowserConsoleView extends StatelessWidget {
   const BrowserConsoleView({
     required this.recordId,
     required this.data,
+    this.previewMode = false,
     this.onCopy,
     super.key,
   });
 
   final String recordId;
   final BrowserToolViewData data;
+  final bool previewMode;
   final void Function(String text, String label)? onCopy;
 
   @override
@@ -410,11 +412,14 @@ class BrowserConsoleView extends StatelessWidget {
           )
         else
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
+            constraints: BoxConstraints(maxHeight: previewMode ? 96 : 220),
             child: ListView.separated(
               key: ValueKey('tool-result-$recordId'),
               shrinkWrap: true,
               primary: false,
+              physics: previewMode
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
               itemCount: data.consoleEntries.length,
               separatorBuilder: (_, _) =>
                   const QiaoyueDashedDivider(indent: 12, endIndent: 12),

@@ -1068,13 +1068,15 @@ class _ToolCardState extends State<ToolCard>
           record: record,
           artifacts: artifacts,
           runningPlaceholder: _buildRunningPlaceholder(record),
+          previewMode: _isWindowPreview,
           onOpenArtifact: widget.onOpenArtifact,
           onOpenImage: widget.onOpenImage,
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: extra,
-        // 含截图产物时由 ToolScreenshotPreview 自身按 220dp + contain 等比展示，避免在滚动窗口内被 108dp 裁切截断。
-        clampInWindow: shownImageId == null,
+        // 浏览器面板内部已按 previewMode 自主限高长滚动区（快照/控制台/标签）与截图，
+        // 不在外层套 108dp 硬裁切，避免截断面板底边与底部「在工作台查看」按钮。
+        clampInWindow: false,
       );
     }
 
