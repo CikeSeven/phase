@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -12,6 +13,54 @@ import 'anthropic_messages/anthropic_decoder.dart';
 import 'google_generative_ai/google_decoder.dart';
 import 'openai_completions/openai_completions_provider.dart';
 import 'openai_responses/responses_decoder.dart';
+
+/// Bounded LRU cache for image payload fingerprints so multi-MB base64 images are
+/// SHA-256 hashed at most once across repeated context measurements & turns.
+final LinkedHashMap<Object, String> _imageFingerprintCache =
+    LinkedHashMap<Object, String>();
+const int _maxImageFingerprintCacheEntries = 128;
+
+String _cachedImageFingerprint(Map<Object?, Object?> imageMap) {
+  final dataStr = _extractLargeImageDataString(imageMap);
+  if (dataStr != null && dataStr.length > 256) {
+    final key = (
+      imageMap['type'],
+      dataStr.length,
+      dataStr.substring(0, 64),
+      dataStr.substring(dataStr.length - 64),
+      dataStr.codeUnitAt(dataStr.length >> 1),
+    );
+    final cached = _imageFingerprintCache.remove(key);
+    if (cached != null) {
+      _imageFingerprintCache[key] = cached;
+      return cached;
+    }
+    final digest = contextHash(imageMap);
+    if (_imageFingerprintCache.length >= _maxImageFingerprintCacheEntries) {
+      _imageFingerprintCache.remove(_imageFingerprintCache.keys.first);
+    }
+    _imageFingerprintCache[key] = digest;
+    return digest;
+  }
+  return contextHash(imageMap);
+}
+
+String? _extractLargeImageDataString(Map<Object?, Object?> map) {
+  final imageUrl = map['image_url'];
+  if (imageUrl is Map && imageUrl['url'] is String) {
+    return imageUrl['url'] as String;
+  }
+  if (imageUrl is String) return imageUrl;
+  final source = map['source'];
+  if (source is Map && source['data'] is String) {
+    return source['data'] as String;
+  }
+  final inlineData = map['inline_data'] ?? map['inlineData'];
+  if (inlineData is Map && inlineData['data'] is String) {
+    return inlineData['data'] as String;
+  }
+  return null;
+}
 
 /// 复用适配器编码器；此负载也是随后真正发送的负载，计量不另写协议规则。
 class RequestPlan {
@@ -55,9 +104,11 @@ class RequestPlan {
         }
       }
     }
-    systemTokens = _bytes(systemItems);
-    toolTokens = input['tools'] == null ? 0 : _bytes(input['tools']);
-    messageTokens = _bytes(messageItems) + 64;
+    systemTokens = jsonUtf8ByteLength(systemItems);
+    toolTokens = input['tools'] == null
+        ? 0
+        : jsonUtf8ByteLength(input['tools']);
+    messageTokens = jsonUtf8ByteLength(messageItems) + 64;
     final generation = payload['generationConfig'];
     effectiveOutputTokens = switch (profile.protocol) {
       ApiProtocol.anthropicMessages => payload['max_tokens'] as int?,
@@ -93,7 +144,21 @@ class RequestPlan {
   ChatRequest get prepared => request.copyWith(preparedPayload: payload);
 
   Object? _project(Object? value) {
-    if (value is List) return value.map(_project).toList();
+    if (value is List) {
+      // Fast path: avoid allocating a new list when no child needs image projection.
+      List<Object?>? copy;
+      for (var i = 0; i < value.length; i++) {
+        final item = value[i];
+        final projected = _project(item);
+        if (copy != null) {
+          copy[i] = projected;
+        } else if (!identical(projected, item)) {
+          copy = List<Object?>.of(value);
+          copy[i] = projected;
+        }
+      }
+      return copy ?? value;
+    }
     if (value is Map) {
       final isImage =
           value['type'] == 'image_url' ||
@@ -103,16 +168,27 @@ class RequestPlan {
           value.containsKey('inlineData');
       if (isImage) {
         imageTokens += 4096;
-        return {'imageFingerprint': contextHash(value)};
+        return {'imageFingerprint': _cachedImageFingerprint(value)};
       }
-      return {
-        for (final e in value.entries) e.key.toString(): _project(e.value),
-      };
+      Map<String, Object?>? copy;
+      for (final e in value.entries) {
+        final v = e.value;
+        final projected = _project(v);
+        if (copy != null) {
+          copy[e.key.toString()] = projected;
+        } else if (!identical(projected, v) || e.key is! String) {
+          copy = <String, Object?>{};
+          for (final prev in value.entries) {
+            if (identical(prev.key, e.key)) break;
+            copy[prev.key.toString()] = prev.value;
+          }
+          copy[e.key.toString()] = projected;
+        }
+      }
+      return copy ?? value;
     }
     return value;
   }
-
-  int _bytes(Object? value) => utf8.encode(jsonEncode(value)).length;
 }
 
 Future<RequestPlan> planRequest(
@@ -148,16 +224,133 @@ Future<RequestPlan> planRequest(
   return RequestPlan(request, freezeJson(payload), profile);
 }
 
-/// 指纹仅在业务存储内使用；不保存原始负载、端点或密钥。
+/// Zero-copy streaming canonical SHA-256 hash: walks the JSON tree in sorted key order
+/// directly into a chunked UTF-8 -> SHA-256 sink with ZERO intermediate canonical map
+/// clones and ZERO giant concatenated JSON strings (byte-for-byte identical output).
 String contextHash(Object? value) {
-  Object? canonical(Object? item) {
-    if (item is List) return item.map(canonical).toList();
-    if (item is Map) {
-      final keys = item.keys.cast<String>().toList()..sort();
-      return {for (final key in keys) key: canonical(item[key])};
-    }
-    return item;
-  }
+  final digestSink = _SingleDigestSink();
+  final shaSink = sha256.startChunkedConversion(digestSink);
+  final utf8Sink = utf8.encoder.startChunkedConversion(shaSink);
+  _writeCanonicalJson(value, utf8Sink);
+  utf8Sink.close();
+  return digestSink.digest.toString();
+}
 
-  return sha256.convert(utf8.encode(jsonEncode(canonical(value)))).toString();
+void _writeCanonicalJson(Object? item, StringConversionSink sink) {
+  if (item == null) {
+    sink.add('null');
+    return;
+  }
+  if (item is bool) {
+    sink.add(item ? 'true' : 'false');
+    return;
+  }
+  if (item is num) {
+    sink.add(jsonEncode(item));
+    return;
+  }
+  if (item is String) {
+    sink.add(jsonEncode(item));
+    return;
+  }
+  if (item is List) {
+    sink.add('[');
+    for (var i = 0; i < item.length; i++) {
+      if (i > 0) sink.add(',');
+      _writeCanonicalJson(item[i], sink);
+    }
+    sink.add(']');
+    return;
+  }
+  if (item is Map) {
+    final keys = item.keys.map((k) => k.toString()).toList(growable: false)
+      ..sort();
+    sink.add('{');
+    for (var i = 0; i < keys.length; i++) {
+      if (i > 0) sink.add(',');
+      final key = keys[i];
+      sink.add(jsonEncode(key));
+      sink.add(':');
+      _writeCanonicalJson(item[key], sink);
+    }
+    sink.add('}');
+    return;
+  }
+  sink.add(jsonEncode(item));
+}
+
+/// Zero-allocation exact UTF-8 byte length of `jsonEncode(value)` (100% identical to
+/// `utf8.encode(jsonEncode(value)).length` without allocating giant intermediate strings/buffers).
+int jsonUtf8ByteLength(Object? value) {
+  if (value == null) return 4; // null
+  if (value is bool) return value ? 4 : 5;
+  if (value is int) return value.toString().length;
+  if (value is double) return jsonEncode(value).length;
+  if (value is String) return _jsonStringUtf8Bytes(value);
+  if (value is List) {
+    var total = 2; // []
+    for (var i = 0; i < value.length; i++) {
+      if (i > 0) total += 1; // ,
+      total += jsonUtf8ByteLength(value[i]);
+    }
+    return total;
+  }
+  if (value is Map) {
+    var total = 2; // {}
+    var first = true;
+    for (final entry in value.entries) {
+      if (!first) total += 1; // ,
+      first = false;
+      total += _jsonStringUtf8Bytes(entry.key.toString());
+      total += 1; // :
+      total += jsonUtf8ByteLength(entry.value);
+    }
+    return total;
+  }
+  return utf8.encode(jsonEncode(value)).length;
+}
+
+/// Computes exact UTF-8 byte length of `jsonEncode(s)` in a single allocation-free pass.
+int _jsonStringUtf8Bytes(String s) {
+  var total = 2; // opening + closing quotes
+  final len = s.length;
+  for (var i = 0; i < len; i++) {
+    final cu = s.codeUnitAt(i);
+    if (cu < 0x80) {
+      if (cu == 0x22 || // "
+          cu == 0x5C || // \
+          cu == 0x08 || // \b
+          cu == 0x0C || // \f
+          cu == 0x0A || // \n
+          cu == 0x0D || // \r
+          cu == 0x09) {
+        total += 2;
+      } else if (cu < 0x20) {
+        total += 6; // \u00XX
+      } else {
+        total += 1;
+      }
+    } else if (cu < 0x800) {
+      total += 2;
+    } else if (cu >= 0xD800 && cu <= 0xDBFF && i + 1 < len) {
+      final next = s.codeUnitAt(i + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        total += 4;
+        i++;
+      } else {
+        total += 3;
+      }
+    } else {
+      total += 3;
+    }
+  }
+  return total;
+}
+
+final class _SingleDigestSink implements Sink<Digest> {
+  late Digest digest;
+  @override
+  void add(Digest data) => digest = data;
+  @override
+  void close() {}
 }

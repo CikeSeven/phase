@@ -38,7 +38,17 @@ class HistoryResolver {
     required String currentModelId,
   }) async {
     final records = await historyRecords(repository, messages);
-    final sourceRuns = <String, AgentRun?>{};
+    // Batch-load all unique runIds referenced by matching-model messages in a single SQL query
+    // instead of N+1 sequential `runs.getById(...)` queries on 500–1000 message threads.
+    final neededRunIds = <String>{
+      for (final message in messages)
+        if (message.modelLabel == currentModelId && message.runId != null)
+          message.runId!,
+    };
+    final sourceRuns = neededRunIds.isEmpty
+        ? const <String, AgentRun>{}
+        : await runs.getByIds(neededRunIds);
+    final attachmentTextCache = <String, String?>{};
     // 原始结果从工具记录统一投影；没有结果正文时沿用已保存的结果消息。
     final results = <String, ResolvedToolResult>{};
     for (final message in messages) {
@@ -122,7 +132,10 @@ class HistoryResolver {
             final attachment = attachments[attachmentId];
             if (attachment != null) parts.add(ResolvedImage(attachment));
           case DocumentPart(:final attachmentId):
-            final text = _resolveNonImageAttachment(attachments[attachmentId]);
+            final text = await _resolveNonImageAttachment(
+              attachments[attachmentId],
+              attachmentTextCache,
+            );
             if (text != null) parts.add(ResolvedText(text));
           case ToolCallPart(:final toolCallId):
             final record = records[toolCallId];
@@ -154,11 +167,7 @@ class HistoryResolver {
       if (parts.isEmpty) continue;
       var sameModel = message.modelLabel == currentModelId;
       if (sameModel && message.runId != null) {
-        final sourceId = message.runId!;
-        if (!sourceRuns.containsKey(sourceId)) {
-          sourceRuns[sourceId] = await runs.getById(sourceId);
-        }
-        final source = sourceRuns[sourceId]?.configuration;
+        final source = sourceRuns[message.runId!]?.configuration;
         sameModel =
             source != null &&
             source.connection.profileId == profile.id &&
@@ -222,28 +231,43 @@ class HistoryResolver {
       message.status == MessageStatus.cancelled;
 
   /// 解析非图片附件：新文件/视频附件只传递路径与元数据，不读取或灌入正文；
-  /// 历史文本/文档附件保留原有读取行为。
-  String? _resolveNonImageAttachment(Attachment? attachment) {
+  /// 历史文本/文档附件保留原有读取行为（改为异步非阻塞读取 + 单次解析内缓存）。
+  Future<String?> _resolveNonImageAttachment(
+    Attachment? attachment,
+    Map<String, String?> cache,
+  ) async {
     if (attachment == null) return null;
+    if (cache.containsKey(attachment.id)) return cache[attachment.id];
     if (attachment.isPathReference) {
       final tag = attachment.isVideo ? 'attached_video' : 'attached_file';
       final sizeLabel = _formatSize(attachment.size);
-      return '<$tag name="${_xmlEscape(attachment.name)}" '
+      final value =
+          '<$tag name="${_xmlEscape(attachment.name)}" '
           'path="${_xmlEscape(attachment.localPath)}" '
           'mime="${_xmlEscape(attachment.mimeType)}" '
           'size="$sizeLabel" />';
+      cache[attachment.id] = value;
+      return value;
     }
     final error = attachment.extractionError;
     if (error != null) {
-      return '【附件「${attachment.name}」未能提取文字：$error】';
+      final value = '【附件「${attachment.name}」未能提取文字：$error】';
+      cache[attachment.id] = value;
+      return value;
     }
     final path = attachment.extractedTextPath ?? attachment.localPath;
     try {
-      return File(path).readAsStringSync();
+      final content = await File(path).readAsString();
+      cache[attachment.id] = content;
+      return content;
     } on FileSystemException {
-      return '【附件「${attachment.name}」无法读取】';
+      final value = '【附件「${attachment.name}」无法读取】';
+      cache[attachment.id] = value;
+      return value;
     } on FormatException {
-      return '【附件「${attachment.name}」不是可读取的 UTF-8 文本】';
+      final value = '【附件「${attachment.name}」不是可读取的 UTF-8 文本】';
+      cache[attachment.id] = value;
+      return value;
     }
   }
 

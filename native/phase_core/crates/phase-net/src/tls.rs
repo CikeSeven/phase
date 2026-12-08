@@ -13,12 +13,23 @@ fn ensure_crypto_provider() {
     });
 }
 
+#[cfg(not(target_os = "android"))]
 fn build_webpki_config() -> Arc<ClientConfig> {
     ensure_crypto_provider();
     let mut root_store = RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let mut cfg = ClientConfig::builder()
         .with_root_certificates(root_store)
+        .with_no_client_auth();
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Arc::new(cfg)
+}
+
+#[cfg(target_os = "android")]
+fn build_webpki_config() -> Arc<ClientConfig> {
+    ensure_crypto_provider();
+    let mut cfg = ClientConfig::builder()
+        .with_root_certificates(RootCertStore::empty())
         .with_no_client_auth();
     cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Arc::new(cfg)

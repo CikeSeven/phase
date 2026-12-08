@@ -95,9 +95,9 @@ build_android() {
     export RANLIB_aarch64_linux_android="$llvm/llvm-ranlib"
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android24-clang"
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$llvm/llvm-ar"
-    export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,noexecstack"
-    export CFLAGS_aarch64_linux_android="-fPIC"
-    export CXXFLAGS_aarch64_linux_android="-fPIC"
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,noexecstack -C link-arg=-Wl,--gc-sections"
+    export CFLAGS_aarch64_linux_android="-fPIC -Os -ffunction-sections -fdata-sections"
+    export CXXFLAGS_aarch64_linux_android="-fPIC -Os -ffunction-sections -fdata-sections"
     cargo build -p phase-ffi --target aarch64-linux-android --release
   )
   cp "$CARGO_TARGET_DIR/aarch64-linux-android/release/libphase_core.so" "$jni_dir/libphase_core.so"

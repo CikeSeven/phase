@@ -257,13 +257,21 @@ void main() {
     );
     await _settleUi(tester);
     expect(provider.cancellations, greaterThanOrEqualTo(1));
-    final stoppedAnswer = tester
-        .widgetList<MessageBubble>(find.byType(MessageBubble))
-        .where((bubble) => bubble.message.role == ChatRole.assistant)
-        .last
-        .message;
+    final renderedAssistants = <ChatMessage>[
+      for (final bubble in tester.widgetList<MessageBubble>(
+        find.byType(MessageBubble),
+      ))
+        if (bubble.message.role == ChatRole.assistant) bubble.message,
+      for (final header in tester.widgetList<MessageHeaderSlice>(
+        find.byType(MessageHeaderSlice),
+      ))
+        if (header.message.role == ChatRole.assistant) header.message,
+    ];
+    expect(renderedAssistants, hasLength(2));
+    final stoppedAnswer = renderedAssistants.last;
     expect(stoppedAnswer.text, '先整理材料，');
     expect(stoppedAnswer.status, MessageStatus.cancelled);
+    expect(find.text('先整理材料，', findRichText: true), findsOneWidget);
     // 停止时保留已收内容，标记为已取消（排除运行时上下文消息）。
     final stopped = (await tester.runAsync(
       () => (db.select(

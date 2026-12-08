@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import '../../../data/models/context_policy.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_request_record.dart';
@@ -76,8 +78,15 @@ class ContextMeasurement {
   };
 }
 
+/// Bounded LRU cache for verified prefix fingerprints so repeated `measure()` calls
+/// on unchanged historical prefixes avoid re-running `planRequest()` over 500–1000 messages.
+final LinkedHashMap<Object, String> _prefixFingerprintCache =
+    LinkedHashMap<Object, String>();
+const int _maxPrefixCacheEntries = 128;
+
 class ContextMeter {
   const ContextMeter();
+
   Future<ContextMeasurement> measure({
     required String conversationId,
     required RequestPlan plan,
@@ -88,15 +97,18 @@ class ContextMeter {
     int? catalogMaxOutputTokens,
     ContextPolicy policy = const ContextPolicy(),
   }) async {
-    final ids = plan.request.messages.map((m) => m.sourceMessageId).toList();
+    final messages = plan.request.messages;
+    final ids = [for (final m in messages) m.sourceMessageId];
+    final idSet = <String>{for (final id in ids) ?id};
     final local = plan.estimatedInputTokens;
     var estimated = local;
     String? anchorId;
+
     for (final record in requests) {
       if (!record.isActual ||
           record.conversationId != conversationId ||
           record.assistantMessageId == null ||
-          !ids.contains(record.assistantMessageId) ||
+          !idSet.contains(record.assistantMessageId) ||
           record.status != ModelRequestStatus.completed ||
           record.purpose != ModelRequestPurpose.chat ||
           record.usage?.value(UsageField.promptTokens) == null) {
@@ -110,24 +122,26 @@ class ContextMeter {
       }
       final oldIds = (s['messageIds'] as List?) ?? const [];
       if (oldIds.isEmpty || oldIds.length > ids.length) continue;
-      if (List.generate(
-        oldIds.length,
-        (i) => oldIds[i] == ids[i],
-      ).any((same) => !same)) {
+      if (!_matchesPrefixIds(oldIds, ids)) continue;
+
+      final expectedFingerprint = s['inputFingerprint'];
+      if (expectedFingerprint is! String || s['localInputTokens'] is! int) {
         continue;
       }
-      // 按基准输入范围还原当时的设备观察，不能用新截图淘汰旧图后的前缀校验。
-      // 仍以实际协议负载指纹验证，编辑历史/图片或切离分支不能复用基准。
-      final prefix = await planRequest(
-        plan.profile,
-        plan.request.copyWith(
-          messages: projectVisualToolImages(
-            plan.request.messages.take(oldIds.length).toList(),
-          ),
-        ),
-      );
-      if (prefix.inputFingerprint != s['inputFingerprint'] ||
-          s['localInputTokens'] is! int) {
+
+      // Fast path: if the prefix covers the ENTIRE current message list, we already have
+      // `plan.inputFingerprint`! Zero redundant `planRequest()` needed.
+      final String prefixFingerprint;
+      if (oldIds.length == messages.length) {
+        prefixFingerprint = plan.inputFingerprint;
+      } else {
+        prefixFingerprint = await _computePrefixFingerprint(
+          plan: plan,
+          prefixLen: oldIds.length,
+        );
+      }
+
+      if (prefixFingerprint != expectedFingerprint) {
         continue;
       }
       estimated =
@@ -179,5 +193,50 @@ class ContextMeter {
           .floor(),
       anchorRequestId: anchorId,
     );
+  }
+
+  static bool _matchesPrefixIds(List<Object?> oldIds, List<String?> ids) {
+    for (var i = 0; i < oldIds.length; i++) {
+      if (oldIds[i] != ids[i]) return false;
+    }
+    return true;
+  }
+
+  static Future<String> _computePrefixFingerprint({
+    required RequestPlan plan,
+    required int prefixLen,
+  }) async {
+    final msgs = plan.request.messages;
+    // Key by exact immutable message identities + config fingerprint so edits or visual-image
+    // changes automatically produce a fresh key while unchanged prefixes hit O(1) cache.
+    var identityMix = 17;
+    for (var i = 0; i < prefixLen; i++) {
+      identityMix = 0x1fffffff & (identityMix * 31 + identityHashCode(msgs[i]));
+    }
+    final cacheKey = (
+      plan.configurationFingerprint,
+      prefixLen,
+      identityMix,
+      identityHashCode(msgs[0]),
+      identityHashCode(msgs[prefixLen - 1]),
+    );
+    final cached = _prefixFingerprintCache.remove(cacheKey);
+    if (cached != null) {
+      _prefixFingerprintCache[cacheKey] = cached;
+      return cached;
+    }
+    // 按基准输入范围还原当时的设备观察，不能用新截图淘汰旧图后的前缀校验。
+    // 仍以实际协议负载指纹验证，编辑历史/图片或切离分支不能复用基准。
+    final prefix = await planRequest(
+      plan.profile,
+      plan.request.copyWith(
+        messages: projectVisualToolImages(msgs.sublist(0, prefixLen)),
+      ),
+    );
+    if (_prefixFingerprintCache.length >= _maxPrefixCacheEntries) {
+      _prefixFingerprintCache.remove(_prefixFingerprintCache.keys.first);
+    }
+    _prefixFingerprintCache[cacheKey] = prefix.inputFingerprint;
+    return prefix.inputFingerprint;
   }
 }

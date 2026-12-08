@@ -20,8 +20,8 @@ pub fn version() -> &'static str {
     "0.1.0"
 }
 
-const FULL_PARSE_CACHE_CAP: usize = 256;
-const MAX_CACHEABLE_DOC_BYTES: usize = 64 * 1024;
+const FULL_PARSE_CACHE_CAP: usize = 512;
+const MAX_CACHEABLE_DOC_BYTES: usize = 128 * 1024;
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 static SESSIONS: OnceLock<Mutex<HashMap<u64, DocSession>>> = OnceLock::new();

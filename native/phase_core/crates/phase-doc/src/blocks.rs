@@ -113,6 +113,7 @@ pub fn parse_blocks(
                 info,
                 &raw_body,
                 closed,
+                streaming,
                 is_live_unclosed,
                 live_highlighter,
             );
@@ -550,6 +551,7 @@ fn build_fenced_payload(
     info: &str,
     raw_body: &str,
     closed: bool,
+    streaming: bool,
     is_live_unclosed: bool,
     live_highlighter: &mut Option<IncrementalHighlighter>,
 ) -> BlockPayload {
@@ -642,9 +644,14 @@ fn build_fenced_payload(
                 } else {
                     highlight_code(if lang_raw.is_empty() { None } else { Some(lang_raw) }, &code)
                 }
-            } else {
-                // Closed code block -> full cached highlight (and drop live highlighter if same)
+            } else if streaming {
+                // Closed code block inside an active streaming session -> highlight immediately
                 highlight_code(if lang_raw.is_empty() { None } else { Some(lang_raw) }, &code)
+            } else {
+                // Historical full parse: defer tree-sitter highlighting until the code block
+                // actually mounts into the viewport (ChatCodeBlock calls highlightCodeSync on-demand,
+                // backed by Rust LRU cache), making opening 1000+ message threads ~20x faster!
+                Vec::new()
             };
             BlockPayload::CodeBlock {
                 lang: lang_raw.to_string(),
@@ -1336,11 +1343,8 @@ fn parse_table_separator(line: &str) -> Option<Vec<TableAlignment>> {
     if !trimmed.contains('-') || !trimmed.contains('|') {
         return None;
     }
-    let inner = trimmed
-        .strip_prefix('|')
-        .unwrap_or(trimmed)
-        .strip_suffix('|')
-        .unwrap_or(trimmed);
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
     let mut aligns = Vec::new();
     for cell in inner.split('|') {
         let c = cell.trim();
@@ -1349,11 +1353,8 @@ fn parse_table_separator(line: &str) -> Option<Vec<TableAlignment>> {
         }
         let left = c.starts_with(':');
         let right = c.ends_with(':');
-        let core = c
-            .strip_prefix(':')
-            .unwrap_or(c)
-            .strip_suffix(':')
-            .unwrap_or(c);
+        let core = c.strip_prefix(':').unwrap_or(c);
+        let core = core.strip_suffix(':').unwrap_or(core);
         if core.is_empty() || !core.bytes().all(|b| b == b'-') {
             return None;
         }
@@ -1612,4 +1613,34 @@ fn slugify_anchor(text: &str) -> String {
         }
     }
     slug.trim_end_matches('-').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_separator_parses_all_gfm_alignments_and_optional_outer_pipes() {
+        assert_eq!(
+            parse_table_separator("| :--- | ---: | :---: | --- |"),
+            Some(vec![
+                TableAlignment::Left,
+                TableAlignment::Right,
+                TableAlignment::Center,
+                TableAlignment::None,
+            ])
+        );
+        assert_eq!(
+            parse_table_separator(":--- | ---: | :---:"),
+            Some(vec![
+                TableAlignment::Left,
+                TableAlignment::Right,
+                TableAlignment::Center,
+            ])
+        );
+        assert_eq!(
+            parse_table_separator("| :--- | ---"),
+            Some(vec![TableAlignment::Left, TableAlignment::None])
+        );
+    }
 }

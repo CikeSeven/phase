@@ -5,7 +5,7 @@
 
 use crate::blocks::{ParsedBlock, parse_blocks};
 use crate::highlight::IncrementalHighlighter;
-use crate::ir::{BlockOp, BlockPayload, DocPatch, RenderBlock};
+use crate::ir::{BlockOp, DocPatch, RenderBlock};
 use crate::utf16::{Utf16Index, str_u16_len};
 
 pub struct DocSession {
@@ -107,14 +107,15 @@ impl DocSession {
         let new_total = base_idx + parsed.len();
 
         // Advance settled prefix across all leading blocks guaranteed immutable.
-        // Hold back at least the final block while streaming, and never settle a FootnoteList
-        // while streaming because consecutive footnote definitions may merge into it.
+        // Hold back at least the final block while streaming. Trailing `FootnoteList` blocks
+        // already carry `can_settle = false` until a non-footnote block follows, so completed
+        // mid-document footnote lists still settle and never stall O(tail) incremental parsing.
         let mut newly_settled = 0usize;
         if !streaming {
             newly_settled = parsed.len();
         } else if parsed.len() >= 2 {
             for b in &parsed[..parsed.len() - 1] {
-                if b.can_settle && !matches!(b.payload, BlockPayload::FootnoteList { .. }) {
+                if b.can_settle {
                     newly_settled += 1;
                 } else {
                     break;
@@ -221,6 +222,7 @@ pub fn parse_markdown_full(text: &str) -> Vec<RenderBlock> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::BlockPayload;
 
     fn apply_patch(blocks: &mut Vec<RenderBlock>, patch: &DocPatch) {
         for op in &patch.ops {
@@ -334,7 +336,41 @@ items:
 
         assert_eq!(mirror.len(), expected.len());
         for (a, b) in mirror.iter().zip(expected.iter()) {
-            assert_eq!(a.payload, b.payload);
+            match (&a.payload, &b.payload) {
+                (
+                    BlockPayload::CodeBlock {
+                        lang: la,
+                        meta: ma,
+                        code: ca,
+                        line_count: lca,
+                        closed: cla,
+                        highlights: ha,
+                    },
+                    BlockPayload::CodeBlock {
+                        lang: lb,
+                        meta: mb,
+                        code: cb,
+                        line_count: lcb,
+                        closed: clb,
+                        highlights: hb,
+                    },
+                ) => {
+                    assert_eq!(la, lb);
+                    assert_eq!(ma, mb);
+                    assert_eq!(ca, cb);
+                    assert_eq!(lca, lcb);
+                    assert_eq!(cla, clb);
+                    // Historical full parse defers highlighting until mount; on-demand
+                    // highlight_code() must match streaming highlights identically.
+                    assert!(hb.is_empty());
+                    let on_demand = crate::highlight::highlight_code(
+                        if lb.is_empty() { None } else { Some(lb.as_str()) },
+                        cb,
+                    );
+                    assert_eq!(ha, &on_demand);
+                }
+                _ => assert_eq!(a.payload, b.payload),
+            }
             assert_eq!(a.source_u16_start, b.source_u16_start);
             assert_eq!(a.source_u16_end, b.source_u16_end);
             assert!(a.settled);

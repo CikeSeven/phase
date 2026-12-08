@@ -48,6 +48,31 @@ class AgentRunRepository {
     });
   }
 
+  /// Batched single-query `WHERE id IN (...)` lookup eliminating N+1 queries on mega-contexts.
+  Future<Map<String, AgentRun>> getByIds(Iterable<String> ids) {
+    final unique = ids.toSet().toList(growable: false);
+    if (unique.isEmpty) return Future.value(const {});
+    return _guard('批量读取运行失败', () async {
+      final map = <String, AgentRun>{};
+      // Chunk IN clause to stay well below SQLite's 999 bind parameter limit.
+      const chunkSize = 500;
+      for (var i = 0; i < unique.length; i += chunkSize) {
+        final end = (i + chunkSize) < unique.length
+            ? (i + chunkSize)
+            : unique.length;
+        final chunk = unique.sublist(i, end);
+        final rows = await (_db.select(
+          _db.agentRuns,
+        )..where((t) => t.id.isIn(chunk))).get();
+        for (final row in rows) {
+          final run = agentRunFromRow(row);
+          map[run.id] = run;
+        }
+      }
+      return map;
+    });
+  }
+
   Stream<AgentRun?> watchById(String id) {
     return (_db.select(_db.agentRuns)..where((t) => t.id.equals(id)))
         .watchSingleOrNull()

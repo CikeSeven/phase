@@ -1,15 +1,16 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/core/native/phase_net_client.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/datasources/remote/dio_client.dart';
+import 'package:phase/data/datasources/remote/proxy_http_adapter.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/features/chat/model_retry.dart';
 import 'package:phase/features/commands/command_api.g.dart';
@@ -133,33 +134,19 @@ class _StubCommandDriver implements CommandChannelDriver {
 
 void main() {
   group('后台网络自愈与重试唤醒', () {
-    test('createAppDio 配置延长超时，并在传输异常时重置 IOHttpClientAdapter', () async {
+    test('createAppDio 使用 Rust phase-net 连接池适配器并支持网络切换驱逐', () async {
       final dio = createAppDio(baseUrl: 'https://example.test');
-      expect(dio.options.connectTimeout, const Duration(seconds: 30));
+      expect(dio.options.connectTimeout, const Duration(seconds: 12));
       expect(dio.options.sendTimeout, const Duration(seconds: 60));
       expect(dio.options.receiveTimeout, const Duration(seconds: 180));
-      expect(dio.httpClientAdapter, isA<IOHttpClientAdapter>());
+      expect(dio.httpClientAdapter, isA<PhaseRustHttpClientAdapter>());
 
-      final initialAdapter = dio.httpClientAdapter;
-      // 模拟传输层超时并沿错误拦截器链传播，验证拦截器重置 IOHttpClientAdapter。
-      dio.interceptors.insert(
-        0,
-        InterceptorsWrapper(
-          onRequest: (options, handler) => handler.reject(
-            DioException(
-              requestOptions: options,
-              type: DioExceptionType.connectionTimeout,
-            ),
-            true,
-          ),
-        ),
-      );
-      await expectLater(
-        dio.get<void>('/timeout'),
-        throwsA(isA<DioException>()),
-      );
-      expect(dio.httpClientAdapter, isA<IOHttpClientAdapter>());
-      expect(identical(dio.httpClientAdapter, initialAdapter), isFalse);
+      // 验证 Rust 连接池在网络切换事件时自愈驱逐旧连接并推进代数。
+      final before = PhaseNetClient.poolStats();
+      PhaseNetClient.onNetworkChanged();
+      final after = PhaseNetClient.poolStats();
+      expect(after.poolGeneration, greaterThan(before.poolGeneration));
+      expect(after.cachedPools, BigInt.zero);
       dio.close(force: true);
     });
 

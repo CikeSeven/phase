@@ -91,7 +91,13 @@ class CompactionCoordinator {
       canReadHistory = canReadHistory && await canReadHistoryNow();
     }
     final windowHadHistoryAccess = canReadHistory;
-    final active = builder.active(previous, request.messages);
+    final branchGroups = builder.groups(request.messages);
+    final activeMatch = builder.activeWithCoverage(
+      previous,
+      request.messages,
+      precomputedGroups: branchGroups,
+    );
+    final active = activeMatch?.summary;
     final sourceGeneration = active?.resultingGeneration ?? 'original';
     var selected = builder.select(
       messages: request.messages,
@@ -99,6 +105,8 @@ class CompactionCoordinator {
       summaries: previous,
       protectedIds: protectedIds,
       canReadHistory: canReadHistory,
+      precomputedCoverage: activeMatch?.covered,
+      precomputedGroups: branchGroups,
     );
     var plan = await planRequest(profile, request.copyWith(messages: selected));
     var measurement = await meter.measure(
@@ -137,9 +145,9 @@ class CompactionCoordinator {
             measurement.estimatedInputTokens >
                 measurement.inputBudget * policy.trigger)) {
       var parent = active;
-      var covered = active == null
+      var covered = activeMatch == null
           ? <String>{}
-          : builder.coverage(active, previous, request.messages)!;
+          : Set<String>.of(activeMatch.covered);
       final jobId = generateId();
       final target = (measurement.inputBudget * policy.target).floor();
       var stageBefore = before;
@@ -156,6 +164,7 @@ class CompactionCoordinator {
           protectedIds: protectedIds,
           recentTokens: recent,
           canReadHistory: canReadHistory,
+          precomputedGroups: branchGroups,
         );
         if (source == null) {
           notice = '没有可安全整理的旧历史，当前任务与完整动作组保持不变';
@@ -190,16 +199,24 @@ class CompactionCoordinator {
         final summaryExtraBody = summaryTarget != null
             ? summaryTarget.extraBody
             : request.extraBody;
-        var count = source.groups.length;
-        SummarySource? batch;
-        RequestPlan? summaryPlan;
-        while (count > 0) {
-          final groups = source.groups.take(count).toList();
-          final prefix = groups.expand((g) => g.messages).toList();
-          batch = SummarySource(
+        // Upper-bound binary search O(log G) over monotonic prefix sizes instead of O(G^2) count--:
+        // tests full count first (1-step fast path), then binary searches [1 .. n-1] for the
+        // exact largest prefix fitting inside `available`.
+        Future<({SummarySource batch, RequestPlan plan, bool fits})> tryCount(
+          int k,
+        ) async {
+          final groups = source.groups.sublist(0, k);
+          final prefix = [for (final g in groups) ...g.messages];
+          final seenIds = <String>{};
+          final coveredIds = <String>[
+            for (final m in prefix)
+              if (m.sourceMessageId != null && seenIds.add(m.sourceMessageId!))
+                m.sourceMessageId!,
+          ];
+          final candidateBatch = SummarySource(
             groups,
             source.tail,
-            prefix.map((m) => m.sourceMessageId).nonNulls.toSet().toList(),
+            coveredIds,
             builder.fingerprint(prefix),
           );
           final summaryRequest = ChatRequest(
@@ -229,15 +246,44 @@ class CompactionCoordinator {
             extraBody: summaryExtraBody,
             reasoningEffort: summaryEffort,
           );
-          summaryPlan = await planRequest(summaryProfile, summaryRequest);
+          final planned = await planRequest(summaryProfile, summaryRequest);
           final available =
               summaryWindow -
-              (summaryPlan.effectiveOutputTokens ?? 4096) -
+              (planned.effectiveOutputTokens ?? 4096) -
               policy.margin;
-          if (available > 0 && summaryPlan.estimatedInputTokens <= available) {
-            break;
+          return (
+            batch: candidateBatch,
+            plan: planned,
+            fits: available > 0 && planned.estimatedInputTokens <= available,
+          );
+        }
+
+        final totalGroups = source.groups.length;
+        var count = 0;
+        SummarySource? batch;
+        RequestPlan? summaryPlan;
+        if (totalGroups > 0) {
+          final fullAttempt = await tryCount(totalGroups);
+          if (fullAttempt.fits) {
+            count = totalGroups;
+            batch = fullAttempt.batch;
+            summaryPlan = fullAttempt.plan;
+          } else if (totalGroups > 1) {
+            var lo = 1;
+            var hi = totalGroups - 1;
+            while (lo <= hi) {
+              final mid = (lo + hi) >> 1;
+              final probe = await tryCount(mid);
+              if (probe.fits) {
+                count = mid;
+                batch = probe.batch;
+                summaryPlan = probe.plan;
+                lo = mid + 1;
+              } else {
+                hi = mid - 1;
+              }
+            }
           }
-          count--;
         }
         if (count == 0 || batch == null || summaryPlan == null) {
           notice = '摘要材料本身超过预算，原窗口保持不变';

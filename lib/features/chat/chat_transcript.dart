@@ -1468,6 +1468,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
 
     final built = _buildEntriesForMessage(
+      index: index,
       message: message,
       isRunning: isRunning,
       showFailure: showFailure,
@@ -1507,6 +1508,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
   }
 
   List<_TranscriptEntry> _buildEntriesForMessage({
+    required int index,
     required ChatMessage message,
     required bool isRunning,
     required bool showFailure,
@@ -1532,24 +1534,34 @@ class _ChatTranscriptState extends State<ChatTranscript>
       (part) => part is ReasoningPart && part.publicText.trim().isNotEmpty,
     );
     final isLive = isRunning || message.status == MessageStatus.streaming;
+    final bodyText = message.text;
+    final pendingJump = _matchingPendingJumpTarget();
+    final pendingJumpVisibleId = pendingJump == null
+        ? null
+        : (widget.branchProjection.rawToVisibleId[pendingJump.messageId] ??
+              pendingJump.messageId);
 
     // 统一 Sliver 虚拟化路径（流式与完成态共用同一稳定 blockId Sliver 树，零销毁重组）：
-    // 对纯文本/多格式助手回复（含流式进行中与历史长回复），直接由 Rust `phase-doc` 拆分为
-    // 稳定 Key 的块级 Sliver；流式转完成态仅翻转 settled，严格 0dp 跳变。
+    // 仅对活跃流式、近期尾部（末 6 条）、搜索跳转目标及已建立块会话的消息在列表构建期直接拆分
+    // 稳定 Key 的块级 Sliver；远端不可见历史（含巨型回复）保留惰性挂载气泡，确保无论历史包含
+    // 40 条万字长文还是 5000 条消息，会话首屏打开耗时严格保持 O(1)。
+    final shouldProjectSlivers =
+        isLive ||
+        index >= widget.messages.length - 6 ||
+        highlightedKey != null ||
+        message.id == pendingJumpVisibleId ||
+        _docSessions.containsKey(message.id);
     final useUnifiedSlivers =
+        shouldProjectSlivers &&
         message is! ChatRetryMessage &&
         message.role == ChatRole.assistant &&
         !isError &&
         !hasTools &&
         !hasThinking &&
-        message.text.trim().isNotEmpty;
+        bodyText.trim().isNotEmpty;
 
     if (useUnifiedSlivers) {
-      final doc = _resolveDocBlocks(
-        message.id,
-        message.text,
-        streaming: isLive,
-      );
+      final doc = _resolveDocBlocks(message.id, bodyText, streaming: isLive);
       if (doc.blocks.isNotEmpty) {
         final slices = <_TranscriptEntry>[];
         final headerKey = ValueKey(message.id);

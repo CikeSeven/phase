@@ -50,9 +50,27 @@ class ChatMessage {
   final int? thinkingDurationMs;
   final DateTime createdAt;
 
-  /// 拼接正文 TextPart；工具消息的正文由工具记录承载。
-  String get text =>
-      parts.whereType<TextPart>().map((part) => part.text).join();
+  /// 拼接正文 TextPart；工具消息的正文由工具记录承载（单段快路径零分配）。
+  String get text {
+    if (parts.isEmpty) return '';
+    if (parts.length == 1) {
+      final first = parts.first;
+      return first is TextPart ? first.text : '';
+    }
+    String? single;
+    StringBuffer? buf;
+    for (final part in parts) {
+      if (part is! TextPart) continue;
+      if (buf != null) {
+        buf.write(part.text);
+      } else if (single == null) {
+        single = part.text;
+      } else {
+        buf = StringBuffer(single)..write(part.text);
+      }
+    }
+    return buf != null ? buf.toString() : (single ?? '');
+  }
 
   bool get hasVisibleContent => parts.any(
     (part) => switch (part) {

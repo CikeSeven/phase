@@ -714,6 +714,9 @@ fn classify_hyper_client_error(err: hyper_util::client::legacy::Error) -> NetErr
         current = e.source();
     }
     let is_connect = err.is_connect();
+    // `classify_hyper_client_error` only runs when `client.request(request)` failed before
+    // receiving any HTTP response status/headers (0 bytes received — including TCP connect
+    // failures and stale keep-alive socket resets), so zero_byte_connect is always true.
     NetError::new(
         NetErrorCategory::Network,
         if is_connect {
@@ -722,5 +725,5 @@ fn classify_hyper_client_error(err: hyper_util::client::legacy::Error) -> NetErr
             format!("传输中断: {err}")
         },
     )
-    .with_zero_byte_connect(is_connect)
+    .with_zero_byte_connect(true)
 }

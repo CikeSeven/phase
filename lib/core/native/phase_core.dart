@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -26,6 +27,14 @@ abstract interface class PhaseDocEngine {
 
 final class RustPhaseDocEngine implements PhaseDocEngine {
   const RustPhaseDocEngine();
+
+  static const int _fullParseCacheMaxEntries = 256;
+  static const int _fullParseCacheMaxChars = 64 * 1024;
+  static final LinkedHashMap<String, List<RenderBlock>> _fullParseCache =
+      LinkedHashMap<String, List<RenderBlock>>();
+
+  @visibleForTesting
+  static void clearCaches() => _fullParseCache.clear();
 
   @override
   int createSession() => frb_doc.docSessionCreate().toInt();
@@ -62,8 +71,26 @@ final class RustPhaseDocEngine implements PhaseDocEngine {
 
   @override
   List<RenderBlock> parseFullSync(String text) {
+    if (text.isEmpty) return const [];
+    final cacheable = text.length <= _fullParseCacheMaxChars;
+    if (cacheable) {
+      final hit = _fullParseCache.remove(text);
+      if (hit != null) {
+        _fullParseCache[text] = hit;
+        return hit;
+      }
+    }
     final raw = frb_doc.docParseFullSync(text: text);
-    return [for (final item in raw) RenderBlock.fromFfi(item)];
+    final blocks = List<RenderBlock>.unmodifiable([
+      for (final item in raw) RenderBlock.fromFfi(item),
+    ]);
+    if (cacheable) {
+      _fullParseCache[text] = blocks;
+      if (_fullParseCache.length > _fullParseCacheMaxEntries) {
+        _fullParseCache.remove(_fullParseCache.keys.first);
+      }
+    }
+    return blocks;
   }
 
   @override

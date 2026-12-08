@@ -1,5 +1,3 @@
-import 'context_meter.dart';
-
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -8,6 +6,8 @@ import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/context_summary.dart';
 import '../../../data/models/model_catalog.dart';
+import '../../../providers/request_plan.dart';
+import 'context_meter.dart';
 
 /// 请求预算；完整输入由 ContextMeter 按协议负载测量。
 class ContextBudget {
@@ -24,40 +24,52 @@ class ContextBudget {
   final int margin;
   int get input => window - output - margin;
 
-  /// 仅用于历史组的软保留预算，不用于完整请求准入。
-  static int estimateMessage(ResolvedMessage m) =>
-      32 +
-      m.parts.fold<int>(
-        0,
-        (n, p) =>
-            n +
-            switch (p) {
-              ResolvedText(:final text) => utf8.encode(text).length,
-              ResolvedReasoning(:final text, :final providerData) =>
-                utf8.encode(text).length +
-                    utf8.encode(jsonEncode(providerData)).length,
-              ResolvedImage() => 4096,
-              ResolvedToolCall(
-                :final arguments,
-                :final providerData,
-                :final callId,
-                :final toolName,
-              ) =>
-                utf8
-                        .encode(
-                          jsonEncode([
-                            callId,
-                            toolName,
-                            arguments,
-                            providerData,
-                          ]),
-                        )
-                        .length +
-                    64,
-              ResolvedToolResult(:final content, :final images) =>
-                utf8.encode(content).length + images.length * 4096 + 64,
-            },
-      );
+  /// 仅用于历史组的软保留预算，不用于完整请求准入（零中间 Buffer 分配）。
+  static int estimateMessage(ResolvedMessage m) {
+    var total = 32;
+    for (final p in m.parts) {
+      total += switch (p) {
+        ResolvedText(:final text) => _utf8Len(text),
+        ResolvedReasoning(:final text, :final providerData) =>
+          _utf8Len(text) + jsonUtf8ByteLength(providerData),
+        ResolvedImage() => 4096,
+        ResolvedToolCall(
+          :final arguments,
+          :final providerData,
+          :final callId,
+          :final toolName,
+        ) =>
+          jsonUtf8ByteLength([callId, toolName, arguments, providerData]) + 64,
+        ResolvedToolResult(:final content, :final images) =>
+          _utf8Len(content) + images.length * 4096 + 64,
+      };
+    }
+    return total;
+  }
+
+  static int _utf8Len(String s) {
+    var total = 0;
+    final len = s.length;
+    for (var i = 0; i < len; i++) {
+      final cu = s.codeUnitAt(i);
+      if (cu < 0x80) {
+        total += 1;
+      } else if (cu < 0x800) {
+        total += 2;
+      } else if (cu >= 0xD800 && cu <= 0xDBFF && i + 1 < len) {
+        final next = s.codeUnitAt(i + 1);
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          total += 4;
+          i++;
+        } else {
+          total += 3;
+        }
+      } else {
+        total += 3;
+      }
+    }
+    return total;
+  }
 }
 
 class ContextBuild {
@@ -135,20 +147,35 @@ Map<String, dynamic> messageEvidence(
 };
 
 class ContextGroup {
-  const ContextGroup(this.messages, this.closed);
+  ContextGroup(this.messages, this.closed);
   final List<ResolvedMessage> messages;
   final bool closed;
-  Set<String> get ids =>
-      messages.map((m) => m.sourceMessageId).nonNulls.toSet();
-  List<ResolvedToolCall> get calls =>
-      messages.expand((m) => m.parts).whereType<ResolvedToolCall>().toList();
-  bool get readOnly =>
-      calls.every((c) => c.historyReadOnly) &&
-      !messages.expand((m) => m.parts).any((p) => p is ResolvedImage) &&
-      messages
-          .expand((m) => m.parts)
-          .whereType<ResolvedToolResult>()
-          .every((r) => !r.isError && r.closed);
+
+  late final Set<String> ids = {
+    for (final m in messages)
+      if (m.sourceMessageId != null) m.sourceMessageId!,
+  };
+
+  late final List<ResolvedToolCall> calls = [
+    for (final m in messages)
+      for (final p in m.parts)
+        if (p is ResolvedToolCall) p,
+  ];
+
+  late final bool readOnly = _computeReadOnly();
+
+  bool _computeReadOnly() {
+    for (final c in calls) {
+      if (!c.historyReadOnly) return false;
+    }
+    for (final m in messages) {
+      for (final p in m.parts) {
+        if (p is ResolvedImage) return false;
+        if (p is ResolvedToolResult && (p.isError || !p.closed)) return false;
+      }
+    }
+    return true;
+  }
 }
 
 class SummarySource {
@@ -206,23 +233,24 @@ class ContextBuilder {
     return result;
   }
 
-  String fingerprint(List<ResolvedMessage> messages) => sha256
-      .convert(
-        utf8.encode(
-          jsonEncode([
-            for (final message in messages)
-              {...messageEvidence(message, includeState: false)}
-                ..remove('sameModel'),
-          ]),
-        ),
-      )
-      .toString();
+  /// Zero-copy streaming SHA-256 fingerprint preserving exact compatibility with
+  /// `sha256.convert(utf8.encode(jsonEncode([...messageEvidence without sameModel])))`.
+  String fingerprint(List<ResolvedMessage> messages) {
+    final list = <Map<String, dynamic>>[
+      for (final message in messages)
+        messageEvidence(message, includeState: false)..remove('sameModel'),
+    ];
+    // Preserve original insertion-order JSON encoding to stay 100% compatible with
+    // persisted `ContextSummary.fingerprint` rows already stored in SQLite!
+    return _streamingJsonSha256(list);
+  }
 
   Set<String>? coverage(
     ContextSummary summary,
     List<ContextSummary> summaries,
     List<ResolvedMessage> branch, [
     Set<String>? visited,
+    List<ContextGroup>? precomputedGroups,
   ]) {
     final seen = visited ?? <String>{};
     if (!seen.add(summary.id) ||
@@ -232,46 +260,79 @@ class ContextBuilder {
       return null;
     }
     final ids = summary.coveredMessageIds.toSet();
-    final selected = branch
-        .where((m) => ids.contains(m.sourceMessageId))
-        .toList();
-    if (jsonEncode(
-              selected.map((m) => m.sourceMessageId).nonNulls.toSet().toList(),
-            ) !=
-            jsonEncode(summary.coveredMessageIds) ||
+    final selected = <ResolvedMessage>[];
+    final selectedDistinctIds = <String>[];
+    final seenSelectedIds = <String>{};
+    for (final m in branch) {
+      final mid = m.sourceMessageId;
+      if (mid != null && ids.contains(mid)) {
+        selected.add(m);
+        if (seenSelectedIds.add(mid)) {
+          selectedDistinctIds.add(mid);
+        }
+      }
+    }
+    if (!_stringListEquals(selectedDistinctIds, summary.coveredMessageIds) ||
         fingerprint(selected) != summary.fingerprint) {
       return null;
     }
+    final branchGroups = precomputedGroups ?? groups(branch);
     final parentId = summary.parentSummaryId;
     if (parentId != null) {
-      final parent = summaries.where((s) => s.id == parentId).firstOrNull;
+      ContextSummary? parent;
+      for (final s in summaries) {
+        if (s.id == parentId) {
+          parent = s;
+          break;
+        }
+      }
       if (parent == null) return null;
-      final parentIds = coverage(parent, summaries, branch, seen);
-      if (parentIds == null || parentIds.intersection(ids).isNotEmpty) {
+      final parentIds = coverage(parent, summaries, branch, seen, branchGroups);
+      if (parentIds == null || parentIds.any(ids.contains)) {
         return null;
       }
       ids.addAll(parentIds);
     }
     // 覆盖区间不允许只含同一工具组的一半。
-    for (final group in groups(branch)) {
-      if (group.ids.intersection(ids).isNotEmpty &&
-          (!group.closed || !ids.containsAll(group.ids))) {
+    for (final group in branchGroups) {
+      var anyIn = false;
+      var allIn = true;
+      for (final gid in group.ids) {
+        if (ids.contains(gid)) {
+          anyIn = true;
+        } else {
+          allIn = false;
+        }
+        if (anyIn && !allIn) break;
+      }
+      if (anyIn && (!group.closed || !allIn)) {
         return null;
       }
     }
     return ids;
   }
 
+  /// Resolves the active applied summary AND its verified covered message ID set in a single pass.
+  ({ContextSummary summary, Set<String> covered})? activeWithCoverage(
+    List<ContextSummary> summaries,
+    List<ResolvedMessage> branch, {
+    List<ContextGroup>? precomputedGroups,
+  }) {
+    final branchGroups = precomputedGroups ?? groups(branch);
+    for (final s in summaries) {
+      if (s.adoption != SummaryAdoption.applied) continue;
+      final cov = coverage(s, summaries, branch, null, branchGroups);
+      if (cov != null) {
+        return (summary: s, covered: cov);
+      }
+    }
+    return null;
+  }
+
   ContextSummary? active(
     List<ContextSummary> summaries,
     List<ResolvedMessage> branch,
-  ) => summaries
-      .where(
-        (s) =>
-            s.adoption == SummaryAdoption.applied &&
-            coverage(s, summaries, branch) != null,
-      )
-      .firstOrNull;
+  ) => activeWithCoverage(summaries, branch)?.summary;
 
   SummarySource? summarySource(
     List<ResolvedMessage> messages, {
@@ -279,8 +340,9 @@ class ContextBuilder {
     Set<String> protectedIds = const {},
     int recentTokens = 20000,
     bool canReadHistory = false,
+    List<ContextGroup>? precomputedGroups,
   }) {
-    final all = groups(messages);
+    final all = precomputedGroups ?? groups(messages);
     final currentRuntime = _currentRuntimeContext(messages);
     if (all.length < 2) return null;
     var cut = all.length - 1;
@@ -320,11 +382,16 @@ class ContextBuilder {
         )
         .toList();
     if (chosen.isEmpty) return null;
-    final prefix = chosen.expand((g) => g.messages).toList();
-    final ids = prefix.map((m) => m.sourceMessageId).nonNulls.toSet().toList();
+    final prefix = [for (final g in chosen) ...g.messages];
+    final ids = <String>[];
+    final seenIds = <String>{};
+    for (final m in prefix) {
+      final mid = m.sourceMessageId;
+      if (mid != null && seenIds.add(mid)) ids.add(mid);
+    }
     return SummarySource(
       chosen,
-      all.skip(cut).expand((g) => g.messages).toList(),
+      [for (var i = cut; i < all.length; i++) ...all[i].messages],
       ids,
       fingerprint(prefix),
     );
@@ -336,15 +403,19 @@ class ContextBuilder {
     List<ContextSummary> summaries = const [],
     Set<String> protectedIds = const {},
     bool canReadHistory = false,
+    Set<String>? precomputedCoverage,
+    List<ContextGroup>? precomputedGroups,
   }) {
+    final branchGroups = precomputedGroups ?? groups(messages);
     final covered = summary == null
         ? null
-        : coverage(summary, summaries, messages);
+        : (precomputedCoverage ??
+              coverage(summary, summaries, messages, null, branchGroups));
     if (covered == null) return messages;
     final currentRuntime = _currentRuntimeContext(messages);
     final kept = <ResolvedMessage>[];
     final facts = <Object>[];
-    for (final group in groups(messages)) {
+    for (final group in branchGroups) {
       final eligible =
           group.closed &&
           covered.containsAll(group.ids) &&
@@ -357,22 +428,26 @@ class ContextBuilder {
       if (!eligible) {
         kept.addAll(group.messages);
       } else {
-        for (final call in group.calls) {
-          final result = group.messages
-              .expand((m) => m.parts)
-              .whereType<ResolvedToolResult>()
-              .where(
-                (r) =>
-                    (r.recordId ?? r.callId) == (call.recordId ?? call.callId),
-              )
-              .first;
-          facts.add({
-            'sourceId': call.recordId,
-            'tool': call.toolName,
-            'arguments': call.arguments,
-            'status': result.status ?? 'succeeded',
-            'artifacts': result.artifactIds,
-          });
+        if (group.calls.isNotEmpty) {
+          // O(1) result index instead of O(C^2) nested scan.
+          final resultsByKey = <String, ResolvedToolResult>{};
+          for (final m in group.messages) {
+            for (final p in m.parts) {
+              if (p is ResolvedToolResult) {
+                resultsByKey.putIfAbsent(p.recordId ?? p.callId, () => p);
+              }
+            }
+          }
+          for (final call in group.calls) {
+            final result = resultsByKey[call.recordId ?? call.callId]!;
+            facts.add({
+              'sourceId': call.recordId,
+              'tool': call.toolName,
+              'arguments': call.arguments,
+              'status': result.status ?? 'succeeded',
+              'artifacts': result.artifactIds,
+            });
+          }
         }
         for (final message in group.messages) {
           for (final image in message.parts.whereType<ResolvedImage>()) {
@@ -400,4 +475,72 @@ class ContextBuilder {
       ...kept,
     ];
   }
+
+  static bool _stringListEquals(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static String _streamingJsonSha256(Object? value) {
+    // Uses chunked UTF-8 -> SHA-256 without allocating a full encoded Uint8List buffer
+    // while preserving insertion-order JSON exact parity with `jsonEncode(value)`.
+    final digestSink = _DigestCatcher();
+    final shaSink = sha256.startChunkedConversion(digestSink);
+    final utf8Sink = utf8.encoder.startChunkedConversion(shaSink);
+    _writeInsertionOrderJson(value, utf8Sink);
+    utf8Sink.close();
+    return digestSink.digest.toString();
+  }
+
+  static void _writeInsertionOrderJson(
+    Object? item,
+    StringConversionSink sink,
+  ) {
+    if (item == null) {
+      sink.add('null');
+      return;
+    }
+    if (item is bool) {
+      sink.add(item ? 'true' : 'false');
+      return;
+    }
+    if (item is num || item is String) {
+      sink.add(jsonEncode(item));
+      return;
+    }
+    if (item is List) {
+      sink.add('[');
+      for (var i = 0; i < item.length; i++) {
+        if (i > 0) sink.add(',');
+        _writeInsertionOrderJson(item[i], sink);
+      }
+      sink.add(']');
+      return;
+    }
+    if (item is Map) {
+      sink.add('{');
+      var first = true;
+      for (final e in item.entries) {
+        if (!first) sink.add(',');
+        first = false;
+        sink.add(jsonEncode(e.key.toString()));
+        sink.add(':');
+        _writeInsertionOrderJson(e.value, sink);
+      }
+      sink.add('}');
+      return;
+    }
+    sink.add(jsonEncode(item));
+  }
+}
+
+final class _DigestCatcher implements Sink<Digest> {
+  late Digest digest;
+  @override
+  void add(Digest data) => digest = data;
+  @override
+  void close() {}
 }

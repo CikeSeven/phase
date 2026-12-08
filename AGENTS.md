@@ -14,16 +14,17 @@
 ├─ lib/
 │  ├─ main.dart  # 应用入口
 │  ├─ app.dart   # 应用根装配
-│  ├─ core/      # 真正跨业务复用的基础能力（error/ media/ router/ theme/ utils/ widgets/）
+│  ├─ core/      # 真正跨业务复用的基础能力（error/ media/ native/ router/ theme/ utils/ widgets/）
 │  ├─ data/      # 共享数据契约与数据访问边界（models/ repositories/ datasources/）
 │  ├─ providers/ # 模型协议适配层（OpenAI/Anthropic/Google/SSE/附件编码，不作为 Riverpod 状态目录）
 │  └─ features/  # 按业务职责划分的功能模块
 │     ├─ chat|projects|assistants|memory|content/
 │     ├─ workspace|execution|commands|tasks|tools|subagent|mcp|skills|web_search|browser/
 │     └─ providers_config|settings|media_generation|image_generation|video_generation/
+├─ native/       # Rust 核心单二进制工作区（phase_core: phase-doc / phase-net / phase-tools / phase-ffi）
 ├─ pigeons/      # Dart ↔ Android 原生桥接定义（execution_api/ command_api/ process_api/ browser_api）
 ├─ android/      # Android 原生宿主（执行引擎、Root/Shizuku/App 通道、PRoot/chroot 桥接）
-├─ tool/         # 代码生成与原生构建脚本（build_linux_native.sh、generate_execution_bridge.sh 等）
+├─ tool/         # 代码生成与原生构建脚本（build_rust_core.sh、build_linux_native.sh、generate_execution_bridge.sh 等）
 ├─ third_party/  # 第三方原生源码与依赖说明
 ├─ docs/         # 产品与技术设计文档（专题硬性约束按需放入 docs/rules/）
 ├─ test/         # 单元与组件测试
@@ -47,7 +48,7 @@
 - 禁止：冗余实现、死代码、复制粘贴式重复逻辑。
 - 必须：共享业务状态使用 Riverpod 3 注解 API（`Notifier` / `AsyncNotifier`），路由使用 `go_router`；禁止使用 Riverpod legacy API。焦点、草稿、展开和动画等局部状态可由 Widget 持有。
 - 必须：`build()` 不执行网络或存储副作用；优先使用 `async` / `await`，异步流程须处理重复提交、过期结果、生命周期、异常与资源释放。
-- 必须：修改生成输入（Drift、Riverpod、JSON、Pigeon、原生执行器等）后运行对应生成 / 构建命令，并将生成物与源码一并维护；禁止手改生成代码（如 `*.g.dart`、`*.g.kt`）。
+- 必须：修改生成输入（Drift、Riverpod、JSON、Pigeon、FRB Rust 桥接、原生执行器等）后运行对应生成 / 构建命令，并将生成物与源码一并维护；禁止手改生成代码（如 `*.g.dart`、`*.g.kt`、`frb_generated*`）。
 - 例外：生成文件不受 300 行拆分规则约束。
 
 ## 4. 注释、提示词与文案规范
@@ -94,6 +95,8 @@
 - 必须：常用代码生成与原生构建命令按需在仓库根目录执行：
   - Drift / Riverpod / JSON：`dart run build_runner build --delete-conflicting-outputs`
   - Pigeon 原生桥接：`bash tool/generate_execution_bridge.sh`
+  - FRB Dart ↔ Rust 桥接（`phase-ffi/src/api/` 改动）：`flutter_rust_bridge_codegen generate`
+  - Rust 核心（`native/phase_core/` 改动或新工作树首次构建）：`bash tool/build_rust_core.sh --host-only` / `bash tool/build_rust_core.sh --all`
   - 原生执行器（`tool/native/` 改动或新工作树首次构建 Android 包）：`bash tool/build_linux_native.sh`
 - 禁止：未经请求接管长生命周期任务并长时间阻塞终端。
 - 例外：用户明确要求接管运行 / 调试时可执行，并持续同步状态。

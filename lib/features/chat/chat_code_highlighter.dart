@@ -24,9 +24,13 @@ final class CodeHighlightData {
 abstract final class ChatCodeHighlighter {
   static const int _maxHighlightChars = 256 * 1024;
   static const int _maxRenderCacheEntries = 192;
+  static const int _maxParseCacheEntries = 256;
+  static const int _maxParseCacheChars = 32 * 1024;
 
   static final LinkedHashMap<Object, TextSpan> _renderCache =
       LinkedHashMap<Object, TextSpan>();
+  static final LinkedHashMap<(String, String), CodeHighlightData> _parseCache =
+      LinkedHashMap<(String, String), CodeHighlightData>();
 
   static const Set<String> _plainLanguages = {
     'plain',
@@ -115,12 +119,30 @@ abstract final class ChatCodeHighlighter {
       return null;
     }
     if (!PhaseCore.isInitialized) return null;
+    final normalizedLang = (trimmedLang == null || trimmedLang.isEmpty)
+        ? ''
+        : trimmedLang.toLowerCase();
+    final canCache = cache && code.length <= _maxParseCacheChars;
+    final cacheKey = canCache ? (normalizedLang, code) : null;
+    if (cacheKey != null) {
+      final hit = _parseCache.remove(cacheKey);
+      if (hit != null) {
+        _parseCache[cacheKey] = hit;
+        return hit.isEmpty ? null : hit;
+      }
+    }
     final runs = PhaseCore.doc.highlightCodeSync(
-      (trimmedLang == null || trimmedLang.isEmpty) ? null : trimmedLang,
+      normalizedLang.isEmpty ? null : trimmedLang,
       code,
     );
-    if (runs.isEmpty) return null;
-    return CodeHighlightData(runs: runs);
+    final data = CodeHighlightData(runs: runs);
+    if (cacheKey != null) {
+      _parseCache[cacheKey] = data;
+      if (_parseCache.length > _maxParseCacheEntries) {
+        _parseCache.remove(_parseCache.keys.first);
+      }
+    }
+    return data.isEmpty ? null : data;
   }
 
   /// Renders zero-copy Rust UTF-16 highlight triples `[start, end, slot, ...]` into a

@@ -119,13 +119,9 @@ void main() {
     expect((await h.recordsByCall())['ask']!.status, ToolCallStatus.rejected);
   });
 
-  test('工作区 shell 与搜索工具在已授权无障碍或悬浮窗时也不挂载设备悬浮窗', () async {
-    final rgBin = await _createRgFixtureBin();
-    addTearDown(() async {
-      if (await rgBin.exists()) await rgBin.delete(recursive: true);
-    });
+  test('工作区 shell 与原生 Rust 搜索工具在已授权无障碍或悬浮窗时也不挂载设备悬浮窗', () async {
     final processes = LocalProcessDriver(
-      environment: {'PATH': '${rgBin.path}:/usr/bin:/bin'},
+      environment: const {'PATH': '/usr/bin:/bin'},
     );
     addTearDown(processes.dispose);
     final (:harness, :driver) = await _prepareWorkspaceHarness(processes);
@@ -156,11 +152,8 @@ void main() {
     expect(records['find-call']!.result, contains('note.txt'));
     expect(records['grep-call']!.status, ToolCallStatus.succeeded);
     expect(records['grep-call']!.result, contains('note.txt:1: hello phase'));
-    final rgCalls = await File('${rgBin.path}/rg.calls').readAsLines();
-    expect(rgCalls, hasLength(2));
-    expect(rgCalls.first, contains('--files'));
-    expect(rgCalls.last, contains('--json'));
-    expect(processes.calls, hasLength(3));
+    // 本地 find 与 grep 由 Rust phase-tools 原生执行，仅 shell 启动外部子进程。
+    expect(processes.calls, hasLength(1));
     expect(processes.owners, isEmpty);
     expect(driver.deviceTasks.where((isDevice) => isDevice), isEmpty);
     expect(driver.starts, isEmpty);
@@ -168,7 +161,7 @@ void main() {
     expect((await harness.latestRun()).status, RunStatus.completed);
   });
 
-  test('缺少搜索依赖时 find 与 grep 如实失败且同样不挂载设备悬浮窗', () async {
+  test('无外部 rg 依赖时本地 Rust find 与 grep 正常成功，非法参数如实失败且均不挂载设备悬浮窗', () async {
     final emptyBin = await Directory.systemTemp.createTemp('phase_empty_bin_');
     addTearDown(() async {
       if (await emptyBin.exists()) await emptyBin.delete(recursive: true);
@@ -178,26 +171,25 @@ void main() {
     final (:harness, :driver) = await _prepareWorkspaceHarness(processes);
     harness.provider.turns.addAll([
       toolTurn(
-        callId: 'find-call',
+        callId: 'find-ok',
         toolName: 'find',
         arguments: jsonEncode({'pattern': '*.txt'}),
       ),
       toolTurn(
-        callId: 'grep-call',
+        callId: 'grep-bad-regex',
         toolName: 'grep',
-        arguments: jsonEncode({'pattern': 'hello'}),
+        arguments: jsonEncode({'pattern': '[unclosed'}),
       ),
-      textTurn('缺少搜索依赖'),
+      textTurn('搜索完成与错误已处理'),
     ]);
 
     await harness.controller().send('搜索工作区文件');
 
     final records = await harness.recordsByCall();
-    expect(records['find-call']!.status, ToolCallStatus.failed);
-    expect(records['find-call']!.errorCode, 'searchDependencyMissing');
-    expect(records['grep-call']!.status, ToolCallStatus.failed);
-    expect(records['grep-call']!.errorCode, 'searchDependencyMissing');
-    expect(processes.calls, hasLength(2));
+    expect(records['find-ok']!.status, ToolCallStatus.succeeded);
+    expect(records['find-ok']!.result, contains('note.txt'));
+    expect(records['grep-bad-regex']!.status, ToolCallStatus.failed);
+    expect(processes.calls, isEmpty);
     expect(processes.owners, isEmpty);
     expect(driver.deviceTasks.where((isDevice) => isDevice), isEmpty);
     expect(driver.starts, isEmpty);
@@ -237,44 +229,4 @@ _prepareWorkspaceHarness(LocalProcessDriver processes) async {
   await harness.controller().openConversation(chat.id);
   harness.onConfirmation = (_) async => ToolDecision.approved;
   return (harness: harness, driver: driver);
-}
-
-/// 提供自包含的 `rg` 测试替身，避免测试隐式依赖宿主机 `/usr/bin/rg`（CI 镜像未预装 ripgrep）。
-Future<Directory> _createRgFixtureBin() async {
-  final bin = await Directory.systemTemp.createTemp('phase_rg_fixture_');
-  await File('${bin.path}/rg.files')
-      .writeAsBytes([...utf8.encode('note.txt'), 0]);
-  await File('${bin.path}/rg.grep').writeAsString(
-    '${jsonEncode({
-      'type': 'match',
-      'data': {
-        'path': {'text': 'note.txt'},
-        'lines': {'text': 'hello phase\n'},
-        'line_number': 1,
-      },
-    })}\n',
-  );
-  final script = File('${bin.path}/rg');
-  await script.writeAsString(
-    '#!/bin/sh\n'
-    '[ -f note.txt ] || exit 2\n'
-    'printf "%s\\n" "\$*" >> "\$0.calls"\n'
-    'for arg in "\$@"; do\n'
-    '  if [ "\$arg" = "--files" ]; then\n'
-    '    cat "\$0.files"\n'
-    '    exit 0\n'
-    '  fi\n'
-    'done\n'
-    'cat "\$0.grep"\n',
-  );
-  final chmod = await Process.run('chmod', ['+x', script.path]);
-  if (chmod.exitCode != 0) {
-    throw ProcessException(
-      'chmod',
-      ['+x', script.path],
-      '${chmod.stderr}',
-      chmod.exitCode,
-    );
-  }
-  return bin;
 }

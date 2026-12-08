@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -30,7 +31,26 @@ class AttachmentPayload {
   String get dataUri => 'data:$mimeType;base64,$base64Data';
 }
 
-/// 一次请求构建内的附件编码：同一个附件只读一次本地文件。
+/// 进程级有界 LRU 附件编码缓存，避免同一图片/文档在上下文计量、前缀校验与正式发包间反复读盘与 base64 编码。
+final LinkedHashMap<Object, AttachmentPayload> _globalAttachmentCache =
+    LinkedHashMap<Object, AttachmentPayload>();
+const int _maxGlobalAttachmentCacheEntries = 64;
+
+Object _attachmentCacheKey(
+  Attachment attachment, {
+  required bool supportsImages,
+}) => (
+  attachment.id,
+  attachment.localPath,
+  attachment.extractedTextPath,
+  attachment.sha256,
+  attachment.size,
+  attachment.mimeType,
+  attachment.kind,
+  supportsImages,
+);
+
+/// 一次请求构建内的附件编码：同一个附件只读一次本地文件，跨请求命中进程级 LRU 缓存。
 class RequestAttachmentEncoder {
   RequestAttachmentEncoder({required this.supportsImages});
 
@@ -52,6 +72,37 @@ class RequestAttachmentEncoder {
 /// 模型未标记支持图片时图片降级为占位文本；文件已丢失或读取失败时
 /// 同样降级为占位文本，不阻断发送。
 Future<AttachmentPayload> encodeAttachment(
+  Attachment attachment, {
+  required bool supportsImages,
+}) async {
+  // 只有文件实际存在且携带内容指纹时走进程级缓存，确保文件被外部修改或删除时仍如实感知。
+  final cacheKey =
+      (attachment.sha256 != null && attachment.sha256!.isNotEmpty) ||
+          attachment.isPathReference
+      ? _attachmentCacheKey(attachment, supportsImages: supportsImages)
+      : null;
+  if (cacheKey != null) {
+    final cached = _globalAttachmentCache.remove(cacheKey);
+    if (cached != null) {
+      _globalAttachmentCache[cacheKey] = cached;
+      return cached;
+    }
+  }
+
+  final payload = await _encodeAttachmentUncached(
+    attachment,
+    supportsImages: supportsImages,
+  );
+  if (cacheKey != null && (payload.isImage || attachment.isPathReference)) {
+    if (_globalAttachmentCache.length >= _maxGlobalAttachmentCacheEntries) {
+      _globalAttachmentCache.remove(_globalAttachmentCache.keys.first);
+    }
+    _globalAttachmentCache[cacheKey] = payload;
+  }
+  return payload;
+}
+
+Future<AttachmentPayload> _encodeAttachmentUncached(
   Attachment attachment, {
   required bool supportsImages,
 }) async {

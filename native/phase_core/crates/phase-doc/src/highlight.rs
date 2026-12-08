@@ -37,7 +37,7 @@ pub const SLOT_DELETION: u32 = 11;
 /// Safety cap for full single-shot highlighting (256 KiB). Streaming incremental
 /// highlighting handles larger files via tail-range queries.
 const MAX_FULL_HIGHLIGHT_BYTES: usize = 256 * 1024;
-const HIGHLIGHT_CACHE_CAPACITY: usize = 256;
+const HIGHLIGHT_CACHE_CAPACITY: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TsLang {
@@ -56,15 +56,13 @@ pub enum TsLang {
     Go,
     Java,
     Kotlin,
-    Swift,
-    Sql,
     Html,
     Css,
     Markdown,
 }
 
 impl TsLang {
-    pub const ALL: [TsLang; 20] = [
+    pub const ALL: [TsLang; 18] = [
         TsLang::Rust,
         TsLang::Dart,
         TsLang::Python,
@@ -80,8 +78,6 @@ impl TsLang {
         TsLang::Go,
         TsLang::Java,
         TsLang::Kotlin,
-        TsLang::Swift,
-        TsLang::Sql,
         TsLang::Html,
         TsLang::Css,
         TsLang::Markdown,
@@ -104,8 +100,6 @@ impl TsLang {
             TsLang::Go => "go",
             TsLang::Java => "java",
             TsLang::Kotlin => "kotlin",
-            TsLang::Swift => "swift",
-            TsLang::Sql => "sql",
             TsLang::Html => "html",
             TsLang::Css => "css",
             TsLang::Markdown => "markdown",
@@ -286,14 +280,6 @@ fn compile_lang(lang: TsLang) -> CompiledLang {
             tree_sitter_kotlin_ng::LANGUAGE.into(),
             KOTLIN_HIGHLIGHTS_QUERY.to_string(),
         ),
-        TsLang::Swift => (
-            tree_sitter_swift::LANGUAGE.into(),
-            tree_sitter_swift::HIGHLIGHTS_QUERY.to_string(),
-        ),
-        TsLang::Sql => (
-            tree_sitter_sequel::LANGUAGE.into(),
-            tree_sitter_sequel::HIGHLIGHTS_QUERY.to_string(),
-        ),
         TsLang::Html => (
             tree_sitter_html::LANGUAGE.into(),
             tree_sitter_html::HIGHLIGHTS_QUERY.to_string(),
@@ -330,7 +316,7 @@ fn compile_lang(lang: TsLang) -> CompiledLang {
 }
 
 fn get_compiled(lang: TsLang) -> &'static CompiledLang {
-    static LANGS: [OnceLock<CompiledLang>; 20] = [const { OnceLock::new() }; 20];
+    static LANGS: [OnceLock<CompiledLang>; 18] = [const { OnceLock::new() }; 18];
     LANGS[lang as usize].get_or_init(|| compile_lang(lang))
 }
 
@@ -374,8 +360,6 @@ pub fn resolve_ts_language(raw: Option<&str>) -> Option<TsLang> {
         "go" | "golang" => Some(TsLang::Go),
         "java" => Some(TsLang::Java),
         "kt" | "kts" | "kotlin" => Some(TsLang::Kotlin),
-        "swift" => Some(TsLang::Swift),
-        "sql" | "pgsql" | "postgres" | "postgresql" | "sqlite" | "mysql" => Some(TsLang::Sql),
         "html" | "htm" | "xhtml" | "xml" | "svg" | "plist" => Some(TsLang::Html),
         "css" | "scss" | "less" => Some(TsLang::Css),
         "md" | "markdown" | "mdx" => Some(TsLang::Markdown),
@@ -754,6 +738,11 @@ fn highlight_fallback(lang: &str, code: &str) -> Vec<u32> {
     if lower == "diff" || lower == "patch" {
         return highlight_diff_lines(code);
     }
+    let is_sql = matches!(
+        lower.as_str(),
+        "sql" | "pgsql" | "postgres" | "postgresql" | "sqlite" | "mysql"
+    );
+    let is_swift = lower == "swift";
     let bytes = code.as_bytes();
     let len = bytes.len();
     let mut spans: Vec<(usize, usize, u32)> = Vec::new();
@@ -763,8 +752,8 @@ fn highlight_fallback(lang: &str, code: &str) -> Vec<u32> {
         let b = bytes[i];
         // Line comments: //, #, --
         if (b == b'/' && i + 1 < len && bytes[i + 1] == b'/')
-            || (b == b'#' && (i == 0 || bytes[i - 1] == b'\n' || bytes[i - 1].is_ascii_whitespace()))
-            || (b == b'-' && i + 1 < len && bytes[i + 1] == b'-' && (lower == "lua" || lower == "sql"))
+            || (!is_sql && b == b'#' && (i == 0 || bytes[i - 1] == b'\n' || bytes[i - 1].is_ascii_whitespace()))
+            || (b == b'-' && i + 1 < len && bytes[i + 1] == b'-' && (lower == "lua" || is_sql))
         {
             let start = i;
             while i < len && bytes[i] != b'\n' {
@@ -784,8 +773,8 @@ fn highlight_fallback(lang: &str, code: &str) -> Vec<u32> {
             spans.push((start, i, SLOT_COMMENT));
             continue;
         }
-        // Strings "..." or '...'
-        if b == b'"' || b == b'\'' {
+        // Strings "..." or '...' (and SQL backtick identifiers)
+        if b == b'"' || b == b'\'' || (is_sql && b == b'`') {
             let quote = b;
             let start = i;
             i += 1;
@@ -831,7 +820,18 @@ fn highlight_fallback(lang: &str, code: &str) -> Vec<u32> {
                 spans.push((start, i, SLOT_META));
             } else if word.starts_with('$') {
                 spans.push((start, i, SLOT_FUNCTION));
-            } else if is_generic_keyword(word) {
+            } else if is_sql {
+                let upper = word.to_ascii_uppercase();
+                if is_sql_keyword(&upper) {
+                    spans.push((start, i, SLOT_KEYWORD));
+                } else if is_sql_type(&upper) {
+                    spans.push((start, i, SLOT_TYPE));
+                } else if matches!(upper.as_str(), "TRUE" | "FALSE" | "NULL") {
+                    spans.push((start, i, SLOT_NUMBER));
+                } else if i < len && bytes[i] == b'(' {
+                    spans.push((start, i, SLOT_FUNCTION));
+                }
+            } else if (is_swift && is_swift_keyword(word)) || is_generic_keyword(word) {
                 spans.push((start, i, SLOT_KEYWORD));
             } else if is_generic_literal(word) {
                 spans.push((start, i, SLOT_NUMBER));
@@ -848,6 +848,47 @@ fn highlight_fallback(lang: &str, code: &str) -> Vec<u32> {
     }
 
     normalize_byte_spans_to_u16(code, spans)
+}
+
+fn is_sql_keyword(u: &str) -> bool {
+    matches!(
+        u,
+        "SELECT" | "FROM" | "WHERE" | "AND" | "OR" | "NOT" | "IN" | "IS" | "AS"
+            | "JOIN" | "INNER" | "LEFT" | "RIGHT" | "FULL" | "OUTER" | "CROSS" | "ON" | "USING"
+            | "GROUP" | "BY" | "HAVING" | "ORDER" | "ASC" | "DESC" | "LIMIT" | "OFFSET" | "FETCH"
+            | "DISTINCT" | "ALL" | "UNION" | "INTERSECT" | "EXCEPT"
+            | "INSERT" | "INTO" | "VALUES" | "UPDATE" | "SET" | "DELETE" | "RETURNING"
+            | "CREATE" | "ALTER" | "DROP" | "TABLE" | "INDEX" | "VIEW" | "TRIGGER" | "SCHEMA"
+            | "DATABASE" | "IF" | "EXISTS" | "PRIMARY" | "FOREIGN" | "KEY" | "REFERENCES"
+            | "UNIQUE" | "CHECK" | "DEFAULT" | "CONSTRAINT" | "CASCADE" | "RESTRICT"
+            | "BEGIN" | "COMMIT" | "ROLLBACK" | "TRANSACTION" | "SAVEPOINT"
+            | "WITH" | "RECURSIVE" | "CASE" | "WHEN" | "THEN" | "ELSE" | "END"
+            | "LIKE" | "ILIKE" | "BETWEEN" | "OVER" | "PARTITION" | "WINDOW"
+            | "EXPLAIN" | "ANALYZE" | "VACUUM" | "PRAGMA" | "CONFLICT" | "DO" | "NOTHING"
+    )
+}
+
+fn is_sql_type(u: &str) -> bool {
+    matches!(
+        u,
+        "INT" | "INTEGER" | "BIGINT" | "SMALLINT" | "TINYINT" | "SERIAL" | "BIGSERIAL"
+            | "REAL" | "FLOAT" | "DOUBLE" | "NUMERIC" | "DECIMAL"
+            | "TEXT" | "VARCHAR" | "CHAR" | "CHARACTER" | "BLOB" | "BYTEA"
+            | "BOOL" | "BOOLEAN" | "DATE" | "TIME" | "TIMESTAMP" | "TIMESTAMPTZ" | "INTERVAL"
+            | "JSON" | "JSONB" | "UUID"
+    )
+}
+
+fn is_swift_keyword(w: &str) -> bool {
+    matches!(
+        w,
+        "actor" | "associatedtype" | "borrowing" | "consuming" | "convenience" | "defer"
+            | "deinit" | "extension" | "fallthrough" | "fileprivate" | "guard" | "indirect"
+            | "init" | "inout" | "internal" | "lazy" | "mutating" | "nonisolated"
+            | "nonmutating" | "open" | "operator" | "optional" | "override" | "protocol"
+            | "repeat" | "required" | "rethrows" | "self" | "Self" | "some" | "any"
+            | "subscript" | "super" | "throws" | "typealias" | "unowned" | "weak" | "where"
+    )
 }
 
 fn highlight_diff_lines(code: &str) -> Vec<u32> {
@@ -1029,8 +1070,6 @@ mod tests {
             (TsLang::Go, "package main\nfunc main() { x := \"hi\" }\n"),
             (TsLang::Java, "public class A { int x = 1; }"),
             (TsLang::Kotlin, "fun main() { val x = \"相月\" }"),
-            (TsLang::Swift, "func greet() -> String { return \"hi\" }"),
-            (TsLang::Sql, "SELECT id, name FROM users WHERE id = 1;"),
             (TsLang::Html, "<div class=\"a\">Hello</div>"),
             (TsLang::Css, ".box { color: #fff; margin: 8px; }"),
             (TsLang::Markdown, "# Title\n\nParagraph text\n"),
@@ -1058,6 +1097,15 @@ mod tests {
                 assert!(chunk[1] <= u16_len, "out-of-bounds u16 for {:?}", lang);
                 prev_end = chunk[1];
             }
+        }
+        // Verify dedicated zero-bloat Rust lexers for SQL and Swift.
+        for &(lang, sample) in &[
+            ("swift", "@MainActor func greet() -> String { return \"hi\" }"),
+            ("sql", "SELECT id, name FROM users WHERE id = 1; -- comment"),
+        ] {
+            let hl = highlight_code(Some(lang), sample);
+            assert_eq!(hl.len() % 3, 0);
+            assert!(!hl.is_empty(), "Expected non-empty highlights for {lang}");
         }
     }
 
