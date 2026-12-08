@@ -233,7 +233,7 @@ void main() {
           description: '修改测试配置',
           modelLabel: 'fast-mini',
           profileName: '轻量服务商',
-          maxTurns: 12,
+          maxTurns: 0,
         );
         tracker.updateStage(
           'sub-live-1',
@@ -308,7 +308,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('通用执行'), findsOneWidget);
-        expect(find.text('第 2/12 轮'), findsOneWidget);
+        expect(find.text('第 2 轮'), findsOneWidget);
         expect(find.text('子任务待确认 · 执行命令'), findsOneWidget);
 
         await tester.tap(

@@ -706,6 +706,52 @@ void main() {
       );
       expect(shortProvider.requests.length, 3);
       expect(distilled.summary, contains('详细蒸馏结论'));
+
+      // 3) 默认轮次安全阀为 0（不限）且父任务不限时，连续执行 15 轮不提前截断；配置安全阀 30 后约束更高请求值。
+      final unlimitedParent = await seedParentRun(
+        enabledTools: const {'read_file'},
+        toolPolicies: const {'read_file': ToolPolicy.allow},
+        mode: PermissionMode.fullAccess,
+        maxTurns: 0,
+      );
+      final longProvider = _ScriptedAiProvider((req, idx) {
+        if (idx < 14) {
+          return _toolCallStream(
+            callId: 'long_$idx',
+            toolName: 'read_file',
+            args: {'path': 'f_$idx.dart'},
+          );
+        }
+        return _textStream('连续完成了 14 次文件检索并输出完整分析结论，验证默认不限轮次不会被 12 轮截断。' * 2);
+      });
+      final longRunner = SubAgentRunner(
+        parentRun: unlimitedParent.parentRun,
+        parentSelection: mainSelection,
+        parentTools: () => [slowTool],
+        parentCurrentPolicy: (_) async => ToolPolicy.allow,
+        execution: execution,
+        runs: runRepo,
+        calls: callRepo,
+        requests: requestRepo,
+        settings: settings,
+        profiles: profileRepo,
+        keys: keyStorage,
+        buildProvider: (_, _) => longProvider,
+        modelCatalog: const ModelCatalog(providers: {}),
+      );
+      final longRes = await longRunner.run(
+        request: const SubAgentTaskRequest(
+          description: '长链路只读调研',
+          task: '遍历 14 个文件并汇总',
+          profile: SubAgentProfile.explore,
+        ),
+        parentContext: unlimitedParent.parentCtx,
+        parentCancellation: RunCancellation(),
+      );
+      expect(longRes.status, 'completed');
+      expect(longRes.maxTurns, 0);
+      expect(longRes.turns, 15);
+      expect(longRes.toolCount, 14);
     });
 
     test('单活跃锁拒绝并行第二次委派、父取消级联停止保留部分成果、超长总结溢写附件', () async {

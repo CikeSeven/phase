@@ -204,7 +204,7 @@ class _SubagentConfirmationPreview extends StatelessWidget {
             tone: QiaoyuePillTone.progress,
             showDot: false,
           ),
-          if (data.requestedMaxTurns != null)
+          if (data.requestedMaxTurns != null && data.requestedMaxTurns! > 0)
             Text(
               '上限 ${data.requestedMaxTurns} 轮',
               style: QiaoyueTypography.mono(
@@ -307,7 +307,9 @@ class _SubagentLiveView extends StatelessWidget {
         ? '${snapshot.profileName} · ${snapshot.modelLabel}'
         : snapshot.modelLabel;
     final turnText = snapshot.turn > 0
-        ? '第 ${snapshot.turn}/${snapshot.maxTurns} 轮'
+        ? (snapshot.maxTurns > 0
+              ? '第 ${snapshot.turn}/${snapshot.maxTurns} 轮'
+              : '第 ${snapshot.turn} 轮')
         : snapshot.stage;
 
     return _SubagentPanelFrame(

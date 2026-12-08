@@ -227,21 +227,24 @@ class SubAgentRunner {
       throw const OperationFailure('当前已有正在执行的子任务，单次运行最多同时运行一个子代理。');
     }
 
-    // 1. 预算校验：受父任务剩余总轮次和用户默认上限共同约束，无法靠委派绕过限额。
+    // 1. 预算校验：0 表示不限；同时受用户安全阀、调用方指定上限与父任务剩余总轮次共同约束。
     final routing = settings.readModelRouting();
-    final configuredDefault = routing.subagentDefaultMaxTurns;
-    var effectiveMaxTurns =
-        (request.requestedMaxTurns ??
-                (configuredDefault < request.profile.defaultMaxTurns
-                    ? configuredDefault
-                    : request.profile.defaultMaxTurns))
-            .clamp(2, ModelRoutingConfig.maxSubagentMaxTurns);
+    var effectiveMaxTurns = routing.subagentDefaultMaxTurns;
+    if (request.requestedMaxTurns != null) {
+      final requested = request.requestedMaxTurns!.clamp(
+        2,
+        ModelRoutingConfig.maxSubagentMaxTurns,
+      );
+      effectiveMaxTurns = effectiveMaxTurns == 0
+          ? requested
+          : (requested < effectiveMaxTurns ? requested : effectiveMaxTurns);
+    }
     if (parentRun.maxTurns > 0) {
       final remaining = parentRun.maxTurns - parentRun.turnCount;
       if (remaining <= 0) {
         throw const OperationFailure('父任务轮次预算已耗尽，无法继续委派子任务。');
       }
-      if (effectiveMaxTurns > remaining) {
+      if (effectiveMaxTurns == 0 || effectiveMaxTurns > remaining) {
         effectiveMaxTurns = remaining;
       }
     }
@@ -482,7 +485,10 @@ class SubAgentRunner {
 
     var terminalStage = '已完成';
     try {
-      await AgentLoop(host, maxTurns: effectiveMaxTurns).run();
+      await AgentLoop(
+        host,
+        maxTurns: effectiveMaxTurns == 0 ? null : effectiveMaxTurns,
+      ).run();
       await host.runForcedWrapUpIfNeeded();
 
       final elapsedMs = DateTime.now().difference(startedAt).inMilliseconds;

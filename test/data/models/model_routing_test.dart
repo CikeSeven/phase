@@ -64,16 +64,19 @@ void main() {
   );
 
   group('ModelRoutingConfig 序列化与边界收敛', () {
-    test('默认跟随主模型且 subagentDefaultMaxTurns 落在 4..24 范围内', () {
+    test('默认跟随主模型且轮次安全阀默认为 0（不限），正数上限收敛至 200', () {
       const defaults = ModelRoutingConfig();
       expect(defaults.isAllFollowingMain, isTrue);
-      expect(defaults.subagentDefaultMaxTurns, 12);
+      expect(defaults.subagentDefaultMaxTurns, 0);
 
-      final tooLow = defaults.copyWith(subagentDefaultMaxTurns: 1);
-      expect(tooLow.subagentDefaultMaxTurns, 4);
+      final negative = defaults.copyWith(subagentDefaultMaxTurns: -5);
+      expect(negative.subagentDefaultMaxTurns, 0);
 
-      final tooHigh = defaults.copyWith(subagentDefaultMaxTurns: 99);
-      expect(tooHigh.subagentDefaultMaxTurns, 24);
+      final valve = defaults.copyWith(subagentDefaultMaxTurns: 60);
+      expect(valve.subagentDefaultMaxTurns, 60);
+
+      final tooHigh = defaults.copyWith(subagentDefaultMaxTurns: 999);
+      expect(tooHigh.subagentDefaultMaxTurns, 200);
     });
 
     test('SettingsStorage 持久化与读回保持原子三元组', () async {
@@ -94,7 +97,7 @@ void main() {
           modelId: 'reason-pro',
           reasoningEffort: ReasoningEffort.medium,
         ),
-        subagentDefaultMaxTurns: 16,
+        subagentDefaultMaxTurns: 60,
       );
       await storage.writeModelRouting(target);
       expect(storage.readModelRouting(), target);

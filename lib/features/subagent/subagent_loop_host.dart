@@ -207,7 +207,9 @@ class SubAgentLoopHost implements AgentLoopHost {
       stage: '第 $_turns 轮 · 思考中',
       immediate: true,
     );
-    onProgress?.call('子任务第 $_turns/$maxTurns 轮');
+    onProgress?.call(
+      maxTurns > 0 ? '子任务第 $_turns/$maxTurns 轮' : '子任务第 $_turns 轮',
+    );
 
     return _runModelTurn(
       logicalTurn: _turns,

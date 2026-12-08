@@ -5,20 +5,14 @@ import '../tools/tool_permission_policy.dart';
 
 /// 内置子代理档案类型：按职责与工具边界划分，保证确定性顺序以利于提示词缓存。
 enum SubAgentProfile {
-  explore('explore', '只读调研', 10, true),
-  research('research', '网页调研', 12, false),
-  worker('worker', '通用执行', 15, false);
+  explore('explore', '只读调研', true),
+  research('research', '网页调研', false),
+  worker('worker', '通用执行', false);
 
-  const SubAgentProfile(
-    this.id,
-    this.label,
-    this.defaultMaxTurns,
-    this.isReadOnly,
-  );
+  const SubAgentProfile(this.id, this.label, this.isReadOnly);
 
   final String id;
   final String label;
-  final int defaultMaxTurns;
   final bool isReadOnly;
 
   static SubAgentProfile? tryParse(String? raw) {
@@ -143,7 +137,10 @@ String buildSubagentSystemPrompt({
     if (workspacePath != null && workspacePath.isNotEmpty)
       '当前工作区根目录：$workspacePath（优先使用工作区相对路径引用文件）。',
     if (!hasTools) '当前模型未启用工具调用，请直接基于给定任务与上下文给出结论。',
-    '本次子任务最多 $maxTurns 轮工具交互，请高效收敛并在结束前输出完整总结。',
+    if (maxTurns > 0)
+      '本次子任务最多 $maxTurns 轮工具交互，请高效收敛并在结束前输出完整总结。'
+    else
+      '请高效收敛并在完成后直接输出完整总结。',
   ];
   return lines.join('\n');
 }

@@ -244,6 +244,8 @@ class SettingsSearchResults extends ConsumerWidget {
           '子任务',
           '委派',
           '轮次上限',
+          '轮次安全阀',
+          '安全阀',
           'subagent',
           'routing',
           'delegate',

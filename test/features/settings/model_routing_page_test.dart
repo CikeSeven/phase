@@ -82,7 +82,7 @@ void main() {
 
       expect(find.text('模型路由'), findsOneWidget);
       expect(find.text('跟随主模型'), findsNWidgets(2));
-      expect(find.text('12 轮'), findsOneWidget);
+      expect(find.text('不限'), findsOneWidget);
 
       // 1. 为子代理选择支持推理的 fast-reason，并设置思考强度为「中」。
       await tester.tap(find.byKey(const ValueKey('routing-role-subagent')));
@@ -142,7 +142,7 @@ void main() {
         ReasoningEffort.off,
       );
 
-      // 3. 修改默认轮次上限为 16 轮。
+      // 3. 修改轮次安全阀为 60 轮，再恢复为不限（0）。
       await tester.ensureVisible(
         find.byKey(const ValueKey('routing-subagent-max-turns')),
       );
@@ -150,7 +150,7 @@ void main() {
         find.byKey(const ValueKey('routing-subagent-max-turns')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('subagent-max-turns-16')));
+      await tester.tap(find.byKey(const ValueKey('subagent-max-turns-60')));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
       );
@@ -159,8 +159,26 @@ void main() {
         h.container
             .read(modelRoutingControllerProvider)
             .subagentDefaultMaxTurns,
-        16,
+        60,
       );
+      expect(find.text('60 轮'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('routing-subagent-max-turns')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('subagent-max-turns-0')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        h.container
+            .read(modelRoutingControllerProvider)
+            .subagentDefaultMaxTurns,
+        0,
+      );
+      expect(find.text('不限'), findsOneWidget);
 
       // 4. 恢复跟随主模型。
       await tester.ensureVisible(

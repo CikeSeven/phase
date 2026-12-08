@@ -48,8 +48,8 @@ class DelegateTaskTool extends Tool {
       'maxTurns': {
         'type': 'integer',
         'minimum': 2,
-        'maximum': 24,
-        'description': '可选轮次上限（受默认配置与父任务剩余预算约束）',
+        'maximum': 200,
+        'description': '可选轮次上限（默认不限，受用户安全阀与父任务剩余预算约束）',
       },
     },
     'required': ['description', 'task'],
@@ -129,9 +129,9 @@ class DelegateTaskTool extends Tool {
     int? requestedMaxTurns;
     final rawMaxTurns = arguments['maxTurns'];
     if (rawMaxTurns != null) {
-      if (rawMaxTurns is! int || rawMaxTurns < 2 || rawMaxTurns > 24) {
+      if (rawMaxTurns is! int || rawMaxTurns < 2 || rawMaxTurns > 200) {
         return const ToolOutcome.failure(
-          'maxTurns 须为 2–24 之间的整数。',
+          'maxTurns 须为 2–200 之间的整数。',
           errorCode: 'invalid_arguments',
         );
       }

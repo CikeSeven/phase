@@ -30,14 +30,14 @@ class ModelRoutingConfig {
     this.subagentDefaultMaxTurns = defaultSubagentMaxTurns,
   });
 
-  static const int defaultSubagentMaxTurns = 12;
-  static const int minSubagentMaxTurns = 4;
-  static const int maxSubagentMaxTurns = 24;
+  /// 0 表示不限轮次（与主对话 `AgentRun.defaultMaxTurns = 0` 一致）。
+  static const int defaultSubagentMaxTurns = 0;
+  static const int maxSubagentMaxTurns = 200;
 
   final ModelSelection? summaryAndTitle;
   final ModelSelection? subagent;
 
-  /// 子代理单次委派的默认轮次上限（仍受父任务剩余预算约束）。
+  /// 子代理单次委派的轮次安全阀；0 表示不限，正数表示上限（仍受父任务剩余预算约束）。
   final int subagentDefaultMaxTurns;
 
   bool get isAllFollowingMain => summaryAndTitle == null && subagent == null;
@@ -109,7 +109,7 @@ class ModelRoutingConfig {
   }
 
   static int _clampMaxTurns(int value) {
-    if (value < minSubagentMaxTurns) return minSubagentMaxTurns;
+    if (value <= 0) return 0;
     if (value > maxSubagentMaxTurns) return maxSubagentMaxTurns;
     return value;
   }

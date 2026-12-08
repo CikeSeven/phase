@@ -34,10 +34,10 @@ class ModelRoutingPage extends ConsumerStatefulWidget {
 
 class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
   static const _maxTurnPresets = <({int value, String label, String hint})>[
-    (value: 8, label: '8 轮', hint: '适合快速检索与轻量调研'),
-    (value: 12, label: '12 轮', hint: '默认推荐，兼顾深度与成本'),
-    (value: 16, label: '16 轮', hint: '适合多步骤代码分析与修改'),
-    (value: 24, label: '24 轮', hint: '上限档位，适合长链路深度排查'),
+    (value: 0, label: '不限', hint: '默认推荐，与主对话一致，可随时手动停止'),
+    (value: 30, label: '30 轮', hint: '轻中度任务安全阀，兼顾成本控制'),
+    (value: 60, label: '60 轮', hint: '适合多步代码修改、测试与网页调研'),
+    (value: 100, label: '100 轮', hint: '高安全阀，适合超长链路深度排查'),
   ];
 
   bool _saving = false;
@@ -142,8 +142,8 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
       builder: (sheetContext) {
         final qy = sheetContext.qy;
         return AppSheet(
-          title: '子代理默认轮次上限',
-          subtitle: '单次子任务可执行的最大模型轮次，受父任务剩余预算约束',
+          title: '子代理轮次安全阀',
+          subtitle: '默认不限（与主对话一致），可按需设置高安全阀；仍受父任务剩余预算约束',
           scrollableChild: false,
           fitContent: true,
           child: QiaoyueGroupedCard(
@@ -236,9 +236,11 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
               QiaoyueSettingsRow(
                 key: const ValueKey('routing-subagent-max-turns'),
                 icon: LucideIcons.repeat,
-                title: '默认轮次上限',
-                subtitle: '单次委派可执行的最大模型轮次',
-                trailingText: '${routing.subagentDefaultMaxTurns} 轮',
+                title: '轮次安全阀',
+                subtitle: '默认不限，与主对话一致',
+                trailingText: routing.subagentDefaultMaxTurns == 0
+                    ? '不限'
+                    : '${routing.subagentDefaultMaxTurns} 轮',
                 onTap: _saving
                     ? null
                     : () => unawaited(
