@@ -1,14 +1,12 @@
 # 相月（Phase）产品与技术设计
 
-更新：2026-10-04｜阶段：未发布的初版建设｜平台：Android
+更新：2026-12-09｜阶段：M3 重度工作区与工作台完善（Drift schema v22）｜平台：Android
 
-相月是 Android 多模型聊天与设备执行应用，工程名 `phase`，应用 ID `app.xiangyue.phase`。用户自带模型服务；Flutter/Dart 负责界面、模型请求与 Agent 循环，Kotlin 负责 Android 能力。
+相月是 Android 多模型聊天与设备执行应用，工程名 `phase`，应用 ID `app.xiangyue.phase`。用户自带模型服务；Flutter/Dart 负责界面、模型请求与 Agent 循环，Kotlin/C 负责 Android 能力与原生 PTY/进程执行宿主。
 
 本文保留产品边界、当前实现入口和必须延续的契约，已实现功能不再逐项重写建设步骤。新增功能详见 [Agent 与扩展设计](./agent_extensions_design.md)，任务顺序和验收缺口见 [实施计划](./implementation_plan.md)。工程规则见 [AGENTS.md](../AGENTS.md)，视觉与交互见 [DESIGN.md](../DESIGN.md)。
 
-2026-10-04 已实现共享 rootfs、真实 `/sessions/<session_id>` 和独立 shell，不新增沙箱、不做旧数据迁移。已覆盖安装 Profile，完整行为验收未完成；契约及交付边界见 [共享文件系统与会话目录方案](./ubuntu_session_filesystem_design.md)。
-
-“已有实现”指当前代码中存在对应链路，并列出可检查的测试入口；不表示本次执行了测试，也不表示已完成真实网关、真机或发行验收。项目仍不维护开发期接口与数据库的向后兼容，调整数据契约不授权清理设备数据。
+“已有实现”指当前代码中存在对应链路，并列出可检查的测试入口；自动化测试结果与真实网关 / 真机验收分开记录。主动触发能力（Cron 定时任务、通知监听自动回复）已暂缓并从当前范围移除。
 
 # 第一部分 产品设计
 
@@ -16,50 +14,45 @@
 
 | 事项 | 决策 |
 |---|---|
-| 主循环 | 延续 Dart `AgentLoop`：模型响应 → 结构化工具 → 结果回填 → 下一轮 |
-| 模型接入 | 四协议 `AiProvider`，协议选择显式、运行配置固定 |
-| 工具入口 | 内置、MCP、命令及后续插件统一进入 `ToolRegistry` / `ToolExecutor` |
-| 插件基础 | MCP 远程 Streamable HTTP、本地 stdio、按需加载 Skills |
-| 本地命令 | 按需安装 Ubuntu 24.04 PRoot 环境，自动安装 Python/pip/venv、Node/npm、Git/ripgrep；依赖未完成可修复 |
-| 系统通道 | 无障碍、Shizuku 各自声明能力与授权，不自动互换 |
-| 扩展内核 | 不引入第二套常驻 Agent 循环；Pi 扩展、Operit ToolPkg 不列为直接兼容格式 |
+| 主循环 | 延续 Dart `AgentLoop`：模型响应 → 结构化工具 → 结果回填 → 下一轮；`delegate_task` 复用同一引擎支持独立上下文子代理 |
+| 模型接入 | 四协议 `AiProvider`，显式协议选择、多 Key 轮询、网关头/代理与按任务路由（`ModelRouting`） |
+| 工具入口 | 内置、文件/搜索、浏览器、子代理、MCP、Android/Ubuntu/SSH 命令统一进入 `ToolRegistry` / `ToolExecutor` |
+| 扩展与 MCP | 支持 Streamable HTTP（`2025-11-25` / `2025-06-18` / `2025-03-26`）、Legacy HTTP+SSE（`2024-11-05`）、本地 stdio、OAuth 2.1（PKCE + RFC 9728/8414/7591/8707）、Resources / Prompts 与按需 Skills |
+| 重度工作区 | 按需安装 Ubuntu 24.04（PRoot / Root 原生 chroot）并支持交互式 PTY 终端（`libphase_pty.so` + `xterm2`）、远端 SSH/SFTP 工作区（TOFU 指纹校验）与 Android SAF `DocumentsProvider` 文件暴露 |
+| 右侧工作台 | 全屏多标签抽屉承载「浏览器 / 文件管理 / 终端 / 侧问」四类能力，切标签与收起抽屉保留活 PTY 进程 |
+| 系统通道 | 无障碍、Shizuku 虚拟屏与 Root/Shizuku/App 命令通道各自声明能力与授权，不自动互换 |
 | 平台与发行 | 仅 Android；首次发行使用 GitHub Releases，发行验收独立排期 |
 
-内置 Linux、插件接口和 Agent 循环分别演进。普通聊天、远程 MCP 和纯文本 Skill 不以 Linux 安装成功为前置条件。PRoot 提供用户态 Linux 兼容环境，不提供 Android Root 权限或强安全隔离。
+内置 Linux、远端 SSH、扩展协议与 Agent 循环分别演进。普通聊天、远程 MCP 和纯文本 Skill 不以 Linux 安装成功为前置条件。PRoot 提供用户态 Linux 兼容环境，不提供 Android Root 权限或强安全隔离。
 
 ## 2. 当前实现概况
 
-路径均相对于仓库根目录。下面是截至更新日期的源码核对结果。
+路径均相对于仓库根目录。下面是截至 2026-12-09 的源码核对结果（Drift `schemaVersion = 22`）。
 
 | 已接入能力 | 主要代码入口 | 回归入口 |
 |---|---|---|
-| 四协议、模型管理、推理参数、Key/免 Key | [providers](../lib/providers/)、[providers_config](../lib/features/providers_config/) | [协议测试](../test/providers/)、[推理链路](../test/ui/reasoning_response_flow_test.dart) |
-| 会话、助手、复制、重新生成、主题 | [chat](../lib/features/chat/)、[assistants](../lib/features/assistants/)、[settings](../lib/features/settings/) | [聊天链路](../test/ui/chat_flow_test.dart)、[会话复制](../test/data/repositories/conversation_copy_test.dart) |
-| 图片、文本、PDF/DOCX 本地抽取 | [attachment_picker.dart](../lib/features/chat/attachment_picker.dart)、[document_extractor.dart](../lib/features/chat/document_extractor.dart) | [附件链路](../test/features/chat/attachment_flow_test.dart) |
-| 单代理、工具策略、确认、停止、重试、中断恢复 | [tools](../lib/features/tools/)、[chat_controller.dart](../lib/features/chat/chat_controller.dart)、[操作生命周期](../lib/features/chat/chat_operation.dart) | [工具回归](../test/features/tools/)、[真实连接取消](../test/features/chat/model_retry_transport_test.dart)；2026-10-02 生命周期与结果投影完善的实际检查见实施计划，未运行测试 |
-| 文件、HTTP、工具记录、Markdown/JSON 导出 | [tool_registry.dart](../lib/features/tools/tool_registry.dart)、[conversation_export.dart](../lib/features/chat/conversation_export.dart) | [文件链路](../test/features/tools/file_tools_flow_test.dart)、[导出](../test/features/chat/conversation_export_test.dart) |
-| 远程 MCP、来源/修订快照、扩展管理与助手范围 | [mcp](../lib/features/mcp/)、[MCP 仓储](../lib/data/repositories/mcp_server_repository.dart) | [MCP 测试](../test/features/mcp/)；本机真实 HTTP/SSE 与四协议闭环通过；设备范围见实施计划 |
-| Skills 本地目录/ZIP、版本固定、助手范围与按需读取 | [skills](../lib/features/skills/)、[安装仓储](../lib/data/repositories/skill_repository.dart) | [Skills 测试](../test/features/skills/)；本机四协议文件产物闭环通过，真机范围见实施计划 |
-| Ubuntu 安装、会话独立工作区、shell 与 Skill 工作副本 | [workspace](../lib/features/workspace/)、[原生宿主](../android/app/src/main/kotlin/app/xiangyue/phase/workspace/) | 本机四协议首轮工作区闭环通过；此前环境/原始进程桥已装机验证，本次会话归属调整已覆盖安装、数据保留与启动验证，完整 UI/生命周期待验收 |
-| 上下文预算、分支摘要、Plan Mode 与计划批准 | [context](../lib/features/chat/context/)、[planning](../lib/features/chat/planning/) | [上下文与取消](../test/features/chat/context/)、[计划与四协议链路](../test/features/chat/planning/)；真机/摘要质量待验收 |
-| 助手/全局记忆、显式写入、关键字检索与管理 | [memory](../lib/features/memory/)、[记忆仓储](../lib/data/repositories/memory_repository.dart) | [记忆测试](../test/features/memory/)；来源、范围、确认及删除覆盖 |
-| SAF、应用发现、无障碍、原生任务控制、设备队列 | [execution](../lib/features/execution/)、[Android 执行](../android/app/src/main/kotlin/app/xiangyue/phase/) | [Dart 执行测试](../test/features/execution/)、[JVM 测试](../android/app/src/test/kotlin/app/xiangyue/phase/) |
-| Android 14+ 窗口截图、图片回填、坐标手势组合 | [visual_tools.dart](../lib/features/execution/visual_tools.dart)、[vision](../android/app/src/main/kotlin/app/xiangyue/phase/vision/) | [四协议视觉链路](../test/features/execution/visual_protocol_flow_test.dart) |
-| 结构化消息、加密 Drift、附件与产物归属 | [models](../lib/data/models/)、[local](../lib/data/datasources/local/)、[repositories](../lib/data/repositories/) | [数据测试](../test/data/) |
+| 四协议、服务商/多 Key/代理网关、模型路由与推理参数 | [providers](../lib/providers/)、[providers_config](../lib/features/providers_config/)、[model_routing_page.dart](../lib/features/settings/model_routing_page.dart) | [协议测试](../test/providers/)、[网关与路由测试](../test/features/settings/) |
+| 会话、项目、助手、全文 FTS5 搜索、同级分支切换与任意消息 Fork | [chat](../lib/features/chat/)、[projects](../lib/features/projects/)、[assistants](../lib/features/assistants/) | [聊天与分支测试](../test/features/chat/)、[FTS5 搜索](../test/data/datasources/local/conversation_search_fts_test.dart)、[项目测试](../test/features/projects/) |
+| 图片、文本、PDF/DOCX 本地抽取与图像/视频生成工具 | [content](../lib/features/content/)、[image_generation](../lib/features/image_generation/)、[video_generation](../lib/features/video_generation/)、[media_generation](../lib/features/media_generation/) | [内容测试](../test/features/content/)、[生图](../test/features/image_generation/)、[生视频](../test/features/video_generation/)、[媒体设置](../test/features/media_generation/) |
+| 单代理循环、子代理委派（`delegate_task`）、两档会话权限（审批/放行）、工具规则与中断恢复 | [tools](../lib/features/tools/)、[subagent](../lib/features/subagent/)、[chat_run_driver.dart](../lib/features/chat/runtime/chat_run_driver.dart) | [工具回归](../test/features/tools/)、[子代理测试](../test/features/subagent/) |
+| MCP 完整协议（Streamable HTTP / Legacy SSE / stdio、OAuth 2.1、Resources / Prompts、`manage_mcp`） | [mcp](../lib/features/mcp/)、[mcp_server_repository.dart](../lib/data/repositories/mcp_server_repository.dart) | [MCP 测试](../test/features/mcp/)、[M3 完整性测试](../test/features/mcp/mcp_m3_completeness_test.dart) |
+| Skills 本地目录/ZIP、热重载、版本固定、助手范围与按需读取 | [skills](../lib/features/skills/)、[skill_repository.dart](../lib/data/repositories/skill_repository.dart) | [Skills 测试](../test/features/skills/) |
+| 网页搜索（11 提供方）与原文抓取（`web_search` / `web_fetch`） | [web_search](../lib/features/web_search/)、[web_search_repository.dart](../lib/data/repositories/web_search_repository.dart) | [网页工具测试](../test/features/web_search/) |
+| Ubuntu 安装、共享文件系统、交互式 PTY 终端、远端 SSH/SFTP 工作区与 Android SAF `DocumentsProvider` | [workspace](../lib/features/workspace/)、[terminal](../lib/features/workspace/terminal/)、[ssh](../lib/features/workspace/ssh/)、[原生宿主](../android/app/src/main/kotlin/app/xiangyue/phase/workspace/) | [工作区/PTY/SSH 测试](../test/features/workspace/)、[SAF JVM 测试](../android/app/src/test/kotlin/app/xiangyue/phase/workspace/WorkspaceDocumentsResolverTest.kt) |
+| 右侧工作台（浏览器可视化操控 / 工作区文件管理 / 交互终端 / 独立侧问） | [workbench](../lib/features/browser/workbench/)、[browser](../lib/features/browser/) | [工作台与终端测试](../test/features/browser/) |
+| 上下文预算、滚动压缩、用量计量与助手/全局长期记忆 | [context](../lib/features/chat/context/)、[memory](../lib/features/memory/) | [上下文与取消](../test/features/chat/context/)、[记忆测试](../test/features/memory/) |
+| Android 无障碍、窗口截图/手势、Shizuku 虚拟屏、Android Shell 通道与悬浮任务线卡 | [execution](../lib/features/execution/)、[commands](../lib/features/commands/)、[Android 宿主](../android/app/src/main/kotlin/app/xiangyue/phase/) | [执行测试](../test/features/execution/)、[命令通道测试](../test/features/commands/)、[JVM 测试](../android/app/src/test/kotlin/app/xiangyue/phase/) |
+| 加密 Drift（v22）、结构化 Part、附件与产物归属 | [models](../lib/data/models/)、[local](../lib/data/datasources/local/)、[repositories](../lib/data/repositories/) | [数据与升级测试](../test/data/) |
 
 ## 3. 尚待建设的能力
 
 | 类别 | 缺口 | 详细设计 |
 |---|---|---|
-| 工具生态 | 远程 MCP 外部服务验收、本地 MCP stdio 真机与真实 npx/uvx 服务验收、Skill 脚本真机验收/网络导入、插件包及受限扩展钩子 | [MCP](./agent_extensions_design.md#extensions-mcp)、[Skills](./agent_extensions_design.md#extensions-skills)、[插件包](./agent_extensions_design.md#extensions-plugins) |
-| 命令环境 | PRoot 安装/文件 UI、通知停止和生命周期真机验收、依赖安装真机验收、PTY、Shizuku | [扩展设计 §5–§7](./agent_extensions_design.md#extensions-runtime) |
-| Agent 能力 | 单子代理；上下文/计划/记忆的真实模型质量与真机验收 | [扩展设计 §8、§10](./agent_extensions_design.md#extensions-planning) |
-| 上下文与用量增强 | 统一请求计量、缓存统计、usage 基准、滚动摘要与单次长任务压缩 | [专项开发方案](./context_management_and_usage_design.md)；E5.1 待实施 |
-| 聊天与数据 | 完整分支导航、加密备份恢复、原生文档上传 | [扩展设计 §11](./agent_extensions_design.md#extensions-product) |
-| 配置与感知 | 多 Key、按任务选模型、成本统计、通知监听与回复 | [扩展设计 §11](./agent_extensions_design.md#extensions-product) |
-| 后续研究 | Root、更多代理并发/fork、Code Mode、定时事件、模板/角色卡生态、远程访问 | [扩展设计 §12](./agent_extensions_design.md#extensions-later) |
+| 扩展生态 | 声明式扩展包与可选受限钩子、Skill 网络导入 | [扩展设计 §9](./agent_extensions_design.md#extensions-plugins) |
+| 数据与备份 | 加密全量备份与跨设备恢复、协议原生文档上传（Files API） | [扩展设计 §11](./agent_extensions_design.md#extensions-product) |
+| 发行与真机验收 | 四协议真实网关验收、真机 PTY/SSH/SAF/OAuth 实机联调、Profile 帧性能与正式签名发行 | [实施计划 §12](./implementation_plan.md) |
 
-消息树与重新生成已有实现，完整分支导航尚无界面；数据库加密与会话导出已有实现，完整备份恢复尚未实现。截图和前台目标识别已接入，不再作为整个“感知通道尚未开始”的依据。
+注：计划模式（Plan Mode）已于 schema v17 移除；主动触发能力（Cron/WorkManager 与通知监听自动回复）暂缓且不在当前路线范围内。
 
 ## 4. 用户主线
 
@@ -77,18 +70,18 @@
 
 ### 5.2 工具策略
 
-`PermissionMode` 是会话持久化选择：计划、基础、全权限，新会话默认基础；切换助手不改模式。助手只保存 MCP 服务 ID、Skills 的启用集合与记忆范围，不保存执行策略。MCP 按服务整体开放全部工具，不提供逐工具启用选择；新发现工具进入下一运行，不扩大已有运行快照。模式提供默认 `allow / ask / deny`，派发时再按实际动作、显式工具规则和有效临时授权判定；模式和规则均固定到运行快照，最新配置只能收紧已有运行。
+`PermissionMode` 是会话持久化选择：`basic`（审批，默认）与 `fullAccess`（放行）；切换助手不改模式（计划模式已于 schema v17 移除）。助手保存 MCP 服务 ID、Skills 启用集合与记忆范围，不保存执行策略。MCP 按服务整体开放全部工具、资源与提示词；新发现目录进入下一运行，不扩大已有运行快照。模式提供默认 `allow / ask / deny`，派发时再按实际动作、显式工具规则和有效临时授权判定；模式和规则均固定到运行快照，最新配置只能收紧已有运行。
 
-| 默认类别（显式规则另行判定） | 计划 | 基础 | 全权限 |
-|---|---|---|---|
-| 宿主只读：时间、文件读取/列表、历史、Skill/记忆读取、列出应用 | allow | allow | allow |
-| 宿主网页搜索/读取 | allow | allow | allow |
-| 文件写入/编辑、Skill 文件复制 | deny | ask | allow |
-| 命令与依赖安装（同一类别，保留两个工具） | deny | ask | allow |
-| 控件读取、截图、打开应用、点击、滚动、输入、手势、Shizuku 虚拟屏 | deny | ask（可批准一次或本轮） | allow |
-| 通用 HTTP、显式记忆写入、已启用 MCP、未知效果工具 | deny | ask | allow |
+| 默认类别（显式规则另行判定） | 审批（`basic`） | 放行（`fullAccess`） |
+|---|---|---|
+| 宿主只读：时间、文件读取/列表、搜索（`grep`/`find`）、历史、Skill/记忆读取、列出应用 | allow | allow |
+| 宿主网页搜索/读取（`web_search`/`web_fetch`）与 MCP 资源/提示词只读列出 | allow | allow |
+| 文件写入/编辑、Skill 文件复制 | ask | allow |
+| 命令与依赖安装（Ubuntu / SSH `shell`、`android_shell`、`install_packages`） | ask | allow |
+| 控件读取、截图、打开应用、点击、滚动、输入、手势、Shizuku 虚拟屏、浏览器操控 | ask（可批准一次或本轮） | allow |
+| 通用 HTTP、显式记忆写入、已启用 MCP 工具调用、子代理委派、未知效果工具 | ask | allow |
 
-上表为执行默认值，执行器另行叠加显式规则，不约束定义展示：用户于 2026-09-26 同意各模式保留已启用范围内相同的工具定义并稳定排序，deny 仍在派发、通道准备或 MCP 连接之前拒绝。`submit_plan` 定义常驻但只在计划档执行；只读判断采用宿主白名单，不信任第三方 annotations。`wait_for_user` 在执行档默认直接开放，是交还操作权而非授权确认。全权限不会自动启用扩展、绕过系统权限，也不会替用户完成协作等待。
+上表为执行默认值，执行器另行叠加显式规则。只读判断采用宿主白名单，不信任第三方 annotations。`wait_for_user` 默认直接开放，是交还操作权而非授权确认。全权限不会自动启用扩展、绕过系统权限，也不会替用户完成协作等待。
 
 `list_apps` 独立归入只读；其余应用工具共用 `app_operations`。`shell` 与 `install_packages` 共用 `command_execution`，仅在环境就绪且模型支持工具时注入。入口是 [权限解析器](../lib/features/tools/tool_permission_policy.dart)，模型可见范围、派发与扩展复检不得回退至旧助手策略。
 
@@ -205,7 +198,7 @@ SAF 的 `path` 使用用户授予范围内的 URI；创建外部文件时 `direc
 
 普通会话在第一条消息发送时创建独立工作区，空白聊天页不提前落库。普通会话的工作区及其副本来源、附件和产物随会话删除；复制普通会话复制独立工作区文件，环境不复制。项目在创建时建立目录，项目会话首次发送时绑定该目录；删除或复制项目会话均保留项目目录、资料及索引。文件清理失败保留记录供重试，所属活动任务必须先结束。工作区文件直接从文件页根目录进入，不强制 `output/` 目录；shell 收集根目录及子目录中的变化文件为会话产物，排除 `imports/` 附件副本和 `.skills/` 资源副本。自动收集保留 100 个文件 / 64 MiB 上限，超限只跳过自动附加并显示实际警告，不阻断命令；文件继续留在工作区。项目的私有产物另登记项目归属，输入、副本和输出分开，预览失败不把已完成的外部写入改为未执行。文件工具的正文和分页元数据保留到后续模型请求，不再被通用结果限制二次截掉。
 
-现有测试入口：[文本与路径边界](../test/features/tools/file_tools_test.dart)、[AI 调用/落库链路](../test/features/tools/file_tools_flow_test.dart)、[SAF 适配](../test/features/execution/platform_tools_test.dart)、[原生创建契约](../android/app/src/test/kotlin/app/xiangyue/phase/files/ExactDocumentCreationTest.kt)。本轮相对路径、根目录产物与卡片展示调整未修改或运行测试。2026-09-25 已构建 Profile，以相同签名通过 `adb install -r` 覆盖安装到 `1b8418ca` 并冷启动成功；安装后首次启动前核对的 347 个应用数据文件 SHA-256 全部保持，证据位于忽略的 `build/install_profile_20260925_022956/`。文件操作、深浅主题视觉与真实 Android 文档提供器行为仍待真机交互验收。
+现有测试入口：[文本与路径边界](../test/features/tools/file_tools_test.dart)、[AI 调用/落库链路](../test/features/tools/file_tools_flow_test.dart)、[工作区测试](../test/features/workspace/)、[工作区 SAF 文档提供器](../android/app/src/test/kotlin/app/xiangyue/phase/workspace/WorkspaceDocumentsResolverTest.kt)。Android SAF `PhaseWorkspaceDocumentsProvider` 仅向系统文件管理器暴露 `projects`、`sessions`、`shared` 三根目录，严禁暴露数据库、密钥与系统目录，且强制规范路径隔离与符号链接无跟随删除。
 
 ### 4.2 控件目标
 
@@ -239,7 +232,7 @@ Linux 工作区与原始进程桥已有实现，真机安装/原始进程桥通�
 
 # 第四部分 多代理与调度
 
-当前只有单代理。后续从一个子代理开始，复用 `AgentLoop` 和工具记录；父子上下文、取消、预算与设备资源规则见 [扩展设计 §10](./agent_extensions_design.md#extensions-subagent)。更多并发和 fork 单独排期。
+已实现基于同一 `AgentLoop` 引擎的子代理委派（`delegate_task`），支持独立上下文、独立模型路由、父子权限交集与级联取消，并通过巧月结构化子代理工具卡片流式展示进度、子工具调用与请求统计；入口见 [subagent](../lib/features/subagent/)，回归见 [subagent 测试](../test/features/subagent/)。
 
 # 第五部分 数据与 Provider
 
