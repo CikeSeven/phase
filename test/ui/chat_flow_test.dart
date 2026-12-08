@@ -132,7 +132,8 @@ void main() {
 
     expect(container.read(activeConversationProvider).conversationId, isNull);
     expect(find.byTooltip('会话工作区'), findsNothing);
-    expect(find.byTooltip('工作台'), findsOneWidget);
+    // 未初始化新会话不展示顶栏工作台入口；发出首条消息初始化会话后再展示。
+    expect(find.byTooltip('工作台'), findsNothing);
     await tester.runAsync(() async {
       expect(
         await (await container.read(workspaceRepositoryProvider.future)).list(),
@@ -148,6 +149,7 @@ void main() {
     expect(provider.requests.single.modelId, 'reasoning-test');
     // 会话工作区文件管理已迁入右侧工作台「文件」标签，顶栏不再重复展示独立工作区图标
     expect(find.byTooltip('会话工作区'), findsNothing);
+    expect(find.byTooltip('工作台'), findsOneWidget);
     await tester.runAsync(() async {
       expect(
         await (await container.read(workspaceRepositoryProvider.future)).list(),
