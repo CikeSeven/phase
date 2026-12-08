@@ -36,39 +36,14 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
     for (final mode in PermissionMode.values) mode: GlobalKey(),
   };
   final _hoveredOption = ValueNotifier<PermissionMode?>(null);
-  LocalHistoryEntry? _history;
   AnimationStatus _animation = AnimationStatus.dismissed;
   bool _dragging = false;
   bool _enteredOption = false;
-
-  void _opened() {
-    final route = ModalRoute.of(context);
-    if (route == null || _history != null) return;
-    late final LocalHistoryEntry entry;
-    entry = LocalHistoryEntry(
-      impliesAppBarDismissal: false,
-      onRemove: () {
-        if (_history == entry) {
-          _history = null;
-          _menu.close();
-        }
-      },
-    );
-    _history = entry;
-    route.addLocalHistoryEntry(entry);
-  }
 
   void _resetDrag() {
     _dragging = false;
     _enteredOption = false;
     if (_hoveredOption.value != null) _hoveredOption.value = null;
-  }
-
-  void _closed() {
-    _resetDrag();
-    final entry = _history;
-    _history = null;
-    entry?.remove();
   }
 
   void _closeAfterBuild() {
@@ -81,7 +56,7 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
 
   @override
   void dispose() {
-    _closed();
+    _resetDrag();
     _hoveredOption.dispose();
     _focus.dispose();
     super.dispose();
@@ -212,8 +187,7 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
       controller: _menu,
       childFocusNode: _focus,
       onAnimationStatusChanged: (value) => _animation = value,
-      onOpen: _opened,
-      onClose: _closed,
+      onClose: _resetDrag,
       alignmentOffset: Offset(-width / 2, AppSpacing.xs),
       surfaceBuilder: (context, animation, child) => FadeTransition(
         opacity: animation,

@@ -32,7 +32,6 @@ class AppDropdown<T extends Object> extends StatefulWidget {
 class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
   final _menu = MenuController();
   final _focus = FocusNode();
-  LocalHistoryEntry? _history;
   AnimationStatus _animationStatus = AnimationStatus.dismissed;
   bool get _enabled => widget.onChanged != null;
 
@@ -51,32 +50,8 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
     }
   }
 
-  void _opened() {
-    final route = ModalRoute.of(context);
-    if (route == null || _history != null) return;
-    late final LocalHistoryEntry entry;
-    entry = LocalHistoryEntry(
-      impliesAppBarDismissal: false,
-      onRemove: () {
-        if (_history == entry) {
-          _history = null;
-          _menu.close();
-        }
-      },
-    );
-    _history = entry;
-    route.addLocalHistoryEntry(entry);
-  }
-
-  void _closed() {
-    final entry = _history;
-    _history = null;
-    entry?.remove();
-  }
-
   @override
   void dispose() {
-    _closed();
     _focus.dispose();
     super.dispose();
   }
@@ -94,8 +69,6 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
         controller: _menu,
         childFocusNode: _focus,
         onAnimationStatusChanged: (status) => _animationStatus = status,
-        onOpen: _opened,
-        onClose: _closed,
         alignmentOffset: const Offset(0, AppSpacing.xs),
         style: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(qy.surface),

@@ -132,6 +132,7 @@ void main() {
 
     expect(container.read(activeConversationProvider).conversationId, isNull);
     expect(find.byTooltip('会话工作区'), findsNothing);
+    expect(find.byTooltip('工作台'), findsOneWidget);
     await tester.runAsync(() async {
       expect(
         await (await container.read(workspaceRepositoryProvider.future)).list(),
@@ -145,7 +146,14 @@ void main() {
     await tester.tap(find.byTooltip('发送'));
     await _until(tester, () => provider.requests.length == 1);
     expect(provider.requests.single.modelId, 'reasoning-test');
-    expect(find.byTooltip('会话工作区'), findsOneWidget);
+    // 会话工作区文件管理已迁入右侧工作台「文件」标签，顶栏不再重复展示独立工作区图标
+    expect(find.byTooltip('会话工作区'), findsNothing);
+    await tester.runAsync(() async {
+      expect(
+        await (await container.read(workspaceRepositoryProvider.future)).list(),
+        hasLength(1),
+      );
+    });
     expect(
       provider.requests.single.messages
           .where((message) => message.role == ChatRole.user)

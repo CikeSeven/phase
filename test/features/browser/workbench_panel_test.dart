@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -10,15 +11,19 @@ import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/models/workspace.dart';
 import 'package:phase/features/browser/browser_api.g.dart';
 import 'package:phase/features/browser/browser_driver.dart';
 import 'package:phase/features/browser/browser_tool.dart';
 import 'package:phase/features/browser/workbench/workbench_action_line_card.dart';
 import 'package:phase/features/browser/workbench/workbench_controller.dart';
+import 'package:phase/features/browser/workbench/workbench_drawer_overlay.dart';
 import 'package:phase/features/browser/workbench/workbench_models.dart';
 import 'package:phase/features/browser/workbench/workbench_panel.dart';
+import 'package:phase/features/chat/chat_drawer_push_back.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_browser_panel.dart';
+import 'package:phase/features/workspace/workspace_actions.dart';
 
 class _MemoryBrowserDriver implements BrowserDriver {
   final _events = StreamController<BrowserDriverEvent>.broadcast();
@@ -179,6 +184,9 @@ Future<ProviderContainer> _pumpWorkbench(
   Size viewport = const Size(390, 844),
   VoidCallback? onCollapse,
   String? conversationTitle = '查《宋词选注》借阅',
+  String? workspaceId,
+  String? workingDirectory,
+  List<dynamic> extraOverrides = const [],
 }) async {
   tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1.0;
@@ -186,7 +194,10 @@ Future<ProviderContainer> _pumpWorkbench(
   addTearDown(tester.view.resetDevicePixelRatio);
 
   final container = ProviderContainer(
-    overrides: [browserDriverProvider.overrideWithValue(driver)],
+    overrides: [
+      browserDriverProvider.overrideWithValue(driver),
+      ...extraOverrides.cast(),
+    ],
   );
   addTearDown(container.dispose);
 
@@ -204,6 +215,8 @@ Future<ProviderContainer> _pumpWorkbench(
         home: WorkbenchPanel(
           ownerId: ownerId,
           conversationTitle: conversationTitle,
+          workspaceId: workspaceId,
+          workingDirectory: workingDirectory,
           onCollapse: onCollapse ?? () {},
           viewportBuilder: (_, _, tab) => ColoredBox(
             key: ValueKey('fake-webview-${tab.id}'),
@@ -259,12 +272,11 @@ void main() {
       expect(find.text('文件管理'), findsOneWidget);
       expect(find.text('侧问'), findsOneWidget);
 
-      // 新建「文件管理」占位页（设计稿 05）
+      // 新建「文件管理」标签（未绑定工作区时展示空态引导）
       await tester.tap(find.byKey(const ValueKey('workbench-new-tab-files')));
       await tester.pumpAndSettle();
-      expect(find.text('文件管理'), findsOneWidget);
-      expect(find.text('~/workspace'), findsOneWidget);
-      expect(find.text('在这里浏览和预览工作区文件，功能正在开发。'), findsOneWidget);
+      expect(find.text('暂无会话工作区'), findsOneWidget);
+      expect(find.text('尚无会话工作区'), findsOneWidget);
       expect(find.text('关闭标签'), findsOneWidget);
 
       // 再新建「侧问」占位页（设计稿 06）
@@ -285,7 +297,191 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('workbench-files-close-tab')));
       await tester.pumpAndSettle();
+      expect(find.text('暂无会话工作区'), findsNothing);
+    });
+
+    testWidgets('文件管理标签在绑定会话工作区时支持真实目录浏览、进入子目录与逐级返回', (tester) async {
+      final workspace = Workspace(
+        id: 'ws-1',
+        name: '会话工作区',
+        rootPath: '/tmp/ws-1',
+        kind: WorkspaceKind.session,
+        createdAt: DateTime(2026, 12, 8),
+      );
+      await _pumpWorkbench(
+        tester,
+        driver: driver,
+        workspaceId: 'ws-1',
+        extraOverrides: [
+          workspaceProvider('ws-1').overrideWith((_) async => workspace),
+          workspaceEntriesProvider('ws-1', '.').overrideWith(
+            (_) => Stream.value(const [('docs', -1), ('notes.md', 512)]),
+          ),
+          workspaceEntriesProvider(
+            'ws-1',
+            'docs',
+          ).overrideWith((_) => Stream.value(const [('docs/readme.txt', 128)])),
+        ],
+        initialState: const OwnerWorkbenchState(
+          ownerId: 'conv-1',
+          tabs: [
+            WorkbenchTab(
+              id: 'files_1',
+              kind: WorkbenchTabKind.files,
+              title: '文件',
+            ),
+          ],
+          activeTabId: 'files_1',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('docs'), findsOneWidget);
+      expect(find.text('notes.md'), findsOneWidget);
+
+      // 进入子目录后按系统返回应先退回根目录
+      await tester.tap(find.text('docs'));
+      await tester.pumpAndSettle();
+      expect(find.text('readme.txt'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('notes.md'), findsOneWidget);
+      expect(find.text('readme.txt'), findsNothing);
+    });
+
+    testWidgets('展开新建标签菜单或浏览器更多菜单后按返回先关闭菜单，不关闭工作台', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pushBack = ChatDrawerPushBackController();
+      final workbenchDrawer = WorkbenchDrawerController();
+      final container = ProviderContainer(
+        overrides: [browserDriverProvider.overrideWithValue(driver)],
+      );
+      addTearDown(() {
+        pushBack.dispose();
+        workbenchDrawer.dispose();
+        container.dispose();
+      });
+
+      container
+          .read(workbenchControllerProvider.notifier)
+          .debugSetOwnerState(
+            'conv-1',
+            const OwnerWorkbenchState(
+              ownerId: 'conv-1',
+              tabs: [
+                WorkbenchTab(
+                  id: 'tab_1',
+                  kind: WorkbenchTabKind.browser,
+                  title: '书目检索',
+                  url: 'https://library.example.com/search',
+                  nativeTabId: 'tab_1',
+                ),
+              ],
+              activeTabId: 'tab_1',
+            ),
+          );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: ValueListenableBuilder<bool>(
+              valueListenable: workbenchDrawer.isOpenListenable,
+              builder: (context, isOpen, child) => PopScope<void>(
+                canPop: !isOpen,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (didPop || !isOpen) return;
+                  if (ModalRoute.of(context)?.willHandlePopInternally ??
+                      false) {
+                    Navigator.of(context).pop();
+                  } else {
+                    workbenchDrawer.close();
+                  }
+                },
+                child: child!,
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  const Scaffold(body: Center(child: Text('聊天页'))),
+                  WorkbenchDrawerOverlay(
+                    controller: workbenchDrawer,
+                    pushBackController: pushBack,
+                    child: WorkbenchPanel(
+                      ownerId: 'conv-1',
+                      onCollapse: workbenchDrawer.close,
+                      viewportBuilder: (_, _, tab) =>
+                          ColoredBox(color: Colors.white, child: Text(tab.id)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      workbenchDrawer.open();
+      await tester.pumpAndSettle();
+      expect(workbenchDrawer.isOpen, isTrue);
+
+      Future<Object?> sendBack(String method, {double? progress}) async {
+        final done = Completer<Object?>();
+        const codec = StandardMethodCodec();
+        final data = codec.encodeMethodCall(
+          MethodCall(
+            method,
+            progress == null
+                ? null
+                : <String, Object?>{
+                    'touchOffset': <double>[20, 300],
+                    'progress': progress,
+                    'swipeEdge': 0,
+                  },
+          ),
+        );
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          SystemChannels.backGesture.name,
+          data,
+          (reply) =>
+              done.complete(reply == null ? null : codec.decodeEnvelope(reply)),
+        );
+        return done.future;
+      }
+
+      // 1. 展开底部「新建标签」菜单 → 预测性返回提交只关闭菜单，工作台保持打开
+      await tester.tap(find.byKey(const ValueKey('workbench-add-tab-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('文件管理'), findsOneWidget);
+
+      expect(await sendBack('startBackGesture', progress: 0), isFalse);
+      await sendBack('commitBackGesture');
+      await tester.pumpAndSettle();
       expect(find.text('文件管理'), findsNothing);
+      expect(workbenchDrawer.isOpen, isTrue);
+
+      // 2. 展开浏览器「更多」菜单 → 预测性返回提交同样只关闭菜单，工作台保持打开
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('复制网址'), findsOneWidget);
+
+      expect(await sendBack('startBackGesture', progress: 0), isFalse);
+      await sendBack('commitBackGesture');
+      await tester.pumpAndSettle();
+      expect(find.text('复制网址'), findsNothing);
+      expect(workbenchDrawer.isOpen, isTrue);
+
+      // 3. 菜单都已收起后再次按返回 → 正常关闭工作台
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(workbenchDrawer.isOpen, isFalse);
     });
 
     testWidgets('展示全部 4 种标签状态指示（操作中 / 等你操作 / 加载中 / 加载失败）', (tester) async {

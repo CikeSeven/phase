@@ -55,7 +55,6 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
   MenuController? _menuController;
   FocusNode? _menuFocus;
   AnimationStatus _menuAnimationStatus = AnimationStatus.dismissed;
-  LocalHistoryEntry? _menuHistory;
 
   Conversation get conversation => widget.conversation;
 
@@ -76,32 +75,8 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
         : controller.open();
   }
 
-  void _menuOpened() {
-    final route = ModalRoute.of(context);
-    if (route == null || _menuHistory != null) return;
-    late final LocalHistoryEntry entry;
-    entry = LocalHistoryEntry(
-      impliesAppBarDismissal: false,
-      onRemove: () {
-        if (_menuHistory == entry) {
-          _menuHistory = null;
-          _menuController?.close();
-        }
-      },
-    );
-    _menuHistory = entry;
-    route.addLocalHistoryEntry(entry);
-  }
-
-  void _menuClosed() {
-    final entry = _menuHistory;
-    _menuHistory = null;
-    entry?.remove();
-  }
-
   @override
   void dispose() {
-    _menuClosed();
     _menuFocus?.dispose();
     super.dispose();
   }
@@ -317,8 +292,6 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                         childFocusNode: _menuFocus,
                         onAnimationStatusChanged: (status) =>
                             _menuAnimationStatus = status,
-                        onOpen: _menuOpened,
-                        onClose: _menuClosed,
                         alignmentOffset: Offset(-menuWidth, AppSpacing.xs),
                         style: MenuStyle(
                           alignment: AlignmentDirectional.bottomEnd,

@@ -3,133 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 
-/// 文件管理占位页（严格对齐设计稿 05）。
-class WorkbenchFilesPlaceholderView extends StatelessWidget {
-  const WorkbenchFilesPlaceholderView({
-    required this.onCollapse,
-    required this.onCloseTab,
-    this.workspacePath = '~/workspace',
-    super.key,
-  });
-
-  final VoidCallback onCollapse;
-  final VoidCallback onCloseTab;
-  final String workspacePath;
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: 56,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              children: [
-                _WorkbenchCollapseIconButton(onPressed: onCollapse),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '文件',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: QiaoyueTypography.serif(
-                          fontSize: 18,
-                          height: 24,
-                          fontWeight: FontWeight.w600,
-                          color: qy.ink,
-                        ),
-                      ),
-                      Text(
-                        workspacePath,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: QiaoyueTypography.mono(
-                          fontSize: 12,
-                          height: 16,
-                          color: qy.ink2,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Expanded(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: qy.line)),
-            ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(40, 96, 40, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _SilkThreadIllustration(
-                    threadColor: qy.thread,
-                    accentColor: qy.accent,
-                    bgColor: qy.bg,
-                    hollowNode: false,
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    '文件管理',
-                    style: QiaoyueTypography.serif(
-                      fontSize: 22,
-                      height: 30,
-                      fontWeight: FontWeight.w600,
-                      color: qy.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '在这里浏览和预览工作区文件，功能正在开发。',
-                    style: TextStyle(
-                      fontSize: 15,
-                      height: 24 / 15,
-                      color: qy.ink2,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    height: 44,
-                    child: OutlinedButton(
-                      key: const ValueKey('workbench-files-close-tab'),
-                      onPressed: onCloseTab,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        foregroundColor: qy.ink,
-                        side: BorderSide(color: qy.outline),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        textStyle: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      child: const Text('关闭标签'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// 侧问占位页（严格对齐设计稿 06）。
+/// 侧问占位页（严格对齐设计稿 06，规划于演进路线图 M2）。
 class WorkbenchSideAskPlaceholderView extends StatelessWidget {
   const WorkbenchSideAskPlaceholderView({
     required this.onCollapse,
@@ -155,7 +29,7 @@ class WorkbenchSideAskPlaceholderView extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Row(
               children: [
-                _WorkbenchCollapseIconButton(onPressed: onCollapse),
+                WorkbenchCollapseIconButton(onPressed: onCollapse),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Column(
@@ -200,7 +74,7 @@ class WorkbenchSideAskPlaceholderView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _SilkThreadIllustration(
+                  WorkbenchSilkThreadIllustration(
                     threadColor: qy.thread,
                     accentColor: qy.accent,
                     bgColor: qy.bg,
@@ -279,8 +153,9 @@ class WorkbenchSideAskPlaceholderView extends StatelessWidget {
   }
 }
 
-class _WorkbenchCollapseIconButton extends StatelessWidget {
-  const _WorkbenchCollapseIconButton({required this.onPressed});
+/// 工作台各标签页共用的收起工作台图标按钮。
+class WorkbenchCollapseIconButton extends StatelessWidget {
+  const WorkbenchCollapseIconButton({required this.onPressed, super.key});
 
   final VoidCallback onPressed;
 
@@ -309,12 +184,13 @@ class _WorkbenchCollapseIconButton extends StatelessWidget {
 }
 
 /// 170×110 巧月丝线插画（严格复刻设计稿 05 / 06 SVG 贝塞尔路径与节点坐标）。
-class _SilkThreadIllustration extends StatelessWidget {
-  const _SilkThreadIllustration({
+class WorkbenchSilkThreadIllustration extends StatelessWidget {
+  const WorkbenchSilkThreadIllustration({
     required this.threadColor,
     required this.accentColor,
     required this.bgColor,
     required this.hollowNode,
+    super.key,
   });
 
   final Color threadColor;

@@ -498,31 +498,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                   color: qy.ink,
                                 ),
                               ),
-                            if (workspaceId != null || customWorkingDir != null)
-                              IconButton(
-                                tooltip: customWorkingDir != null
-                                    ? '当前工作区'
-                                    : (projectId == null ? '会话工作区' : '项目文件'),
-                                icon: Icon(
-                                  LucideIcons.folderOpen,
-                                  size: 20,
-                                  color: customWorkingDir != null
-                                      ? qy.accent
-                                      : qy.ink,
-                                ),
-                                onPressed: () {
-                                  final id = workspaceId ?? 'custom';
-                                  final route = customWorkingDir == null
-                                      ? '/settings/workspaces/$id'
-                                      : Uri(
-                                          path: '/settings/workspaces/$id',
-                                          queryParameters: {
-                                            'cwd': customWorkingDir,
-                                          },
-                                        ).toString();
-                                  context.push(route);
-                                },
-                              ),
                             _WorkbenchTopBarButton(
                               ownerId: workbenchOwnerId,
                               onPressed: _openWorkbench,
@@ -769,8 +744,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     child: WorkbenchPanel(
                       ownerId: workbenchOwnerId,
                       conversationTitle: conversationTitle,
-                      workspacePath: customWorkingDir ?? '~/workspace',
+                      workspaceId: workspaceId,
+                      workingDirectory: customWorkingDir,
                       settledListenable: _workbenchDrawer.isSettledListenable,
+                      onNestedBackChanged:
+                          _workbenchDrawer.setNestedBackBlocked,
                       onCollapse: _workbenchDrawer.close,
                     ),
                   ),

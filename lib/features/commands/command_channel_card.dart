@@ -50,7 +50,6 @@ class CommandChannelCard extends StatefulWidget {
 class _CommandChannelCardState extends State<CommandChannelCard> {
   final _menu = MenuController();
   final _menuFocus = FocusNode();
-  LocalHistoryEntry? _history;
 
   static const _name = 'Shizuku 虚拟屏';
 
@@ -72,29 +71,6 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
     CommandChannelAction.retry => LucideIcons.rotateCw,
   };
 
-  void _menuOpened() {
-    final route = ModalRoute.of(context);
-    if (route == null || _history != null) return;
-    late final LocalHistoryEntry entry;
-    entry = LocalHistoryEntry(
-      impliesAppBarDismissal: false,
-      onRemove: () {
-        if (_history == entry) {
-          _history = null;
-          _menu.close();
-        }
-      },
-    );
-    _history = entry;
-    route.addLocalHistoryEntry(entry);
-  }
-
-  void _menuClosed() {
-    final entry = _history;
-    _history = null;
-    entry?.remove();
-  }
-
   @override
   void didUpdateWidget(CommandChannelCard oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -102,14 +78,12 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _menu.close();
-        _menuClosed();
       });
     }
   }
 
   @override
   void dispose() {
-    _menuClosed();
     _menuFocus.dispose();
     super.dispose();
   }
@@ -125,8 +99,6 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
     return AppMenuAnchor(
       controller: _menu,
       childFocusNode: _menuFocus,
-      onOpen: _menuOpened,
-      onClose: _menuClosed,
       alignmentOffset: const Offset(0, AppSpacing.xs),
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(qy.surface),

@@ -17,6 +17,7 @@ import 'workbench_controller.dart';
 import 'workbench_models.dart';
 import 'workbench_placeholder_tabs.dart';
 import 'workbench_tab_bar.dart';
+import 'workbench_workspace_files_view.dart';
 
 /// 向消息区浏览器工具卡片暴露「在工作台查看」入口的轻量上下文作用域。
 class WorkbenchHostScope extends InheritedWidget {
@@ -37,27 +38,33 @@ class WorkbenchHostScope extends InheritedWidget {
       oldWidget.onOpenWorkbench != onOpenWorkbench;
 }
 
-/// 右侧工作台主面板：承载浏览器、文件管理（占位）与侧问（占位）多标签视图，
+/// 右侧工作台主面板：承载浏览器、当前会话工作区文件管理与侧问（占位）多标签视图，
 /// 底部固定 48dp 标签栏，并承接相月操作可视化、人工接管与关闭确认规则。
 class WorkbenchPanel extends ConsumerStatefulWidget {
   const WorkbenchPanel({
     required this.ownerId,
     required this.onCollapse,
     this.conversationTitle,
-    this.workspacePath = '~/workspace',
+    this.workspaceId,
+    this.workingDirectory,
     this.viewportBuilder,
     this.settledListenable,
+    this.onNestedBackChanged,
     super.key,
   });
 
   final String ownerId;
   final VoidCallback onCollapse;
   final String? conversationTitle;
-  final String workspacePath;
+  final String? workspaceId;
+  final String? workingDirectory;
   final WorkbenchBrowserViewportBuilder? viewportBuilder;
 
   /// 外层滑出容器的落稳通知；非空时延后原生标签同步至滑入动画结束后执行，避免动画中途抢占主线程。
   final ValueListenable<bool>? settledListenable;
+
+  /// 当工作台内嵌视图（如文件管理进入子目录）持有局部返回层时上报，用于暂停外层预测性返回。
+  final ValueChanged<bool>? onNestedBackChanged;
 
   @override
   ConsumerState<WorkbenchPanel> createState() => _WorkbenchPanelState();
@@ -288,11 +295,13 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           onResumeAgent: () => _resumeAgent(externalUserAction),
         );
       case WorkbenchTabKind.files:
-        return WorkbenchFilesPlaceholderView(
+        return WorkbenchWorkspaceFilesView(
           key: ValueKey('workbench-files-view-${tab.id}'),
-          workspacePath: widget.workspacePath,
+          workspaceId: widget.workspaceId,
+          workingDirectory: widget.workingDirectory,
           onCollapse: widget.onCollapse,
           onCloseTab: () => unawaited(_handleCloseTab(state, tab.id)),
+          onNestedBackChanged: widget.onNestedBackChanged,
         );
       case WorkbenchTabKind.sideAsk:
         return WorkbenchSideAskPlaceholderView(

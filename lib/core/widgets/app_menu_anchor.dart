@@ -21,6 +21,7 @@ class AppMenuAnchor extends StatefulWidget {
     this.onClose,
     this.onAnimationStatusChanged,
     this.surfaceBuilder,
+    this.registerBackHistory = true,
     super.key,
   });
 
@@ -38,6 +39,10 @@ class AppMenuAnchor extends StatefulWidget {
   final VoidCallback? onOpen;
   final VoidCallback? onClose;
   final ValueChanged<AnimationStatus>? onAnimationStatusChanged;
+
+  /// 是否在菜单打开期间自动向当前 [ModalRoute] 注册 [LocalHistoryEntry]，
+  /// 确保系统返回键 / 手势优先关闭菜单而非直接关闭所在页面或工作台。
+  final bool registerBackHistory;
 
   /// 替换默认表面并接收夹紧透明度动画（0..1，不会超调）。
   final Widget Function(
@@ -72,10 +77,55 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
   final _menuFocus = FocusScopeNode();
   final _scroll = ScrollController();
   VoidCallback? _hideOverlay;
+  LocalHistoryEntry? _historyEntry;
   bool _reduced = false;
   bool _countedOpen = false;
 
   bool get _interactive => _animation.status.isForwardOrCompleted;
+
+  void _ensureBackHistory() {
+    if (!widget.registerBackHistory || _historyEntry != null) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    late final LocalHistoryEntry entry;
+    entry = LocalHistoryEntry(
+      impliesAppBarDismissal: false,
+      onRemove: () {
+        if (_historyEntry == entry) {
+          _historyEntry = null;
+          _setOpenCount(false);
+          widget.controller.close();
+        }
+      },
+    );
+    _historyEntry = entry;
+    route.addLocalHistoryEntry(entry);
+  }
+
+  void _removeBackHistory() {
+    final entry = _historyEntry;
+    if (entry == null) return;
+    _historyEntry = null;
+    entry.remove();
+  }
+
+  void _setOpenCount(bool isOpen) {
+    if (isOpen && !_countedOpen) {
+      _countedOpen = true;
+      AppMenuAnchor._openCount += 1;
+    } else if (!isOpen && _countedOpen) {
+      _countedOpen = false;
+      AppMenuAnchor._openCount = math.max(0, AppMenuAnchor._openCount - 1);
+    }
+  }
+
+  void _syncAndroidBack() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      NavigationNotification(canHandlePop: Navigator.of(context).canPop())
+          .dispatch(context);
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -99,6 +149,9 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
   void _open(Offset? position, VoidCallback showOverlay) {
     // 反向展开沿用当前浮层和进度，不重建内容，也不遗留上次收起的回调。
     _hideOverlay = null;
+    _setOpenCount(true);
+    _ensureBackHistory();
+    _syncAndroidBack();
     if (!widget.controller.isOpen) {
       showOverlay();
     } else if (!_interactive) {
@@ -110,6 +163,9 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
   void _close(VoidCallback hideOverlay) {
     if (!widget.controller.isOpen) return;
     _hideOverlay = hideOverlay;
+    _setOpenCount(false);
+    _removeBackHistory();
+    _syncAndroidBack();
     if (_menuFocus.hasFocus) widget.childFocusNode?.requestFocus();
     if (_animation.status == AnimationStatus.reverse) return;
     if (_reduced || _animation.value == 0) {
@@ -127,20 +183,16 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
   }
 
   void _overlayChanged(VoidCallback? callback, {required bool isOpen}) {
-    if (isOpen && !_countedOpen) {
-      _countedOpen = true;
-      AppMenuAnchor._openCount += 1;
-    } else if (!isOpen && _countedOpen) {
-      _countedOpen = false;
-      AppMenuAnchor._openCount = math.max(0, AppMenuAnchor._openCount - 1);
+    if (isOpen) {
+      _setOpenCount(true);
+      _ensureBackHistory();
+    } else {
+      _setOpenCount(false);
+      _removeBackHistory();
     }
     callback?.call();
     // 菜单可能增删 LocalHistoryEntry，首页也需要同步 Android 的返回处理状态。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
-      NavigationNotification(canHandlePop: Navigator.of(context).canPop())
-          .dispatch(context);
-    });
+    _syncAndroidBack();
   }
 
   void _moveFocus({required bool forward}) {
@@ -172,10 +224,8 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
 
   @override
   void dispose() {
-    if (_countedOpen) {
-      _countedOpen = false;
-      AppMenuAnchor._openCount = math.max(0, AppMenuAnchor._openCount - 1);
-    }
+    _setOpenCount(false);
+    _removeBackHistory();
     _hideOverlay = null;
     _transform.dispose();
     _opacity.dispose();

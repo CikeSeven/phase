@@ -22,6 +22,7 @@ class WorkbenchDrawerController {
   final ValueNotifier<bool> _isOpen = ValueNotifier<bool>(false);
   final ValueNotifier<double> _progress = ValueNotifier<double>(0);
   final ValueNotifier<bool> _isSettled = ValueNotifier<bool>(false);
+  bool _nestedBackBlocked = false;
   _WorkbenchDrawerOverlayState? _state;
 
   ValueListenable<bool> get isOpenListenable => _isOpen;
@@ -33,6 +34,13 @@ class WorkbenchDrawerController {
   bool get isOpen => _isOpen.value;
   double get progress => _progress.value;
   bool get isSettled => _isSettled.value;
+  bool get _hasNestedBack => _nestedBackBlocked;
+
+  /// 当工作台内部标签持有局部返回层（如文件管理进入子目录）时暂停外层预测性返回，
+  /// 让系统返回手势优先逐级回退内部状态。
+  void setNestedBackBlocked(bool blocked) {
+    _nestedBackBlocked = blocked;
+  }
 
   void _attach(_WorkbenchDrawerOverlayState state) {
     _state = state;
@@ -127,7 +135,9 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
     if (AppMotion.reduce(context)) return false;
     if (!widget.controller.isOpen || _slideAnim.value < 0.99) return false;
     if (_backPhase != _WorkbenchBackPhase.idle) return false;
-    if (AppMenuAnchor.hasOpenMenu) return false;
+    if (AppMenuAnchor.hasOpenMenu || widget.controller._hasNestedBack) {
+      return false;
+    }
     return ModalRoute.isCurrentOf(context) == true;
   }
 
