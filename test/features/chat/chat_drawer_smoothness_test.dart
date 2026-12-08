@@ -38,6 +38,7 @@ import 'package:phase/features/chat/chat_empty_state.dart';
 import 'package:phase/features/chat/chat_page.dart';
 import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/context/context_preview.dart';
+import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/settings/theme_mode_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -767,7 +768,7 @@ void main() {
     expect(pushBack.progress, 0.0);
     expect(pushBack.debugHasActiveSnapshot, isFalse);
     expect(
-      find.text('已收起 ${12 - kDefaultChoreographyWindowSize} 条'),
+      find.text('已收起 ${parts.length - kDefaultChoreographyWindowSize} 条'),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
