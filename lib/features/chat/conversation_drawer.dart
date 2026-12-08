@@ -27,7 +27,7 @@ import 'conversation_groups.dart';
 import 'conversation_tile.dart';
 import 'sidebar_mode.dart';
 
-/// 巧月会话侧栏：316dp 宽、`surface` 底色、右侧圆角 20、分段切换「聊天 / 项目」、
+/// 巧月会话侧栏：默认铺满屏宽、`surface` 底色、分段切换「聊天 / 项目」、
 /// 墨色「新会话」、可折叠时间分组列表（置顶 / 今天 / 昨天 / 最近 7 天 / 最近 30 天 / 按月）、
 /// 底部深色开关与设置入口。
 class ConversationDrawer extends ConsumerStatefulWidget {
@@ -204,9 +204,12 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
     final search = isChat ? _chatSearch : _projectSearch;
     final query = search.text.trim().toLowerCase();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    const radius = BorderRadius.horizontal(
-      right: Radius.circular(AppRadius.sheet),
-    );
+    final fullScreen = widget.width >= MediaQuery.sizeOf(context).width - 0.5;
+    final radius = fullScreen
+        ? BorderRadius.zero
+        : const BorderRadius.horizontal(
+            right: Radius.circular(AppRadius.sheet),
+          );
 
     final reduced = AppMotion.reduce(context);
     final slivers = isChat
@@ -258,7 +261,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
       elevation: 0,
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(borderRadius: radius),
+      shape: RoundedRectangleBorder(borderRadius: radius),
       child: Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: _onPointerDown,
@@ -297,7 +300,9 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
                   color: qy.surface,
                   shape: RoundedRectangleBorder(
                     borderRadius: radius,
-                    side: BorderSide(color: qy.line),
+                    side: fullScreen
+                        ? BorderSide.none
+                        : BorderSide(color: qy.line),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: SafeArea(
