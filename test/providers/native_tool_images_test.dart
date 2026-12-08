@@ -170,6 +170,7 @@ void main() {
               anthropicImage(otherData),
               anthropicImage(screenshotData),
             ],
+            'cache_control': {'type': 'ephemeral'},
           },
         ],
       });
@@ -195,7 +196,12 @@ void main() {
       final messages = payload['messages'] as List;
       expect(messages, hasLength(5));
       expect(messages[2]['content'][0]['is_error'], isTrue);
-      expect(messages.last['content'], [anthropicImage(screenshotData)]);
+      expect(messages.last['content'], [
+        {
+          ...anthropicImage(screenshotData),
+          'cache_control': {'type': 'ephemeral'},
+        },
+      ]);
       expect('"type":"image"'.allMatches(jsonEncode(payload)), hasLength(4));
     });
 

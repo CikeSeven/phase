@@ -16,6 +16,8 @@ import '../sse_transport.dart';
 /// 构造 Anthropic Messages（POST /v1/messages）请求体。
 ///
 /// 固定 system 消息进入顶层；宿主动态状态保留历史位置，以 user 文本表达。
+/// 为 tools 尾部、顶层 system 与 messages 最后一个可缓存块显式附加
+/// `cache_control: {type: ephemeral}`（最多 3 个断点，满足 Anthropic 4 断点上限）。
 /// 推理等级映射 `thinking: {type: enabled, budget_tokens}`，
 /// 并保证 budget + 1024 ≤ max_tokens（不够就抬 max_tokens）；
 /// 模型不支持推理时不下发 thinking 字段。
@@ -75,27 +77,64 @@ Future<Map<String, dynamic>> buildAnthropicPayload(
     index++;
   }
 
+  _applyAnthropicMessageCacheBreakpoint(messages);
+
   final system = _systemText(request);
   return {
     'model': request.modelId,
     'max_tokens': maxTokens,
     'messages': messages,
-    if (system.isNotEmpty) 'system': system,
+    if (system.isNotEmpty)
+      'system': [
+        {
+          'type': 'text',
+          'text': system,
+          'cache_control': _ephemeralCacheControl(),
+        },
+      ],
     'stream': true,
     'thinking': ?thinking,
     if (request.temperature != null) 'temperature': request.temperature,
     // 未开放工具时不下发工具定义；连续的工具结果留在同一条 user 消息里。
     if (request.tools.isNotEmpty)
       'tools': [
-        for (final tool in request.tools)
+        for (var i = 0; i < request.tools.length; i++)
           {
-            'name': tool.name,
-            'description': tool.description,
-            'input_schema': tool.inputSchema,
+            'name': request.tools[i].name,
+            'description': request.tools[i].description,
+            'input_schema': request.tools[i].inputSchema,
+            if (i == request.tools.length - 1)
+              'cache_control': _ephemeralCacheControl(),
           },
       ],
   };
 }
+
+Map<String, dynamic> _ephemeralCacheControl() => {'type': 'ephemeral'};
+
+/// 在 messages 尾部最后一个可缓存内容块放置断点，跳过 thinking / redacted_thinking。
+void _applyAnthropicMessageCacheBreakpoint(
+  List<Map<String, dynamic>> messages,
+) {
+  for (var m = messages.length - 1; m >= 0; m--) {
+    final content = messages[m]['content'];
+    if (content is! List) continue;
+    for (var b = content.length - 1; b >= 0; b--) {
+      final block = content[b];
+      if (block is Map<String, dynamic> && _isAnthropicCacheableBlock(block)) {
+        block['cache_control'] = _ephemeralCacheControl();
+        return;
+      }
+    }
+  }
+}
+
+bool _isAnthropicCacheableBlock(Map<String, dynamic> block) =>
+    switch (block['type']) {
+      'text' => block['text'] is String && (block['text'] as String).isNotEmpty,
+      'image' || 'tool_use' || 'tool_result' => true,
+      _ => false,
+    };
 
 int _thinkingBudget(ReasoningEffort effort) => switch (effort) {
   ReasoningEffort.low => 1024,

@@ -18,6 +18,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
 import '../tools/shell_command_highlighter.dart';
+import '../tools/tool_browser_panel.dart';
 import '../tools/tool_call_display.dart';
 import '../tools/tool_code_view.dart';
 import '../tools/tool_diff.dart';
@@ -215,6 +216,10 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
       ),
       'write_file' || 'edit_file' => _FileOperationCard(record: record),
       'http_request' => _HttpRequestCard(record: record),
+      'browser' => ToolBrowserPanel(
+        record: record,
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
       'manage_skill' => ToolManageSkillPanel(
         record: record,
         onCopy: (text, label) => _copyText(context, text, label),

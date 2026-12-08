@@ -378,7 +378,19 @@ void main() {
         expect(payloads, hasLength(3));
         final replay = payloads.last[field] as List;
         // 落库后的历史回放保持整个调用/结果/图片前缀，仅追加回答和用户追问。
-        expect(replay.take(original.length).toList(), original);
+        // Anthropic 显式缓存断点会随最新尾部消息前移，比较前缀内容时剥离 cache_control。
+        if (protocol == ApiProtocol.anthropicMessages) {
+          expect(
+            _stripCacheControl(replay.take(original.length).toList()),
+            _stripCacheControl(original),
+          );
+          final tailBlocks = (replay.last as Map)['content'] as List;
+          expect((tailBlocks.last as Map)['cache_control'], {
+            'type': 'ephemeral',
+          });
+        } else {
+          expect(replay.take(original.length).toList(), original);
+        }
         expect(replay.length, original.length + 2);
         expect((await h.recordsByCall()), hasLength(2));
         expect((await h.branch()).last.text, _answerText);
@@ -386,4 +398,16 @@ void main() {
       }
     });
   }
+}
+
+Object? _stripCacheControl(Object? value) {
+  if (value is List) return value.map(_stripCacheControl).toList();
+  if (value is Map) {
+    return {
+      for (final entry in value.entries)
+        if (entry.key != 'cache_control')
+          entry.key: _stripCacheControl(entry.value),
+    };
+  }
+  return value;
 }

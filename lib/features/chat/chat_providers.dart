@@ -32,6 +32,7 @@ import '../../data/models/assistant.dart';
 import '../../data/repositories/assistant_repository.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../../providers/provider_factory.dart';
+import '../browser/browser_driver.dart';
 import '../execution/channel_driver.dart';
 import '../tools/http_transport.dart';
 import '../tools/tool.dart';
@@ -52,6 +53,7 @@ ToolRegistry toolRegistry(Ref ref) {
   ref.onDispose(() => dio.close(force: true));
   return buildBuiltInRegistry(
     platform: () => ref.read(channelDriverProvider),
+    browser: () => ref.read(browserDriverProvider),
     httpFetch: (request) => fetchToolHttp(dio, request),
   );
 }

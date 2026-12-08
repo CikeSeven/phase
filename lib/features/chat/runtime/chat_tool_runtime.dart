@@ -29,6 +29,7 @@ import '../../../data/repositories/tool_call_repository.dart';
 import '../../../data/repositories/video_generation_repository.dart';
 import '../../../data/repositories/web_search_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
+import '../../browser/browser_tool.dart';
 import '../../commands/android_shell_tool.dart';
 import '../../commands/command_channel_driver.dart';
 import '../../execution/channel_driver.dart';
@@ -146,6 +147,15 @@ String toolStepDetail(Tool tool, Map<String, dynamic> arguments) {
         return '「${panelSingleLine(rest, limit: 40)}」';
       }
       return panelSingleLine(described, limit: 48);
+    case 'browser':
+      final action = arguments['action'] as String?;
+      if (action == 'navigate') {
+        final compact = compactBrowserUrlForDisplay(
+          arguments['url'] as String?,
+        );
+        if (compact.isNotEmpty) return panelSingleLine(compact, limit: 48);
+      }
+      return panelSingleLine(tool.describeAction(arguments), limit: 48);
     default:
       return panelSingleLine(toolActivity(tool, arguments), limit: 48);
   }
@@ -581,6 +591,8 @@ class ChatToolRuntimeFactory {
             WaitForUserTool(waitForUser)
           else if (tool is TaskTool)
             TaskTool(tool.action, controller: tasks?.call())
+          else if (tool is BrowserTool)
+            BrowserTool(tool.driver, supportsImages: config.supportsImages)
           else
             tool,
       if (binding?.executable == true)

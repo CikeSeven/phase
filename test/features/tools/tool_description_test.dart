@@ -14,6 +14,8 @@ import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
 import 'package:phase/data/repositories/web_search_repository.dart';
+import 'package:phase/features/browser/browser_driver.dart';
+import 'package:phase/features/browser/browser_tool.dart';
 import 'package:phase/features/chat/context/read_history_tool.dart';
 import 'package:phase/features/commands/android_shell_tool.dart';
 import 'package:phase/features/commands/command_channel_driver.dart';
@@ -59,6 +61,8 @@ void main() {
   group('工具可选 description 参数 Schema 契约', () {
     ChannelDriver dummyDriver() => _CapturingChannelDriver();
     CommandChannelDriver dummyCommandDriver() =>
+        throw UnimplementedError('unused in schema test');
+    BrowserDriver dummyBrowserDriver() =>
         throw UnimplementedError('unused in schema test');
 
     final toolsSupportingDescription = <Tool>[
@@ -115,6 +119,7 @@ void main() {
         dummyDriver,
       ),
       ShizukuDisplayTool(CommandChannelSnapshot.rootDevice, dummyDriver),
+      BrowserTool(dummyBrowserDriver),
     ];
 
     test('适用工具均声明了可选的 string 类型 description 参数', () {

@@ -27,6 +27,7 @@ import '../../data/repositories/assistant_repository.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
 import '../../providers/provider_factory.dart';
+import '../browser/browser_driver.dart';
 import '../execution/execution_controller.dart';
 import '../settings/default_permission_mode_controller.dart';
 import '../tools/run_recovery_controller.dart';
@@ -1287,6 +1288,7 @@ class ChatController extends _$ChatController {
         pending: true,
       );
       await repository.deleteConversation(conversationId);
+      unawaited(ref.read(browserDriverProvider).releaseOwner(conversationId));
       if (!ref.mounted) return;
       state = state.clearCompleted(conversationId);
       if (ref.read(activeConversationProvider).conversationId ==
