@@ -2,6 +2,7 @@ import '../../../data/models/permission_mode.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
+import '../browser/browser_tool.dart';
 import '../chat/context/read_history_tool.dart';
 import '../commands/android_shell_tool.dart';
 import '../execution/platform_tools.dart';
@@ -62,7 +63,8 @@ ToolPermissionRequest permissionRequestFor(
         }
       : tool is ShizukuDisplayTool ||
             tool is ManageSkillTool ||
-            tool is ManageMcpTool
+            tool is ManageMcpTool ||
+            tool is BrowserTool
       ? switch (arguments['action']) {
           String action => action,
           _ => 'unknown',
@@ -90,6 +92,10 @@ ToolPermissionRequest permissionRequestFor(
           ? ToolEffect.informationRead
           : ToolEffect.stateWrite,
     McpSearchTool() => ToolEffect.informationRead,
+    BrowserTool() =>
+      BrowserTool.isReadOnlyAction(arguments)
+          ? ToolEffect.informationRead
+          : ToolEffect.networkRequest,
     HttpRequestTool() ||
     ImageGenerationTool() ||
     VideoGenerationTool() ||
@@ -173,8 +179,8 @@ ToolPermissionDecision evaluateToolPermission({
   if (mode == PermissionMode.basic &&
       ((tool is ManageSkillTool &&
               ManageSkillTool.isReadOrDisableOnly(arguments)) ||
-          (tool is ManageMcpTool &&
-              ManageMcpTool.isLowRiskAction(arguments)))) {
+          (tool is ManageMcpTool && ManageMcpTool.isLowRiskAction(arguments)) ||
+          (tool is BrowserTool && BrowserTool.isReadOnlyAction(arguments)))) {
     return decision(ToolPolicy.allow, '只读或低风险管理操作默认允许');
   }
   final policy =

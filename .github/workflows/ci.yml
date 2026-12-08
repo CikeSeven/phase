@@ -71,6 +71,7 @@ jobs:
             lib/features/execution/execution_api.g.dart \
             lib/features/workspace/process_api.g.dart \
             lib/features/commands/command_api.g.dart \
+            lib/features/browser/browser_api.g.dart \
             android/app/src/main/kotlin/app/xiangyue/phase/bridge/
 
   flutter-test:

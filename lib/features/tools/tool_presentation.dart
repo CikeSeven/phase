@@ -9,6 +9,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
+import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'tool_output_presentation.dart';
 
@@ -38,6 +39,8 @@ class ToolPresentation {
         }
       : toolName == 'http_request'
       ? action
+      : toolName == 'browser'
+      ? browserActionLabel(action)
       : toolLabel(toolName);
 
   static IconData icon(String toolName) => switch (toolName) {
@@ -50,6 +53,7 @@ class ToolPresentation {
     'grep' || 'find' => LucideIcons.search,
     'web_search' => LucideIcons.search,
     'web_fetch' => LucideIcons.globe,
+    'browser' => LucideIcons.compass,
     'generate_image' => LucideIcons.image,
     'generate_video' => LucideIcons.video,
     'shell' || 'android_shell' => LucideIcons.terminal,
@@ -88,6 +92,9 @@ class ToolPresentation {
       final isWaiting = isInFlight(record.status);
       return isWaiting ? '正在等待后台任务' : '后台任务完成';
     }
+    if (record.toolName == 'browser') {
+      return browserToolRecordLabel(record);
+    }
     if (extensionToolRecordLabel(record) case final String label) {
       return label;
     }
@@ -125,6 +132,7 @@ class ToolPresentation {
     'http_request' => 'HTTP 请求',
     'web_search' => '搜索网页',
     'web_fetch' => '读取网页',
+    'browser' => '内置浏览器',
     'generate_image' => '生成图片',
     'generate_video' => '生成视频',
     'inspect_ui' => '读取界面控件',
@@ -255,6 +263,17 @@ class ToolPresentation {
       'maxResults': '返回来源数',
     },
     'web_fetch': {'url': '网页地址'},
+    'browser': {
+      'action': '浏览器操作',
+      'url': '网页地址',
+      'direction': '导航方向',
+      'tabId': '目标标签',
+      'newTab': '新标签打开',
+      'maxChars': '正文上限',
+      'maxElements': '元素上限',
+      'all': '关闭全部',
+      'timeoutMs': '超时（毫秒）',
+    },
     'shizuku_display': {
       'action': '虚拟屏操作',
       'packageName': '目标应用',

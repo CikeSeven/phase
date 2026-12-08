@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
+import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 
 /// 只解释已知内置工具的结果封装；原始记录与模型回填内容保持不变。
@@ -91,6 +92,9 @@ String presentToolOutput(ToolCallRecord record, String result) {
         if (decoded['error'] case final String error) return error;
       case 'read_skill' || 'manage_skill' || 'manage_mcp' || 'mcp_search':
         final formatted = presentExtensionToolOutput(record, decoded);
+        if (formatted != null) return formatted;
+      case 'browser':
+        final formatted = presentBrowserToolOutput(record, decoded);
         if (formatted != null) return formatted;
     }
   }

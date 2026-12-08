@@ -562,6 +562,13 @@ StitchKind stitchKindForTool(
     }
     return StitchKind.act;
   }
+  if (toolName == 'browser') {
+    final action = record?.arguments['action'] as String?;
+    if (action == 'snapshot' || action == 'screenshot' || action == 'tabs') {
+      return StitchKind.read;
+    }
+    return StitchKind.act;
+  }
   if (_inspectKindFor(toolName) != null ||
       toolName == 'web_search' ||
       toolName == 'web_fetch' ||
@@ -1565,6 +1572,7 @@ String buildClusterSummary(List<InspectClusterItem> items) {
   var edits = 0;
   final editedFilePaths = <String>{};
   var webFetches = 0;
+  var browserOps = 0;
   var httpRequests = 0;
   var deviceActions = 0;
   var otherTools = 0;
@@ -1616,6 +1624,8 @@ String buildClusterSummary(List<InspectClusterItem> items) {
         if (rawPath.isNotEmpty) editedFilePaths.add(rawPath);
       case 'web_fetch':
         webFetches++;
+      case 'browser':
+        browserOps++;
       case 'http_request':
         httpRequests++;
       case 'open_app' ||
@@ -1644,6 +1654,7 @@ String buildClusterSummary(List<InspectClusterItem> items) {
     if (editedFileCount > 0) '改 $editedFileCount 个文件',
     if (commands > 0) '$commands 条命令',
     if (webFetches > 0) '抓取 $webFetches 个网页',
+    if (browserOps > 0) '浏览网页 $browserOps 次',
     if (httpRequests > 0) '$httpRequests 次请求',
     if (deviceActions > 0) '$deviceActions 次设备操作',
     if (otherTools > 0) '$otherTools 次工具调用',
