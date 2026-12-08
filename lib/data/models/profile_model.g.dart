@@ -16,6 +16,8 @@ ProfileModel _$ProfileModelFromJson(Map<String, dynamic> json) => ProfileModel(
   contextWindow: (json['contextWindow'] as num?)?.toInt(),
   maxOutputTokens: (json['maxOutputTokens'] as num?)?.toInt(),
   temperature: (json['temperature'] as num?)?.toDouble(),
+  topP: (json['topP'] as num?)?.toDouble(),
+  extraBody: json['extraBody'] as Map<String, dynamic>?,
 );
 
 Map<String, dynamic> _$ProfileModelToJson(ProfileModel instance) =>
@@ -29,4 +31,6 @@ Map<String, dynamic> _$ProfileModelToJson(ProfileModel instance) =>
       'contextWindow': instance.contextWindow,
       'maxOutputTokens': instance.maxOutputTokens,
       'temperature': instance.temperature,
+      'topP': instance.topP,
+      'extraBody': instance.extraBody,
     };

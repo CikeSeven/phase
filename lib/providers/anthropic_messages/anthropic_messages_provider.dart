@@ -5,10 +5,12 @@ import '../../data/models/api_protocol.dart';
 import '../../data/models/chat_chunk.dart';
 import '../../data/models/chat_request.dart';
 import '../../data/models/profile_model.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/provider_profile.dart';
 import '../ai_provider.dart';
 import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
+import '../provider_headers.dart';
 import '../sse_transport.dart';
 import 'anthropic_decoder.dart';
 
@@ -17,19 +19,28 @@ class AnthropicMessagesProvider implements AiProvider {
   factory AnthropicMessagesProvider({
     required ProviderProfile profile,
     required String apiKey,
+    Map<String, String> customHeaders = const {},
+    ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
     Dio? dio,
   }) {
     return AnthropicMessagesProvider._(
       profile,
       apiKey,
-      dio ?? createAppDio(baseUrl: profile.baseUrl),
+      customHeaders,
+      dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
     );
   }
 
-  AnthropicMessagesProvider._(this._profile, this._apiKey, this._dio);
+  AnthropicMessagesProvider._(
+    this._profile,
+    this._apiKey,
+    this._customHeaders,
+    this._dio,
+  );
 
   final ProviderProfile _profile;
   final String _apiKey;
+  final Map<String, String> _customHeaders;
   final Dio _dio;
 
   static const _anthropicVersion = '2023-06-01';
@@ -37,11 +48,11 @@ class AnthropicMessagesProvider implements AiProvider {
   @override
   ApiProtocol get protocol => ApiProtocol.anthropicMessages;
 
-  /// 免 Key 服务商只发送协议版本头。
-  Map<String, String> get _headers => {
+  /// 免 Key 服务商只发送协议版本头；自定义加密头按大小写不敏感合并。
+  Map<String, String> get _headers => mergeProviderHeaders({
     if (_profile.requiresKey) 'x-api-key': _apiKey,
     'anthropic-version': _anthropicVersion,
-  };
+  }, _customHeaders);
 
   @override
   Stream<ChatChunk> streamChat(ChatRequest request) async* {
@@ -57,6 +68,7 @@ class AnthropicMessagesProvider implements AiProvider {
               _profile,
               request.modelId,
             ),
+            cacheRetention: _profile.gatewayConfig.anthropicCacheRetention,
           ),
       headers: _headers,
       decode: AnthropicSseDecoder.decode,

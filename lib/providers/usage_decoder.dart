@@ -36,6 +36,7 @@ class UsageDecoder {
     const q = UsageField.reasoningTokens;
     const t = UsageField.totalTokens;
     var exactTotal = true;
+    int? cacheWrite1hTokens;
     switch (protocol) {
       case ApiProtocol.openaiCompletions:
         put(p, _raw['prompt_tokens']);
@@ -59,6 +60,12 @@ class UsageDecoder {
         put(r, _raw['cache_read_input_tokens']);
         put(w, _raw['cache_creation_input_tokens']);
         put(o, _raw['output_tokens']);
+        final raw1h = detail('cache_creation', 'ephemeral_1h_input_tokens');
+        if (raw1h is int && raw1h >= 0 && raw1h <= maxCount) {
+          if (counts[w] == null || raw1h <= counts[w]!) {
+            cacheWrite1hTokens = raw1h;
+          }
+        }
         // 不把网关省略的缓存桶假定为 0。
         if ([u, r, w].every(counts.containsKey)) {
           put(p, counts[u]! + counts[r]! + counts[w]!, derived: true);
@@ -126,6 +133,7 @@ class UsageDecoder {
       uncachedInputTokens: counts[u],
       cacheReadTokens: counts[r],
       cacheWriteTokens: counts[w],
+      cacheWrite1hTokens: cacheWrite1hTokens,
       outputTokens: counts[o],
       reasoningTokens: counts[q],
       totalTokens: counts[t],

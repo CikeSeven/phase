@@ -5,7 +5,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show compute;
 
 import '../../../core/error/failure.dart';
+import '../../../providers/provider_headers.dart';
 import '../../models/image_generation.dart';
+import '../../models/provider_gateway.dart';
+import 'proxy_http_adapter.dart';
 import 'web_fetch_client.dart';
 import 'web_request_scope.dart';
 
@@ -22,6 +25,8 @@ class OpenAiImageClient {
     required String? apiKey,
     required ImageGenerationRequest request,
     required Future<void> cancellation,
+    Map<String, String> customHeaders = const {},
+    ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
   }) async {
     final scope = WebRequestScope(
       timeout: _timeout,
@@ -33,7 +38,7 @@ class OpenAiImageClient {
         sendTimeout: const Duration(seconds: 30),
         receiveTimeout: _timeout,
       ),
-    );
+    )..httpClientAdapter = createProxyHttpAdapter(proxy: proxy);
     try {
       final response = await scope.guard(
         dio.postUri<ResponseBody>(
@@ -52,7 +57,9 @@ class OpenAiImageClient {
             responseType: ResponseType.stream,
             followRedirects: false,
             validateStatus: (_) => true,
-            headers: {if (apiKey != null) 'Authorization': 'Bearer $apiKey'},
+            headers: mergeProviderHeaders({
+              if (apiKey != null) 'Authorization': 'Bearer $apiKey',
+            }, customHeaders),
           ),
         ),
       );

@@ -7,6 +7,7 @@ import 'dart:convert';
 import '../../data/models/chat_chunk.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/chat_request.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
@@ -16,19 +17,23 @@ import '../sse_transport.dart';
 /// 构造 Anthropic Messages（POST /v1/messages）请求体。
 ///
 /// 固定 system 消息进入顶层；宿主动态状态保留历史位置，以 user 文本表达。
-/// 为 tools 尾部、顶层 system 与 messages 最后一个可缓存块显式附加
-/// `cache_control: {type: ephemeral}`（最多 3 个断点，满足 Anthropic 4 断点上限）。
+/// 按 [cacheRetention] 为 tools 尾部、顶层 system 与 messages 最后一个可缓存块显式附加
+/// `cache_control`（最多 3 个断点，满足 Anthropic 4 断点上限；`none` 时不下发）。
 /// 推理等级映射 `thinking: {type: enabled, budget_tokens}`，
 /// 并保证 budget + 1024 ≤ max_tokens（不够就抬 max_tokens）；
+/// 开启思考时自动省略不兼容的 `temperature` 与 `< 0.95` 的 `top_p`，
 /// 模型不支持推理时不下发 thinking 字段。
 Future<Map<String, dynamic>> buildAnthropicPayload(
   ChatRequest request, {
   bool supportsImages = true,
   bool supportsReasoning = true,
+  AnthropicCacheRetention cacheRetention = AnthropicCacheRetention.short,
 }) async {
   final attachments = RequestAttachmentEncoder(supportsImages: supportsImages);
   var maxTokens = request.maxOutputTokens ?? 8192;
   Map<String, dynamic>? thinking;
+  final thinkingEnabled =
+      supportsReasoning && request.reasoningEffort != ReasoningEffort.off;
   if (supportsReasoning) {
     if (request.reasoningEffort == ReasoningEffort.off) {
       thinking = {'type': 'disabled'};
@@ -77,10 +82,13 @@ Future<Map<String, dynamic>> buildAnthropicPayload(
     index++;
   }
 
-  _applyAnthropicMessageCacheBreakpoint(messages);
+  final cacheControl = _cacheControlFor(cacheRetention);
+  if (cacheControl != null) {
+    _applyAnthropicMessageCacheBreakpoint(messages, cacheControl);
+  }
 
   final system = _systemText(request);
-  return {
+  final payload = <String, dynamic>{
     'model': request.modelId,
     'max_tokens': maxTokens,
     'messages': messages,
@@ -89,12 +97,17 @@ Future<Map<String, dynamic>> buildAnthropicPayload(
         {
           'type': 'text',
           'text': system,
-          'cache_control': _ephemeralCacheControl(),
+          if (cacheControl != null)
+            'cache_control': Map<String, dynamic>.of(cacheControl),
         },
       ],
     'stream': true,
     'thinking': ?thinking,
-    if (request.temperature != null) 'temperature': request.temperature,
+    // Anthropic 启用扩展思考时拒绝非 1 temperature，top_p 仅允许 [0.95, 1.0]。
+    if (!thinkingEnabled && request.temperature != null)
+      'temperature': request.temperature,
+    if (request.topP != null && (!thinkingEnabled || request.topP! >= 0.95))
+      'top_p': request.topP,
     // 未开放工具时不下发工具定义；连续的工具结果留在同一条 user 消息里。
     if (request.tools.isNotEmpty)
       'tools': [
@@ -103,18 +116,25 @@ Future<Map<String, dynamic>> buildAnthropicPayload(
             'name': request.tools[i].name,
             'description': request.tools[i].description,
             'input_schema': request.tools[i].inputSchema,
-            if (i == request.tools.length - 1)
-              'cache_control': _ephemeralCacheControl(),
+            if (cacheControl != null && i == request.tools.length - 1)
+              'cache_control': Map<String, dynamic>.of(cacheControl),
           },
       ],
   };
+  return mergeExtraBody(payload, request.extraBody);
 }
 
-Map<String, dynamic> _ephemeralCacheControl() => {'type': 'ephemeral'};
+Map<String, dynamic>? _cacheControlFor(AnthropicCacheRetention retention) =>
+    switch (retention) {
+      AnthropicCacheRetention.none => null,
+      AnthropicCacheRetention.short => {'type': 'ephemeral'},
+      AnthropicCacheRetention.long => {'type': 'ephemeral', 'ttl': '1h'},
+    };
 
 /// 在 messages 尾部最后一个可缓存内容块放置断点，跳过 thinking / redacted_thinking。
 void _applyAnthropicMessageCacheBreakpoint(
   List<Map<String, dynamic>> messages,
+  Map<String, dynamic> cacheControl,
 ) {
   for (var m = messages.length - 1; m >= 0; m--) {
     final content = messages[m]['content'];
@@ -122,7 +142,7 @@ void _applyAnthropicMessageCacheBreakpoint(
     for (var b = content.length - 1; b >= 0; b--) {
       final block = content[b];
       if (block is Map<String, dynamic> && _isAnthropicCacheableBlock(block)) {
-        block['cache_control'] = _ephemeralCacheControl();
+        block['cache_control'] = Map<String, dynamic>.of(cacheControl);
         return;
       }
     }

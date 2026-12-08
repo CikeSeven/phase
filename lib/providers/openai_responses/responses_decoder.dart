@@ -7,6 +7,7 @@ import 'dart:convert';
 import '../../data/models/chat_chunk.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/chat_request.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
@@ -36,7 +37,7 @@ Future<Map<String, dynamic>> buildResponsesPayload(
     input.addAll(await _responsesItems(message, attachments));
   }
 
-  return {
+  final payload = <String, dynamic>{
     'model': request.modelId,
     'input': input,
     'stream': true,
@@ -48,6 +49,7 @@ Future<Map<String, dynamic>> buildResponsesPayload(
     if (supportsReasoning && request.reasoningEffort != ReasoningEffort.off)
       'include': ['reasoning.encrypted_content'],
     if (request.temperature != null) 'temperature': request.temperature,
+    if (request.topP != null) 'top_p': request.topP,
     if (request.maxOutputTokens != null)
       'max_output_tokens': request.maxOutputTokens,
     // 未开放工具时不下发工具定义。
@@ -65,6 +67,7 @@ Future<Map<String, dynamic>> buildResponsesPayload(
           },
       ],
   };
+  return mergeExtraBody(payload, request.extraBody);
 }
 
 Future<List<Map<String, dynamic>>> _responsesItems(

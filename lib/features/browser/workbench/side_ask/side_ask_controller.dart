@@ -6,14 +6,15 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../core/error/failure.dart';
 import '../../../../core/error/provider_error.dart';
 import '../../../../core/utils/logger.dart';
-import '../../../../data/datasources/local/secure_key_storage.dart';
 import '../../../../data/models/chat_chunk.dart';
 import '../../../../data/models/chat_message.dart';
 import '../../../../data/models/chat_request.dart';
 import '../../../../data/models/message_part.dart';
+import '../../../../data/models/provider_gateway.dart';
 import '../../../../data/models/reasoning_effort.dart';
 import '../../../../data/models/side_ask.dart';
 import '../../../../data/repositories/conversation_repository.dart';
+import '../../../../data/repositories/provider_credential_resolver.dart';
 import '../../../../data/repositories/side_ask_repository.dart';
 import '../../../../providers/provider_factory.dart';
 import '../../../chat/chat_model_selection.dart';
@@ -129,7 +130,7 @@ class SideAskController extends _$SideAskController {
       throw const OperationFailure('当前侧问正在回复中，请稍候或先停止');
     }
 
-    final apiKey = await _readRequiredApiKey(selection);
+    final credentials = await _resolveRequiredCredentials(selection);
     final sideAskRepo = await ref.read(sideAskRepositoryProvider.future);
 
     late SideAskThread thread;
@@ -172,7 +173,7 @@ class SideAskController extends _$SideAskController {
       thread: thread,
       assistantMessageId: assistantPlaceholder.id,
       selection: selection,
-      apiKey: apiKey,
+      credentials: credentials,
       sideAskRepo: sideAskRepo,
     );
     return thread;
@@ -184,7 +185,7 @@ class SideAskController extends _$SideAskController {
     required ChatModelSelection selection,
   }) async {
     if (_runs.containsKey(threadId)) return;
-    final apiKey = await _readRequiredApiKey(selection);
+    final credentials = await _resolveRequiredCredentials(selection);
     final sideAskRepo = await ref.read(sideAskRepositoryProvider.future);
     final thread = await sideAskRepo.getThread(threadId);
     if (thread == null) {
@@ -222,7 +223,7 @@ class SideAskController extends _$SideAskController {
       thread: thread,
       assistantMessageId: assistantMessageId,
       selection: selection,
-      apiKey: apiKey,
+      credentials: credentials,
       sideAskRepo: sideAskRepo,
     );
   }
@@ -269,22 +270,23 @@ class SideAskController extends _$SideAskController {
     await sideAskRepo.deleteThread(threadId);
   }
 
-  Future<String> _readRequiredApiKey(ChatModelSelection selection) async {
-    if (!selection.profile.requiresKey) return '';
-    final key =
-        await ref.read(secureKeyStorageProvider).read(selection.profile.id) ??
-        '';
-    if (key.trim().isEmpty) {
+  Future<ProviderRuntimeCredentials> _resolveRequiredCredentials(
+    ChatModelSelection selection,
+  ) async {
+    final credentials = await ref
+        .read(providerCredentialResolverProvider)
+        .resolve(selection.profile);
+    if (selection.profile.requiresKey && credentials.apiKey.trim().isEmpty) {
       throw const OperationFailure('当前服务商尚未配置 API Key，请先前往设置填写');
     }
-    return key;
+    return credentials;
   }
 
   void _startRun({
     required SideAskThread thread,
     required String assistantMessageId,
     required ChatModelSelection selection,
-    required String apiKey,
+    required ProviderRuntimeCredentials credentials,
     required SideAskRepository sideAskRepo,
   }) {
     final run = _ActiveSideAskRun(
@@ -308,7 +310,7 @@ class SideAskController extends _$SideAskController {
         run: run,
         thread: thread,
         selection: selection,
-        apiKey: apiKey,
+        credentials: credentials,
         sideAskRepo: sideAskRepo,
       ),
     );
@@ -318,7 +320,7 @@ class SideAskController extends _$SideAskController {
     required _ActiveSideAskRun run,
     required SideAskThread thread,
     required ChatModelSelection selection,
-    required String apiKey,
+    required ProviderRuntimeCredentials credentials,
     required SideAskRepository sideAskRepo,
   }) async {
     final texts = <String, String>{};
@@ -387,11 +389,15 @@ class SideAskController extends _$SideAskController {
             ? selection.effort
             : ReasoningEffort.off,
         temperature: configuredModel?.temperature,
+        topP: configuredModel?.topP,
+        maxOutputTokens: configuredModel?.maxOutputTokens,
+        extraBody: configuredModel?.extraBody,
       );
 
-      final provider = ref.read(aiProviderFactoryProvider)(
+      final provider = buildAiProviderWithCredentials(
+        ref.read(aiProviderFactoryProvider),
         selection.profile,
-        apiKey,
+        credentials,
       );
 
       final streamEnded = Completer<void>();
@@ -443,7 +449,10 @@ class SideAskController extends _$SideAskController {
                   reasonings[partId] = publicText;
                   changed = true;
                 case ResponseError(:final error):
-                  errorMessage = error.displayMessage(apiKey: apiKey);
+                  errorMessage = error.displayMessage(
+                    apiKey: credentials.apiKey,
+                    extraSecrets: credentials.redactionSecrets,
+                  );
                   completeStream();
                 case ResponseEnd(:final complete):
                   streamComplete = complete;
@@ -466,7 +475,10 @@ class SideAskController extends _$SideAskController {
             },
             onError: (Object error, StackTrace _) {
               errorMessage = switch (error) {
-                ProviderError() => error.displayMessage(apiKey: apiKey),
+                ProviderError() => error.displayMessage(
+                  apiKey: credentials.apiKey,
+                  extraSecrets: credentials.redactionSecrets,
+                ),
                 Failure() => error.userMessage,
                 _ => '请求失败，请检查网络或服务商配置',
               };

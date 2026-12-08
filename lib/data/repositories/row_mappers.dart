@@ -17,6 +17,7 @@ import '../models/message_part.dart';
 import '../models/model_selection.dart';
 import '../models/openai_compat.dart';
 import '../models/profile_model.dart';
+import '../models/provider_gateway.dart';
 import '../models/provider_profile.dart';
 import '../models/token_usage.dart';
 import '../models/tool_call_record.dart';
@@ -162,6 +163,7 @@ ProviderProfile providerProfileFromRow(
   compatOverrides: row.compatJson == null
       ? null
       : OpenAiCompat.fromJson(_decodeMap(row.compatJson!)),
+  gatewayConfig: ProviderGatewayConfig.decode(row.gatewayConfigJson),
   createdAt: row.createdAt,
 );
 
@@ -175,7 +177,18 @@ ProfileModel profileModelFromRow(ModelRow row) => ProfileModel(
   contextWindow: row.contextWindow,
   maxOutputTokens: row.maxOutputTokens,
   temperature: row.temperature,
+  topP: row.topP,
+  extraBody: _decodeExtraBody(row.extraBodyJson),
 );
+
+Map<String, dynamic>? _decodeExtraBody(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    return sanitizeExtraBody(jsonDecode(raw));
+  } on FormatException {
+    return null;
+  }
+}
 
 // --- companion 构造 ---
 
@@ -191,6 +204,12 @@ ModelsCompanion modelCompanion(String profileId, ProfileModel model) =>
       contextWindow: Value(model.contextWindow),
       maxOutputTokens: Value(model.maxOutputTokens),
       temperature: Value(model.temperature),
+      topP: Value(model.topP),
+      extraBodyJson: Value(
+        model.extraBody == null || model.extraBody!.isEmpty
+            ? null
+            : jsonEncode(model.extraBody),
+      ),
     );
 
 ConversationsCompanion conversationCompanion(Conversation conversation) =>

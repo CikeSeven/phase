@@ -627,11 +627,14 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
         builder: (context) => ModelBudgetDialog(
           presetId: profile.presetId,
           model: model,
-          onSave: (draft) async => (await repository).saveModelLimits(
+          onSave: (draft) async => (await repository).saveModelParameters(
             profileId: profile.id,
             model: model,
             contextWindow: draft.contextWindow,
             maxOutputTokens: draft.maxOutputTokens,
+            temperature: draft.temperature,
+            topP: draft.topP,
+            extraBody: draft.extraBody,
           ),
         ),
       );

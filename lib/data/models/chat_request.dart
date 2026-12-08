@@ -124,7 +124,9 @@ class ChatRequest {
     this.tools = const [],
     this.reasoningEffort = ReasoningEffort.off,
     this.temperature,
+    this.topP,
     this.maxOutputTokens,
+    this.extraBody,
     this.preparedPayload,
   });
 
@@ -137,7 +139,11 @@ class ChatRequest {
 
   final ReasoningEffort reasoningEffort;
   final double? temperature;
+  final double? topP;
   final int? maxOutputTokens;
+
+  /// 透传给网关的扩展 JSON 对象参数；未设置时不下发。
+  final Map<String, dynamic>? extraBody;
 
   /// 适配器规划得到的本次网络体，仅驻留内存，不持久化或记录日志。
   final Map<String, dynamic>? preparedPayload;
@@ -152,7 +158,9 @@ class ChatRequest {
     tools: tools,
     reasoningEffort: reasoningEffort,
     temperature: temperature,
+    topP: topP,
     maxOutputTokens: maxOutputTokens,
+    extraBody: extraBody,
     preparedPayload: preparedPayload,
   );
 }

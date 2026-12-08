@@ -1,6 +1,7 @@
 import '../../core/error/failure.dart';
 import '../datasources/local/settings_storage.dart';
 import '../models/media_generation.dart';
+import '../models/provider_gateway.dart';
 import '../models/provider_profile.dart';
 import '../models/tool_source.dart';
 import '../models/video_generation.dart';
@@ -26,8 +27,16 @@ abstract class MediaGenerationRepository {
   Future<ProviderProfile?> profile(String id) async =>
       (await _profiles()).getProfile(id);
 
-  Future<String?> profileKey(ProviderProfile profile) async =>
-      profile.requiresKey ? (await _profiles()).readApiKey(profile.id) : null;
+  Future<String?> profileKey(ProviderProfile profile) async {
+    if (!profile.requiresKey) return null;
+    final resolved = await profileCredentials(profile);
+    return resolved.apiKey.isEmpty ? null : resolved.apiKey;
+  }
+
+  /// 解析服务商的完整运行期网关凭据（含多 Key 轮询、加密自定义请求头与代理）。
+  Future<ProviderRuntimeCredentials> profileCredentials(
+    ProviderProfile profile,
+  ) async => (await _profiles()).credentialResolver.resolve(profile);
 
   Future<void> save(MediaGenerationSettings? settings) async {
     if (settings != null && await _bindingFor(settings) == null) {
@@ -99,16 +108,24 @@ abstract class MediaGenerationRepository {
     return baseUri.replace(path: basePath);
   }
 
-  Future<String?> readApiKey(MediaGenerationBinding target) async {
+  Future<ProviderRuntimeCredentials> readCredentials(
+    MediaGenerationBinding target,
+  ) async {
     if (read()?.target != target.target) throw _changed;
-    final key = target.requiresKey
-        ? await (await _profiles()).readApiKey(target.target.profileId)
-        : null;
+    final profiles = await _profiles();
+    final provider = await profiles.getProfile(target.target.profileId);
+    if (provider == null) throw _changed;
+    final credentials = await profiles.credentialResolver.resolve(provider);
     if ((await binding())?.revision != target.revision) throw _changed;
-    if (target.requiresKey && (key == null || key.trim().isEmpty)) {
+    if (target.requiresKey && credentials.apiKey.trim().isEmpty) {
       throw OperationFailure('${kind.label}服务商尚未配置 API Key');
     }
-    return key;
+    return credentials;
+  }
+
+  Future<String?> readApiKey(MediaGenerationBinding target) async {
+    final credentials = await readCredentials(target);
+    return target.requiresKey ? credentials.apiKey : null;
   }
 
   OperationFailure get _changed =>

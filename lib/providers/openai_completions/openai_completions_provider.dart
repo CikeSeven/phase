@@ -9,12 +9,14 @@ import '../../data/models/chat_message.dart';
 import '../../data/models/chat_request.dart';
 import '../../data/models/openai_compat.dart';
 import '../../data/models/profile_model.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/provider_profile.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../ai_provider.dart';
 import '../attachment_encoder.dart';
 import '../tool_result_images.dart';
 import '../dio_failure_mapper.dart';
+import '../provider_headers.dart';
 import '../sse_transport.dart';
 import 'sse_decoder.dart';
 
@@ -52,6 +54,7 @@ Future<Map<String, dynamic>> buildCompletionsPayload(
     'messages': messages,
     'stream': true,
     if (request.temperature != null) 'temperature': request.temperature,
+    if (request.topP != null) 'top_p': request.topP,
   };
   final maxTokens = request.maxOutputTokens;
   if (maxTokens != null) {
@@ -77,7 +80,7 @@ Future<Map<String, dynamic>> buildCompletionsPayload(
     compat.thinkingFormat,
     supported: supportsReasoning,
   );
-  return payload;
+  return mergeExtraBody(payload, request.extraBody);
 }
 
 Future<List<Map<String, dynamic>>> _completionsMessages(
@@ -252,19 +255,28 @@ class OpenAiCompletionsProvider implements AiProvider {
   factory OpenAiCompletionsProvider({
     required ProviderProfile profile,
     required String apiKey,
+    Map<String, String> customHeaders = const {},
+    ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
     Dio? dio,
   }) {
     return OpenAiCompletionsProvider._(
       profile,
       apiKey,
-      dio ?? createAppDio(baseUrl: profile.baseUrl),
+      customHeaders,
+      dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
     );
   }
 
-  OpenAiCompletionsProvider._(this._profile, this._apiKey, this._dio);
+  OpenAiCompletionsProvider._(
+    this._profile,
+    this._apiKey,
+    this._customHeaders,
+    this._dio,
+  );
 
   final ProviderProfile _profile;
   final String _apiKey;
+  final Map<String, String> _customHeaders;
   final Dio _dio;
 
   OpenAiCompat get _compat =>
@@ -273,9 +285,11 @@ class OpenAiCompletionsProvider implements AiProvider {
   @override
   ApiProtocol get protocol => ApiProtocol.openaiCompletions;
 
-  /// 免 Key 服务商不发送鉴权头。
-  Map<String, String> get _headers =>
-      _profile.requiresKey ? {'Authorization': 'Bearer $_apiKey'} : const {};
+  /// 免 Key 服务商不发送鉴权头；自定义加密头按大小写不敏感合并。
+  Map<String, String> get _headers => mergeProviderHeaders(
+    _profile.requiresKey ? {'Authorization': 'Bearer $_apiKey'} : const {},
+    _customHeaders,
+  );
 
   @override
   Stream<ChatChunk> streamChat(ChatRequest request) async* {

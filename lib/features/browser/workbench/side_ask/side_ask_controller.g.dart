@@ -65,7 +65,7 @@ final class SideAskControllerProvider
   }
 }
 
-String _$sideAskControllerHash() => r'9fc47cbb4ad49158ff8744a1121c665e3d5f93c4';
+String _$sideAskControllerHash() => r'00f56ef6ca77f96c067b0c8ddce77e86ba718055';
 
 /// 侧问流式会话控制器：按 `threadId` 独立调度请求、取消与持久化，
 /// 绝不打断主对话流，也不向主线 `messages` 表写入任何记录。

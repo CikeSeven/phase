@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -11,8 +13,15 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/profile_model.dart';
+import '../../../data/models/provider_gateway.dart';
 
-typedef ModelBudgetOverride = ({int? contextWindow, int? maxOutputTokens});
+typedef ModelBudgetOverride = ({
+  int? contextWindow,
+  int? maxOutputTokens,
+  double? temperature,
+  double? topP,
+  Map<String, dynamic>? extraBody,
+});
 
 class ModelBudgetDialog extends ConsumerStatefulWidget {
   const ModelBudgetDialog({
@@ -50,6 +59,15 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
   late final _output = TextEditingController(
     text: widget.model.maxOutputTokens?.toString(),
   );
+  late final _temperature = TextEditingController(
+    text: widget.model.temperature?.toString(),
+  );
+  late final _topP = TextEditingController(text: widget.model.topP?.toString());
+  late final _extraBody = TextEditingController(
+    text: widget.model.extraBody == null || widget.model.extraBody!.isEmpty
+        ? ''
+        : const JsonEncoder.withIndent('  ').convert(widget.model.extraBody),
+  );
   bool _saving = false;
   String? _error;
 
@@ -62,6 +80,9 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
   void dispose() {
     _window.dispose();
     _output.dispose();
+    _temperature.dispose();
+    _topP.dispose();
+    _extraBody.dispose();
     super.dispose();
   }
 
@@ -81,6 +102,36 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
       setState(() => _error = '输出上限须为正整数');
       return;
     }
+
+    final tempText = _temperature.text.trim();
+    double? temperature;
+    if (tempText.isNotEmpty) {
+      temperature = double.tryParse(tempText);
+      if (temperature == null ||
+          !temperature.isFinite ||
+          temperature < 0 ||
+          temperature > 2) {
+        setState(() => _error = '温度须在 0.0–2.0 之间');
+        return;
+      }
+    }
+
+    final topPText = _topP.text.trim();
+    double? topP;
+    if (topPText.isNotEmpty) {
+      topP = double.tryParse(topPText);
+      if (topP == null || !topP.isFinite || topP <= 0 || topP > 1) {
+        setState(() => _error = 'Top P 须在 (0, 1.0] 之间');
+        return;
+      }
+    }
+
+    final parsedExtra = parseExtraBodyJson(_extraBody.text);
+    if (parsedExtra.error != null) {
+      setState(() => _error = parsedExtra.error);
+      return;
+    }
+
     setState(() {
       _saving = true;
       _error = null;
@@ -116,17 +167,28 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
       });
       return;
     }
-    final draft = (contextWindow: window, maxOutputTokens: output);
+    final draft = (
+      contextWindow: window,
+      maxOutputTokens: output,
+      temperature: temperature,
+      topP: topP,
+      extraBody: parsedExtra.value,
+    );
+    final extraChanged =
+        jsonEncode(widget.model.extraBody) != jsonEncode(parsedExtra.value);
     try {
       if (window != widget.model.contextWindow ||
-          output != widget.model.maxOutputTokens) {
+          output != widget.model.maxOutputTokens ||
+          temperature != widget.model.temperature ||
+          topP != widget.model.topP ||
+          extraChanged) {
         await widget.onSave?.call(draft);
       }
     } on Object catch (error) {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = error is Failure ? error.userMessage : '模型限制保存失败';
+          _error = error is Failure ? error.userMessage : '模型参数保存失败';
         });
       }
       return;
@@ -197,13 +259,18 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
     final catalog = ref.watch(modelCatalogProvider).value;
     final entry = catalog?.lookup(widget.presetId, widget.model.id);
     final format = MaterialLocalizations.of(context).formatDecimal;
+    final monoStyle = QiaoyueTypography.mono(
+      fontSize: 13.5,
+      height: 20,
+      color: qy.ink,
+    );
     final autoWindow = switch ((catalog, entry?.contextWindow)) {
       (_, final int window) => '自动 · ${format(window)}',
       (null, _) => '自动',
       _ => '自动 · ${format(ModelCatalog.localDefaultWindow)}（本地默认）',
     };
     return AppDialog(
-      title: '模型限制',
+      title: '模型参数',
       description: widget.model.id,
       icon: LucideIcons.slidersHorizontal,
       content: Column(
@@ -232,6 +299,81 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
               '目录输出上限 ${format(limit)} token，用于上下文预留',
               style: TextStyle(fontSize: 12, color: qy.ink2),
             ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const QiaoyueFieldLabel('温度'),
+                    TextField(
+                      key: const ValueKey('model-temperature-input'),
+                      controller: _temperature,
+                      enabled: !_saving,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: monoStyle,
+                      decoration: const InputDecoration(hintText: '默认（0–2）'),
+                      onChanged: (_) {
+                        if (_error != null) setState(() => _error = null);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const QiaoyueFieldLabel('Top P'),
+                    TextField(
+                      key: const ValueKey('model-top-p-input'),
+                      controller: _topP,
+                      enabled: !_saving,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: monoStyle,
+                      decoration: const InputDecoration(hintText: '默认（0–1）'),
+                      onChanged: (_) {
+                        if (_error != null) setState(() => _error = null);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const QiaoyueFieldLabel('扩展请求参数（JSON）'),
+              TextField(
+                key: const ValueKey('model-extra-body-input'),
+                controller: _extraBody,
+                enabled: !_saving,
+                minLines: 2,
+                maxLines: 5,
+                autocorrect: false,
+                style: QiaoyueTypography.mono(
+                  fontSize: 12.5,
+                  height: 19,
+                  color: qy.ink,
+                  tabular: false,
+                ),
+                decoration: const InputDecoration(
+                  hintText: '留空不下发，如 {"seed": 42}',
+                  alignLabelWithHint: true,
+                ),
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+              ),
+            ],
+          ),
           if (_error case final error?)
             Semantics(liveRegion: true, child: QiaoyueFieldError(error)),
         ],

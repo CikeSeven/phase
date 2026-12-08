@@ -17,6 +17,8 @@ class ProfileModel {
     this.contextWindow,
     this.maxOutputTokens,
     this.temperature,
+    this.topP,
+    this.extraBody,
   });
 
   /// 请求中使用的模型 id（如 `deepseek-reasoner`）。
@@ -40,7 +42,18 @@ class ProfileModel {
   /// 采样温度；未设置时不下发该字段。
   final double? temperature;
 
+  /// 核采样阈值 `top_p`；未设置时不下发该字段。
+  final double? topP;
+
+  /// 透传给模型网关的扩展 JSON 对象参数；未设置时不下发。
+  final Map<String, dynamic>? extraBody;
+
   String get label => displayName?.isNotEmpty == true ? displayName! : id;
+
+  bool get hasSamplingOrExtraOverrides =>
+      temperature != null ||
+      topP != null ||
+      (extraBody != null && extraBody!.isNotEmpty);
 
   /// 能力设置的局部更新；未提供的字段保持不变。
   ProfileModel withSettings({
@@ -54,6 +67,11 @@ class ProfileModel {
     bool clearContextWindow = false,
     bool clearMaxOutputTokens = false,
     double? temperature,
+    bool clearTemperature = false,
+    double? topP,
+    bool clearTopP = false,
+    Map<String, dynamic>? extraBody,
+    bool clearExtraBody = false,
   }) {
     return ProfileModel(
       id: id,
@@ -68,7 +86,9 @@ class ProfileModel {
       maxOutputTokens: clearMaxOutputTokens
           ? null
           : maxOutputTokens ?? this.maxOutputTokens,
-      temperature: temperature ?? this.temperature,
+      temperature: clearTemperature ? null : temperature ?? this.temperature,
+      topP: clearTopP ? null : topP ?? this.topP,
+      extraBody: clearExtraBody ? null : extraBody ?? this.extraBody,
     );
   }
 

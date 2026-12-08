@@ -147,6 +147,30 @@ void main() {
     );
   });
 
+  test('Anthropic 1h 缓存写入子项正确解析、持久化往返且越界值被忽略', () {
+    final decoder = UsageDecoder(ApiProtocol.anthropicMessages);
+    final usage = decoder.add({
+      'input_tokens': 10,
+      'cache_read_input_tokens': 20,
+      'cache_creation_input_tokens': 50,
+      'cache_creation': {
+        'ephemeral_5m_input_tokens': 20,
+        'ephemeral_1h_input_tokens': 30,
+      },
+      'output_tokens': 5,
+    })!;
+    expect(usage.cacheWriteTokens, 50);
+    expect(usage.cacheWrite1hTokens, 30);
+    expect(TokenUsage.fromJson(usage.toJson()).cacheWrite1hTokens, 30);
+
+    final invalid = UsageDecoder(ApiProtocol.anthropicMessages).add({
+      'input_tokens': 10,
+      'cache_creation_input_tokens': 20,
+      'cache_creation': {'ephemeral_1h_input_tokens': 999},
+    })!;
+    expect(invalid.cacheWrite1hTokens, isNull);
+  });
+
   test('Responses 完成帧只改报告字段，encrypted 内容不当思考计数', () async {
     final chunks = await ResponsesSseDecoder.decode(
       fragments(

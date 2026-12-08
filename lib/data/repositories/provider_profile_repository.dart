@@ -11,7 +11,9 @@ import '../datasources/local/secure_key_storage.dart';
 import '../models/api_protocol.dart';
 import '../models/openai_compat.dart';
 import '../models/profile_model.dart';
+import '../models/provider_gateway.dart';
 import '../models/provider_profile.dart';
+import 'provider_credential_resolver.dart';
 import 'row_mappers.dart';
 
 part 'provider_profile_repository.g.dart';
@@ -22,6 +24,8 @@ class ProviderProfileRepository {
 
   final AppDatabase _db;
   final SecureKeyStorage _keyStorage;
+  late final ProviderCredentialResolver credentialResolver =
+      ProviderCredentialResolver(_keyStorage);
 
   Stream<List<ProviderProfile>> watchProfiles() {
     final profiles = _db.providerProfiles;
@@ -58,9 +62,29 @@ class ProviderProfileRepository {
     required ProfileModel model,
     required int? contextWindow,
     required int? maxOutputTokens,
+  }) => saveModelParameters(
+    profileId: profileId,
+    model: model,
+    contextWindow: contextWindow,
+    maxOutputTokens: maxOutputTokens,
+    temperature: model.temperature,
+    topP: model.topP,
+    extraBody: model.extraBody,
+  );
+
+  /// 保存单个模型的窗口上限与推理/采样透传参数；手输模型会补建未启用条目。
+  Future<void> saveModelParameters({
+    required String profileId,
+    required ProfileModel model,
+    required int? contextWindow,
+    required int? maxOutputTokens,
+    required double? temperature,
+    required double? topP,
+    required Map<String, dynamic>? extraBody,
   }) => _guard(
-    '保存模型限制失败',
+    '保存模型参数失败',
     () => _db.transaction(() async {
+      final sanitizedExtra = sanitizeExtraBody(extraBody);
       final updated =
           await (_db.update(_db.models)..where(
                 (table) =>
@@ -71,10 +95,15 @@ class ProviderProfileRepository {
                 ModelsCompanion(
                   contextWindow: Value(contextWindow),
                   maxOutputTokens: Value(maxOutputTokens),
+                  temperature: Value(temperature),
+                  topP: Value(topP),
+                  extraBodyJson: Value(
+                    sanitizedExtra == null ? null : jsonEncode(sanitizedExtra),
+                  ),
                 ),
               );
       if (updated != 0) return;
-      // 当前手输模型可独立保存限制，保持候选模型列表的启用状态。
+      // 当前手输模型可独立保存参数，保持候选模型列表的启用状态。
       final profile = await (_db.select(
         _db.providerProfiles,
       )..where((table) => table.id.equals(profileId))).getSingleOrNull();
@@ -90,6 +119,12 @@ class ProviderProfileRepository {
                 clearContextWindow: contextWindow == null,
                 maxOutputTokens: maxOutputTokens,
                 clearMaxOutputTokens: maxOutputTokens == null,
+                temperature: temperature,
+                clearTemperature: temperature == null,
+                topP: topP,
+                clearTopP: topP == null,
+                extraBody: sanitizedExtra,
+                clearExtraBody: sanitizedExtra == null,
               ),
             ),
           );
@@ -144,6 +179,9 @@ class ProviderProfileRepository {
                       ? null
                       : _compatJson(normalized.compatOverrides!),
                 ),
+                gatewayConfigJson: Value(
+                  normalized.gatewayConfig.encodeOrNull(),
+                ),
                 createdAt: Value(normalized.createdAt),
               ),
             );
@@ -170,6 +208,7 @@ class ProviderProfileRepository {
     List<ProfileModel> models = const [],
     String? defaultModel,
     OpenAiCompat? compatOverrides,
+    ProviderGatewayConfig gatewayConfig = const ProviderGatewayConfig(),
   }) {
     return saveProfile(
       ProviderProfile(
@@ -182,14 +221,29 @@ class ProviderProfileRepository {
         models: models,
         defaultModel: defaultModel,
         compatOverrides: compatOverrides,
+        gatewayConfig: gatewayConfig,
         createdAt: DateTime.now(),
       ),
     );
   }
 
-  /// 删除配置并清除对应 API Key；Key 清理失败时明确报错，便于重试。
+  /// 删除配置并清除对应 API Key、多 Key 槽位、加密请求头与代理凭据；
+  /// 先清理依赖表内引用的密文槽位再删行，确保重试时不会遗留孤儿凭据。
   Future<void> deleteProfile(String id) {
     return _guard('删除服务商配置失败', () async {
+      final existing = await getProfile(id);
+      if (existing != null) {
+        final gateway = existing.gatewayConfig;
+        for (final key in gateway.apiKeys) {
+          await _keyStorage.deleteProfileKeyEntry(id, key.id);
+        }
+        for (final header in gateway.customHeaders) {
+          await _keyStorage.deleteProviderHeader(header.secretRef);
+        }
+        if (gateway.proxy.credentialsRef case final ref?) {
+          await _keyStorage.deleteProxyCredentials(ref);
+        }
+      }
       await (_db.delete(
         _db.providerProfiles,
       )..where((t) => t.id.equals(id))).go();
@@ -201,6 +255,38 @@ class ProviderProfileRepository {
 
   Future<void> writeApiKey(String profileId, String apiKey) =>
       _keyStorage.write(profileId, apiKey);
+
+  Future<String?> readApiKeyEntry(String profileId, String keyId) =>
+      _keyStorage.readProfileKeyEntry(profileId, keyId);
+
+  Future<void> writeApiKeyEntry(
+    String profileId,
+    String keyId,
+    String apiKey,
+  ) => _keyStorage.writeProfileKeyEntry(profileId, keyId, apiKey);
+
+  Future<void> deleteApiKeyEntry(String profileId, String keyId) =>
+      _keyStorage.deleteProfileKeyEntry(profileId, keyId);
+
+  Future<String?> readHeaderSecret(String secretRef) =>
+      _keyStorage.readProviderHeader(secretRef);
+
+  Future<void> writeHeaderSecret(String secretRef, String value) =>
+      _keyStorage.writeProviderHeader(secretRef, value);
+
+  Future<void> deleteHeaderSecret(String secretRef) =>
+      _keyStorage.deleteProviderHeader(secretRef);
+
+  Future<ProxyCredentials?> readProxyCredentials(String credentialsRef) =>
+      _keyStorage.readProxyCredentials(credentialsRef);
+
+  Future<void> writeProxyCredentials(
+    String credentialsRef,
+    ProxyCredentials credentials,
+  ) => _keyStorage.writeProxyCredentials(credentialsRef, credentials);
+
+  Future<void> deleteProxyCredentials(String credentialsRef) =>
+      _keyStorage.deleteProxyCredentials(credentialsRef);
 
   /// 把服务商返回的模型按 id 合并进已有列表：显式能力设置优先，新模型取默认值。
   List<ProfileModel> mergeModels(

@@ -13,6 +13,7 @@ import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/model_request_record.dart';
+import '../../../data/models/provider_gateway.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/token_usage.dart';
@@ -22,8 +23,10 @@ import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/dio_failure_mapper.dart';
+import '../../../providers/provider_factory.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/task_activity.dart';
@@ -58,11 +61,13 @@ class ModelTurnRunnerFactory {
     required this.buildProvider,
     required this.retryPolicy,
     required this.contexts,
+    this.credentials,
   });
   final ConversationRepository conversations;
   final AgentRunRepository runs;
   final ModelRequestRepository requests;
   final SecureKeyStorage keys;
+  final ProviderCredentialResolver? credentials;
   final AiProvider Function(ProviderProfile, String) buildProvider;
   final ModelRetryPolicy retryPolicy;
   final ChatContextCoordinator contexts;
@@ -85,6 +90,7 @@ class ModelTurnRunnerFactory {
     runs: runs,
     requests: requests,
     keys: keys,
+    credentials: credentials,
     buildProvider: buildProvider,
     retryPolicy: retryPolicy,
     contexts: contexts,
@@ -103,11 +109,13 @@ class ModelTurnRunner {
     required ConversationRepository conversations,
     required this._runs,
     required this._requests,
-    required this._keys,
+    required SecureKeyStorage keys,
+    ProviderCredentialResolver? credentials,
     required this._buildProvider,
     required this._retryPolicy,
     required this._contexts,
-  }) : _repository = conversations;
+  }) : _repository = conversations,
+       _credentials = credentials ?? ProviderCredentialResolver(keys);
 
   AgentRun _run;
   final ChatModelSelection _selection;
@@ -124,7 +132,7 @@ class ModelTurnRunner {
   final ConversationRepository _repository;
   final AgentRunRepository _runs;
   final ModelRequestRepository _requests;
-  final SecureKeyStorage _keys;
+  final ProviderCredentialResolver _credentials;
   final AiProvider Function(ProviderProfile, String) _buildProvider;
   final ModelRetryPolicy _retryPolicy;
   final ChatContextCoordinator _contexts;
@@ -240,7 +248,7 @@ class ModelTurnRunner {
     ChatRequest request, {
     required String? parentId,
     required ContextMeasurement? inputMeasurement,
-    required String apiKey,
+    required ProviderRuntimeCredentials credentials,
   }) async {
     final run = _run;
     final repository = _repository;
@@ -370,7 +378,10 @@ class ModelTurnRunner {
         return await _failAttempt(
           assistantMessage: assistantMessage,
           parts: interruptedParts,
-          errorText: failure.displayMessage(apiKey: apiKey),
+          errorText: failure.displayMessage(
+            apiKey: credentials.apiKey,
+            extraSecrets: credentials.redactionSecrets,
+          ),
         );
       }
 
@@ -514,15 +525,19 @@ class ModelTurnRunner {
   }
 
   /// 重试当前模型轮：请求上下文固定，先保存失败尝试再退避，不重放工具。
+  /// 多 API Key 场景下若遇到鉴权/限流/配额错误且存在未尝试的备用密钥，立即切换下一把密钥重试。
   Future<StreamedTurn> _requestWithRetry(
     ChatModelSelection selection,
     List<ResolvedMessage> messages, {
     required String? parentId,
   }) async {
-    final apiKey = selection.profile.requiresKey
-        ? await _keys.read(selection.profile.id) ?? ''
-        : '';
-    final provider = _buildProvider(selection.profile, apiKey);
+    final failedKeyIds = <String>{};
+    var credentials = await _credentials.resolve(selection.profile);
+    var provider = buildAiProviderWithCredentials(
+      _buildProvider,
+      selection.profile,
+      credentials,
+    );
     // 模型参数来自该模型的配置；未设置时不下发，由服务端默认决定。
     final modelConfig = selection.profile.models
         .where((model) => model.id == selection.model)
@@ -581,7 +596,9 @@ class ModelTurnRunner {
               ? selection.effort
               : ReasoningEffort.off,
           temperature: modelConfig?.temperature,
+          topP: modelConfig?.topP,
           maxOutputTokens: modelConfig?.maxOutputTokens,
+          extraBody: modelConfig?.extraBody,
         );
 
     final policy = _retryPolicy;
@@ -599,12 +616,16 @@ class ModelTurnRunner {
         request,
         parentId: attemptParentId,
         inputMeasurement: context.measurement,
-        apiKey: apiKey,
+        credentials: credentials,
       );
       if (isCancelled || turn.cancelled) return turn;
       final error = _streamError;
       if (error == null) return turn;
       attemptParentId = _turnTailId ?? turn.messageId;
+      final safeErrorText = error.displayMessage(
+        apiKey: credentials.apiKey,
+        extraSecrets: credentials.redactionSecrets,
+      );
       if (error.category == ProviderErrorCategory.contextLimit &&
           !recoveredContext) {
         recoveredContext = true;
@@ -628,12 +649,61 @@ class ModelTurnRunner {
               maxRetries: policy.maxRetries,
               delay: Duration.zero,
               phase: ModelRetryPhase.requesting,
-              message: error.displayMessage(apiKey: apiKey),
+              message: safeErrorText,
             ),
           ),
         );
         continue;
       }
+
+      // 多 API Key 场景下鉴权/限流/配额失败时立即切到下一把未尝试的备用 Key。
+      final isKeyFailoverError =
+          error.category == ProviderErrorCategory.auth ||
+          error.category == ProviderErrorCategory.rateLimit ||
+          error.category == ProviderErrorCategory.quota;
+      if (isKeyFailoverError && credentials.apiKeyId != null) {
+        failedKeyIds.add(credentials.apiKeyId!);
+        if (_credentials.hasFallbackKey(selection.profile, failedKeyIds)) {
+          final nextCredentials = await _credentials.resolve(
+            selection.profile,
+            excludeApiKeyIds: failedKeyIds,
+          );
+          if (nextCredentials.apiKeyId != null &&
+              nextCredentials.apiKey.isNotEmpty) {
+            credentials = nextCredentials;
+            provider = buildAiProviderWithCredentials(
+              _buildProvider,
+              selection.profile,
+              credentials,
+            );
+            _observe(
+              ChatRetryChanged(
+                _run.id,
+                _run.conversationId,
+                ModelRetryState(
+                  attempt: failedKeyIds.length,
+                  maxRetries:
+                      selection.profile.gatewayConfig.enabledApiKeys.length,
+                  delay: Duration.zero,
+                  phase: ModelRetryPhase.requesting,
+                  message: safeErrorText,
+                ),
+              ),
+            );
+            _execution.updateActivity(
+              _run.id,
+              _execution
+                  .activityFor(_run.id)
+                  .copyWith(
+                    phase: TaskPanelPhase.waitingModel,
+                    status: '正在切换备用密钥重试',
+                  ),
+            );
+            continue;
+          }
+        }
+      }
+
       final retry = retries + 1;
       final delay = policy.delayFor(error, retry);
       if (delay == null) return turn;
@@ -648,7 +718,7 @@ class ModelTurnRunner {
               maxRetries: policy.maxRetries,
               delay: delay,
               retryAt: DateTime.now().add(delay),
-              message: error.displayMessage(apiKey: apiKey),
+              message: safeErrorText,
             ),
           ),
         );
@@ -680,7 +750,7 @@ class ModelTurnRunner {
             maxRetries: policy.maxRetries,
             delay: delay,
             phase: ModelRetryPhase.requesting,
-            message: error.displayMessage(apiKey: apiKey),
+            message: safeErrorText,
           ),
         ),
       );

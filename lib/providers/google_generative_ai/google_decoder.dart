@@ -7,6 +7,7 @@ import 'dart:convert';
 import '../../data/models/chat_chunk.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/chat_request.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../attachment_encoder.dart';
 import '../tool_result_images.dart';
@@ -65,7 +66,7 @@ Future<Map<String, dynamic>> buildGooglePayload(
   }
 
   final system = _systemText(request);
-  return {
+  final payload = <String, dynamic>{
     'contents': contents,
     if (system.isNotEmpty)
       'systemInstruction': {
@@ -86,6 +87,7 @@ Future<Map<String, dynamic>> buildGooglePayload(
           },
         },
       if (request.temperature != null) 'temperature': request.temperature,
+      if (request.topP != null) 'topP': request.topP,
       if (request.maxOutputTokens != null)
         'maxOutputTokens': request.maxOutputTokens,
     },
@@ -104,6 +106,7 @@ Future<Map<String, dynamic>> buildGooglePayload(
         },
       ],
   };
+  return mergeExtraBody(payload, request.extraBody);
 }
 
 // Gemini 3+ 支持 functionResponse.parts；2.x 和无法识别的别名保留

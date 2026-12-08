@@ -1,33 +1,56 @@
 import 'dart:convert';
 
-/// models.dev 目录的本地瘦身表示：只承载 `limit.context` / `limit.output`，
-/// 用于上下文窗口与输出预留的自动解析。数据来自社区维护的 models.dev，
-/// 准确性以服务商实际行为为准；用户手填值始终优先。
+import 'model_cost.dart';
+
+/// models.dev 目录的本地瘦身表示：承载 `limit.context` / `limit.output`
+/// 与 `cost` 单价元数据，用于上下文窗口、输出预留与参考费用估算。
+/// 数据来自社区维护的 models.dev，准确性以服务商实际行为为准；用户手填值始终优先。
 int? _positiveInt(Object? value) {
   if (value is! num || !value.isFinite || value <= 0) return null;
   final parsed = value.toInt();
   return parsed > 0 ? parsed : null;
 }
 
-/// 单个模型的目录上限；字段为空表示 models.dev 未提供该项。
+/// 单个模型的目录上限与单价；字段为空表示 models.dev 未提供该项。
 class ModelCatalogEntry {
-  const ModelCatalogEntry({this.contextWindow, this.maxOutputTokens});
+  const ModelCatalogEntry({
+    this.contextWindow,
+    this.maxOutputTokens,
+    this.cost,
+  });
 
   final int? contextWindow;
   final int? maxOutputTokens;
+  final ModelCostSpec? cost;
 
-  bool get isEmpty => contextWindow == null && maxOutputTokens == null;
+  bool get isEmpty =>
+      contextWindow == null && maxOutputTokens == null && cost == null;
 
   Map<String, dynamic> toJson() => {
     if (contextWindow != null) 'c': contextWindow,
     if (maxOutputTokens != null) 'o': maxOutputTokens,
+    if (cost != null) 'p': cost!.toJson(),
   };
 
   factory ModelCatalogEntry.fromJson(Map<String, dynamic> json) =>
       ModelCatalogEntry(
         contextWindow: _positiveInt(json['c']),
         maxOutputTokens: _positiveInt(json['o']),
+        cost: ModelCostSpec.tryFromJson(json['p']),
       );
+}
+
+/// 命中目录单价时的定位信息。
+class ModelCatalogCostMatch {
+  const ModelCatalogCostMatch({
+    required this.providerId,
+    required this.modelId,
+    required this.cost,
+  });
+
+  final String providerId;
+  final String modelId;
+  final ModelCostSpec cost;
 }
 
 /// 生效上下文窗口的来源。
@@ -81,8 +104,8 @@ class ModelCatalog {
     'vercel-ai-gateway': 'vercel',
   };
 
-  // 全量目录不复用旧白名单目录的 ETag，避免 304 永久保留缺失条目。
-  static const _envelopeVersion = 2;
+  // 版本 3 新增 cost 单价元数据，不复用旧版无价缓存与 ETag。
+  static const _envelopeVersion = 3;
 
   int get modelCount =>
       providers.values.fold(0, (sum, models) => sum + models.length);
@@ -91,6 +114,40 @@ class ModelCatalog {
   /// 精确 id 优先于命名空间末段互配；同级优先已选预设，再按模型 id、
   /// 服务商 id 排序，避免目录返回顺序影响预算。不改写请求中的模型 id。
   ModelCatalogEntry? lookup(String presetId, String modelId) {
+    return _match(presetId, modelId)?.entry;
+  }
+
+  /// 查找可用于费用估算的目录单价：优先 `responseModelId`，其次 `requestedModelId`。
+  /// 仅在包含有效 `cost` 的条目里按与 [lookup] 一致的确定性顺序排序。
+  ModelCatalogCostMatch? lookupCostMatch({
+    required String presetId,
+    required String requestedModelId,
+    String? responseModelId,
+  }) {
+    if (responseModelId != null && responseModelId.trim().isNotEmpty) {
+      final hit = _match(presetId, responseModelId, requireCost: true);
+      if (hit != null) {
+        return ModelCatalogCostMatch(
+          providerId: hit.providerId,
+          modelId: hit.modelId,
+          cost: hit.entry.cost!,
+        );
+      }
+    }
+    final hit = _match(presetId, requestedModelId, requireCost: true);
+    if (hit == null) return null;
+    return ModelCatalogCostMatch(
+      providerId: hit.providerId,
+      modelId: hit.modelId,
+      cost: hit.entry.cost!,
+    );
+  }
+
+  ({String providerId, String modelId, ModelCatalogEntry entry})? _match(
+    String presetId,
+    String modelId, {
+    bool requireCost = false,
+  }) {
     final id = modelId.trim();
     final segment = id.split('/').last;
     if (segment.isEmpty) return null;
@@ -101,6 +158,7 @@ class ModelCatalog {
     String? matchedProvider;
     for (final MapEntry(key: providerId, value: models) in providers.entries) {
       for (final MapEntry(:key, :value) in models.entries) {
+        if (requireCost && value.cost == null) continue;
         if (key != id && key.split('/').last != segment) continue;
         final rank =
             (key == id ? 0 : 2) + (providerId == preferredProvider ? 0 : 1);
@@ -117,10 +175,11 @@ class ModelCatalog {
         }
       }
     }
-    return matched;
+    if (matched == null) return null;
+    return (providerId: matchedProvider!, modelId: matchedKey!, entry: matched);
   }
 
-  /// 完整的 models.dev api.json → 瘦身目录；保留所有服务商的有效模型上限。
+  /// 完整的 models.dev api.json → 瘦身目录；保留所有服务商的有效模型上限与单价。
   /// 生成脚本与运行期刷新共用，避免两套精简逻辑。
   static ModelCatalog slimFromModelsDevJson(
     Map<String, dynamic> apiJson, {
@@ -138,6 +197,7 @@ class ModelCatalog {
         final entry = ModelCatalogEntry(
           contextWindow: limit is Map ? _positiveInt(limit['context']) : null,
           maxOutputTokens: limit is Map ? _positiveInt(limit['output']) : null,
+          cost: ModelCostSpec.fromModelsDevJson(value['cost']),
         );
         if (!entry.isEmpty) slimmed[key] = entry;
       }

@@ -5,10 +5,12 @@ import '../../data/models/api_protocol.dart';
 import '../../data/models/chat_chunk.dart';
 import '../../data/models/chat_request.dart';
 import '../../data/models/profile_model.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/provider_profile.dart';
 import '../ai_provider.dart';
 import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
+import '../provider_headers.dart';
 import '../sse_transport.dart';
 import 'responses_decoder.dart';
 
@@ -17,27 +19,38 @@ class OpenAiResponsesProvider implements AiProvider {
   factory OpenAiResponsesProvider({
     required ProviderProfile profile,
     required String apiKey,
+    Map<String, String> customHeaders = const {},
+    ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
     Dio? dio,
   }) {
     return OpenAiResponsesProvider._(
       profile,
       apiKey,
-      dio ?? createAppDio(baseUrl: profile.baseUrl),
+      customHeaders,
+      dio ?? createAppDio(baseUrl: profile.baseUrl, proxy: proxy),
     );
   }
 
-  OpenAiResponsesProvider._(this._profile, this._apiKey, this._dio);
+  OpenAiResponsesProvider._(
+    this._profile,
+    this._apiKey,
+    this._customHeaders,
+    this._dio,
+  );
 
   final ProviderProfile _profile;
   final String _apiKey;
+  final Map<String, String> _customHeaders;
   final Dio _dio;
 
   @override
   ApiProtocol get protocol => ApiProtocol.openaiResponses;
 
-  /// 免 Key 服务商不发送鉴权头。
-  Map<String, String> get _headers =>
-      _profile.requiresKey ? {'Authorization': 'Bearer $_apiKey'} : const {};
+  /// 免 Key 服务商不发送鉴权头；自定义加密头按大小写不敏感合并。
+  Map<String, String> get _headers => mergeProviderHeaders(
+    _profile.requiresKey ? {'Authorization': 'Bearer $_apiKey'} : const {},
+    _customHeaders,
+  );
 
   @override
   Stream<ChatChunk> streamChat(ChatRequest request) async* {

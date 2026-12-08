@@ -11,7 +11,9 @@ import '../../../data/repositories/agent_context_repository.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../providers/ai_provider.dart';
+import '../../../providers/provider_factory.dart';
 import '../../tools/tool.dart';
 import '../chat_model_selection.dart';
 import '../runtime/chat_run_factory.dart';
@@ -30,12 +32,14 @@ class ChatContextCoordinator {
     required this.requests,
     required this.keys,
     required this.buildProvider,
+    this.credentials,
   });
   final ConversationRepository conversations;
   final AgentRunRepository runs;
   final AgentContextRepository summaries;
   final ModelRequestRepository requests;
   final SecureKeyStorage keys;
+  final ProviderCredentialResolver? credentials;
   final AiProvider Function(ProviderProfile, String) buildProvider;
 
   Future<Map<String, Attachment>> attachments(String conversationId) async => {
@@ -111,7 +115,9 @@ class ChatContextCoordinator {
             ? selection.effort
             : ReasoningEffort.off,
         temperature: configuration.modelSelection.temperature,
+        topP: configuration.modelSelection.topP,
         maxOutputTokens: configuration.modelSelection.maxOutputTokens,
+        extraBody: configuration.modelSelection.extraBody,
       ),
     );
   }
@@ -155,13 +161,12 @@ class ChatContextCoordinator {
     PreparedContext prepared,
     RunCancellation cancellation,
   ) async {
-    final key = prepared.profile.requiresKey
-        ? await keys.read(prepared.profile.id) ?? ''
-        : '';
+    final resolver = credentials ?? ProviderCredentialResolver(keys);
+    final resolved = await resolver.resolve(prepared.profile);
     return _preparedBuild(
       prepared,
       cancellation,
-      buildProvider(prepared.profile, key),
+      buildAiProviderWithCredentials(buildProvider, prepared.profile, resolved),
       measureOnly: false,
     );
   }
@@ -199,7 +204,9 @@ class ChatContextCoordinator {
             ? config.modelSelection.reasoningEffort
             : ReasoningEffort.off,
         temperature: config.modelSelection.temperature,
+        topP: config.modelSelection.topP,
         maxOutputTokens: config.modelSelection.maxOutputTokens,
+        extraBody: config.modelSelection.extraBody,
       ),
       cancellation: cancellation,
       protectedIds: {

@@ -7,6 +7,7 @@ import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/mcp_server_repository.dart';
 import '../../data/repositories/memory_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
+import '../../data/repositories/provider_credential_resolver.dart';
 import '../../data/repositories/skill_repository.dart';
 import '../../data/repositories/tool_call_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
@@ -210,6 +211,7 @@ Future<ChatContextCoordinator> chatContextCoordinator(Ref ref) async {
     summaries: await ref.watch(agentContextRepositoryProvider.future),
     requests: await ref.watch(modelRequestRepositoryProvider.future),
     keys: ref.watch(secureKeyStorageProvider),
+    credentials: ref.watch(providerCredentialResolverProvider),
     buildProvider: ref.watch(aiProviderFactoryProvider),
   );
 }
@@ -221,6 +223,7 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
     runs: await ref.watch(agentRunRepositoryProvider.future),
     requests: await ref.watch(modelRequestRepositoryProvider.future),
     keys: ref.watch(secureKeyStorageProvider),
+    credentials: ref.watch(providerCredentialResolverProvider),
     buildProvider: ref.watch(aiProviderFactoryProvider),
     retryPolicy: ref.watch(modelRetryPolicyProvider),
     contexts: await ref.watch(chatContextCoordinatorProvider.future),
@@ -234,6 +237,7 @@ Future<ConversationTitleGenerator?> conversationTitleGenerator(Ref ref) async {
     conversations: await ref.watch(conversationRepositoryProvider.future),
     requests: await ref.watch(modelRequestRepositoryProvider.future),
     keys: ref.watch(secureKeyStorageProvider),
+    credentials: ref.watch(providerCredentialResolverProvider),
     buildProvider: ref.watch(aiProviderFactoryProvider),
   );
 }

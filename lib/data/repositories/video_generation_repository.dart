@@ -34,8 +34,8 @@ class VideoGenerationRepository extends MediaGenerationRepository {
       video: protocol,
     );
     if (base == null) throw const OperationFailure('视频服务商地址无效');
-    final key = await profileKey(provider);
-    if (provider.requiresKey && (key == null || key.trim().isEmpty)) {
+    final credentials = await profileCredentials(provider);
+    if (provider.requiresKey && credentials.apiKey.trim().isEmpty) {
       throw const OperationFailure('视频服务商尚未配置 API Key');
     }
     return _client.listModels(
@@ -45,7 +45,9 @@ class VideoGenerationRepository extends MediaGenerationRepository {
             : 'models',
       ),
       protocol: protocol,
-      apiKey: key,
+      apiKey: provider.requiresKey ? credentials.apiKey : null,
+      customHeaders: credentials.customHeaders,
+      proxy: credentials.proxy,
       cancellation: cancellation,
     );
   }
@@ -59,12 +61,14 @@ class VideoGenerationRepository extends MediaGenerationRepository {
     required void Function() checkCancellation,
     void Function(String)? onProgress,
   }) async {
-    final key = await readApiKey(binding);
+    final credentials = await readCredentials(binding);
     checkCancellation();
     await _client.generate(
       endpoint: binding.endpoint,
       protocol: binding.video!.protocol,
-      apiKey: key,
+      apiKey: binding.requiresKey ? credentials.apiKey : null,
+      customHeaders: credentials.customHeaders,
+      proxy: credentials.proxy,
       modelId: binding.target.modelId,
       prompt: prompt,
       parameters: parameters,

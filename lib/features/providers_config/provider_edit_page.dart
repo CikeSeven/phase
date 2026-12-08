@@ -24,10 +24,15 @@ import '../../../data/models/provider_profile.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/presets/provider_preset.dart';
 import '../../../providers/provider_factory.dart';
+import 'provider_api_keys_sheet.dart';
 import 'provider_form_sections.dart';
+import 'provider_gateway_draft.dart';
+import 'provider_gateway_section.dart';
+import 'provider_headers_sheet.dart';
 import 'provider_model_dialog.dart';
 import 'provider_model_editor.dart';
 import 'provider_preset_sheet.dart';
+import 'provider_proxy_dialog.dart';
 
 /// 服务商配置编辑页：新增确认后创建，已有配置的有效修改自动保存并支持显式保存。
 class ProviderEditPage extends ConsumerStatefulWidget {
@@ -53,6 +58,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
   String _presetId = 'custom';
   ApiProtocol _protocol = ApiProtocol.openaiCompletions;
   OpenAiCompat? _compatOverrides;
+  final ProviderGatewayDraft _gatewayDraft = ProviderGatewayDraft();
   List<ProfileModel> _models = const [];
   String? _defaultModel;
   bool _apiKeyVisible = false;
@@ -129,6 +135,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
         _presetId = profile.presetId;
         _protocol = profile.protocol;
         _compatOverrides = profile.compatOverrides;
+        _gatewayDraft.load(profile.gatewayConfig);
         final models = List.of(profile.models);
         final fallback = profile.defaultModel;
         if (fallback != null &&
@@ -254,29 +261,59 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: ProviderFormSections(
-                        preset: _preset,
-                        protocol: _protocol,
-                        nameController: _nameController,
-                        baseUrlController: _baseUrlController,
-                        apiKeyController: _apiKeyController,
-                        baseUrlFieldKey: _baseUrlFieldKey,
-                        apiKeyVisible: _apiKeyVisible,
-                        hasSavedKey: _savedApiKey?.isNotEmpty ?? false,
-                        hasCompatOverrides: _compatOverrides != null,
-                        enabled: !_busy,
-                        testing: _testing,
-                        testedModelCount: _testedModelCount,
-                        testError: _testError,
-                        onChoosePreset: _choosePreset,
-                        onProtocolChanged: _changeProtocol,
-                        onConnectionChanged: () {
-                          setState(_invalidateTest);
-                          _scheduleAutoSave(debounce: true);
-                        },
-                        onToggleKeyVisibility: () =>
-                            setState(() => _apiKeyVisible = !_apiKeyVisible),
-                        onTest: _testConnection,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ProviderFormSections(
+                            preset: _preset,
+                            protocol: _protocol,
+                            nameController: _nameController,
+                            baseUrlController: _baseUrlController,
+                            apiKeyController: _apiKeyController,
+                            baseUrlFieldKey: _baseUrlFieldKey,
+                            apiKeyVisible: _apiKeyVisible,
+                            hasSavedKey: _savedApiKey?.isNotEmpty ?? false,
+                            hasCompatOverrides: _compatOverrides != null,
+                            enabled: !_busy,
+                            testing: _testing,
+                            testedModelCount: _testedModelCount,
+                            testError: _testError,
+                            onChoosePreset: _choosePreset,
+                            onProtocolChanged: _changeProtocol,
+                            onConnectionChanged: () {
+                              setState(_invalidateTest);
+                              _scheduleAutoSave(debounce: true);
+                            },
+                            onToggleKeyVisibility: () => setState(
+                              () => _apiKeyVisible = !_apiKeyVisible,
+                            ),
+                            onTest: _testConnection,
+                          ),
+                          ProviderGatewaySection(
+                            protocol: _protocol,
+                            requiresApiKey: _preset.requiresApiKey,
+                            gatewayConfig: _gatewayDraft.config,
+                            enabled: !_busy,
+                            onEditApiKeys: _editApiKeys,
+                            onEditProxy: _editProxy,
+                            onEditHeaders: _editHeaders,
+                            onAnthropicCacheChanged: (retention) {
+                              if (_busy ||
+                                  retention ==
+                                      _gatewayDraft
+                                          .config
+                                          .anthropicCacheRetention) {
+                                return;
+                              }
+                              setState(() {
+                                _gatewayDraft.setAnthropicCacheRetention(
+                                  retention,
+                                );
+                              });
+                              _scheduleAutoSave();
+                            },
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -447,6 +484,67 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     _scheduleAutoSave();
   }
 
+  Future<void> _editApiKeys() async {
+    final enteredLegacy = _apiKeyController.text.trim();
+    final legacyKey = enteredLegacy.isNotEmpty ? enteredLegacy : _savedApiKey;
+    final result = await _showEditorModal(
+      () => showAppOptionSheet<ProviderApiKeysDraftResult>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (_) => ProviderApiKeysSheet(
+          initialKeys: _gatewayDraft.config.apiKeys,
+          initialActiveKeyId: _gatewayDraft.config.activeApiKeyId,
+          initialRotationMode: _gatewayDraft.config.apiKeyRotationMode,
+          initialPendingSecrets: _gatewayDraft.pendingApiKeySecrets,
+          legacyApiKey: legacyKey,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _gatewayDraft.applyApiKeys(result);
+      _invalidateTest();
+    });
+    _scheduleAutoSave();
+  }
+
+  Future<void> _editHeaders() async {
+    final result = await _showEditorModal(
+      () => showAppOptionSheet<ProviderHeadersDraftResult>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (_) => ProviderHeadersSheet(
+          initialHeaders: _gatewayDraft.config.customHeaders,
+          initialPendingSecrets: _gatewayDraft.pendingHeaderSecrets,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _gatewayDraft.applyHeaders(result);
+      _invalidateTest();
+    });
+    _scheduleAutoSave();
+  }
+
+  Future<void> _editProxy() async {
+    final result = await _showEditorModal(
+      () => showAppDialog<ProviderProxyDraftResult>(
+        context: context,
+        builder: (_) => ProviderProxyDialog(
+          initialConfig: _gatewayDraft.config.proxy,
+          initialPendingCredentials: _gatewayDraft.pendingProxyCredentials,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _gatewayDraft.applyProxy(result);
+      _invalidateTest();
+    });
+    _scheduleAutoSave();
+  }
+
   Future<void> _testConnection() async {
     if (_busy || _testing || _loading || _loadError != null) return;
     if (!_baseUrlFieldKey.currentState!.validate()) {
@@ -462,19 +560,30 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       requiresKey: _preset.requiresApiKey,
       presetId: _presetId,
       compatOverrides: _compatOverrides,
+      gatewayConfig: _gatewayDraft.config,
       createdAt: DateTime.now(),
     );
-    final enteredKey = _apiKeyController.text.trim();
-    final apiKey = _preset.requiresApiKey
-        ? (enteredKey.isEmpty ? _savedApiKey ?? '' : enteredKey)
-        : '';
     setState(() {
       _testing = true;
       _testedModelCount = null;
       _testError = null;
     });
     try {
-      final provider = ref.read(aiProviderFactoryProvider)(profile, apiKey);
+      final credentials = await _gatewayDraft.buildTestCredentials(
+        profile: profile,
+        isEditing: _editing,
+        enteredLegacyKey: _apiKeyController.text.trim(),
+        savedLegacyKey: _savedApiKey,
+        cachedRepository: _repository,
+        loadRepository: () =>
+            ref.read(providerProfileRepositoryProvider.future),
+      );
+      if (!mounted || requestId != _testRequestId) return;
+      final provider = buildAiProviderWithCredentials(
+        ref.read(aiProviderFactoryProvider),
+        profile,
+        credentials,
+      );
       final fetched = await provider.listModels();
       if (!mounted || requestId != _testRequestId) return;
       final ids = fetched
@@ -519,8 +628,22 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     models: List.of(_models),
     defaultModel: _defaultModel,
     compatOverrides: _compatOverrides,
+    gatewayConfig: _gatewayDraft.config,
     createdAt: _createdAt ??= DateTime.now(),
   );
+
+  Future<void> _saveProfileAndSecrets(
+    ProviderProfileRepository repository,
+    ProviderProfile profile,
+    String legacyApiKey,
+  ) async {
+    _savedApiKey = await _gatewayDraft.saveProfileAndSecrets(
+      repository: repository,
+      profile: profile,
+      legacyApiKey: legacyApiKey,
+      savedLegacyKey: _savedApiKey,
+    );
+  }
 
   void _scheduleAutoSave({bool debounce = false}) {
     if (!_editing || _loading || _loadError != null || _deletePending) return;
@@ -567,13 +690,11 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
         if (pending == null) break;
         _pendingSave = null;
         try {
-          await _repository!.saveProfile(pending.profile);
-          if (pending.profile.requiresKey &&
-              pending.apiKey.isNotEmpty &&
-              pending.apiKey != _savedApiKey) {
-            await _repository!.writeApiKey(pending.profile.id, pending.apiKey);
-            _savedApiKey = pending.apiKey;
-          }
+          await _saveProfileAndSecrets(
+            _repository!,
+            pending.profile,
+            pending.apiKey,
+          );
           if (pending.revision == _revision) {
             _dirty = false;
             _saveError = null;
@@ -686,10 +807,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       final repository = await ref.read(
         providerProfileRepositoryProvider.future,
       );
-      final profile = await repository.saveProfile(draft);
-      if (profile.requiresKey && apiKey.isNotEmpty) {
-        await repository.writeApiKey(profile.id, apiKey);
-      }
+      await _saveProfileAndSecrets(repository, draft, apiKey);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(buildAppSnackBar(content: const Text('已保存服务商配置')));

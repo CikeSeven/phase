@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'api_protocol.dart';
 import 'openai_compat.dart';
 import 'profile_model.dart';
+import 'provider_gateway.dart';
 
-/// 一个服务商配置；API Key 不在本模型中，按 [id] 交给 SecureKeyStorage。
+/// 一个服务商配置；API Key 与敏感头/代理凭据不在本模型中，
+/// 按 [id] 或槽位引用交给 SecureKeyStorage。
 ///
 /// [protocol] 由用户明确选择，创建后不因域名、模型名或请求失败自动切换。
 class ProviderProfile {
@@ -18,6 +20,7 @@ class ProviderProfile {
     this.models = const [],
     this.defaultModel,
     this.compatOverrides,
+    this.gatewayConfig = const ProviderGatewayConfig(),
     required this.createdAt,
   });
 
@@ -44,6 +47,9 @@ class ProviderProfile {
   /// OpenAI 兼容协议的差异声明；null 时用 [OpenAiCompat] 的默认值。
   final OpenAiCompat? compatOverrides;
 
+  /// 网关扩展配置（非敏感元数据与安全存储引用：代理、自定义头、多 Key 策略、缓存策略）。
+  final ProviderGatewayConfig gatewayConfig;
+
   final DateTime createdAt;
 
   List<ProfileModel> get enabledModels => [
@@ -60,6 +66,7 @@ class ProviderProfile {
     List<ProfileModel>? models,
     String? defaultModel,
     OpenAiCompat? compatOverrides,
+    ProviderGatewayConfig? gatewayConfig,
   }) {
     return ProviderProfile(
       id: id,
@@ -71,6 +78,7 @@ class ProviderProfile {
       models: models ?? this.models,
       defaultModel: defaultModel ?? this.defaultModel,
       compatOverrides: compatOverrides ?? this.compatOverrides,
+      gatewayConfig: gatewayConfig ?? this.gatewayConfig,
       createdAt: createdAt,
     );
   }

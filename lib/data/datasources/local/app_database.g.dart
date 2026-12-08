@@ -102,6 +102,18 @@ class $ProviderProfilesTable extends ProviderProfiles
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _gatewayConfigJsonMeta = const VerificationMeta(
+    'gatewayConfigJson',
+  );
+  @override
+  late final GeneratedColumn<String> gatewayConfigJson =
+      GeneratedColumn<String>(
+        'gateway_config_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -123,6 +135,7 @@ class $ProviderProfilesTable extends ProviderProfiles
     presetId,
     defaultModel,
     compatJson,
+    gatewayConfigJson,
     createdAt,
   ];
   @override
@@ -196,6 +209,15 @@ class $ProviderProfilesTable extends ProviderProfiles
         compatJson.isAcceptableOrUnknown(data['compat_json']!, _compatJsonMeta),
       );
     }
+    if (data.containsKey('gateway_config_json')) {
+      context.handle(
+        _gatewayConfigJsonMeta,
+        gatewayConfigJson.isAcceptableOrUnknown(
+          data['gateway_config_json']!,
+          _gatewayConfigJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -245,6 +267,10 @@ class $ProviderProfilesTable extends ProviderProfiles
         DriftSqlType.string,
         data['${effectivePrefix}compat_json'],
       ),
+      gatewayConfigJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}gateway_config_json'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -274,6 +300,9 @@ class ProviderProfileRow extends DataClass
 
   /// OpenAI 兼容协议的差异声明（OpenAiCompat JSON）。
   final String? compatJson;
+
+  /// 服务商级网关非敏感配置（代理、缓存策略、自定义头与多 Key 元数据/槽位引用 JSON）。
+  final String? gatewayConfigJson;
   final DateTime createdAt;
   const ProviderProfileRow({
     required this.id,
@@ -284,6 +313,7 @@ class ProviderProfileRow extends DataClass
     required this.presetId,
     this.defaultModel,
     this.compatJson,
+    this.gatewayConfigJson,
     required this.createdAt,
   });
   @override
@@ -300,6 +330,9 @@ class ProviderProfileRow extends DataClass
     }
     if (!nullToAbsent || compatJson != null) {
       map['compat_json'] = Variable<String>(compatJson);
+    }
+    if (!nullToAbsent || gatewayConfigJson != null) {
+      map['gateway_config_json'] = Variable<String>(gatewayConfigJson);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
@@ -319,6 +352,9 @@ class ProviderProfileRow extends DataClass
       compatJson: compatJson == null && nullToAbsent
           ? const Value.absent()
           : Value(compatJson),
+      gatewayConfigJson: gatewayConfigJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(gatewayConfigJson),
       createdAt: Value(createdAt),
     );
   }
@@ -337,6 +373,9 @@ class ProviderProfileRow extends DataClass
       presetId: serializer.fromJson<String>(json['presetId']),
       defaultModel: serializer.fromJson<String?>(json['defaultModel']),
       compatJson: serializer.fromJson<String?>(json['compatJson']),
+      gatewayConfigJson: serializer.fromJson<String?>(
+        json['gatewayConfigJson'],
+      ),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -352,6 +391,7 @@ class ProviderProfileRow extends DataClass
       'presetId': serializer.toJson<String>(presetId),
       'defaultModel': serializer.toJson<String?>(defaultModel),
       'compatJson': serializer.toJson<String?>(compatJson),
+      'gatewayConfigJson': serializer.toJson<String?>(gatewayConfigJson),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -365,6 +405,7 @@ class ProviderProfileRow extends DataClass
     String? presetId,
     Value<String?> defaultModel = const Value.absent(),
     Value<String?> compatJson = const Value.absent(),
+    Value<String?> gatewayConfigJson = const Value.absent(),
     DateTime? createdAt,
   }) => ProviderProfileRow(
     id: id ?? this.id,
@@ -375,6 +416,9 @@ class ProviderProfileRow extends DataClass
     presetId: presetId ?? this.presetId,
     defaultModel: defaultModel.present ? defaultModel.value : this.defaultModel,
     compatJson: compatJson.present ? compatJson.value : this.compatJson,
+    gatewayConfigJson: gatewayConfigJson.present
+        ? gatewayConfigJson.value
+        : this.gatewayConfigJson,
     createdAt: createdAt ?? this.createdAt,
   );
   ProviderProfileRow copyWithCompanion(ProviderProfilesCompanion data) {
@@ -393,6 +437,9 @@ class ProviderProfileRow extends DataClass
       compatJson: data.compatJson.present
           ? data.compatJson.value
           : this.compatJson,
+      gatewayConfigJson: data.gatewayConfigJson.present
+          ? data.gatewayConfigJson.value
+          : this.gatewayConfigJson,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -408,6 +455,7 @@ class ProviderProfileRow extends DataClass
           ..write('presetId: $presetId, ')
           ..write('defaultModel: $defaultModel, ')
           ..write('compatJson: $compatJson, ')
+          ..write('gatewayConfigJson: $gatewayConfigJson, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -423,6 +471,7 @@ class ProviderProfileRow extends DataClass
     presetId,
     defaultModel,
     compatJson,
+    gatewayConfigJson,
     createdAt,
   );
   @override
@@ -437,6 +486,7 @@ class ProviderProfileRow extends DataClass
           other.presetId == this.presetId &&
           other.defaultModel == this.defaultModel &&
           other.compatJson == this.compatJson &&
+          other.gatewayConfigJson == this.gatewayConfigJson &&
           other.createdAt == this.createdAt);
 }
 
@@ -449,6 +499,7 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
   final Value<String> presetId;
   final Value<String?> defaultModel;
   final Value<String?> compatJson;
+  final Value<String?> gatewayConfigJson;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const ProviderProfilesCompanion({
@@ -460,6 +511,7 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
     this.presetId = const Value.absent(),
     this.defaultModel = const Value.absent(),
     this.compatJson = const Value.absent(),
+    this.gatewayConfigJson = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -472,6 +524,7 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
     this.presetId = const Value.absent(),
     this.defaultModel = const Value.absent(),
     this.compatJson = const Value.absent(),
+    this.gatewayConfigJson = const Value.absent(),
     required DateTime createdAt,
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -488,6 +541,7 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
     Expression<String>? presetId,
     Expression<String>? defaultModel,
     Expression<String>? compatJson,
+    Expression<String>? gatewayConfigJson,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
   }) {
@@ -500,6 +554,7 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
       if (presetId != null) 'preset_id': presetId,
       if (defaultModel != null) 'default_model': defaultModel,
       if (compatJson != null) 'compat_json': compatJson,
+      if (gatewayConfigJson != null) 'gateway_config_json': gatewayConfigJson,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -514,6 +569,7 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
     Value<String>? presetId,
     Value<String?>? defaultModel,
     Value<String?>? compatJson,
+    Value<String?>? gatewayConfigJson,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
   }) {
@@ -526,6 +582,7 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
       presetId: presetId ?? this.presetId,
       defaultModel: defaultModel ?? this.defaultModel,
       compatJson: compatJson ?? this.compatJson,
+      gatewayConfigJson: gatewayConfigJson ?? this.gatewayConfigJson,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
     );
@@ -558,6 +615,9 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
     if (compatJson.present) {
       map['compat_json'] = Variable<String>(compatJson.value);
     }
+    if (gatewayConfigJson.present) {
+      map['gateway_config_json'] = Variable<String>(gatewayConfigJson.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -578,6 +638,7 @@ class ProviderProfilesCompanion extends UpdateCompanion<ProviderProfileRow> {
           ..write('presetId: $presetId, ')
           ..write('defaultModel: $defaultModel, ')
           ..write('compatJson: $compatJson, ')
+          ..write('gatewayConfigJson: $gatewayConfigJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -719,6 +780,26 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _topPMeta = const VerificationMeta('topP');
+  @override
+  late final GeneratedColumn<double> topP = GeneratedColumn<double>(
+    'top_p',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _extraBodyJsonMeta = const VerificationMeta(
+    'extraBodyJson',
+  );
+  @override
+  late final GeneratedColumn<String> extraBodyJson = GeneratedColumn<String>(
+    'extra_body_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     profileId,
@@ -731,6 +812,8 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
     contextWindow,
     maxOutputTokens,
     temperature,
+    topP,
+    extraBodyJson,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -829,6 +912,21 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
         ),
       );
     }
+    if (data.containsKey('top_p')) {
+      context.handle(
+        _topPMeta,
+        topP.isAcceptableOrUnknown(data['top_p']!, _topPMeta),
+      );
+    }
+    if (data.containsKey('extra_body_json')) {
+      context.handle(
+        _extraBodyJsonMeta,
+        extraBodyJson.isAcceptableOrUnknown(
+          data['extra_body_json']!,
+          _extraBodyJsonMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -878,6 +976,14 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
         DriftSqlType.double,
         data['${effectivePrefix}temperature'],
       ),
+      topP: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}top_p'],
+      ),
+      extraBodyJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}extra_body_json'],
+      ),
     );
   }
 
@@ -900,6 +1006,12 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
 
   /// 采样温度；未设置时不下发。
   final double? temperature;
+
+  /// 核采样阈值 `top_p`；未设置时不下发。
+  final double? topP;
+
+  /// 透传扩展参数（JSON 对象）；未设置时不下发。
+  final String? extraBodyJson;
   const ModelRow({
     required this.profileId,
     required this.modelId,
@@ -911,6 +1023,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     this.contextWindow,
     this.maxOutputTokens,
     this.temperature,
+    this.topP,
+    this.extraBodyJson,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -932,6 +1046,12 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     }
     if (!nullToAbsent || temperature != null) {
       map['temperature'] = Variable<double>(temperature);
+    }
+    if (!nullToAbsent || topP != null) {
+      map['top_p'] = Variable<double>(topP);
+    }
+    if (!nullToAbsent || extraBodyJson != null) {
+      map['extra_body_json'] = Variable<String>(extraBodyJson);
     }
     return map;
   }
@@ -956,6 +1076,10 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       temperature: temperature == null && nullToAbsent
           ? const Value.absent()
           : Value(temperature),
+      topP: topP == null && nullToAbsent ? const Value.absent() : Value(topP),
+      extraBodyJson: extraBodyJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(extraBodyJson),
     );
   }
 
@@ -975,6 +1099,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       contextWindow: serializer.fromJson<int?>(json['contextWindow']),
       maxOutputTokens: serializer.fromJson<int?>(json['maxOutputTokens']),
       temperature: serializer.fromJson<double?>(json['temperature']),
+      topP: serializer.fromJson<double?>(json['topP']),
+      extraBodyJson: serializer.fromJson<String?>(json['extraBodyJson']),
     );
   }
   @override
@@ -991,6 +1117,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       'contextWindow': serializer.toJson<int?>(contextWindow),
       'maxOutputTokens': serializer.toJson<int?>(maxOutputTokens),
       'temperature': serializer.toJson<double?>(temperature),
+      'topP': serializer.toJson<double?>(topP),
+      'extraBodyJson': serializer.toJson<String?>(extraBodyJson),
     };
   }
 
@@ -1005,6 +1133,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     Value<int?> contextWindow = const Value.absent(),
     Value<int?> maxOutputTokens = const Value.absent(),
     Value<double?> temperature = const Value.absent(),
+    Value<double?> topP = const Value.absent(),
+    Value<String?> extraBodyJson = const Value.absent(),
   }) => ModelRow(
     profileId: profileId ?? this.profileId,
     modelId: modelId ?? this.modelId,
@@ -1020,6 +1150,10 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
         ? maxOutputTokens.value
         : this.maxOutputTokens,
     temperature: temperature.present ? temperature.value : this.temperature,
+    topP: topP.present ? topP.value : this.topP,
+    extraBodyJson: extraBodyJson.present
+        ? extraBodyJson.value
+        : this.extraBodyJson,
   );
   ModelRow copyWithCompanion(ModelsCompanion data) {
     return ModelRow(
@@ -1047,6 +1181,10 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       temperature: data.temperature.present
           ? data.temperature.value
           : this.temperature,
+      topP: data.topP.present ? data.topP.value : this.topP,
+      extraBodyJson: data.extraBodyJson.present
+          ? data.extraBodyJson.value
+          : this.extraBodyJson,
     );
   }
 
@@ -1062,7 +1200,9 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
           ..write('supportsImages: $supportsImages, ')
           ..write('contextWindow: $contextWindow, ')
           ..write('maxOutputTokens: $maxOutputTokens, ')
-          ..write('temperature: $temperature')
+          ..write('temperature: $temperature, ')
+          ..write('topP: $topP, ')
+          ..write('extraBodyJson: $extraBodyJson')
           ..write(')'))
         .toString();
   }
@@ -1079,6 +1219,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     contextWindow,
     maxOutputTokens,
     temperature,
+    topP,
+    extraBodyJson,
   );
   @override
   bool operator ==(Object other) =>
@@ -1093,7 +1235,9 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
           other.supportsImages == this.supportsImages &&
           other.contextWindow == this.contextWindow &&
           other.maxOutputTokens == this.maxOutputTokens &&
-          other.temperature == this.temperature);
+          other.temperature == this.temperature &&
+          other.topP == this.topP &&
+          other.extraBodyJson == this.extraBodyJson);
 }
 
 class ModelsCompanion extends UpdateCompanion<ModelRow> {
@@ -1107,6 +1251,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
   final Value<int?> contextWindow;
   final Value<int?> maxOutputTokens;
   final Value<double?> temperature;
+  final Value<double?> topP;
+  final Value<String?> extraBodyJson;
   final Value<int> rowid;
   const ModelsCompanion({
     this.profileId = const Value.absent(),
@@ -1119,6 +1265,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     this.contextWindow = const Value.absent(),
     this.maxOutputTokens = const Value.absent(),
     this.temperature = const Value.absent(),
+    this.topP = const Value.absent(),
+    this.extraBodyJson = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ModelsCompanion.insert({
@@ -1132,6 +1280,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     this.contextWindow = const Value.absent(),
     this.maxOutputTokens = const Value.absent(),
     this.temperature = const Value.absent(),
+    this.topP = const Value.absent(),
+    this.extraBodyJson = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : profileId = Value(profileId),
        modelId = Value(modelId);
@@ -1146,6 +1296,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     Expression<int>? contextWindow,
     Expression<int>? maxOutputTokens,
     Expression<double>? temperature,
+    Expression<double>? topP,
+    Expression<String>? extraBodyJson,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1159,6 +1311,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
       if (contextWindow != null) 'context_window': contextWindow,
       if (maxOutputTokens != null) 'max_output_tokens': maxOutputTokens,
       if (temperature != null) 'temperature': temperature,
+      if (topP != null) 'top_p': topP,
+      if (extraBodyJson != null) 'extra_body_json': extraBodyJson,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1174,6 +1328,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     Value<int?>? contextWindow,
     Value<int?>? maxOutputTokens,
     Value<double?>? temperature,
+    Value<double?>? topP,
+    Value<String?>? extraBodyJson,
     Value<int>? rowid,
   }) {
     return ModelsCompanion(
@@ -1187,6 +1343,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
       contextWindow: contextWindow ?? this.contextWindow,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       temperature: temperature ?? this.temperature,
+      topP: topP ?? this.topP,
+      extraBodyJson: extraBodyJson ?? this.extraBodyJson,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1224,6 +1382,12 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     if (temperature.present) {
       map['temperature'] = Variable<double>(temperature.value);
     }
+    if (topP.present) {
+      map['top_p'] = Variable<double>(topP.value);
+    }
+    if (extraBodyJson.present) {
+      map['extra_body_json'] = Variable<String>(extraBodyJson.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1243,6 +1407,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
           ..write('contextWindow: $contextWindow, ')
           ..write('maxOutputTokens: $maxOutputTokens, ')
           ..write('temperature: $temperature, ')
+          ..write('topP: $topP, ')
+          ..write('extraBodyJson: $extraBodyJson, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -12931,6 +13097,7 @@ typedef $$ProviderProfilesTableCreateCompanionBuilder =
       Value<String> presetId,
       Value<String?> defaultModel,
       Value<String?> compatJson,
+      Value<String?> gatewayConfigJson,
       required DateTime createdAt,
       Value<int> rowid,
     });
@@ -12944,6 +13111,7 @@ typedef $$ProviderProfilesTableUpdateCompanionBuilder =
       Value<String> presetId,
       Value<String?> defaultModel,
       Value<String?> compatJson,
+      Value<String?> gatewayConfigJson,
       Value<DateTime> createdAt,
       Value<int> rowid,
     });
@@ -13030,6 +13198,11 @@ class $$ProviderProfilesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get gatewayConfigJson => $composableBuilder(
+    column: $table.gatewayConfigJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnFilters(column),
@@ -13110,6 +13283,11 @@ class $$ProviderProfilesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get gatewayConfigJson => $composableBuilder(
+    column: $table.gatewayConfigJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -13152,6 +13330,11 @@ class $$ProviderProfilesTableAnnotationComposer
 
   GeneratedColumn<String> get compatJson => $composableBuilder(
     column: $table.compatJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get gatewayConfigJson => $composableBuilder(
+    column: $table.gatewayConfigJson,
     builder: (column) => column,
   );
 
@@ -13222,6 +13405,7 @@ class $$ProviderProfilesTableTableManager
                 Value<String> presetId = const Value.absent(),
                 Value<String?> defaultModel = const Value.absent(),
                 Value<String?> compatJson = const Value.absent(),
+                Value<String?> gatewayConfigJson = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ProviderProfilesCompanion(
@@ -13233,6 +13417,7 @@ class $$ProviderProfilesTableTableManager
                 presetId: presetId,
                 defaultModel: defaultModel,
                 compatJson: compatJson,
+                gatewayConfigJson: gatewayConfigJson,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -13246,6 +13431,7 @@ class $$ProviderProfilesTableTableManager
                 Value<String> presetId = const Value.absent(),
                 Value<String?> defaultModel = const Value.absent(),
                 Value<String?> compatJson = const Value.absent(),
+                Value<String?> gatewayConfigJson = const Value.absent(),
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => ProviderProfilesCompanion.insert(
@@ -13257,6 +13443,7 @@ class $$ProviderProfilesTableTableManager
                 presetId: presetId,
                 defaultModel: defaultModel,
                 compatJson: compatJson,
+                gatewayConfigJson: gatewayConfigJson,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -13329,6 +13516,8 @@ typedef $$ModelsTableCreateCompanionBuilder = ModelsCompanion Function({
   Value<int?> contextWindow,
   Value<int?> maxOutputTokens,
   Value<double?> temperature,
+  Value<double?> topP,
+  Value<String?> extraBodyJson,
   Value<int> rowid,
 });
 typedef $$ModelsTableUpdateCompanionBuilder = ModelsCompanion Function({
@@ -13342,6 +13531,8 @@ typedef $$ModelsTableUpdateCompanionBuilder = ModelsCompanion Function({
   Value<int?> contextWindow,
   Value<int?> maxOutputTokens,
   Value<double?> temperature,
+  Value<double?> topP,
+  Value<String?> extraBodyJson,
   Value<int> rowid,
 });
 
@@ -13419,6 +13610,16 @@ class $$ModelsTableFilterComposer
 
   ColumnFilters<double> get temperature => $composableBuilder(
     column: $table.temperature,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get topP => $composableBuilder(
+    column: $table.topP,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get extraBodyJson => $composableBuilder(
+    column: $table.extraBodyJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -13500,6 +13701,16 @@ class $$ModelsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get topP => $composableBuilder(
+    column: $table.topP,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get extraBodyJson => $composableBuilder(
+    column: $table.extraBodyJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ProviderProfilesTableOrderingComposer get profileId {
     final $$ProviderProfilesTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -13574,6 +13785,14 @@ class $$ModelsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<double> get topP =>
+      $composableBuilder(column: $table.topP, builder: (column) => column);
+
+  GeneratedColumn<String> get extraBodyJson => $composableBuilder(
+    column: $table.extraBodyJson,
+    builder: (column) => column,
+  );
+
   $$ProviderProfilesTableAnnotationComposer get profileId {
     final $$ProviderProfilesTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -13636,6 +13855,8 @@ class $$ModelsTableTableManager
                 Value<int?> contextWindow = const Value.absent(),
                 Value<int?> maxOutputTokens = const Value.absent(),
                 Value<double?> temperature = const Value.absent(),
+                Value<double?> topP = const Value.absent(),
+                Value<String?> extraBodyJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ModelsCompanion(
                 profileId: profileId,
@@ -13648,6 +13869,8 @@ class $$ModelsTableTableManager
                 contextWindow: contextWindow,
                 maxOutputTokens: maxOutputTokens,
                 temperature: temperature,
+                topP: topP,
+                extraBodyJson: extraBodyJson,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -13662,6 +13885,8 @@ class $$ModelsTableTableManager
                 Value<int?> contextWindow = const Value.absent(),
                 Value<int?> maxOutputTokens = const Value.absent(),
                 Value<double?> temperature = const Value.absent(),
+                Value<double?> topP = const Value.absent(),
+                Value<String?> extraBodyJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ModelsCompanion.insert(
                 profileId: profileId,
@@ -13674,6 +13899,8 @@ class $$ModelsTableTableManager
                 contextWindow: contextWindow,
                 maxOutputTokens: maxOutputTokens,
                 temperature: temperature,
+                topP: topP,
+                extraBodyJson: extraBodyJson,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

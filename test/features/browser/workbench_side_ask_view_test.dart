@@ -4,6 +4,9 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../support/fake_secure_storage.dart';
+
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
@@ -137,33 +140,11 @@ class _StubBrowserDriver implements BrowserDriver {
   ) async => _ok();
 }
 
-class _StubKeyStorage implements SecureKeyStorage {
-  @override
-  Future<void> delete(String profileId) async {}
-
-  @override
-  Future<void> deleteMcp(String credentialRef) async {}
-
-  @override
-  Future<void> deleteWebSearch(String providerId) async {}
+class _StubKeyStorage extends SecureKeyStorage {
+  _StubKeyStorage() : super(FakeSecureStorage());
 
   @override
   Future<String?> read(String profileId) async => 'sk-side-ask';
-
-  @override
-  Future<String?> readMcp(String credentialRef) async => null;
-
-  @override
-  Future<String?> readWebSearch(String providerId) async => null;
-
-  @override
-  Future<void> write(String profileId, String apiKey) async {}
-
-  @override
-  Future<void> writeMcp(String credentialRef, String value) async {}
-
-  @override
-  Future<void> writeWebSearch(String providerId, String apiKey) async {}
 }
 
 class _FixedModelSelection extends ModelSelection {

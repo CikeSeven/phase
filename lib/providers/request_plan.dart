@@ -137,6 +137,7 @@ Future<RequestPlan> planRequest(
       request,
       supportsImages: images,
       supportsReasoning: reasoning,
+      cacheRetention: profile.gatewayConfig.anthropicCacheRetention,
     ),
     ApiProtocol.googleGenerativeAi => buildGooglePayload(
       request,

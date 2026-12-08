@@ -12,6 +12,9 @@ import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../data/datasources/local/model_catalog_cache.dart';
+import '../../../data/models/model_catalog.dart';
+import '../../../data/models/model_cost.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/models/token_usage.dart';
 import '../../../data/repositories/model_request_repository.dart';
@@ -56,26 +59,87 @@ QiaoyuePillTone _requestStatusTone(ModelRequestStatus status) =>
       ModelRequestStatus.cancelled => QiaoyuePillTone.neutral,
     };
 
+String costTotalsSummaryLabel(RequestCostTotals cost) {
+  if (cost.requestCount == 0) return '预估费用：未提供';
+  if (cost.totalUsd == null) {
+    if (cost.unknownPriceRequests > 0) {
+      return '预估费用：未知（目录无单价）';
+    }
+    return '预估费用：未提供';
+  }
+  final formatted = formatUsdCost(cost.totalUsd!);
+  if (cost.isComplete) {
+    return '预估费用：$formatted（目录参考价）';
+  }
+  final suffix = <String>[];
+  if (cost.unknownPriceRequests > 0) {
+    suffix.add('${cost.unknownPriceRequests} 次未知单价');
+  }
+  if (cost.missingUsageRequests > 0) {
+    suffix.add('${cost.missingUsageRequests} 次用量未提供');
+  }
+  final detail = suffix.isEmpty ? '' : ' · ${suffix.join('，')}';
+  return '已估算费用：$formatted · 覆盖 ${cost.pricedRequests}/${cost.requestCount} 次$detail';
+}
+
+String costCompactValueLabel(RequestCostTotals cost) {
+  if (cost.requestCount == 0) return '未提供';
+  if (cost.totalUsd == null) {
+    return cost.unknownPriceRequests > 0 ? '未知' : '未提供';
+  }
+  final formatted = formatUsdCost(cost.totalUsd!);
+  if (cost.isComplete) return formatted;
+  return '$formatted（部分）';
+}
+
+String requestCostLabel(
+  RequestCostEstimate estimate,
+) => switch (estimate.status) {
+  CostEstimateStatus.estimated =>
+    '${formatUsdCost(estimate.totalUsd!)}'
+        '${estimate.appliedTierAbove == null ? '' : '（>${_formatTierTokens(estimate.appliedTierAbove!)} 阶梯价）'}',
+  CostEstimateStatus.unknownPrice => '未知（目录无该模型单价）',
+  CostEstimateStatus.missingUsage => '未提供',
+};
+
+String _formatTierTokens(int tokens) {
+  if (tokens >= 1000 && tokens % 1000 == 0) return '${tokens ~/ 1000}K';
+  return '$tokens';
+}
+
 Future<void> showUsageSheet(
   BuildContext context, {
   required String conversationId,
-  required String runId,
+  String? runId,
+  Map<String, String> presetIdByProfileId = const {},
 }) => showAppOptionSheet<void>(
   context: context,
   backgroundColor: Colors.transparent,
   builder: (context) => AppSheet(
-    title: '用量',
+    title: '用量与费用',
     child: ListView(
       padding: const EdgeInsets.fromLTRB(0, AppSpacing.xs, 0, AppSpacing.xl),
-      children: [UsagePanel(conversationId: conversationId, runId: runId)],
+      children: [
+        UsagePanel(
+          conversationId: conversationId,
+          runId: runId,
+          presetIdByProfileId: presetIdByProfileId,
+        ),
+      ],
     ),
   ),
 );
 
 class UsagePanel extends ConsumerStatefulWidget {
-  const UsagePanel({required this.conversationId, this.runId, super.key});
+  const UsagePanel({
+    required this.conversationId,
+    this.runId,
+    this.presetIdByProfileId = const {},
+    super.key,
+  });
   final String conversationId;
   final String? runId;
+  final Map<String, String> presetIdByProfileId;
   @override
   ConsumerState<UsagePanel> createState() => _UsagePanelState();
 }
@@ -104,6 +168,13 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
             ? all
             : all.where((r) => r.runId == runId).toList();
         final totals = RequestUsageTotals(visible);
+        final catalog =
+            ref.watch(modelCatalogProvider).value ?? ModelCatalog.empty;
+        final costTotals = summarizeRequestCosts(
+          totals,
+          catalog: catalog,
+          presetIdByProfileId: widget.presetIdByProfileId,
+        );
         final summaryCount = totals.requests
             .where((r) => r.purpose != ModelRequestPurpose.chat)
             .length;
@@ -199,7 +270,33 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
                     ),
                   ),
                 ),
+                Padding(
+                  key: const ValueKey('usage-estimated-cost'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  child: Text(
+                    costTotalsSummaryLabel(costTotals),
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 18 / 13,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
+                      fontFeatures: QiaoyueTypography.tabularFeatures,
+                    ),
+                  ),
+                ),
               ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '费用按 models.dev 目录单价估算（美元），未知单价标注为「未知」，实际以服务商账单为准。',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 17 / 11.5,
+                color: qy.ink2,
+              ),
             ),
             const SizedBox(height: 10),
             for (final purpose in [
@@ -226,7 +323,12 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
               const QiaoyueSectionHeader(title: '请求明细'),
               const SizedBox(height: 8),
               for (final record in visible) ...[
-                RequestUsageTile(record: record),
+                RequestUsageTile(
+                  record: record,
+                  costEstimate: record.isActual
+                      ? costTotals.byRequestId[record.id]
+                      : null,
+                ),
                 const SizedBox(height: 8),
               ],
             ],
@@ -238,8 +340,22 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
 }
 
 class RequestUsageTile extends StatelessWidget {
-  const RequestUsageTile({required this.record, super.key});
+  const RequestUsageTile({required this.record, this.costEstimate, super.key});
   final ModelRequestRecord record;
+  final RequestCostEstimate? costEstimate;
+
+  String _subtitleText() {
+    final base =
+        '${record.requestedModelId}${record.isInherited ? ' · 继承记录，不计本会话消耗' : ''}';
+    final est = costEstimate;
+    if (est == null) return base;
+    return switch (est.status) {
+      CostEstimateStatus.estimated => '$base · ${formatUsdCost(est.totalUsd!)}',
+      CostEstimateStatus.unknownPrice => '$base · 费用未知',
+      CostEstimateStatus.missingUsage => base,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
@@ -278,8 +394,13 @@ class RequestUsageTile extends StatelessWidget {
             ],
           ),
           subtitle: Text(
-            '${record.requestedModelId}${record.isInherited ? ' · 继承记录，不计本会话消耗' : ''}',
-            style: TextStyle(fontSize: 12, height: 17 / 12, color: qy.ink2),
+            _subtitleText(),
+            style: TextStyle(
+              fontSize: 12,
+              height: 17 / 12,
+              color: qy.ink2,
+              fontFeatures: QiaoyueTypography.tabularFeatures,
+            ),
           ),
           childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
@@ -328,6 +449,39 @@ class RequestUsageTile extends StatelessWidget {
                 fontFeatures: QiaoyueTypography.tabularFeatures,
               ),
             ),
+            if (costEstimate case final est?) ...[
+              const SizedBox(height: 3),
+              Text(
+                '预估费用：${requestCostLabel(est)}',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 18 / 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: qy.ink,
+                  fontFeatures: QiaoyueTypography.tabularFeatures,
+                ),
+              ),
+              if (est.isEstimated)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    [
+                      '输入 ${formatUsdCost(est.inputUsd!)}',
+                      if ((est.cacheReadUsd ?? 0) > 0)
+                        '缓存读 ${formatUsdCost(est.cacheReadUsd!)}',
+                      if ((est.cacheWriteUsd ?? 0) > 0)
+                        '缓存写 ${formatUsdCost(est.cacheWriteUsd!)}',
+                      '输出 ${formatUsdCost(est.outputUsd!)}',
+                    ].join(' · '),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 17 / 11.5,
+                      color: qy.ink2,
+                      fontFeatures: QiaoyueTypography.tabularFeatures,
+                    ),
+                  ),
+                ),
+            ],
             if (!record.usageComplete)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -345,13 +499,16 @@ class RequestUsageTile extends StatelessWidget {
                 ),
               ),
             const SizedBox(height: 6),
-            SelectableText(
-              '请求 ${record.id}${record.originRequestId == null ? '' : '\n继承来源 ${record.originRequestId}'}',
-              style: QiaoyueTypography.mono(
-                fontSize: 11.5,
-                height: 17,
-                color: qy.ink2,
-                tabular: false,
+            // 避免 SelectableText 内部 Scrollable 复用外层 ExpansionTile 的 PageStorageKey(bool)。
+            SelectionArea(
+              child: Text(
+                '请求 ${record.id}${record.originRequestId == null ? '' : '\n继承来源 ${record.originRequestId}'}',
+                style: QiaoyueTypography.mono(
+                  fontSize: 11.5,
+                  height: 17,
+                  color: qy.ink2,
+                  tabular: false,
+                ),
               ),
             ),
           ],

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -235,8 +237,13 @@ class _ModelRowState extends ConsumerState<_ModelRow> {
       );
       if (!mounted || !widget.enabled || draft == null) return;
       final model = widget.model;
+      final extraUnchanged =
+          jsonEncode(model.extraBody) == jsonEncode(draft.extraBody);
       if (model.contextWindow == draft.contextWindow &&
-          model.maxOutputTokens == draft.maxOutputTokens) {
+          model.maxOutputTokens == draft.maxOutputTokens &&
+          model.temperature == draft.temperature &&
+          model.topP == draft.topP &&
+          extraUnchanged) {
         return;
       }
       widget.onModelChanged(
@@ -245,6 +252,12 @@ class _ModelRowState extends ConsumerState<_ModelRow> {
           clearContextWindow: draft.contextWindow == null,
           maxOutputTokens: draft.maxOutputTokens,
           clearMaxOutputTokens: draft.maxOutputTokens == null,
+          temperature: draft.temperature,
+          clearTemperature: draft.temperature == null,
+          topP: draft.topP,
+          clearTopP: draft.topP == null,
+          extraBody: draft.extraBody,
+          clearExtraBody: draft.extraBody == null,
         ),
       );
     } finally {
@@ -352,7 +365,9 @@ class _ModelRowState extends ConsumerState<_ModelRow> {
                             children: [
                               Flexible(
                                 child: Text(
-                                  windowLabel,
+                                  model.hasSamplingOrExtraOverrides
+                                      ? '$windowLabel · 已调参'
+                                      : windowLabel,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(

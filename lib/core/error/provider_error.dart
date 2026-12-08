@@ -67,15 +67,23 @@ class ProviderError implements Exception {
   };
 
   /// 保留具体错误说明；只有正文为空时使用分类文案，凭据不进入消息与上下文。
-  String displayMessage({String apiKey = ''}) {
+  String displayMessage({
+    String apiKey = '',
+    Iterable<String> extraSecrets = const [],
+  }) {
     var text = message.trim();
     if (text.isEmpty) return userMessage;
-    if (apiKey.isNotEmpty) {
-      final encodedKey = jsonEncode(apiKey);
+    final secrets = <String>[
+      if (apiKey.isNotEmpty) apiKey,
+      for (final secret in extraSecrets)
+        if (secret.isNotEmpty) secret,
+    ]..sort((a, b) => b.length.compareTo(a.length));
+    for (final secret in secrets) {
+      final encoded = jsonEncode(secret);
       for (final value in {
-        apiKey,
-        Uri.encodeComponent(apiKey),
-        encodedKey.substring(1, encodedKey.length - 1),
+        secret,
+        Uri.encodeComponent(secret),
+        encoded.substring(1, encoded.length - 1),
       }) {
         text = text.replaceAll(value, '[redacted]');
       }

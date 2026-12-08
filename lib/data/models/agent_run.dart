@@ -12,6 +12,7 @@ import 'openai_compat.dart';
 import 'execution_scope.dart';
 import 'tool_source.dart';
 import 'mcp_server_profile.dart';
+import 'provider_gateway.dart';
 import 'web_search_settings.dart';
 
 enum RunStatus {
@@ -34,13 +35,15 @@ enum RunFinishReason {
   contextLimit,
 }
 
-/// 运行使用的连接快照：编辑服务商不影响已开始的运行，密钥不在此保存。
+/// 运行使用的连接快照：编辑服务商不影响已开始的运行，密钥与加密头/代理密文不在此保存。
 class RunConnection {
   const RunConnection({
     required this.profileId,
     required this.protocol,
     required this.baseUrl,
     required this.requiresKey,
+    this.presetId = 'custom',
+    this.gatewayConfig = const ProviderGatewayConfig(),
   });
 
   final String profileId;
@@ -49,12 +52,18 @@ class RunConnection {
   final String protocol;
   final String baseUrl;
   final bool requiresKey;
+  final String presetId;
+
+  /// 非敏感网关配置快照（代理模式/主机端口、缓存策略、凭据槽位引用）；不含明文密钥。
+  final ProviderGatewayConfig gatewayConfig;
 
   Map<String, dynamic> toJson() => {
     'profileId': profileId,
     'protocol': protocol,
     'baseUrl': baseUrl,
     'requiresKey': requiresKey,
+    if (presetId != 'custom') 'presetId': presetId,
+    if (!gatewayConfig.isDefault) 'gatewayConfig': gatewayConfig.toJson(),
   };
 
   factory RunConnection.fromJson(Map<String, dynamic> json) => RunConnection(
@@ -62,6 +71,14 @@ class RunConnection {
     protocol: json['protocol'] as String,
     baseUrl: json['baseUrl'] as String,
     requiresKey: json['requiresKey'] as bool? ?? true,
+    presetId: json['presetId'] is String
+        ? json['presetId'] as String
+        : 'custom',
+    gatewayConfig: json['gatewayConfig'] is Map<String, dynamic>
+        ? ProviderGatewayConfig.fromJson(
+            json['gatewayConfig'] as Map<String, dynamic>,
+          )
+        : const ProviderGatewayConfig(),
   );
 }
 

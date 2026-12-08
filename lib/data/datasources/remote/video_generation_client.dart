@@ -4,7 +4,10 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../providers/provider_headers.dart';
+import '../../models/provider_gateway.dart';
 import '../../models/video_generation.dart';
+import 'proxy_http_adapter.dart';
 import 'web_fetch_client.dart';
 import 'web_request_scope.dart';
 
@@ -15,30 +18,36 @@ class VideoGenerationClient {
   static const _pollInterval = Duration(seconds: 15);
   static final _jobId = RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,159}$');
 
-  Dio _connection(String? apiKey) => Dio(
+  Dio _connection(
+    String? apiKey, {
+    Map<String, String> customHeaders = const {},
+    ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
+  }) => Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 15),
       sendTimeout: const Duration(seconds: 30),
       receiveTimeout: const Duration(seconds: 90),
       followRedirects: false,
       validateStatus: (_) => true,
-      headers: {
+      headers: mergeProviderHeaders({
         if (apiKey != null) HttpHeaders.authorizationHeader: 'Bearer $apiKey',
-      },
+      }, customHeaders),
     ),
-  );
+  )..httpClientAdapter = createProxyHttpAdapter(proxy: proxy);
 
   Future<List<VideoCatalogModel>> listModels({
     required Uri endpoint,
     required VideoGenerationProtocol protocol,
     required String? apiKey,
     required Future<void> cancellation,
+    Map<String, String> customHeaders = const {},
+    ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
   }) async {
     final scope = WebRequestScope(
       timeout: const Duration(seconds: 25),
       cancellation: cancellation,
     );
-    final dio = _connection(apiKey);
+    final dio = _connection(apiKey, customHeaders: customHeaders, proxy: proxy);
     try {
       final result = await _job(
         dio,
@@ -69,13 +78,15 @@ class VideoGenerationClient {
     required Map<String, Object?> parameters,
     required File destination,
     required Future<void> cancellation,
+    Map<String, String> customHeaders = const {},
+    ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
     void Function(String)? onProgress,
   }) async {
     final scope = WebRequestScope(
       timeout: const Duration(minutes: 15),
       cancellation: cancellation,
     );
-    final dio = _connection(apiKey);
+    final dio = _connection(apiKey, customHeaders: customHeaders, proxy: proxy);
     String? jobId;
     try {
       var job = await _job(

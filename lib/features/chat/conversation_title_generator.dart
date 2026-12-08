@@ -13,7 +13,9 @@ import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/token_usage.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../providers/ai_provider.dart';
+import '../../../providers/provider_factory.dart';
 import '../tools/tool.dart';
 import 'chat_model_selection.dart';
 import 'context/summary_request.dart';
@@ -24,11 +26,13 @@ class ConversationTitleGenerator {
     required this.requests,
     required this.keys,
     required this.buildProvider,
+    this.credentials,
   });
 
   final ConversationRepository conversations;
   final ModelRequestRepository requests;
   final SecureKeyStorage keys;
+  final ProviderCredentialResolver? credentials;
   final AiProvider Function(ProviderProfile profile, String apiKey)
   buildProvider;
 
@@ -51,11 +55,14 @@ class ConversationTitleGenerator {
       );
       if (thread.conversation.title != expectedTitle) return;
 
-      final apiKey = selection.profile.requiresKey
-          ? await keys.read(selection.profile.id) ?? ''
-          : '';
+      final resolver = credentials ?? ProviderCredentialResolver(keys);
+      final resolved = await resolver.resolve(selection.profile);
       if (activeCancellation.isCancelled) return;
-      final provider = buildProvider(selection.profile, apiKey);
+      final provider = buildAiProviderWithCredentials(
+        buildProvider,
+        selection.profile,
+        resolved,
+      );
       final requestId = generateId();
       final request = ChatRequest(
         modelId: selection.model,

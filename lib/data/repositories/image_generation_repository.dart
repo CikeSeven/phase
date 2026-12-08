@@ -23,12 +23,14 @@ class ImageGenerationRepository extends MediaGenerationRepository {
     required Future<void> cancellation,
     required void Function() checkCancellation,
   }) async {
-    final apiKey = await readApiKey(binding);
+    final credentials = await readCredentials(binding);
     checkCancellation();
     return _client.generate(
       endpoint: binding.endpoint,
       modelId: binding.target.modelId,
-      apiKey: apiKey,
+      apiKey: binding.requiresKey ? credentials.apiKey : null,
+      customHeaders: credentials.customHeaders,
+      proxy: credentials.proxy,
       request: request,
       cancellation: cancellation,
     );

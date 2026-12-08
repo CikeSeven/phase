@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
@@ -11,6 +12,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_popup_transition.dart';
 import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/models/model_catalog.dart';
+import '../../../data/models/model_cost.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/repositories/model_request_repository.dart';
 import '../chat_controller.dart';
@@ -218,6 +220,20 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
                             measurement: measurement,
                             empty: _empty,
                             failed: preview.hasError,
+                            onOpenDetails: widget.conversationId == null
+                                ? null
+                                : (presetMap) async {
+                                    await _close();
+                                    if (!mounted) return;
+                                    final conversationId =
+                                        widget.conversationId;
+                                    if (conversationId == null) return;
+                                    await showUsageSheet(
+                                      this.context,
+                                      conversationId: conversationId,
+                                      presetIdByProfileId: presetMap,
+                                    );
+                                  },
                           ),
                         ),
                       ),
@@ -305,12 +321,14 @@ class _ContextUsageDetails extends ConsumerWidget {
     required this.measurement,
     required this.empty,
     required this.failed,
+    this.onOpenDetails,
   });
 
   final String? conversationId;
   final ContextMeasurement? measurement;
   final bool empty;
   final bool failed;
+  final Future<void> Function(Map<String, String> presetMap)? onOpenDetails;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -319,22 +337,24 @@ class _ContextUsageDetails extends ConsumerWidget {
     final requests = id == null
         ? const AsyncData<List<ModelRequestRecord>>([])
         : ref.watch(conversationRequestsProvider(id));
+    final selection = ref.watch(modelSelectionProvider).value;
+    final catalog = ref.watch(modelCatalogProvider).value ?? ModelCatalog.empty;
     var window = measurement?.windowTokens;
-    if (empty) {
-      final selection = ref.watch(modelSelectionProvider).value;
-      if (selection != null) {
-        final model = selection.profile.models
-            .where((model) => model.id == selection.model)
-            .firstOrNull;
-        window = resolveContextLimits(
-          presetId: selection.profile.presetId,
-          modelId: selection.model,
-          userContextWindow: model?.contextWindow,
-          userMaxOutputTokens: model?.maxOutputTokens,
-          catalog: ref.watch(modelCatalogProvider).value ?? ModelCatalog.empty,
-        ).contextWindow;
-      }
+    if (empty && selection != null) {
+      final model = selection.profile.models
+          .where((model) => model.id == selection.model)
+          .firstOrNull;
+      window = resolveContextLimits(
+        presetId: selection.profile.presetId,
+        modelId: selection.model,
+        userContextWindow: model?.contextWindow,
+        userMaxOutputTokens: model?.maxOutputTokens,
+        catalog: catalog,
+      ).contextWindow;
     }
+    final presetMap = <String, String>{
+      if (selection != null) selection.profile.id: selection.profile.presetId,
+    };
     final unavailable = failed ? '暂不可用' : '待估算';
     final totals = requests.isLoading || requests.hasError
         ? null
@@ -346,18 +366,68 @@ class _ContextUsageDetails extends ConsumerWidget {
         : totals.cacheRequests.isEmpty
         ? '未提供'
         : cacheRateLabel(totals.cacheHitRate);
+    final costTotals = totals == null
+        ? null
+        : summarizeRequestCosts(
+            totals,
+            catalog: catalog,
+            presetIdByProfileId: presetMap,
+          );
+    final showCostMetric =
+        id != null &&
+        !requests.hasError &&
+        costTotals != null &&
+        costTotals.requestCount > 0 &&
+        (costTotals.totalUsd != null || costTotals.unknownPriceRequests > 0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          '上下文用量',
-          style: QiaoyueTypography.serif(
-            fontSize: 15,
-            height: 22,
-            fontWeight: FontWeight.w600,
-            color: qy.ink,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '上下文用量',
+                style: QiaoyueTypography.serif(
+                  fontSize: 15,
+                  height: 22,
+                  fontWeight: FontWeight.w600,
+                  color: qy.ink,
+                ),
+              ),
+            ),
+            if (onOpenDetails != null)
+              InkWell(
+                key: const ValueKey('open-usage-details-sheet'),
+                borderRadius: AppRadius.tagAll,
+                onTap: () => onOpenDetails!(presetMap),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '明细',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: qy.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        LucideIcons.chevronRight,
+                        size: 13,
+                        color: qy.accent,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
         const SizedBox(height: 10),
         _Metric(
@@ -372,6 +442,8 @@ class _ContextUsageDetails extends ConsumerWidget {
           label: '总上下文',
           value: window == null ? unavailable : '$window token',
         ),
+        if (showCostMetric)
+          _Metric(label: '会话预估费用', value: costCompactValueLabel(costTotals)),
         Semantics(
           label: totals == null
               ? null

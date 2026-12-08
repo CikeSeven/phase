@@ -25,36 +25,11 @@ import 'package:phase/features/chat/chat_model_selection.dart';
 import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
 
-class _FakeSecureKeyStorage implements SecureKeyStorage {
-  final Map<String, String> _values = {'profile-1': 'sk-test-key'};
+import '../../support/fake_secure_storage.dart';
 
-  @override
-  Future<void> delete(String profileId) async => _values.remove(profileId);
-
-  @override
-  Future<void> deleteMcp(String credentialRef) async {}
-
-  @override
-  Future<void> deleteWebSearch(String providerId) async {}
-
-  @override
-  Future<String?> read(String profileId) async => _values[profileId];
-
-  @override
-  Future<String?> readMcp(String credentialRef) async => null;
-
-  @override
-  Future<String?> readWebSearch(String providerId) async => null;
-
-  @override
-  Future<void> write(String profileId, String apiKey) async =>
-      _values[profileId] = apiKey;
-
-  @override
-  Future<void> writeMcp(String credentialRef, String value) async {}
-
-  @override
-  Future<void> writeWebSearch(String providerId, String apiKey) async {}
+class _FakeSecureKeyStorage extends SecureKeyStorage {
+  _FakeSecureKeyStorage()
+    : super(FakeSecureStorage({'api_key_profile-1': 'sk-test-key'}));
 }
 
 class _FakeAiProvider implements AiProvider {
