@@ -18,8 +18,24 @@ part 'tool_call_card.g.dart';
 
 /// 一条工具记录的流：卡片跟随记录状态更新。
 @riverpod
-Stream<ToolCallRecord> toolCallRecord(Ref ref, String toolCallId) async* {
-  final repository = await ref.watch(toolCallRepositoryProvider.future);
+Stream<ToolCallRecord> toolCallRecord(Ref ref, String toolCallId) {
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+  final repoFuture = ref.watch(toolCallRepositoryProvider.future);
+  return _watchToolCallRecord(
+    repoFuture,
+    toolCallId,
+    isDisposed: () => disposed,
+  );
+}
+
+Stream<ToolCallRecord> _watchToolCallRecord(
+  Future<ToolCallRepository> repoFuture,
+  String toolCallId, {
+  required bool Function() isDisposed,
+}) async* {
+  final repository = await repoFuture;
+  if (isDisposed()) return;
   yield* repository.watchById(toolCallId);
 }
 

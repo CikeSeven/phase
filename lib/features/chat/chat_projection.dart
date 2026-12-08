@@ -342,7 +342,9 @@ List<MessagePart> _mergeAnswerParts(ChatMessage head, ChatMessage tail) {
 
 /// 增量投影缓存：
 /// 1. 同一线程在流式增量期间不重复扫描全历史，仅 O(1) 覆盖末尾流式消息；
-/// 2. 跨线程刷新时复用未变动的合并回答区 [ChatMessage] 实例，保持气泡身份稳定。
+/// 2. 跨线程刷新时复用未变动的合并回答区 [ChatMessage] 实例，保持气泡身份稳定；
+/// 3. 流式刚收口而数据库异步 watch 尚未推来终态快照的空窗期内，暂留最后一次流式内容
+///    避免正文短暂回退到上一次 100ms 节流快照后再弹回。
 class ChatProjectionCache {
   ConversationThread? _lastThread;
   bool _lastRunningThisConv = false;
@@ -351,15 +353,37 @@ class ChatProjectionCache {
   ChatMessage? _tailMergeHead;
   bool _tailMergedIntoLast = false;
   bool _tailIsLastVisible = false;
+  String? _lastStreamingConversationId;
+  String? _lastStreamingMessageId;
+  List<MessagePart> _lastStreamingParts = const [];
   final _mergedRunCache = <String, _CachedMergedRun>{};
 
+  void _clearStreamingBridge() {
+    _lastStreamingConversationId = null;
+    _lastStreamingMessageId = null;
+    _lastStreamingParts = const [];
+  }
+
   List<ChatMessage> resolve(ConversationThread thread, ChatState state) {
+    final conversationId = thread.conversation.id;
+    if (_lastStreamingConversationId != null &&
+        _lastStreamingConversationId != conversationId) {
+      _clearStreamingBridge();
+    }
+
     final runningThisConv =
-        state.isGenerating &&
-        state.runningConversationId == thread.conversation.id;
+        state.isGenerating && state.runningConversationId == conversationId;
     if (!identical(thread, _lastThread) ||
         runningThisConv != _lastRunningThisConv) {
       _recomputeBase(thread, runningThisConv);
+    }
+
+    // 数据库已推进到非 streaming 终态或新消息时，立即释放落库过渡桥接。
+    if (_lastStreamingMessageId != null &&
+        (_tailPersisted == null ||
+            _tailPersisted!.id != _lastStreamingMessageId ||
+            _tailPersisted!.status != MessageStatus.streaming)) {
+      _clearStreamingBridge();
     }
 
     final streaming =
@@ -367,16 +391,33 @@ class ChatProjectionCache {
         state.streamingParts.isNotEmpty &&
         _tailPersisted != null &&
         _tailPersisted!.id == state.streamingMessageId;
+
+    if (streaming) {
+      _lastStreamingConversationId = conversationId;
+      _lastStreamingMessageId = _tailPersisted!.id;
+      _lastStreamingParts = state.streamingParts;
+    }
+
+    // 流式投影刚撤下但 Drift watch 仍停留在旧 streaming 快照时，继续沿用最后一批已展示内容。
+    final bridging =
+        !streaming &&
+        _lastStreamingMessageId != null &&
+        _lastStreamingParts.isNotEmpty &&
+        _tailPersisted != null &&
+        _tailPersisted!.id == _lastStreamingMessageId &&
+        _tailPersisted!.status == MessageStatus.streaming;
+
     final retry = runningThisConv ? state.retry : null;
 
-    if (!streaming && retry == null) {
+    if (!streaming && !bridging && retry == null) {
       return _baseMessages;
     }
 
     final result = List<ChatMessage>.of(_baseMessages);
-    if (streaming && result.isNotEmpty && _tailIsLastVisible) {
+    if ((streaming || bridging) && result.isNotEmpty && _tailIsLastVisible) {
+      final liveParts = streaming ? state.streamingParts : _lastStreamingParts;
       final liveTail = _tailPersisted!.copyWith(
-        parts: state.streamingParts,
+        parts: liveParts,
         status: MessageStatus.streaming,
       );
       result[result.length - 1] = _tailMergedIntoLast && _tailMergeHead != null
@@ -387,7 +428,7 @@ class ChatProjectionCache {
       final anchor = thread.lastMessage;
       result.add(
         ChatRetryMessage(
-          conversationId: thread.conversation.id,
+          conversationId: conversationId,
           createdAt: anchor?.createdAt ?? thread.conversation.createdAt,
           parentId: anchor?.id,
           runId: anchor?.runId,

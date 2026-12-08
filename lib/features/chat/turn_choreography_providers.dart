@@ -44,15 +44,24 @@ class TurnRunTiming {
 
 /// 批量订阅单轮助手消息关联的全部工具记录（以逗号拼接的有序去重 ID 作为稳定键）。
 @riverpod
-Stream<Map<String, ToolCallRecord>> turnToolCalls(
-  Ref ref,
-  String idsKey,
-) async* {
+Stream<Map<String, ToolCallRecord>> turnToolCalls(Ref ref, String idsKey) {
   if (idsKey.isEmpty) {
-    yield const <String, ToolCallRecord>{};
-    return;
+    return Stream.value(const <String, ToolCallRecord>{});
   }
-  final repository = await ref.watch(toolCallRepositoryProvider.future);
+  // 在同步函数体内完成 ref.watch，避免流微任务启动前 provider 已自动销毁触发 UnmountedRefException。
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+  final repoFuture = ref.watch(toolCallRepositoryProvider.future);
+  return _watchTurnToolCalls(repoFuture, idsKey, isDisposed: () => disposed);
+}
+
+Stream<Map<String, ToolCallRecord>> _watchTurnToolCalls(
+  Future<ToolCallRepository> repoFuture,
+  String idsKey, {
+  required bool Function() isDisposed,
+}) async* {
+  final repository = await repoFuture;
+  if (isDisposed()) return;
   final ids = idsKey.split(',');
   try {
     yield* repository.watchByIds(ids);
@@ -100,8 +109,20 @@ Stream<Map<String, ToolCallRecord>> _combineWatchById(
 
 /// 订阅单次运行的起止时间戳与终态，屏蔽无关字段刷新。
 @riverpod
-Stream<TurnRunTiming?> turnRunTiming(Ref ref, String runId) async* {
-  final repository = await ref.watch(agentRunRepositoryProvider.future);
+Stream<TurnRunTiming?> turnRunTiming(Ref ref, String runId) {
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+  final repoFuture = ref.watch(agentRunRepositoryProvider.future);
+  return _watchTurnRunTiming(repoFuture, runId, isDisposed: () => disposed);
+}
+
+Stream<TurnRunTiming?> _watchTurnRunTiming(
+  Future<AgentRunRepository> repoFuture,
+  String runId, {
+  required bool Function() isDisposed,
+}) async* {
+  final repository = await repoFuture;
+  if (isDisposed()) return;
   yield* repository
       .watchById(runId)
       .map(

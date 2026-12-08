@@ -139,6 +139,7 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
   Timer? _collapseDelayTimer;
   bool _reduced = false;
   bool _mountStarted = false;
+  bool _jumping = false;
 
   double get _initialValue =>
       widget.expanded && !widget.animateOnMount ? 1.0 : 0.0;
@@ -172,8 +173,13 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
   void _jumpTo(bool expanded) {
     _cancelDelay();
     final value = expanded ? 1.0 : 0.0;
-    _size.value = value;
-    _fade.value = value;
+    _jumping = true;
+    try {
+      _size.value = value;
+      _fade.value = value;
+    } finally {
+      _jumping = false;
+    }
   }
 
   void _animateTo(bool expanded) {
@@ -202,6 +208,7 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
   }
 
   void _handleStatusChanged(AnimationStatus status) {
+    if (_jumping) return;
     if (status == AnimationStatus.dismissed && !widget.expanded && mounted) {
       if (!widget.maintainState && _mountedChild) {
         setState(() => _mountedChild = false);

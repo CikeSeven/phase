@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
+import 'package:phase/features/chat/chat_markdown.dart';
 import 'package:phase/features/chat/chat_selection_area.dart';
 import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/chat/thinking_panel.dart';
@@ -81,20 +81,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('流式正文使用增量 Markdown，完成后关闭流式渲染', (tester) async {
+  testWidgets('流式正文使用同构块级渲染，完成后无缝收口且零高度跳变', (tester) async {
     final streaming = _aiMessage('第一段内容\n\n第二段内容', MessageStatus.streaming);
     await pumpBubble(tester, streaming);
-    final live = tester.widget<GptMarkdown>(find.byType(GptMarkdown));
-    expect(live.animation, GptMarkdownAnimation.fade);
-    expect(live.isStreaming, isTrue);
+    final live = tester.widget<ChatMarkdown>(find.byType(ChatMarkdown));
+    expect(live.streaming, isTrue);
+    final streamingHeight = tester.getSize(find.byType(ChatMarkdown)).height;
+    final firstBlockElement = tester.element(
+      find.byKey(const ValueKey('md-block-0')),
+    );
 
     await pumpBubble(
       tester,
       streaming.copyWith(status: MessageStatus.completed),
     );
-    final completed = tester.widget<GptMarkdown>(find.byType(GptMarkdown));
-    expect(completed.animation, GptMarkdownAnimation.none);
-    expect(completed.isStreaming, isFalse);
+    final completed = tester.widget<ChatMarkdown>(find.byType(ChatMarkdown));
+    expect(completed.streaming, isFalse);
+    expect(tester.getSize(find.byType(ChatMarkdown)).height, streamingHeight);
+    expect(
+      identical(
+        tester.element(find.byKey(const ValueKey('md-block-0'))),
+        firstBlockElement,
+      ),
+      isTrue,
+    );
   });
 
   group('思考区块', () {
@@ -506,7 +516,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           // 巧月编排几何：左轨 26dp（中心 12dp）+ 右边距 20dp，正文占满剩余宽度（width - 46）。
-          expect(tester.getSize(find.byType(GptMarkdown)).width, width - 46);
+          expect(tester.getSize(find.byType(ChatMarkdown)).width, width - 46);
           final label = tester.widget<Text>(find.text(modelName));
           expect(label.maxLines, 1);
           expect(label.overflow, TextOverflow.ellipsis);
