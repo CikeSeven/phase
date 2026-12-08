@@ -146,6 +146,10 @@ void main() {
       expect(find.text('已思考 2.4 秒'), findsOneWidget);
       expect(find.text('已思考'), findsOneWidget);
       expect(find.text('第一段'), findsNothing);
+      // 刚结束流式思考的第二段会先按内容停留 1.5s~2.5s，再自动关闭预览窗。
+      expect(find.text('第二段'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 2600));
+      await tester.pumpAndSettle();
       expect(find.text('第二段'), findsNothing);
       expect(tester.takeException(), isNull);
     });

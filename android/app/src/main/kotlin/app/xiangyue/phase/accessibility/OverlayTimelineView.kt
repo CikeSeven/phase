@@ -190,7 +190,7 @@ class OverlayTimelineView(
         }
     }
 
-    /** 阶段抬头 / 段内思考：旁白正文、思考状态与进行中的 3 行实时预览窗。 */
+    /** 阶段抬头 / 段内思考：旁白正文、思考状态与进行中的 5 行实时预览窗（结束排空后停留 1.5s~2.5s 关闭）。 */
     private inner class HeadHolder : Holder(LinearLayout(context)) {
         private val narration = text(14f, QiaoyueOverlayTypography.sansRegular()).apply {
             applyLineHeight(this, dp(21))
@@ -208,6 +208,27 @@ class OverlayTimelineView(
         }
         private val excerpt = text(12f, QiaoyueOverlayTypography.sansRegular()).apply { singleLineEllipsized() }
         private val live = LiveThinkingView(context)
+        private var lastLiveItemId: String? = null
+        private var wasLive = false
+        private var holdingFinish = false
+        private val holdCloseRunnable = Runnable {
+            holdingFinish = false
+            if (reducedMotion) {
+                live.reset()
+                live.visibility = GONE
+            } else {
+                live.animate().cancel()
+                live.animate()
+                    .alpha(0f)
+                    .setDuration(240L)
+                    .withEndAction {
+                        live.alpha = 1f
+                        live.reset()
+                        live.visibility = GONE
+                    }
+                    .start()
+            }
+        }
 
         init {
             val column = LinearLayout(context).apply { orientation = VERTICAL }
@@ -217,6 +238,14 @@ class OverlayTimelineView(
             column.addView(thinkRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             column.addView(live, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
             root.addView(column, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            live.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) {
+                    live.removeCallbacks(holdCloseRunnable)
+                    live.animate().cancel()
+                    holdingFinish = false
+                }
+            })
         }
 
         override fun accepts(item: TimelineItem) = item is PhaseHeadItem
@@ -252,10 +281,38 @@ class OverlayTimelineView(
             }
 
             val reasoning = item.liveReasoning
+            val sameItem = lastLiveItemId == item.id
             if (item.thinkingLive && !reasoning.isNullOrBlank()) {
+                live.removeCallbacks(holdCloseRunnable)
+                live.animate().cancel()
+                live.alpha = 1f
+                holdingFinish = false
+                wasLive = true
+                lastLiveItemId = item.id
                 live.visibility = VISIBLE
                 live.bind(reasoning, palette.ink3, palette.ink2, reducedMotion)
+            } else if (sameItem && wasLive && !item.thinkingLive) {
+                wasLive = false
+                holdingFinish = true
+                live.removeCallbacks(holdCloseRunnable)
+                live.animate().cancel()
+                live.alpha = 1f
+                live.visibility = VISIBLE
+                live.finishAndDrain(reasoning, palette.ink3, palette.ink2, reducedMotion) { tail ->
+                    if (holdingFinish && lastLiveItemId == item.id) {
+                        live.removeCallbacks(holdCloseRunnable)
+                        live.postDelayed(holdCloseRunnable, computeOverlayThinkingHoldMs(tail))
+                    }
+                }
+            } else if (sameItem && holdingFinish && !item.thinkingLive) {
+                // 保持结束后停留展示直至定时关闭。
             } else {
+                live.removeCallbacks(holdCloseRunnable)
+                live.animate().cancel()
+                live.alpha = 1f
+                holdingFinish = false
+                wasLive = false
+                lastLiveItemId = item.id
                 live.reset()
                 live.visibility = GONE
             }

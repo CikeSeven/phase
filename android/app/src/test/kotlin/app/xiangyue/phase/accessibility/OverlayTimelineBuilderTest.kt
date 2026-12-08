@@ -191,6 +191,18 @@ class OverlayTimelineBuilderTest {
         assertNull(pending.heading)
     }
 
+    @Test fun overlayThinkingHoldDurationScalesBetween1500And2500Ms() {
+        assertEquals(1500L, computeOverlayThinkingHoldMs(""))
+        val shortHold = computeOverlayThinkingHoldMs("先核对参数。")
+        val mediumHold = computeOverlayThinkingHoldMs("第一行检查当前状态\n第二行确认滚动步进逻辑\n第三行补充边界验证")
+        val denseHold = computeOverlayThinkingHoldMs("非常完整的五段式推演内容，包含多条边界条件与架构权衡说明。\n".repeat(6))
+
+        assertTrue(shortHold in 1500L..1700L)
+        assertTrue(mediumHold in 1750L..2350L)
+        assertEquals(2500L, denseHold)
+        assertTrue(shortHold <= mediumHold && mediumHold <= denseHold)
+    }
+
     private fun build(
         scene: OverlayScene,
         steps: List<TaskPanelStep>,

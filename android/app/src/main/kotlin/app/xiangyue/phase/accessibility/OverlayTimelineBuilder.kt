@@ -275,7 +275,7 @@ object OverlayTimelineBuilder {
                 thinkingLabel = label,
                 thinkingLive = live,
                 thinkingExcerpt = if (live) null else thinking?.detail?.takeIf(String::isNotBlank),
-                liveReasoning = if (live) ctx.input.reasoningByPartId[thinking.id.removePrefix("think/")] else null,
+                liveReasoning = thinking?.let { ctx.input.reasoningByPartId[it.id.removePrefix("think/")] },
                 compact = compact,
             ),
             active = active,

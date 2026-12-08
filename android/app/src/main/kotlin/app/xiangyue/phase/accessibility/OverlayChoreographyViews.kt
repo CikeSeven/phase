@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -241,15 +242,34 @@ internal fun parseOverlayThinkingSlice(raw: String): OverlayThinkingSlice {
     return OverlayThinkingSlice(lastHeading, body, headingCount)
 }
 
+/** 根据思考结束时的末尾可见内容计算关闭前停留时长（严格落在 1500ms ~ 2500ms）。 */
+internal fun computeOverlayThinkingHoldMs(content: String): Long {
+    val trimmed = content.trim()
+    if (trimmed.isEmpty()) return 1500L
+    var weight = 0.0
+    for (ch in trimmed) {
+        weight += when {
+            ch == '\n' -> 8.0
+            ch.code <= 0x7F -> 0.5
+            else -> 1.0
+        }
+    }
+    val t = ((weight - 12.0) / (120.0 - 12.0)).coerceIn(0.0, 1.0)
+    return (1500.0 + 1000.0 * t).roundToInt().toLong()
+}
+
 /**
- * 思考进行中的 4 行实时预览窗（封顶 80dp，顶缘 20dp 渐隐）：
- * 识别到小节标题时首行固定锚定标题（20dp）、下方 3 行（60dp）展示正文；无标题时 4 行全部用于正文。
- * 正文溢出后以 1100ms 静止停留 + 240ms 临界阻尼离散步进滚行，避免高速输出持续滑屏。
+ * 思考进行中的 5 行实时预览窗（封顶 100dp）：
+ * 识别到小节标题时首行固定锚定标题（20dp）、下方 4 行（80dp）展示正文；无标题时 5 行全部用于正文。
+ * 正文溢出后每次最多步进 `可视行数 - 1` 行以保留旧内容最后一行衔接阅读，并以柔和曲线平滑滑行；
+ * 思考结束时先排空尾部堆积行，再回调上层按内容停留 1.5s~2.5s 后关闭。
  */
 class LiveThinkingView(context: Context) : LinearLayout(context) {
     private val density = context.resources.displayMetrics.density
     private val linePx = (20 * density).roundToInt()
+    private val subtleEdgePx = (5 * density).roundToInt()
     private val maxTotalPx = linePx * MAX_LINES
+    private val stepInterpolator = PathInterpolator(0.18f, 0.88f, 0.24f, 1f)
 
     private val headingView = TextView(context).apply {
         textSize = 12f
@@ -271,6 +291,7 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
     private val bodyScroll = object : ScrollView(context) {
         var maxHeightPx: Int = maxTotalPx
         var minHeightPx: Int = 0
+        var stepping: Boolean = false
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val mode = MeasureSpec.getMode(heightMeasureSpec)
@@ -287,14 +308,15 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
             onBodyLaidOut()
         }
 
-        override fun getBottomFadingEdgeStrength(): Float = 0f
+        override fun getTopFadingEdgeStrength(): Float = if (stepping) super.getTopFadingEdgeStrength() else super.getTopFadingEdgeStrength() * 0.35f
+        override fun getBottomFadingEdgeStrength(): Float = if (stepping) super.getBottomFadingEdgeStrength() * 0.7f else 0f
         override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
         override fun onTouchEvent(ev: MotionEvent?): Boolean = false
     }.apply {
         isVerticalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
         isVerticalFadingEdgeEnabled = true
-        setFadingEdgeLength(linePx)
+        setFadingEdgeLength(subtleEdgePx)
         addView(textView, LayoutParams(-1, -2))
     }
 
@@ -307,6 +329,10 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
     private var dwellScheduled = false
     private var stepAnimator: ValueAnimator? = null
     private var resetScrollOnNextLayout = false
+    private var draining = false
+    private var drainStepsDone = 0
+    private var drainedLinesAfterStop = 0f
+    private var onDrainSettled: ((String) -> Unit)? = null
 
     private val stepRunnable = Runnable {
         dwellScheduled = false
@@ -326,20 +352,33 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
         headingView.alpha = 1f
         headingView.text = ""
         headingView.visibility = GONE
+        textView.animate().cancel()
+        textView.alpha = 1f
+        textView.translationY = 0f
         textView.text = ""
         floorPx = 0
         bodyScroll.minHeightPx = 0
         bodyScroll.maxHeightPx = maxTotalPx
+        bodyScroll.stepping = false
+        bodyScroll.setFadingEdgeLength(subtleEdgePx)
         bodyScroll.scrollTo(0, 0)
         lastSectionIndex = -1
         lastHeading = null
         lastRawText = null
         hasLaidOut = false
         resetScrollOnNextLayout = false
+        draining = false
+        drainStepsDone = 0
+        drainedLinesAfterStop = 0f
+        onDrainSettled = null
     }
 
     fun bind(text: String, headingColor: Int, bodyColor: Int, reducedMotion: Boolean) {
         this.reducedMotion = reducedMotion
+        draining = false
+        drainStepsDone = 0
+        drainedLinesAfterStop = 0f
+        onDrainSettled = null
         headingView.setTextColor(headingColor)
         textView.setTextColor(bodyColor)
         if (lastRawText == text) {
@@ -378,11 +417,47 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
         if (sectionChanged) {
             cancelStep()
             resetScrollOnNextLayout = true
+            if (!reducedMotion) {
+                textView.animate().cancel()
+                textView.alpha = 0f
+                textView.translationY = linePx.toFloat()
+                textView.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(SECTION_SWITCH_MS)
+                    .setInterpolator(stepInterpolator)
+                    .start()
+            }
         }
         if (textView.text?.toString() != slice.body) {
             textView.text = slice.body
         }
         bodyScroll.requestLayout()
+    }
+
+    /** 思考结束时排空末尾尚未展示的堆积行，完成后回传末尾可见文本用于计算停留时长。 */
+    fun finishAndDrain(finalText: String?, headingColor: Int, bodyColor: Int, reducedMotion: Boolean, onSettled: (String) -> Unit) {
+        if (!finalText.isNullOrBlank() && finalText != lastRawText) {
+            bind(finalText, headingColor, bodyColor, reducedMotion)
+        } else {
+            this.reducedMotion = reducedMotion
+            headingView.setTextColor(headingColor)
+            textView.setTextColor(bodyColor)
+        }
+        draining = true
+        drainStepsDone = 0
+        drainedLinesAfterStop = 0f
+        onDrainSettled = onSettled
+        if (dwellScheduled) {
+            removeCallbacks(stepRunnable)
+            dwellScheduled = false
+        }
+        if (reducedMotion) {
+            jumpToBottomImmediate()
+            notifyDrainSettled()
+            return
+        }
+        post { scheduleStepIfNeeded() }
     }
 
     private fun onBodyLaidOut() {
@@ -398,12 +473,12 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
             resetScrollOnNextLayout = false
             bodyScroll.scrollTo(0, 0)
         }
-        if (reducedMotion || !hasLaidOut) {
-            hasLaidOut = true
+        hasLaidOut = true
+        if (reducedMotion) {
             jumpToBottomImmediate()
+            if (draining) notifyDrainSettled()
             return
         }
-        hasLaidOut = true
         scheduleStepIfNeeded()
     }
 
@@ -418,14 +493,61 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
         bodyScroll.scrollTo(0, maxScrollY())
     }
 
+    private fun notifyDrainSettled() {
+        val cb = onDrainSettled ?: return
+        onDrainSettled = null
+        draining = false
+        val body = textView.text?.toString()?.trim().orEmpty()
+        val hasScrolled = bodyScroll.scrollY > 1
+        val viewport = bodyScroll.height - bodyScroll.paddingTop - bodyScroll.paddingBottom
+        val visibleLines = max(1, (viewport.toFloat() / max(1, linePx)).roundToInt())
+        val maxChars = when {
+            !hasScrolled -> max(120, visibleLines * 36)
+            drainedLinesAfterStop > 0.25f ->
+                ((drainedLinesAfterStop + 0.5f).coerceIn(1.5f, max(2, visibleLines).toFloat()) * 32f).roundToInt()
+            else -> 75
+        }
+        val tail = if (body.length <= maxChars) body else body.substring(body.length - maxChars)
+        cb(tail.ifEmpty { lastHeading.orEmpty() })
+    }
+
     private fun scheduleStepIfNeeded() {
-        if (!isAttachedToWindow || reducedMotion) return
+        if (!isAttachedToWindow) return
+        if (reducedMotion) {
+            jumpToBottomImmediate()
+            if (draining) notifyDrainSettled()
+            return
+        }
         if (stepAnimator?.isRunning == true) return
         val overflow = maxScrollY() - bodyScroll.scrollY
+        if (draining) {
+            if (overflow <= 1) {
+                if (dwellScheduled) {
+                    removeCallbacks(stepRunnable)
+                    dwellScheduled = false
+                }
+                notifyDrainSettled()
+                return
+            }
+            if (drainStepsDone == 0) {
+                if (dwellScheduled) {
+                    removeCallbacks(stepRunnable)
+                    dwellScheduled = false
+                }
+                performStep()
+            } else if (!dwellScheduled) {
+                dwellScheduled = true
+                postDelayed(stepRunnable, DRAIN_STEP_DWELL_MS)
+            }
+            return
+        }
         if (overflow > 1) {
             if (!dwellScheduled) {
+                val viewport = bodyScroll.height - bodyScroll.paddingTop - bodyScroll.paddingBottom
+                val pageStepPx = max(linePx, viewport - linePx)
+                val dwellMs = if (overflow > pageStepPx * 2) STEP_DWELL_CATCH_UP_MS else STEP_DWELL_MS
                 dwellScheduled = true
-                postDelayed(stepRunnable, STEP_DWELL_MS)
+                postDelayed(stepRunnable, dwellMs)
             }
         } else if (dwellScheduled) {
             removeCallbacks(stepRunnable)
@@ -435,22 +557,48 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
 
     private fun performStep() {
         if (!isAttachedToWindow || reducedMotion) return
-        val target = maxScrollY()
-        val overflow = target - bodyScroll.scrollY
-        if (overflow <= 1) return
+        val maxExtent = maxScrollY()
+        val startY = bodyScroll.scrollY
+        val overflow = maxExtent - startY
+        if (overflow <= 1) {
+            if (draining) notifyDrainSettled()
+            return
+        }
 
         val viewport = bodyScroll.height - bodyScroll.paddingTop - bodyScroll.paddingBottom
-        if (viewport > 0 && overflow > (viewport * 1.5f).roundToInt()) {
-            bodyScroll.scrollTo(0, (target - viewport).coerceAtLeast(0))
+        val visibleLines = if (viewport > 0) max(1, (viewport.toFloat() / max(1, linePx)).roundToInt()) else MAX_LINES
+        val pageStepLines = max(1, visibleLines - 1)
+        val pageStepPx = pageStepLines * linePx
+
+        val forceFinalDrain = draining && drainStepsDone >= MAX_DRAIN_STEPS - 1
+        val stepPx = if (forceFinalDrain || overflow <= pageStepPx + 1) {
+            overflow
+        } else {
+            val currentRow = (startY.toFloat() / max(1, linePx)).roundToInt()
+            val alignedTarget = (currentRow + pageStepLines) * linePx
+            (alignedTarget - startY).coerceIn(linePx, overflow)
         }
-        val startY = bodyScroll.scrollY
-        if (target - startY <= 1) return
+        val target = (startY + stepPx).coerceIn(startY, maxExtent)
+        val actualDelta = target - startY
+        if (actualDelta <= 1) {
+            if (draining) notifyDrainSettled()
+            return
+        }
+
+        val linesMoved = actualDelta.toFloat() / max(1, linePx)
+        if (draining) {
+            drainStepsDone++
+            drainedLinesAfterStop += linesMoved
+        }
+        val durationMs = (170f + linesMoved * 35f).roundToInt().toLong()
+            .coerceIn(STEP_ANIM_MIN_MS, if (forceFinalDrain) 360L else STEP_ANIM_MAX_MS)
 
         stepAnimator?.cancel()
+        setSteppingVisual(true)
         var cancelled = false
         stepAnimator = ValueAnimator.ofInt(startY, target).apply {
-            duration = STEP_ANIM_MS
-            interpolator = OverlaySpring.CRITICAL
+            duration = durationMs
+            interpolator = stepInterpolator
             addUpdateListener { anim ->
                 bodyScroll.scrollTo(0, anim.animatedValue as Int)
             }
@@ -461,11 +609,18 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
 
                 override fun onAnimationEnd(animation: Animator) {
                     if (stepAnimator === animation) stepAnimator = null
+                    setSteppingVisual(false)
                     if (!cancelled) scheduleStepIfNeeded()
                 }
             })
             start()
         }
+    }
+
+    private fun setSteppingVisual(active: Boolean) {
+        bodyScroll.stepping = active
+        bodyScroll.setFadingEdgeLength(if (active) linePx else subtleEdgePx)
+        bodyScroll.invalidate()
     }
 
     private fun cancelStep() {
@@ -475,19 +630,28 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
         }
         stepAnimator?.cancel()
         stepAnimator = null
+        setSteppingVisual(false)
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         cancelStep()
         headingView.animate().cancel()
+        textView.animate().cancel()
+        onDrainSettled = null
+        draining = false
     }
 
     private companion object {
-        const val MAX_LINES = 4
-        const val STEP_DWELL_MS = 1100L
-        const val STEP_ANIM_MS = 240L
-        const val HEADING_FADE_MS = 200L
+        const val MAX_LINES = 5
+        const val MAX_DRAIN_STEPS = 3
+        const val STEP_DWELL_MS = 720L
+        const val STEP_DWELL_CATCH_UP_MS = 420L
+        const val DRAIN_STEP_DWELL_MS = 450L
+        const val STEP_ANIM_MIN_MS = 200L
+        const val STEP_ANIM_MAX_MS = 320L
+        const val SECTION_SWITCH_MS = 240L
+        const val HEADING_FADE_MS = 160L
     }
 }
 

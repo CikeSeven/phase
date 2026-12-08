@@ -68,7 +68,7 @@ class QiaoyueCollapsible extends StatefulWidget {
        curve = AppMotion.rollingCurve,
        collapseDelay = Duration.zero;
 
-  /// 思考四行流式预览窗（460ms 临界阻尼 + 320ms 透明度，对应 `.cl.tpw`）。
+  /// 思考五行流式预览窗（460ms 临界阻尼 + 320ms 透明度，对应 `.cl.tpw`）。
   const QiaoyueCollapsible.thinkingPreview({
     required this.expanded,
     required this.builder,
@@ -387,12 +387,14 @@ class StreamingFadeText extends StatefulWidget {
     required this.style,
     required this.streaming,
     super.key,
+    this.strutStyle,
     this.fadeDuration = AppMotion.tokenFade,
   });
 
   final String text;
   final TextStyle style;
   final bool streaming;
+  final StrutStyle? strutStyle;
   final Duration fadeDuration;
 
   @override
@@ -508,11 +510,16 @@ class _StreamingFadeTextState extends State<StreamingFadeText>
   @override
   Widget build(BuildContext context) {
     if (_active.isEmpty || _reduced) {
-      return Text(widget.text, style: widget.style);
+      return Text(
+        widget.text,
+        style: widget.style,
+        strutStyle: widget.strutStyle,
+      );
     }
     final baseColor = widget.style.color ?? context.qy.ink;
     final fadeMs = _fadeMs;
     return Text.rich(
+      strutStyle: widget.strutStyle,
       TextSpan(
         style: widget.style,
         children: [
