@@ -12,8 +12,16 @@ abstract final class ChatMarkdownBlocks {
   static const int targetChunkChars = 900;
 
   /// 将 Markdown 拆分为顶层原子块（以安全空行分隔）。
-  static List<String> splitAtomicBlocks(String source) {
-    if (source.isEmpty) return const [];
+  static List<String> splitAtomicBlocks(String source) =>
+      splitAtomicBlocksWithBoundary(source).blocks;
+
+  /// 将 Markdown 拆分为顶层原子块，同时返回最后一个安全空行之后的偏移量与已定稿块数，
+  /// 供流式增量追加时仅扫描尾部 O(tail) 子串并保持与全量拆分完全等价。
+  static ({List<String> blocks, int settledOffset, int settledBlockCount})
+  splitAtomicBlocksWithBoundary(String source) {
+    if (source.isEmpty) {
+      return (blocks: const [], settledOffset: 0, settledBlockCount: 0);
+    }
     final normalized = source.contains('\r')
         ? source.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
         : source;
@@ -23,6 +31,8 @@ abstract final class ChatMarkdownBlocks {
     var lineStart = 0;
     var index = 0;
     final length = normalized.length;
+    var settledOffset = 0;
+    var settledBlockCount = 0;
 
     var inFence = false;
     var fenceChar = 0;
@@ -84,6 +94,11 @@ abstract final class ChatMarkdownBlocks {
         } else if (trimmed.isEmpty) {
           flushBlock(lineStart);
           blockStart = atEnd ? length : index + 1;
+          // 仅在真正出现空行（而非文档末尾空行占位）后推进安全增量边界。
+          if (!atEnd) {
+            settledOffset = blockStart;
+            settledBlockCount = blocks.length;
+          }
         }
       }
 
@@ -93,7 +108,11 @@ abstract final class ChatMarkdownBlocks {
     }
 
     flushBlock(length);
-    return blocks;
+    return (
+      blocks: blocks,
+      settledOffset: settledOffset,
+      settledBlockCount: settledBlockCount,
+    );
   }
 
   /// 将原子块合并为均衡的虚拟化切片：

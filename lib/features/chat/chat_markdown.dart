@@ -406,10 +406,12 @@ class _MarkdownThemeEntry {
   const _MarkdownThemeEntry({
     required this.markdownTheme,
     required this.bodyStyle,
+    required this.blockConfig,
   });
 
   final GptMarkdownThemeData markdownTheme;
   final TextStyle bodyStyle;
+  final GptMarkdownConfig blockConfig;
 }
 
 /// 判断表格单元格等短文本是否可能包含行内 Markdown 语法。
@@ -419,6 +421,9 @@ bool markdownTextHasInlineSyntax(String text) =>
 /// 聊天 Markdown 渲染组件：针对 Material 3 Expressive 体系深度定制，
 /// 支持代码块语法高亮与行号、GitHub 风格 Callout 警告卡片、任务清单复选框、
 /// 独立横滚数据表格以及 LaTeX 数学公式。
+///
+/// 流式与完成态共用同一套顶层原子块布局与固定块间距 [blockGap]，已定稿块零重建复用，
+/// 彻底避免流式分块边界迁移或流式结束切换渲染路径引发的高度跳变与文本回缩。
 class ChatMarkdown extends StatefulWidget {
   const ChatMarkdown({
     required this.text,
@@ -429,6 +434,9 @@ class ChatMarkdown extends StatefulWidget {
     this.allowedLocalRoots,
     super.key,
   });
+
+  /// 顶层原子块之间（以及超长消息虚拟化切片之间）统一的垂直间距。
+  static const double blockGap = AppSpacing.s;
 
   final String text;
   final bool streaming;
@@ -461,7 +469,7 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     r'(?<![\$\\])\$(?!\s)([^$\n]+?)(?<![\s\\])\$(?!\$)',
   );
 
-  /// 缓存主题数据，避免每个气泡挂载都构造一整套 `ThemeData.light()/dark()`。
+  /// 缓存主题数据与共享块配置，避免每个气泡挂载都构造一整套 `ThemeData.light()/dark()`。
   static final _themeCache =
       <
         (Brightness, int, int, int, int, int, int, String?),
@@ -474,12 +482,16 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
 
   late GptMarkdownThemeData _markdownTheme;
   late TextStyle _bodyStyle;
+  late GptMarkdownConfig _blockConfig;
 
-  String _cachedOriginalText = '';
-  String _cachedTransformedText = '';
+  String _lastRawText = '';
+  bool _lastRawHasCr = false;
+  List<String> _lastBlocks = const [];
+  int _lastSettledOffset = 0;
+  int _lastSettledBlockCount = 0;
 
-  /// 流式长文本的已定稿分块缓存：已定稿段落保持相同 Widget 实例，不再随末尾增量重建。
-  final List<({String rawText, Widget widget})> _settledCache = [];
+  /// 已定稿原子块的 Widget 缓存：流式与完成态共用同一套块结构，已定稿块零重建。
+  final List<({String rawText, Widget widget})> _blockCache = [];
 
   @override
   void didChangeDependencies() {
@@ -492,9 +504,6 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.textColor != widget.textColor) {
       _updateTheme();
-    }
-    if (oldWidget.streaming != widget.streaming && !widget.streaming) {
-      _settledCache.clear();
     }
   }
 
@@ -518,10 +527,11 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     final cached = _themeCache[key];
     if (cached != null) {
       if (!identical(_bodyStyleOrNull, cached.bodyStyle)) {
-        _settledCache.clear();
+        _blockCache.clear();
       }
       _markdownTheme = cached.markdownTheme;
       _bodyStyle = cached.bodyStyle;
+      _blockConfig = cached.blockConfig;
       return;
     }
 
@@ -614,25 +624,198 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
       ),
     );
 
+    final blockConfig = GptMarkdownConfig(
+      style: bodyStyle,
+      components: _components,
+      inlineComponents: _inlineComponents,
+      linkBuilder: _buildLink,
+      codeBuilder: _buildCodeBlock,
+      tableBuilder: _buildTable,
+      imageBuilder: _buildMarkdownImage,
+    );
+
     final entry = _MarkdownThemeEntry(
       markdownTheme: markdownTheme,
       bodyStyle: bodyStyle,
+      blockConfig: blockConfig,
     );
     _themeCache[key] = entry;
-    _settledCache.clear();
+    _blockCache.clear();
     _markdownTheme = markdownTheme;
     _bodyStyle = bodyStyle;
+    _blockConfig = blockConfig;
   }
 
   TextStyle? _bodyStyleOrNull;
 
-  String _processMarkdown(String text) {
-    if (identical(text, _cachedOriginalText) || text == _cachedOriginalText) {
-      return _cachedTransformedText;
+  /// O(tail) 增量拆分顶层原子块：流式单调追加时仅扫描最后一个安全空行之后的尾部文本，
+  /// 并与全量 [ChatMarkdownBlocks.splitAtomicBlocks] 保持完全等价。
+  List<String> _resolveBlocks(String source) {
+    if (identical(source, _lastRawText) || source == _lastRawText) {
+      return _lastBlocks;
     }
-    _cachedOriginalText = text;
-    _cachedTransformedText = _preprocessMathNotation(text);
-    return _cachedTransformedText;
+    if (source.isEmpty) {
+      _lastRawText = '';
+      _lastRawHasCr = false;
+      _lastBlocks = const [];
+      _lastSettledOffset = 0;
+      _lastSettledBlockCount = 0;
+      return _lastBlocks;
+    }
+
+    final hasCr = source.contains('\r');
+    if (!hasCr &&
+        !_lastRawHasCr &&
+        _lastSettledOffset > 0 &&
+        _lastSettledOffset <= source.length &&
+        source.length >= _lastRawText.length &&
+        source.startsWith(_lastRawText)) {
+      final tail = ChatMarkdownBlocks.splitAtomicBlocksWithBoundary(
+        source.substring(_lastSettledOffset),
+      );
+      final combined = <String>[
+        for (var i = 0; i < _lastSettledBlockCount; i++) _lastBlocks[i],
+        ...tail.blocks,
+      ];
+      _lastRawText = source;
+      _lastBlocks = combined;
+      _lastSettledOffset += tail.settledOffset;
+      _lastSettledBlockCount += tail.settledBlockCount;
+      return combined;
+    }
+
+    final full = ChatMarkdownBlocks.splitAtomicBlocksWithBoundary(source);
+    _lastRawText = source;
+    _lastRawHasCr = hasCr;
+    _lastBlocks = full.blocks;
+    _lastSettledOffset = full.settledOffset;
+    _lastSettledBlockCount = full.settledBlockCount;
+    return full.blocks;
+  }
+
+  String _prepareBlockText(String rawBlock, {required bool isLiveTail}) {
+    final stabilized = isLiveTail
+        ? _stabilizeStreamingBlock(rawBlock)
+        : rawBlock;
+    return _preprocessMathNotation(stabilized);
+  }
+
+  /// 对流式末尾活动块中尚未闭合的表格行做几何稳定化，避免半截表格行先掉出表格按普通段落排版、
+  /// 闭合 `|` 到达后再吸回表格造成高度往复跳动；完成态严格按原文展示。
+  static String _stabilizeStreamingBlock(String raw) {
+    if (!raw.contains('|')) return raw;
+    final lines = raw.split('\n');
+    if (lines.length < 2) return raw;
+
+    // 从块内找到最后一个表格表头行（处理无空行前置说明文字后直接接表格的场景）。
+    var headerIndex = -1;
+    for (var i = lines.length - 2; i >= 0; i--) {
+      if (_isCompletePipeRow(lines[i])) {
+        if (i + 1 < lines.length &&
+            (_isTableSeparatorLine(lines[i + 1]) ||
+                (i == lines.length - 2 &&
+                    _isPartialTableSeparatorLine(lines[i + 1])))) {
+          headerIndex = i;
+          break;
+        }
+      }
+    }
+    if (headerIndex < 0) return raw;
+
+    final cols = _countTableColumns(lines[headerIndex]);
+    if (cols <= 0) return raw;
+
+    final sepIndex = headerIndex + 1;
+    if (sepIndex == lines.length - 1 &&
+        !_isTableSeparatorLine(lines[sepIndex]) &&
+        _isPartialTableSeparatorLine(lines[sepIndex])) {
+      final paddedSep = '| ${List.filled(cols, '---').join(' | ')} |';
+      lines[sepIndex] = paddedSep;
+      return lines.join('\n');
+    }
+
+    if (!_isTableSeparatorLine(lines[sepIndex])) return raw;
+
+    final lastIndex = lines.length - 1;
+    if (lastIndex <= sepIndex) return raw;
+    final lastTrimmed = lines[lastIndex].trim();
+    if (!lastTrimmed.startsWith('|') || _isCompletePipeRow(lastTrimmed)) {
+      return raw;
+    }
+
+    // 半截数据行（以 `|` 开头但尚未闭合末尾 `|`）：补齐空单元格与闭合 `|`，让该行直接落在表内。
+    final parts = lastTrimmed.split('|');
+    final endIndex = lastTrimmed.endsWith('|')
+        ? parts.length - 1
+        : parts.length;
+    final cells = <String>[
+      for (var i = 1; i < endIndex; i++)
+        parts[i].trim().isEmpty ? ' ' : parts[i].trim(),
+    ];
+    if (cells.isEmpty) {
+      cells.add(' ');
+    }
+    while (cells.length < cols) {
+      cells.add(' ');
+    }
+    lines[lastIndex] = '| ${cells.join(' | ')} |';
+    return lines.join('\n');
+  }
+
+  static bool _isCompletePipeRow(String line) {
+    final trimmed = line.trim();
+    if (trimmed.length < 3 ||
+        !trimmed.startsWith('|') ||
+        !trimmed.endsWith('|')) {
+      return false;
+    }
+    return _countTableColumns(trimmed) > 0;
+  }
+
+  static int _countTableColumns(String line) {
+    final trimmed = line.trim();
+    if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return 0;
+    final segments = trimmed.split('|');
+    var count = 0;
+    for (var i = 1; i < segments.length - 1; i++) {
+      if (segments[i].trim().isNotEmpty) count++;
+    }
+    return count;
+  }
+
+  static bool _isTableSeparatorLine(String line) {
+    final trimmed = line.trim();
+    if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return false;
+    final segments = trimmed.split('|');
+    var cols = 0;
+    for (var i = 1; i < segments.length - 1; i++) {
+      final cell = segments[i].trim();
+      if (cell.isEmpty) return false;
+      var dashes = 0;
+      for (var k = 0; k < cell.length; k++) {
+        final c = cell.codeUnitAt(k);
+        if (c == 0x2D) {
+          dashes++;
+        } else if (c != 0x3A) {
+          return false;
+        }
+      }
+      if (dashes == 0) return false;
+      cols++;
+    }
+    return cols > 0;
+  }
+
+  static bool _isPartialTableSeparatorLine(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty || !trimmed.startsWith('|')) return false;
+    for (var i = 0; i < trimmed.length; i++) {
+      final c = trimmed.codeUnitAt(i);
+      if (c != 0x7C && c != 0x2D && c != 0x3A && c != 0x20 && c != 0x09) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static String _preprocessMathNotation(String text) {
@@ -695,24 +878,14 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     return result;
   }
 
-  Widget _buildGptMarkdown(
-    BuildContext context,
-    String data, {
-    required bool streaming,
-    Key? key,
-  }) {
+  Widget _buildSingleGptMarkdown(String data) {
     return GptMarkdown(
       data,
-      key: key,
       style: _bodyStyle,
       components: _components,
       inlineComponents: _inlineComponents,
-      animation:
-          streaming && MediaQuery.maybeDisableAnimationsOf(context) != true
-          ? GptMarkdownAnimation.fade
-          : GptMarkdownAnimation.none,
-      charactersPerSecond: 1200,
-      isStreaming: streaming,
+      animation: GptMarkdownAnimation.none,
+      isStreaming: false,
       linkBuilder: _buildLink,
       codeBuilder: _buildCodeBlock,
       tableBuilder: _buildTable,
@@ -762,73 +935,70 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
   Widget build(BuildContext context) {
     _bodyStyleOrNull = _bodyStyle;
 
-    // 流式长正文先按原始块切分，再对单个已定稿块与末尾活动段分别做公式预处理，
-    // 避免每个流式 token 都把整篇历史文本重跑一遍正则替换。
-    if (widget.streaming && widget.text.length >= 240) {
-      final split = ChatMarkdownBlocks.splitStreaming(widget.text);
-      if (split.settledBlocks.isNotEmpty) {
-        final settled = split.settledBlocks;
-        if (_settledCache.length > settled.length) {
-          _settledCache.removeRange(settled.length, _settledCache.length);
-        }
-        final children = <Widget>[];
-        for (var i = 0; i < settled.length; i++) {
-          final rawBlock = settled[i];
-          if (i < _settledCache.length &&
-              _settledCache[i].rawText == rawBlock) {
-            children.add(_settledCache[i].widget);
-          } else {
-            final blockText = _preprocessMathNotation(rawBlock);
-            final blockWidget = RepaintBoundary(
-              key: ValueKey('stream-settled-$i'),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.s),
-                child: _buildGptMarkdown(context, blockText, streaming: false),
-              ),
-            );
-            final entry = (rawText: rawBlock, widget: blockWidget);
-            if (i < _settledCache.length) {
-              _settledCache[i] = entry;
-            } else {
-              _settledCache.add(entry);
-            }
-            children.add(blockWidget);
-          }
-        }
-        if (split.liveTail.isNotEmpty) {
-          final tailText = _preprocessMathNotation(split.liveTail);
-          children.add(
-            _buildGptMarkdown(
-              context,
-              tailText,
-              streaming: true,
-              key: const ValueKey('stream-live-tail'),
-            ),
-          );
-        }
-        return _wrapMediaScope(
-          context,
-          GptMarkdownTheme(
-            gptThemeData: _markdownTheme,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
-            ),
-          ),
-        );
-      }
+    final blocks = _resolveBlocks(widget.text);
+    if (blocks.isEmpty) {
+      _blockCache.clear();
+      return const SizedBox.shrink();
     }
 
-    final renderText = _processMarkdown(widget.text);
+    if (blocks.length == 1) {
+      _blockCache.clear();
+      final rendered = _prepareBlockText(
+        blocks.single,
+        isLiveTail: widget.streaming,
+      );
+      return _wrapMediaScope(
+        context,
+        GptMarkdownTheme(
+          gptThemeData: _markdownTheme,
+          child: _buildSingleGptMarkdown(rendered),
+        ),
+      );
+    }
+
+    final settledLimit = widget.streaming ? blocks.length - 1 : blocks.length;
+    if (_blockCache.length > settledLimit) {
+      _blockCache.removeRange(settledLimit, _blockCache.length);
+    }
+
+    final children = <Widget>[];
+    for (var i = 0; i < blocks.length; i++) {
+      if (i > 0) {
+        children.add(const SizedBox(height: ChatMarkdown.blockGap));
+      }
+      final rawBlock = blocks[i];
+      final isLiveTail = widget.streaming && i == blocks.length - 1;
+      if (!isLiveTail &&
+          i < _blockCache.length &&
+          _blockCache[i].rawText == rawBlock) {
+        children.add(_blockCache[i].widget);
+        continue;
+      }
+
+      final prepared = _prepareBlockText(rawBlock, isLiveTail: isLiveTail);
+      final blockWidget = RepaintBoundary(
+        key: ValueKey('md-block-$i'),
+        child: _MarkdownBlockNode(text: prepared, config: _blockConfig),
+      );
+      if (!isLiveTail) {
+        final entry = (rawText: rawBlock, widget: blockWidget);
+        if (i < _blockCache.length) {
+          _blockCache[i] = entry;
+        } else {
+          _blockCache.add(entry);
+        }
+      }
+      children.add(blockWidget);
+    }
+
     return _wrapMediaScope(
       context,
       GptMarkdownTheme(
         gptThemeData: _markdownTheme,
-        child: _buildGptMarkdown(
-          context,
-          renderText,
-          streaming: widget.streaming,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
         ),
       ),
     );
@@ -840,6 +1010,17 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     double? width,
     double? height,
   ) => ChatMarkdownImage(url: url, width: width, height: height);
+}
+
+class _MarkdownBlockNode extends StatelessWidget {
+  const _MarkdownBlockNode({required this.text, required this.config});
+
+  final String text;
+  final GptMarkdownConfig config;
+
+  @override
+  Widget build(BuildContext context) =>
+      MdWidget(context, text, true, isRoot: true, config: config);
 }
 
 class _ParagraphBreak extends NewLines {

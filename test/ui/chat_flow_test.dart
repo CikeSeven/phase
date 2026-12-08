@@ -6,7 +6,6 @@ import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/app.dart';
 import 'package:phase/core/theme/app_radius.dart';
@@ -24,6 +23,7 @@ import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/features/chat/chat_controller.dart';
+import 'package:phase/features/chat/chat_markdown.dart';
 import 'package:phase/features/chat/chat_send_button.dart';
 import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/chat/model_selection.dart';
@@ -210,8 +210,8 @@ void main() {
     expect(firstAnswer.status, MessageStatus.completed);
     expect(
       tester
-          .widgetList<GptMarkdown>(find.byType(GptMarkdown))
-          .map((w) => w.data),
+          .widgetList<ChatMarkdown>(find.byType(ChatMarkdown))
+          .map((w) => w.text),
       contains('## 今日任务\n\n先完成最重要的一件事。'),
     );
     expect(find.byTooltip('发送'), findsOneWidget);
