@@ -18,10 +18,13 @@ import 'live_thinking_window.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
 
-/// 滚动窗口默认保留的最近消息条数（规范允许 3–6，默认 4）。
-const int kDefaultChoreographyWindowSize = 4;
+/// 滚动窗口默认保留的最近消息条数（规范允许 3–6，默认 5：最新 4 条展开预览，最旧第 5 条先收起为单行）。
+const int kDefaultChoreographyWindowSize = 5;
 const int kMinChoreographyWindowSize = 3;
 const int kMaxChoreographyWindowSize = 6;
+
+/// 默认滚动窗口内保持展开预览的最近消息条数（窗口内超出该上限的较早条目先收起为单行，超出窗口再收进针脚）。
+const int kDefaultChoreographyExpandedWindowCount = 4;
 
 /// 针脚条单针语义形态（对标交互原型 `.st.*`）。
 enum StitchKind {
@@ -120,6 +123,7 @@ sealed class ChoreographyRow {
     required this.folded,
     required this.stitches,
     required this.stepCount,
+    this.windowCollapsed = false,
     this.topLine = QiaoyueLineTone.thread,
     this.bottomLine = QiaoyueLineTone.thread,
   });
@@ -135,6 +139,9 @@ sealed class ChoreographyRow {
   /// 是否已被挤出滚动窗口（或随回复完成收进针脚行）。
   final bool folded;
 
+  /// 是否仍留在滚动窗口内但处于最旧待入针脚位（默认收起为单行，点按仍可钉住展开）。
+  final bool windowCollapsed;
+
   /// 本条收进针脚行时贡献的针脚序列（思考 1 针、查阅 N 项对应 N 针、工具 1 针）。
   final List<StitchKind> stitches;
 
@@ -148,12 +155,13 @@ sealed class ChoreographyRow {
 
   ChoreographyRow withState({
     required bool folded,
+    bool windowCollapsed = false,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   });
 }
 
-/// 思考过程行（进行中显示「思考中 · 小节标题」+ 3 行渐隐预览，完成后同位退色保持高度不变）。
+/// 思考过程行（进行中显示「思考中 · 小节标题」+ 5 行平滑步进预览，完成后同位退色保持高度不变）。
 class ThinkingChoreographyRow extends ChoreographyRow {
   const ThinkingChoreographyRow({
     required super.index,
@@ -168,6 +176,7 @@ class ThinkingChoreographyRow extends ChoreographyRow {
     this.heading,
     this.startedAt,
     this.duration,
+    super.windowCollapsed,
     super.topLine,
     super.bottomLine,
   }) : super(stepCount: 0);
@@ -178,7 +187,7 @@ class ThinkingChoreographyRow extends ChoreographyRow {
   /// 当前活跃小节标题（解析自 Markdown/加粗标题行；无标题时为 null）。
   final String? heading;
 
-  /// 当前活跃小节正文（3 行预览窗展示源文本）。
+  /// 当前活跃小节正文（预览窗展示源文本）。
   final String body;
   final bool streaming;
   final DateTime? startedAt;
@@ -187,6 +196,7 @@ class ThinkingChoreographyRow extends ChoreographyRow {
   @override
   ThinkingChoreographyRow withState({
     required bool folded,
+    bool windowCollapsed = false,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   }) => ThinkingChoreographyRow(
@@ -195,6 +205,7 @@ class ThinkingChoreographyRow extends ChoreographyRow {
     stableId: stableId,
     isActive: isActive,
     folded: folded,
+    windowCollapsed: windowCollapsed,
     stitches: stitches,
     reasoning: reasoning,
     heading: heading,
@@ -217,6 +228,7 @@ class NarrationChoreographyRow extends ChoreographyRow {
     required super.folded,
     required this.text,
     required this.streaming,
+    super.windowCollapsed,
     super.topLine,
     super.bottomLine,
   }) : super(stitches: const [], stepCount: 0);
@@ -227,6 +239,7 @@ class NarrationChoreographyRow extends ChoreographyRow {
   @override
   NarrationChoreographyRow withState({
     required bool folded,
+    bool windowCollapsed = false,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   }) => NarrationChoreographyRow(
@@ -235,6 +248,7 @@ class NarrationChoreographyRow extends ChoreographyRow {
     stableId: stableId,
     isActive: isActive,
     folded: folded,
+    windowCollapsed: windowCollapsed,
     text: text,
     streaming: streaming,
     topLine: topLine,
@@ -256,6 +270,7 @@ class ClusterChoreographyRow extends ChoreographyRow {
     required this.activeCount,
     this.activeItemLabel,
     this.lastActiveItemLabel,
+    super.windowCollapsed,
     super.topLine,
     super.bottomLine,
   }) : super(stepCount: items.length);
@@ -271,6 +286,7 @@ class ClusterChoreographyRow extends ChoreographyRow {
   @override
   ClusterChoreographyRow withState({
     required bool folded,
+    bool windowCollapsed = false,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   }) => ClusterChoreographyRow(
@@ -279,6 +295,7 @@ class ClusterChoreographyRow extends ChoreographyRow {
     stableId: stableId,
     isActive: isActive,
     folded: folded,
+    windowCollapsed: windowCollapsed,
     stitches: stitches,
     items: items,
     summary: summary,
@@ -303,6 +320,7 @@ class ToolChoreographyRow extends ChoreographyRow {
     this.record,
     this.streaming,
     this.compactWhileRunning = false,
+    super.windowCollapsed,
     super.topLine,
     super.bottomLine,
   }) : super(stepCount: 1);
@@ -322,6 +340,7 @@ class ToolChoreographyRow extends ChoreographyRow {
   @override
   ToolChoreographyRow withState({
     required bool folded,
+    bool windowCollapsed = false,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   }) => ToolChoreographyRow(
@@ -330,6 +349,7 @@ class ToolChoreographyRow extends ChoreographyRow {
     stableId: stableId,
     isActive: isActive,
     folded: folded,
+    windowCollapsed: windowCollapsed,
     stitches: stitches,
     toolCallId: toolCallId,
     record: record,
@@ -349,6 +369,7 @@ class IncompleteToolChoreographyRow extends ChoreographyRow {
     required super.folded,
     required super.stitches,
     required this.part,
+    super.windowCollapsed,
     super.topLine,
     super.bottomLine,
   }) : super(isActive: false, stepCount: 1);
@@ -360,6 +381,7 @@ class IncompleteToolChoreographyRow extends ChoreographyRow {
   @override
   IncompleteToolChoreographyRow withState({
     required bool folded,
+    bool windowCollapsed = false,
     required QiaoyueLineTone topLine,
     required QiaoyueLineTone bottomLine,
   }) => IncompleteToolChoreographyRow(
@@ -367,6 +389,7 @@ class IncompleteToolChoreographyRow extends ChoreographyRow {
     sectionIndex: sectionIndex,
     stableId: stableId,
     folded: folded,
+    windowCollapsed: windowCollapsed,
     stitches: stitches,
     part: part,
     topLine: topLine,
@@ -581,7 +604,8 @@ StitchKind stitchKindForTool(
 /// 把一轮合并后的 [ChatMessage] 与工具状态实时编译为滚动窗口 [TurnChoreography]。
 ///
 /// 折叠规则（对齐编排规格 §1 & §7）：
-/// - 运行中第 `i` 条折叠当且仅当 `i < max(0, 已出现条数 - W)` 且 `i < pinIndex`（若已钉住）且不早于仍在运行的活跃步骤；
+/// - 运行中第 `i` 条收进针脚当且仅当 `i < max(0, 已出现条数 - W)` 且 `i < pinIndex`（若已钉住）且不早于仍在运行的活跃步骤；
+/// - 默认容量 `W = 5` 时，窗口内最新 4 条保持展开预览，最旧第 5 条先收起为单行过渡（活跃步骤与钉住项及其后续步骤不收起），超出 5 条再收进针脚；
 /// - 最终回答开始流出时，窗口内步骤继续保留在原位；
 /// - 回复完成后全部步骤收进顶部针脚行（仅含取消/中断且无已完成工作的单步场景保持直展）。
 TurnChoreography compileTurnChoreography({
@@ -591,6 +615,7 @@ TurnChoreography compileTurnChoreography({
   required bool showEndActions,
   bool isStopped = false,
   int windowSize = kDefaultChoreographyWindowSize,
+  int? expandedWindowSize,
   int pinIndex = -1,
   bool processExpanded = false,
   Map<String, ToolCallRecord> records = const {},
@@ -655,6 +680,14 @@ TurnChoreography compileTurnChoreography({
     kMinChoreographyWindowSize,
     kMaxChoreographyWindowSize,
   );
+  // 默认容量 W = 5 时最新 4 条展开预览、最旧第 5 条先收起为单行；显式传入更小窗口（3–4）时全部展开。
+  final defaultExpanded = effectiveWindow >= kDefaultChoreographyWindowSize
+      ? math.min(effectiveWindow - 1, kDefaultChoreographyExpandedWindowCount)
+      : effectiveWindow;
+  final effectiveExpanded = (expandedWindowSize ?? defaultExpanded).clamp(
+    1,
+    effectiveWindow,
+  );
   final hasCompletedWork = _hasCompletedWork(draftSteps, records);
   final onlyStoppedWithoutWork =
       !streaming &&
@@ -664,20 +697,32 @@ TurnChoreography compileTurnChoreography({
           message.status == MessageStatus.failed) &&
       !hasCompletedWork;
 
-  // 滚动窗口折叠边界计算：运行中或待确认步骤即使在非流式状态下也不收进针脚行。
+  // 滚动窗口折叠与单行收起边界计算：运行中、待确认与钉住项及其后续步骤均不提前收起或入针脚。
   final firstActive = draftSteps.indexWhere((s) => s.isActive);
   final int foldCount;
+  final int collapseLimit;
   if (onlyStoppedWithoutWork) {
     foldCount = 0;
+    collapseLimit = 0;
   } else if (!streaming && firstActive < 0) {
     foldCount = draftSteps.length;
+    collapseLimit = draftSteps.length;
   } else {
-    final want = math.max(0, draftSteps.length - effectiveWindow);
-    var limit = pinIndex >= 0 ? math.min(want, pinIndex) : want;
-    if (firstActive >= 0 && firstActive < limit) {
-      limit = firstActive;
+    final wantFold = math.max(0, draftSteps.length - effectiveWindow);
+    var foldLimit = pinIndex >= 0 ? math.min(wantFold, pinIndex) : wantFold;
+    if (firstActive >= 0 && firstActive < foldLimit) {
+      foldLimit = firstActive;
     }
-    foldCount = limit.clamp(0, draftSteps.length);
+    foldCount = foldLimit.clamp(0, draftSteps.length);
+
+    final wantCollapse = math.max(0, draftSteps.length - effectiveExpanded);
+    var nextCollapseLimit = pinIndex >= 0
+        ? math.min(wantCollapse, pinIndex)
+        : wantCollapse;
+    if (firstActive >= 0 && firstActive < nextCollapseLimit) {
+      nextCollapseLimit = firstActive;
+    }
+    collapseLimit = nextCollapseLimit.clamp(foldCount, draftSteps.length);
   }
 
   // 汇总已折叠步骤的针脚、条数与步数。
@@ -729,6 +774,7 @@ TurnChoreography compileTurnChoreography({
   final wired = _wireVisibleRails(
     steps: draftSteps,
     foldCount: foldCount,
+    collapseLimit: collapseLimit,
     processExpanded: processExpanded,
     streaming: streaming,
     hasStitchRow: hasStitchRow,
@@ -1126,6 +1172,7 @@ class _RailNode {
 _wireVisibleRails({
   required List<ChoreographyRow> steps,
   required int foldCount,
+  required int collapseLimit,
   required bool processExpanded,
   required bool streaming,
   required bool hasStitchRow,
@@ -1218,6 +1265,8 @@ _wireVisibleRails({
     for (var i = 0; i < steps.length; i++)
       steps[i].withState(
         folded: i < foldCount,
+        windowCollapsed:
+            i >= foldCount && i < collapseLimit && !steps[i].isActive,
         topLine: stepNodes[i]?.top ?? QiaoyueLineTone.thread,
         bottomLine: stepNodes[i]?.bottom ?? QiaoyueLineTone.thread,
       ),

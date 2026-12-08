@@ -450,7 +450,7 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onDismissUserActions;
   final VoidCallback? onEditUserMessage;
 
-  /// 滚动窗口容量（规范允许 3–6，默认 4）。
+  /// 滚动窗口容量（规范允许 3–6，默认 5：最新 4 条展开预览，最旧 1 条先收起为单行）。
   final int windowSize;
 
   /// 是否作为当前会话末条助手回合向阅读区上报过程区高度变化（用于非贴底阅读零跳动锚定）。
@@ -550,6 +550,8 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
 
   final Set<int> _pinnedSteps = <int>{};
   final Set<String> _animatingFoldIds = <String>{};
+  final Set<String> _collapsedAtFoldIds = <String>{};
+  Set<String> _prevWindowCollapsedIds = const <String>{};
   final Map<String, int> _stitchLandDelaysMs = <String, int>{};
   final Map<String, GlobalKey> _stepKeys = <String, GlobalKey>{};
   final Map<String, GlobalKey> _stitchKeys = <String, GlobalKey>{};
@@ -624,6 +626,8 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     _heightMeasure.reset();
     _pinnedSteps.clear();
     _animatingFoldIds.clear();
+    _collapsedAtFoldIds.clear();
+    _prevWindowCollapsedIds = const <String>{};
     _stitchLandDelaysMs.clear();
     _stepKeys.clear();
     _stitchKeys.clear();
@@ -707,6 +711,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   void _finishFoldAnimation(String stableId) {
     if (!mounted) return;
     if (!_animatingFoldIds.remove(stableId)) return;
+    _collapsedAtFoldIds.remove(stableId);
     _stepKeys.remove(stableId);
     setState(() {});
     updateKeepAlive();
@@ -863,17 +868,24 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       _cursorFadingOut = false;
     }
 
+    final nextWindowCollapsedIds = <String>{
+      for (final step in choreography.steps)
+        if (!step.folded && step.windowCollapsed) step.stableId,
+    };
+
     final fc = choreography.foldCount;
     if (!_initializedFoldState) {
       _initializedFoldState = true;
       _prevFoldCount = fc;
       _wasActiveTurn = activeTurn;
+      _prevWindowCollapsedIds = nextWindowCollapsedIds;
       return;
     }
 
     if (fc < _prevFoldCount) {
       _prevFoldCount = fc;
       _animatingFoldIds.clear();
+      _collapsedAtFoldIds.clear();
       _stitchLandDelaysMs.clear();
       _scope?.beadController.clearForTurn(widget.message.id);
     }
@@ -907,15 +919,21 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
 
       for (var i = from; i < fc && i < choreography.steps.length; i++) {
         final step = choreography.steps[i];
+        final wasCollapsed = _prevWindowCollapsedIds.contains(step.stableId);
         if (!reduced) {
           _animatingFoldIds.add(step.stableId);
+          if (wasCollapsed) {
+            _collapsedAtFoldIds.add(step.stableId);
+          }
         } else {
           _stepKeys.remove(step.stableId);
         }
 
         if (reduced || step.stitches.isEmpty) continue;
 
-        final knotCenter = _captureKnotGlobalCenter(step) ?? headerFallback;
+        final knotCenter =
+            _captureKnotGlobalCenter(step, wasCollapsed: wasCollapsed) ??
+            headerFallback;
         final leadKind = step is ThinkingChoreographyRow
             ? BeadStartKind.think
             : BeadStartKind.diamond;
@@ -977,6 +995,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
             waitLand + AppMotion.cursorFadeOutDelay.inMilliseconds;
       }
     }
+    _prevWindowCollapsedIds = nextWindowCollapsedIds;
   }
 
   void _onBeadLanded() {
@@ -984,7 +1003,10 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     _cursorNudge.value++;
   }
 
-  Offset? _captureKnotGlobalCenter(ChoreographyRow step) {
+  Offset? _captureKnotGlobalCenter(
+    ChoreographyRow step, {
+    bool wasCollapsed = false,
+  }) {
     final key = _stepKeys[step.stableId];
     final ro = key?.currentContext?.findRenderObject();
     if (ro is! RenderBox || !ro.attached || !ro.hasSize || ro.size.isEmpty) {
@@ -996,7 +1018,9 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
             ? 18.0
             : ToolCallCard.knotYFor(
                 status: record.status,
-                displayMode: ToolCardDisplayMode.windowPreview,
+                displayMode: wasCollapsed
+                    ? ToolCardDisplayMode.windowCollapsed
+                    : ToolCardDisplayMode.windowPreview,
                 compactWhileRunning: compactWhileRunning,
               ),
       _ => 18.0,
@@ -1281,6 +1305,11 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
               key: ValueKey('step-wrap-${step.stableId}'),
               expanded: !step.folded,
               maintainState: !step.folded,
+              // 已在窗口顶部收起为单行的条目无需再等第一拍合体部，直接随珠子起飞收起整行。
+              collapseDelay:
+                  step.folded && _collapsedAtFoldIds.contains(step.stableId)
+                  ? Duration.zero
+                  : AppMotion.rollingRowCollapseDelay,
               onCollapsed: () => _finishFoldAnimation(step.stableId),
               builder: (context) => KeyedSubtree(
                 key: _keyForStep(step.stableId),
@@ -1448,6 +1477,11 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       NarrationChoreographyRow() => ProcessNarrationRow(
         key: ValueKey(row.stableId),
         row: row,
+        inWindow: isInActiveWindow,
+        pinned: isPinned,
+        onTogglePin: canPin
+            ? () => _togglePinStep(row.index, row.stableId, choreography)
+            : null,
         animateEntrance: animateRow,
       ),
       ClusterChoreographyRow() => InspectClusterRow(
@@ -1500,6 +1534,8 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         : isInActiveWindow
         ? (isPinned
               ? ToolCardDisplayMode.windowPinned
+              : row.windowCollapsed
+              ? ToolCardDisplayMode.windowCollapsed
               : ToolCardDisplayMode.windowPreview)
         : ToolCardDisplayMode.standalone;
     final onTogglePin = canPin

@@ -147,7 +147,7 @@ class ChatTranscript extends StatefulWidget {
   /// 动态输入栏高度，变更仅刷新底部占位与回到底部按钮位置，不重建消息树。
   final ValueListenable<double>? bottomPaddingListenable;
 
-  /// 滚动窗口容量（规范允许 3–6，默认 4）。
+  /// 滚动窗口容量（规范允许 3–6，默认 5：最新 4 条展开预览，最旧 1 条先收起为单行）。
   final int windowSize;
 
   @override

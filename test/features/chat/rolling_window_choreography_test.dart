@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/tool_call_record.dart';
@@ -14,7 +19,7 @@ import 'package:phase/features/chat/turn_bead_flight.dart';
 import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/chat/turn_section_widgets.dart';
 import 'package:phase/features/tools/tool_card.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:phase/features/tools/tool_screenshot_preview.dart';
 
 class _MemoryToolCalls implements ToolCallRepository {
   _MemoryToolCalls(this._records);
@@ -226,6 +231,100 @@ void main() {
         records: seq.records,
       );
       expect(pinnedRes.foldCount, 2);
+    });
+
+    test('默认 5 条滚动窗口：最新 4 条展开、最旧第 5 条收起，超出 5 条再收进针脚；活跃或钉住不收起', () {
+      expect(kDefaultChoreographyWindowSize, 5);
+      expect(kDefaultChoreographyExpandedWindowCount, 4);
+
+      // 4 条以内：全部展开，无针脚行。
+      final seq4 = buildStepSequence(stepCount: 4, streaming: true);
+      final r4 = compileTurnChoreography(
+        message: seq4.message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        records: seq4.records,
+      );
+      expect(r4.foldCount, 0);
+      expect(r4.hasStitchRow, isFalse);
+      expect(r4.steps.every((s) => !s.folded && !s.windowCollapsed), isTrue);
+
+      // 恰好 5 条：仍不进针脚，但最旧第 0 条先收起为单行，最新 4 条（1..4）保持展开。
+      final seq5 = buildStepSequence(stepCount: 5, streaming: true);
+      final r5 = compileTurnChoreography(
+        message: seq5.message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        records: seq5.records,
+      );
+      expect(r5.foldCount, 0);
+      expect(r5.hasStitchRow, isFalse);
+      expect(r5.steps[0].folded, isFalse);
+      expect(r5.steps[0].windowCollapsed, isTrue);
+      for (var i = 1; i < 5; i++) {
+        expect(r5.steps[i].folded, isFalse);
+        expect(r5.steps[i].windowCollapsed, isFalse);
+      }
+
+      // 第 6 条进入：第 0 条收进针脚，第 1 条变为窗口最旧单行收起，第 2..5 条保持展开。
+      final seq6 = buildStepSequence(stepCount: 6, streaming: true);
+      final r6 = compileTurnChoreography(
+        message: seq6.message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        records: seq6.records,
+      );
+      expect(r6.foldCount, 1);
+      expect(r6.hasStitchRow, isTrue);
+      expect(r6.steps[0].folded, isTrue);
+      expect(r6.steps[0].windowCollapsed, isFalse);
+      expect(r6.steps[1].folded, isFalse);
+      expect(r6.steps[1].windowCollapsed, isTrue);
+      for (var i = 2; i < 6; i++) {
+        expect(r6.steps[i].folded, isFalse);
+        expect(r6.steps[i].windowCollapsed, isFalse);
+      }
+
+      // 异常/边界 1：钉住最旧收起位（index = 1）后，该条与后续步骤均取消收起且暂停入针脚。
+      final r6Pinned = compileTurnChoreography(
+        message: seq6.message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        pinIndex: 1,
+        records: seq6.records,
+      );
+      expect(r6Pinned.foldCount, 1);
+      expect(r6Pinned.steps[1].windowCollapsed, isFalse);
+      expect(
+        r6Pinned.steps.skip(1).every((s) => !s.folded && !s.windowCollapsed),
+        isTrue,
+      );
+
+      // 异常/边界 2：位于最旧收起位的步骤若仍在执行中（或待确认），绝不收起。
+      final seq5ActiveHead = buildStepSequence(stepCount: 6, streaming: true);
+      final activeRecords = Map<String, ToolCallRecord>.of(
+        seq5ActiveHead.records,
+      );
+      activeRecords['tc-1'] = makeRecord(
+        id: 'tc-1',
+        toolName: 'shell',
+        status: ToolCallStatus.executing,
+        arguments: const {'command': 'long-running'},
+      );
+      final rActive = compileTurnChoreography(
+        message: seq5ActiveHead.message,
+        isRunning: true,
+        isError: false,
+        showEndActions: false,
+        records: activeRecords,
+      );
+      expect(rActive.foldCount, 1);
+      expect(rActive.steps[1].folded, isFalse);
+      expect(rActive.steps[1].windowCollapsed, isFalse);
     });
   });
 
@@ -1125,5 +1224,472 @@ void main() {
         }
       }
     });
+
+    testWidgets('默认 5 条滚动窗口交互：4 条展开 + 顶部第 5 条收起，点按可钉住展开，第 6 条挤入针脚', (
+      tester,
+    ) async {
+      for (final dark in const [false, true]) {
+        tester.view.physicalSize = const Size(390, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final allRecords = <String, ToolCallRecord>{};
+        final seq4 = buildStepSequence(
+          stepCount: 4,
+          streaming: true,
+          messageId: 'a-w5-$dark',
+        );
+        allRecords.addAll(seq4.records);
+        final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+          seq4.message,
+        ]);
+        addTearDown(messagesNotifier.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              toolCallRepositoryProvider.overrideWith(
+                (_) => _MemoryToolCalls(allRecords),
+              ),
+            ],
+            child: MaterialApp(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: ValueListenableBuilder<List<ChatMessage>>(
+                  valueListenable: messagesNotifier,
+                  builder: (_, msgs, _) => ChatTranscript(
+                    conversationId: 'c-w5-$dark',
+                    messages: msgs,
+                    isGenerating: true,
+                    topPadding: 16,
+                    bottomPadding: 16,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        ToolCard toolCardFor(String id) => tester.widget<ToolCard>(
+          find.ancestor(
+            of: find.byKey(ValueKey('tool-card-$id')),
+            matching: find.byType(ToolCard),
+          ),
+        );
+
+        // 1) 4 条步骤：全部展开预览，无针脚行。
+        expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsNothing);
+        expect(
+          find.byKey(ValueKey('process-thinking-peek-think-a-w5-$dark-0')),
+          findsOneWidget,
+        );
+        expect(
+          toolCardFor('tc-1').displayMode,
+          ToolCardDisplayMode.windowPreview,
+        );
+
+        // 2) 第 5 条步骤进入：仍不进针脚，但第 0 条（思考）收起为单行，第 1..4 条保持展开。
+        final seq5 = buildStepSequence(
+          stepCount: 5,
+          streaming: true,
+          messageId: 'a-w5-$dark',
+        );
+        allRecords.addAll(seq5.records);
+        messagesNotifier.value = [seq5.message];
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsNothing);
+        expect(
+          find.byKey(ValueKey('process-thinking-peek-think-a-w5-$dark-0')),
+          findsNothing,
+          reason: '第 5 条进入后最旧思考行应收起预览窗，仅留单行标题',
+        );
+        expect(
+          find.byKey(ValueKey('process-thinking-toggle-think-a-w5-$dark-0')),
+          findsOneWidget,
+        );
+        expect(
+          toolCardFor('tc-1').displayMode,
+          ToolCardDisplayMode.windowPreview,
+        );
+
+        // 3) 第 6 条步骤进入：第 0 条收进针脚（「已收起 1 条」），第 1 条（工具 tc-1）收起为单行，第 2..5 条保持展开。
+        final seq6 = buildStepSequence(
+          stepCount: 6,
+          streaming: true,
+          messageId: 'a-w5-$dark',
+        );
+        allRecords.addAll(seq6.records);
+        messagesNotifier.value = [seq6.message];
+        await tester.pumpAndSettle();
+
+        expect(find.text('已收起 1 条'), findsOneWidget);
+        expect(
+          toolCardFor('tc-1').displayMode,
+          ToolCardDisplayMode.windowCollapsed,
+        );
+        final tc1CollapsedHeight = tester
+            .getSize(find.byKey(const ValueKey('tool-card-tc-1')))
+            .height;
+        expect(
+          tc1CollapsedHeight,
+          lessThan(48.0),
+          reason: '窗口最旧单行收起态的工具卡应压缩为单行标题（~36dp）',
+        );
+        expect(
+          toolCardFor('tc-3').displayMode,
+          ToolCardDisplayMode.windowPreview,
+        );
+        expect(
+          toolCardFor('tc-5').displayMode,
+          ToolCardDisplayMode.windowPreview,
+        );
+
+        // 4) 点按顶部已收起的 tc-1：钉住并展开详情；再次点按回到单行收起态。
+        await tester.tap(find.byKey(const ValueKey('tool-toggle-tc-1')));
+        await tester.pumpAndSettle();
+        expect(
+          toolCardFor('tc-1').displayMode,
+          ToolCardDisplayMode.windowPinned,
+        );
+        expect(
+          tester.getSize(find.byKey(const ValueKey('tool-card-tc-1'))).height,
+          greaterThan(tc1CollapsedHeight + 120.0),
+        );
+
+        await tester.tap(find.byKey(const ValueKey('tool-toggle-tc-1')));
+        await tester.pumpAndSettle();
+        expect(
+          toolCardFor('tc-1').displayMode,
+          ToolCardDisplayMode.windowCollapsed,
+        );
+        expect(
+          tester.getSize(find.byKey(const ValueKey('tool-card-tc-1'))).height,
+          closeTo(tc1CollapsedHeight, 1.0),
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+  });
+
+  group('滚动窗口内图片工具完整展示不截断', () {
+    testWidgets(
+      'browser 截图、capture_screen、read_file 图片与 generate_image 在窗口预览中不被 108dp 截断且单行位可正常收起',
+      (tester) async {
+        final tempDir = Directory.systemTemp.createTempSync('phase_rw_img_');
+        addTearDown(() {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        });
+        final pngFile = File('${tempDir.path}/portrait.png');
+        pngFile.writeAsBytesSync(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          ),
+        );
+
+        Attachment makeShot(String id, {int width = 412, int height = 820}) =>
+            Attachment(
+              id: id,
+              kind: AttachmentKind.image,
+              name: '$id.png',
+              mimeType: 'image/png',
+              size: pngFile.lengthSync(),
+              localPath: pngFile.path,
+              sha256: 'sha-$id',
+              width: width,
+              height: height,
+              createdAt: baseTime,
+            );
+
+        for (final dark in const [false, true]) {
+          tester.view.physicalSize = const Size(390, 960);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+
+          Widget wrap(Widget child) => MaterialApp(
+            theme: dark ? AppTheme.dark() : AppTheme.light(),
+            builder: (context, inner) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: inner!,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: child,
+              ),
+            ),
+          );
+
+          // 1) browser screenshot 在 windowPreview 中完整展示 220dp 预览图，不被 108dp 裁切。
+          final browserShot = makeShot('shot-browser-$dark');
+          final browserRecord = ToolCallRecord(
+            id: 'tc-browser-shot-$dark',
+            runId: 'run-img',
+            assistantMessageId: 'a-img',
+            toolName: 'browser',
+            arguments: const {'action': 'screenshot'},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: jsonEncode({
+              'action': 'screenshot',
+              'title': '示例页面',
+              'url': 'https://example.com/demo',
+              'width': 412,
+              'height': 820,
+            }),
+            artifacts: [browserShot.id],
+            createdAt: baseTime,
+            startedAt: baseTime,
+            finishedAt: baseTime.add(const Duration(seconds: 1)),
+          );
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: browserRecord,
+                artifacts: [browserShot],
+                displayMode: ToolCardDisplayMode.windowPreview,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final browserCardRect = tester.getRect(find.byType(ToolCard));
+          final browserPreviewRect = tester.getRect(
+            find.byType(ToolScreenshotPreview),
+          );
+          expect(
+            browserPreviewRect.height,
+            greaterThanOrEqualTo(200.0),
+            reason: 'dark=$dark browser 截图预览高度不应被截断',
+          );
+          expect(
+            browserPreviewRect.bottom,
+            lessThanOrEqualTo(browserCardRect.bottom + 0.5),
+            reason: 'dark=$dark browser 截图预览底部必须完整落在卡片内而非被 108dp 裁切',
+          );
+          expect(
+            find.descendant(
+              of: find.byType(ToolCard),
+              matching: find.byType(AnimatedMaxHeightBox),
+            ),
+            findsNothing,
+          );
+
+          // 切到 windowCollapsed 后平滑收起为单行（不残留图片）。
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: browserRecord,
+                artifacts: [browserShot],
+                displayMode: ToolCardDisplayMode.windowCollapsed,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(ToolScreenshotPreview), findsNothing);
+          expect(tester.getSize(find.byType(ToolCard)).height, lessThan(48.0));
+
+          // 2) capture_screen 在 windowPreview 中完整展示手机截图，不被 108dp 裁切。
+          final deviceShot = makeShot(
+            'shot-device-$dark',
+            width: 1080,
+            height: 2400,
+          );
+          final captureRecord = ToolCallRecord(
+            id: 'tc-capture-$dark',
+            runId: 'run-img',
+            assistantMessageId: 'a-img',
+            toolName: 'capture_screen',
+            arguments: const {},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: '{"screenshot":{"packageName":"com.example.demo"}}',
+            artifacts: [deviceShot.id],
+            createdAt: baseTime,
+            startedAt: baseTime,
+            finishedAt: baseTime.add(const Duration(seconds: 1)),
+          );
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: captureRecord,
+                appName: '示例应用',
+                artifacts: [deviceShot],
+                displayMode: ToolCardDisplayMode.windowPreview,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final captureCardRect = tester.getRect(find.byType(ToolCard));
+          final capturePreviewRect = tester.getRect(
+            find.byType(ToolScreenshotPreview),
+          );
+          expect(capturePreviewRect.height, greaterThanOrEqualTo(200.0));
+          expect(
+            capturePreviewRect.bottom,
+            lessThanOrEqualTo(captureCardRect.bottom + 0.5),
+          );
+          expect(
+            find.descendant(
+              of: find.byType(ToolCard),
+              matching: find.byType(AnimatedMaxHeightBox),
+            ),
+            findsNothing,
+          );
+
+          // 3) read_file 图片在 windowPreview 中同样完整展示。
+          final readShot = makeShot('shot-read-$dark');
+          final readImageRecord = ToolCallRecord(
+            id: 'tc-read-img-$dark',
+            runId: 'run-img',
+            assistantMessageId: 'a-img',
+            toolName: 'read_file',
+            arguments: const {'path': 'assets/portrait.png'},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: '{"type":"image","path":"assets/portrait.png"}',
+            artifacts: [readShot.id],
+            createdAt: baseTime,
+            startedAt: baseTime,
+            finishedAt: baseTime.add(const Duration(seconds: 1)),
+          );
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: readImageRecord,
+                artifacts: [readShot],
+                displayMode: ToolCardDisplayMode.windowPreview,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final readPreviewRect = tester.getRect(
+            find.byType(ToolScreenshotPreview),
+          );
+          expect(readPreviewRect.height, greaterThanOrEqualTo(200.0));
+
+          // 4) generate_image 在 windowPreview 完整展示，在 windowCollapsed 中同步收起为单行。
+          final genShot = makeShot('shot-gen-$dark');
+          final genImageRecord = ToolCallRecord(
+            id: 'tc-gen-img-$dark',
+            runId: 'run-img',
+            assistantMessageId: 'a-img',
+            toolName: 'generate_image',
+            arguments: const {'prompt': '水墨素绢风格山月图'},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: '图片已生成',
+            artifacts: [genShot.id],
+            createdAt: baseTime,
+            startedAt: baseTime,
+            finishedAt: baseTime.add(const Duration(seconds: 2)),
+          );
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: genImageRecord,
+                artifacts: [genShot],
+                displayMode: ToolCardDisplayMode.windowPreview,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester.getRect(find.byType(ToolScreenshotPreview)).height,
+            greaterThanOrEqualTo(200.0),
+          );
+
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: genImageRecord,
+                artifacts: [genShot],
+                displayMode: ToolCardDisplayMode.windowCollapsed,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(ToolScreenshotPreview), findsNothing);
+          expect(tester.getSize(find.byType(ToolCard)).height, lessThan(48.0));
+
+          // 5) 异常/边界：非截图类 browser snapshot 仍按 108dp 窗口预览限高，失败截图正常展示错误横幅。
+          final snapshotRecord = ToolCallRecord(
+            id: 'tc-browser-snap-$dark',
+            runId: 'run-img',
+            assistantMessageId: 'a-img',
+            toolName: 'browser',
+            arguments: const {'action': 'snapshot'},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: jsonEncode({
+              'action': 'snapshot',
+              'title': '长网页',
+              'url': 'https://example.com/long',
+              'text': List.generate(30, (i) => '第 $i 行网页正文内容').join('\n'),
+              'totalElements': 0,
+              'elements': const <Object>[],
+            }),
+            createdAt: baseTime,
+            startedAt: baseTime,
+            finishedAt: baseTime.add(const Duration(seconds: 1)),
+          );
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: snapshotRecord,
+                displayMode: ToolCardDisplayMode.windowPreview,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(
+              of: find.byType(ToolCard),
+              matching: find.byType(AnimatedMaxHeightBox),
+            ),
+            findsOneWidget,
+          );
+
+          final failedShotRecord = ToolCallRecord(
+            id: 'tc-browser-fail-$dark',
+            runId: 'run-img',
+            assistantMessageId: 'a-img',
+            toolName: 'browser',
+            arguments: const {'action': 'screenshot'},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.failed,
+            errorCode: 'timeout',
+            result: '截图超时',
+            createdAt: baseTime,
+            startedAt: baseTime,
+            finishedAt: baseTime.add(const Duration(seconds: 1)),
+          );
+          await tester.pumpWidget(
+            wrap(
+              ToolCard(
+                record: failedShotRecord,
+                displayMode: ToolCardDisplayMode.windowPreview,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(ToolScreenshotPreview), findsNothing);
+          expect(find.textContaining('截图超时'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
   });
 }

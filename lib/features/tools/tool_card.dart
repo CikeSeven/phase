@@ -45,8 +45,11 @@ enum ToolCardDisplayMode {
   /// 独立卡片或历史展开视图（默认完成即收起，手动展开限高 `240dp`）。
   standalone,
 
-  /// 滚动窗口内默认形态（运行中抬升为卡片，完成后去框保留 `108dp` 预览不跳高）。
+  /// 滚动窗口内默认形态（运行中抬升为卡片，完成后去框保留 `108dp` 预览不跳高；含图片工具完整展示预览不截断）。
   windowPreview,
+
+  /// 滚动窗口内最旧待入针脚位的收起态（单行标题、收起体部，点按可钉住展开至 `420dp`）。
+  windowCollapsed,
 
   /// 滚动窗口内被用户点开钉住的形态（无框平铺，限高 `320ms` 平滑扩至 `420dp`，箭头朝上）。
   windowPinned,
@@ -130,6 +133,7 @@ class _ToolCardState extends State<ToolCard>
 
   bool get _isWindowPreview =>
       widget.displayMode == ToolCardDisplayMode.windowPreview ||
+      widget.displayMode == ToolCardDisplayMode.windowCollapsed ||
       widget.displayMode == ToolCardDisplayMode.windowClosing;
 
   bool get _isWindowPinned =>
@@ -138,6 +142,7 @@ class _ToolCardState extends State<ToolCard>
   double get _panelMaxHeight => switch (widget.displayMode) {
     ToolCardDisplayMode.standalone => 240.0,
     ToolCardDisplayMode.windowPreview ||
+    ToolCardDisplayMode.windowCollapsed ||
     ToolCardDisplayMode.windowClosing => 108.0,
     ToolCardDisplayMode.windowPinned => 420.0,
   };
@@ -151,6 +156,7 @@ class _ToolCardState extends State<ToolCard>
     ToolCardDisplayMode.standalone => _isElevated || _expanded,
     ToolCardDisplayMode.windowPreview =>
       _isElevated || !ToolPresentation.isInFlight(widget.record.status),
+    ToolCardDisplayMode.windowCollapsed => _isElevated,
     ToolCardDisplayMode.windowPinned => true,
     ToolCardDisplayMode.windowClosing => false,
   };
@@ -443,6 +449,8 @@ class _ToolCardState extends State<ToolCard>
     final elevated = _isElevated;
     final inWindow = _inRollingWindow;
     final isClosing = widget.displayMode == ToolCardDisplayMode.windowClosing;
+    final isWindowCollapsed =
+        widget.displayMode == ToolCardDisplayMode.windowCollapsed;
     final isPinned = _isWindowPinned;
     final failed = record.status == ToolCallStatus.failed;
     final awaiting = record.status == ToolCallStatus.awaitingConfirmation;
@@ -451,7 +459,7 @@ class _ToolCardState extends State<ToolCard>
     final generatedVideo = record.toolName == 'generate_video';
     final isOpen = _isBodyOpen;
     final useWindowCardGeometry =
-        inWindow && !isClosing && (elevated || !inFlight);
+        inWindow && !isClosing && !isWindowCollapsed && (elevated || !inFlight);
 
     final needsHeaderDisplay =
         isOpen ||
@@ -489,11 +497,11 @@ class _ToolCardState extends State<ToolCard>
     final matchesActiveConfirmation =
         activeConfirmation != null && activeConfirmation.record.id == record.id;
 
-    // 箭头朝向严格对齐设计稿：执行中隐藏，窗口预览态朝下（+90°），钉住全文朝上（-90°），独立卡朝右↔朝下。
+    // 箭头朝向严格对齐设计稿：执行中隐藏，窗口预览态朝下（+90°），窗口单行收起态朝右（0°），钉住全文朝上（-90°），独立卡朝右↔朝下。
     final double? chevronTurns = inWindow
         ? (elevated
               ? 0.0
-              : isClosing
+              : isClosing || isWindowCollapsed
               ? 0.0
               : isPinned
               ? -0.25
@@ -751,7 +759,8 @@ class _ToolCardState extends State<ToolCard>
       ),
     );
 
-    final mediaInline = !elevated && generatedImage && mediaArtifacts.isNotEmpty
+    final mediaInlineContent =
+        !elevated && generatedImage && mediaArtifacts.isNotEmpty
         ? Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 6),
             child: _buildGeneratedImageInline(context, record, mediaArtifacts),
@@ -762,6 +771,16 @@ class _ToolCardState extends State<ToolCard>
             child: _buildGeneratedVideoInline(context, mediaArtifacts),
           )
         : null;
+    final mediaInline = mediaInlineContent == null
+        ? null
+        : inWindow
+        ? QiaoyueCollapsible.rollingPanel(
+            key: ValueKey('tool-media-inline-${record.id}'),
+            expanded: !isWindowCollapsed && !isClosing,
+            maintainState: false,
+            builder: (_) => mediaInlineContent,
+          )
+        : mediaInlineContent;
 
     // 滚动窗口内 CARD_ON（14,4,14,10）↔ CARD_FLAT（0,4,0,10）上下留白恒定（零跳高），
     // 被挤出窗口时切为 CARD_OFF（0,0）；独立卡片保持原有抬升/单行边距。
@@ -1034,7 +1053,11 @@ class _ToolCardState extends State<ToolCard>
 
     // 7. 内置浏览器（browser）
     if (record.toolName == 'browser') {
-      final shownImageId = !failed && record.arguments['action'] == 'screenshot'
+      final isScreenshotAction =
+          record.arguments['action'] == 'screenshot' ||
+          (record.arguments['action'] == null &&
+              BrowserToolViewData.fromRecord(record).action == 'screenshot');
+      final shownImageId = !failed && isScreenshotAction
           ? artifacts.where((e) => e.artifact.isImage).firstOrNull?.artifact.id
           : null;
       final extra = artifacts
@@ -1050,6 +1073,8 @@ class _ToolCardState extends State<ToolCard>
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: extra,
+        // 含截图产物时由 ToolScreenshotPreview 自身按 220dp + contain 等比展示，避免在滚动窗口内被 108dp 裁切截断。
+        clampInWindow: shownImageId == null,
       );
     }
 
@@ -1083,6 +1108,8 @@ class _ToolCardState extends State<ToolCard>
       return wrapWithExtras(
         _buildDeviceVisualPanel(context, record, display, artifacts),
         extraArtifacts: extra,
+        // 含截图产物时完整展示手机截图预览，避免滚动窗口 108dp 限高将截图拦腰截断。
+        clampInWindow: shownImageId == null,
       );
     }
 
@@ -2042,6 +2069,7 @@ class _ToolCardState extends State<ToolCard>
                   key: ValueKey('tool-artifact-${images.first.artifact.id}'),
                   attachment: images.first.artifact,
                   semanticsLabel: '查看截图',
+                  padding: EdgeInsets.zero,
                   onOpen: widget.onOpenArtifact == null
                       ? null
                       : () => widget.onOpenArtifact!(images.first.artifact),

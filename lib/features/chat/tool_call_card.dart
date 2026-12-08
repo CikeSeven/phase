@@ -101,7 +101,8 @@ class ToolCallCard extends ConsumerWidget {
       pinned ? QiaoyueKnotKind.toolDoneActive : QiaoyueKnotKind.toolDone,
   };
 
-  /// 计算结中心纵坐标：滚动窗口 `CARD_ON` / `CARD_FLAT` 均为 25dp，保证完成瞬间结位零偏移。
+  /// 计算结中心纵坐标：滚动窗口 `CARD_ON` / `CARD_FLAT` 均为 25dp，保证完成瞬间结位零偏移；
+  /// 窗口内单行收起态（`windowCollapsed`）与退场态回落到单行中心 `18dp`。
   static double knotYFor({
     required ToolCallStatus status,
     required ToolCardDisplayMode displayMode,
@@ -115,6 +116,9 @@ class ToolCallCard extends ConsumerWidget {
       final hasCardGeometry =
           isElevated || !ToolPresentation.isInFlight(status);
       return hasCardGeometry ? 25.0 : 18.0;
+    }
+    if (displayMode == ToolCardDisplayMode.windowCollapsed) {
+      return isElevated ? 25.0 : 18.0;
     }
     if (displayMode == ToolCardDisplayMode.windowClosing) return 18.0;
     return isElevated ? 23.0 : 18.0;
