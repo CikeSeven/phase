@@ -40,6 +40,7 @@ class BeadSpawnRequest {
     required this.targetKind,
     required this.targetStitchKey,
     required this.fallbackStripKey,
+    this.fallbackCursorKey,
     this.headerKey,
     this.onLand,
   });
@@ -60,11 +61,34 @@ class BeadSpawnRequest {
   /// 目标针脚尚未布局时的兜底针脚条 [GlobalKey]。
   final GlobalKey? fallbackStripKey;
 
+  /// 目标针脚尚未布局时的兜底指示针脚 [GlobalKey]（紧邻实际针脚尾端，避免落向整行中心）。
+  final GlobalKey? fallbackCursorKey;
+
   /// 所属回合抬头与针脚行区域的 [GlobalKey]，用于计算下沿起飞底线。
   final GlobalKey? headerKey;
 
   /// 珠子飞行进度到达 `0.66`（着陆交接）时触发一次。
   final VoidCallback? onLand;
+}
+
+/// 供测试验证单颗飞行珠子实时位置与落点的几何快照。
+@visibleForTesting
+class BeadFlightSnapshot {
+  const BeadFlightSnapshot({
+    required this.stitchId,
+    required this.position,
+    required this.target,
+    required this.start,
+    required this.progress,
+    required this.resolvedFromStitch,
+  });
+
+  final String stitchId;
+  final Offset position;
+  final Offset target;
+  final Offset start;
+  final double progress;
+  final bool resolvedFromStitch;
 }
 
 class _StartShape {
@@ -109,10 +133,16 @@ class _FlyingBead {
     required this.dy,
     required this.lastTx,
     required this.lastTy,
+    required this.hasResolvedStitch,
+    required this.lastStripTop,
     required this.startShape,
     required this.targetKind,
     required this.targetStitchKey,
     required this.fallbackStripKey,
+    required this.fallbackCursorKey,
+    this.stitchBox,
+    this.stripBox,
+    this.cursorBox,
     this.onLand,
   });
 
@@ -126,10 +156,21 @@ class _FlyingBead {
   final double dy;
   double lastTx;
   double lastTy;
+
+  /// 是否已命中真实单针锚点；命中后若单针提前落定卸载，不再回退覆盖水平坐标。
+  bool hasResolvedStitch;
+  double? lastStripTop;
   final _StartShape startShape;
   final StitchKind targetKind;
   final GlobalKey? targetStitchKey;
   final GlobalKey? fallbackStripKey;
+  final GlobalKey? fallbackCursorKey;
+
+  // 缓存活跃 RenderBox：绘制阶段（finalizeTree 之前）只读已挂载 RenderBox，
+  // 绝不在 paint 中对可能刚失活的 Element 调用 findRenderObject()。
+  RenderBox? stitchBox;
+  RenderBox? stripBox;
+  RenderBox? cursorBox;
   final VoidCallback? onLand;
   bool landedFired = false;
 }
@@ -143,6 +184,7 @@ class TurnBeadFlightController extends ChangeNotifier {
 
   final GlobalKey overlayKey = GlobalKey(debugLabel: 'turn-bead-overlay');
   final List<_FlyingBead> _beads = <_FlyingBead>[];
+  RenderBox? _overlayBox;
   Ticker? _ticker;
   Duration? _lastTickElapsed;
   double _clockMs = 0;
@@ -164,6 +206,36 @@ class TurnBeadFlightController extends ChangeNotifier {
   @visibleForTesting
   bool get debugTickerActive => _ticker?.isActive ?? false;
 
+  /// 当前活跃飞行珠子的实时几何快照（与绘制器共用同一路径公式），供测试校验轨迹与落点。
+  @visibleForTesting
+  List<BeadFlightSnapshot> get debugBeadSnapshots {
+    _refreshTargetsFromKeys();
+    final now = _clockMs;
+    return [
+      for (final bead in _beads)
+        () {
+          final p = ((now - bead.startTimeMs) / _flightMs).clamp(0.0, 1.0);
+          final e = _TurnBeadFlightPainter._easeOutQuart(p);
+          final sy = bead.lastTy + bead.dy;
+          final pos = _TurnBeadFlightPainter._pathAt(
+            bead.sx,
+            sy,
+            bead.lastTx,
+            bead.lastTy,
+            e,
+          );
+          return BeadFlightSnapshot(
+            stitchId: bead.stitchId,
+            position: pos,
+            target: Offset(bead.lastTx, bead.lastTy),
+            start: Offset(bead.sx, sy),
+            progress: p,
+            resolvedFromStitch: bead.hasResolvedStitch,
+          );
+        }(),
+    ];
+  }
+
   /// 绑定宿主 `TickerProvider`；由 [ChatTranscript] 挂载时调用。
   void attachTickerProvider(TickerProvider vsync) {
     if (_disposed) return;
@@ -179,6 +251,7 @@ class TurnBeadFlightController extends ChangeNotifier {
     if (_disposed || reduced || requests.isEmpty) return;
     final overlayBox = _boxOf(overlayKey);
     if (overlayBox == null) return;
+    _overlayBox = overlayBox;
 
     final now = _clockMs;
     var added = false;
@@ -198,14 +271,35 @@ class TurnBeadFlightController extends ChangeNotifier {
           floorY = headerBottom.dy + 6.0;
         }
       }
+      // 针脚行首次由折叠态（heightFactor=0）展开时，headerBox 尚未包含针脚行自然高度；
+      // 结合针脚条自然下沿（底部留白 10dp + 6dp 余量）计算起飞底线，避免起飞点落到针脚上方。
+      final stripBox = _boxOf(req.fallbackStripKey);
+      double? stripTop;
+      if (stripBox != null) {
+        final localTop = overlayBox.globalToLocal(
+          stripBox.localToGlobal(Offset.zero),
+        );
+        if (localTop.dy.isFinite) {
+          stripTop = localTop.dy;
+        }
+        final stripBottom = overlayBox.globalToLocal(
+          stripBox.localToGlobal(Offset(0, stripBox.size.height)),
+        );
+        if (stripBottom.dy.isFinite) {
+          floorY = math.max(floorY, stripBottom.dy + 16.0);
+        }
+      }
 
-      final targetCenter = _resolveTargetCenter(
+      final stitchBox = _stitchBoxOf(req.targetStitchKey);
+      final cursorBox = _boxOf(req.fallbackCursorKey);
+      final target = _resolveInitialTargetFromBoxes(
         overlayBox,
-        req.targetStitchKey,
-        req.fallbackStripKey,
+        stitchBox: stitchBox,
+        cursorBox: cursorBox,
+        stripBox: stripBox,
       );
-      final tx = targetCenter?.dx ?? (localStart.dx + 40.0);
-      final ty = targetCenter?.dy ?? math.max(0.0, floorY - 14.0);
+      final tx = target?.point.dx ?? (localStart.dx + 14.0);
+      final ty = target?.point.dy ?? math.max(0.0, floorY - 14.0);
       // 防止起飞点越过针脚行上沿，从针脚行下沿的丝线上起飞。
       final sy = math.max(floorY, localStart.dy);
 
@@ -219,10 +313,16 @@ class TurnBeadFlightController extends ChangeNotifier {
           dy: sy - ty,
           lastTx: tx,
           lastTy: ty,
+          hasResolvedStitch: target?.fromStitch ?? false,
+          lastStripTop: stripTop,
           startShape: _startShapeFor(req.startKind),
           targetKind: req.targetKind,
           targetStitchKey: req.targetStitchKey,
           fallbackStripKey: req.fallbackStripKey,
+          fallbackCursorKey: req.fallbackCursorKey,
+          stitchBox: stitchBox,
+          stripBox: stripBox,
+          cursorBox: cursorBox,
           onLand: req.onLand,
         ),
       );
@@ -274,21 +374,10 @@ class TurnBeadFlightController extends ChangeNotifier {
     // 夹紧单帧最大步长（100ms），避免后台切回瞬间跳过全部动画。
     _clockMs += deltaMs.clamp(0.0, 100.0);
 
-    final overlayBox = _boxOf(overlayKey);
+    _refreshTargetsFromKeys();
     for (var i = _beads.length - 1; i >= 0; i--) {
       final bead = _beads[i];
       final p = ((_clockMs - bead.startTimeMs) / _flightMs).clamp(0.0, 1.0);
-      if (overlayBox != null) {
-        final liveTarget = _resolveTargetCenter(
-          overlayBox,
-          bead.targetStitchKey,
-          bead.fallbackStripKey,
-        );
-        if (liveTarget != null) {
-          bead.lastTx = liveTarget.dx;
-          bead.lastTy = liveTarget.dy;
-        }
-      }
       if (!bead.landedFired && p >= _landFraction) {
         bead.landedFired = true;
         bead.onLand?.call();
@@ -304,25 +393,141 @@ class TurnBeadFlightController extends ChangeNotifier {
     notifyListeners();
   }
 
-  static RenderBox? _boxOf(GlobalKey? key) {
-    final ro = key?.currentContext?.findRenderObject();
-    if (ro is RenderBox && ro.attached && ro.hasSize && !ro.size.isEmpty) {
-      return ro;
+  /// 在 beginFrame（finalizeTree 之后）安全通过 GlobalKey 刷新缓存的 RenderBox 引用并同步坐标。
+  void _refreshTargetsFromKeys() {
+    if (_disposed || _beads.isEmpty) return;
+    _overlayBox = _boxOf(overlayKey);
+    if (_overlayBox == null) return;
+    for (final bead in _beads) {
+      bead.stitchBox = _stitchBoxOf(bead.targetStitchKey);
+      bead.stripBox = _boxOf(bead.fallbackStripKey);
+      bead.cursorBox = _boxOf(bead.fallbackCursorKey);
+    }
+    _refreshTargetsFromBoxes();
+  }
+
+  /// 在绘制阶段（layout 之后、finalizeTree 之前）直接读取已缓存 RenderBox，
+  /// 同步消除列表滚动与槽位撑开的 1 帧滞后且不触碰刚失活的 Element。
+  void _refreshTargetsFromBoxes() {
+    if (_disposed || _beads.isEmpty) return;
+    final overlayBox = _validBox(_overlayBox);
+    if (overlayBox == null) return;
+    for (final bead in _beads) {
+      final stripBox = _validBox(bead.stripBox);
+      if (stripBox == null) bead.stripBox = null;
+      final stripTop = _resolveStripTopFromBox(overlayBox, stripBox);
+
+      final stitchBox = _validStitchBox(bead.stitchBox);
+      if (stitchBox == null) bead.stitchBox = null;
+      final stitchCenter = _resolveBoxCenter(overlayBox, stitchBox);
+
+      if (stitchCenter != null) {
+        bead.lastTx = stitchCenter.dx;
+        bead.lastTy = stitchCenter.dy;
+        bead.hasResolvedStitch = true;
+      } else if (bead.hasResolvedStitch) {
+        // 已解析过真实单针后若其提前卸载，锁住水平落点，仅同步针脚条纵向滚动偏移。
+        if (stripTop != null && bead.lastStripTop != null) {
+          bead.lastTy += stripTop - bead.lastStripTop!;
+        }
+      } else {
+        final cursorBox = _validBox(bead.cursorBox);
+        if (cursorBox == null) bead.cursorBox = null;
+        final fallback = _resolveFallbackTargetFromBoxes(
+          overlayBox,
+          cursorBox: cursorBox,
+          stripBox: stripBox,
+        );
+        if (fallback != null) {
+          bead.lastTx = fallback.dx;
+          bead.lastTy = fallback.dy;
+        }
+      }
+      if (stripTop != null) {
+        bead.lastStripTop = stripTop;
+      }
+    }
+  }
+
+  static RenderBox? _validBox(RenderBox? box) {
+    if (box != null && box.attached && box.hasSize && !box.size.isEmpty) {
+      return box;
     }
     return null;
   }
 
-  static Offset? _resolveTargetCenter(
-    RenderBox overlayBox,
-    GlobalKey? stitchKey,
-    GlobalKey? stripKey,
-  ) {
-    final box = _boxOf(stitchKey) ?? _boxOf(stripKey);
+  static RenderBox? _validStitchBox(RenderBox? box) {
+    if (box != null &&
+        box.attached &&
+        box.hasSize &&
+        box.size.width >= 0 &&
+        box.size.height > 0) {
+      return box;
+    }
+    return null;
+  }
+
+  static RenderBox? _boxOf(GlobalKey? key) {
+    final ro = key?.currentContext?.findRenderObject();
+    return ro is RenderBox ? _validBox(ro) : null;
+  }
+
+  /// 单针占位在槽位撑开前（`slotT == 0`）宽为 0、高为 3/6dp；`Size.isEmpty` 会把零宽判空，
+  /// 导致飞行前 424ms 误落入整行针脚条兜底中心，因此单针锚点查询必须允许零宽。
+  static RenderBox? _stitchBoxOf(GlobalKey? key) {
+    final ro = key?.currentContext?.findRenderObject();
+    return ro is RenderBox ? _validStitchBox(ro) : null;
+  }
+
+  static Offset? _resolveBoxCenter(RenderBox overlayBox, RenderBox? box) {
     if (box == null) return null;
     final global = box.localToGlobal(box.size.center(Offset.zero));
     final local = overlayBox.globalToLocal(global);
     if (!local.dx.isFinite || !local.dy.isFinite) return null;
     return local;
+  }
+
+  static double? _resolveStripTopFromBox(
+    RenderBox overlayBox,
+    RenderBox? stripBox,
+  ) {
+    if (stripBox == null) return null;
+    final local = overlayBox.globalToLocal(stripBox.localToGlobal(Offset.zero));
+    return local.dy.isFinite ? local.dy : null;
+  }
+
+  static Offset? _resolveFallbackTargetFromBoxes(
+    RenderBox overlayBox, {
+    required RenderBox? cursorBox,
+    required RenderBox? stripBox,
+  }) {
+    final cursorCenter = _resolveBoxCenter(overlayBox, cursorBox);
+    if (cursorCenter != null) return cursorCenter;
+    if (stripBox == null) return null;
+    // 针脚条容器横向撑满整行，兜底只能取左缘中线，绝不能取容器水平中心（中间靠右）。
+    final global = stripBox.localToGlobal(Offset(0, stripBox.size.height / 2));
+    final local = overlayBox.globalToLocal(global);
+    if (!local.dx.isFinite || !local.dy.isFinite) return null;
+    return local;
+  }
+
+  static ({Offset point, bool fromStitch})? _resolveInitialTargetFromBoxes(
+    RenderBox overlayBox, {
+    required RenderBox? stitchBox,
+    required RenderBox? cursorBox,
+    required RenderBox? stripBox,
+  }) {
+    final stitchCenter = _resolveBoxCenter(overlayBox, stitchBox);
+    if (stitchCenter != null) {
+      return (point: stitchCenter, fromStitch: true);
+    }
+    final fallback = _resolveFallbackTargetFromBoxes(
+      overlayBox,
+      cursorBox: cursorBox,
+      stripBox: stripBox,
+    );
+    if (fallback == null) return null;
+    return (point: fallback, fromStitch: false);
   }
 
   static _StartShape _startShapeFor(BeadStartKind kind) => switch (kind) {
@@ -350,6 +555,7 @@ class TurnBeadFlightController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _beads.clear();
+    _overlayBox = null;
     _ticker?.dispose();
     _ticker = null;
     super.dispose();
@@ -397,6 +603,8 @@ class _TurnBeadFlightPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final beads = controller._beads;
     if (beads.isEmpty) return;
+    // 绘制发生在当帧 layout 之后，此处同步已缓存 RenderBox 可消除滚动/槽位撑开时的 1 帧滞后。
+    controller._refreshTargetsFromBoxes();
 
     final now = controller._clockMs;
     final fillPaint = Paint()..style = PaintingStyle.fill;
@@ -568,7 +776,9 @@ class _TurnBeadFlightPainter extends CustomPainter {
       return Offset(_lerp(sx, tx, t), _lerp(sy, ty, t));
     }
     final lv = sy - ty;
-    final lh = math.max(0.0, tx - sx);
+    final dx = tx - sx;
+    final lh = dx.abs();
+    final dir = dx >= 0 ? 1.0 : -1.0;
     final r = math.min(14.0, math.min(lv, lh));
     final arc = (math.pi * r) / 2.0;
     final total = (lv - r) + arc + (lh - r);
@@ -578,10 +788,10 @@ class _TurnBeadFlightPainter extends CustomPainter {
     d -= lv - r;
     if (d <= arc && r > 0) {
       final a = d / r;
-      return Offset(sx + r - r * math.cos(a), ty + r - r * math.sin(a));
+      return Offset(sx + dir * (r - r * math.cos(a)), ty + r - r * math.sin(a));
     }
     d -= arc;
-    return Offset(sx + r + d, ty);
+    return Offset(sx + dir * (r + d), ty);
   }
 
   static double _pathLen(double sx, double sy, double tx, double ty) {
@@ -591,7 +801,7 @@ class _TurnBeadFlightPainter extends CustomPainter {
       return math.sqrt(dx * dx + dy * dy);
     }
     final lv = sy - ty;
-    final lh = math.max(0.0, tx - sx);
+    final lh = (tx - sx).abs();
     final r = math.min(14.0, math.min(lv, lh));
     return (lv - r) + (math.pi * r) / 2.0 + (lh - r);
   }

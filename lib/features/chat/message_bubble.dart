@@ -543,6 +543,9 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     with AutomaticKeepAliveClientMixin {
   final GlobalKey _turnHeaderKey = GlobalKey(debugLabel: 'turn-header');
   final GlobalKey _stitchStripKey = GlobalKey(debugLabel: 'turn-stitch-strip');
+  final GlobalKey _stitchCursorKey = GlobalKey(
+    debugLabel: 'turn-stitch-cursor',
+  );
   final ValueNotifier<int> _cursorNudge = ValueNotifier<int>(0);
 
   final Set<int> _pinnedSteps = <int>{};
@@ -897,6 +900,10 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
               .round();
       final staggerMs = AppMotion.beadStagger.inMilliseconds;
       final headerFallback = _turnHeaderBottomRailGlobal();
+      final gapIds = <String>{
+        for (final s in choreography.foldedStitches)
+          if (s.isGap) s.id,
+      };
 
       for (var i = from; i < fc && i < choreography.steps.length; i++) {
         final step = choreography.steps[i];
@@ -917,7 +924,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
           final stitchId = 's-$i-$k';
           final landMs = order * staggerMs + landBaseMs;
           _stitchLandDelaysMs[stitchId] = landMs;
-          if (k == 0) {
+          if (k == 0 && gapIds.contains('gap-$i')) {
             _stitchLandDelaysMs['gap-$i'] = landMs;
           }
           if (landMs > batchMaxLandMs) batchMaxLandMs = landMs;
@@ -933,6 +940,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 targetKind: step.stitches[k],
                 targetStitchKey: _keyForStitch(stitchId),
                 fallbackStripKey: _stitchStripKey,
+                fallbackCursorKey: _stitchCursorKey,
                 headerKey: _turnHeaderKey,
                 onLand: _onBeadLanded,
               ),
@@ -1225,6 +1233,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
               stitchLandDelaysMs: _stitchLandDelaysMs,
               stitchKeyFor: liveStrip ? _keyForStitch : null,
               stripKey: _stitchStripKey,
+              cursorKey: _stitchCursorKey,
               cursorNudge: _cursorNudge,
               showCursor: showCursor,
               cursorFadingOut: _cursorFadingOut,

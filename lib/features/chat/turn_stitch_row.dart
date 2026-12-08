@@ -31,6 +31,7 @@ class TurnStitchRow extends StatelessWidget {
     this.stitchLandDelaysMs = const {},
     this.stitchKeyFor,
     this.stripKey,
+    this.cursorKey,
     this.cursorNudge,
     this.showCursor = false,
     this.cursorFadingOut = false,
@@ -54,8 +55,11 @@ class TurnStitchRow extends StatelessWidget {
   /// 为活跃针脚分配稳定 [GlobalKey]，供飞行珠子逐帧读取目标坐标。
   final GlobalKey Function(String stitchId)? stitchKeyFor;
 
-  /// 针脚条容器 [GlobalKey]，单针尚未布局时的飞行兜底落点。
+  /// 针脚条容器 [GlobalKey]，用于计算针脚条基线及兜底落点。
   final GlobalKey? stripKey;
+
+  /// 末尾呼吸指示针脚 [GlobalKey]，单针尚未布局时的兜底落点。
+  final GlobalKey? cursorKey;
 
   /// 每次珠子飞行到达 `66%` 时通知指示针脚播放一次 `380ms` 挤压回弹。
   final Listenable? cursorNudge;
@@ -245,6 +249,7 @@ class TurnStitchRow extends StatelessWidget {
                                   if (effectiveShowCursor)
                                     _StitchLiveCursor(
                                       key: const ValueKey('stitch-cur'),
+                                      anchorKey: cursorKey,
                                       nudge: cursorNudge,
                                       fadingOut: cursorFadingOut,
                                       fadeDelayMs: cursorFadeDelayMs,
@@ -582,7 +587,12 @@ class _AnimatedStitchMarkState extends State<_AnimatedStitchMark>
     super.dispose();
   }
 
-  Widget _buildMarkVisual(QiaoyueColors qy, double slotT) {
+  Widget _buildMarkVisual(
+    QiaoyueColors qy,
+    double slotT, {
+    double opacity = 1.0,
+    double scale = 1.0,
+  }) {
     final kind = widget.stitch.kind;
     final targetW = _stitchWidth(kind);
     final targetH = _stitchHeight(kind);
@@ -596,7 +606,6 @@ class _AnimatedStitchMarkState extends State<_AnimatedStitchMark>
     Widget shape;
     if (kind == StitchKind.think) {
       shape = Container(
-        key: widget.slotKey,
         width: w,
         height: targetH,
         decoration: BoxDecoration(
@@ -614,7 +623,6 @@ class _AnimatedStitchMarkState extends State<_AnimatedStitchMark>
         _ => qy.stitch,
       };
       shape = Container(
-        key: widget.slotKey,
         width: w,
         height: targetH,
         decoration: BoxDecoration(
@@ -624,11 +632,27 @@ class _AnimatedStitchMarkState extends State<_AnimatedStitchMark>
       );
     }
 
+    if (scale != 1.0) {
+      shape = Transform.scale(scale: scale, child: shape);
+    }
+    if (opacity < 1.0) {
+      shape = Opacity(opacity: opacity, child: shape);
+    }
+
+    // 将 slotKey 挂在未缩放的占位盒上，避免着陆弹入缩放（2 → 1）偏移锚点坐标。
     return SizedBox(
       height: 6.0,
       child: Padding(
         padding: EdgeInsets.only(right: mr),
-        child: Center(widthFactor: 1.0, child: shape),
+        child: Center(
+          widthFactor: 1.0,
+          child: SizedBox(
+            key: widget.slotKey,
+            width: w,
+            height: targetH,
+            child: shape,
+          ),
+        ),
       ),
     );
   }
@@ -648,21 +672,17 @@ class _AnimatedStitchMarkState extends State<_AnimatedStitchMark>
       animation: listenable,
       builder: (context, _) {
         final slotT = AppMotion.rollingCurve.transform(_slot!.value);
-        final visual = _buildMarkVisual(qy, slotT);
         final pop = _pop;
-        if (pop == null) return visual;
+        if (pop == null) return _buildMarkVisual(qy, slotT);
 
         final popRaw = pop.value;
         if (popRaw <= 0.001) {
-          return Opacity(opacity: 0, child: visual);
+          return _buildMarkVisual(qy, slotT, opacity: 0.0);
         }
         // @keyframes pop: 0% { opacity:0; scale(2) } 30% { opacity:1 } 100% { opacity:1; scale(1) }
         final opacity = (popRaw / 0.30).clamp(0.0, 1.0);
         final scale = 2.0 - AppMotion.rollingCurve.transform(popRaw);
-        return Opacity(
-          opacity: opacity,
-          child: Transform.scale(scale: scale, child: visual),
-        );
+        return _buildMarkVisual(qy, slotT, opacity: opacity, scale: scale);
       },
     );
   }
@@ -672,6 +692,7 @@ class _AnimatedStitchMarkState extends State<_AnimatedStitchMark>
 /// 10×10 茜环呼吸（1.6s）+ 着陆挤压回弹（380ms）+ 回复完成延迟淡出（lastLand + 200ms 后 300ms）。
 class _StitchLiveCursor extends StatefulWidget {
   const _StitchLiveCursor({
+    this.anchorKey,
     this.nudge,
     this.fadingOut = false,
     this.fadeDelayMs = 0,
@@ -679,6 +700,7 @@ class _StitchLiveCursor extends StatefulWidget {
     super.key,
   });
 
+  final GlobalKey? anchorKey;
   final Listenable? nudge;
   final bool fadingOut;
   final int fadeDelayMs;
@@ -850,6 +872,7 @@ class _StitchLiveCursorState extends State<_StitchLiveCursor>
           // 布局行高锁定为 6dp（与针脚行静态条 `_rowHeight` 一致），视觉上仍完整绘制 10×10 茜环与呼吸晕，
           // 避免指示针脚淡出切换静态条时产生 4dp 延迟跳动。
           return SizedBox(
+            key: widget.anchorKey,
             width: 10,
             height: 6,
             child: OverflowBox(
