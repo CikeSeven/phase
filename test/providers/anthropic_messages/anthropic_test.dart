@@ -37,15 +37,24 @@ void main() {
   }
 
   group('buildAnthropicPayload', () {
-    test('systemPrompt 独立字段，messages 不含 system；默认 max_tokens 8192', () async {
-      final payload = await buildAnthropicPayload(request());
-      expect(payload['system'], '系统提示');
-      expect((payload['messages'] as List), hasLength(1));
-      expect(payload['max_tokens'], 8192);
-      expect(payload['stream'], isTrue);
-      // off 在 Anthropic 的关闭语义是 thinking.type=disabled。
-      expect(payload['thinking'], {'type': 'disabled'});
-    });
+    test(
+      'systemPrompt 独立字段带缓存断点，messages 不含 system；默认 max_tokens 8192',
+      () async {
+        final payload = await buildAnthropicPayload(request());
+        expect(payload['system'], [
+          {
+            'type': 'text',
+            'text': '系统提示',
+            'cache_control': {'type': 'ephemeral'},
+          },
+        ]);
+        expect((payload['messages'] as List), hasLength(1));
+        expect(payload['max_tokens'], 8192);
+        expect(payload['stream'], isTrue);
+        // off 在 Anthropic 的关闭语义是 thinking.type=disabled。
+        expect(payload['thinking'], {'type': 'disabled'});
+      },
+    );
 
     test('system 角色消息并入顶层 system 字段', () async {
       final payload = await buildAnthropicPayload(
@@ -60,7 +69,13 @@ void main() {
           ],
         ),
       );
-      expect(payload['system'], '主提示\n\n补充规则');
+      expect(payload['system'], [
+        {
+          'type': 'text',
+          'text': '主提示\n\n补充规则',
+          'cache_control': {'type': 'ephemeral'},
+        },
+      ]);
       expect((payload['messages'] as List), hasLength(1));
     });
 
@@ -105,7 +120,7 @@ void main() {
       expect(payload.containsKey('tools'), isFalse);
     });
 
-    test('工具定义使用 input_schema 字段', () async {
+    test('工具定义使用 input_schema 字段，尾部工具附加缓存断点', () async {
       final payload = await buildAnthropicPayload(
         request(tools: const [_weatherTool]),
       );
@@ -114,8 +129,84 @@ void main() {
           'name': 'get_weather',
           'description': '查天气',
           'input_schema': {'type': 'object'},
+          'cache_control': {'type': 'ephemeral'},
         },
       ]);
+    });
+
+    test('Prompt Caching 仅在 tools 末尾、system 与最后可缓存消息块设断点且不超过 3 处', () async {
+      final payload = await buildAnthropicPayload(
+        request(
+          systemPrompt: '系统提示',
+          tools: const [_weatherTool, _searchTool],
+          messages: const [
+            ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('第一轮')]),
+            ResolvedMessage(
+              role: ChatRole.assistant,
+              parts: [ResolvedText('收到')],
+            ),
+            ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('第二轮')]),
+          ],
+        ),
+      );
+      final tools = (payload['tools'] as List).cast<Map<String, dynamic>>();
+      expect(tools[0].containsKey('cache_control'), isFalse);
+      expect(tools[1]['cache_control'], {'type': 'ephemeral'});
+      expect(payload['system'], [
+        {
+          'type': 'text',
+          'text': '系统提示',
+          'cache_control': {'type': 'ephemeral'},
+        },
+      ]);
+      final messages = (payload['messages'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(
+        (messages[0]['content'] as List).first.containsKey('cache_control'),
+        isFalse,
+      );
+      expect(
+        (messages[1]['content'] as List).first.containsKey('cache_control'),
+        isFalse,
+      );
+      expect((messages[2]['content'] as List).last['cache_control'], {
+        'type': 'ephemeral',
+      });
+      expect(
+        '"cache_control"'.allMatches(jsonEncode(payload)).length,
+        lessThanOrEqualTo(3),
+      );
+    });
+
+    test('尾部为 thinking 或 redacted_thinking 时跳过不可缓存块并回退到前一个可缓存块', () async {
+      final payload = await buildAnthropicPayload(
+        request(
+          systemPrompt: '',
+          messages: const [
+            ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('提问')]),
+            ResolvedMessage(
+              role: ChatRole.assistant,
+              parts: [
+                ResolvedReasoning('思考中', providerData: {'signature': 'sig-1'}),
+                ResolvedReasoning(
+                  '',
+                  providerData: {'type': 'redacted_thinking', 'data': 'cipher'},
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(payload.containsKey('system'), isFalse);
+      final messages = (payload['messages'] as List)
+          .cast<Map<String, dynamic>>();
+      final assistantBlocks = (messages[1]['content'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(assistantBlocks[0].containsKey('cache_control'), isFalse);
+      expect(assistantBlocks[1].containsKey('cache_control'), isFalse);
+      final userBlock =
+          (messages[0]['content'] as List).single as Map<String, dynamic>;
+      expect(userBlock['cache_control'], {'type': 'ephemeral'});
     });
   });
 
@@ -165,7 +256,7 @@ void main() {
           },
         ],
       });
-      // 连续工具结果留在同一条 user 消息里。
+      // 连续工具结果留在同一条 user 消息里，末尾可缓存块携带 cache_control。
       expect(messages[2], {
         'role': 'user',
         'content': [
@@ -175,6 +266,7 @@ void main() {
             'tool_use_id': 'toolu_2',
             'content': '失败',
             'is_error': true,
+            'cache_control': {'type': 'ephemeral'},
           },
         ],
       });
@@ -201,9 +293,13 @@ void main() {
       final messages = (payload['messages'] as List)
           .cast<Map<String, dynamic>>();
       // 没有签名的思考不能当 thinking 送回（会被判非法），降级为普通文本；
-      // 加密思考只能给同一个模型，同模型时原样回传。
+      // 加密思考只能给同一个模型，同模型时原样回传，且跳过不可缓存块把断点落在前一个文本块。
       expect(messages.single['content'], [
-        {'type': 'text', 'text': '没有签名'},
+        {
+          'type': 'text',
+          'text': '没有签名',
+          'cache_control': {'type': 'ephemeral'},
+        },
         {'type': 'redacted_thinking', 'data': 'cipher'},
       ]);
     });
@@ -373,14 +469,14 @@ void main() {
   });
 }
 
-class _WeatherTool implements ToolDefinition {
-  const _WeatherTool();
+class _StubTool implements ToolDefinition {
+  const _StubTool(this.name, this.description);
 
   @override
-  String get name => 'get_weather';
+  final String name;
 
   @override
-  String get description => '查天气';
+  final String description;
 
   @override
   Map<String, dynamic> get inputSchema => {'type': 'object'};
@@ -392,7 +488,9 @@ class _WeatherTool implements ToolDefinition {
   ToolPolicy get defaultPolicy => ToolPolicy.allow;
 
   @override
-  String describeAction(Map<String, dynamic> arguments) => '查天气 $arguments';
+  String describeAction(Map<String, dynamic> arguments) =>
+      '$description $arguments';
 }
 
-const _weatherTool = _WeatherTool();
+const _weatherTool = _StubTool('get_weather', '查天气');
+const _searchTool = _StubTool('web_search', '查网页');

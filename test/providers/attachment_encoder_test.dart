@@ -141,6 +141,7 @@ void main() {
       expect(content[2], {
         'type': 'text',
         'text': '<附件 name="note.md">\n# 标题\n正文\n</附件>',
+        'cache_control': {'type': 'ephemeral'},
       });
     });
 
