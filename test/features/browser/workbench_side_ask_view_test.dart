@@ -461,4 +461,58 @@ void main() {
     expect(find.text('词牌与平仄关系'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('侧问拉起键盘后输入框跟随键盘顶缘上移，收起键盘后恢复原位', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await seedConversation('conv-kb', '键盘跟随测试');
+    final container = ProviderContainer(
+      overrides: [
+        browserDriverProvider.overrideWithValue(driver),
+        appDatabaseProvider.overrideWith((_) async => db),
+        conversationRepositoryProvider.overrideWith((_) async => conversations),
+        sideAskRepositoryProvider.overrideWith((_) async => sideAsks),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: WorkbenchPanel(
+            ownerId: 'conv-kb',
+            conversationTitle: '键盘跟随测试',
+            onCollapse: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('workbench-launcher-sideask')));
+    await tester.pumpAndSettle();
+
+    final composerFinder = find.byKey(
+      const ValueKey('workbench-sideask-composer'),
+    );
+    final beforeBottom = tester.getRect(composerFinder).bottom;
+    expect(beforeBottom, greaterThan(700));
+
+    // 拉起 300dp 输入法后，侧问输入框应跟随贴齐键盘上方，不被遮挡
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    final afterBottom = tester.getRect(composerFinder).bottom;
+    expect(afterBottom, lessThanOrEqualTo(844 - 300));
+    expect(beforeBottom - afterBottom, greaterThan(200));
+
+    // 收起输入法后恢复到底部标签栏上方
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpAndSettle();
+    expect(tester.getRect(composerFinder).bottom, closeTo(beforeBottom, 0.5));
+    expect(tester.takeException(), isNull);
+  });
 }

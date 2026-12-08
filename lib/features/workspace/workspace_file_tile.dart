@@ -46,6 +46,7 @@ class WorkspaceFileTile extends StatefulWidget {
 class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
   final _menuController = MenuController();
   final _menuFocus = FocusNode();
+  AnimationStatus _menuStatus = AnimationStatus.dismissed;
 
   @override
   void dispose() {
@@ -162,6 +163,7 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                   AppMenuAnchor(
                     controller: _menuController,
                     childFocusNode: _menuFocus,
+                    onAnimationStatusChanged: (status) => _menuStatus = status,
                     alignmentOffset: const Offset(-menuWidth, AppSpacing.xs),
                     style: MenuStyle(
                       backgroundColor: WidgetStatePropertyAll(qy.surface),
@@ -220,7 +222,16 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                     builder: (context, controller, _) => IconButton(
                       tooltip: '更多操作',
                       visualDensity: VisualDensity.compact,
-                      onPressed: widget.isBusy ? null : controller.open,
+                      onPressed: widget.isBusy
+                          ? null
+                          : () {
+                              if (controller.isOpen &&
+                                  _menuStatus.isForwardOrCompleted) {
+                                controller.close();
+                              } else {
+                                controller.open();
+                              }
+                            },
                       icon: Icon(
                         LucideIcons.ellipsisVertical,
                         size: 17,

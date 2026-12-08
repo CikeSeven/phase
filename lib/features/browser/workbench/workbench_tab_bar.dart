@@ -16,6 +16,8 @@ import 'workbench_models.dart';
 ///   加载中（标签底缘 2dp 茜进度条）、加载失败（赭色 circleAlert 替代类型图标）；
 /// - 列表最后一项为 32×32 新建按钮，随列表横滚；展开菜单时 track 底且加号旋 45°。
 class WorkbenchTabBar extends StatefulWidget {
+  static const double barHeight = 48;
+
   const WorkbenchTabBar({
     required this.state,
     required this.onSelectTab,
@@ -24,6 +26,7 @@ class WorkbenchTabBar extends StatefulWidget {
     required this.onAddTab,
     this.awaitingExternalUser = false,
     this.streamingSideAskThreadIds = const {},
+    this.bottomSafePadding,
     super.key,
   });
 
@@ -34,6 +37,10 @@ class WorkbenchTabBar extends StatefulWidget {
   final ValueChanged<WorkbenchTabKind> onAddTab;
   final bool awaitingExternalUser;
   final Set<String> streamingSideAskThreadIds;
+
+  /// 由外层工作台显式注入底部系统安全区（通常取 `viewPadding.bottom`），
+  /// 避免输入法升起过程中 `padding.bottom` 收缩导致标签栏下移抖动。
+  final double? bottomSafePadding;
 
   @override
   State<WorkbenchTabBar> createState() => _WorkbenchTabBarState();
@@ -87,15 +94,18 @@ class _WorkbenchTabBarState extends State<WorkbenchTabBar>
     final activeId = widget.state.activeTab?.id;
     final tabs = widget.state.tabs;
 
+    final bottomPadding =
+        widget.bottomSafePadding ?? MediaQuery.paddingOf(context).bottom;
+
     return DecoratedBox(
       decoration: BoxDecoration(
         color: qy.surface,
         border: Border(top: BorderSide(color: qy.line)),
       ),
-      child: SafeArea(
-        top: false,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottomPadding),
         child: SizedBox(
-          height: 48,
+          height: WorkbenchTabBar.barHeight,
           child: SingleChildScrollView(
             key: const ValueKey('workbench-tab-scroll'),
             scrollDirection: Axis.horizontal,

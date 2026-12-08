@@ -94,6 +94,7 @@ class WorkspaceFilesBrowser extends ConsumerStatefulWidget {
 class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
   final _searchController = TextEditingController();
   final _sortMenuController = MenuController();
+  AnimationStatus _sortMenuStatus = AnimationStatus.dismissed;
   late String _currentPath;
   FileSortMode _sortMode = FileSortMode.nameAsc;
   String _searchQuery = '';
@@ -455,6 +456,8 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
                   ),
                   AppMenuAnchor(
                     controller: _sortMenuController,
+                    onAnimationStatusChanged: (status) =>
+                        _sortMenuStatus = status,
                     style: MenuStyle(
                       backgroundColor: WidgetStatePropertyAll(qy.surface),
                       surfaceTintColor: const WidgetStatePropertyAll(
@@ -483,8 +486,16 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
                         ),
                     ],
                     builder: (context, controller, _) => IconButton(
+                      key: const ValueKey('workspace-sort-menu-button'),
                       tooltip: '排序方式：${_sortMode.label}',
-                      onPressed: controller.open,
+                      onPressed: () {
+                        if (controller.isOpen &&
+                            _sortMenuStatus.isForwardOrCompleted) {
+                          controller.close();
+                        } else {
+                          controller.open();
+                        }
+                      },
                       icon: Icon(_sortMode.icon, size: 18, color: qy.ink2),
                     ),
                   ),

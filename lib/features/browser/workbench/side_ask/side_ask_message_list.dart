@@ -33,6 +33,14 @@ class _SideAskMessageListState extends ConsumerState<SideAskMessageList> {
   final ScrollController _scrollController = ScrollController();
   int _lastMessageCount = 0;
   int _lastLiveLength = 0;
+  double? _lastViewportHeight;
+  bool _stickToBottom = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScrollChanged);
+  }
 
   @override
   void didUpdateWidget(covariant SideAskMessageList oldWidget) {
@@ -40,13 +48,34 @@ class _SideAskMessageListState extends ConsumerState<SideAskMessageList> {
     if (oldWidget.threadId != widget.threadId) {
       _lastMessageCount = 0;
       _lastLiveLength = 0;
+      _lastViewportHeight = null;
+      _stickToBottom = true;
     }
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScrollChanged);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onScrollChanged() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    _stickToBottom = pos.maxScrollExtent - pos.pixels <= 80;
+  }
+
+  void _scrollToBottomPostFrame({required bool force}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      final nearBottom =
+          _stickToBottom || position.maxScrollExtent - position.pixels <= 140;
+      if (force || nearBottom) {
+        _scrollController.jumpTo(position.maxScrollExtent);
+      }
+    });
   }
 
   void _maybeAutoScroll(int messageCount, int liveLength) {
@@ -55,14 +84,7 @@ class _SideAskMessageListState extends ConsumerState<SideAskMessageList> {
     _lastMessageCount = messageCount;
     _lastLiveLength = liveLength;
     if (!addedMessage && !grewStream) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      final position = _scrollController.position;
-      final nearBottom = position.maxScrollExtent - position.pixels <= 140;
-      if (addedMessage || nearBottom) {
-        _scrollController.jumpTo(position.maxScrollExtent);
-      }
-    });
+    _scrollToBottomPostFrame(force: addedMessage);
   }
 
   Future<void> _copyText(String content) async {
@@ -111,26 +133,39 @@ class _SideAskMessageListState extends ConsumerState<SideAskMessageList> {
           );
         }
 
-        return ListView.separated(
-          key: ValueKey('workbench-sideask-messages-${widget.threadId}'),
-          controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-          itemCount: messages.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 16),
-          itemBuilder: (context, index) {
-            final msg = messages[index];
-            final isLast = index == messages.length - 1;
-            if (msg.isUser) {
-              return _SideAskUserBubble(message: msg);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final height = constraints.maxHeight;
+            if (_lastViewportHeight != null &&
+                height < _lastViewportHeight! &&
+                _stickToBottom) {
+              _scrollToBottomPostFrame(force: false);
             }
-            final matchingLive =
-                live != null && live.assistantMessageId == msg.id ? live : null;
-            return _SideAskAssistantBlock(
-              message: msg,
-              live: matchingLive,
-              canRetry: isLast && live == null,
-              onCopy: (text) => _copyText(text),
-              onRetry: widget.onRetry,
+            _lastViewportHeight = height;
+            return ListView.separated(
+              key: ValueKey('workbench-sideask-messages-${widget.threadId}'),
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              itemCount: messages.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 16),
+              itemBuilder: (context, index) {
+                final msg = messages[index];
+                final isLast = index == messages.length - 1;
+                if (msg.isUser) {
+                  return _SideAskUserBubble(message: msg);
+                }
+                final matchingLive =
+                    live != null && live.assistantMessageId == msg.id
+                    ? live
+                    : null;
+                return _SideAskAssistantBlock(
+                  message: msg,
+                  live: matchingLive,
+                  canRetry: isLast && live == null,
+                  onCopy: (text) => _copyText(text),
+                  onRetry: widget.onRetry,
+                );
+              },
             );
           },
         );

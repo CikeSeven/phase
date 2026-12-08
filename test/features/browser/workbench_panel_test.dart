@@ -511,6 +511,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('notes.md'), findsOneWidget);
       expect(find.text('readme.txt'), findsNothing);
+
+      // 排序菜单点击展开后，再次点击排序方式图标应关闭菜单
+      final sortButton = find.byKey(
+        const ValueKey('workspace-sort-menu-button'),
+      );
+      await tester.tap(sortButton);
+      await tester.pumpAndSettle();
+      expect(find.text('按大小降序 (大 → 小)'), findsOneWidget);
+
+      await tester.tap(sortButton);
+      await tester.pumpAndSettle();
+      expect(find.text('按大小降序 (大 → 小)'), findsNothing);
     });
 
     testWidgets('展开新建标签菜单或浏览器更多菜单后按返回先关闭菜单，不关闭工作台', (tester) async {

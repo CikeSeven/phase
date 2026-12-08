@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -251,54 +252,91 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
     );
     final controller = ref.read(workbenchControllerProvider.notifier);
     final activeTab = ownerState.activeTab;
+    final media = MediaQuery.of(context);
+    final bottomSafePadding = media.viewPadding.bottom;
+    final tabBarExtent = WorkbenchTabBar.barHeight + bottomSafePadding;
+    final viewInsetBottom = media.viewInsets.bottom;
+    // 输入法升起时先自然覆盖底部标签栏，超过标签栏高度后内容区与输入框贴齐键盘顶缘 1:1 跟随上移。
+    final contentBottomInset = math.max(tabBarExtent, viewInsetBottom);
+    final tabBarCoveredByKeyboard = viewInsetBottom > tabBarExtent;
 
     return Material(
       color: qy.bg,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          Expanded(
-            child: SafeArea(
-              bottom: false,
-              child: activeTab == null
-                  ? WorkbenchHomeView(
-                      conversationTitle: widget.conversationTitle,
-                      onCollapse: widget.onCollapse,
-                      onOpenBrowser: () =>
-                          unawaited(_openBrowserFromHome(controller)),
-                      onOpenFiles: () => unawaited(
-                        controller.openFromLauncher(
-                          widget.ownerId,
-                          WorkbenchTabKind.files,
-                        ),
-                      ),
-                      onOpenSideAsk: () => unawaited(
-                        controller.openFromLauncher(
-                          widget.ownerId,
-                          WorkbenchTabKind.sideAsk,
-                        ),
-                      ),
-                    )
-                  : _buildTabContent(
-                      activeTab,
-                      ownerState,
-                      externalUserAction,
-                      controller,
-                    ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: ExcludeSemantics(
+              excluding: tabBarCoveredByKeyboard,
+              child: ExcludeFocus(
+                excluding: tabBarCoveredByKeyboard,
+                child: IgnorePointer(
+                  ignoring: tabBarCoveredByKeyboard,
+                  child: WorkbenchTabBar(
+                    state: ownerState,
+                    awaitingExternalUser: externalUserAction != null,
+                    streamingSideAskThreadIds: streamingSideAskIds,
+                    bottomSafePadding: bottomSafePadding,
+                    onSelectTab: (tabId) =>
+                        unawaited(controller.selectTab(widget.ownerId, tabId)),
+                    onCloseTab: (tabId) =>
+                        unawaited(_handleCloseTab(ownerState, tabId)),
+                    onCloseOtherTabs: (keepId) =>
+                        unawaited(_handleCloseOtherTabs(ownerState, keepId)),
+                    onAddTab: (kind) =>
+                        unawaited(controller.addTab(widget.ownerId, kind)),
+                  ),
+                ),
+              ),
             ),
           ),
-          WorkbenchTabBar(
-            state: ownerState,
-            awaitingExternalUser: externalUserAction != null,
-            streamingSideAskThreadIds: streamingSideAskIds,
-            onSelectTab: (tabId) =>
-                unawaited(controller.selectTab(widget.ownerId, tabId)),
-            onCloseTab: (tabId) =>
-                unawaited(_handleCloseTab(ownerState, tabId)),
-            onCloseOtherTabs: (keepId) =>
-                unawaited(_handleCloseOtherTabs(ownerState, keepId)),
-            onAddTab: (kind) =>
-                unawaited(controller.addTab(widget.ownerId, kind)),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: contentBottomInset,
+            child: MediaQuery.removePadding(
+              context: context,
+              removeBottom: true,
+              child: MediaQuery.removeViewInsets(
+                context: context,
+                removeBottom: true,
+                child: ColoredBox(
+                  color: qy.bg,
+                  child: SafeArea(
+                    bottom: false,
+                    child: activeTab == null
+                        ? WorkbenchHomeView(
+                            conversationTitle: widget.conversationTitle,
+                            onCollapse: widget.onCollapse,
+                            onOpenBrowser: () =>
+                                unawaited(_openBrowserFromHome(controller)),
+                            onOpenFiles: () => unawaited(
+                              controller.openFromLauncher(
+                                widget.ownerId,
+                                WorkbenchTabKind.files,
+                              ),
+                            ),
+                            onOpenSideAsk: () => unawaited(
+                              controller.openFromLauncher(
+                                widget.ownerId,
+                                WorkbenchTabKind.sideAsk,
+                              ),
+                            ),
+                          )
+                        : _buildTabContent(
+                            activeTab,
+                            ownerState,
+                            externalUserAction,
+                            controller,
+                          ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
