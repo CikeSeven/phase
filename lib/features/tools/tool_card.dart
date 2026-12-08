@@ -1197,9 +1197,13 @@ class _ToolCardState extends State<ToolCard>
           record: record,
           runningPlaceholder: _buildRunningPlaceholder(record),
           previewMode: _isWindowPreview,
+          animateMaxHeight: _inRollingWindow,
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: artifacts,
+        // 子代理面板内部按 previewMode 自主收紧步骤与正文展示高度并处理外层滚动透传，
+        // 不在外层套 108dp 硬裁切，避免截断面板底边、实时尾流与嵌入子工具确认条。
+        clampInWindow: false,
       );
     }
 
