@@ -269,7 +269,7 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
     private val linePx = (20 * density).roundToInt()
     private val subtleEdgePx = (5 * density).roundToInt()
     private val maxTotalPx = linePx * MAX_LINES
-    private val stepInterpolator = PathInterpolator(0.32f, 0f, 0.20f, 1f)
+    private val stepInterpolator = PathInterpolator(0.18f, 0.88f, 0.24f, 1f)
 
     private val headingView = TextView(context).apply {
         textSize = 12f
@@ -590,8 +590,8 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
             drainStepsDone++
             drainedLinesAfterStop += linesMoved
         }
-        val durationMs = (220f + linesMoved * 60f).roundToInt().toLong()
-            .coerceIn(STEP_ANIM_MIN_MS, if (forceFinalDrain) 520L else STEP_ANIM_MAX_MS)
+        val durationMs = (170f + linesMoved * 35f).roundToInt().toLong()
+            .coerceIn(STEP_ANIM_MIN_MS, if (forceFinalDrain) 360L else STEP_ANIM_MAX_MS)
 
         stepAnimator?.cancel()
         setSteppingVisual(true)
@@ -645,13 +645,13 @@ class LiveThinkingView(context: Context) : LinearLayout(context) {
     private companion object {
         const val MAX_LINES = 5
         const val MAX_DRAIN_STEPS = 3
-        const val STEP_DWELL_MS = 1100L
-        const val STEP_DWELL_CATCH_UP_MS = 780L
-        const val DRAIN_STEP_DWELL_MS = 700L
-        const val STEP_ANIM_MIN_MS = 280L
-        const val STEP_ANIM_MAX_MS = 460L
-        const val SECTION_SWITCH_MS = 360L
-        const val HEADING_FADE_MS = 200L
+        const val STEP_DWELL_MS = 720L
+        const val STEP_DWELL_CATCH_UP_MS = 420L
+        const val DRAIN_STEP_DWELL_MS = 450L
+        const val STEP_ANIM_MIN_MS = 200L
+        const val STEP_ANIM_MAX_MS = 320L
+        const val SECTION_SWITCH_MS = 240L
+        const val HEADING_FADE_MS = 160L
     }
 }
 

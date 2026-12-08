@@ -190,6 +190,7 @@ class _LiveThinkingWindowState extends State<LiveThinkingWindow> {
         transitionBuilder: (child, animation) {
           if (_reduced) return child;
           final isEntering = child.key == sectionKey;
+          final slideDistance = lineHeight * 0.75;
           return AnimatedBuilder(
             animation: animation,
             child: child,
@@ -202,19 +203,19 @@ class _LiveThinkingWindowState extends State<LiveThinkingWindow> {
                 return Opacity(
                   opacity: opacity,
                   child: Transform.translate(
-                    offset: Offset(0, (1.0 - t) * lineHeight),
+                    offset: Offset(0, (1.0 - t) * slideDistance),
                     child: inner,
                   ),
                 );
               }
               final outProgress = (1.0 - animation.value).clamp(0.0, 1.0);
-              final outT = Curves.easeOutCubic.transform(outProgress);
+              final outT = AppMotion.thinkingStepCurve.transform(outProgress);
               final opacity = (1.0 - Curves.easeOut.transform(outProgress))
                   .clamp(0.0, 1.0);
               return Opacity(
                 opacity: opacity,
                 child: Transform.translate(
-                  offset: Offset(0, -outT * lineHeight),
+                  offset: Offset(0, -outT * slideDistance),
                   child: inner,
                 ),
               );
@@ -331,8 +332,8 @@ class _ThinkingSectionViewportState extends State<_ThinkingSectionViewport>
   final _bodySubtreeKey = GlobalKey();
   late final AnimationController _scrollMaskController = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 140),
-    reverseDuration: const Duration(milliseconds: 220),
+    duration: const Duration(milliseconds: 90),
+    reverseDuration: const Duration(milliseconds: 150),
   );
 
   Timer? _stepTimer;
@@ -614,9 +615,9 @@ class _ThinkingSectionViewportState extends State<_ThinkingSectionViewport>
       _drainedLinesAfterStop += linesMoved;
     }
 
-    final durationMs = (220 + linesMoved * 60).round().clamp(
+    final durationMs = (170 + linesMoved * 35).round().clamp(
       AppMotion.thinkingStepScrollMin.inMilliseconds,
-      forceFinalDrain ? 520 : AppMotion.thinkingStepScroll.inMilliseconds,
+      forceFinalDrain ? 360 : AppMotion.thinkingStepScroll.inMilliseconds,
     );
 
     final epoch = ++_stepEpoch;
@@ -666,6 +667,7 @@ class _ThinkingSectionViewportState extends State<_ThinkingSectionViewport>
             child: StreamingFadeText(
               text: _displayedBody,
               streaming: widget.streaming,
+              fadeDuration: AppMotion.thinkingTokenFade,
               strutStyle: const StrutStyle(
                 fontSize: 13,
                 height: 20 / 13,

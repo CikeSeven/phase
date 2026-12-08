@@ -51,12 +51,13 @@ abstract final class AppMotion {
   static const collapseSubFade = Duration(milliseconds: 200);
   static const thinkingPreviewCollapse = Duration(milliseconds: 460);
   static const thinkingPreviewFade = Duration(milliseconds: 320);
-  static const thinkingStepDwell = Duration(milliseconds: 1100);
-  static const thinkingStepDwellCatchUp = Duration(milliseconds: 780);
-  static const thinkingDrainStepDwell = Duration(milliseconds: 700);
-  static const thinkingStepScrollMin = Duration(milliseconds: 280);
-  static const thinkingStepScroll = Duration(milliseconds: 460);
-  static const thinkingSectionSwitch = Duration(milliseconds: 360);
+  static const thinkingStepDwell = Duration(milliseconds: 720);
+  static const thinkingStepDwellCatchUp = Duration(milliseconds: 420);
+  static const thinkingDrainStepDwell = Duration(milliseconds: 450);
+  static const thinkingStepScrollMin = Duration(milliseconds: 200);
+  static const thinkingStepScroll = Duration(milliseconds: 320);
+  static const thinkingSectionSwitch = Duration(milliseconds: 240);
+  static const thinkingTokenFade = Duration(milliseconds: 180);
   static const thinkingHoldMin = Duration(milliseconds: 1500);
   static const thinkingHoldMax = Duration(milliseconds: 2500);
   static const toolCardBody = Duration(milliseconds: 360);
@@ -204,8 +205,8 @@ abstract final class AppMotion {
   static const Curve rollingCurve = Cubic(0.2, 0.8, 0.2, 1);
   static final Curve rollingReverseCurve = rollingCurve.flipped;
 
-  /// 思考流式预览窗步进滑行曲线：起手柔和便于视线锁定末行上移，末尾平滑缓停。
-  static const Curve thinkingStepCurve = Cubic(0.32, 0.0, 0.20, 1.0);
+  /// 思考流式预览窗步进滑行曲线：起手轻快利落、末尾丝滑缓停，兼顾灵动感与末行视线衔接。
+  static const Curve thinkingStepCurve = Cubic(0.18, 0.88, 0.24, 1.0);
 
   // 反向曲线令牌（细则见 docs/rules/motion.md）：CurvedAnimation.reverseCurve、Hero.reverseCurve、
   // AnimatedSwitcher.switchOutCurve 与 AnimationStyle.reverseCurve 在收起 / 关闭时按

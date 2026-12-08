@@ -178,20 +178,20 @@ void main() {
       expect(bodyPos().pixels, 0);
 
       // 停留期内继续高速追加到 24 行，视口仍保持静止方便阅读。
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 220));
       text.value = List.generate(24, (i) => '推演第 $i 行').join('\n');
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 120));
       expect(bodyPos().pixels, 0);
 
-      // 大量堆积触发赶进度停留（780ms），到达阈值后进入 460ms 平滑滑行。
+      // 大量堆积触发赶进度停留（420ms），到达阈值后进入约 310ms 轻快平滑滑行。
       await tester.pump(const Duration(milliseconds: 100));
-      // 动画中途（约一半时长）处于连续平滑过渡中，不会瞬间跳到末尾。
-      await tester.pump(const Duration(milliseconds: 220));
-      expect(bodyPos().pixels, greaterThan(10));
+      // 动画中途（起手轻快滑行约 90ms）处于连续平滑过渡中，不会瞬间跳到末尾。
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(bodyPos().pixels, greaterThan(15));
       expect(bodyPos().pixels, lessThan(75));
 
       // 第一拍结束：推进 4 行（80dp），旧屏末行（第 4 行）正好停留在新屏首行（y=80dp）。
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 260));
       expect(bodyPos().pixels, closeTo(80.0, 0.5));
 
       // 第二拍再次推进 4 行（80dp -> 160dp），继续保留上一屏末行（第 8 行）。
@@ -342,12 +342,12 @@ void main() {
       expect(previewFinder, findsOneWidget);
       expect(find.text('已思考 3.0 秒'), findsOneWidget);
 
-      // 3 行排空动画在 post-frame 启动，先 pump 一帧启动 Ticker，再推进半程验证平滑滑行。
+      // 3 行排空动画耗时约 275ms：先 pump 一帧启动 Ticker，再推进 90ms 验证轻快平滑滑行。
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(bodyPos().pixels, greaterThan(10));
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(bodyPos().pixels, greaterThan(15));
       expect(bodyPos().pixels, lessThan(55));
-      await tester.pump(const Duration(milliseconds: 260));
+      await tester.pump(const Duration(milliseconds: 220));
       expect(bodyPos().pixels, closeTo(bodyPos().maxScrollExtent, 0.5));
       expect(previewFinder, findsOneWidget);
 
