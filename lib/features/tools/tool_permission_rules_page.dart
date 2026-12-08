@@ -20,6 +20,7 @@ import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
+import '../browser/browser_tool.dart';
 import '../execution/shizuku_display_tool.dart';
 import 'http_tool.dart';
 import 'tool_permission_rules_controller.dart';
@@ -305,6 +306,16 @@ class _ToolPermissionRulesPageState
                       icon: LucideIcons.arrowLeftRight,
                       label: 'HTTP · $method',
                       rule: _builtInTarget('http_request', action: method),
+                    ),
+                  for (final action in BrowserTool.actions)
+                    _RuleTarget(
+                      icon: ToolPresentation.icon(BrowserTool.toolName),
+                      label:
+                          '${ToolPresentation.toolLabel(BrowserTool.toolName)} · ${ToolPresentation.actionLabel(BrowserTool.toolName, action)}',
+                      rule: _builtInTarget(
+                        BrowserTool.toolName,
+                        action: action,
+                      ),
                     ),
                 ],
               ),

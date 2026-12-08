@@ -6,6 +6,7 @@ import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/models/web_search_result.dart';
 import 'application_tool_display.dart';
+import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'tool.dart';
 import 'tool_diff.dart';
@@ -80,6 +81,7 @@ class ToolCallDisplay {
       'http_request' => '${args['method'] ?? 'GET'} ${args['url'] ?? ''}',
       'web_search' => (args['queries'] as List? ?? const []).join('；'),
       'web_fetch' => args['url'] as String?,
+      'browser' => browserToolDetail(record),
       _ => null,
     };
   }
@@ -130,6 +132,19 @@ class ToolCallDisplay {
           return ToolCallDisplay(
             output: output,
             webFetch: WebFetchResult.tryParse(record.result),
+          );
+        case 'browser':
+          final rawResult = record.result;
+          final effectiveOutput =
+              (rawResult != null && rawResult.isNotEmpty) ||
+                  record.status == ToolCallStatus.failed ||
+                  record.errorCode == 'storageError'
+              ? output
+              : null;
+          return ToolCallDisplay(
+            output: effectiveOutput,
+            showScreenshots:
+                args['action'] == 'screenshot' && record.artifacts.isNotEmpty,
           );
         case 'generate_image' || 'generate_video':
           return ToolCallDisplay(

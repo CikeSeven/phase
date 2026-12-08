@@ -25,7 +25,9 @@ import '../chat/choreography_primitives.dart';
 import '../chat/tool_confirmation_host.dart';
 import '../content/content_toolbox.dart';
 import '../web_search/web_tool_result_view.dart';
+import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'tool_browser_panel.dart';
 import 'tool_call_display.dart';
 import 'tool_code_view.dart';
 import 'tool_diff.dart';
@@ -415,6 +417,9 @@ class _ToolCardState extends State<ToolCard>
           }
         }
         if (record.source?.kind != ToolSourceKind.mcp) {
+          if (browserToolRightSummary(record) case final String summary) {
+            return summary;
+          }
           if (extensionToolRightSummary(record) case final String summary) {
             return summary;
           }
@@ -1024,6 +1029,27 @@ class _ToolCardState extends State<ToolCard>
           queries: queries,
         ),
         extraArtifacts: artifacts,
+      );
+    }
+
+    // 7. 内置浏览器（browser）
+    if (record.toolName == 'browser') {
+      final shownImageId = !failed && record.arguments['action'] == 'screenshot'
+          ? artifacts.where((e) => e.artifact.isImage).firstOrNull?.artifact.id
+          : null;
+      final extra = artifacts
+          .where((e) => e.artifact.id != shownImageId)
+          .toList();
+      return wrapWithExtras(
+        ToolBrowserPanel(
+          record: record,
+          artifacts: artifacts,
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onOpenArtifact: widget.onOpenArtifact,
+          onOpenImage: widget.onOpenImage,
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: extra,
       );
     }
 

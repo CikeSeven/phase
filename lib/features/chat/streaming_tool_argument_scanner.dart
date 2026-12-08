@@ -1,6 +1,8 @@
 import 'dart:collection';
 import 'dart:convert';
 
+import '../browser/browser_tool.dart';
+import '../tools/browser_tool_presentation.dart';
 import '../tools/extension_tool_presentation.dart';
 import 'streaming_tool_call.dart';
 
@@ -32,6 +34,7 @@ class StreamingToolArgumentScanner {
   final StringBuffer _skillId = StringBuffer();
   final StringBuffer _name = StringBuffer();
   final StringBuffer _action = StringBuffer();
+  final StringBuffer _direction = StringBuffer();
   final StringBuffer _server = StringBuffer();
   final StringBuffer _tool = StringBuffer();
   final StringBuffer _query = StringBuffer();
@@ -129,6 +132,7 @@ class StreamingToolArgumentScanner {
     final skillId = _normalizeSingleLine(_skillId);
     final name = _normalizeSingleLine(_name);
     final action = _normalizeSingleLine(_action);
+    final direction = _normalizeSingleLine(_direction);
     final server = _normalizeSingleLine(_server);
     final tool = _normalizeSingleLine(_tool);
     final query = _normalizeSingleLine(_query);
@@ -145,6 +149,17 @@ class StreamingToolArgumentScanner {
         _ => null,
       },
       'web_fetch' => url,
+      'browser' => _formatStreamingActionTarget(
+        action == null
+            ? null
+            : browserActionShortLabel(action, direction: direction),
+        url == null
+            ? null
+            : switch (compactBrowserUrlForDisplay(url)) {
+                '' => null,
+                final compact => compact,
+              },
+      ),
       'web_search' => firstQuery,
       'read_skill' => switch ((skillTarget, relativePath)) {
         (final String id, final String rel) when rel != 'SKILL.md' =>
@@ -242,6 +257,7 @@ class StreamingToolArgumentScanner {
         'skillId' => _TrackedField.skillId,
         'name' => _TrackedField.name,
         'action' => _TrackedField.action,
+        'direction' => _TrackedField.direction,
         'server' => _TrackedField.server,
         'tool' => _TrackedField.tool,
         'query' => _TrackedField.query,
@@ -369,6 +385,10 @@ class StreamingToolArgumentScanner {
         if (_action.length < 64) {
           _action.writeCharCode(codeUnit);
         }
+      case _TrackedField.direction:
+        if (_direction.length < 32) {
+          _direction.writeCharCode(codeUnit);
+        }
       case _TrackedField.server:
         if (_server.length < _maxShortFieldChars) {
           _server.writeCharCode(codeUnit);
@@ -468,6 +488,7 @@ enum _TrackedField {
   action,
   server,
   tool,
+  direction,
   query,
   relativePath,
   firstQuery,

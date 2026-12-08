@@ -58,7 +58,8 @@ class HistoryResolver {
           callId: callId,
           visualImageTurnId:
               record.source?.kind != ToolSourceKind.mcp &&
-                  visualOperationTools.contains(record.toolName)
+                  (visualOperationTools.contains(record.toolName) ||
+                      record.toolName == 'browser')
               ? record.assistantMessageId
               : null,
           images:
@@ -66,6 +67,7 @@ class HistoryResolver {
                       const {
                         'read_file',
                         'generate_image',
+                        'browser',
                       }.contains(record.toolName)) ||
                   visualOperationTools.contains(record.toolName) ||
                   record.source?.kind == ToolSourceKind.mcp
