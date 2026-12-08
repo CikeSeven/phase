@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -9,6 +10,7 @@ import 'package:phase/data/models/attachment.dart';
 import 'package:phase/features/tools/file_text.dart';
 import 'package:phase/features/tools/file_tools.dart';
 import 'package:phase/features/tools/tool.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 void main() {
   late Directory root;
@@ -371,5 +373,74 @@ void main() {
       throwsA(isA<ToolCancelled>()),
     );
     expect(await workspaceFile('data').readAsString(), 'before');
+  });
+
+  test('read_file extracts PDF and DOCX text with pagination and reports invalid documents', () async {
+    final pdfDoc = PdfDocument();
+    pdfDoc.pages.add().graphics.drawString(
+      'Hello PDF via read_file',
+      PdfStandardFont(PdfFontFamily.helvetica, 14),
+    );
+    await workspaceFile('report.pdf').writeAsBytes(pdfDoc.saveSync());
+    pdfDoc.dispose();
+
+    final pdfResult = await read('report.pdf');
+    expect(pdfResult.ok, isTrue);
+    expect(pdfResult.content, contains('Hello PDF via read_file'));
+
+    final archive = Archive()
+      ..addFile(
+        ArchiveFile.string(
+          'word/document.xml',
+          '<?xml version="1.0" encoding="UTF-8"?>'
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+              '<w:body>'
+              '<w:p><w:r><w:t>第一段内容</w:t></w:r></w:p>'
+              '<w:p><w:r><w:t>第二段内容</w:t></w:r></w:p>'
+              '</w:body></w:document>',
+        ),
+      );
+    final docxBytes = ZipEncoder().encode(archive);
+    final attachmentDocx = File(p.join(root.path, 'notes.docx'))
+      ..writeAsBytesSync(docxBytes);
+    final docContext = ToolContext(
+      conversationId: context.conversationId,
+      runId: context.runId,
+      toolCallId: context.toolCallId,
+      storage: storage,
+      attachments: [
+        Attachment(
+          id: 'doc-1',
+          kind: AttachmentKind.file,
+          name: 'notes.docx',
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          localPath: attachmentDocx.path,
+          size: docxBytes.length,
+          createdAt: DateTime(2026),
+        ),
+      ],
+      workspaceDirectory: workspace.path,
+    );
+    final firstPage = await const ReadFileTool().execute(
+      {'path': 'attachment:doc-1', 'offset': 1, 'limit': 1},
+      docContext,
+      cancellation,
+    );
+    expect(firstPage.ok, isTrue);
+    expect(firstPage.content, contains('第一段内容'));
+    expect(firstPage.content, contains('offset=2'));
+
+    final secondPage = await const ReadFileTool().execute(
+      {'path': 'attachment:doc-1', 'offset': 2, 'limit': 1},
+      docContext,
+      cancellation,
+    );
+    expect(secondPage.ok, isTrue);
+    expect(secondPage.content, contains('第二段内容'));
+
+    await workspaceFile('broken.docx').writeAsBytes(const [1, 2, 3, 4]);
+    final broken = await read('broken.docx');
+    expect(broken.ok, isFalse);
+    expect(broken.errorCode, 'documentExtractionFailed');
   });
 }

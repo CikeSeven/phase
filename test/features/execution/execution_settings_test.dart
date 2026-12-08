@@ -8,7 +8,6 @@ import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_elastic_switch.dart';
-import 'package:phase/core/widgets/app_list_tile.dart';
 import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/execution_scope.dart';
@@ -34,26 +33,9 @@ class _Driver extends FakeChannelDriver {
 }
 
 class _SetupApi extends ExecutionSetupApi {
-  int fileLoads = 0;
   int appLoads = 0;
   Future<void> Function()? permissionSettingsHandler;
-  FileGrant? selected;
-  final released = <String>[];
   final opened = <PermissionScreen>[];
-  @override
-  Future<List<FileGrant>> fileGrants() async {
-    fileLoads++;
-    return released.isNotEmpty
-        ? []
-        : [
-            FileGrant(
-              uri: 'content://fixture/root',
-              name: '测试目录',
-              directory: true,
-              writable: true,
-            ),
-          ];
-  }
 
   @override
   Future<List<InstalledApplication>> installedApplications() async {
@@ -61,10 +43,6 @@ class _SetupApi extends ExecutionSetupApi {
     return [];
   }
 
-  @override
-  Future<FileGrant?> selectFile(bool directory) async => selected;
-  @override
-  Future<void> releaseFileGrant(String uri) async => released.add(uri);
   @override
   Future<void> openPermissionSettings(PermissionScreen screen) async {
     opened.add(screen);
@@ -265,13 +243,6 @@ void main() {
           findsNothing,
         );
         expect(find.text('保存执行设置'), findsNothing);
-        expect(
-          find.byWidgetPredicate(
-            (widget) => widget is AppListTile && widget.selected != null,
-          ),
-          findsNothing,
-        );
-        expect(h.api.fileLoads, 0);
         expect(h.api.appLoads, 0);
         await reveal(tester, find.text('任务通知'));
         await tester.tap(find.text('任务通知'));
@@ -318,7 +289,6 @@ void main() {
     );
     expect(find.text('读取中…'), findsNWidgets(4));
     expect(find.text('未授权'), findsNothing);
-    expect(h.api.fileLoads, 0);
     expect(h.api.appLoads, 0);
     await reveal(tester, find.text('任务通知'));
     await tester.tap(find.text('任务通知'));
@@ -389,7 +359,6 @@ void main() {
     await tester.tap(retryButton);
     await tester.pumpAndSettle();
     expect(driver.capabilityLoads, 2);
-    expect(h.api.fileLoads, 0);
     expect(h.api.appLoads, 0);
     final notificationsStatus = find.byKey(
       const ValueKey('notifications-permission-status'),
@@ -460,7 +429,6 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(h.api.fileLoads, 0);
     expect(driver.capabilityLoads, 2);
     expect(h.api.appLoads, 0);
     expect(h.settings.readExecutionScope().toJson(), scope.toJson());
@@ -500,32 +468,6 @@ void main() {
     expect(h.settings.readExecutionScope().toJson(), scope.toJson());
     expect(api.appLoads, 0);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('移除页面入口不改变底层文件授权的选择、解除与独立刷新', (tester) async {
-    final grant = FileGrant(
-      uri: 'content://fixture/root',
-      name: '测试目录',
-      directory: true,
-      writable: true,
-    );
-    final api = _SetupApi()..selected = grant;
-    final h = await pump(tester, api: api, largeText: false);
-    final controller = h.container.read(
-      executionSetupControllerProvider.notifier,
-    );
-    expect(await controller.chooseFile(true), grant);
-    await tester.pumpAndSettle();
-    expect(api.fileLoads, 1);
-    expect(h.driver.capabilityLoads, 1);
-    expect(api.appLoads, 0);
-    await controller.release(grant.uri);
-    await tester.pumpAndSettle();
-    expect(api.released, [grant.uri]);
-    expect(api.fileLoads, 2);
-    expect(h.driver.capabilityLoads, 1);
-    expect(h.settings.readExecutionScope().fileUris, isEmpty);
-    expect(find.text('测试目录'), findsNothing);
   });
 
   testWidgets('页面销毁后权限迟到结果安全收尾', (tester) async {

@@ -60,7 +60,6 @@ class ExecutionSmokeRunner : Instrumentation() {
         removeMonitor(monitor)
         withTimeout(5000) { while (!withContext(Dispatchers.Main) { coordinator.queryCapabilities().activityResumed }) delay(20) }
         check(withContext(Dispatchers.Main) { app.runtime.engine === engine && engine.dartExecutor.isExecutingDart })
-        if (scenario == "files") { fileScenario(coordinator, id, report, recreated); return }
         stage = "permissions"
         val caps = withContext(Dispatchers.Main) { coordinator.queryCapabilities() }
         check(caps.notificationsAllowed && caps.accessibilityConnected)
@@ -111,46 +110,6 @@ class ExecutionSmokeRunner : Instrumentation() {
         val result = withContext(Dispatchers.Main) { coordinator.execute(request) }
         check(result.status == ExecutionStatus.SUCCEEDED) { "Action did not complete" }
         return result
-    }
-
-    private suspend fun fileScenario(coordinator: ExecutionCoordinator, id: String, report: Bundle, activity: Activity) {
-        stage = "fixture-file-grant"
-        val uri = android.provider.DocumentsContract.buildTreeDocumentUri("app.xiangyue.phase.fixture.documents", "root")
-        runOnMainSync { activity.startActivityForResult(Intent().setClassName("app.xiangyue.phase.fixture", "app.xiangyue.phase.fixture.MainActivity").putExtra("grant_fixture", true), 7410) }
-        withTimeout(5000) {
-            while (true) {
-                try { targetContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION); break }
-                catch (_: SecurityException) { delay(30) }
-            }
-        }
-        val root = uri.toString()
-        try {
-            check(withContext(Dispatchers.Main) { coordinator.startRun(session(id, false, listOf(root))).error } == null)
-            suspend fun execute(action: ExecutionAction, args: Map<String, Any?>) = withContext(Dispatchers.Main) {
-                coordinator.execute(ExecutionRequest(id, UUID.randomUUID().toString(), action, args + (if (action == ExecutionAction.WRITE_FILE) mapOf("directory" to root) else emptyMap()), ExecutionTarget(uri = root), 10000))
-            }
-            stage = "saf-list"
-            check(execute(ExecutionAction.LIST_FILES, emptyMap()).status == ExecutionStatus.SUCCEEDED)
-            val name = "smoke-${UUID.randomUUID()}"
-            stage = "saf-write-readback"
-            val written = execute(ExecutionAction.WRITE_FILE, mapOf("path" to name, "content" to "AI Agent 测试摘要"))
-            check(written.status == ExecutionStatus.SUCCEEDED)
-            check(written.artifacts.single().name == name)
-            check(java.io.File(written.artifacts.single().localPath!!).readText() == "AI Agent 测试摘要")
-            stage = "saf-overwrite-guard"
-            check(execute(ExecutionAction.WRITE_FILE, mapOf("path" to name, "content" to "wrong", "expectedSha256" to "wrong")).error == ChannelError.TARGET_CHANGED)
-            check(execute(ExecutionAction.WRITE_FILE, mapOf("path" to "../escape.txt", "content" to "wrong")).error == ChannelError.INVALID_ARGUMENTS)
-            val overwritten = execute(ExecutionAction.WRITE_FILE, mapOf("path" to name, "content" to "更新后的测试摘要", "expectedSha256" to written.artifacts.single().sha256))
-            check(overwritten.status == ExecutionStatus.SUCCEEDED)
-            check(java.io.File(overwritten.artifacts.single().localPath!!).readText() == "更新后的测试摘要")
-            val emptied = execute(ExecutionAction.WRITE_FILE, mapOf("path" to name, "content" to ""))
-            check(emptied.status == ExecutionStatus.SUCCEEDED)
-            check(emptied.artifacts.single().size == 0L)
-            stage = "saf-scope"
-            val denied = coordinator.files.execute(ExecutionRequest(id, "denied", ExecutionAction.LIST_FILES, emptyMap(), ExecutionTarget(uri = root), 10000), emptyList())
-            check(denied.error == ChannelError.PERMISSION_REQUIRED)
-            report.putString("phase_result", "passed: real SAF list, create, readback, overwrite hash, path and scope guards")
-        } finally { withContext(Dispatchers.Main) { coordinator.endRun(id) } }
     }
 
     private suspend fun applicationScenario(coordinator: ExecutionCoordinator, id: String, report: Bundle) {

@@ -19,23 +19,19 @@ class ExecutionSetupState {
   const ExecutionSetupState({
     this.scope = const ExecutionScope(),
     this.storageMounts = const [],
-    this.grants = const AsyncLoading(),
     this.capabilities = const AsyncLoading(),
   });
   final ExecutionScope scope;
   final List<StorageMount> storageMounts;
-  final AsyncValue<List<FileGrant>> grants;
   final AsyncValue<ExecutionCapabilities> capabilities;
 
   ExecutionSetupState copyWith({
     ExecutionScope? scope,
     List<StorageMount>? storageMounts,
-    AsyncValue<List<FileGrant>>? grants,
     AsyncValue<ExecutionCapabilities>? capabilities,
   }) => ExecutionSetupState(
     scope: scope ?? this.scope,
     storageMounts: storageMounts ?? this.storageMounts,
-    grants: grants ?? this.grants,
     capabilities: capabilities ?? this.capabilities,
   );
 }
@@ -43,7 +39,6 @@ class ExecutionSetupState {
 @Riverpod(keepAlive: true, dependencies: [settingsStorage])
 class ExecutionSetupController extends _$ExecutionSetupController {
   bool _busy = false;
-  Future<void>? _grantsLoading;
   Future<void>? _capabilitiesLoading;
   @override
   FutureOr<ExecutionSetupState> build() {
@@ -150,22 +145,6 @@ class ExecutionSetupController extends _$ExecutionSetupController {
     }
   }
 
-  Future<void> loadGrants() => _grantsLoading ??= _loadGrants().whenComplete(
-    () => _grantsLoading = null,
-  );
-
-  Future<void> _loadGrants() async {
-    final value = state.value;
-    if (value == null) return;
-    state = AsyncData(value.copyWith(grants: const AsyncLoading()));
-    final grants = await AsyncValue.guard(
-      () => _boundary(ref.read(executionSetupApiProvider).fileGrants),
-    );
-    if (ref.mounted && state.value != null) {
-      state = AsyncData(state.requireValue.copyWith(grants: grants));
-    }
-  }
-
   Future<void> loadCapabilities() => _capabilitiesLoading ??=
       _loadCapabilities().whenComplete(() => _capabilitiesLoading = null);
 
@@ -183,23 +162,6 @@ class ExecutionSetupController extends _$ExecutionSetupController {
     }
   }
 
-  Future<FileGrant?> chooseFile(bool directory) async {
-    if (_busy) throw const OperationFailure('请等待当前操作完成');
-    if (_grantsLoading != null) {
-      throw const OperationFailure('请等待文件授权读取完成');
-    }
-    _busy = true;
-    try {
-      return await _boundary(
-        () => ref.read(executionSetupApiProvider).selectFile(directory),
-        timeout: const Duration(minutes: 2),
-      );
-    } finally {
-      _busy = false;
-      if (ref.mounted) unawaited(loadGrants());
-    }
-  }
-
   Future<void> save(ExecutionScope scope) async {
     if (_busy) throw const OperationFailure('请等待当前操作完成');
     _busy = true;
@@ -207,29 +169,6 @@ class ExecutionSetupController extends _$ExecutionSetupController {
       await ref.read(settingsStorageProvider).writeExecutionScope(scope);
     } finally {
       _busy = false;
-    }
-  }
-
-  Future<void> release(String uri) async {
-    if (_busy) throw const OperationFailure('请等待当前操作完成');
-    if (_grantsLoading != null) {
-      throw const OperationFailure('请等待文件授权读取完成');
-    }
-    _busy = true;
-    try {
-      await _boundary(
-        () => ref.read(executionSetupApiProvider).releaseFileGrant(uri),
-      );
-      final settings = ref.read(settingsStorageProvider);
-      final old = settings.readExecutionScope();
-      await settings.writeExecutionScope(
-        ExecutionScope(
-          fileUris: old.fileUris.where((value) => value != uri).toList(),
-        ),
-      );
-    } finally {
-      _busy = false;
-      if (ref.mounted) unawaited(loadGrants());
     }
   }
 

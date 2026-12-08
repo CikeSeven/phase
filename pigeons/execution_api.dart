@@ -15,9 +15,6 @@ enum ExecutionAction {
   clickNode,
   scroll,
   inputText,
-  readFile,
-  writeFile,
-  listFiles,
   captureScreen,
   performGestures,
   controlDisplay,
@@ -151,19 +148,6 @@ class ExecutionSession {
   String runId;
   bool deviceTask;
   List<String> fileUris;
-}
-
-class FileGrant {
-  FileGrant({
-    required this.uri,
-    required this.name,
-    required this.directory,
-    required this.writable,
-  });
-  String uri;
-  String name;
-  bool directory;
-  bool writable;
 }
 
 class InstalledApplication {
@@ -393,11 +377,6 @@ abstract class ExecutionSetupApi {
   @async
   SkillDirectoryCopy? importSkillDirectory(SkillDirectoryImport request);
   void cancelSkillImport(String id);
-  @async
-  FileGrant? selectFile(bool directory);
-  @async
-  List<FileGrant> fileGrants();
-  void releaseFileGrant(String uri);
   @async
   List<InstalledApplication> installedApplications();
   void openPermissionSettings(PermissionScreen screen);

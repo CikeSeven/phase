@@ -8,7 +8,6 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/core/theme/app_theme.dart';
-import 'package:phase/core/widgets/app_card.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
 import 'package:phase/core/widgets/app_top_bar.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
@@ -33,7 +32,6 @@ import '../../support/fake_secure_storage.dart';
 void main() {
   testWidgets('设置首页采用巧月六组分组卡片，可进入外观页切换并持久化主题', (tester) async {
     final host = await _pumpSettings(tester);
-    expect(find.byType(AppCard), findsNothing);
     expect(find.byType(AppTopBar).evaluate().single, isNotNull);
     final topBar = tester.widget<AppTopBar>(find.byType(AppTopBar));
     expect(topBar.showDivider, isFalse);

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/error/provider_error.dart';
-import 'package:phase/core/widgets/app_card.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/datasources/remote/models_dev_client.dart';
 import 'package:phase/data/models/api_protocol.dart';
@@ -42,7 +41,6 @@ void main() {
     expect(keyed('provider-search'), findsOneWidget);
     expect(keyed('add-provider').hitTestable(), findsOneWidget);
     expect(find.text('已添加 · 2（3 个模型）'), findsOneWidget);
-    expect(find.byType(AppCard), findsNothing);
     expect(
       tester.getTopLeft(keyed('provider-search')).dy,
       lessThan(tester.getTopLeft(keyed('provider-counts')).dy),

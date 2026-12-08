@@ -7,7 +7,7 @@ import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
-import 'package:phase/core/widgets/app_selection_surface.dart';
+import 'package:phase/core/widgets/app_interactive_surface.dart';
 
 void main() {
   for (final theme in [AppTheme.light(), AppTheme.dark()]) {
@@ -136,7 +136,7 @@ void main() {
       child: StatefulBuilder(
         builder: (context, setState) {
           update = setState;
-          return AppSelectionSurface(
+          return AppInteractiveSurface(
             selected: selected,
             onTap: () => setState(() => selected = !selected),
             child: const Padding(
@@ -147,7 +147,7 @@ void main() {
         },
       ),
     );
-    final surface = find.byType(AppSelectionSurface);
+    final surface = find.byType(AppInteractiveSurface);
     final rect = tester.getRect(surface);
     BorderRadius? surfaceRadius() =>
         (_material(tester, surface).shape as RoundedRectangleBorder?)
@@ -213,7 +213,7 @@ void main() {
         child: StatefulBuilder(
           builder: (context, setState) {
             update = setState;
-            return AppSelectionSurface(
+            return AppInteractiveSurface(
               selected: selected,
               onTap: () {},
               child: FilledButton(onPressed: () {}, child: const Text('应用')),
@@ -228,7 +228,7 @@ void main() {
       expect(theme.iconButtonTheme.style!.animationDuration, Duration.zero);
       final surfaceMaterial = find
           .descendant(
-            of: find.byType(AppSelectionSurface),
+            of: find.byType(AppInteractiveSurface),
             matching: find.byType(Material),
           )
           .first;
@@ -263,7 +263,7 @@ void main() {
             children: [
               const TextField(),
               StatefulBuilder(
-                builder: (context, setState) => AppSelectionSurface(
+                builder: (context, setState) => AppInteractiveSurface(
                   selected: selected,
                   onTap: () => setState(() => selected = !selected),
                   child: const Padding(
@@ -278,7 +278,7 @@ void main() {
       ),
     );
     await tester.enterText(find.byType(TextField), '尚未提交的草稿');
-    final surface = find.byType(AppSelectionSurface);
+    final surface = find.byType(AppInteractiveSurface);
     final originalElement = tester.element(surface);
     await tester.tap(find.text('更改选择'));
     await tester.pump();

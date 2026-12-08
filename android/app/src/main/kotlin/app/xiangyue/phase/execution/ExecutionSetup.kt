@@ -34,28 +34,23 @@ class ExecutionSetup(private val context: Context,
     private var pending: CompletableDeferred<Uri?>? = null
     private var pendingMultiple: CompletableDeferred<List<Uri>>? = null
     private var pendingCode = PICK_FILE
-    private var persistSelection = true
     private var importId: String? = null
     private val skillImporter = SkillDirectoryImporter(context)
 
     fun attach(value: MainActivity) { activity = WeakReference(value) }
     fun detach(value: MainActivity) { if (activity.get() === value) activity.clear() }
 
-    override suspend fun selectFile(directory: Boolean): FileGrant? = null
-
-    private suspend fun pick(directory: Boolean, persist: Boolean, exportName: String? = null, exportMime: String? = null): Uri? {
+    private suspend fun pick(directory: Boolean, exportName: String? = null, exportMime: String? = null): Uri? {
         if (pending != null || pendingMultiple != null) throw FlutterError("unavailable", "已有文件选择器", null)
         val host = activity.get() ?: throw FlutterError("unavailable", "请返回相月", null)
         val result = CompletableDeferred<Uri?>()
         pending = result
-        persistSelection = persist
         pendingCode = if (pendingCode == 65534) PICK_FILE else pendingCode + 1
         try {
             host.startActivityForResult(Intent(if (exportName != null) Intent.ACTION_CREATE_DOCUMENT else if (directory) Intent.ACTION_OPEN_DOCUMENT_TREE else Intent.ACTION_OPEN_DOCUMENT).apply {
                 if (!directory) { type = exportMime ?: "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }
                 if (exportName != null) { putExtra(Intent.EXTRA_TITLE, exportName); addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                if (persist) addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
             }, pendingCode)
             return withTimeout(120000) { result.await() }
         } catch (error: FlutterError) { throw error }
@@ -68,7 +63,6 @@ class ExecutionSetup(private val context: Context,
         val host = activity.get() ?: throw FlutterError("unavailable", "请返回相月", null)
         val result = CompletableDeferred<List<Uri>>()
         pendingMultiple = result
-        persistSelection = false
         pendingCode = if (pendingCode == 65534) PICK_FILE else pendingCode + 1
         try {
             host.startActivityForResult(
@@ -110,13 +104,7 @@ class ExecutionSetup(private val context: Context,
         val request = pending ?: return
         if (request.isCompleted) return
         if (code != Activity.RESULT_OK || data?.data == null) { request.complete(null); return }
-        try {
-            if (persistSelection) {
-                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                context.contentResolver.takePersistableUriPermission(data.data!!, flags)
-            }
-            request.complete(data.data)
-        } catch (_: Exception) { request.completeExceptionally(FlutterError("permissionRequired", "无法读取所选目录", null)) }
+        request.complete(data.data)
     }
 
     override suspend fun exportWorkspaceFile(path: String, name: String, mimeType: String): Boolean {
@@ -150,7 +138,7 @@ class ExecutionSetup(private val context: Context,
     private suspend fun exportFile(path: String, source: File, name: String, mimeType: String, limit: Long): Boolean {
         if (!source.isFile || source.length() > limit)
             throw FlutterError("invalidArguments", "文件路径无效或超过 ${limit / (1024 * 1024)} MiB 导出上限", null)
-        val uri = pick(directory = false, persist = false, exportName = File(name).name, exportMime = mimeType) ?: return false
+        val uri = pick(directory = false, exportName = File(name).name, exportMime = mimeType) ?: return false
         try {
             withContext(Dispatchers.IO) {
                 // Recheck after the external picker; no large bytes cross Pigeon.
@@ -179,7 +167,7 @@ class ExecutionSetup(private val context: Context,
         importId = request.id
         skillImporter.begin(request.id)
         try {
-            val uri = pick(directory = true, persist = false) ?: return null
+            val uri = pick(directory = true) ?: return null
             return skillImporter.copy(uri, request)
         } finally {
             skillImporter.finish(request.id)
@@ -192,9 +180,6 @@ class ExecutionSetup(private val context: Context,
         skillImporter.cancel(id)
         pending?.takeUnless { it.isCompleted }?.complete(null)
     }
-
-    override suspend fun fileGrants(): List<FileGrant> = emptyList()
-    override fun releaseFileGrant(uri: String) {}
 
     override suspend fun installedApplications(): List<InstalledApplication> = try { applications.list() }
         catch (error: CancellationException) { throw error }

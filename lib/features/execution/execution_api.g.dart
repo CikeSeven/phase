@@ -118,9 +118,6 @@ enum ExecutionAction {
   clickNode,
   scroll,
   inputText,
-  readFile,
-  writeFile,
-  listFiles,
   captureScreen,
   performGestures,
   controlDisplay,
@@ -658,65 +655,6 @@ class ExecutionSession {
   @override
   String toString() {
     return 'ExecutionSession(runId: $runId, deviceTask: $deviceTask, fileUris: $fileUris)';
-  }
-}
-
-class FileGrant {
-  FileGrant({
-    required this.uri,
-    required this.name,
-    required this.directory,
-    required this.writable,
-  });
-
-  String uri;
-
-  String name;
-
-  bool directory;
-
-  bool writable;
-
-  List<Object?> _toList() {
-    return <Object?>[uri, name, directory, writable];
-  }
-
-  Object encode() {
-    return _toList();
-  }
-
-  static FileGrant decode(Object result) {
-    result as List<Object?>;
-    return FileGrant(
-      uri: result[0]! as String,
-      name: result[1]! as String,
-      directory: result[2]! as bool,
-      writable: result[3]! as bool,
-    );
-  }
-
-  @override
-  // ignore: avoid_equals_and_hash_code_on_mutable_classes
-  bool operator ==(Object other) {
-    if (other is! FileGrant || other.runtimeType != runtimeType) {
-      return false;
-    }
-    if (identical(this, other)) {
-      return true;
-    }
-    return _deepEquals(uri, other.uri) &&
-        _deepEquals(name, other.name) &&
-        _deepEquals(directory, other.directory) &&
-        _deepEquals(writable, other.writable);
-  }
-
-  @override
-  // ignore: avoid_equals_and_hash_code_on_mutable_classes
-  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
-
-  @override
-  String toString() {
-    return 'FileGrant(uri: $uri, name: $name, directory: $directory, writable: $writable)';
   }
 }
 
@@ -1512,35 +1450,32 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is ExecutionSession) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    } else if (value is FileGrant) {
+    } else if (value is InstalledApplication) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    } else if (value is InstalledApplication) {
+    } else if (value is ExecutionConfirmation) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionConfirmation) {
+    } else if (value is TaskPanelMessage) {
       buffer.putUint8(149);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelMessage) {
+    } else if (value is TaskPanelStep) {
       buffer.putUint8(150);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelStep) {
+    } else if (value is TaskPanelSnapshot) {
       buffer.putUint8(151);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelSnapshot) {
+    } else if (value is HostReply) {
       buffer.putUint8(152);
       writeValue(buffer, value.encode());
-    } else if (value is HostReply) {
+    } else if (value is SkillDirectoryImport) {
       buffer.putUint8(153);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryImport) {
+    } else if (value is SkillDirectoryCopy) {
       buffer.putUint8(154);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryCopy) {
-      buffer.putUint8(155);
-      writeValue(buffer, value.encode());
     } else if (value is PickedSharedFile) {
-      buffer.putUint8(156);
+      buffer.putUint8(155);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1598,24 +1533,22 @@ class _PigeonCodec extends StandardMessageCodec {
       case 146:
         return ExecutionSession.decode(readValue(buffer)!);
       case 147:
-        return FileGrant.decode(readValue(buffer)!);
-      case 148:
         return InstalledApplication.decode(readValue(buffer)!);
-      case 149:
+      case 148:
         return ExecutionConfirmation.decode(readValue(buffer)!);
-      case 150:
+      case 149:
         return TaskPanelMessage.decode(readValue(buffer)!);
-      case 151:
+      case 150:
         return TaskPanelStep.decode(readValue(buffer)!);
-      case 152:
+      case 151:
         return TaskPanelSnapshot.decode(readValue(buffer)!);
-      case 153:
+      case 152:
         return HostReply.decode(readValue(buffer)!);
-      case 154:
+      case 153:
         return SkillDirectoryImport.decode(readValue(buffer)!);
-      case 155:
+      case 154:
         return SkillDirectoryCopy.decode(readValue(buffer)!);
-      case 156:
+      case 155:
         return PickedSharedFile.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -1882,66 +1815,6 @@ class ExecutionSetupApi {
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
       <Object?>[id],
-    );
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-
-    _extractReplyValueOrThrow(
-      pigeonVar_replyList,
-      pigeonVar_channelName,
-      isNullValid: true,
-    );
-  }
-
-  Future<FileGrant?> selectFile(bool directory) async {
-    final pigeonVar_channelName =
-        'dev.flutter.pigeon.phase.ExecutionSetupApi.selectFile$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[directory],
-    );
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-
-    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-      pigeonVar_replyList,
-      pigeonVar_channelName,
-      isNullValid: true,
-    );
-    return pigeonVar_replyValue as FileGrant?;
-  }
-
-  Future<List<FileGrant>> fileGrants() async {
-    final pigeonVar_channelName =
-        'dev.flutter.pigeon.phase.ExecutionSetupApi.fileGrants$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-
-    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-      pigeonVar_replyList,
-      pigeonVar_channelName,
-      isNullValid: false,
-    );
-    return (pigeonVar_replyValue! as List<Object?>).cast<FileGrant>();
-  }
-
-  Future<void> releaseFileGrant(String uri) async {
-    final pigeonVar_channelName =
-        'dev.flutter.pigeon.phase.ExecutionSetupApi.releaseFileGrant$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[uri],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 

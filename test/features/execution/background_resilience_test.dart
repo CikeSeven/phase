@@ -70,9 +70,6 @@ class _RecordingSetupApi extends ExecutionSetupApi {
   final opened = <PermissionScreen>[];
 
   @override
-  Future<List<FileGrant>> fileGrants() async => [];
-
-  @override
   Future<List<InstalledApplication>> installedApplications() async => [];
 
   @override

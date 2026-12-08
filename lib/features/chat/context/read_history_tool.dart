@@ -8,7 +8,6 @@ import '../../../providers/request_plan.dart';
 import '../../tools/tool.dart';
 import '../../tools/file_tools.dart';
 import '../../tools/search_tools.dart';
-import '../../execution/platform_tools.dart';
 import '../../mcp/mcp_proxy_tools.dart';
 import '../../skills/read_skill_tool.dart';
 import '../../memory/memory_tools.dart';
@@ -25,9 +24,7 @@ bool historyReadOnlyTool(Tool? tool) =>
     tool is ReadSkillTool ||
     tool is McpSearchTool ||
     tool is ReadHistoryTool ||
-    (tool is MemoryTool && !tool.write) ||
-    (tool is ScopedFileTool &&
-        const {'read_file', 'list_files'}.contains(tool.name));
+    (tool is MemoryTool && !tool.write);
 
 class ReadHistoryTool extends Tool {
   const ReadHistoryTool(this.conversations, this.calls);

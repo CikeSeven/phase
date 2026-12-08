@@ -78,16 +78,10 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private val panel = TaskPanelSession()
     private data class PanelSubmission(val sourceRunId: String, var nextRunId: String? = null, var cancelled: Boolean = false)
     private var panelSubmission: PanelSubmission? = null
-    private val fileActions = setOf(ExecutionAction.READ_FILE, ExecutionAction.WRITE_FILE, ExecutionAction.LIST_FILES)
     private val visualActions = setOf(ExecutionAction.CAPTURE_SCREEN, ExecutionAction.PERFORM_GESTURES)
     private val tasks: NativeExecutionTasks = NativeExecutionTasks(scope, ExecutionAction.entries.associateWith { action ->
         NativeAction { request, progress ->
-            if (action in fileActions) NativeExecutionTasks.result(
-                request.toolCallId,
-                ExecutionStatus.FAILED,
-                ChannelError.UNAVAILABLE,
-            )
-            else if (action == ExecutionAction.LIST_APPS) listApplications(request)
+            if (action == ExecutionAction.LIST_APPS) listApplications(request)
             else if (action == ExecutionAction.CONTROL_DISPLAY) deviceQueue.withLock {
                 val display = when (request.arguments["backend"]) {
                     null -> shizuku
@@ -168,7 +162,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         return ExecutionCapabilities(
             tasks.capabilities.filter {
                 (if (it == ExecutionAction.CONTROL_DISPLAY) shizuku.available() || rootDisplay.available()
-                    else it in fileActions || it == ExecutionAction.LIST_APPS || mainScreenReady) &&
+                    else it == ExecutionAction.LIST_APPS || mainScreenReady) &&
                     (it != ExecutionAction.CAPTURE_SCREEN || canCaptureScreen)
             },
             manager.areNotificationsEnabled() && channelEnabled,

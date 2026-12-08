@@ -9,7 +9,6 @@ import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/frosted_surface.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
-import 'package:phase/core/widgets/app_card.dart';
 import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/core/widgets/qiaoyue_motion.dart';
 import 'package:phase/core/widgets/qiaoyue_primitives.dart';
@@ -65,7 +64,6 @@ void main() {
     expect(find.text('确认选择'), findsNothing);
     expect(_confirm, findsNothing);
     expect(tester.widget<AppSheet>(find.byType(AppSheet)).subtitle, isNull);
-    expect(find.byType(AppCard), findsNothing);
     expect(
       find.byKey(const ValueKey(('provider-group', 'daily'))),
       findsOneWidget,

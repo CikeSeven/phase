@@ -20,16 +20,7 @@ import 'support/fake_command_channel_driver.dart';
 
 class _NoopSetupApi extends ExecutionSetupApi {
   @override
-  Future<List<FileGrant>> fileGrants() async => const [];
-
-  @override
   Future<List<InstalledApplication>> installedApplications() async => const [];
-
-  @override
-  Future<FileGrant?> selectFile(bool directory) async => null;
-
-  @override
-  Future<void> releaseFileGrant(String uri) async {}
 
   @override
   Future<void> openPermissionSettings(PermissionScreen screen) async {}

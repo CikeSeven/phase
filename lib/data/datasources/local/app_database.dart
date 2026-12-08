@@ -727,7 +727,7 @@ bool isPlaintextDatabase(String path) {
   try {
     if (handle.lengthSync() < 16) return false;
     final header = handle.readSync(16);
-    return utf8.decode(header, allowMalformed: true) == 'SQLite format 3 ';
+    return utf8.decode(header, allowMalformed: true) == 'SQLite format 3\x00';
   } finally {
     handle.closeSync();
   }

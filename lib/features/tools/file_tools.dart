@@ -1,18 +1,22 @@
 import '../../../data/models/workspace.dart';
+import '../chat/document_extractor.dart';
 import '../workspace/workspace_file_access.dart';
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
+import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_policy.dart';
 import 'file_image.dart';
 import 'file_text.dart';
 import 'tool.dart';
 
 const fileToolPathDescription = '文件路径（相对路径或绝对路径，优先使用相对路径），支持 ~。';
+const _maxDocumentExtractBytes = 20 * 1024 * 1024;
 
 class ReadFileTool extends Tool {
   const ReadFileTool();
@@ -20,13 +24,13 @@ class ReadFileTool extends Tool {
   String get name => 'read_file';
   @override
   String get description =>
-      '读取文件内容，支持 UTF-8 文本、附件抽取文本及图片（JPEG、PNG、GIF、WebP、BMP）。'
-      '图片作为图像内容返回；文本文件最多返回 2000 行或 50 KiB，大文件使用 offset/limit 分页续读。';
+      '读取文件内容，支持 UTF-8 文本、PDF/DOCX 文档文本抽取及图片（JPEG、PNG、GIF、WebP、BMP）。'
+      '图片作为图像内容返回；文本与文档最多返回 2000 行或 50 KiB，大文件使用 offset/limit 分页续读。';
   @override
   String get promptSnippet => '读取文件内容';
   @override
   List<String> get promptGuidelines => const [
-    '查看文本或图片使用 read_file；优先使用相对路径；文本大文件按 offset 续读。',
+    '查看文本、PDF/DOCX 文档或图片使用 read_file；优先使用相对路径；大文件按 offset 续读。',
   ];
   @override
   Map<String, dynamic> get inputSchema => const {
@@ -91,18 +95,47 @@ class ReadFileTool extends Tool {
           await temporary.delete(recursive: true);
         }
       }
+      final documentExt = _documentExtension(relative);
+      if (documentExt != null) {
+        final temporary = await access.temporary();
+        try {
+          final docFile = File(p.join(temporary.path, 'document.$documentExt'));
+          await access.exportPath(relative, docFile.path, cancellation);
+          return await _readDocumentFile(
+            docFile,
+            documentExt,
+            arguments,
+            cancellation,
+          );
+        } finally {
+          await temporary.delete(recursive: true);
+        }
+      }
       final page = await access.readPage(relative, arguments, cancellation);
       return ToolOutcome.success(page.render());
     }
 
-    final file = _attachmentFile(path, context);
+    final attachment = _attachment(path, context);
+    final file = File(attachment.extractedTextPath ?? attachment.localPath);
     final image = await readImageFileOnDisk(
       file,
-      _attachmentName(path, context),
+      attachment.name,
       context,
       cancellation,
     );
     if (image != null) return image;
+    if (attachment.extractedTextPath == null) {
+      final documentExt =
+          _documentExtension(attachment.name) ?? _documentExtension(file.path);
+      if (documentExt != null) {
+        return await _readDocumentFile(
+          file,
+          documentExt,
+          arguments,
+          cancellation,
+        );
+      }
+    }
     final page = await readFilePage(file, arguments, cancellation);
     return ToolOutcome.success(page.render());
   });
@@ -382,7 +415,45 @@ String _relative(String path, {bool directory = false}) {
   return p.posix.normalize(relative);
 }
 
-File _attachmentFile(String path, ToolContext context) {
+String? _documentExtension(String path) {
+  final ext = p.extension(path).replaceFirst('.', '').toLowerCase();
+  return DocumentExtractor.supports(ext) ? ext : null;
+}
+
+Future<ToolOutcome> _readDocumentFile(
+  File file,
+  String extension,
+  Map<String, dynamic> arguments,
+  RunCancellation cancellation,
+) async {
+  cancellation.throwIfCancelled();
+  if (await file.length() > _maxDocumentExtractBytes) {
+    return const ToolOutcome.failure(
+      '文档超过 20 MiB，请通过工作区命令行工具分页处理',
+      errorCode: 'fileTooLarge',
+    );
+  }
+  final path = file.path;
+  final DocumentText extracted;
+  try {
+    extracted = await Isolate.run(
+      () => const DocumentExtractor().extract(path: path, extension: extension),
+    );
+  } on DocumentExtractionException catch (error) {
+    return ToolOutcome.failure(
+      error.reason,
+      errorCode: 'documentExtractionFailed',
+    );
+  }
+  cancellation.throwIfCancelled();
+  final body = extracted.truncated
+      ? '${extracted.text}\n[文档正文超过 ${DocumentExtractor.maxCharacters} 字符上限，后续内容已截断]'
+      : extracted.text;
+  final page = await readTextPage(body, arguments, cancellation);
+  return ToolOutcome.success(page.render());
+}
+
+Attachment _attachment(String path, ToolContext context) {
   final matches = path.startsWith('attachment:')
       ? context.attachments.where((a) => a.id == path.substring(11))
       : context.attachments.where((a) => a.name == path || a.id == path);
@@ -396,19 +467,7 @@ File _attachmentFile(String path, ToolContext context) {
   if (attachment == null) {
     throw FileToolException('fileNotFound', '找不到文件「$path」，请用 list_files 查看路径');
   }
-  return File(attachment.extractedTextPath ?? attachment.localPath);
-}
-
-String _attachmentName(String path, ToolContext context) {
-  final reference = path.startsWith('attachment:') ? path.substring(11) : path;
-  return context.attachments
-          .where(
-            (attachment) =>
-                attachment.id == reference || attachment.name == reference,
-          )
-          .singleOrNull
-          ?.name ??
-      path;
+  return attachment;
 }
 
 Future<ToolOutcome> _write(

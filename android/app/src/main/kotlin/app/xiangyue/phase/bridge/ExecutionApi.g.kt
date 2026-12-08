@@ -208,12 +208,9 @@ enum class ExecutionAction(val raw: Int) {
   CLICK_NODE(3),
   SCROLL(4),
   INPUT_TEXT(5),
-  READ_FILE(6),
-  WRITE_FILE(7),
-  LIST_FILES(8),
-  CAPTURE_SCREEN(9),
-  PERFORM_GESTURES(10),
-  CONTROL_DISPLAY(11);
+  CAPTURE_SCREEN(6),
+  PERFORM_GESTURES(7),
+  CONTROL_DISPLAY(8);
 
   companion object {
     fun ofRaw(raw: Int): ExecutionAction? {
@@ -747,55 +744,6 @@ data class ExecutionSession (
   }
   override fun toString(): String {
     return "ExecutionSession(runId=$runId, deviceTask=$deviceTask, fileUris=$fileUris)"
-  }
-}
-
-/** Generated class from Pigeon that represents data sent in messages. */
-data class FileGrant (
-  val uri: String,
-  val name: String,
-  val directory: Boolean,
-  val writable: Boolean
-)
- {
-  companion object {
-    fun fromList(pigeonVar_list: List<Any?>): FileGrant {
-      val uri = pigeonVar_list[0] as String
-      val name = pigeonVar_list[1] as String
-      val directory = pigeonVar_list[2] as Boolean
-      val writable = pigeonVar_list[3] as Boolean
-      return FileGrant(uri, name, directory, writable)
-    }
-  }
-  fun toList(): List<Any?> {
-    return listOf(
-      uri,
-      name,
-      directory,
-      writable,
-    )
-  }
-  override fun equals(other: Any?): Boolean {
-    if (other == null || other.javaClass != javaClass) {
-      return false
-    }
-    if (this === other) {
-      return true
-    }
-    val other = other as FileGrant
-    return ExecutionApiPigeonUtils.deepEquals(this.uri, other.uri) && ExecutionApiPigeonUtils.deepEquals(this.name, other.name) && ExecutionApiPigeonUtils.deepEquals(this.directory, other.directory) && ExecutionApiPigeonUtils.deepEquals(this.writable, other.writable)
-  }
-
-  override fun hashCode(): Int {
-    var result = javaClass.hashCode()
-    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.uri)
-    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.name)
-    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.directory)
-    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.writable)
-    return result
-  }
-  override fun toString(): String {
-    return "FileGrant(uri=$uri, name=$name, directory=$directory, writable=$writable)"
   }
 }
 
@@ -1454,50 +1402,45 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
       }
       147.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          FileGrant.fromList(it)
+          InstalledApplication.fromList(it)
         }
       }
       148.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          InstalledApplication.fromList(it)
+          ExecutionConfirmation.fromList(it)
         }
       }
       149.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionConfirmation.fromList(it)
+          TaskPanelMessage.fromList(it)
         }
       }
       150.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelMessage.fromList(it)
+          TaskPanelStep.fromList(it)
         }
       }
       151.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelStep.fromList(it)
+          TaskPanelSnapshot.fromList(it)
         }
       }
       152.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelSnapshot.fromList(it)
+          HostReply.fromList(it)
         }
       }
       153.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          HostReply.fromList(it)
+          SkillDirectoryImport.fromList(it)
         }
       }
       154.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryImport.fromList(it)
-        }
-      }
-      155.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
           SkillDirectoryCopy.fromList(it)
         }
       }
-      156.toByte() -> {
+      155.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           PickedSharedFile.fromList(it)
         }
@@ -1579,44 +1522,40 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
         stream.write(146)
         writeValue(stream, value.toList())
       }
-      is FileGrant -> {
+      is InstalledApplication -> {
         stream.write(147)
         writeValue(stream, value.toList())
       }
-      is InstalledApplication -> {
+      is ExecutionConfirmation -> {
         stream.write(148)
         writeValue(stream, value.toList())
       }
-      is ExecutionConfirmation -> {
+      is TaskPanelMessage -> {
         stream.write(149)
         writeValue(stream, value.toList())
       }
-      is TaskPanelMessage -> {
+      is TaskPanelStep -> {
         stream.write(150)
         writeValue(stream, value.toList())
       }
-      is TaskPanelStep -> {
+      is TaskPanelSnapshot -> {
         stream.write(151)
         writeValue(stream, value.toList())
       }
-      is TaskPanelSnapshot -> {
+      is HostReply -> {
         stream.write(152)
         writeValue(stream, value.toList())
       }
-      is HostReply -> {
+      is SkillDirectoryImport -> {
         stream.write(153)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryImport -> {
+      is SkillDirectoryCopy -> {
         stream.write(154)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryCopy -> {
-        stream.write(155)
-        writeValue(stream, value.toList())
-      }
       is PickedSharedFile -> {
-        stream.write(156)
+        stream.write(155)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -1778,9 +1717,6 @@ interface ExecutionSetupApi {
   suspend fun exportAttachment(path: String, name: String, mimeType: String): Boolean
   suspend fun importSkillDirectory(request: SkillDirectoryImport): SkillDirectoryCopy?
   fun cancelSkillImport(id: String)
-  suspend fun selectFile(directory: Boolean): FileGrant?
-  suspend fun fileGrants(): List<FileGrant>
-  fun releaseFileGrant(uri: String)
   suspend fun installedApplications(): List<InstalledApplication>
   fun openPermissionSettings(screen: PermissionScreen)
   suspend fun resolveSharedFilePath(uri: String): String?
@@ -1864,60 +1800,6 @@ interface ExecutionSetupApi {
             val idArg = args[0] as String
             val wrapped: List<Any?> = try {
               api.cancelSkillImport(idArg)
-              listOf(null)
-            } catch (exception: Throwable) {
-              ExecutionApiPigeonUtils.wrapError(exception)
-            }
-            reply.reply(wrapped)
-          }
-        } else {
-          channel.setMessageHandler(null)
-        }
-      }
-      run {
-        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionSetupApi.selectFile$separatedMessageChannelSuffix", codec)
-        if (api != null) {
-          channel.setMessageHandler { message, reply ->
-            val args = message as List<Any?>
-            val directoryArg = args[0] as Boolean
-            CoroutineScope(Dispatchers.Main).launch {
-              val wrapped: List<Any?> = try {
-                listOf(api.selectFile(directoryArg))
-              } catch (exception: Throwable) {
-                ExecutionApiPigeonUtils.wrapError(exception)
-              }
-              reply.reply(wrapped)
-            }
-          }
-        } else {
-          channel.setMessageHandler(null)
-        }
-      }
-      run {
-        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionSetupApi.fileGrants$separatedMessageChannelSuffix", codec)
-        if (api != null) {
-          channel.setMessageHandler { _, reply ->
-            CoroutineScope(Dispatchers.Main).launch {
-              val wrapped: List<Any?> = try {
-                listOf(api.fileGrants())
-              } catch (exception: Throwable) {
-                ExecutionApiPigeonUtils.wrapError(exception)
-              }
-              reply.reply(wrapped)
-            }
-          }
-        } else {
-          channel.setMessageHandler(null)
-        }
-      }
-      run {
-        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionSetupApi.releaseFileGrant$separatedMessageChannelSuffix", codec)
-        if (api != null) {
-          channel.setMessageHandler { message, reply ->
-            val args = message as List<Any?>
-            val uriArg = args[0] as String
-            val wrapped: List<Any?> = try {
-              api.releaseFileGrant(uriArg)
               listOf(null)
             } catch (exception: Throwable) {
               ExecutionApiPigeonUtils.wrapError(exception)
