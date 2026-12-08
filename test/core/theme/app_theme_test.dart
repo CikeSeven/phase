@@ -133,6 +133,30 @@ void main() {
         expect(input.borderRadius, AppRadius.mediumAll);
         expect(AppRadius.extraLarge, 20);
         expect(theme.appBarTheme.shape, isNull);
+        final expectedOverlay = AppTheme.systemOverlayStyleFor(
+          theme.brightness,
+        );
+        expect(theme.appBarTheme.systemOverlayStyle, expectedOverlay);
+        expect(expectedOverlay.statusBarColor, Colors.transparent);
+        expect(expectedOverlay.statusBarBrightness, theme.brightness);
+        expect(
+          expectedOverlay.statusBarIconBrightness,
+          theme.brightness == Brightness.dark
+              ? Brightness.light
+              : Brightness.dark,
+        );
+        expect(
+          expectedOverlay.systemNavigationBarIconBrightness,
+          theme.brightness == Brightness.dark
+              ? Brightness.light
+              : Brightness.dark,
+        );
+        expect(
+          expectedOverlay.systemNavigationBarColor,
+          theme.brightness == Brightness.dark
+              ? QiaoyueColors.dark.bg
+              : QiaoyueColors.light.bg,
+        );
         expect(
           theme.pageTransitionsTheme.builders[TargetPlatform.android],
           isA<AppPageTransitionsBuilder>(),

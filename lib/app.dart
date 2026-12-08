@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router/app_router.dart';
@@ -61,10 +62,14 @@ class _PhaseAppState extends ConsumerState<PhaseApp> {
       themeAnimationDuration: AppMotion.themeTransition,
       themeAnimationCurve: Curves.easeOut,
       routerConfig: router,
-      builder: (context, child) => AppMotionTheme(
-        child: ToolConfirmationHost(
-          navigatorKey: router.routerDelegate.navigatorKey,
-          child: child!,
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        // 顶栏推压缩卡或页面不含 AppBar 时兜底维持与当前主题一致的系统栏字标对比度。
+        value: AppTheme.systemOverlayStyleFor(Theme.of(context).brightness),
+        child: AppMotionTheme(
+          child: ToolConfirmationHost(
+            navigatorKey: router.routerDelegate.navigatorKey,
+            child: child!,
+          ),
         ),
       ),
     );

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_spacing.dart';
+import '../theme/app_theme.dart';
 import '../theme/qiaoyue_colors.dart';
 
 /// 巧月顶栏：64dp 高、与画布同色、默认无底部分割线。
@@ -46,6 +47,11 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
       centerTitle: false,
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
+      // backgroundColor 为全透明（RGB=0），不显式传入时 AppBar 会误判为深色底，
+      // 导致浅色模式下状态栏字标变成白色。
+      systemOverlayStyle:
+          AppBarTheme.of(context).systemOverlayStyle ??
+          AppTheme.systemOverlayStyleFor(Theme.of(context).brightness),
       elevation: 0,
       scrolledUnderElevation: 0,
       shape: const RoundedRectangleBorder(),

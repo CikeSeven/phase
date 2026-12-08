@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -280,6 +281,53 @@ void main() {
     expect(find.text('主页'), findsOneWidget);
     expect(find.text('可返回的内容'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('浅色与深色 AppTopBar 状态栏字标亮度分别匹配画布明暗', (tester) async {
+    for (final (theme, expectedIconBrightness, expectedStatusBarBrightness) in [
+      (AppTheme.light(), Brightness.dark, Brightness.light),
+      (AppTheme.dark(), Brightness.light, Brightness.dark),
+    ]) {
+      await _pumpPage(
+        tester,
+        size: const Size(360, 640),
+        theme: theme,
+        home: const AppScaffold(title: '巧月', body: SizedBox.expand()),
+      );
+      final appBar = tester.widget<AppBar>(find.byType(AppBar));
+      expect(
+        appBar.systemOverlayStyle?.statusBarIconBrightness,
+        expectedIconBrightness,
+      );
+      expect(
+        appBar.systemOverlayStyle?.statusBarBrightness,
+        expectedStatusBarBrightness,
+      );
+      expect(
+        SystemChrome.latestStyle?.statusBarIconBrightness,
+        expectedIconBrightness,
+      );
+      expect(
+        SystemChrome.latestStyle?.statusBarBrightness,
+        expectedStatusBarBrightness,
+      );
+    }
+  });
+
+  testWidgets('未配置 AppBarTheme.systemOverlayStyle 的浅色主题下顶栏仍输出深色状态栏字标', (
+    tester,
+  ) async {
+    await _pumpPage(
+      tester,
+      size: const Size(360, 640),
+      theme: ThemeData.light(),
+      home: const AppScaffold(title: '后备浅色', body: SizedBox.expand()),
+    );
+    final appBar = tester.widget<AppBar>(find.byType(AppBar));
+    expect(appBar.systemOverlayStyle?.statusBarIconBrightness, Brightness.dark);
+    expect(appBar.systemOverlayStyle?.statusBarBrightness, Brightness.light);
+    expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.dark);
+    expect(SystemChrome.latestStyle?.statusBarBrightness, Brightness.light);
   });
 }
 

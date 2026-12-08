@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_control_style.dart';
 import 'app_motion.dart';
@@ -27,6 +28,21 @@ abstract final class AppTheme {
   static ThemeData light() => _light;
 
   static ThemeData dark() => _dark;
+
+  /// 按画布明暗返回系统栏样式：浅色画布配深色状态栏字标，深色画布配浅色字标。
+  static SystemUiOverlayStyle systemOverlayStyleFor(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    final qy = dark ? QiaoyueColors.dark : QiaoyueColors.light;
+    final iconBrightness = dark ? Brightness.light : Brightness.dark;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarBrightness: brightness,
+      statusBarIconBrightness: iconBrightness,
+      systemNavigationBarColor: qy.bg,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness: iconBrightness,
+    );
+  }
 
   static ThemeData _build(
     QiaoyueColors qy,
@@ -197,6 +213,7 @@ abstract final class AppTheme {
         foregroundColor: qy.ink,
         titleTextStyle: text.titleLarge,
         iconTheme: IconThemeData(color: qy.ink, size: 22),
+        systemOverlayStyle: systemOverlayStyleFor(brightness),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
