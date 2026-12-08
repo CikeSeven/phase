@@ -21,7 +21,8 @@ import 'side_ask_message_list.dart';
 
 /// 右侧工作台「侧问」标签页：
 /// - 刚新建且尚未发送消息（`tab.sideAskThreadId == null`）时展示当前会话的侧问列表；
-/// - 发起提问或点选历史项后进入独立流式追问，可随时返回列表、新建侧问或切换附带主对话上下文；
+/// - 发起提问或点选历史项后，该标签即绑定至对应侧问会话，系统返回直接交还工作台收起，不再退回列表；
+/// - 可通过顶栏「新建侧问」或底部「+」另开新侧问标签查看列表或发起新追问；
 /// - 完全独立于主对话流与主线 `messages` 表。
 class WorkbenchSideAskView extends ConsumerStatefulWidget {
   const WorkbenchSideAskView({
@@ -29,8 +30,9 @@ class WorkbenchSideAskView extends ConsumerStatefulWidget {
     required this.tab,
     required this.onCollapse,
     required this.onBindThread,
+    required this.onNewSideAskTab,
+    required this.onThreadDeleted,
     this.conversationTitle,
-    this.onNestedBackChanged,
     super.key,
   });
 
@@ -39,11 +41,14 @@ class WorkbenchSideAskView extends ConsumerStatefulWidget {
   final String? conversationTitle;
   final VoidCallback onCollapse;
 
-  /// 将当前侧问标签绑定到某个已持久化侧问线程（或传 null 回到新建/列表态）。
-  final void Function(String? threadId, {String? title}) onBindThread;
+  /// 将当前未绑定侧问标签绑定到某个已持久化侧问线程。
+  final void Function(String threadId, {String? title}) onBindThread;
 
-  /// 进入具体侧问线程后上报局部返回层，使系统返回先回到侧问列表再收起工作台。
-  final ValueChanged<bool>? onNestedBackChanged;
+  /// 另开一个全新的未绑定侧问标签（保留当前已绑定侧问标签不动）。
+  final VoidCallback onNewSideAskTab;
+
+  /// 当用户在侧问列表删除某个线程时通知工作台同步关闭绑定该线程的标签。
+  final ValueChanged<String> onThreadDeleted;
 
   @override
   ConsumerState<WorkbenchSideAskView> createState() =>
@@ -56,9 +61,6 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
   bool _includeMainContext = true;
   bool _submitting = false;
   String? _inlineError;
-  LocalHistoryEntry? _backEntry;
-  ModalRoute<dynamic>? _hostRoute;
-  bool _removingBackEntry = false;
 
   @override
   void initState() {
@@ -67,18 +69,10 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _hostRoute = ModalRoute.of(context);
-    _syncBackHistory(widget.tab.sideAskThreadId != null);
-  }
-
-  @override
   void didUpdateWidget(covariant WorkbenchSideAskView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.tab.sideAskThreadId != widget.tab.sideAskThreadId) {
       _inlineError = null;
-      _syncBackHistory(widget.tab.sideAskThreadId != null);
       if (widget.tab.sideAskThreadId == null) {
         _includeMainContext = true;
       }
@@ -87,7 +81,6 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
 
   @override
   void dispose() {
-    _clearBackHistory(notifyChanged: true);
     _inputController.removeListener(_onInputChanged);
     _inputController.dispose();
     _inputFocus.dispose();
@@ -96,49 +89,6 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
 
   void _onInputChanged() {
     if (mounted) setState(() {});
-  }
-
-  void _syncBackHistory(bool inThread) {
-    if (inThread) {
-      if (_backEntry == null && _hostRoute != null) {
-        final entry = LocalHistoryEntry(onRemove: _handleSystemBackToList);
-        _backEntry = entry;
-        _hostRoute!.addLocalHistoryEntry(entry);
-        widget.onNestedBackChanged?.call(true);
-      }
-    } else {
-      _clearBackHistory(notifyChanged: true);
-    }
-  }
-
-  void _clearBackHistory({required bool notifyChanged}) {
-    final entry = _backEntry;
-    _backEntry = null;
-    if (entry != null) {
-      _removingBackEntry = true;
-      try {
-        entry.remove();
-      } finally {
-        _removingBackEntry = false;
-      }
-    }
-    if (notifyChanged) {
-      widget.onNestedBackChanged?.call(false);
-    }
-  }
-
-  void _handleSystemBackToList() {
-    if (_removingBackEntry) return;
-    _backEntry = null;
-    widget.onNestedBackChanged?.call(false);
-    if (mounted && widget.tab.sideAskThreadId != null) {
-      widget.onBindThread(null);
-    }
-  }
-
-  void _returnToHistoryList() {
-    _clearBackHistory(notifyChanged: true);
-    widget.onBindThread(null);
   }
 
   void _selectThread(SideAskThread thread) {
@@ -177,8 +127,8 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
       await ref
           .read(sideAskControllerProvider.notifier)
           .deleteThread(thread.id);
-      if (mounted && widget.tab.sideAskThreadId == thread.id) {
-        _returnToHistoryList();
+      if (mounted) {
+        widget.onThreadDeleted(thread.id);
       }
     } catch (error) {
       if (!mounted) return;
@@ -358,13 +308,6 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
         child: Row(
           children: [
             WorkbenchCollapseIconButton(onPressed: widget.onCollapse),
-            if (threadId != null)
-              IconButton(
-                key: const ValueKey('workbench-sideask-back-list'),
-                tooltip: '侧问列表',
-                onPressed: _returnToHistoryList,
-                icon: Icon(LucideIcons.arrowLeft, size: 19, color: qy.ink),
-              ),
             const SizedBox(width: 4),
             Expanded(
               child: Column(
@@ -399,7 +342,7 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
               IconButton(
                 key: const ValueKey('workbench-sideask-new'),
                 tooltip: '新建侧问',
-                onPressed: _returnToHistoryList,
+                onPressed: widget.onNewSideAskTab,
                 icon: Icon(LucideIcons.squarePen, size: 19, color: qy.ink),
               ),
           ],

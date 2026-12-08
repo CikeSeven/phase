@@ -467,31 +467,61 @@ class WorkbenchController extends _$WorkbenchController
     return addTab(ownerId, kind);
   }
 
-  /// 绑定或解除侧问标签当前查看的侧问线程，同时同步底部标签标题。
+  /// 将侧问标签绑定到已持久化侧问线程并同步底部标签标题；
+  /// 若当前工作台已有其他标签打开同一侧问线程，则直接切换到该标签并移除当前空草稿标签，避免重复标签。
   void bindSideAskThread(
     String ownerId,
     String tabId,
-    String? threadId, {
+    String threadId, {
     String? title,
   }) {
     _updateOwner(ownerId, (c) {
+      final duplicate = c.tabs
+          .where(
+            (t) =>
+                t.id != tabId &&
+                t.kind == WorkbenchTabKind.sideAsk &&
+                t.sideAskThreadId == threadId,
+          )
+          .firstOrNull;
+      if (duplicate != null) {
+        final remaining = c.tabs
+            .where((t) => !(t.id == tabId && t.sideAskThreadId == null))
+            .toList();
+        return c.copyWith(tabs: remaining, activeTabId: duplicate.id);
+      }
       final updated = [
         for (final tab in c.tabs)
           if (tab.id == tabId && tab.kind == WorkbenchTabKind.sideAsk)
             tab.copyWith(
               sideAskThreadId: threadId,
-              clearSideAskThreadId: threadId == null,
-              title: threadId == null
-                  ? '侧问'
-                  : (title?.trim().isNotEmpty == true
-                        ? title!.trim()
-                        : tab.title),
+              title: title?.trim().isNotEmpty == true
+                  ? title!.trim()
+                  : tab.title,
             )
           else
             tab,
       ];
       return c.copyWith(tabs: updated);
     });
+  }
+
+  /// 关闭绑定了已删除侧问线程的标签。
+  Future<void> closeTabsForSideAskThread(
+    String ownerId,
+    String threadId,
+  ) async {
+    final targets = stateFor(ownerId).tabs
+        .where(
+          (t) =>
+              t.kind == WorkbenchTabKind.sideAsk &&
+              t.sideAskThreadId == threadId,
+        )
+        .map((t) => t.id)
+        .toList();
+    for (final tabId in targets) {
+      await closeTab(ownerId, tabId);
+    }
   }
 
   /// 新建指定类型标签（浏览器 / 文件管理 / 侧问）并设为当前活动标签。

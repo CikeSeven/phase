@@ -426,7 +426,12 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
             threadId,
             title: title,
           ),
-          onNestedBackChanged: widget.onNestedBackChanged,
+          onNewSideAskTab: () => unawaited(
+            controller.addTab(widget.ownerId, WorkbenchTabKind.sideAsk),
+          ),
+          onThreadDeleted: (threadId) => unawaited(
+            controller.closeTabsForSideAskThread(widget.ownerId, threadId),
+          ),
         );
     }
   }

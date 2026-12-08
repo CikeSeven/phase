@@ -374,6 +374,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
+    var nestedBackBlocked = false;
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -383,6 +384,7 @@ void main() {
             body: WorkbenchPanel(
               ownerId: 'conv-1',
               conversationTitle: '宋词研究',
+              onNestedBackChanged: (v) => nestedBackBlocked = v,
               onCollapse: () {},
             ),
           ),
@@ -406,21 +408,45 @@ void main() {
     expect(find.text('词牌与平仄关系'), findsOneWidget);
     expect(find.text('其他会话专属侧问'), findsNothing);
 
-    // 点选历史侧问进入消息详情
+    // 点选历史侧问后该标签绑定至 t1，不注册局部返回、不展示退回列表箭头
     await tester.tap(find.byKey(ValueKey('sideask-history-${t1.id}')));
     await tester.pumpAndSettle();
     expect(find.text('苏轼词风如何演变？'), findsOneWidget);
     expect(find.text('早年豪放、晚年旷达。'), findsOneWidget);
+    expect(nestedBackBlocked, isFalse);
+    expect(
+      find.byKey(const ValueKey('workbench-sideask-back-list')),
+      findsNothing,
+    );
 
-    // 按系统返回应先退回侧问列表，不关闭页面
+    // 按系统返回不会解绑退回侧问列表，该标签依然绑定 t1
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(
+      container
+          .read(workbenchControllerProvider)['conv-1']!
+          .activeTab!
+          .sideAskThreadId,
+      t1.id,
+    );
+    expect(
+      find.byKey(const ValueKey('workbench-sideask-history-list')),
+      findsNothing,
+    );
+
+    // 点顶栏「新建侧问」另开一个新侧问标签（保留原 t1 标签不动），新标签展示侧问列表
+    await tester.tap(find.byKey(const ValueKey('workbench-sideask-new')));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(workbenchControllerProvider)['conv-1']!.tabs,
+      hasLength(2),
+    );
     expect(
       find.byKey(const ValueKey('workbench-sideask-history-list')),
       findsOneWidget,
     );
 
-    // 在新建侧问界面直接发送一条新问题，立即进入新线程并收到流式回复
+    // 在新侧问标签直接发送一条新问题，立即绑定至新线程并收到流式回复
     await tester.enterText(
       find.byKey(const ValueKey('workbench-sideask-input')),
       '辛弃疾有哪些代表作？',
@@ -434,6 +460,7 @@ void main() {
         .activeTab!
         .sideAskThreadId;
     expect(boundId, isNotNull);
+    expect(boundId, isNot(t1.id));
     await container
         .read(sideAskControllerProvider.notifier)
         .waitForIdle(boundId!);
@@ -448,8 +475,23 @@ void main() {
     );
     expect(find.text('辛弃疾代表作包括《青玉案·元夕》。'), findsOneWidget);
 
-    // 点顶栏「侧问列表」返回，列表中现为 3 条，并可删除其中一条
-    await tester.tap(find.byKey(const ValueKey('workbench-sideask-back-list')));
+    // 提问后按系统返回同样不再退回侧问列表，该标签持续绑定新侧问会话
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      container
+          .read(workbenchControllerProvider)['conv-1']!
+          .activeTab!
+          .sideAskThreadId,
+      boundId,
+    );
+    expect(
+      find.byKey(const ValueKey('workbench-sideask-history-list')),
+      findsNothing,
+    );
+
+    // 再另开一个侧问标签查看列表，现为 3 条，删除 t2 后剩余 2 条
+    await tester.tap(find.byKey(const ValueKey('workbench-sideask-new')));
     await tester.pumpAndSettle();
     expect(find.text('3 条'), findsOneWidget);
 
