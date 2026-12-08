@@ -1,10 +1,13 @@
 import '../../../core/error/failure.dart';
 import '../../../core/utils/logger.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
+import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
+import '../../../data/models/model_catalog.dart';
+import '../../../data/models/model_routing.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/repositories/agent_context_repository.dart';
@@ -12,6 +15,7 @@ import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
 import '../../../data/repositories/provider_credential_resolver.dart';
+import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
 import '../../tools/tool.dart';
@@ -33,6 +37,10 @@ class ChatContextCoordinator {
     required this.keys,
     required this.buildProvider,
     this.credentials,
+    this.settings,
+    this.profiles,
+    this.modelCatalog,
+    this.loadModelCatalog,
   });
   final ConversationRepository conversations;
   final AgentRunRepository runs;
@@ -40,7 +48,85 @@ class ChatContextCoordinator {
   final ModelRequestRepository requests;
   final SecureKeyStorage keys;
   final ProviderCredentialResolver? credentials;
+  final SettingsStorage? settings;
+  final ProviderProfileRepository? profiles;
+  final ModelCatalog? modelCatalog;
+  final Future<ModelCatalog> Function()? loadModelCatalog;
   final AiProvider Function(ProviderProfile, String) buildProvider;
+
+  /// 解析「摘要与标题」分派模型；未配置时返回双 null（沿用主模型），失效时返回不可用说明。
+  Future<({SummaryModelTarget? target, String? unavailableNotice})>
+  _resolveSummaryTarget() async {
+    final activeSettings = settings;
+    final profileRepo = profiles;
+    if (activeSettings == null || profileRepo == null) {
+      return (target: null, unavailableNotice: null);
+    }
+    final routing = activeSettings.readModelRouting();
+    if (routing.summaryAndTitle == null) {
+      return (target: null, unavailableNotice: null);
+    }
+    final allProfiles = await profileRepo.listProfiles();
+    final resolved = resolveModelRole(
+      role: ModelRoutingRole.summaryAndTitle,
+      routing: routing,
+      profiles: allProfiles,
+    );
+    if (resolved.isFollowingMain) {
+      return (target: null, unavailableNotice: null);
+    }
+    if (resolved.isUnavailable || resolved.selection == null) {
+      return (
+        target: null,
+        unavailableNotice:
+            '摘要指定模型不可用（${resolved.unavailableReason ?? '配置已失效'}），未执行摘要',
+      );
+    }
+    final routed = resolved.selection!;
+    final modelConfig = routed.profile.models
+        .where((m) => m.id == routed.model)
+        .firstOrNull;
+    final catalog =
+        modelCatalog ??
+        (loadModelCatalog != null
+            ? await loadModelCatalog!()
+            : ModelCatalog.empty);
+    final limits = resolveContextLimits(
+      presetId: routed.profile.presetId,
+      modelId: routed.model,
+      userContextWindow: modelConfig?.contextWindow,
+      userMaxOutputTokens: modelConfig?.maxOutputTokens,
+      catalog: catalog,
+    );
+    final resolver = credentials ?? ProviderCredentialResolver(keys);
+    AiProvider? cachedProvider;
+    return (
+      target: SummaryModelTarget(
+        profile: routed.profile,
+        modelId: routed.model,
+        reasoningEffort: routed.supportsReasoning
+            ? routed.effort
+            : ReasoningEffort.off,
+        contextWindow: limits.contextWindow,
+        windowSource: limits.source,
+        catalogMaxOutputTokens: limits.catalogMaxOutputTokens,
+        maxOutputTokens: modelConfig?.maxOutputTokens,
+        temperature: modelConfig?.temperature,
+        topP: modelConfig?.topP,
+        extraBody: modelConfig?.extraBody,
+        createProvider: () async {
+          if (cachedProvider != null) return cachedProvider!;
+          final creds = await resolver.resolve(routed.profile);
+          return cachedProvider = buildAiProviderWithCredentials(
+            buildProvider,
+            routed.profile,
+            creds,
+          );
+        },
+      ),
+      unavailableNotice: null,
+    );
+  }
 
   Future<Map<String, Attachment>> attachments(String conversationId) async => {
     for (final attachment in await conversations.availableAttachmentsFor(
@@ -127,6 +213,8 @@ class ChatContextCoordinator {
     RunCancellation cancellation,
     AiProvider provider, {
     required bool measureOnly,
+    SummaryModelTarget? summaryTarget,
+    String? summaryUnavailableNotice,
   }) => CompactionCoordinator(summaries: summaries, requests: requests).build(
     conversationId: prepared.conversationId,
     runId: null,
@@ -145,6 +233,8 @@ class ChatContextCoordinator {
     policy: prepared.configuration.contextPolicy,
     force: !measureOnly,
     measureOnly: measureOnly,
+    summaryTarget: summaryTarget,
+    summaryUnavailableNotice: summaryUnavailableNotice,
   );
 
   Future<ContextBuild> measure(
@@ -161,6 +251,7 @@ class ChatContextCoordinator {
     PreparedContext prepared,
     RunCancellation cancellation,
   ) async {
+    final summary = await _resolveSummaryTarget();
     final resolver = credentials ?? ProviderCredentialResolver(keys);
     final resolved = await resolver.resolve(prepared.profile);
     return _preparedBuild(
@@ -168,6 +259,8 @@ class ChatContextCoordinator {
       cancellation,
       buildAiProviderWithCredentials(buildProvider, prepared.profile, resolved),
       measureOnly: false,
+      summaryTarget: summary.target,
+      summaryUnavailableNotice: summary.unavailableNotice,
     );
   }
 
@@ -185,6 +278,9 @@ class ChatContextCoordinator {
     void Function(bool)? onSummarizing,
   }) async {
     final config = run.configuration;
+    final summary = measureOnly
+        ? (target: null, unavailableNotice: null)
+        : await _resolveSummaryTarget();
     return CompactionCoordinator(
       summaries: summaries,
       requests: requests,
@@ -236,6 +332,8 @@ class ChatContextCoordinator {
       policy: config.contextPolicy,
       force: force,
       measureOnly: measureOnly,
+      summaryTarget: summary.target,
+      summaryUnavailableNotice: summary.unavailableNotice,
       onSummarizing: onSummarizing,
     );
   }

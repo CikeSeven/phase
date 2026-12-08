@@ -8,8 +8,10 @@ import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../data/models/agent_run.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
 import '../chat/tool_artifact_viewer.dart';
@@ -26,7 +28,10 @@ class ToolRecordsPage extends ConsumerStatefulWidget {
 }
 
 class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
-  late Future<(List<ToolCallRecord>, Map<String, Attachment>)> _load;
+  late Future<
+    (List<ToolCallRecord>, Map<String, Attachment>, Map<String, AgentRun>)
+  >
+  _load;
 
   @override
   void initState() {
@@ -34,22 +39,33 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
     _load = _loadRecords();
   }
 
-  Future<(List<ToolCallRecord>, Map<String, Attachment>)> _loadRecords() async {
+  Future<(List<ToolCallRecord>, Map<String, Attachment>, Map<String, AgentRun>)>
+  _loadRecords() async {
     final conversations = await ref.read(conversationRepositoryProvider.future);
+    final runRepo = await ref.read(agentRunRepositoryProvider.future);
     final repository = await ref.read(toolCallRepositoryProvider.future);
     final attachments = await conversations.availableAttachmentsFor(
       widget.conversationId,
     );
-    final runs = await _runIds(conversations);
+    final conversationRuns = await runRepo.listByConversation(
+      widget.conversationId,
+    );
+    final runById = {for (final run in conversationRuns) run.id: run};
+    final runIds = <String>{
+      ...runById.keys,
+      ...await _runIdsFromMessages(conversations),
+    };
     final records = <ToolCallRecord>[];
-    for (final runId in runs) {
+    for (final runId in runIds) {
       records.addAll(await repository.getByRun(runId));
     }
     records.sort((a, b) => a.createdAt.compareTo(b.createdAt));
-    return (records, {for (final item in attachments) item.id: item});
+    return (records, {for (final item in attachments) item.id: item}, runById);
   }
 
-  Future<List<String>> _runIds(ConversationRepository conversations) async {
+  Future<List<String>> _runIdsFromMessages(
+    ConversationRepository conversations,
+  ) async {
     final thread = await conversations.getThread(widget.conversationId);
     if (thread == null) return const [];
     final runIds = <String>{};
@@ -58,6 +74,20 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
       if (runId != null) runIds.add(runId);
     }
     return runIds.toList();
+  }
+
+  String _runHeaderTitle(String runId, Map<String, AgentRun> runById) {
+    final run = runById[runId];
+    if (run != null && run.isChildRun) {
+      final roleLabel = switch (run.agentId) {
+        'explore' => '只读调研',
+        'research' => '网页调研',
+        'worker' => '通用执行',
+        _ => '子任务',
+      };
+      return '子任务 · $roleLabel（$runId）';
+    }
+    return '运行 $runId';
   }
 
   @override
@@ -89,7 +119,7 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
               child: AppLoadingIndicator(semanticsLabel: '正在读取记录'),
             );
           }
-          final (records, attachments) = snapshot.data!;
+          final (records, attachments, runById) = snapshot.data!;
           if (records.isEmpty) {
             return const AppEmptyState(
               title: '还没有执行记录',
@@ -108,7 +138,7 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
                   if (index == 0 || !_sameRun(records[index - 1], record)) ...[
                     if (index > 0) const SizedBox(height: 16),
                     QiaoyueSectionHeader(
-                      title: '运行 ${record.runId}',
+                      title: _runHeaderTitle(record.runId, runById),
                       trailing: Text(
                         _formatTime(record.createdAt),
                         style: TextStyle(

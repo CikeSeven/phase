@@ -240,9 +240,18 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     if (navigator == null) return;
     _manualOpen = false;
     FocusManager.instance.primaryFocus?.unfocus();
+    final executionNotifier = ref.read(executionControllerProvider.notifier);
+    final isChildRun = executionNotifier.isChildRun(request.record.runId);
+    final childTaskTitle = executionNotifier.childTaskTitleOf(
+      request.record.runId,
+    );
     final route = AppOptionSheetRoute<ToolConfirmationOutcome>(
       backgroundColor: Colors.transparent,
-      builder: (_) => ToolConfirmationSheet(request: request),
+      builder: (_) => ToolConfirmationSheet(
+        request: request,
+        isChildRun: isChildRun,
+        childTaskTitle: childTaskTitle,
+      ),
       sheetAnimationStyle: AppMotion.sheetStyle(navigator.context),
       barrierLabel: MaterialLocalizations.of(navigator.context)
           .modalBarrierDismissLabel,
@@ -277,7 +286,7 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
               ToolDecision.rejected,
             );
           case ToolConfirmationOutcome.stopTask:
-            controller.stopRun(request.record.runId);
+            controller.stopRootRun(request.record.runId);
           case ToolConfirmationOutcome.expired:
           case null:
             // 关闭只是未决定。到期/停止由应用级控制器收口。
@@ -381,7 +390,7 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
             controller.decide(runId, toolCallId, ToolDecision.approvedForRun),
         reject: (runId, toolCallId) =>
             controller.decide(runId, toolCallId, ToolDecision.rejected),
-        stopRun: controller.stopRun,
+        stopRun: controller.stopRootRun,
         activeConfirmation: activeConfirmation,
         visibleCardIds: _visibleCardIds,
         isCardVisible: (toolCallId) => _visibleCards.containsValue(toolCallId),

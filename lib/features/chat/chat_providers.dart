@@ -8,6 +8,7 @@ import '../../data/repositories/mcp_server_repository.dart';
 import '../../data/repositories/memory_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
 import '../../data/repositories/provider_credential_resolver.dart';
+import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/skill_repository.dart';
 import '../../data/repositories/tool_call_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
@@ -16,6 +17,7 @@ import '../../data/repositories/web_search_repository.dart';
 import '../commands/command_channel_driver.dart';
 import '../commands/command_channels_controller.dart';
 import '../mcp/mcp_connections.dart';
+import '../subagent/subagent_live_tracker.dart';
 import '../workspace/process_driver.dart';
 import '../tasks/command_task_controller.dart';
 import 'context/chat_context_coordinator.dart';
@@ -163,6 +165,9 @@ Future<Assistant?> awaitAssistantContext(Ref ref) async {
   keepAlive: true,
   dependencies: [
     settingsStorage,
+    secureKeyStorage,
+    aiProviderFactory,
+    modelCatalog,
     webSearchRepository,
     imageGenerationRepository,
     videoGenerationRepository,
@@ -190,6 +195,13 @@ Future<ChatToolRuntimeFactory> chatToolRuntimeFactory(Ref ref) async {
     tasks: () => ref.read(commandTaskControllerProvider.notifier),
     connections: () => ref.read(mcpConnectionsProvider),
     commandSnapshots: () => commandSnapshots(ref),
+    requests: await ref.watch(modelRequestRepositoryProvider.future),
+    profiles: await ref.watch(providerProfileRepositoryProvider.future),
+    keys: ref.watch(secureKeyStorageProvider),
+    credentials: ref.watch(providerCredentialResolverProvider),
+    buildProvider: ref.watch(aiProviderFactoryProvider),
+    loadModelCatalog: () => ref.read(modelCatalogProvider.future),
+    subagentLiveTracker: () => ref.read(subAgentLiveTrackerProvider.notifier),
   );
 }
 
@@ -203,7 +215,15 @@ Future<ChatRunFactory> chatRunFactory(Ref ref) async {
   );
 }
 
-@Riverpod(keepAlive: true)
+@Riverpod(
+  keepAlive: true,
+  dependencies: [
+    settingsStorage,
+    secureKeyStorage,
+    aiProviderFactory,
+    modelCatalog,
+  ],
+)
 Future<ChatContextCoordinator> chatContextCoordinator(Ref ref) async {
   return ChatContextCoordinator(
     conversations: await ref.watch(conversationRepositoryProvider.future),
@@ -212,11 +232,17 @@ Future<ChatContextCoordinator> chatContextCoordinator(Ref ref) async {
     requests: await ref.watch(modelRequestRepositoryProvider.future),
     keys: ref.watch(secureKeyStorageProvider),
     credentials: ref.watch(providerCredentialResolverProvider),
+    settings: ref.watch(settingsStorageProvider),
+    profiles: await ref.watch(providerProfileRepositoryProvider.future),
+    loadModelCatalog: () => ref.read(modelCatalogProvider.future),
     buildProvider: ref.watch(aiProviderFactoryProvider),
   );
 }
 
-@Riverpod(keepAlive: true)
+@Riverpod(
+  keepAlive: true,
+  dependencies: [secureKeyStorage, aiProviderFactory, chatContextCoordinator],
+)
 Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
   return ModelTurnRunnerFactory(
     conversations: await ref.watch(conversationRepositoryProvider.future),
@@ -231,13 +257,18 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
 }
 
 /// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
-@Riverpod(keepAlive: true)
+@Riverpod(
+  keepAlive: true,
+  dependencies: [settingsStorage, secureKeyStorage, aiProviderFactory],
+)
 Future<ConversationTitleGenerator?> conversationTitleGenerator(Ref ref) async {
   return ConversationTitleGenerator(
     conversations: await ref.watch(conversationRepositoryProvider.future),
     requests: await ref.watch(modelRequestRepositoryProvider.future),
     keys: ref.watch(secureKeyStorageProvider),
     credentials: ref.watch(providerCredentialResolverProvider),
+    settings: ref.watch(settingsStorageProvider),
+    profiles: await ref.watch(providerProfileRepositoryProvider.future),
     buildProvider: ref.watch(aiProviderFactoryProvider),
   );
 }

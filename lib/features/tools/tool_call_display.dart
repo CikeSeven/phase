@@ -8,6 +8,7 @@ import '../../../data/models/web_search_result.dart';
 import 'application_tool_display.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'subagent_tool_presentation.dart';
 import 'tool.dart';
 import 'tool_diff.dart';
 import 'tool_presentation.dart';
@@ -82,6 +83,7 @@ class ToolCallDisplay {
       'web_search' => (args['queries'] as List? ?? const []).join('；'),
       'web_fetch' => args['url'] as String?,
       'browser' => browserToolDetail(record),
+      'delegate_task' => subagentToolDetail(record),
       _ => null,
     };
   }
@@ -225,7 +227,8 @@ class ToolCallDisplay {
             'manage_skill' ||
             'manage_mcp' ||
             'mcp_search' ||
-            'mcp_call':
+            'mcp_call' ||
+            'delegate_task':
           final rawResult = record.result;
           final effectiveOutput =
               (rawResult != null && rawResult.isNotEmpty) ||

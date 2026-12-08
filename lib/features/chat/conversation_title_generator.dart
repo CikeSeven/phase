@@ -4,16 +4,19 @@ import 'dart:convert';
 import '../../../core/utils/id.dart';
 import '../../../core/utils/logger.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
+import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/model_request_record.dart';
+import '../../../data/models/model_routing.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/token_usage.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
 import '../../../data/repositories/provider_credential_resolver.dart';
+import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
 import '../tools/tool.dart';
@@ -27,12 +30,16 @@ class ConversationTitleGenerator {
     required this.keys,
     required this.buildProvider,
     this.credentials,
+    this.settings,
+    this.profiles,
   });
 
   final ConversationRepository conversations;
   final ModelRequestRepository requests;
   final SecureKeyStorage keys;
   final ProviderCredentialResolver? credentials;
+  final SettingsStorage? settings;
+  final ProviderProfileRepository? profiles;
   final AiProvider Function(ProviderProfile profile, String apiKey)
   buildProvider;
 
@@ -55,17 +62,40 @@ class ConversationTitleGenerator {
       );
       if (thread.conversation.title != expectedTitle) return;
 
+      var targetSelection = selection;
+      if (settings != null && profiles != null) {
+        final routing = settings!.readModelRouting();
+        if (routing.summaryAndTitle != null) {
+          final allProfiles = await profiles!.listProfiles();
+          final routed = resolveModelRole(
+            role: ModelRoutingRole.summaryAndTitle,
+            routing: routing,
+            profiles: allProfiles,
+            mainSelection: selection,
+          );
+          if (routed.isUnavailable) {
+            AppLogger.warning(
+              '会话标题指定模型不可用（${routed.unavailableReason ?? '配置失效'}），已跳过生成',
+            );
+            return;
+          }
+          if (routed.selection != null) {
+            targetSelection = routed.selection!;
+          }
+        }
+      }
+
       final resolver = credentials ?? ProviderCredentialResolver(keys);
-      final resolved = await resolver.resolve(selection.profile);
+      final resolved = await resolver.resolve(targetSelection.profile);
       if (activeCancellation.isCancelled) return;
       final provider = buildAiProviderWithCredentials(
         buildProvider,
-        selection.profile,
+        targetSelection.profile,
         resolved,
       );
       final requestId = generateId();
       final request = ChatRequest(
-        modelId: selection.model,
+        modelId: targetSelection.model,
         systemPrompt:
             '为这段对话生成简洁标题，只总结主题。'
             '使用用户主要使用的语言，最多 40 个字符，只输出标题，不加引号或解释。',
@@ -91,9 +121,9 @@ class ConversationTitleGenerator {
           id: requestId,
           conversationId: run.conversationId,
           runId: run.id,
-          profileId: selection.profile.id,
-          protocol: selection.profile.protocol.name,
-          requestedModelId: selection.model,
+          profileId: targetSelection.profile.id,
+          protocol: targetSelection.profile.protocol.name,
+          requestedModelId: targetSelection.model,
           purpose: ModelRequestPurpose.conversationTitle,
           contextSnapshot: {
             'source': 'firstTurn',

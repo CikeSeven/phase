@@ -1,0 +1,182 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/data/datasources/local/settings_storage.dart';
+import 'package:phase/data/models/api_protocol.dart';
+import 'package:phase/data/models/model_routing.dart';
+import 'package:phase/data/models/model_selection.dart';
+import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/data/models/provider_profile.dart';
+import 'package:phase/data/models/reasoning_effort.dart';
+import 'package:phase/features/chat/chat_model_selection.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  final mainProfile = ProviderProfile(
+    id: 'p-main',
+    name: '主力服务商',
+    protocol: ApiProtocol.anthropicMessages,
+    baseUrl: 'https://api.anthropic.com',
+    models: const [
+      ProfileModel(
+        id: 'claude-sonnet-4',
+        displayName: 'Claude Sonnet 4',
+        supportsReasoning: true,
+        supportsTools: true,
+        supportsImages: true,
+      ),
+    ],
+    createdAt: DateTime(2026, 12, 1),
+  );
+
+  final fastProfile = ProviderProfile(
+    id: 'p-fast',
+    name: '轻量服务商',
+    protocol: ApiProtocol.openaiCompletions,
+    baseUrl: 'https://api.example.com/v1',
+    models: const [
+      ProfileModel(
+        id: 'fast-mini',
+        displayName: 'Fast Mini',
+        supportsReasoning: false,
+        supportsTools: true,
+        supportsImages: false,
+      ),
+      ProfileModel(
+        id: 'reason-pro',
+        displayName: 'Reason Pro',
+        supportsReasoning: true,
+        supportsTools: true,
+        supportsImages: true,
+      ),
+      ProfileModel(
+        id: 'disabled-model',
+        displayName: '已停用模型',
+        enabled: false,
+        supportsTools: true,
+      ),
+    ],
+    createdAt: DateTime(2026, 12, 1),
+  );
+
+  final mainSelection = describeChatModelSelection(
+    profile: mainProfile,
+    model: 'claude-sonnet-4',
+    effort: ReasoningEffort.high,
+  );
+
+  group('ModelRoutingConfig 序列化与边界收敛', () {
+    test('默认跟随主模型且 subagentDefaultMaxTurns 落在 4..24 范围内', () {
+      const defaults = ModelRoutingConfig();
+      expect(defaults.isAllFollowingMain, isTrue);
+      expect(defaults.subagentDefaultMaxTurns, 12);
+
+      final tooLow = defaults.copyWith(subagentDefaultMaxTurns: 1);
+      expect(tooLow.subagentDefaultMaxTurns, 4);
+
+      final tooHigh = defaults.copyWith(subagentDefaultMaxTurns: 99);
+      expect(tooHigh.subagentDefaultMaxTurns, 24);
+    });
+
+    test('SettingsStorage 持久化与读回保持原子三元组', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = SettingsStorage(prefs);
+
+      expect(storage.readModelRouting(), const ModelRoutingConfig());
+
+      const target = ModelRoutingConfig(
+        summaryAndTitle: ModelSelection(
+          profileId: 'p-fast',
+          modelId: 'fast-mini',
+          reasoningEffort: ReasoningEffort.off,
+        ),
+        subagent: ModelSelection(
+          profileId: 'p-fast',
+          modelId: 'reason-pro',
+          reasoningEffort: ReasoningEffort.medium,
+        ),
+        subagentDefaultMaxTurns: 16,
+      );
+      await storage.writeModelRouting(target);
+      expect(storage.readModelRouting(), target);
+    });
+  });
+
+  group('resolveModelRole 角色路由解析', () {
+    test('未配置时显式跟随主模型', () {
+      final resolved = resolveModelRole(
+        role: ModelRoutingRole.subagent,
+        routing: const ModelRoutingConfig(),
+        profiles: [mainProfile, fastProfile],
+        mainSelection: mainSelection,
+      );
+      expect(resolved.isFollowingMain, isTrue);
+      expect(resolved.selection?.profile.id, 'p-main');
+      expect(resolved.selection?.model, 'claude-sonnet-4');
+    });
+
+    test('已配置模型按目标模型重算能力并截断不支持的推理等级', () {
+      const routing = ModelRoutingConfig(
+        summaryAndTitle: ModelSelection(
+          profileId: 'p-fast',
+          modelId: 'fast-mini',
+          reasoningEffort: ReasoningEffort.high,
+        ),
+      );
+      final resolved = resolveModelRole(
+        role: ModelRoutingRole.summaryAndTitle,
+        routing: routing,
+        profiles: [mainProfile, fastProfile],
+        mainSelection: mainSelection,
+      );
+      expect(resolved.isResolved, isTrue);
+      expect(resolved.selection?.profile.id, 'p-fast');
+      expect(resolved.selection?.model, 'fast-mini');
+      expect(resolved.selection?.supportsReasoning, isFalse);
+      expect(resolved.selection?.supportsImages, isFalse);
+      expect(resolved.selection?.supportsTools, isTrue);
+      // 目标模型不支持推理时必须归零，禁止沿用旧的 high 等级。
+      expect(resolved.selection?.effort, ReasoningEffort.off);
+    });
+
+    test('服务商已删除、模型被移除或停用时返回 unavailable 且不隐式降级', () {
+      final deletedProfile = resolveModelRole(
+        role: ModelRoutingRole.subagent,
+        routing: const ModelRoutingConfig(
+          subagent: ModelSelection(profileId: 'p-gone', modelId: 'any'),
+        ),
+        profiles: [mainProfile, fastProfile],
+        mainSelection: mainSelection,
+      );
+      expect(deletedProfile.isUnavailable, isTrue);
+      expect(deletedProfile.selection, isNull);
+      expect(deletedProfile.unavailableReason, contains('不存在'));
+
+      final removedModel = resolveModelRole(
+        role: ModelRoutingRole.subagent,
+        routing: const ModelRoutingConfig(
+          subagent: ModelSelection(profileId: 'p-fast', modelId: 'ghost-model'),
+        ),
+        profiles: [mainProfile, fastProfile],
+        mainSelection: mainSelection,
+      );
+      expect(removedModel.isUnavailable, isTrue);
+      expect(removedModel.selection, isNull);
+      expect(removedModel.unavailableReason, contains('移除'));
+
+      final disabledModel = resolveModelRole(
+        role: ModelRoutingRole.summaryAndTitle,
+        routing: const ModelRoutingConfig(
+          summaryAndTitle: ModelSelection(
+            profileId: 'p-fast',
+            modelId: 'disabled-model',
+          ),
+        ),
+        profiles: [mainProfile, fastProfile],
+        mainSelection: mainSelection,
+      );
+      expect(disabledModel.isUnavailable, isTrue);
+      expect(disabledModel.selection, isNull);
+      expect(disabledModel.unavailableReason, contains('停用'));
+    });
+  });
+}

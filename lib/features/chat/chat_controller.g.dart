@@ -35,6 +35,9 @@ final class ChatControllerProvider
           modelCatalogProvider,
           chatRunFactoryProvider,
           chatToolRuntimeFactoryProvider,
+          chatContextCoordinatorProvider,
+          modelTurnRunnerFactoryProvider,
+          conversationTitleGeneratorProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ChatControllerProvider.$allTransitiveDependencies0,
@@ -56,6 +59,9 @@ final class ChatControllerProvider
           ChatControllerProvider.$allTransitiveDependencies16,
           ChatControllerProvider.$allTransitiveDependencies17,
           ChatControllerProvider.$allTransitiveDependencies18,
+          ChatControllerProvider.$allTransitiveDependencies19,
+          ChatControllerProvider.$allTransitiveDependencies20,
+          ChatControllerProvider.$allTransitiveDependencies21,
         },
       );
 
@@ -86,11 +92,15 @@ final class ChatControllerProvider
   static final $allTransitiveDependencies15 =
       ChatRunFactoryProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies16 =
-      ChatRunFactoryProvider.$allTransitiveDependencies3;
+      ChatRunFactoryProvider.$allTransitiveDependencies7;
   static final $allTransitiveDependencies17 =
-      ChatRunFactoryProvider.$allTransitiveDependencies4;
+      ChatRunFactoryProvider.$allTransitiveDependencies8;
   static final $allTransitiveDependencies18 =
-      ChatRunFactoryProvider.$allTransitiveDependencies5;
+      ChatRunFactoryProvider.$allTransitiveDependencies9;
+  static final $allTransitiveDependencies19 = chatContextCoordinatorProvider;
+  static final $allTransitiveDependencies20 = modelTurnRunnerFactoryProvider;
+  static final $allTransitiveDependencies21 =
+      conversationTitleGeneratorProvider;
 
   @override
   String debugGetCreateSourceHash() => _$chatControllerHash();
@@ -108,7 +118,7 @@ final class ChatControllerProvider
   }
 }
 
-String _$chatControllerHash() => r'632ee76f101d3e00d89125debf23defdde2f812a';
+String _$chatControllerHash() => r'752a7815f0c7e4bda4df878073dfe2f03868d056';
 
 /// 页面操作入口和展示投影；循环、流缓冲及资源生命周期由本次驱动持有。
 

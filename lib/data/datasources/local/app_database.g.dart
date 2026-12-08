@@ -4965,6 +4965,39 @@ class $AgentRunsTable extends AgentRuns
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _parentRunIdMeta = const VerificationMeta(
+    'parentRunId',
+  );
+  @override
+  late final GeneratedColumn<String> parentRunId = GeneratedColumn<String>(
+    'parent_run_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _agentIdMeta = const VerificationMeta(
+    'agentId',
+  );
+  @override
+  late final GeneratedColumn<String> agentId = GeneratedColumn<String>(
+    'agent_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _parentToolCallIdMeta = const VerificationMeta(
+    'parentToolCallId',
+  );
+  @override
+  late final GeneratedColumn<String> parentToolCallId = GeneratedColumn<String>(
+    'parent_tool_call_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _inputMessageIdMeta = const VerificationMeta(
     'inputMessageId',
   );
@@ -5090,6 +5123,9 @@ class $AgentRunsTable extends AgentRuns
     id,
     conversationId,
     assistantId,
+    parentRunId,
+    agentId,
+    parentToolCallId,
     inputMessageId,
     currentMessageId,
     activeToolCallId,
@@ -5136,6 +5172,30 @@ class $AgentRunsTable extends AgentRuns
         assistantId.isAcceptableOrUnknown(
           data['assistant_id']!,
           _assistantIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('parent_run_id')) {
+      context.handle(
+        _parentRunIdMeta,
+        parentRunId.isAcceptableOrUnknown(
+          data['parent_run_id']!,
+          _parentRunIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('agent_id')) {
+      context.handle(
+        _agentIdMeta,
+        agentId.isAcceptableOrUnknown(data['agent_id']!, _agentIdMeta),
+      );
+    }
+    if (data.containsKey('parent_tool_call_id')) {
+      context.handle(
+        _parentToolCallIdMeta,
+        parentToolCallId.isAcceptableOrUnknown(
+          data['parent_tool_call_id']!,
+          _parentToolCallIdMeta,
         ),
       );
     }
@@ -5237,6 +5297,18 @@ class $AgentRunsTable extends AgentRuns
         DriftSqlType.string,
         data['${effectivePrefix}assistant_id'],
       ),
+      parentRunId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}parent_run_id'],
+      ),
+      agentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}agent_id'],
+      ),
+      parentToolCallId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}parent_tool_call_id'],
+      ),
       inputMessageId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}input_message_id'],
@@ -5309,6 +5381,15 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
   final String id;
   final String conversationId;
   final String? assistantId;
+
+  /// 子代理运行归属的父运行 ID；顶层主运行为 null。
+  final String? parentRunId;
+
+  /// 子代理档案标识（如 explore / research / worker）；主运行为 null。
+  final String? agentId;
+
+  /// 触发该子运行的父工具调用 ID（`delegate_task` 记录 ID），便于卡片实时关联。
+  final String? parentToolCallId;
   final String inputMessageId;
   final String? currentMessageId;
   final String? activeToolCallId;
@@ -5326,6 +5407,9 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
     required this.id,
     required this.conversationId,
     this.assistantId,
+    this.parentRunId,
+    this.agentId,
+    this.parentToolCallId,
     required this.inputMessageId,
     this.currentMessageId,
     this.activeToolCallId,
@@ -5345,6 +5429,15 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
     map['conversation_id'] = Variable<String>(conversationId);
     if (!nullToAbsent || assistantId != null) {
       map['assistant_id'] = Variable<String>(assistantId);
+    }
+    if (!nullToAbsent || parentRunId != null) {
+      map['parent_run_id'] = Variable<String>(parentRunId);
+    }
+    if (!nullToAbsent || agentId != null) {
+      map['agent_id'] = Variable<String>(agentId);
+    }
+    if (!nullToAbsent || parentToolCallId != null) {
+      map['parent_tool_call_id'] = Variable<String>(parentToolCallId);
     }
     map['input_message_id'] = Variable<String>(inputMessageId);
     if (!nullToAbsent || currentMessageId != null) {
@@ -5381,6 +5474,15 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
       assistantId: assistantId == null && nullToAbsent
           ? const Value.absent()
           : Value(assistantId),
+      parentRunId: parentRunId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(parentRunId),
+      agentId: agentId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(agentId),
+      parentToolCallId: parentToolCallId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(parentToolCallId),
       inputMessageId: Value(inputMessageId),
       currentMessageId: currentMessageId == null && nullToAbsent
           ? const Value.absent()
@@ -5412,6 +5514,9 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
       id: serializer.fromJson<String>(json['id']),
       conversationId: serializer.fromJson<String>(json['conversationId']),
       assistantId: serializer.fromJson<String?>(json['assistantId']),
+      parentRunId: serializer.fromJson<String?>(json['parentRunId']),
+      agentId: serializer.fromJson<String?>(json['agentId']),
+      parentToolCallId: serializer.fromJson<String?>(json['parentToolCallId']),
       inputMessageId: serializer.fromJson<String>(json['inputMessageId']),
       currentMessageId: serializer.fromJson<String?>(json['currentMessageId']),
       activeToolCallId: serializer.fromJson<String?>(json['activeToolCallId']),
@@ -5436,6 +5541,9 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
       'id': serializer.toJson<String>(id),
       'conversationId': serializer.toJson<String>(conversationId),
       'assistantId': serializer.toJson<String?>(assistantId),
+      'parentRunId': serializer.toJson<String?>(parentRunId),
+      'agentId': serializer.toJson<String?>(agentId),
+      'parentToolCallId': serializer.toJson<String?>(parentToolCallId),
       'inputMessageId': serializer.toJson<String>(inputMessageId),
       'currentMessageId': serializer.toJson<String?>(currentMessageId),
       'activeToolCallId': serializer.toJson<String?>(activeToolCallId),
@@ -5458,6 +5566,9 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
     String? id,
     String? conversationId,
     Value<String?> assistantId = const Value.absent(),
+    Value<String?> parentRunId = const Value.absent(),
+    Value<String?> agentId = const Value.absent(),
+    Value<String?> parentToolCallId = const Value.absent(),
     String? inputMessageId,
     Value<String?> currentMessageId = const Value.absent(),
     Value<String?> activeToolCallId = const Value.absent(),
@@ -5473,6 +5584,11 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
     id: id ?? this.id,
     conversationId: conversationId ?? this.conversationId,
     assistantId: assistantId.present ? assistantId.value : this.assistantId,
+    parentRunId: parentRunId.present ? parentRunId.value : this.parentRunId,
+    agentId: agentId.present ? agentId.value : this.agentId,
+    parentToolCallId: parentToolCallId.present
+        ? parentToolCallId.value
+        : this.parentToolCallId,
     inputMessageId: inputMessageId ?? this.inputMessageId,
     currentMessageId: currentMessageId.present
         ? currentMessageId.value
@@ -5498,6 +5614,13 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
       assistantId: data.assistantId.present
           ? data.assistantId.value
           : this.assistantId,
+      parentRunId: data.parentRunId.present
+          ? data.parentRunId.value
+          : this.parentRunId,
+      agentId: data.agentId.present ? data.agentId.value : this.agentId,
+      parentToolCallId: data.parentToolCallId.present
+          ? data.parentToolCallId.value
+          : this.parentToolCallId,
       inputMessageId: data.inputMessageId.present
           ? data.inputMessageId.value
           : this.inputMessageId,
@@ -5532,6 +5655,9 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
           ..write('id: $id, ')
           ..write('conversationId: $conversationId, ')
           ..write('assistantId: $assistantId, ')
+          ..write('parentRunId: $parentRunId, ')
+          ..write('agentId: $agentId, ')
+          ..write('parentToolCallId: $parentToolCallId, ')
           ..write('inputMessageId: $inputMessageId, ')
           ..write('currentMessageId: $currentMessageId, ')
           ..write('activeToolCallId: $activeToolCallId, ')
@@ -5552,6 +5678,9 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
     id,
     conversationId,
     assistantId,
+    parentRunId,
+    agentId,
+    parentToolCallId,
     inputMessageId,
     currentMessageId,
     activeToolCallId,
@@ -5571,6 +5700,9 @@ class AgentRunRow extends DataClass implements Insertable<AgentRunRow> {
           other.id == this.id &&
           other.conversationId == this.conversationId &&
           other.assistantId == this.assistantId &&
+          other.parentRunId == this.parentRunId &&
+          other.agentId == this.agentId &&
+          other.parentToolCallId == this.parentToolCallId &&
           other.inputMessageId == this.inputMessageId &&
           other.currentMessageId == this.currentMessageId &&
           other.activeToolCallId == this.activeToolCallId &&
@@ -5588,6 +5720,9 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
   final Value<String> id;
   final Value<String> conversationId;
   final Value<String?> assistantId;
+  final Value<String?> parentRunId;
+  final Value<String?> agentId;
+  final Value<String?> parentToolCallId;
   final Value<String> inputMessageId;
   final Value<String?> currentMessageId;
   final Value<String?> activeToolCallId;
@@ -5604,6 +5739,9 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
     this.id = const Value.absent(),
     this.conversationId = const Value.absent(),
     this.assistantId = const Value.absent(),
+    this.parentRunId = const Value.absent(),
+    this.agentId = const Value.absent(),
+    this.parentToolCallId = const Value.absent(),
     this.inputMessageId = const Value.absent(),
     this.currentMessageId = const Value.absent(),
     this.activeToolCallId = const Value.absent(),
@@ -5621,6 +5759,9 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
     required String id,
     required String conversationId,
     this.assistantId = const Value.absent(),
+    this.parentRunId = const Value.absent(),
+    this.agentId = const Value.absent(),
+    this.parentToolCallId = const Value.absent(),
     required String inputMessageId,
     this.currentMessageId = const Value.absent(),
     this.activeToolCallId = const Value.absent(),
@@ -5644,6 +5785,9 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
     Expression<String>? id,
     Expression<String>? conversationId,
     Expression<String>? assistantId,
+    Expression<String>? parentRunId,
+    Expression<String>? agentId,
+    Expression<String>? parentToolCallId,
     Expression<String>? inputMessageId,
     Expression<String>? currentMessageId,
     Expression<String>? activeToolCallId,
@@ -5661,6 +5805,9 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
       if (id != null) 'id': id,
       if (conversationId != null) 'conversation_id': conversationId,
       if (assistantId != null) 'assistant_id': assistantId,
+      if (parentRunId != null) 'parent_run_id': parentRunId,
+      if (agentId != null) 'agent_id': agentId,
+      if (parentToolCallId != null) 'parent_tool_call_id': parentToolCallId,
       if (inputMessageId != null) 'input_message_id': inputMessageId,
       if (currentMessageId != null) 'current_message_id': currentMessageId,
       if (activeToolCallId != null) 'active_tool_call_id': activeToolCallId,
@@ -5680,6 +5827,9 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
     Value<String>? id,
     Value<String>? conversationId,
     Value<String?>? assistantId,
+    Value<String?>? parentRunId,
+    Value<String?>? agentId,
+    Value<String?>? parentToolCallId,
     Value<String>? inputMessageId,
     Value<String?>? currentMessageId,
     Value<String?>? activeToolCallId,
@@ -5697,6 +5847,9 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
       id: id ?? this.id,
       conversationId: conversationId ?? this.conversationId,
       assistantId: assistantId ?? this.assistantId,
+      parentRunId: parentRunId ?? this.parentRunId,
+      agentId: agentId ?? this.agentId,
+      parentToolCallId: parentToolCallId ?? this.parentToolCallId,
       inputMessageId: inputMessageId ?? this.inputMessageId,
       currentMessageId: currentMessageId ?? this.currentMessageId,
       activeToolCallId: activeToolCallId ?? this.activeToolCallId,
@@ -5723,6 +5876,15 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
     }
     if (assistantId.present) {
       map['assistant_id'] = Variable<String>(assistantId.value);
+    }
+    if (parentRunId.present) {
+      map['parent_run_id'] = Variable<String>(parentRunId.value);
+    }
+    if (agentId.present) {
+      map['agent_id'] = Variable<String>(agentId.value);
+    }
+    if (parentToolCallId.present) {
+      map['parent_tool_call_id'] = Variable<String>(parentToolCallId.value);
     }
     if (inputMessageId.present) {
       map['input_message_id'] = Variable<String>(inputMessageId.value);
@@ -5773,6 +5935,9 @@ class AgentRunsCompanion extends UpdateCompanion<AgentRunRow> {
           ..write('id: $id, ')
           ..write('conversationId: $conversationId, ')
           ..write('assistantId: $assistantId, ')
+          ..write('parentRunId: $parentRunId, ')
+          ..write('agentId: $agentId, ')
+          ..write('parentToolCallId: $parentToolCallId, ')
           ..write('inputMessageId: $inputMessageId, ')
           ..write('currentMessageId: $currentMessageId, ')
           ..write('activeToolCallId: $activeToolCallId, ')
@@ -17643,6 +17808,9 @@ typedef $$AgentRunsTableCreateCompanionBuilder = AgentRunsCompanion Function({
   required String id,
   required String conversationId,
   Value<String?> assistantId,
+  Value<String?> parentRunId,
+  Value<String?> agentId,
+  Value<String?> parentToolCallId,
   required String inputMessageId,
   Value<String?> currentMessageId,
   Value<String?> activeToolCallId,
@@ -17660,6 +17828,9 @@ typedef $$AgentRunsTableUpdateCompanionBuilder = AgentRunsCompanion Function({
   Value<String> id,
   Value<String> conversationId,
   Value<String?> assistantId,
+  Value<String?> parentRunId,
+  Value<String?> agentId,
+  Value<String?> parentToolCallId,
   Value<String> inputMessageId,
   Value<String?> currentMessageId,
   Value<String?> activeToolCallId,
@@ -17731,6 +17902,21 @@ class $$AgentRunsTableFilterComposer
 
   ColumnFilters<String> get assistantId => $composableBuilder(
     column: $table.assistantId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get parentRunId => $composableBuilder(
+    column: $table.parentRunId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get agentId => $composableBuilder(
+    column: $table.agentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get parentToolCallId => $composableBuilder(
+    column: $table.parentToolCallId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -17859,6 +18045,21 @@ class $$AgentRunsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get parentRunId => $composableBuilder(
+    column: $table.parentRunId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get agentId => $composableBuilder(
+    column: $table.agentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get parentToolCallId => $composableBuilder(
+    column: $table.parentToolCallId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get inputMessageId => $composableBuilder(
     column: $table.inputMessageId,
     builder: (column) => ColumnOrderings(column),
@@ -17952,6 +18153,19 @@ class $$AgentRunsTableAnnotationComposer
 
   GeneratedColumn<String> get assistantId => $composableBuilder(
     column: $table.assistantId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get parentRunId => $composableBuilder(
+    column: $table.parentRunId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get agentId =>
+      $composableBuilder(column: $table.agentId, builder: (column) => column);
+
+  GeneratedColumn<String> get parentToolCallId => $composableBuilder(
+    column: $table.parentToolCallId,
     builder: (column) => column,
   );
 
@@ -18083,6 +18297,9 @@ class $$AgentRunsTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> conversationId = const Value.absent(),
                 Value<String?> assistantId = const Value.absent(),
+                Value<String?> parentRunId = const Value.absent(),
+                Value<String?> agentId = const Value.absent(),
+                Value<String?> parentToolCallId = const Value.absent(),
                 Value<String> inputMessageId = const Value.absent(),
                 Value<String?> currentMessageId = const Value.absent(),
                 Value<String?> activeToolCallId = const Value.absent(),
@@ -18099,6 +18316,9 @@ class $$AgentRunsTableTableManager
                 id: id,
                 conversationId: conversationId,
                 assistantId: assistantId,
+                parentRunId: parentRunId,
+                agentId: agentId,
+                parentToolCallId: parentToolCallId,
                 inputMessageId: inputMessageId,
                 currentMessageId: currentMessageId,
                 activeToolCallId: activeToolCallId,
@@ -18117,6 +18337,9 @@ class $$AgentRunsTableTableManager
                 required String id,
                 required String conversationId,
                 Value<String?> assistantId = const Value.absent(),
+                Value<String?> parentRunId = const Value.absent(),
+                Value<String?> agentId = const Value.absent(),
+                Value<String?> parentToolCallId = const Value.absent(),
                 required String inputMessageId,
                 Value<String?> currentMessageId = const Value.absent(),
                 Value<String?> activeToolCallId = const Value.absent(),
@@ -18133,6 +18356,9 @@ class $$AgentRunsTableTableManager
                 id: id,
                 conversationId: conversationId,
                 assistantId: assistantId,
+                parentRunId: parentRunId,
+                agentId: agentId,
+                parentToolCallId: parentToolCallId,
                 inputMessageId: inputMessageId,
                 currentMessageId: currentMessageId,
                 activeToolCallId: activeToolCallId,

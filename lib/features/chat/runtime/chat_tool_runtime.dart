@@ -2,14 +2,17 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../../core/error/failure.dart';
+import '../../../data/datasources/local/secure_key_storage.dart';
 import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/command_channel.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/memory_entry.dart';
+import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_selection.dart';
 import '../../../data/models/permission_mode.dart';
+import '../../../data/models/provider_profile.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_permission.dart';
@@ -24,11 +27,15 @@ import '../../../data/repositories/image_generation_repository.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../../../data/repositories/media_generation_repository.dart';
 import '../../../data/repositories/memory_repository.dart';
+import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/provider_credential_resolver.dart';
+import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
 import '../../../data/repositories/video_generation_repository.dart';
 import '../../../data/repositories/web_search_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
+import '../../../providers/ai_provider.dart';
 import '../../browser/browser_tool.dart';
 import '../../commands/android_shell_tool.dart';
 import '../../commands/command_channel_driver.dart';
@@ -49,6 +56,9 @@ import '../../mcp/mcp_runtime.dart';
 import '../../memory/memory_tools.dart';
 import '../../skills/manage_skill_tool.dart';
 import '../../skills/read_skill_tool.dart';
+import '../../subagent/delegate_task_tool.dart';
+import '../../subagent/subagent_live_tracker.dart';
+import '../../subagent/subagent_runner.dart';
 import '../../tasks/command_task_controller.dart';
 import '../../tasks/task_tools.dart';
 import '../../tools/search_tools.dart';
@@ -63,6 +73,7 @@ import '../../workspace/process_driver.dart';
 import '../../workspace/shell_tool.dart';
 import '../../workspace/workspace_files.dart';
 import '../../workspace/workspace_search.dart';
+import '../chat_model_selection.dart';
 import '../chat_operation.dart';
 import '../context/context_configuration.dart';
 import '../context/read_history_tool.dart';
@@ -212,6 +223,13 @@ class ChatToolRuntimeFactory {
     this.imageGeneration,
     this.videoGeneration,
     this.tasks,
+    this.requests,
+    this.profiles,
+    this.keys,
+    this.credentials,
+    this.buildProvider,
+    this.loadModelCatalog,
+    this.subagentLiveTracker,
   });
 
   final ToolRegistry builtIns;
@@ -233,6 +251,13 @@ class ChatToolRuntimeFactory {
   final CommandTaskController Function()? tasks;
   final McpConnections Function() connections;
   final Future<List<CommandChannelSnapshot>> Function() commandSnapshots;
+  final ModelRequestRepository? requests;
+  final ProviderProfileRepository? profiles;
+  final SecureKeyStorage? keys;
+  final ProviderCredentialResolver? credentials;
+  final AiProvider Function(ProviderProfile, String)? buildProvider;
+  final Future<ModelCatalog> Function()? loadModelCatalog;
+  final SubAgentLiveTracker Function()? subagentLiveTracker;
 
   Future<McpManagementService> _loadMcpService() async => McpManagementService(
     repository: await loadMcpServers(),
@@ -447,7 +472,10 @@ class ChatToolRuntimeFactory {
             initialEntries: activeMcpEntries,
           )
         : null;
-    final registry = ToolRegistry([
+    final directMcpSnapshots = useProxy
+        ? const <ToolSnapshot>[]
+        : _dedupDirectMcpSnapshots(activeMcpEntries);
+    final baseCatalogTools = <Tool>[
       if (supportsTools)
         ..._agentTools(
           assistantId: assistantId,
@@ -469,7 +497,30 @@ class ChatToolRuntimeFactory {
         McpSearchTool(proxyPreviewRuntime),
         McpCallTool(proxyPreviewRuntime),
       ],
-    ]);
+    ];
+    final preEnabled = supportsTools
+        ? {
+            for (final tool in baseCatalogTools) tool.name,
+            for (final snapshot in directMcpSnapshots) snapshot.name,
+          }
+        : <String>{};
+    preEnabled.removeWhere(
+      (name) =>
+          (_environmentTools.contains(name) &&
+              !workspaceToolAvailable(name, workspace)) ||
+          (!supportsImages &&
+              (name == 'capture_screen' || virtualDisplayTools.contains(name))),
+    );
+    final delegateTool =
+        _includeExtensionManagement &&
+            supportsTools &&
+            requests != null &&
+            profiles != null &&
+            keys != null &&
+            buildProvider != null
+        ? DelegateTaskTool(runner: null, parentEnabledTools: preEnabled)
+        : null;
+    final registry = ToolRegistry([...baseCatalogTools, ?delegateTool]);
     final enabled = supportsTools
         ? {for (final tool in registry.tools) tool.name}
         : <String>{};
@@ -480,9 +531,6 @@ class ChatToolRuntimeFactory {
           (!supportsImages &&
               (name == 'capture_screen' || virtualDisplayTools.contains(name))),
     );
-    final directMcpSnapshots = useProxy
-        ? const <ToolSnapshot>[]
-        : _dedupDirectMcpSnapshots(activeMcpEntries);
     final snapshots = <ToolSnapshot>[
       for (final tool in registry.tools)
         if (enabled.contains(tool.name)) tool.snapshot,
@@ -515,6 +563,7 @@ class ChatToolRuntimeFactory {
     required Future<ToolDecision> Function(ToolConfirmationRequest) confirm,
     required Future<void> Function(ToolContext, String, RunCancellation)
     waitForUser,
+    ChatModelSelection? selection,
     RequestMcpSecrets? requestMcpSecrets,
     void Function(String runId, String toolCallId)? onConfirmationRelaxed,
   }) async {
@@ -570,6 +619,59 @@ class ChatToolRuntimeFactory {
     late final ChatToolRuntime runtime;
     void markDirty() => runtime.markExtensionsDirty();
 
+    Future<ToolPolicy> resolveCurrentPolicy(Tool tool) async {
+      if (tool is WebSearchTool &&
+              !tool.repository.allowed(tool.settings, fetch: false) ||
+          tool is WebFetchTool &&
+              !tool.repository.allowed(tool.settings, fetch: true)) {
+        return ToolPolicy.deny;
+      }
+      if ((tool is ShizukuDisplayTool || tool is AndroidShellTool) &&
+          !settings.readCommandChannels().enabled(tool.channel)) {
+        return ToolPolicy.deny;
+      }
+      if (tool is MemoryTool && await tool.currentPolicy() == ToolPolicy.deny) {
+        return ToolPolicy.deny;
+      }
+      if (tool.source.kind != ToolSourceKind.mcp) {
+        return ToolPolicy.allow;
+      }
+      final activeMcp = runtime.mcp;
+      if (activeMcp == null) return ToolPolicy.deny;
+      await activeMcp.checkAvailable(tool.snapshot);
+      return activeMcp.currentPolicy(tool.snapshot);
+    }
+
+    final subagentRunner =
+        _includeExtensionManagement &&
+            config.supportsTools &&
+            !run.isChildRun &&
+            requests != null &&
+            profiles != null &&
+            keys != null &&
+            buildProvider != null &&
+            selection != null
+        ? SubAgentRunner(
+            parentRun: run,
+            parentSelection: selection,
+            parentTools: () => runtime.registry.tools.toList(),
+            parentCurrentPolicy: resolveCurrentPolicy,
+            execution: execution,
+            runs: runs,
+            calls: calls,
+            requests: requests!,
+            settings: settings,
+            profiles: profiles!,
+            keys: keys!,
+            credentials: credentials,
+            buildProvider: buildProvider!,
+            loadModelCatalog: loadModelCatalog,
+            processDriver: processDriver,
+            liveTracker: subagentLiveTracker?.call(),
+            onConfirmationRelaxed: onConfirmationRelaxed,
+          )
+        : null;
+
     final baseTools = <Tool>[
       if (config.supportsTools)
         ..._agentTools(
@@ -578,6 +680,11 @@ class ChatToolRuntimeFactory {
           inputMessageId: run.inputMessageId,
           requestMcpSecrets: requestMcpSecrets,
           onExtensionsMutated: markDirty,
+        ),
+      if (subagentRunner != null)
+        DelegateTaskTool(
+          runner: subagentRunner,
+          parentEnabledTools: config.enabledTools,
         ),
       ..._channelTools(config.commandChannels, workspace: binding),
       for (final tool in generationTools)
@@ -682,29 +789,7 @@ class ChatToolRuntimeFactory {
               ),
         );
       },
-      currentPolicy: (tool) async {
-        if (tool is WebSearchTool &&
-                !tool.repository.allowed(tool.settings, fetch: false) ||
-            tool is WebFetchTool &&
-                !tool.repository.allowed(tool.settings, fetch: true)) {
-          return ToolPolicy.deny;
-        }
-        if ((tool is ShizukuDisplayTool || tool is AndroidShellTool) &&
-            !settings.readCommandChannels().enabled(tool.channel)) {
-          return ToolPolicy.deny;
-        }
-        if (tool is MemoryTool &&
-            await tool.currentPolicy() == ToolPolicy.deny) {
-          return ToolPolicy.deny;
-        }
-        if (tool.source.kind != ToolSourceKind.mcp) {
-          return ToolPolicy.allow;
-        }
-        final activeMcp = runtime.mcp;
-        if (activeMcp == null) return ToolPolicy.deny;
-        await activeMcp.checkAvailable(tool.snapshot);
-        return activeMcp.currentPolicy(tool.snapshot);
-      },
+      currentPolicy: resolveCurrentPolicy,
       prepareChannel: (tool, arguments) async {
         execution.updateActivity(
           run.id,
@@ -743,6 +828,7 @@ class ChatToolRuntimeFactory {
       processDriver: processDriver,
       workspaces: workspaces,
       tasks: tasks?.call(),
+      subagentRunner: subagentRunner,
     );
     return runtime;
   }
@@ -760,6 +846,7 @@ class ChatToolRuntime {
     this.processDriver,
     this.workspaces,
     this.tasks,
+    this.subagentRunner,
   }) : _baseTools = List.unmodifiable(baseTools);
 
   AgentRun run;
@@ -771,6 +858,7 @@ class ChatToolRuntime {
   final ProcessDriver? processDriver;
   final WorkspaceRepository? workspaces;
   final CommandTaskController? tasks;
+  final SubAgentRunner? subagentRunner;
   StreamSubscription<String>? _processStops;
   bool _extensionsDirty = false;
 
@@ -849,11 +937,6 @@ class ChatToolRuntime {
         ? <Tool>[McpSearchTool(mcp!), McpCallTool(mcp!)]
         : mcp!.tools();
 
-    final nextRegistry = ToolRegistry([
-      ..._baseTools,
-      ...dynamicMcpTools,
-      ?skillTool,
-    ]);
     final baseEnabled = {
       for (final name in currentRun.configuration.enabledTools)
         if (_baseTools.any((tool) => tool.name == name)) name,
@@ -863,6 +946,21 @@ class ChatToolRuntime {
       if (skillTool != null) skillTool.name,
       for (final tool in dynamicMcpTools) tool.name,
     };
+    final effectiveBaseTools = [
+      for (final tool in _baseTools)
+        if (tool is DelegateTaskTool && subagentRunner != null)
+          DelegateTaskTool(
+            runner: subagentRunner,
+            parentEnabledTools: nextEnabled,
+          )
+        else
+          tool,
+    ];
+    final nextRegistry = ToolRegistry([
+      ...effectiveBaseTools,
+      ...dynamicMcpTools,
+      ?skillTool,
+    ]);
     final nextSnapshots = [
       for (final tool in nextRegistry.tools)
         if (nextEnabled.contains(tool.name)) tool.snapshot,
@@ -888,6 +986,7 @@ class ChatToolRuntime {
       ),
     );
     run = updated;
+    subagentRunner?.syncParentRun(updated);
     return updated;
   }
 
@@ -944,6 +1043,7 @@ class ChatToolRuntime {
   }
 
   Future<void> close(ChatOperation operation) async {
+    subagentRunner?.cancelActiveChild();
     executor.revokeGrants();
     await operation.cleanup(
       () async => mcp?.close(),

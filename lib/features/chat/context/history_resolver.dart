@@ -68,6 +68,7 @@ class HistoryResolver {
                         'read_file',
                         'generate_image',
                         'browser',
+                        'delegate_task',
                       }.contains(record.toolName)) ||
                   visualOperationTools.contains(record.toolName) ||
                   record.source?.kind == ToolSourceKind.mcp

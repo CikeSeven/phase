@@ -70,6 +70,7 @@ const _deviceTools = [
 
 const _otherTools = [
   'system_info',
+  'delegate_task',
   'read_skill',
   'manage_skill',
   'manage_mcp',

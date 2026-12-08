@@ -70,8 +70,14 @@ final class ContextPreviewProvider
       ChatControllerProvider.$allTransitiveDependencies17;
   static final $allTransitiveDependencies19 =
       ChatControllerProvider.$allTransitiveDependencies18;
-  static final $allTransitiveDependencies20 = conversationPermissionsProvider;
-  static final $allTransitiveDependencies21 = webSearchControllerProvider;
+  static final $allTransitiveDependencies20 =
+      ChatControllerProvider.$allTransitiveDependencies19;
+  static final $allTransitiveDependencies21 =
+      ChatControllerProvider.$allTransitiveDependencies20;
+  static final $allTransitiveDependencies22 =
+      ChatControllerProvider.$allTransitiveDependencies21;
+  static final $allTransitiveDependencies23 = conversationPermissionsProvider;
+  static final $allTransitiveDependencies24 = webSearchControllerProvider;
 
   @override
   String debugGetCreateSourceHash() => _$contextPreviewHash();
@@ -106,7 +112,7 @@ final class ContextPreviewProvider
   }
 }
 
-String _$contextPreviewHash() => r'61aca301480761e5367c7b99d2e3c866c3989689';
+String _$contextPreviewHash() => r'4eed99dbe5bdf3b5bfe0bcc457ce54cb292555e4';
 
 final class ContextPreviewFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<ContextBuild?>, String> {
@@ -123,6 +129,7 @@ final class ContextPreviewFamily extends $Family
           conversationPermissionsProvider,
           modelCatalogProvider,
           webSearchControllerProvider,
+          chatContextCoordinatorProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ContextPreviewProvider.$allTransitiveDependencies0,
@@ -147,6 +154,9 @@ final class ContextPreviewFamily extends $Family
           ContextPreviewProvider.$allTransitiveDependencies19,
           ContextPreviewProvider.$allTransitiveDependencies20,
           ContextPreviewProvider.$allTransitiveDependencies21,
+          ContextPreviewProvider.$allTransitiveDependencies22,
+          ContextPreviewProvider.$allTransitiveDependencies23,
+          ContextPreviewProvider.$allTransitiveDependencies24,
         },
         isAutoDispose: true,
       );

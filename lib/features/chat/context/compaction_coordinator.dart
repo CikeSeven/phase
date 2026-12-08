@@ -9,6 +9,7 @@ import '../../../data/models/context_summary.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/models/provider_profile.dart';
+import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/token_usage.dart';
 import '../../../data/repositories/agent_context_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
@@ -18,6 +19,35 @@ import '../../tools/tool.dart';
 import 'context_builder.dart';
 import 'context_meter.dart';
 import 'summary_request.dart';
+
+/// 独立分派的摘要模型目标；为 null 时复用主对话模型与连接。
+class SummaryModelTarget {
+  const SummaryModelTarget({
+    required this.profile,
+    required this.modelId,
+    required this.reasoningEffort,
+    required this.contextWindow,
+    required this.windowSource,
+    required this.createProvider,
+    this.catalogMaxOutputTokens,
+    this.maxOutputTokens,
+    this.temperature,
+    this.topP,
+    this.extraBody,
+  });
+
+  final ProviderProfile profile;
+  final String modelId;
+  final ReasoningEffort reasoningEffort;
+  final int contextWindow;
+  final ContextWindowSource windowSource;
+  final int? catalogMaxOutputTokens;
+  final int? maxOutputTokens;
+  final double? temperature;
+  final double? topP;
+  final Map<String, dynamic>? extraBody;
+  final Future<AiProvider> Function() createProvider;
+}
 
 class CompactionCoordinator {
   const CompactionCoordinator({
@@ -49,6 +79,8 @@ class CompactionCoordinator {
     ContextPolicy policy = const ContextPolicy(),
     bool force = false,
     bool measureOnly = false,
+    SummaryModelTarget? summaryTarget,
+    String? summaryUnavailableNotice,
     void Function(bool)? onSummarizing,
   }) async {
     const builder = ContextBuilder();
@@ -129,6 +161,35 @@ class CompactionCoordinator {
           notice = '没有可安全整理的旧历史，当前任务与完整动作组保持不变';
           break;
         }
+        if (summaryUnavailableNotice != null) {
+          notice = summaryUnavailableNotice;
+          break;
+        }
+        final summaryProfile = summaryTarget?.profile ?? profile;
+        final summaryModelId = summaryTarget?.modelId ?? request.modelId;
+        final summaryEffort =
+            summaryTarget?.reasoningEffort ?? request.reasoningEffort;
+        final summaryWindow =
+            summaryTarget?.contextWindow ?? measurement.windowTokens;
+        final summaryWindowSource = summaryTarget?.windowSource ?? windowSource;
+        final summaryCatalogOutput =
+            summaryTarget?.catalogMaxOutputTokens ?? catalogMaxOutputTokens;
+        final summaryMaxOutput =
+            (summaryTarget != null
+                    ? (summaryTarget.maxOutputTokens ??
+                          ModelCatalog.localDefaultOutputReserve)
+                    : (plan.effectiveOutputTokens ??
+                          ModelCatalog.localDefaultOutputReserve))
+                .clamp(1, 4096);
+        final summaryTemperature = summaryTarget != null
+            ? summaryTarget.temperature
+            : request.temperature;
+        final summaryTopP = summaryTarget != null
+            ? summaryTarget.topP
+            : request.topP;
+        final summaryExtraBody = summaryTarget != null
+            ? summaryTarget.extraBody
+            : request.extraBody;
         var count = source.groups.length;
         SummarySource? batch;
         RequestPlan? summaryPlan;
@@ -142,7 +203,7 @@ class CompactionCoordinator {
             builder.fingerprint(prefix),
           );
           final summaryRequest = ChatRequest(
-            modelId: request.modelId,
+            modelId: summaryModelId,
             systemPrompt: summarySystem,
             messages: [
               ResolvedMessage(
@@ -161,17 +222,16 @@ class CompactionCoordinator {
                 ],
               ),
             ],
-            // 摘要沿用既有协议参数/本地上限策略，不能把目录预留注入请求。
-            maxOutputTokens:
-                (plan.effectiveOutputTokens ??
-                        ModelCatalog.localDefaultOutputReserve)
-                    .clamp(1, 4096),
-            temperature: request.temperature,
-            reasoningEffort: request.reasoningEffort,
+            // 摘要沿用目标模型协议参数/本地上限策略，不把目录预留注入请求。
+            maxOutputTokens: summaryMaxOutput,
+            temperature: summaryTemperature,
+            topP: summaryTopP,
+            extraBody: summaryExtraBody,
+            reasoningEffort: summaryEffort,
           );
-          summaryPlan = await planRequest(profile, summaryRequest);
+          summaryPlan = await planRequest(summaryProfile, summaryRequest);
           final available =
-              measurement.windowTokens -
+              summaryWindow -
               (summaryPlan.effectiveOutputTokens ?? 4096) -
               policy.margin;
           if (available > 0 && summaryPlan.estimatedInputTokens <= available) {
@@ -201,7 +261,7 @@ class CompactionCoordinator {
           branchEndId: branchHeadId,
           coveredMessageIds: batch.coveredIds,
           fingerprint: batch.fingerprint,
-          sourceModel: '${profile.id}/${request.modelId}',
+          sourceModel: '${summaryProfile.id}/$summaryModelId',
           createdAt: DateTime.now(),
           parentSummaryId: parent?.id,
           jobId: jobId,
@@ -217,9 +277,9 @@ class CompactionCoordinator {
           plan: summaryPlan,
           generation: sourceGeneration,
           requests: const [],
-          contextWindow: contextWindow,
-          windowSource: windowSource,
-          catalogMaxOutputTokens: catalogMaxOutputTokens,
+          contextWindow: summaryWindow,
+          windowSource: summaryWindowSource,
+          catalogMaxOutputTokens: summaryCatalogOutput,
           policy: policy,
         );
         await requests.prepare(
@@ -227,9 +287,9 @@ class CompactionCoordinator {
             id: requestId,
             conversationId: conversationId,
             runId: runId,
-            profileId: profile.id,
-            protocol: profile.protocol.name,
-            requestedModelId: request.modelId,
+            profileId: summaryProfile.id,
+            protocol: summaryProfile.protocol.name,
+            requestedModelId: summaryModelId,
             purpose:
                 request.messages.where((m) => m.role == ChatRole.user).length <=
                     1
@@ -247,8 +307,11 @@ class CompactionCoordinator {
         String? responseModel;
         SummaryResponse response;
         try {
+          final activeSummaryProvider = summaryTarget != null
+              ? await summaryTarget.createProvider()
+              : provider;
           response = await requestSummary(
-            provider,
+            activeSummaryProvider,
             summaryPlan.prepared,
             cancellation,
             onStart: () async {

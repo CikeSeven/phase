@@ -143,6 +143,10 @@ class ChatRunDriver implements AgentLoopHost {
       }
       if (!_closed && _permissionMode == target) {
         await _tools?.executor.setPermissionMode(target);
+        await _tools?.subagentRunner?.onParentPermissionModeChanged(
+          target,
+          parentPolicies: policies,
+        );
       }
     });
     _modeSync = task;
@@ -152,6 +156,7 @@ class ChatRunDriver implements AgentLoopHost {
   void stop() {
     if (_closed) return;
     _operation.cancel();
+    _tools?.subagentRunner?.cancelActiveChild();
     _models?.stop();
   }
 
@@ -173,6 +178,7 @@ class ChatRunDriver implements AgentLoopHost {
     try {
       _tools = await _toolFactory.create(
         run: run,
+        selection: _selection,
         execution: _execution,
         cancellation: _cancellation,
         confirm: _confirmToolCall,
@@ -431,6 +437,7 @@ class ChatRunDriver implements AgentLoopHost {
         refreshedRun.configuration,
       );
       _models?.updateRun(_run);
+      _tools?.subagentRunner?.syncParentRun(_run);
     }
     final runtimeChanges = RuntimeContextPart.changes(
       thread.branch
@@ -460,6 +467,7 @@ class ChatRunDriver implements AgentLoopHost {
       if (thread == null) throw const OperationFailure('会话已不存在');
     }
     _run = await _runs.beginTurn(_run.id);
+    _tools?.subagentRunner?.syncParentRun(_run);
     final messages = await _contexts.resolve(
       messages: thread.branch,
       attachments: _attachments,
@@ -498,6 +506,7 @@ class ChatRunDriver implements AgentLoopHost {
     final thread = await _repository.getThread(run.conversationId);
     if (thread == null) throw const OperationFailure('会话已不存在');
     _run = await _runs.resume(run.id);
+    _tools?.subagentRunner?.syncParentRun(_run);
     _turnTailId = thread.currentMessageId;
     final records = await _recordsFor(thread.branch);
     for (final message in thread.branch.where(
@@ -750,6 +759,7 @@ class ChatRunDriver implements AgentLoopHost {
       run.id,
       currentMessageId: _turnTailId ?? turn.messageId,
     );
+    _tools?.subagentRunner?.syncParentRun(_run);
   }
 
   /// 运行终态：按原因写状态与结束原因（design 第二部分 §4）。

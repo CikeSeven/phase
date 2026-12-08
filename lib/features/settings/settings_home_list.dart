@@ -14,6 +14,7 @@ import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/media_generation.dart';
+import '../../data/models/model_routing.dart';
 import '../../data/models/permission_mode.dart';
 import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/mcp_server_repository.dart';
@@ -35,6 +36,7 @@ import '../workspace/workspace_controller.dart';
 import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
 import 'input_text_animation_controller.dart';
+import 'model_routing_controller.dart';
 import 'theme_mode_controller.dart';
 import 'theme_mode_dialog.dart';
 
@@ -152,6 +154,19 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
       defaultPermissionModeControllerProvider,
     );
     final providers = ref.watch(providerProfilesProvider).value ?? const [];
+    final modelRouting = ref.watch(modelRoutingControllerProvider);
+    final summaryRoute = resolveModelRole(
+      role: ModelRoutingRole.summaryAndTitle,
+      routing: modelRouting,
+      profiles: providers,
+    );
+    final subagentRoute = resolveModelRole(
+      role: ModelRoutingRole.subagent,
+      routing: modelRouting,
+      profiles: providers,
+    );
+    final hasUnavailableRoute =
+        summaryRoute.isUnavailable || subagentRoute.isUnavailable;
     final modelCount = providers.fold<int>(
       0,
       (sum, item) => sum + item.models.length,
@@ -216,6 +231,22 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         ? '尚未添加服务商'
         : '${providers.length} 个服务商 · $modelCount 个模型';
 
+    String roleLabel(ResolvedModelRole resolved) {
+      if (resolved.isUnavailable) return '已失效';
+      if (resolved.isFollowingMain || resolved.selection == null) {
+        return '跟随主模型';
+      }
+      final sel = resolved.selection!;
+      final matched = sel.profile.models
+          .where((m) => m.id == sel.model)
+          .firstOrNull;
+      return matched?.label ?? sel.model;
+    }
+
+    final routingSubtitle = modelRouting.isAllFollowingMain
+        ? '全部跟随主对话模型'
+        : '摘要：${roleLabel(summaryRoute)} · 子代理：${roleLabel(subagentRoute)}';
+
     final assistantSubtitle = assistants.isEmpty
         ? '管理助手提示词与默认模型'
         : '${assistants.length} 个 · 当前：${assistants.first.name}';
@@ -253,6 +284,19 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               title: '服务商与模型',
               subtitle: providerSubtitle,
               onTap: () => context.push('/settings/providers'),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-model-routing'),
+              icon: LucideIcons.route,
+              title: '模型路由',
+              subtitle: routingSubtitle,
+              trailing: hasUnavailableRoute
+                  ? const QiaoyueStatusPill(
+                      label: '已失效',
+                      tone: QiaoyuePillTone.warning,
+                    )
+                  : null,
+              onTap: () => context.push('/settings/model-routing'),
             ),
             QiaoyueSettingsRow(
               icon: LucideIcons.bot,

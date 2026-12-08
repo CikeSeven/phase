@@ -27,6 +27,7 @@ import '../content/content_toolbox.dart';
 import '../web_search/web_tool_result_view.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'subagent_tool_presentation.dart';
 import 'tool_browser_panel.dart';
 import 'tool_call_display.dart';
 import 'tool_code_view.dart';
@@ -38,6 +39,7 @@ import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
 import 'tool_search_panel.dart';
 import 'tool_skill_panel.dart';
+import 'tool_subagent_panel.dart';
 import 'tool_terminal_panel.dart';
 
 /// 工具卡片所处的编排渲染模式。
@@ -424,6 +426,9 @@ class _ToolCardState extends State<ToolCard>
         }
         if (record.source?.kind != ToolSourceKind.mcp) {
           if (browserToolRightSummary(record) case final String summary) {
+            return summary;
+          }
+          if (subagentToolRightSummary(record) case final String summary) {
             return summary;
           }
           if (extensionToolRightSummary(record) case final String summary) {
@@ -1181,6 +1186,17 @@ class _ToolCardState extends State<ToolCard>
           record: record,
           output: display.output ?? '',
           runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+    if (record.toolName == 'delegate_task') {
+      return wrapWithExtras(
+        ToolSubagentPanel(
+          record: record,
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          previewMode: _isWindowPreview,
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: artifacts,

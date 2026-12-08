@@ -19,7 +19,7 @@
 │  ├─ providers/ # 模型协议适配层（OpenAI/Anthropic/Google/SSE/附件编码，不作为 Riverpod 状态目录）
 │  └─ features/  # 按业务职责划分的功能模块
 │     ├─ chat|projects|assistants|memory|content/
-│     ├─ workspace|execution|commands|tasks|tools|mcp|skills|web_search|browser/
+│     ├─ workspace|execution|commands|tasks|tools|subagent|mcp|skills|web_search|browser/
 │     └─ providers_config|settings|media_generation|image_generation|video_generation/
 ├─ pigeons/      # Dart ↔ Android 原生桥接定义（execution_api/ command_api/ process_api/ browser_api）
 ├─ android/      # Android 原生宿主（执行引擎、Root/Shizuku/App 通道、PRoot/chroot 桥接）

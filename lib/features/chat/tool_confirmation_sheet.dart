@@ -28,6 +28,7 @@ import '../tools/tool_manage_mcp_panel.dart';
 import '../tools/tool_mcp_proxy_panel.dart';
 import '../tools/tool_presentation.dart';
 import '../tools/tool_skill_panel.dart';
+import '../tools/tool_subagent_panel.dart';
 import 'chat_code_highlighter.dart';
 
 /// 确认面板的结果。
@@ -41,22 +42,35 @@ enum ToolConfirmationOutcome {
 
 Future<ToolConfirmationOutcome> showToolConfirmationSheet(
   BuildContext context,
-  ToolConfirmationRequest request,
-) async {
+  ToolConfirmationRequest request, {
+  bool isChildRun = false,
+  String? childTaskTitle,
+}) async {
   FocusManager.instance.primaryFocus?.unfocus();
   final outcome = await showAppOptionSheet<ToolConfirmationOutcome>(
     context: context,
     backgroundColor: Colors.transparent,
-    builder: (context) => ToolConfirmationSheet(request: request),
+    builder: (context) => ToolConfirmationSheet(
+      request: request,
+      isChildRun: isChildRun,
+      childTaskTitle: childTaskTitle,
+    ),
   );
   return outcome ?? ToolConfirmationOutcome.expired;
 }
 
 /// 巧月工具确认底板（Thread-Confirm）：Serif 18/26 工具名 + 茜晕倒计时胶囊 + 参数预览 + 虚线元数据 + 分段授权范围 + 茜色主确认按钮。
 class ToolConfirmationSheet extends StatefulWidget {
-  const ToolConfirmationSheet({required this.request, super.key});
+  const ToolConfirmationSheet({
+    required this.request,
+    this.isChildRun = false,
+    this.childTaskTitle,
+    super.key,
+  });
 
   final ToolConfirmationRequest request;
+  final bool isChildRun;
+  final String? childTaskTitle;
 
   @override
   State<ToolConfirmationSheet> createState() => _ToolConfirmationSheetState();
@@ -161,6 +175,39 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.isChildRun) ...[
+            Container(
+              key: const ValueKey('tool-confirmation-child-badge'),
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: qy.halo,
+                borderRadius: AppRadius.innerAll,
+              ),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.gitBranch, size: 14, color: qy.accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      widget.childTaskTitle != null &&
+                              widget.childTaskTitle!.trim().isNotEmpty
+                          ? '子任务请求确认 · ${widget.childTaskTitle!.trim()}'
+                          : '子任务请求确认',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 17 / 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: qy.accent,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (widget.request.permission?.reason case final reason?)
             if (reason.isNotEmpty &&
                 reason != '此操作需要本次确认' &&
@@ -231,6 +278,10 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
       'mcp_call' => ToolMcpCallPanel(
         record: record,
         output: '',
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'delegate_task' => ToolSubagentPanel(
+        record: record,
         onCopy: (text, label) => _copyText(context, text, label),
       ),
       _ => _GenericParameterList(record: record),

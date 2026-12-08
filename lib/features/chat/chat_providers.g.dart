@@ -360,6 +360,9 @@ final class ChatToolRuntimeFactoryProvider
         isAutoDispose: false,
         dependencies: <ProviderOrFamily>[
           settingsStorageProvider,
+          secureKeyStorageProvider,
+          aiProviderFactoryProvider,
+          modelCatalogProvider,
           webSearchRepositoryProvider,
           imageGenerationRepositoryProvider,
           videoGenerationRepositoryProvider,
@@ -370,15 +373,24 @@ final class ChatToolRuntimeFactoryProvider
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies2,
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies3,
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies4,
+          ChatToolRuntimeFactoryProvider.$allTransitiveDependencies5,
+          ChatToolRuntimeFactoryProvider.$allTransitiveDependencies6,
+          ChatToolRuntimeFactoryProvider.$allTransitiveDependencies7,
+          ChatToolRuntimeFactoryProvider.$allTransitiveDependencies8,
         },
       );
 
   static final $allTransitiveDependencies0 = settingsStorageProvider;
   static final $allTransitiveDependencies1 =
       SettingsStorageProvider.$allTransitiveDependencies0;
-  static final $allTransitiveDependencies2 = webSearchRepositoryProvider;
-  static final $allTransitiveDependencies3 = imageGenerationRepositoryProvider;
-  static final $allTransitiveDependencies4 = videoGenerationRepositoryProvider;
+  static final $allTransitiveDependencies2 = secureKeyStorageProvider;
+  static final $allTransitiveDependencies3 = aiProviderFactoryProvider;
+  static final $allTransitiveDependencies4 = modelCatalogProvider;
+  static final $allTransitiveDependencies5 =
+      ModelCatalogProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies6 = webSearchRepositoryProvider;
+  static final $allTransitiveDependencies7 = imageGenerationRepositoryProvider;
+  static final $allTransitiveDependencies8 = videoGenerationRepositoryProvider;
 
   @override
   String debugGetCreateSourceHash() => _$chatToolRuntimeFactoryHash();
@@ -396,7 +408,7 @@ final class ChatToolRuntimeFactoryProvider
 }
 
 String _$chatToolRuntimeFactoryHash() =>
-    r'528c0a06f05a232a703158d607720a082f4600f4';
+    r'c1c071876cd177da3c93911a97405eae18c41b75';
 
 @ProviderFor(chatRunFactory)
 final chatRunFactoryProvider = ChatRunFactoryProvider._();
@@ -429,6 +441,8 @@ final class ChatRunFactoryProvider
           ChatRunFactoryProvider.$allTransitiveDependencies5,
           ChatRunFactoryProvider.$allTransitiveDependencies6,
           ChatRunFactoryProvider.$allTransitiveDependencies7,
+          ChatRunFactoryProvider.$allTransitiveDependencies8,
+          ChatRunFactoryProvider.$allTransitiveDependencies9,
         },
       );
 
@@ -443,9 +457,14 @@ final class ChatRunFactoryProvider
       ChatToolRuntimeFactoryProvider.$allTransitiveDependencies3;
   static final $allTransitiveDependencies5 =
       ChatToolRuntimeFactoryProvider.$allTransitiveDependencies4;
-  static final $allTransitiveDependencies6 = modelCatalogProvider;
+  static final $allTransitiveDependencies6 =
+      ChatToolRuntimeFactoryProvider.$allTransitiveDependencies5;
   static final $allTransitiveDependencies7 =
-      ModelCatalogProvider.$allTransitiveDependencies0;
+      ChatToolRuntimeFactoryProvider.$allTransitiveDependencies6;
+  static final $allTransitiveDependencies8 =
+      ChatToolRuntimeFactoryProvider.$allTransitiveDependencies7;
+  static final $allTransitiveDependencies9 =
+      ChatToolRuntimeFactoryProvider.$allTransitiveDependencies8;
 
   @override
   String debugGetCreateSourceHash() => _$chatRunFactoryHash();
@@ -484,9 +503,30 @@ final class ChatContextCoordinatorProvider
         retry: null,
         name: r'chatContextCoordinatorProvider',
         isAutoDispose: false,
-        dependencies: null,
-        $allTransitiveDependencies: null,
+        dependencies: <ProviderOrFamily>[
+          settingsStorageProvider,
+          secureKeyStorageProvider,
+          aiProviderFactoryProvider,
+          modelCatalogProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
+          ChatContextCoordinatorProvider.$allTransitiveDependencies0,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies1,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies2,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies3,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies4,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies5,
+        },
       );
+
+  static final $allTransitiveDependencies0 = settingsStorageProvider;
+  static final $allTransitiveDependencies1 =
+      SettingsStorageProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 = secureKeyStorageProvider;
+  static final $allTransitiveDependencies3 = aiProviderFactoryProvider;
+  static final $allTransitiveDependencies4 = modelCatalogProvider;
+  static final $allTransitiveDependencies5 =
+      ModelCatalogProvider.$allTransitiveDependencies0;
 
   @override
   String debugGetCreateSourceHash() => _$chatContextCoordinatorHash();
@@ -504,7 +544,7 @@ final class ChatContextCoordinatorProvider
 }
 
 String _$chatContextCoordinatorHash() =>
-    r'fccbbcf0493edc890c21f3858d9dbba1edaf8475';
+    r'a0f6e96afb4e18b591b871164f6429e0e6719f7b';
 
 @ProviderFor(modelTurnRunnerFactory)
 final modelTurnRunnerFactoryProvider = ModelTurnRunnerFactoryProvider._();
@@ -526,9 +566,33 @@ final class ModelTurnRunnerFactoryProvider
         retry: null,
         name: r'modelTurnRunnerFactoryProvider',
         isAutoDispose: false,
-        dependencies: null,
-        $allTransitiveDependencies: null,
+        dependencies: <ProviderOrFamily>[
+          secureKeyStorageProvider,
+          aiProviderFactoryProvider,
+          chatContextCoordinatorProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies0,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies1,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies2,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies3,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies4,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies5,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies6,
+        },
       );
+
+  static final $allTransitiveDependencies0 = secureKeyStorageProvider;
+  static final $allTransitiveDependencies1 = aiProviderFactoryProvider;
+  static final $allTransitiveDependencies2 = chatContextCoordinatorProvider;
+  static final $allTransitiveDependencies3 =
+      ChatContextCoordinatorProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies4 =
+      ChatContextCoordinatorProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies5 =
+      ChatContextCoordinatorProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies6 =
+      ChatContextCoordinatorProvider.$allTransitiveDependencies5;
 
   @override
   String debugGetCreateSourceHash() => _$modelTurnRunnerFactoryHash();
@@ -546,7 +610,7 @@ final class ModelTurnRunnerFactoryProvider
 }
 
 String _$modelTurnRunnerFactoryHash() =>
-    r'0113352033071a69df1dacebad7bf0eb041c982e';
+    r'63d17e91fa36ac66b546bb5dcea4d8f015c24b36';
 
 /// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
 
@@ -574,9 +638,24 @@ final class ConversationTitleGeneratorProvider
         retry: null,
         name: r'conversationTitleGeneratorProvider',
         isAutoDispose: false,
-        dependencies: null,
-        $allTransitiveDependencies: null,
+        dependencies: <ProviderOrFamily>[
+          settingsStorageProvider,
+          secureKeyStorageProvider,
+          aiProviderFactoryProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
+          ConversationTitleGeneratorProvider.$allTransitiveDependencies0,
+          ConversationTitleGeneratorProvider.$allTransitiveDependencies1,
+          ConversationTitleGeneratorProvider.$allTransitiveDependencies2,
+          ConversationTitleGeneratorProvider.$allTransitiveDependencies3,
+        },
       );
+
+  static final $allTransitiveDependencies0 = settingsStorageProvider;
+  static final $allTransitiveDependencies1 =
+      SettingsStorageProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 = secureKeyStorageProvider;
+  static final $allTransitiveDependencies3 = aiProviderFactoryProvider;
 
   @override
   String debugGetCreateSourceHash() => _$conversationTitleGeneratorHash();
@@ -594,4 +673,4 @@ final class ConversationTitleGeneratorProvider
 }
 
 String _$conversationTitleGeneratorHash() =>
-    r'8dd72a90f1849945f15ebc488118a851350b8b74';
+    r'2df419c5aef91501cef8c9f5a6eac28a31839490';

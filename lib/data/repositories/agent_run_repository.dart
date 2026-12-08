@@ -54,6 +54,45 @@ class AgentRunRepository {
         .map((row) => row == null ? null : agentRunFromRow(row));
   }
 
+  Future<List<AgentRun>> listByConversation(String conversationId) {
+    return _guard('读取会话运行失败', () async {
+      final rows =
+          await (_db.select(_db.agentRuns)
+                ..where((t) => t.conversationId.equals(conversationId))
+                ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+              .get();
+      return rows.map(agentRunFromRow).toList();
+    });
+  }
+
+  Stream<List<AgentRun>> watchByConversation(String conversationId) {
+    return (_db.select(_db.agentRuns)
+          ..where((t) => t.conversationId.equals(conversationId))
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+        .watch()
+        .map((rows) => rows.map(agentRunFromRow).toList());
+  }
+
+  Future<List<AgentRun>> listChildren(String parentRunId) {
+    return _guard('读取子运行失败', () async {
+      final rows =
+          await (_db.select(_db.agentRuns)
+                ..where((t) => t.parentRunId.equals(parentRunId))
+                ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+              .get();
+      return rows.map(agentRunFromRow).toList();
+    });
+  }
+
+  Stream<AgentRun?> watchByParentToolCall(String parentToolCallId) {
+    return (_db.select(_db.agentRuns)
+          ..where((t) => t.parentToolCallId.equals(parentToolCallId))
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)])
+          ..limit(1))
+        .watchSingleOrNull()
+        .map((row) => row == null ? null : agentRunFromRow(row));
+  }
+
   /// 未结束的运行：启动时读取，不重新执行已保存结果的动作。
   Future<List<AgentRun>> unfinished() {
     return _guard('读取未结束运行失败', () async {
@@ -109,6 +148,14 @@ class AgentRunRepository {
         final now = DateTime.now();
         for (final row in rows) {
           if (activeRunIds.contains(row.id)) continue;
+          // 子代理运行不作为独立顶层中断任务暴露给恢复页；重启或父运行已不活跃时直接收口。
+          if (row.parentRunId != null) {
+            if (!afterRestart && activeRunIds.contains(row.parentRunId)) {
+              continue;
+            }
+            await _settleChildRunOnRecover(row.id, now);
+            continue;
+          }
           final callRows =
               await (_db.select(_db.toolCalls)
                     ..where((t) => t.runId.equals(row.id))
@@ -199,10 +246,21 @@ class AgentRunRepository {
     );
   }
 
-  /// 用户结束中断任务；保留已执行动作的结果，不宣称已撤销。
+  /// 用户结束中断任务；保留已执行动作的结果，不宣称已撤销，并级联收口未结束的子运行。
   Future<void> stopRecovered(String id) => _guard(
     '结束中断任务失败',
     () => _db.transaction(() async {
+      final now = DateTime.now();
+      final childRows = await (_db.select(
+        _db.agentRuns,
+      )..where((t) => t.parentRunId.equals(id))).get();
+      for (final child in childRows) {
+        if (child.status == RunStatus.running ||
+            child.status == RunStatus.awaitingConfirmation ||
+            child.status == RunStatus.awaitingUser) {
+          await _settleChildRunOnRecover(child.id, now);
+        }
+      }
       final rows = await (_db.select(
         _db.toolCalls,
       )..where((t) => t.runId.equals(id))).get();
@@ -217,7 +275,7 @@ class AgentRunRepository {
           ToolCallsCompanion(
             status: const Value(ToolCallStatus.cancelled),
             result: const Value('用户停止了任务，没有执行本次动作。'),
-            finishedAt: Value(DateTime.now()),
+            finishedAt: Value(now),
           ),
         );
       }
@@ -228,6 +286,48 @@ class AgentRunRepository {
       );
     }),
   );
+
+  Future<void> _settleChildRunOnRecover(String childRunId, DateTime now) async {
+    final callRows = await (_db.select(
+      _db.toolCalls,
+    )..where((t) => t.runId.equals(childRunId))).get();
+    for (final value in callRows) {
+      if (value.status == ToolCallStatus.executing) {
+        await (_db.update(
+          _db.toolCalls,
+        )..where((t) => t.id.equals(value.id))).write(
+          ToolCallsCompanion(
+            status: const Value(ToolCallStatus.failed),
+            errorCode: const Value('interrupted'),
+            result: Value(value.result ?? '上次运行中断，子任务工具未返回完整结果。'),
+            finishedAt: Value(now),
+          ),
+        );
+      } else if (value.status == ToolCallStatus.prepared ||
+          value.status == ToolCallStatus.awaitingConfirmation) {
+        await (_db.update(
+          _db.toolCalls,
+        )..where((t) => t.id.equals(value.id))).write(
+          ToolCallsCompanion(
+            status: const Value(ToolCallStatus.cancelled),
+            errorCode: const Value('interrupted'),
+            result: const Value('上次运行中断，子任务未执行本次动作。'),
+            finishedAt: Value(now),
+          ),
+        );
+      }
+    }
+    await (_db.update(
+      _db.agentRuns,
+    )..where((t) => t.id.equals(childRunId))).write(
+      AgentRunsCompanion(
+        status: const Value(RunStatus.stopped),
+        finishReason: const Value(RunFinishReason.cancelled),
+        activeToolCallId: const Value(null),
+        finishedAt: Value(now),
+      ),
+    );
+  }
 
   /// 本轮模型调用前增加轮次计数。
   Future<AgentRun> beginTurn(String runId) {
@@ -433,4 +533,10 @@ Future<List<RecoveredRun>> recoverExcludingActiveRuns(
 Future<AgentRunRepository> agentRunRepository(Ref ref) async {
   final database = await ref.watch(appDatabaseProvider.future);
   return AgentRunRepository(database);
+}
+
+@riverpod
+Stream<List<AgentRun>> conversationRuns(Ref ref, String conversationId) async* {
+  final repository = await ref.watch(agentRunRepositoryProvider.future);
+  yield* repository.watchByConversation(conversationId);
 }

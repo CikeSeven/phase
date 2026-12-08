@@ -12,6 +12,7 @@ import '../../../data/models/tool_source.dart';
 import '../browser/browser_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'subagent_tool_presentation.dart';
 import 'tool_output_presentation.dart';
 
 /// 权限模式对应的语义图标：输入栏按钮、浮层菜单与设置项共用同一映射。
@@ -67,6 +68,7 @@ class ToolPresentation {
     'manage_mcp' => LucideIcons.plug,
     'mcp_search' => LucideIcons.search,
     'mcp_call' => LucideIcons.plug,
+    'delegate_task' => LucideIcons.gitBranch,
     'write_file' => LucideIcons.save,
     'edit_file' => LucideIcons.filePen,
     'list_files' => LucideIcons.folderOpen,
@@ -96,6 +98,9 @@ class ToolPresentation {
     if (record.toolName == 'browser') {
       return browserToolRecordLabel(record);
     }
+    if (record.toolName == 'delegate_task') {
+      return subagentToolRecordLabel(record);
+    }
     if (extensionToolRecordLabel(record) case final String label) {
       return label;
     }
@@ -119,6 +124,7 @@ class ToolPresentation {
     'manage_mcp' => '管理 MCP',
     'mcp_search' => '搜索 MCP 工具',
     'mcp_call' => '调用 MCP 工具',
+    'delegate_task' => '委派子任务',
     'shell' => '执行命令',
     'android_shell' => 'Android Shell',
     'task_list' => '查看后台任务',
@@ -242,6 +248,15 @@ class ToolPresentation {
         ? BrowserToolViewData.fromRecord(record)
         : null;
     Object? sanitizeArgValue(String key, Object? raw) {
+      if (record.toolName == 'delegate_task') {
+        if (key == 'profile' && raw is String) {
+          return subagentProfileLabel(raw);
+        }
+        if ((key == 'task' || key == 'context') && raw is String) {
+          return sanitizeSubagentText(raw);
+        }
+        return raw;
+      }
       if (browserView == null) return raw;
       if (key == 'url' && raw is String) {
         final safe = sanitizeBrowserUrlForDisplay(raw);
@@ -389,6 +404,12 @@ class ToolPresentation {
     },
     'mcp_search': {'query': '搜索词', 'server': '服务', 'limit': '条数上限'},
     'mcp_call': {'server': '服务', 'tool': '工具', 'arguments': '参数'},
+    'delegate_task': {
+      'profile': '子代理档案',
+      'task': '任务目标',
+      'context': '补充背景',
+      'maxTurns': '轮次上限',
+    },
     'write_file': {'path': '写入路径', 'directory': '授权目录', 'content': '写入内容'},
     'edit_file': {'path': '编辑路径', 'edits': '文本替换'},
     'list_files': {'path': '目录', 'offset': '起始条目', 'limit': '条目数'},
@@ -435,6 +456,8 @@ class ToolPresentation {
     'skillMd',
     'json',
     'script',
+    'task',
+    'context',
   };
 
   static ToolParameterDetail _detail(String key, String label, Object? value) {

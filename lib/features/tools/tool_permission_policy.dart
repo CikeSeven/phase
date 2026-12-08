@@ -15,6 +15,7 @@ import '../mcp/mcp_proxy_tools.dart';
 import '../memory/memory_tools.dart';
 import '../skills/manage_skill_tool.dart';
 import '../skills/read_skill_tool.dart';
+import '../subagent/delegate_task_tool.dart';
 import '../tasks/task_tools.dart';
 import '../video_generation/video_generation_tool.dart';
 import '../web_search/web_tools.dart';
@@ -101,7 +102,9 @@ ToolPermissionRequest permissionRequestFor(
     VideoGenerationTool() ||
     WebSearchTool() ||
     WebFetchTool() => ToolEffect.networkRequest,
-    SystemInfoTool() || ReadHistoryTool() => ToolEffect.informationRead,
+    SystemInfoTool() ||
+    ReadHistoryTool() ||
+    DelegateTaskTool() => ToolEffect.informationRead,
     MemoryTool(:final write) =>
       write ? ToolEffect.stateWrite : ToolEffect.informationRead,
     WaitForUserTool() => ToolEffect.userHandoff,

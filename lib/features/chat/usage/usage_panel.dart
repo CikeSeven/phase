@@ -17,7 +17,9 @@ import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_cost.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/models/token_usage.dart';
+import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/provider_profile_repository.dart';
 
 String cacheRateLabel(double? rate) => rate == null
     ? '不适用'
@@ -38,6 +40,7 @@ String requestPurposeLabel(ModelRequestPurpose purpose) => switch (purpose) {
   ModelRequestPurpose.contextSummary => '历史摘要',
   ModelRequestPurpose.turnPrefixSummary => '任务前缀摘要',
   ModelRequestPurpose.conversationTitle => '会话标题',
+  ModelRequestPurpose.subagent => '子代理',
 };
 
 String requestStatusLabel(ModelRequestStatus status) => switch (status) {
@@ -160,23 +163,62 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
         tone: QiaoyuePillTone.warning,
       ),
       data: (all) {
-        final runId =
-            widget.runId ??
-            all.where((r) => r.isActual && r.runId != null).firstOrNull?.runId;
-        final session = _session || runId == null;
+        final runs =
+            ref.watch(conversationRunsProvider(widget.conversationId)).value ??
+            const [];
+        final parentByRunId = {
+          for (final run in runs)
+            if (run.parentRunId != null) run.id: run.parentRunId!,
+        };
+        String rootRunIdOf(String id) {
+          var current = id;
+          final visited = <String>{};
+          while (parentByRunId.containsKey(current) && visited.add(current)) {
+            current = parentByRunId[current]!;
+          }
+          return current;
+        }
+
+        final targetRootRunId = widget.runId != null
+            ? rootRunIdOf(widget.runId!)
+            : all
+                  .where((r) => r.isActual && r.runId != null)
+                  .map((r) => rootRunIdOf(r.runId!))
+                  .firstOrNull;
+        final session = _session || targetRootRunId == null;
         final visible = session
             ? all
-            : all.where((r) => r.runId == runId).toList();
+            : all
+                  .where(
+                    (r) =>
+                        r.runId != null &&
+                        rootRunIdOf(r.runId!) == targetRootRunId,
+                  )
+                  .toList();
         final totals = RequestUsageTotals(visible);
         final catalog =
             ref.watch(modelCatalogProvider).value ?? ModelCatalog.empty;
+        final loadedProfiles =
+            ref.watch(providerProfilesProvider).value ?? const [];
+        final mergedPresets = <String, String>{
+          for (final profile in loadedProfiles) profile.id: profile.presetId,
+          ...widget.presetIdByProfileId,
+        };
         final costTotals = summarizeRequestCosts(
           totals,
           catalog: catalog,
-          presetIdByProfileId: widget.presetIdByProfileId,
+          presetIdByProfileId: mergedPresets,
         );
         final summaryCount = totals.requests
-            .where((r) => r.purpose != ModelRequestPurpose.chat)
+            .where(
+              (r) =>
+                  r.purpose == ModelRequestPurpose.contextSummary ||
+                  r.purpose == ModelRequestPurpose.turnPrefixSummary ||
+                  r.purpose == ModelRequestPurpose.conversationTitle,
+            )
+            .length;
+        final subagentCount = totals.requests
+            .where((r) => r.purpose == ModelRequestPurpose.subagent)
             .length;
         final cacheCount = totals.cacheRequests.length;
         return Column(
@@ -189,13 +231,15 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
                 const (value: true, label: '整个会话'),
               ],
               onChanged: (value) {
-                if (!value && runId == null) return;
+                if (!value && targetRootRunId == null) return;
                 setState(() => _session = value);
               },
             ),
             const SizedBox(height: 12),
             Text(
-              '已报告用量 · ${totals.requestCount} 次实际请求（摘要/标题 $summaryCount 次）',
+              '已报告用量 · ${totals.requestCount} 次实际请求'
+              '（摘要/标题 $summaryCount 次'
+              '${subagentCount > 0 ? ' · 子代理 $subagentCount 次' : ''}）',
               style: TextStyle(
                 fontSize: 13.5,
                 height: 20 / 13.5,
@@ -301,6 +345,7 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
             const SizedBox(height: 10),
             for (final purpose in [
               ModelRequestPurpose.chat,
+              ModelRequestPurpose.subagent,
               ModelRequestPurpose.contextSummary,
               ModelRequestPurpose.turnPrefixSummary,
               ModelRequestPurpose.conversationTitle,

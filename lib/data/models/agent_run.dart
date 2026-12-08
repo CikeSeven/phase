@@ -293,6 +293,9 @@ class AgentRun {
     required this.configuration,
     required this.createdAt,
     this.assistantId,
+    this.parentRunId,
+    this.agentId,
+    this.parentToolCallId,
     this.currentMessageId,
     this.activeToolCallId,
     this.status = RunStatus.running,
@@ -309,6 +312,17 @@ class AgentRun {
   final String id;
   final String conversationId;
   final String? assistantId;
+
+  /// 子代理运行归属的父运行 ID；顶层主运行为 null。
+  final String? parentRunId;
+
+  /// 子代理档案 ID（如 explore / research / worker）；主运行为 null。
+  final String? agentId;
+
+  /// 触发该子运行的父工具调用 ID（`delegate_task` 记录 ID）。
+  final String? parentToolCallId;
+
+  bool get isChildRun => parentRunId != null;
 
   /// 触发该运行的用户消息。
   final String inputMessageId;
@@ -346,6 +360,9 @@ class AgentRun {
       id: id,
       conversationId: conversationId,
       assistantId: assistantId,
+      parentRunId: parentRunId,
+      agentId: agentId,
+      parentToolCallId: parentToolCallId,
       inputMessageId: inputMessageId,
       currentMessageId: currentMessageId ?? this.currentMessageId,
       activeToolCallId: clearActiveToolCall

@@ -197,6 +197,15 @@ class AgentRuns extends Table {
   TextColumn get conversationId =>
       text().references(Conversations, #id, onDelete: KeyAction.cascade)();
   TextColumn get assistantId => text().nullable()();
+
+  /// 子代理运行归属的父运行 ID；顶层主运行为 null。
+  TextColumn get parentRunId => text().nullable()();
+
+  /// 子代理档案标识（如 explore / research / worker）；主运行为 null。
+  TextColumn get agentId => text().nullable()();
+
+  /// 触发该子运行的父工具调用 ID（`delegate_task` 记录 ID），便于卡片实时关联。
+  TextColumn get parentToolCallId => text().nullable()();
   TextColumn get inputMessageId => text()();
   TextColumn get currentMessageId => text().nullable()();
   TextColumn get activeToolCallId => text().nullable()();
@@ -486,14 +495,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列。
   @override
-  int get schemaVersion => 19;
+  int get schemaVersion => 20;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 18 || to != 19) {
+      if (from < 10 || from > 19 || to != 20) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -611,11 +620,28 @@ class AppDatabase extends _$AppDatabase {
               await migrator.addColumn(models, models.extraBodyJson);
             }
           }
+          if (from < 20) {
+            final runCols = {
+              for (final row in await customSelect(
+                'PRAGMA table_info("agent_runs")',
+              ).get())
+                row.read<String>('name'),
+            };
+            if (!runCols.contains('parent_run_id')) {
+              await migrator.addColumn(agentRuns, agentRuns.parentRunId);
+            }
+            if (!runCols.contains('agent_id')) {
+              await migrator.addColumn(agentRuns, agentRuns.agentId);
+            }
+            if (!runCols.contains('parent_tool_call_id')) {
+              await migrator.addColumn(agentRuns, agentRuns.parentToolCallId);
+            }
+          }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 19 保数据升级已提交');
+      AppLogger.info('数据库 $from → 20 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );
@@ -709,6 +735,14 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_agent_runs_conversation '
       'ON agent_runs (conversation_id, status)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_agent_runs_parent '
+      'ON agent_runs (parent_run_id, created_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_agent_runs_parent_call '
+      'ON agent_runs (parent_tool_call_id)',
     );
   }
 

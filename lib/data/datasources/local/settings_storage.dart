@@ -10,6 +10,7 @@ import '../../models/mcp_server_profile.dart';
 import '../../models/permission_mode.dart';
 import '../../models/storage_mount.dart';
 import '../../models/media_generation.dart';
+import '../../models/model_routing.dart';
 import '../../models/video_generation.dart';
 import '../../models/web_search_settings.dart';
 import '../../models/tool_permission.dart';
@@ -26,6 +27,8 @@ class SettingsStorage {
   bool _writingPermissionRules = false;
   final _mediaGeneration = <MediaGenerationKind, MediaGenerationSettings?>{};
   final _writingMediaGeneration = <MediaGenerationKind>{};
+  ModelRoutingConfig? _modelRouting;
+  bool _writingModelRouting = false;
 
   List<ToolPermissionRule> readToolPermissionRules() {
     if (_permissionRules case final cached?) return cached;
@@ -152,6 +155,44 @@ class SettingsStorage {
       throw OperationFailure('${kind.label}设置保存失败');
     } finally {
       _writingMediaGeneration.remove(kind);
+    }
+  }
+
+  ModelRoutingConfig readModelRouting() =>
+      _modelRouting ??= _readModelRouting();
+
+  ModelRoutingConfig _readModelRouting() {
+    final value = _prefs.getString('model_routing_v1');
+    if (value == null) return const ModelRoutingConfig();
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is Map<String, dynamic>) {
+        return ModelRoutingConfig.fromJson(decoded);
+      }
+    } on Object {
+      // 损坏的路由配置回退为默认跟随主模型，不阻断启动或设置页。
+    }
+    return const ModelRoutingConfig();
+  }
+
+  Future<void> writeModelRouting(ModelRoutingConfig config) async {
+    if (_writingModelRouting) {
+      throw const OperationFailure('模型路由正在保存');
+    }
+    _writingModelRouting = true;
+    try {
+      final saved = await _prefs.setString(
+        'model_routing_v1',
+        jsonEncode(config.toJson()),
+      );
+      if (!saved) throw const StorageFailure('模型路由保存失败');
+      _modelRouting = config;
+    } on Failure {
+      rethrow;
+    } on Object {
+      throw const StorageFailure('模型路由保存失败');
+    } finally {
+      _writingModelRouting = false;
     }
   }
 

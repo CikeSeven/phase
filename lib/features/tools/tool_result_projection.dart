@@ -104,6 +104,8 @@ int _previewLimit(ToolCallRecord record) =>
     ? ToolOutputLimits.maxBytes + 2 * 1024
     : record.toolName == 'read_memory'
     ? 16 * 1024
+    : record.toolName == 'delegate_task'
+    ? 64 * 1024
     : record.channel == ExecutionChannel.accessibility ||
           applicationOperationTools.contains(record.toolName) ||
           record.toolName == 'list_apps'

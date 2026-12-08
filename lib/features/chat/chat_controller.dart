@@ -68,6 +68,9 @@ part 'chat_controller.g.dart';
     modelCatalog,
     chatRunFactory,
     chatToolRuntimeFactory,
+    chatContextCoordinator,
+    modelTurnRunnerFactory,
+    conversationTitleGenerator,
   ],
 )
 class ChatController extends _$ChatController {

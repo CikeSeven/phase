@@ -489,6 +489,10 @@ class ConversationRepository {
 
           String mappedMessage(String old) =>
               idMap[old] ?? (throw const OperationFailure('会话的运行消息引用不完整，无法复制'));
+          final childRunIds = {
+            for (final row in runRows)
+              if (row.parentRunId != null) row.id,
+          };
           for (final row in runRows) {
             final configuration = agentRunFromRow(row).configuration;
             final copiedConfiguration = configuration.toJson();
@@ -501,23 +505,41 @@ class ConversationRepository {
                 'kind': workspace.kind.name,
               };
             }
+            final isChild = row.parentRunId != null;
+            final newRunId = runIds[row.id]!;
             await _db
                 .into(_db.agentRuns)
                 .insert(
                   row
                       .toCompanion(false)
                       .copyWith(
-                        id: Value(runIds[row.id]!),
+                        id: Value(newRunId),
                         conversationId: Value(copy.id),
+                        parentRunId: Value(
+                          row.parentRunId == null
+                              ? null
+                              : runIds[row.parentRunId],
+                        ),
+                        parentToolCallId: Value(
+                          row.parentToolCallId == null
+                              ? null
+                              : callIds[row.parentToolCallId],
+                        ),
                         configurationJson: Value(
                           jsonEncode(copiedConfiguration),
                         ),
                         inputMessageId: Value(
-                          mappedMessage(row.inputMessageId),
+                          isChild
+                              ? (idMap[row.inputMessageId] ??
+                                    'subagent/$newRunId/input')
+                              : mappedMessage(row.inputMessageId),
                         ),
                         currentMessageId: Value(
                           row.currentMessageId == null
                               ? null
+                              : isChild
+                              ? (idMap[row.currentMessageId!] ??
+                                    'subagent/$newRunId/current')
                               : mappedMessage(row.currentMessageId!),
                         ),
                         activeToolCallId: Value(
@@ -569,6 +591,8 @@ class ConversationRepository {
           // 摘要是分支派生缓存，副本按新的消息身份重新构建；长期记忆不复制。
           for (final row in callRows) {
             final record = toolCallFromRow(row);
+            final isChildCall = childRunIds.contains(row.runId);
+            final newRunId = runIds[row.runId]!;
             await _db
                 .into(_db.toolCalls)
                 .insert(
@@ -590,13 +614,18 @@ class ConversationRepository {
                                         )),
                                 }),
                         ),
-                        runId: Value(runIds[row.runId]!),
+                        runId: Value(newRunId),
                         assistantMessageId: Value(
-                          mappedMessage(row.assistantMessageId),
+                          isChildCall
+                              ? (idMap[row.assistantMessageId] ??
+                                    'subagent/$newRunId/msg/${callIds[row.id]}')
+                              : mappedMessage(row.assistantMessageId),
                         ),
                         resultMessageId: Value(
                           row.resultMessageId == null
                               ? null
+                              : isChildCall
+                              ? idMap[row.resultMessageId!]
                               : mappedMessage(row.resultMessageId!),
                         ),
                         artifactsJson: Value(

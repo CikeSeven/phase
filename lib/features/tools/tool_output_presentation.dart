@@ -4,6 +4,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'subagent_tool_presentation.dart';
 
 /// 只解释已知内置工具的结果封装；原始记录与模型回填内容保持不变。
 String presentToolOutput(ToolCallRecord record, String result) {
@@ -95,6 +96,9 @@ String presentToolOutput(ToolCallRecord record, String result) {
         if (formatted != null) return formatted;
       case 'browser':
         final formatted = presentBrowserToolOutput(record, decoded);
+        if (formatted != null) return formatted;
+      case 'delegate_task':
+        final formatted = presentSubagentToolOutput(record, decoded);
         if (formatted != null) return formatted;
     }
   }

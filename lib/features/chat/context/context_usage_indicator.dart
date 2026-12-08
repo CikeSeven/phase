@@ -15,6 +15,7 @@ import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_cost.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/provider_profile_repository.dart';
 import '../chat_controller.dart';
 import '../model_selection.dart';
 import '../usage/usage_panel.dart';
@@ -352,7 +353,10 @@ class _ContextUsageDetails extends ConsumerWidget {
         catalog: catalog,
       ).contextWindow;
     }
+    final loadedProfiles =
+        ref.watch(providerProfilesProvider).value ?? const [];
     final presetMap = <String, String>{
+      for (final profile in loadedProfiles) profile.id: profile.presetId,
       if (selection != null) selection.profile.id: selection.profile.presetId,
     };
     final unavailable = failed ? '暂不可用' : '待估算';

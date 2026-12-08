@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../browser/browser_tool.dart';
 import '../tools/browser_tool_presentation.dart';
 import '../tools/extension_tool_presentation.dart';
+import '../tools/subagent_tool_presentation.dart';
 import 'streaming_tool_call.dart';
 
 /// 增量式工具 JSON 参数扫描器：在流式接收期间均摊 O(1) 提取展示所需的轻量信息。
@@ -40,6 +41,7 @@ class StreamingToolArgumentScanner {
   final StringBuffer _query = StringBuffer();
   final StringBuffer _relativePath = StringBuffer();
   final StringBuffer _firstQuery = StringBuffer();
+  final StringBuffer _profile = StringBuffer();
 
   int _contentLines = 0;
   int _contentChars = 0;
@@ -138,6 +140,7 @@ class StreamingToolArgumentScanner {
     final query = _normalizeSingleLine(_query);
     final relativePath = _normalizeSingleLine(_relativePath);
     final firstQuery = _normalizeSingleLine(_firstQuery);
+    final profile = _normalizeSingleLine(_profile);
     final skillTarget = name ?? skillId;
     return switch (toolName) {
       'write_file' || 'edit_file' || 'read_file' || 'list_files' => path,
@@ -182,6 +185,8 @@ class StreamingToolArgumentScanner {
         (null, final String t) => t,
         _ => null,
       },
+      'delegate_task' =>
+        profile == null ? null : subagentProfileShortLabel(profile),
       _ => null,
     };
   }
@@ -262,6 +267,7 @@ class StreamingToolArgumentScanner {
         'tool' => _TrackedField.tool,
         'query' => _TrackedField.query,
         'relativePath' => _TrackedField.relativePath,
+        'profile' => _TrackedField.profile,
         'content' => _TrackedField.content,
         'prompt' => _TrackedField.prompt,
         _ => _TrackedField.none,
@@ -409,6 +415,10 @@ class StreamingToolArgumentScanner {
         if (_firstQuery.length < _maxShortFieldChars) {
           _firstQuery.writeCharCode(codeUnit);
         }
+      case _TrackedField.profile:
+        if (_profile.length < 32) {
+          _profile.writeCharCode(codeUnit);
+        }
       case _TrackedField.content:
         if (_contentLines == 0) _contentLines = 1;
         if (codeUnit == 0x0A) _contentLines++;
@@ -492,6 +502,7 @@ enum _TrackedField {
   query,
   relativePath,
   firstQuery,
+  profile,
   content,
   prompt,
   editNewText,

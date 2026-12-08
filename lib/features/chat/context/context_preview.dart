@@ -23,6 +23,7 @@ part 'context_preview.g.dart';
     conversationPermissions,
     modelCatalog,
     WebSearchController,
+    chatContextCoordinator,
   ],
 )
 Future<ContextBuild?> contextPreview(Ref ref, String conversationId) async {

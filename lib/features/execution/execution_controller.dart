@@ -73,6 +73,8 @@ class ExecutionController extends _$ExecutionController {
       ref.mounted ? state.activity : const TaskActivity();
 
   final _stops = <String, void Function()>{};
+  final _parentRuns = <String, String>{};
+  final _childTaskTitles = <String, String>{};
   Timer? _expiry;
   final _nativeRuns = <String>{};
   final _deviceRuns = <String>{};
@@ -108,6 +110,22 @@ class ExecutionController extends _$ExecutionController {
       ? state.activities[runId] ?? const TaskActivity()
       : const TaskActivity();
 
+  bool isChildRun(String runId) => _parentRuns.containsKey(runId);
+
+  String? parentRunIdOf(String runId) => _parentRuns[runId];
+
+  String? childTaskTitleOf(String runId) => _childTaskTitles[runId];
+
+  /// 沿父子链找到根运行并停止，确保在子任务确认底板点「停止任务」时父子一并收口。
+  void stopRootRun(String runId) {
+    var root = runId;
+    final visited = <String>{};
+    while (_parentRuns.containsKey(root) && visited.add(root)) {
+      root = _parentRuns[root]!;
+    }
+    stopRun(root);
+  }
+
   @override
   ExecutionState build() {
     ref.onDispose(() {
@@ -130,6 +148,7 @@ class ExecutionController extends _$ExecutionController {
   void beginRun(
     String runId, {
     required void Function() stop,
+    String? parentRunId,
     ExecutionScope scope = const ExecutionScope(),
     bool? darkTheme,
     String? taskTitle,
@@ -140,6 +159,12 @@ class ExecutionController extends _$ExecutionController {
       throw const OperationFailure('此运行已注册');
     }
     _stops[runId] = stop;
+    if (parentRunId != null) {
+      _parentRuns[runId] = parentRunId;
+      if (taskTitle != null && taskTitle.trim().isNotEmpty) {
+        _childTaskTitles[runId] = panelSingleLine(taskTitle, limit: 80);
+      }
+    }
     _scopes[runId] = scope;
     if (onPanelMessage != null) _runMessageHandlers[runId] = onPanelMessage;
     _stoppedRuns.remove(runId);
@@ -169,7 +194,25 @@ class ExecutionController extends _$ExecutionController {
       throw const ExecutionFailure(ExecutionFailureCode.cancelled);
     }
     if (deviceTask && state.runId != null && state.runId != runId) {
-      throw const OperationFailure('其他会话正在操作设备，请等待其完成后重试');
+      final holder = state.runId!;
+      if (_parentRuns[runId] == holder) {
+        // 父运行在等待子代理期间让渡主屏设备队列，子运行结束后归还空闲槽位供父运行再申请。
+        final driver = ref.read(channelDriverProvider);
+        if (_nativeRuns.contains(holder)) {
+          await driver.endRun(holder);
+        }
+        _nativeRuns.remove(holder);
+        _deviceRuns.remove(holder);
+        if (_panelRunId == holder) {
+          _panelRunId = null;
+          _panelMessageHandler = null;
+        }
+        if (ref.mounted) {
+          state = state.copyWith(clearRunId: true);
+        }
+      } else {
+        throw const OperationFailure('其他会话正在操作设备，请等待其完成后重试');
+      }
     }
     if (_nativeRuns.contains(runId) &&
         (!deviceTask || _deviceRuns.contains(runId))) {
@@ -279,6 +322,8 @@ class ExecutionController extends _$ExecutionController {
       _continue!.complete(false);
     }
     _stops.remove(runId);
+    _parentRuns.remove(runId);
+    _childTaskTitles.remove(runId);
     _runMessageHandlers.remove(runId);
     _scopes.remove(runId);
     try {
@@ -416,6 +461,14 @@ class ExecutionController extends _$ExecutionController {
     _confirmationQueue.removeWhere(
       (entry) => entry.request.record.runId == runId,
     );
+    // 级联停止该父运行下的活跃子运行，确保子模型流、确认与原生动作同步取消。
+    final childIds = [
+      for (final entry in _parentRuns.entries)
+        if (entry.value == runId) entry.key,
+    ];
+    for (final childId in childIds) {
+      stopRun(childId);
+    }
     _stops[runId]?.call();
   }
 
