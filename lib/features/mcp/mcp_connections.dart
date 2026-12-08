@@ -5,6 +5,7 @@ import '../../data/models/mcp_server_profile.dart';
 import '../../data/repositories/workspace_repository.dart';
 import '../workspace/process_driver.dart';
 import 'mcp_client.dart';
+import 'mcp_sse_client.dart';
 import 'mcp_stdio_client.dart';
 
 part 'mcp_connections.g.dart';
@@ -57,8 +58,9 @@ class McpConnections {
     McpStdioLauncher? stdio,
   }) : _createClient =
            createClient ??
-           ((profile, bearer, headers) =>
-               McpHttpClient(profile, bearer: bearer, headers: headers)),
+           ((profile, bearer, headers) => profile.transport == McpTransport.sse
+               ? McpLegacySseClient(profile, bearer: bearer, headers: headers)
+               : McpHttpClient(profile, bearer: bearer, headers: headers)),
        _createStdioClient = createStdioClient ?? stdio?.create;
   final McpClient Function(McpServerProfile, String?, Map<String, String>)
   _createClient;

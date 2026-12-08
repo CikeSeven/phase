@@ -18,6 +18,7 @@ import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../data/models/mcp_capabilities.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/models/ubuntu_filesystem_layout.dart';
@@ -39,6 +40,8 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
   final _endpoint = TextEditingController();
   final _bearer = TextEditingController();
   final _headers = TextEditingController();
+  final _oauthClientId = TextEditingController();
+  final _oauthScopes = TextEditingController();
   final _executable = TextEditingController();
   final _arguments = TextEditingController();
   final _guestCwd = TextEditingController();
@@ -50,15 +53,16 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
   McpServerEntry? _entry;
   bool _loading = true;
   bool _enabled = true;
-  bool _requiresBearer = false;
+  McpAuthMode _authMode = McpAuthMode.none;
   bool _bearerVisible = false;
   McpTransport _transport = McpTransport.streamableHttp;
   bool _saving = false;
   bool _checking = false;
+  bool _authorizing = false;
   bool _dirty = false;
   String? _error;
   String? _notice;
-  bool get _busy => _saving || _checking;
+  bool get _busy => _saving || _checking || _authorizing;
 
   @override
   void initState() {
@@ -74,6 +78,8 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
       _endpoint,
       _bearer,
       _headers,
+      _oauthClientId,
+      _oauthScopes,
       _executable,
       _arguments,
       _guestCwd,
@@ -105,7 +111,9 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
           _name.text = entry.profile.name;
           _endpoint.text = entry.profile.endpoint;
           _enabled = entry.profile.enabled;
-          _requiresBearer = entry.profile.requiresBearer;
+          _authMode = entry.profile.authMode;
+          _oauthClientId.text = entry.profile.oauthClientId ?? '';
+          _oauthScopes.text = entry.profile.oauthScopes.join(' ');
           _transport = entry.profile.transport;
           final command = entry.profile.command;
           _executable.text = command?.executable ?? '';
@@ -160,13 +168,19 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
       _error = null;
     });
     try {
-      final http = _transport == McpTransport.streamableHttp;
-      final headers = http ? _jsonField(_headers, '请求头') : null;
-      final environment = http ? null : _jsonField(_environment, '环境变量');
+      final remoteHttp = _transport.isRemoteHttp;
+      final headers = remoteHttp ? _jsonField(_headers, '请求头') : null;
+      final environment = remoteHttp ? null : _jsonField(_environment, '环境变量');
       Map<String, String>? environmentSecrets;
-      if (!http && _environmentSecrets.text.trim().isNotEmpty) {
+      if (!remoteHttp && _environmentSecrets.text.trim().isNotEmpty) {
         environmentSecrets = _jsonField(_environmentSecrets, '敏感环境变量');
       }
+      final oauthScopes = _oauthScopes.text
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final oauthClientId = _oauthClientId.text.trim();
       final now = DateTime.now();
       await ref
           .read(mcpControllerProvider(_id).notifier)
@@ -174,9 +188,9 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
             McpServerProfile(
               id: _id,
               name: _name.text.trim(),
-              endpoint: http ? _endpoint.text.trim() : '',
+              endpoint: remoteHttp ? _endpoint.text.trim() : '',
               transport: _transport,
-              command: http
+              command: remoteHttp
                   ? null
                   : McpStdioCommand(
                       executable: _executable.text.trim(),
@@ -188,18 +202,34 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                           ? null
                           : _guestCwd.text.trim(),
                       environment: environment ?? const {},
+                      // 保留已保存的加密环境变量引用，编辑其余字段留空时不丢失。
+                      environmentSecretRefs:
+                          _entry?.profile.command?.environmentSecretRefs ??
+                          const {},
                     ),
               definitionRevision:
                   _entry?.profile.definitionRevision ?? generateId(),
               createdAt: _entry?.profile.createdAt ?? now,
               updatedAt: now,
               enabled: _enabled,
-              requiresBearer: http && _requiresBearer,
+              authMode: remoteHttp ? _authMode : McpAuthMode.none,
               credentialRef: _entry?.profile.credentialRef,
+              oauthClientId:
+                  remoteHttp &&
+                      _authMode == McpAuthMode.oauth &&
+                      oauthClientId.isNotEmpty
+                  ? oauthClientId
+                  : null,
+              oauthScopes: remoteHttp && _authMode == McpAuthMode.oauth
+                  ? oauthScopes
+                  : const [],
+              oauthCredentialRef: _entry?.profile.oauthCredentialRef,
               connectTimeoutSeconds: int.parse(_connectTimeout.text),
               callTimeoutSeconds: int.parse(_callTimeout.text),
             ),
-            bearer: http ? _bearer.text : null,
+            bearer: remoteHttp && _authMode == McpAuthMode.bearer
+                ? _bearer.text
+                : null,
             headers: headers,
             environmentSecrets: environmentSecrets,
           );
@@ -233,6 +263,48 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
       if (mounted) setState(() => _error = _message(error));
     } finally {
       if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _authorizeOAuth() async {
+    if (_busy || _dirty) return;
+    setState(() {
+      _authorizing = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await ref.read(mcpControllerProvider(_id).notifier).authorizeOAuth();
+      if (!mounted) return;
+      setState(() {
+        _entry = ref.read(mcpControllerProvider(_id)).value;
+        _notice = 'OAuth 2.1 授权已完成，可点击「检查连接与能力」刷新目录。';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _authorizing = false);
+    }
+  }
+
+  Future<void> _clearOAuth() async {
+    if (_busy) return;
+    setState(() {
+      _authorizing = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await ref.read(mcpControllerProvider(_id).notifier).clearOAuth();
+      if (!mounted) return;
+      setState(() {
+        _entry = ref.read(mcpControllerProvider(_id)).value;
+        _notice = '已清除保存的 OAuth 授权令牌。';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _authorizing = false);
     }
   }
 
@@ -373,6 +445,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                       value: _transport,
                       options: const [
                         (value: McpTransport.streamableHttp, label: 'HTTP'),
+                        (value: McpTransport.sse, label: 'SSE'),
                         (value: McpTransport.stdio, label: '本地 stdio'),
                       ],
                       onChanged: _busy || deleting
@@ -382,7 +455,16 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                               _dirty = true;
                             }),
                     ),
-                    if (_transport == McpTransport.stdio) ...[
+                    if (_transport == McpTransport.sse) ...[
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          '兼容旧版 MCP HTTP+SSE（2024-11-05）协议：建立 GET SSE 长连接接收 endpoint 后通过 POST 交换消息。',
+                          style: helperStyle,
+                        ),
+                      ),
+                    ] else if (_transport == McpTransport.stdio) ...[
                       const SizedBox(height: 8),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -410,7 +492,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                           : null,
                     ),
                     const SizedBox(height: 16),
-                    if (_transport == McpTransport.streamableHttp) ...[
+                    if (_transport.isRemoteHttp) ...[
                       const QiaoyueFieldLabel('服务地址', requiredField: true),
                       TextFormField(
                         key: const ValueKey('mcp-endpoint'),
@@ -419,8 +501,10 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         onChanged: _changed,
                         keyboardType: TextInputType.url,
                         style: monoStyle,
-                        decoration: const InputDecoration(
-                          hintText: 'https://example.com/mcp',
+                        decoration: InputDecoration(
+                          hintText: _transport == McpTransport.sse
+                              ? 'https://example.com/sse'
+                              : 'https://example.com/mcp',
                         ),
                         validator: (value) =>
                             value == null || value.trim().isEmpty
@@ -428,26 +512,22 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                             : null,
                       ),
                       const SizedBox(height: 16),
-                      QiaoyueGroupedCard(
-                        children: [
-                          QiaoyueSettingsRow(
-                            icon: LucideIcons.keyRound,
-                            title: 'Bearer 鉴权',
-                            subtitle: '请求时附加 Authorization 标头',
-                            showChevron: false,
-                            trailing: AppElasticSwitch(
-                              value: _requiresBearer,
-                              onChanged: _busy || deleting
-                                  ? null
-                                  : (value) => setState(() {
-                                      _requiresBearer = value;
-                                      _dirty = true;
-                                    }),
-                            ),
-                          ),
+                      const QiaoyueFieldLabel('鉴权方式'),
+                      QiaoyueSegmentedControl<McpAuthMode>(
+                        value: _authMode,
+                        options: const [
+                          (value: McpAuthMode.none, label: '无鉴权'),
+                          (value: McpAuthMode.bearer, label: 'Bearer'),
+                          (value: McpAuthMode.oauth, label: 'OAuth 2.1'),
                         ],
+                        onChanged: _busy || deleting
+                            ? null
+                            : (value) => setState(() {
+                                _authMode = value;
+                                _dirty = true;
+                              }),
                       ),
-                      if (_requiresBearer) ...[
+                      if (_authMode == McpAuthMode.bearer) ...[
                         const SizedBox(height: 16),
                         const QiaoyueFieldLabel('Bearer 凭据'),
                         TextFormField(
@@ -478,6 +558,98 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                             ),
                           ),
                         ),
+                      ] else if (_authMode == McpAuthMode.oauth) ...[
+                        const SizedBox(height: 16),
+                        const QiaoyueFieldLabel('OAuth Client ID（可选）'),
+                        TextFormField(
+                          key: const ValueKey('mcp-oauth-client-id'),
+                          controller: _oauthClientId,
+                          enabled: !_busy && !deleting,
+                          onChanged: _changed,
+                          style: monoStyle,
+                          decoration: const InputDecoration(
+                            hintText: '留空将通过 RFC 7591 自动动态注册',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const QiaoyueFieldLabel('OAuth Scopes（可选，空格分隔）'),
+                        TextFormField(
+                          key: const ValueKey('mcp-oauth-scopes'),
+                          controller: _oauthScopes,
+                          enabled: !_busy && !deleting,
+                          onChanged: _changed,
+                          style: monoStyle,
+                          decoration: const InputDecoration(
+                            hintText: '如：read write（留空自动采用服务端建议）',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        QiaoyueGroupedCard(
+                          children: [
+                            QiaoyueSettingsRow(
+                              icon: LucideIcons.shieldCheck,
+                              title: 'OAuth 2.1 授权状态',
+                              subtitle: _entry == null || _dirty
+                                  ? '先保存配置，再发起浏览器 PKCE 授权'
+                                  : (_entry!.profile.isOAuthAuthorized
+                                        ? '令牌已加密保存，过期时自动刷新'
+                                        : '尚未授权，点击下方按钮在系统浏览器完成登录'),
+                              showChevron: false,
+                              trailing: QiaoyueStatusPill(
+                                label: _entry?.profile.isOAuthAuthorized == true
+                                    ? '已授权'
+                                    : '未授权',
+                                tone: _entry?.profile.isOAuthAuthorized == true
+                                    ? QiaoyuePillTone.ready
+                                    : QiaoyuePillTone.neutral,
+                                showDot:
+                                    _entry?.profile.isOAuthAuthorized == true,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_entry != null) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.icon(
+                                style: AppControlStyle.inkPrimary(
+                                  context,
+                                  compact: true,
+                                ),
+                                onPressed: _busy || _dirty || deleting
+                                    ? null
+                                    : _authorizeOAuth,
+                                icon: _authorizing
+                                    ? const AppLoadingIndicator.small()
+                                    : const Icon(
+                                        LucideIcons.externalLink,
+                                        size: 15,
+                                      ),
+                                label: Text(
+                                  _authorizing
+                                      ? '等待浏览器授权…'
+                                      : (_entry!.profile.isOAuthAuthorized
+                                            ? '重新 OAuth 授权'
+                                            : '发起 OAuth 授权'),
+                                ),
+                              ),
+                              if (_entry!.profile.isOAuthAuthorized)
+                                OutlinedButton(
+                                  style: AppControlStyle.secondaryOutlined(
+                                    context,
+                                    compact: true,
+                                  ),
+                                  onPressed: _busy || deleting
+                                      ? null
+                                      : _clearOAuth,
+                                  child: const Text('清除授权'),
+                                ),
+                            ],
+                          ),
+                        ],
                       ],
                       const SizedBox(height: 16),
                       const QiaoyueFieldLabel('自定义请求头（JSON，可选）'),
@@ -488,7 +660,6 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         onChanged: _changed,
                         minLines: 1,
                         maxLines: 4,
-                        enableSuggestions: false,
                         autocorrect: false,
                         style: monoStyle,
                         decoration: const InputDecoration(
@@ -566,7 +737,6 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         onChanged: _changed,
                         minLines: 1,
                         maxLines: 4,
-                        enableSuggestions: false,
                         autocorrect: false,
                         style: monoStyle,
                         decoration: const InputDecoration(
@@ -684,7 +854,15 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         icon: LucideIcons.check,
                         title: '连接正常',
                         message: _entry?.protocolVersion != null
-                            ? 'MCP ${_entry!.protocolVersion} · 发现 ${_entry!.tools.length} 个工具'
+                            ? [
+                                'MCP ${_entry!.protocolVersion}',
+                                '${_entry!.tools.length} 个工具',
+                                if (_entry!.resources.isNotEmpty ||
+                                    _entry!.resourceTemplates.isNotEmpty)
+                                  '${_entry!.resources.length + _entry!.resourceTemplates.length} 项资源',
+                                if (_entry!.prompts.isNotEmpty)
+                                  '${_entry!.prompts.length} 个提示词',
+                              ].join(' · ')
                             : _notice,
                         tone: QiaoyuePillTone.ready,
                       ),
@@ -695,6 +873,18 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         protocolVersion: version,
                         tools: _entry!.tools,
                       ),
+                      if (_entry!.resources.isNotEmpty ||
+                          _entry!.resourceTemplates.isNotEmpty) ...[
+                        const SizedBox(height: 20),
+                        _McpResourceDirectory(
+                          resources: _entry!.resources,
+                          templates: _entry!.resourceTemplates,
+                        ),
+                      ],
+                      if (_entry!.prompts.isNotEmpty) ...[
+                        const SizedBox(height: 20),
+                        _McpPromptDirectory(prompts: _entry!.prompts),
+                      ],
                     ],
                     if (_entry != null) ...[
                       const SizedBox(height: 20),
@@ -719,9 +909,12 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                             children: [
                               for (final item in enabledList)
                                 Container(
-                                  height: 32,
+                                  constraints: const BoxConstraints(
+                                    minHeight: 32,
+                                  ),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
+                                    vertical: 5,
                                   ),
                                   decoration: BoxDecoration(
                                     color: qy.user,
@@ -737,12 +930,16 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                                         color: qy.ink,
                                       ),
                                       const SizedBox(width: 4),
-                                      Text(
-                                        item.name,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: qy.ink,
+                                      Flexible(
+                                        child: Text(
+                                          item.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: qy.ink,
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -873,6 +1070,88 @@ class _McpToolDirectory extends StatelessWidget {
                 ),
             ],
           ),
+      ],
+    );
+  }
+}
+
+class _McpResourceDirectory extends StatelessWidget {
+  const _McpResourceDirectory({
+    required this.resources,
+    required this.templates,
+  });
+
+  final List<McpResource> resources;
+  final List<McpResourceTemplate> templates;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = resources.length + templates.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        QiaoyueSectionHeader(title: '资源与模板 · $total'),
+        const SizedBox(height: 8),
+        QiaoyueGroupedCard(
+          children: [
+            for (final resource in resources)
+              QiaoyueSettingsRow(
+                icon: LucideIcons.database,
+                title: resource.displayName,
+                subtitle: [
+                  resource.uri,
+                  if (resource.mimeType != null) resource.mimeType!,
+                ].join(' · '),
+                showChevron: false,
+              ),
+            for (final template in templates)
+              QiaoyueSettingsRow(
+                icon: LucideIcons.fileCode,
+                title: template.displayName,
+                subtitle: template.uriTemplate,
+                showChevron: false,
+                trailing: const QiaoyueStatusPill(
+                  label: '模板',
+                  tone: QiaoyuePillTone.neutral,
+                  showDot: false,
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _McpPromptDirectory extends StatelessWidget {
+  const _McpPromptDirectory({required this.prompts});
+
+  final List<McpPrompt> prompts;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        QiaoyueSectionHeader(title: '提示词模板 · ${prompts.length}'),
+        const SizedBox(height: 8),
+        QiaoyueGroupedCard(
+          children: [
+            for (final prompt in prompts)
+              QiaoyueSettingsRow(
+                icon: LucideIcons.messageSquareCode,
+                title: prompt.displayName,
+                subtitle: [
+                  if (prompt.arguments.isNotEmpty)
+                    '参数：${prompt.arguments.map((a) => a.required ? '${a.name}*' : a.name).join(', ')}',
+                  if (prompt.description != null &&
+                      prompt.description!.trim().isNotEmpty)
+                    prompt.description!.trim(),
+                ].join(' · '),
+                showChevron: false,
+              ),
+          ],
+        ),
       ],
     );
   }

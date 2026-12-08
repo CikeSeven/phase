@@ -63,6 +63,28 @@ class McpController extends _$McpController {
 
   void cancelCheck() => _cancellation?.cancel();
 
+  Future<void> authorizeOAuth() => _operate(() async {
+    final service = await ref.read(mcpManagementServiceProvider.future);
+    final cancellation = RunCancellation();
+    _cancellation = cancellation;
+    try {
+      await service.authorizeOAuth(id, cancellation);
+      final repository = await ref.read(mcpServerRepositoryProvider.future);
+      final current = await repository.get(id);
+      if (ref.mounted) state = AsyncData(current);
+    } finally {
+      _cancellation = null;
+    }
+  });
+
+  Future<void> clearOAuth() => _operate(() async {
+    final service = await ref.read(mcpManagementServiceProvider.future);
+    await service.clearOAuth(id);
+    final repository = await ref.read(mcpServerRepositoryProvider.future);
+    final current = await repository.get(id);
+    if (ref.mounted) state = AsyncData(current);
+  });
+
   Future<void> delete() => _operate(() async {
     final service = await ref.read(mcpManagementServiceProvider.future);
     try {

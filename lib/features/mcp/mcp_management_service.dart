@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../data/models/mcp_capabilities.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/assistant_repository.dart';
@@ -12,6 +13,7 @@ import '../tools/tool.dart';
 import 'mcp_client.dart';
 import 'mcp_config_import.dart';
 import 'mcp_connections.dart';
+import 'mcp_oauth.dart';
 import 'mcp_secret_request.dart';
 import 'mcp_stdio_client.dart';
 
@@ -25,6 +27,9 @@ class McpTestResult {
     required this.serverName,
     this.protocolVersion,
     this.tools = const [],
+    this.resources = const [],
+    this.resourceTemplates = const [],
+    this.prompts = const [],
     this.errorCode,
     this.errorMessage,
     this.stderrTail,
@@ -37,6 +42,9 @@ class McpTestResult {
   final String serverName;
   final String? protocolVersion;
   final List<ToolSnapshot> tools;
+  final List<McpResource> resources;
+  final List<McpResourceTemplate> resourceTemplates;
+  final List<McpPrompt> prompts;
   final String? errorCode;
   final String? errorMessage;
   final String? stderrTail;
@@ -50,6 +58,10 @@ class McpTestResult {
     if (protocolVersion != null) 'protocolVersion': protocolVersion,
     'toolCount': tools.length,
     'tools': [for (final t in tools.take(100)) t.source.originalName],
+    if (resources.isNotEmpty) 'resourceCount': resources.length,
+    if (resourceTemplates.isNotEmpty)
+      'resourceTemplateCount': resourceTemplates.length,
+    if (prompts.isNotEmpty) 'promptCount': prompts.length,
     if (!ok && errorCode != null) 'errorCode': errorCode,
     if (!ok && errorMessage != null) 'error': errorMessage,
     if (stderrTail != null && stderrTail!.isNotEmpty) 'stderr': stderrTail,
@@ -94,12 +106,14 @@ class McpManagementService {
     required this.assistants,
     required this.connections,
     this.loadWorkspaces,
-  });
+    McpOAuthManager? oauth,
+  }) : _oauth = oauth ?? McpOAuthManager();
 
   final McpServerRepository repository;
   final AssistantRepository assistants;
   final McpConnections connections;
   final Future<WorkspaceRepository> Function()? loadWorkspaces;
+  final McpOAuthManager _oauth;
 
   Future<void> _tail = Future.value();
 
@@ -140,10 +154,13 @@ class McpManagementService {
       'transport': p.transport.name,
       'enabled': p.enabled,
       'boundToAssistant': ?boundToAssistant,
-      if (p.transport == McpTransport.streamableHttp) ...{
+      if (p.transport.isRemoteHttp) ...{
         'endpoint': redactedMcpEndpoint(p.endpoint),
+        'authMode': p.authMode.name,
         'requiresBearer': p.requiresBearer,
         'bearerConfigured': p.credentialRef != null,
+        if (p.authMode == McpAuthMode.oauth)
+          'oauthAuthorized': p.isOAuthAuthorized,
         'configuredHeaderKeys': p.headerRefs.keys.toList()..sort(),
       } else if (cmd != null) ...{
         'command': cmd.executable,
@@ -157,6 +174,8 @@ class McpManagementService {
         'protocolVersion': entry.protocolVersion,
       'toolCount': entry.tools.length,
       'tools': [for (final t in entry.tools.take(100)) t.source.originalName],
+      if (entry.resources.isNotEmpty) 'resourceCount': entry.resources.length,
+      if (entry.prompts.isNotEmpty) 'promptCount': entry.prompts.length,
     };
   }
 
@@ -181,6 +200,7 @@ class McpManagementService {
         if (refreshed != null) {
           effectiveDraft = draft.copyWith(
             clearCredentialRef: true,
+            clearOAuthCredentialRef: true,
             credentialRefs: const [],
             headerRefs: const {},
             command: draft.command?.withSecretRefs(const {}),
@@ -220,10 +240,15 @@ class McpManagementService {
     final profile = entry.profile;
     McpClient? client;
     try {
-      final bearer = profile.transport == McpTransport.streamableHttp
-          ? await repository.readBearer(profile)
-          : null;
-      final headers = profile.transport == McpTransport.streamableHttp
+      String? bearer;
+      if (profile.transport.isRemoteHttp) {
+        if (profile.authMode == McpAuthMode.oauth) {
+          bearer = await _oauth.resolveValidAccessToken(profile, repository);
+        } else if (profile.requiresBearer) {
+          bearer = await repository.readBearer(profile);
+        }
+      }
+      final headers = profile.transport.isRemoteHttp
           ? await repository.readHeaders(profile)
           : const <String, String>{};
       final secrets = profile.command == null
@@ -236,17 +261,26 @@ class McpManagementService {
         headers: headers,
         environment: {...?profile.command?.environment, ...secrets},
       );
-      final tools = await client.connect(cancellation);
+      final catalog = await client.connectCatalog(cancellation);
       cancellation.throwIfCancelled();
-      final protocolVersion =
-          client.protocolVersion ?? McpClient.supportedVersions.first;
-      await repository.saveCatalog(profile, tools, protocolVersion);
+      await repository.saveCatalog(
+        profile,
+        catalog.tools,
+        catalog.protocolVersion,
+        capabilities: catalog.capabilities,
+        resources: catalog.resources,
+        resourceTemplates: catalog.resourceTemplates,
+        prompts: catalog.prompts,
+      );
       return McpTestResult(
         ok: true,
         serverId: profile.id,
         serverName: profile.name,
-        protocolVersion: protocolVersion,
-        tools: tools,
+        protocolVersion: catalog.protocolVersion,
+        tools: catalog.tools,
+        resources: catalog.resources,
+        resourceTemplates: catalog.resourceTemplates,
+        prompts: catalog.prompts,
       );
     } on ToolCancelled {
       rethrow;
@@ -256,6 +290,7 @@ class McpManagementService {
           failure is McpFailure &&
           (failure.code == 'authentication' ||
               failure.code == 'unauthorized' ||
+              failure.code == 'oauthRequired' ||
               failure.userMessage.contains('401') ||
               failure.userMessage.contains('403') ||
               failure.userMessage.contains('凭据') ||
@@ -414,6 +449,76 @@ class McpManagementService {
     await repository.delete(id);
   });
 
+  /// 对支持 OAuth 2.1 的远程 MCP 服务执行交互式授权并保存加密令牌。
+  Future<McpServerProfile> authorizeOAuth(
+    String id,
+    RunCancellation cancellation,
+  ) => _exclusive(() async {
+    final entry = await repository.get(id);
+    if (entry == null || entry.profile.deleting) {
+      throw const OperationFailure('MCP 服务不存在');
+    }
+    if (!entry.profile.transport.isRemoteHttp) {
+      throw const OperationFailure('仅远程 HTTP/SSE MCP 服务支持 OAuth 2.1 授权');
+    }
+    final updated = await _oauth.authorize(
+      entry.profile,
+      repository,
+      cancellation: cancellation,
+    );
+    await connections.closeServer(id);
+    return updated;
+  });
+
+  /// 清除指定 MCP 服务已保存的 OAuth 2.1 令牌。
+  Future<void> clearOAuth(String id) => _exclusive(() async {
+    await connections.closeServer(id);
+    await repository.clearOAuthBundle(id);
+  });
+
+  /// 面向界面（如聊天输入框 Prompt 选择器）连接指定 MCP 服务并渲染提示词模板。
+  Future<McpPromptResult> fetchPrompt(
+    String serverId,
+    String promptName,
+    Map<String, String> arguments,
+    RunCancellation cancellation,
+  ) async {
+    final entry = await repository.get(serverId);
+    if (entry == null || entry.profile.deleting || !entry.profile.enabled) {
+      throw const OperationFailure('MCP 服务不可用或已禁用');
+    }
+    final profile = entry.profile;
+    McpClient? client;
+    try {
+      String? bearer;
+      if (profile.transport.isRemoteHttp) {
+        if (profile.authMode == McpAuthMode.oauth) {
+          bearer = await _oauth.resolveValidAccessToken(profile, repository);
+        } else if (profile.requiresBearer) {
+          bearer = await repository.readBearer(profile);
+        }
+      }
+      final headers = profile.transport.isRemoteHttp
+          ? await repository.readHeaders(profile)
+          : const <String, String>{};
+      final secrets = profile.command == null
+          ? const <String, String>{}
+          : await repository.readEnvironmentSecrets(profile);
+      client = await connections.create(
+        profile,
+        bearer: bearer,
+        headers: headers,
+        environment: {...?profile.command?.environment, ...secrets},
+      );
+      await client.connectCatalog(cancellation);
+      return await client.getPrompt(promptName, arguments, cancellation);
+    } finally {
+      if (client != null) {
+        await connections.release(client);
+      }
+    }
+  }
+
   Future<void> _setAssistantBindingLocked(
     String assistantId,
     String serverId,
@@ -436,7 +541,7 @@ class McpManagementService {
 
   bool _destinationChanged(McpServerProfile old, McpServerProfile next) {
     if (old.transport != next.transport) return true;
-    if (old.transport == McpTransport.streamableHttp) {
+    if (old.transport.isRemoteHttp) {
       return old.endpoint != next.endpoint;
     }
     final oldCmd = old.command;

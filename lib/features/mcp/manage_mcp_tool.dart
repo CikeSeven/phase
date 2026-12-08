@@ -78,8 +78,9 @@ class ManageMcpTool extends Tool {
       'name': {'type': 'string', 'description': '服务名称（add 必填，update 可选重命名）'},
       'transport': {
         'type': 'string',
-        'enum': ['streamableHttp', 'stdio'],
-        'description': '传输方式；传 url 默认 streamableHttp，传 command 默认 stdio',
+        'enum': ['streamableHttp', 'sse', 'stdio'],
+        'description':
+            '传输方式；传 url 默认 streamableHttp，支持旧版 sse，传 command 默认 stdio',
       },
       'url': {
         'type': 'string',
@@ -258,6 +259,7 @@ class ManageMcpTool extends Tool {
     final rawTransport = arguments['transport'] as String?;
     final transport = switch (rawTransport) {
       'stdio' => McpTransport.stdio,
+      'sse' => McpTransport.sse,
       'streamableHttp' => McpTransport.streamableHttp,
       _ =>
         (rawCmd != null && rawCmd.isNotEmpty)
@@ -266,12 +268,11 @@ class ManageMcpTool extends Tool {
     };
     final now = DateTime.now();
     final requiresBearer =
-        transport == McpTransport.streamableHttp &&
-        arguments['requiresBearer'] == true;
+        transport.isRemoteHttp && arguments['requiresBearer'] == true;
     final profile = McpServerProfile(
       id: generateId(),
       name: name,
-      endpoint: transport == McpTransport.streamableHttp ? (rawUrl ?? '') : '',
+      endpoint: transport.isRemoteHttp ? (rawUrl ?? '') : '',
       transport: transport,
       command: transport == McpTransport.stdio
           ? McpStdioCommand(
@@ -387,7 +388,7 @@ class ManageMcpTool extends Tool {
 
     final updatedProfile = old.copyWith(
       name: nextName != null && nextName.isNotEmpty ? nextName : old.name,
-      endpoint: old.transport == McpTransport.streamableHttp
+      endpoint: old.transport.isRemoteHttp
           ? (nextUrl != null && nextUrl.isNotEmpty ? nextUrl : old.endpoint)
           : '',
       command: old.transport == McpTransport.stdio
@@ -403,7 +404,7 @@ class ManageMcpTool extends Tool {
             )
           : null,
       enabled: arguments['enabled'] as bool? ?? old.enabled,
-      requiresBearer: old.transport == McpTransport.streamableHttp
+      requiresBearer: old.transport.isRemoteHttp
           ? (nextRequiresBearer ?? old.requiresBearer)
           : false,
       connectTimeoutSeconds:
@@ -670,7 +671,7 @@ class ManageMcpTool extends Tool {
       profile,
       includeBearer:
           arguments['requiresBearer'] == true ||
-          (profile.transport == McpTransport.streamableHttp &&
+          (profile.transport.isRemoteHttp &&
               _stringList(arguments['secretHeaderKeys']).isEmpty &&
               _stringList(arguments['secretEnvKeys']).isEmpty),
       headerKeys: _stringList(arguments['secretHeaderKeys']),
@@ -725,7 +726,7 @@ class ManageMcpTool extends Tool {
     required List<String> envKeys,
   }) {
     final fields = <McpSecretField>[];
-    if (includeBearer && profile.transport == McpTransport.streamableHttp) {
+    if (includeBearer && profile.transport.isRemoteHttp) {
       fields.add(
         McpSecretField(
           kind: McpSecretFieldKind.bearer,
@@ -737,7 +738,7 @@ class ManageMcpTool extends Tool {
       );
     }
     for (final key in headerKeys) {
-      if (profile.transport != McpTransport.streamableHttp) continue;
+      if (!profile.transport.isRemoteHttp) continue;
       fields.add(
         McpSecretField(
           kind: McpSecretFieldKind.header,

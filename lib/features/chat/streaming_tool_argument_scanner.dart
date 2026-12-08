@@ -185,6 +185,14 @@ class StreamingToolArgumentScanner {
         (null, final String t) => t,
         _ => null,
       },
+      'mcp_resource' => _formatStreamingActionTarget(
+        action == 'read' ? '读取资源' : (action == 'list' ? '列出资源' : null),
+        server ?? path,
+      ),
+      'mcp_prompt' => _formatStreamingActionTarget(
+        action == 'get' ? '获取提示词' : (action == 'list' ? '列出提示词' : null),
+        name ?? server,
+      ),
       'delegate_task' =>
         profile == null ? null : subagentProfileShortLabel(profile),
       _ => null,

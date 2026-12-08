@@ -27,8 +27,10 @@ import '../../../data/models/conversation.dart';
 import '../../../data/models/conversation_search_result.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/repositories/conversation_repository.dart';
+import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../browser/workbench/workbench_drawer_overlay.dart';
+import '../browser/workbench/workbench_models.dart';
 import '../browser/workbench/workbench_panel.dart';
 import '../execution/execution_controller.dart';
 import '../projects/project_navigation.dart';
@@ -1351,12 +1353,37 @@ class _WorkbenchTopBarButton extends ConsumerWidget {
         );
       }),
     );
+    final workbenchTabs = ref.watch(
+      workbenchControllerProvider.select((map) => map[ownerId]?.tabs),
+    );
     final externalAwaiting = ref.watch(
-      executionControllerProvider.select((e) => e.userAction != null),
+      executionControllerProvider.select((e) {
+        final action = e.userAction;
+        if (action == null) return false;
+        return action.conversationId == null ||
+            action.conversationId == ownerId;
+      }),
+    );
+    final sideAskStreaming = ref.watch(
+      sideAskControllerProvider.select(
+        (m) =>
+            workbenchTabs != null &&
+            workbenchTabs.any(
+              (t) =>
+                  t.kind == WorkbenchTabKind.sideAsk &&
+                  t.sideAskThreadId != null &&
+                  m.containsKey(t.sideAskThreadId),
+            ),
+      ),
     );
     final awaiting = status.awaiting || externalAwaiting;
-    final showBadge = status.acting || awaiting;
-    final label = awaiting ? '工作台，等你操作' : (status.acting ? '工作台，相月操作中' : '工作台');
+    final active = status.acting || sideAskStreaming;
+    final showBadge = active || awaiting;
+    final label = awaiting
+        ? '工作台，等你操作'
+        : (status.acting
+              ? '工作台，相月操作中'
+              : (sideAskStreaming ? '工作台，侧问生成中' : '工作台'));
 
     return Semantics(
       button: true,

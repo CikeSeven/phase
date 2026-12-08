@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/error/failure.dart';
+import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../tools/tool.dart';
@@ -11,12 +12,14 @@ class McpTool extends Tool {
   McpTool({
     required this.definition,
     required this.serverName,
+    this.transport = McpTransport.streamableHttp,
     this.invoke,
     this.supportsImages = false,
   });
 
   final ToolSnapshot definition;
   final String serverName;
+  final McpTransport transport;
   final bool supportsImages;
   final Future<Map<String, dynamic>> Function(
     Map<String, dynamic>,
@@ -36,7 +39,9 @@ class McpTool extends Tool {
   @override
   ToolSnapshot get snapshot => definition;
   @override
-  Set<String> get requiredCapabilities => const {'network'};
+  Set<String> get requiredCapabilities => transport == McpTransport.stdio
+      ? const {'linux_process'}
+      : const {'network'};
   @override
   ToolPolicy get defaultPolicy => ToolPolicy.ask;
   @override
@@ -118,6 +123,34 @@ class McpTool extends Tool {
           );
           artifacts.add(artifact.id);
           text.add('图片：${artifact.name}（附件 ${artifact.id}）');
+        case 'resource':
+          final resource = block['resource'];
+          if (resource is! Map<String, dynamic>) {
+            throw const McpFailure('invalidContent', 'MCP 嵌入式资源格式无效');
+          }
+          final uri = resource['uri'] as String? ?? '';
+          final mime = resource['mimeType'] as String?;
+          if (resource['text'] case final String resText) {
+            final header = uri.isEmpty ? '' : '[资源 $uri]\n';
+            text.add('$header$resText');
+          } else if (resource['blob'] case final String blob) {
+            final List<int> bytes;
+            try {
+              bytes = base64Decode(blob);
+            } on FormatException {
+              throw const McpFailure('invalidContent', 'MCP 嵌入式资源编码无效');
+            }
+            final artifact = await context.storage.registerBytes(
+              conversationId: context.conversationId,
+              name: 'mcp-res-${context.toolCallId}-${artifacts.length}.bin',
+              mimeType: mime ?? 'application/octet-stream',
+              bytes: bytes,
+            );
+            artifacts.add(artifact.id);
+            text.add('嵌入式资源：$uri（${bytes.length} B，附件 ${artifact.id}）');
+          } else {
+            text.add('嵌入式资源：$uri');
+          }
         case 'resource_link':
           text.add('资源链接（未下载）：${jsonEncode(block)}');
         default:

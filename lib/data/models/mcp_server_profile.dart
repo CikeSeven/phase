@@ -1,8 +1,23 @@
 import '../../core/error/failure.dart';
+import 'mcp_capabilities.dart';
 import 'tool_source.dart';
 
-/// E1 开放 Streamable HTTP；E4 在原始进程管道上开放本地 stdio。
-enum McpTransport { streamableHttp, stdio }
+/// 支持 Streamable HTTP（2025-03-26+）、旧版 HTTP+SSE（2024-11-05）与本地 stdio。
+enum McpTransport { streamableHttp, sse, stdio }
+
+extension McpTransportInfo on McpTransport {
+  bool get isRemoteHttp =>
+      this == McpTransport.streamableHttp || this == McpTransport.sse;
+
+  String get shortLabel => switch (this) {
+    McpTransport.streamableHttp => 'HTTP',
+    McpTransport.sse => 'SSE',
+    McpTransport.stdio => 'stdio',
+  };
+}
+
+/// 远程 MCP 服务鉴权方式。
+enum McpAuthMode { none, bearer, oauth }
 
 /// MCP 工具向模型暴露的方式：智能按数量切换、始终直连展开或始终按需代理。
 enum McpToolExposureMode { auto, direct, proxy }
@@ -117,14 +132,22 @@ class McpServerProfile {
     this.transport = McpTransport.streamableHttp,
     this.command,
     this.enabled = true,
-    this.requiresBearer = false,
+    bool requiresBearer = false,
+    McpAuthMode? authMode,
     this.credentialRef,
     this.credentialRefs = const [],
     this.headerRefs = const {},
+    this.oauthClientId,
+    this.oauthScopes = const [],
+    this.oauthCredentialRef,
     this.connectTimeoutSeconds = 15,
     this.callTimeoutSeconds = 60,
     this.deleting = false,
-  });
+  }) : authMode =
+           authMode ?? (requiresBearer ? McpAuthMode.bearer : McpAuthMode.none),
+       requiresBearer = authMode != null
+           ? authMode == McpAuthMode.bearer
+           : requiresBearer;
 
   final String id;
   final String name;
@@ -137,13 +160,28 @@ class McpServerProfile {
   final DateTime createdAt;
   final DateTime updatedAt;
   final bool enabled;
+  final McpAuthMode authMode;
   final bool requiresBearer;
   final String? credentialRef;
   final List<String> credentialRefs;
   final Map<String, String> headerRefs;
+
+  /// 可选预注册 OAuth Client ID；为空时在授权流程中自动走 RFC 7591 动态注册。
+  final String? oauthClientId;
+
+  /// 可选 OAuth Scope 列表。
+  final List<String> oauthScopes;
+
+  /// `SecureKeyStorage` 中保存 OAuth Token 集合的引用键（不存明文）。
+  final String? oauthCredentialRef;
   final int connectTimeoutSeconds;
   final int callTimeoutSeconds;
   final bool deleting;
+
+  bool get isOAuthAuthorized =>
+      authMode == McpAuthMode.oauth &&
+      oauthCredentialRef != null &&
+      oauthCredentialRef!.isNotEmpty;
 
   void validate() {
     if (name.trim().isEmpty || name.length > 100) {
@@ -155,7 +193,7 @@ class McpServerProfile {
         callTimeoutSeconds > 300) {
       throw const OperationFailure('连接超时应为 1–120 秒，调用超时应为 1–300 秒');
     }
-    if (transport == McpTransport.streamableHttp) {
+    if (transport.isRemoteHttp) {
       final uri = Uri.tryParse(endpoint);
       if (uri == null ||
           !['http', 'https'].contains(uri.scheme) ||
@@ -213,39 +251,65 @@ class McpServerProfile {
   McpServerProfile copyWith({
     String? name,
     String? endpoint,
+    McpTransport? transport,
     McpStdioCommand? command,
     bool dropCommand = false,
     String? definitionRevision,
     DateTime? updatedAt,
     bool? enabled,
+    McpAuthMode? authMode,
     bool? requiresBearer,
     String? credentialRef,
     bool clearCredentialRef = false,
     List<String>? credentialRefs,
     Map<String, String>? headerRefs,
+    String? oauthClientId,
+    bool clearOAuthClientId = false,
+    List<String>? oauthScopes,
+    String? oauthCredentialRef,
+    bool clearOAuthCredentialRef = false,
     int? connectTimeoutSeconds,
     int? callTimeoutSeconds,
     bool? deleting,
-  }) => McpServerProfile(
-    id: id,
-    name: name ?? this.name,
-    endpoint: endpoint ?? this.endpoint,
-    transport: transport,
-    command: dropCommand ? null : (command ?? this.command),
-    definitionRevision: definitionRevision ?? this.definitionRevision,
-    createdAt: createdAt,
-    updatedAt: updatedAt ?? this.updatedAt,
-    enabled: enabled ?? this.enabled,
-    requiresBearer: requiresBearer ?? this.requiresBearer,
-    credentialRef: clearCredentialRef
-        ? null
-        : (credentialRef ?? this.credentialRef),
-    credentialRefs: credentialRefs ?? this.credentialRefs,
-    headerRefs: headerRefs ?? this.headerRefs,
-    connectTimeoutSeconds: connectTimeoutSeconds ?? this.connectTimeoutSeconds,
-    callTimeoutSeconds: callTimeoutSeconds ?? this.callTimeoutSeconds,
-    deleting: deleting ?? this.deleting,
-  );
+  }) {
+    final resolvedAuthMode =
+        authMode ??
+        (requiresBearer != null
+            ? (requiresBearer
+                  ? McpAuthMode.bearer
+                  : (this.authMode == McpAuthMode.bearer
+                        ? McpAuthMode.none
+                        : this.authMode))
+            : this.authMode);
+    return McpServerProfile(
+      id: id,
+      name: name ?? this.name,
+      endpoint: endpoint ?? this.endpoint,
+      transport: transport ?? this.transport,
+      command: dropCommand ? null : (command ?? this.command),
+      definitionRevision: definitionRevision ?? this.definitionRevision,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      enabled: enabled ?? this.enabled,
+      authMode: resolvedAuthMode,
+      credentialRef: clearCredentialRef
+          ? null
+          : (credentialRef ?? this.credentialRef),
+      credentialRefs: credentialRefs ?? this.credentialRefs,
+      headerRefs: headerRefs ?? this.headerRefs,
+      oauthClientId: clearOAuthClientId
+          ? null
+          : (oauthClientId ?? this.oauthClientId),
+      oauthScopes: oauthScopes ?? this.oauthScopes,
+      oauthCredentialRef: clearOAuthCredentialRef
+          ? null
+          : (oauthCredentialRef ?? this.oauthCredentialRef),
+      connectTimeoutSeconds:
+          connectTimeoutSeconds ?? this.connectTimeoutSeconds,
+      callTimeoutSeconds: callTimeoutSeconds ?? this.callTimeoutSeconds,
+      deleting: deleting ?? this.deleting,
+    );
+  }
 
   Map<String, dynamic> toJson() {
     final command = this.command;
@@ -259,10 +323,14 @@ class McpServerProfile {
       'createdAt': createdAt.toIso8601String(),
       'updatedAt': updatedAt.toIso8601String(),
       'enabled': enabled,
+      'authMode': authMode.name,
       'requiresBearer': requiresBearer,
       'credentialRef': credentialRef,
       'credentialRefs': credentialRefs,
       'headerRefs': headerRefs,
+      if (oauthClientId != null) 'oauthClientId': oauthClientId,
+      if (oauthScopes.isNotEmpty) 'oauthScopes': oauthScopes,
+      if (oauthCredentialRef != null) 'oauthCredentialRef': oauthCredentialRef,
       'connectTimeoutSeconds': connectTimeoutSeconds,
       'callTimeoutSeconds': callTimeoutSeconds,
       'deleting': deleting,
@@ -271,6 +339,11 @@ class McpServerProfile {
 
   factory McpServerProfile.fromJson(Map<String, dynamic> json) {
     final transport = McpServerProfile._transport(json['transport'] as String?);
+    final requiresBearer = json['requiresBearer'] as bool? ?? false;
+    final authMode = McpServerProfile._authMode(
+      json['authMode'] as String?,
+      requiresBearer: requiresBearer,
+    );
     return McpServerProfile(
       id: json['id'] as String,
       name: json['name'] as String,
@@ -283,7 +356,7 @@ class McpServerProfile {
       createdAt: DateTime.parse(json['createdAt'] as String),
       updatedAt: DateTime.parse(json['updatedAt'] as String),
       enabled: json['enabled'] as bool,
-      requiresBearer: json['requiresBearer'] as bool,
+      authMode: authMode,
       credentialRef: json['credentialRef'] as String?,
       credentialRefs: List<String>.unmodifiable(
         (json['credentialRefs'] as List).cast<String>(),
@@ -291,6 +364,11 @@ class McpServerProfile {
       headerRefs: Map<String, String>.unmodifiable(
         (json['headerRefs'] as Map).cast<String, String>(),
       ),
+      oauthClientId: json['oauthClientId'] as String?,
+      oauthScopes: List<String>.unmodifiable(
+        (json['oauthScopes'] as List? ?? const []).cast<String>(),
+      ),
+      oauthCredentialRef: json['oauthCredentialRef'] as String?,
       connectTimeoutSeconds: json['connectTimeoutSeconds'] as int,
       callTimeoutSeconds: json['callTimeoutSeconds'] as int,
       deleting: json['deleting'] as bool,
@@ -299,8 +377,17 @@ class McpServerProfile {
 
   static McpTransport _transport(String? name) => switch (name) {
     'stdio' => McpTransport.stdio,
+    'sse' => McpTransport.sse,
     _ => McpTransport.streamableHttp,
   };
+
+  static McpAuthMode _authMode(String? name, {required bool requiresBearer}) =>
+      switch (name) {
+        'oauth' => McpAuthMode.oauth,
+        'bearer' => McpAuthMode.bearer,
+        'none' => McpAuthMode.none,
+        _ => requiresBearer ? McpAuthMode.bearer : McpAuthMode.none,
+      };
 }
 
 class McpServerEntry {
@@ -308,11 +395,19 @@ class McpServerEntry {
     required this.profile,
     this.tools = const [],
     this.protocolVersion,
+    this.capabilities = const McpServerCapabilities(),
+    this.resources = const [],
+    this.resourceTemplates = const [],
+    this.prompts = const [],
   });
 
   final McpServerProfile profile;
   final List<ToolSnapshot> tools;
   final String? protocolVersion;
+  final McpServerCapabilities capabilities;
+  final List<McpResource> resources;
+  final List<McpResourceTemplate> resourceTemplates;
+  final List<McpPrompt> prompts;
 }
 
 /// 名称只是模型侧别名；执行使用持久化的来源 ID 和原名，不反解别名。

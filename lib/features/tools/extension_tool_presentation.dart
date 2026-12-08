@@ -16,6 +16,8 @@ const extensionToolNames = <String>{
   'manage_mcp',
   'mcp_search',
   'mcp_call',
+  'mcp_resource',
+  'mcp_prompt',
 };
 
 bool isExtensionTool(String toolName) => extensionToolNames.contains(toolName);
@@ -74,6 +76,12 @@ String? extensionToolRecordLabel(ToolCallRecord record) {
       _ => '管理 MCP',
     };
   }
+  if (record.toolName == 'mcp_resource') {
+    return action == 'read' ? '读取 MCP 资源' : '查看 MCP 资源';
+  }
+  if (record.toolName == 'mcp_prompt') {
+    return action == 'get' ? '获取 MCP 提示词' : '查看 MCP 提示词';
+  }
   return null;
 }
 
@@ -92,8 +100,24 @@ String? extensionToolDetail(ToolCallRecord record) {
     'manage_mcp' => manageMcpDetail(record),
     'mcp_search' => _mcpSearchDetail(args),
     'mcp_call' => _mcpCallDetail(args),
+    'mcp_resource' => _mcpResourceDetail(args),
+    'mcp_prompt' => _mcpPromptDetail(args),
     _ => null,
   };
+}
+
+String? _mcpResourceDetail(Map<String, dynamic> args) {
+  final server = stringOrNull(args['server']);
+  final uri = stringOrNull(args['uri']);
+  if (server != null && uri != null) return '$server · $uri';
+  return uri ?? server;
+}
+
+String? _mcpPromptDetail(Map<String, dynamic> args) {
+  final server = stringOrNull(args['server']);
+  final name = stringOrNull(args['name']);
+  if (server != null && name != null) return '$server · $name';
+  return name ?? server;
 }
 
 String? _readSkillDetail(ToolCallRecord record) {
@@ -189,6 +213,38 @@ String? extensionToolRightSummary(ToolCallRecord record) {
       return null;
     case 'mcp_call':
       return null;
+    case 'mcp_resource':
+      final action =
+          stringOrNull(decoded?['action']) ??
+          stringOrNull(record.arguments['action']);
+      if (action == 'list') {
+        final resCount = (decoded?['resources'] as List?)?.length ?? 0;
+        final tplCount = (decoded?['templates'] as List?)?.length ?? 0;
+        final total = resCount + tplCount;
+        return total == 0 ? '暂无资源' : '$total 项资源';
+      }
+      final contents = decoded?['contents'] as List?;
+      if (contents == null || contents.isEmpty) return '已读取';
+      final firstText = contents
+          .whereType<Map<String, dynamic>>()
+          .map((e) => e['text'])
+          .whereType<String>()
+          .join('\n');
+      return firstText.isEmpty
+          ? '${contents.length} 项内容'
+          : '${countTextLines(firstText)} 行';
+    case 'mcp_prompt':
+      final action =
+          stringOrNull(decoded?['action']) ??
+          stringOrNull(record.arguments['action']);
+      if (action == 'list') {
+        final count = (decoded?['prompts'] as List?)?.length ?? 0;
+        return count == 0 ? '暂无提示词' : '$count 个提示词';
+      }
+      final messages = decoded?['messages'] as List?;
+      return messages == null || messages.isEmpty
+          ? '已获取'
+          : '${messages.length} 条消息';
   }
   return null;
 }
@@ -245,8 +301,60 @@ String? presentExtensionToolOutput(
       return presentManageMcpText(record, decoded);
     case 'mcp_search':
       return presentMcpSearchText(decoded);
+    case 'mcp_resource':
+      return _presentMcpResourceText(decoded);
+    case 'mcp_prompt':
+      return _presentMcpPromptText(decoded);
   }
   return null;
+}
+
+String _presentMcpResourceText(Map<String, dynamic> decoded) {
+  final action = stringOrNull(decoded['action']) ?? 'list';
+  if (action == 'list') {
+    final resources = (decoded['resources'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>();
+    final templates = (decoded['templates'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>();
+    final lines = <String>[
+      for (final item in resources)
+        '${item['server'] ?? ''} · ${item['name'] ?? item['uri']} (${item['uri']})',
+      for (final tpl in templates)
+        '${tpl['server'] ?? ''} · [模板] ${tpl['name'] ?? tpl['uriTemplate']} (${tpl['uriTemplate']})',
+    ];
+    return lines.isEmpty ? '暂无可用 MCP 资源' : lines.join('\n');
+  }
+  final contents = (decoded['contents'] as List? ?? const [])
+      .whereType<Map<String, dynamic>>();
+  final parts = <String>[
+    for (final item in contents)
+      if (item['text'] is String)
+        item['text'] as String
+      else if (item['binaryBytes'] is num)
+        '二进制资源（${item['uri'] ?? ''}，${item['binaryBytes']} B）',
+  ];
+  return parts.isEmpty ? '（资源内容为空）' : parts.join('\n\n');
+}
+
+String _presentMcpPromptText(Map<String, dynamic> decoded) {
+  final action = stringOrNull(decoded['action']) ?? 'list';
+  if (action == 'list') {
+    final prompts = (decoded['prompts'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>();
+    final lines = <String>[
+      for (final item in prompts)
+        '${item['server'] ?? ''} · ${item['name']}${item['description'] != null ? '：${item['description']}' : ''}',
+    ];
+    return lines.isEmpty ? '暂无可用 MCP 提示词' : lines.join('\n');
+  }
+  final messages = (decoded['messages'] as List? ?? const [])
+      .whereType<Map<String, dynamic>>();
+  final parts = <String>[
+    for (final msg in messages)
+      if (msg['text'] is String && (msg['text'] as String).trim().isNotEmpty)
+        (msg['text'] as String).trim(),
+  ];
+  return parts.isEmpty ? '（提示词无内容）' : parts.join('\n\n');
 }
 
 String _presentManageSkillText(

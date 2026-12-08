@@ -166,9 +166,11 @@ class _McpServerList extends ConsumerWidget {
     McpServerEntry entry,
     List<dynamic> assistants,
   ) {
-    final transportLabel = entry.profile.transport == McpTransport.stdio
-        ? '本地 stdio'
-        : 'Streamable HTTP';
+    final transportLabel = switch (entry.profile.transport) {
+      McpTransport.stdio => '本地 stdio',
+      McpTransport.sse => 'HTTP+SSE',
+      McpTransport.streamableHttp => 'Streamable HTTP',
+    };
     final assistantCount = assistants
         .where(
           (a) => (a.mcpServerIds as Set<String>).contains(entry.profile.id),
@@ -181,9 +183,13 @@ class _McpServerList extends ConsumerWidget {
     } else if (entry.protocolVersion == null) {
       subtitle = '$transportLabel · 还没检查连接';
     } else {
+      final resourceTotal =
+          entry.resources.length + entry.resourceTemplates.length;
       final parts = <String>[
         transportLabel,
         '${entry.tools.length} 个工具',
+        if (resourceTotal > 0) '$resourceTotal 项资源',
+        if (entry.prompts.isNotEmpty) '${entry.prompts.length} 个提示词',
         if (assistantCount > 0) '$assistantCount 个助手可用',
       ];
       subtitle = parts.join(' · ');

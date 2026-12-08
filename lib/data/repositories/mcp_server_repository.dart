@@ -7,6 +7,7 @@ import '../../core/error/failure.dart';
 import '../../core/utils/id.dart';
 import '../datasources/local/app_database.dart';
 import '../datasources/local/secure_key_storage.dart';
+import '../models/mcp_capabilities.dart';
 import '../models/mcp_server_profile.dart';
 import '../models/tool_source.dart';
 
@@ -17,16 +18,41 @@ class McpServerRepository {
   final AppDatabase _db;
   final SecureKeyStorage _keys;
 
-  McpServerEntry _entry(McpServerRow row) => McpServerEntry(
-    profile: McpServerProfile.fromJson(
-      jsonDecode(row.profileJson) as Map<String, dynamic>,
-    ),
-    tools: List.unmodifiable([
-      for (final tool in jsonDecode(row.toolsJson) as List)
-        ToolSnapshot.fromJson(tool as Map<String, dynamic>),
-    ]),
-    protocolVersion: row.protocolVersion,
-  );
+  McpServerEntry _entry(McpServerRow row) {
+    final rawCaps = jsonDecode(row.capabilitiesJson);
+    final rawResources = jsonDecode(row.resourcesJson);
+    final rawTemplates = jsonDecode(row.resourceTemplatesJson);
+    final rawPrompts = jsonDecode(row.promptsJson);
+    return McpServerEntry(
+      profile: McpServerProfile.fromJson(
+        jsonDecode(row.profileJson) as Map<String, dynamic>,
+      ),
+      tools: List.unmodifiable([
+        for (final tool in jsonDecode(row.toolsJson) as List)
+          ToolSnapshot.fromJson(tool as Map<String, dynamic>),
+      ]),
+      protocolVersion: row.protocolVersion,
+      capabilities: rawCaps is Map<String, dynamic>
+          ? McpServerCapabilities.fromJson(rawCaps)
+          : const McpServerCapabilities(),
+      resources: List.unmodifiable([
+        if (rawResources is List)
+          for (final item in rawResources)
+            if (item is Map<String, dynamic>) McpResource.fromJson(item),
+      ]),
+      resourceTemplates: List.unmodifiable([
+        if (rawTemplates is List)
+          for (final item in rawTemplates)
+            if (item is Map<String, dynamic>)
+              McpResourceTemplate.fromJson(item),
+      ]),
+      prompts: List.unmodifiable([
+        if (rawPrompts is List)
+          for (final item in rawPrompts)
+            if (item is Map<String, dynamic>) McpPrompt.fromJson(item),
+      ]),
+    );
+  }
 
   Future<List<McpServerEntry>> list() => _guard(
     () async => (await _db.select(_db.mcpServers).get()).map(_entry).toList(),
@@ -77,8 +103,12 @@ class McpServerRepository {
     final old = previous?.profile;
     final changed =
         old == null ||
+        old.transport != draft.transport ||
         old.endpoint != draft.endpoint ||
+        old.authMode != draft.authMode ||
         old.requiresBearer != draft.requiresBearer ||
+        old.oauthClientId != draft.oauthClientId ||
+        old.oauthScopes.join('\u0000') != draft.oauthScopes.join('\u0000') ||
         old.connectTimeoutSeconds != draft.connectTimeoutSeconds ||
         old.callTimeoutSeconds != draft.callTimeoutSeconds ||
         old.command?.executable != draft.command?.executable ||
@@ -135,6 +165,7 @@ class McpServerRepository {
         command: command,
         dropCommand: draft.transport != McpTransport.stdio,
         credentialRef: reference,
+        oauthCredentialRef: draft.oauthCredentialRef ?? old?.oauthCredentialRef,
         credentialRefs: List.unmodifiable(references),
         headerRefs: Map.unmodifiable(headerRefs),
         definitionRevision: changed ? generateId() : old.definitionRevision,
@@ -156,6 +187,36 @@ class McpServerRepository {
               protocolVersion: Value(
                 changed ? null : previous!.protocolVersion,
               ),
+              resourcesJson: Value(
+                jsonEncode(
+                  changed
+                      ? []
+                      : previous!.resources.map((r) => r.toJson()).toList(),
+                ),
+              ),
+              resourceTemplatesJson: Value(
+                jsonEncode(
+                  changed
+                      ? []
+                      : previous!.resourceTemplates
+                            .map((t) => t.toJson())
+                            .toList(),
+                ),
+              ),
+              promptsJson: Value(
+                jsonEncode(
+                  changed
+                      ? []
+                      : previous!.prompts.map((p) => p.toJson()).toList(),
+                ),
+              ),
+              capabilitiesJson: Value(
+                jsonEncode(
+                  changed
+                      ? const McpServerCapabilities().toJson()
+                      : previous!.capabilities.toJson(),
+                ),
+              ),
             ),
           );
       return profile;
@@ -170,8 +231,12 @@ class McpServerRepository {
   Future<void> saveCatalog(
     McpServerProfile profile,
     List<ToolSnapshot> tools,
-    String version,
-  ) => _guard(
+    String version, {
+    McpServerCapabilities? capabilities,
+    List<McpResource> resources = const [],
+    List<McpResourceTemplate> resourceTemplates = const [],
+    List<McpPrompt> prompts = const [],
+  }) => _guard(
     () => _db.transaction(() async {
       final current = await get(profile.id);
       if (current == null ||
@@ -179,16 +244,99 @@ class McpServerRepository {
           current.profile.definitionRevision != profile.definitionRevision) {
         throw const OperationFailure('MCP 配置已变化，请重新检查连接');
       }
+      final effectiveCaps =
+          capabilities ??
+          McpServerCapabilities(
+            tools: tools.isNotEmpty,
+            resources: resources.isNotEmpty || resourceTemplates.isNotEmpty,
+            prompts: prompts.isNotEmpty,
+          );
       await (_db.update(
         _db.mcpServers,
       )..where((t) => t.id.equals(profile.id))).write(
         McpServersCompanion(
           toolsJson: Value(jsonEncode(tools.map((t) => t.toJson()).toList())),
           protocolVersion: Value(version),
+          resourcesJson: Value(
+            jsonEncode(resources.map((r) => r.toJson()).toList()),
+          ),
+          resourceTemplatesJson: Value(
+            jsonEncode(resourceTemplates.map((t) => t.toJson()).toList()),
+          ),
+          promptsJson: Value(
+            jsonEncode(prompts.map((p) => p.toJson()).toList()),
+          ),
+          capabilitiesJson: Value(jsonEncode(effectiveCaps.toJson())),
         ),
       );
     }),
   );
+
+  /// 读取 OAuth 令牌与注册状态（仅经安全存储读写，不暴露明文到数据库）。
+  Future<Map<String, dynamic>?> readOAuthBundle(
+    McpServerProfile profile,
+  ) async {
+    final ref = profile.oauthCredentialRef;
+    if (ref == null || ref.isEmpty) return null;
+    final raw = await _keys.readMcp(ref);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// 持久化 OAuth 令牌集合到安全存储并登记到 `credentialRefs` 以便统一清理。
+  Future<McpServerProfile> saveOAuthBundle(
+    String serverId,
+    Map<String, dynamic> bundle,
+  ) => _guard(() async {
+    final entry = await get(serverId);
+    if (entry == null || entry.profile.deleting) {
+      throw const OperationFailure('MCP 服务不存在');
+    }
+    final old = entry.profile;
+    final ref = old.oauthCredentialRef ?? generateId();
+    await _keys.writeMcp(ref, jsonEncode(bundle));
+    final refs = {...old.credentialRefs, ref};
+    final updated = old.copyWith(
+      oauthCredentialRef: ref,
+      credentialRefs: List.unmodifiable(refs),
+      updatedAt: DateTime.now(),
+    );
+    await (_db.update(
+      _db.mcpServers,
+    )..where((t) => t.id.equals(serverId))).write(
+      McpServersCompanion(profileJson: Value(jsonEncode(updated.toJson()))),
+    );
+    return updated;
+  });
+
+  /// 清除已保存的 OAuth 授权令牌。
+  Future<McpServerProfile> clearOAuthBundle(String serverId) =>
+      _guard(() async {
+        final entry = await get(serverId);
+        if (entry == null) throw const OperationFailure('MCP 服务不存在');
+        final old = entry.profile;
+        final ref = old.oauthCredentialRef;
+        if (ref != null && ref.isNotEmpty) {
+          await _keys.deleteMcp(ref);
+        }
+        final refs = [...old.credentialRefs]..remove(ref);
+        final updated = old.copyWith(
+          clearOAuthCredentialRef: true,
+          credentialRefs: List.unmodifiable(refs),
+          updatedAt: DateTime.now(),
+        );
+        await (_db.update(
+          _db.mcpServers,
+        )..where((t) => t.id.equals(serverId))).write(
+          McpServersCompanion(profileJson: Value(jsonEncode(updated.toJson()))),
+        );
+        return updated;
+      });
 
   Future<Map<String, String>> readHeaders(McpServerProfile profile) async {
     final result = <String, String>{};
@@ -355,6 +503,7 @@ class McpServerRepository {
     final old = previous.profile;
     final clearedKeys = <String>[
       if (old.credentialRef != null) 'Authorization (Bearer)',
+      if (old.oauthCredentialRef != null) 'OAuth 2.1 Token',
       ...old.headerRefs.keys,
       ...?old.command?.environmentSecretRefs.keys,
     ];
@@ -364,6 +513,7 @@ class McpServerRepository {
     }
     final clearedProfile = old.copyWith(
       clearCredentialRef: true,
+      clearOAuthCredentialRef: true,
       credentialRefs: const [],
       headerRefs: const {},
       command: old.command?.withSecretRefs(const {}),

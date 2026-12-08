@@ -199,7 +199,6 @@ class _McpJsonImportSheetState extends ConsumerState<McpJsonImportSheet> {
             minLines: 8,
             maxLines: 14,
             autocorrect: false,
-            enableSuggestions: false,
             style: monoStyle,
             onChanged: _onChanged,
             decoration: const InputDecoration(hintText: _mcpJsonHint),

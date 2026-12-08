@@ -16,6 +16,8 @@ import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
+import '../../../data/repositories/mcp_server_repository.dart';
+import '../mcp/mcp_prompt_picker_sheet.dart';
 import '../settings/input_text_animation_controller.dart';
 import '../tasks/command_task_controller.dart';
 import 'attachment_chips.dart';
@@ -33,7 +35,7 @@ import 'model_selection.dart';
 import 'permission_mode_menu.dart';
 import 'workspace_picker_sheet.dart';
 
-enum _ComposerAction { camera, gallery, file, workspace, extensions }
+enum _ComposerAction { camera, gallery, file, workspace, extensions, prompts }
 
 /// 文本与动作分层的输入栏；由页面 Scaffold 处理键盘位移。
 class ChatInputBar extends ConsumerStatefulWidget {
@@ -238,6 +240,17 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     final extensionCount =
         (assistant?.skillIds.length ?? 0) +
         (assistant?.mcpServerIds.length ?? 0);
+    final allowedServerIds = assistant?.mcpServerIds ?? const <String>{};
+    final mcpServers = ref.watch(mcpServersProvider).value ?? const [];
+    var mcpPromptCount = 0;
+    for (final entry in mcpServers) {
+      if (entry.profile.enabled &&
+          !entry.profile.deleting &&
+          (allowedServerIds.isEmpty ||
+              allowedServerIds.contains(entry.profile.id))) {
+        mcpPromptCount += entry.prompts.length;
+      }
+    }
     final customWorkingDir = ref
         .watch(conversationWorkingDirectoryProvider)
         .value;
@@ -460,6 +473,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                       ? null
                       : _shortWorkspaceLabel(customWorkingDir),
                   extensionCount: extensionCount,
+                  promptCount: mcpPromptCount,
                   onSelect: _handlePanelAction,
                 ),
               ],
@@ -623,6 +637,29 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       await showExtensionsPickerSheet(context);
       return;
     }
+    if (action == _ComposerAction.prompts) {
+      FocusScope.of(context).unfocus();
+      final active = ref.read(activeConversationProvider);
+      final assistant = ref.read(currentAssistantProvider(active));
+      final rendered = await showMcpPromptPickerSheet(
+        context,
+        allowedServerIds: assistant?.mcpServerIds,
+      );
+      if (rendered == null || rendered.isEmpty || !mounted) return;
+      final current = _controller.text;
+      final nextText = current.trim().isEmpty
+          ? rendered
+          : '$current\n\n$rendered';
+      _controller.setValueInstant(
+        TextEditingValue(
+          text: nextText,
+          selection: TextSelection.collapsed(offset: nextText.length),
+        ),
+      );
+      _onDraftChanged();
+      _focusNode.requestFocus();
+      return;
+    }
     if (action == _ComposerAction.camera && !_modelSupportsImages()) {
       ScaffoldMessenger.of(context)
           .showSnackBar(buildAppSnackBar(content: const Text('当前模型未标记支持图片输入')));
@@ -636,7 +673,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         _ComposerAction.gallery => await picker.pickImages(),
         _ComposerAction.file => await picker.pickFiles(),
         _ComposerAction.workspace ||
-        _ComposerAction.extensions => const <Attachment>[],
+        _ComposerAction.extensions ||
+        _ComposerAction.prompts => const <Attachment>[],
       };
       if (picked.isEmpty || !mounted) return;
       final supportsImages = _modelSupportsImages();
@@ -785,6 +823,7 @@ class _ComposerActionPanel extends StatelessWidget {
     required this.hasCustomWorkspace,
     required this.workspaceLabel,
     required this.extensionCount,
+    required this.promptCount,
     required this.onSelect,
   });
 
@@ -793,6 +832,7 @@ class _ComposerActionPanel extends StatelessWidget {
   final bool hasCustomWorkspace;
   final String? workspaceLabel;
   final int extensionCount;
+  final int promptCount;
   final ValueChanged<_ComposerAction> onSelect;
 
   @override
@@ -819,6 +859,7 @@ class _ComposerActionPanel extends StatelessWidget {
         hasCustomWorkspace: hasCustomWorkspace,
         workspaceLabel: workspaceLabel,
         extensionCount: extensionCount,
+        promptCount: promptCount,
         onSelect: onSelect,
       ),
     );
@@ -830,12 +871,14 @@ class _ComposerActionPanelContent extends StatelessWidget {
     required this.hasCustomWorkspace,
     required this.workspaceLabel,
     required this.extensionCount,
+    required this.promptCount,
     required this.onSelect,
   });
 
   final bool hasCustomWorkspace;
   final String? workspaceLabel;
   final int extensionCount;
+  final int promptCount;
   final ValueChanged<_ComposerAction> onSelect;
 
   @override
@@ -877,6 +920,14 @@ class _ComposerActionPanelContent extends StatelessWidget {
         icon: LucideIcons.blocks,
         active: extensionCount > 0,
       ),
+      if (promptCount > 0)
+        (
+          action: _ComposerAction.prompts,
+          key: const ValueKey('attach-mcp-prompts'),
+          label: '提示词 ($promptCount)',
+          icon: LucideIcons.messageSquareCode,
+          active: false,
+        ),
     ];
 
     return Column(
@@ -895,7 +946,8 @@ class _ComposerActionPanelContent extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final textScale = MediaQuery.textScalerOf(context).scale(13);
-              final twoRows = constraints.maxWidth < 5 * (64 + textScale);
+              final twoRows =
+                  constraints.maxWidth < items.length * (64 + textScale);
               Widget tile(
                 ({
                   _ComposerAction action,
@@ -979,8 +1031,8 @@ class _ComposerActionPanelContent extends StatelessWidget {
                     Row(
                       spacing: AppSpacing.s,
                       children: [
-                        Expanded(child: tile(items[3])),
-                        Expanded(child: tile(items[4])),
+                        for (var i = 3; i < items.length; i++)
+                          Expanded(child: tile(items[i])),
                       ],
                     ),
                   ],

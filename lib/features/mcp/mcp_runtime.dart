@@ -1,5 +1,6 @@
 import '../../../core/error/failure.dart';
 import '../../../data/models/agent_run.dart';
+import '../../../data/models/mcp_capabilities.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
@@ -8,6 +9,7 @@ import '../../../data/repositories/mcp_server_repository.dart';
 import '../tools/tool.dart';
 import 'mcp_client.dart';
 import 'mcp_connections.dart';
+import 'mcp_oauth.dart';
 import 'mcp_tool.dart';
 
 /// 一次运行的 MCP 连接与工具池；支持同轮热重载（保留未变更服务的活连接）。
@@ -17,14 +19,20 @@ class McpRunRuntime {
     required this.repository,
     required this.assistants,
     required this.connections,
+    McpOAuthManager? oauth,
     List<McpServerEntry>? initialEntries,
-  }) : _entries = initialEntries ?? _entriesFromRun(run);
+  }) : _ownsOAuth = oauth == null,
+       _oauth = oauth ?? McpOAuthManager(),
+       _entries = initialEntries ?? _entriesFromRun(run);
 
   final McpConnections connections;
   final AgentRun run;
   final McpServerRepository repository;
   final AssistantRepository assistants;
+  final bool _ownsOAuth;
+  final McpOAuthManager _oauth;
   final Map<String, McpClient> _clients = {};
+  final Map<String, Future<McpClient>> _connecting = {};
   List<McpServerEntry> _entries;
   bool _closed = false;
 
@@ -48,6 +56,29 @@ class McpRunRuntime {
 
   int get totalToolCount =>
       _entries.fold(0, (sum, entry) => sum + entry.tools.length);
+
+  bool get hasAnyResources => _entries.any(
+    (entry) =>
+        entry.capabilities.resources ||
+        entry.resources.isNotEmpty ||
+        entry.resourceTemplates.isNotEmpty,
+  );
+
+  bool get hasAnyPrompts => _entries.any(
+    (entry) => entry.capabilities.prompts || entry.prompts.isNotEmpty,
+  );
+
+  McpServerEntry? resolveServer(String serverQuery) {
+    final needle = serverQuery.trim().toLowerCase();
+    if (needle.isEmpty) return null;
+    for (final entry in _entries) {
+      if (entry.profile.id.toLowerCase() == needle ||
+          entry.profile.name.toLowerCase() == needle) {
+        return entry;
+      }
+    }
+    return null;
+  }
 
   /// 运行中途热重载：关闭已移除/停用/配置变化的服务连接，保留未变化服务的活连接。
   Future<void> reload(List<McpServerEntry> nextEntries) async {
@@ -95,6 +126,7 @@ class McpRunRuntime {
           McpTool(
             definition: snapshot,
             serverName: entry.profile.name,
+            transport: entry.profile.transport,
             supportsImages: run.configuration.supportsImages,
             invoke: (arguments, cancellation, context) => _invokeSnapshot(
               entry.profile,
@@ -150,11 +182,137 @@ class McpRunRuntime {
     final mcpTool = McpTool(
       definition: snapshot,
       serverName: entry.profile.name,
+      transport: entry.profile.transport,
       supportsImages: run.configuration.supportsImages,
       invoke: (args, cancel, ctx) =>
           _invokeSnapshot(entry.profile, snapshot, args, cancel, ctx),
     );
     return mcpTool.execute(arguments, context, cancellation);
+  }
+
+  /// 读取指定 MCP 服务的资源内容（`resources/read`）。
+  Future<List<McpResourceContent>> readResource(
+    String serverQuery,
+    String uri,
+    RunCancellation cancellation,
+    ToolContext context,
+  ) async {
+    final entry = resolveServer(serverQuery);
+    if (entry == null) {
+      throw McpFailure('serverNotFound', '未找到已启用的 MCP 服务「$serverQuery」');
+    }
+    final client = await _ensureConnectedClient(
+      entry.profile,
+      cancellation,
+      context,
+    );
+    return client.readResource(uri, cancellation);
+  }
+
+  /// 渲染指定 MCP 服务的提示词模板（`prompts/get`）。
+  Future<McpPromptResult> getPrompt(
+    String serverQuery,
+    String promptName,
+    Map<String, String> arguments,
+    RunCancellation cancellation,
+    ToolContext context,
+  ) async {
+    final entry = resolveServer(serverQuery);
+    if (entry == null) {
+      throw McpFailure('serverNotFound', '未找到已启用的 MCP 服务「$serverQuery」');
+    }
+    final client = await _ensureConnectedClient(
+      entry.profile,
+      cancellation,
+      context,
+    );
+    return client.getPrompt(promptName, arguments, cancellation);
+  }
+
+  Future<McpClient> _ensureConnectedClient(
+    McpServerProfile fallbackProfile,
+    RunCancellation cancellation,
+    ToolContext context,
+  ) async {
+    final serverId = fallbackProfile.id;
+    var client = _clients[serverId];
+    if (client != null && client.state != McpConnectionState.ready) {
+      _clients.remove(serverId);
+      await connections.release(client);
+      client = null;
+    }
+    if (client != null) return client;
+
+    final inflight = _connecting[serverId];
+    if (inflight != null) {
+      final shared = await inflight;
+      cancellation.throwIfCancelled();
+      if (_closed) throw const ToolCancelled();
+      return shared;
+    }
+
+    final future = _connectNewClient(fallbackProfile, cancellation, context);
+    _connecting[serverId] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_connecting[serverId], future)) {
+        _connecting.remove(serverId);
+      }
+    }
+  }
+
+  Future<McpClient> _connectNewClient(
+    McpServerProfile fallbackProfile,
+    RunCancellation cancellation,
+    ToolContext context,
+  ) async {
+    final latestEntry = await repository.get(fallbackProfile.id);
+    if (latestEntry == null ||
+        !latestEntry.profile.enabled ||
+        latestEntry.profile.deleting) {
+      throw const McpFailure('sourceDisabled', 'MCP 服务已禁用或删除，本次调用未派发');
+    }
+    final profile = latestEntry.profile;
+    String? bearer;
+    if (profile.transport.isRemoteHttp) {
+      if (profile.authMode == McpAuthMode.oauth) {
+        bearer = await _oauth.resolveValidAccessToken(profile, repository);
+      } else if (profile.requiresBearer) {
+        bearer = await repository.readBearer(profile);
+      }
+    }
+    final headers = profile.transport.isRemoteHttp
+        ? await repository.readHeaders(profile)
+        : const <String, String>{};
+    final secrets = profile.command == null
+        ? const <String, String>{}
+        : await repository.readEnvironmentSecrets(profile);
+    final environment = {...?profile.command?.environment, ...secrets};
+    cancellation.throwIfCancelled();
+    if (_closed) throw const ToolCancelled();
+    await context.checkPermission?.call();
+    final client = await connections.create(
+      profile,
+      bearer: bearer,
+      headers: headers,
+      environment: environment,
+    );
+    if (_closed || cancellation.isCancelled) {
+      await connections.release(client);
+      throw const ToolCancelled();
+    }
+    _clients[profile.id] = client;
+    try {
+      await client.connectCatalog(cancellation);
+    } catch (_) {
+      if (identical(_clients[profile.id], client)) {
+        _clients.remove(profile.id);
+      }
+      await connections.release(client);
+      rethrow;
+    }
+    return client;
   }
 
   Future<Map<String, dynamic>> _invokeSnapshot(
@@ -165,36 +323,11 @@ class McpRunRuntime {
     ToolContext context,
   ) async {
     await checkAvailable(snapshot);
-    var client = _clients[snapshot.source.id];
-    if (client == null) {
-      final latestEntry = await repository.get(snapshot.source.id);
-      final profile = latestEntry?.profile ?? fallbackProfile;
-      final bearer = profile.transport == McpTransport.streamableHttp
-          ? await repository.readBearer(profile)
-          : null;
-      final headers = profile.transport == McpTransport.streamableHttp
-          ? await repository.readHeaders(profile)
-          : const <String, String>{};
-      final secrets = profile.command == null
-          ? const <String, String>{}
-          : await repository.readEnvironmentSecrets(profile);
-      final environment = {...?profile.command?.environment, ...secrets};
-      cancellation.throwIfCancelled();
-      if (_closed) throw const ToolCancelled();
-      await context.checkPermission?.call();
-      client = await connections.create(
-        profile,
-        bearer: bearer,
-        headers: headers,
-        environment: environment,
-      );
-      if (_closed || cancellation.isCancelled) {
-        await connections.release(client);
-        throw const ToolCancelled();
-      }
-      _clients[profile.id] = client;
-      await client.connect(cancellation);
-    }
+    final client = await _ensureConnectedClient(
+      fallbackProfile,
+      cancellation,
+      context,
+    );
     return client.callTool(
       snapshot,
       arguments,
@@ -240,5 +373,9 @@ class McpRunRuntime {
     _closed = true;
     await Future.wait(_clients.values.map(connections.release));
     _clients.clear();
+    _connecting.clear();
+    if (_ownsOAuth) {
+      _oauth.close();
+    }
   }
 }

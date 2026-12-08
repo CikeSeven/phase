@@ -84,7 +84,9 @@ List<ImportedMcpServer> parseMcpConfigImport(
     final isStdio =
         type == 'stdio' ||
         (type.isEmpty && commandRaw is String && commandRaw.trim().isNotEmpty);
+    final isSse = const {'sse', 'http-sse', 'http_sse'}.contains(type);
     if (!isStdio &&
+        !isSse &&
         ![
           '',
           'http',
@@ -93,7 +95,7 @@ List<ImportedMcpServer> parseMcpConfigImport(
           'streamable_http',
         ].contains(type)) {
       throw OperationFailure(
-        '服务「$name」使用了当前不支持的传输协议「$type」（支持 stdio 与 streamableHttp）',
+        '服务「$name」使用了当前不支持的传输协议「$type」（支持 stdio、streamableHttp 与 sse）',
       );
     }
 
@@ -196,7 +198,7 @@ List<ImportedMcpServer> parseMcpConfigImport(
         id: generateId(),
         name: name,
         endpoint: urlRaw.trim(),
-        transport: McpTransport.streamableHttp,
+        transport: isSse ? McpTransport.sse : McpTransport.streamableHttp,
         definitionRevision: generateId(),
         createdAt: now,
         updatedAt: now,
