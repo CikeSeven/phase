@@ -455,7 +455,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 child: ConversationDrawer(
                   openListenable: _drawerOpen,
                   consumeAnimateIntro: _consumeDrawerIntro,
-                  width: math.min(screenWidth * 0.85, 316),
+                  width: screenWidth,
                   onNewConversation: widget.projectId == null
                       ? null
                       : () => context.go('/'),
