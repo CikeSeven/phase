@@ -478,6 +478,215 @@ class BrowserConsoleView extends StatelessWidget {
   }
 }
 
+/// `eval` 页面脚本执行结果视图（等宽代码块 + 类型/截断徽章 + 复制按钮）。
+class BrowserEvalView extends StatelessWidget {
+  const BrowserEvalView({
+    required this.recordId,
+    required this.data,
+    this.previewMode = false,
+    this.onCopy,
+    super.key,
+  });
+
+  final String recordId;
+  final BrowserToolViewData data;
+  final bool previewMode;
+  final void Function(String text, String label)? onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return BrowserPanelFrame(
+      header: Row(
+        children: [
+          Icon(LucideIcons.code, size: 14, color: qy.ink2),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '页面脚本返回值',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: qy.ink,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          QiaoyueStatusPill(
+            label: evalValueTypeLabel(data.evalValueType),
+            tone: QiaoyuePillTone.neutral,
+          ),
+          if (data.evalTruncated) ...[
+            const SizedBox(width: 4),
+            const QiaoyueStatusPill(
+              label: '已截断',
+              tone: QiaoyuePillTone.warning,
+            ),
+          ],
+          if (onCopy != null && data.evalValue.isNotEmpty) ...[
+            const SizedBox(width: 4),
+            BrowserMiniCopyButton(
+              tooltip: '复制返回值',
+              onPressed: () => onCopy!(data.evalValue, '脚本返回值'),
+            ),
+          ],
+        ],
+      ),
+      children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: previewMode ? 96 : 220),
+          child: SingleChildScrollView(
+            key: ValueKey('tool-result-$recordId'),
+            primary: false,
+            physics: previewMode ? const NeverScrollableScrollPhysics() : null,
+            padding: const EdgeInsets.all(12),
+            child: SelectionArea(
+              child: Text(
+                data.evalValue.isNotEmpty ? data.evalValue : 'undefined',
+                style: QiaoyueTypography.mono(
+                  fontSize: 11.5,
+                  height: 17,
+                  color: qy.ink,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// `download` 与 `upload` 网页文件收发的结构化回执视图。
+class BrowserFileTransferView extends StatelessWidget {
+  const BrowserFileTransferView({
+    required this.recordId,
+    required this.data,
+    this.onCopy,
+    super.key,
+  });
+
+  final String recordId;
+  final BrowserToolViewData data;
+  final void Function(String text, String label)? onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final isDownload = data.action == 'download';
+    final fileName = isDownload
+        ? (data.downloadFileName.isNotEmpty ? data.downloadFileName : '已下载文件')
+        : (data.uploadFileName.isNotEmpty ? data.uploadFileName : '已上传文件');
+    final byteSize = isDownload ? data.downloadSize : data.uploadSize;
+    final copyTarget = isDownload ? data.downloadPath : data.uploadFileName;
+
+    return BrowserPanelFrame(
+      header: Row(
+        children: [
+          Icon(
+            isDownload ? LucideIcons.download : LucideIcons.upload,
+            size: 14,
+            color: qy.ink2,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              data.actionLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: qy.ink,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          QiaoyueStatusPill(
+            label: byteSize > 0
+                ? formatBrowserByteSize(byteSize)
+                : (isDownload ? '已下载' : '已上传'),
+            tone: QiaoyuePillTone.ready,
+          ),
+          if (onCopy != null && copyTarget.isNotEmpty) ...[
+            const SizedBox(width: 4),
+            BrowserMiniCopyButton(
+              tooltip: isDownload ? '复制保存路径' : '复制文件名',
+              onPressed: () => onCopy!(copyTarget, isDownload ? '文件路径' : '文件名'),
+            ),
+          ],
+        ],
+      ),
+      children: [
+        Padding(
+          key: ValueKey('tool-result-$recordId'),
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  if (!isDownload && data.ref.isNotEmpty) ...[
+                    _RefBadge(refCode: data.ref),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(
+                    child: Text(
+                      fileName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: qy.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (isDownload && data.downloadPath.isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Text(
+                  '已保存到工作区：${data.downloadPath}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 11.5,
+                    height: 16,
+                    color: qy.ink2,
+                  ),
+                ),
+              ] else if (isDownload && data.downloadSavedTo == 'artifact') ...[
+                const SizedBox(height: 5),
+                const QiaoyueStatusPill(
+                  label: '已保存为会话产物',
+                  tone: QiaoyuePillTone.neutral,
+                ),
+              ],
+              if (data.sanitizedUrl.isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Text(
+                  data.sanitizedUrl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 11.5,
+                    height: 16,
+                    color: qy.ink3,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _ConsoleLevelPill extends StatelessWidget {
   const _ConsoleLevelPill({required this.level, required this.label});
 

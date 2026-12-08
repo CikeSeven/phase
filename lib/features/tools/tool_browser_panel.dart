@@ -117,6 +117,17 @@ class ToolBrowserPanel extends StatelessWidget {
         previewMode: previewMode,
         onCopy: onCopy,
       ),
+      'eval' => BrowserEvalView(
+        recordId: record.id,
+        data: data,
+        previewMode: previewMode,
+        onCopy: onCopy,
+      ),
+      'download' || 'upload' => BrowserFileTransferView(
+        recordId: record.id,
+        data: data,
+        onCopy: onCopy,
+      ),
       'tabs' => _BrowserTabsView(
         recordId: record.id,
         data: data,
@@ -254,6 +265,16 @@ class _BrowserConfirmationPreview extends StatelessWidget {
             const QiaoyueStatusPill(
               label: '提交表单',
               tone: QiaoyuePillTone.progress,
+            )
+          else if (data.action == 'eval')
+            const QiaoyueStatusPill(
+              label: '单次确认',
+              tone: QiaoyuePillTone.warning,
+            )
+          else if (data.action == 'upload')
+            const QiaoyueStatusPill(
+              label: '外发文件',
+              tone: QiaoyuePillTone.warning,
             ),
         ],
       ),
@@ -265,7 +286,31 @@ class _BrowserConfirmationPreview extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (data.sanitizedUrl.isNotEmpty)
+              if (data.action == 'eval' && data.evalScript.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: qy.surface,
+                    borderRadius: AppRadius.smallAll,
+                    border: Border.all(color: qy.line),
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 120),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: Text(
+                        data.evalScript,
+                        style: QiaoyueTypography.mono(
+                          fontSize: 11.5,
+                          height: 17,
+                          color: qy.ink,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else if (data.sanitizedUrl.isNotEmpty) ...[
                 Text(
                   data.sanitizedUrl,
                   maxLines: 2,
@@ -275,8 +320,21 @@ class _BrowserConfirmationPreview extends StatelessWidget {
                     height: 18,
                     color: qy.ink,
                   ),
-                )
-              else
+                ),
+                if (data.action == 'download') ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    data.downloadPath.isNotEmpty
+                        ? '保存至工作区：${data.downloadPath}'
+                        : '保存至当前会话工作区 downloads/ 目录',
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 17 / 12,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ],
+              ] else
                 Text(
                   _previewSummary(data),
                   style: TextStyle(
@@ -346,6 +404,15 @@ class _BrowserConfirmationPreview extends StatelessWidget {
       'warn' => '读取当前网页的警告与错误控制台日志',
       _ => '读取当前网页的控制台日志',
     },
+    'eval' => '在当前网页执行受限 JavaScript 脚本',
+    'download' =>
+      data.downloadPath.isNotEmpty
+          ? '下载网页文件至工作区 ${data.downloadPath}'
+          : '下载网页文件至当前工作区 downloads/',
+    'upload' =>
+      data.uploadSource.isNotEmpty
+          ? '向网页文件框 ${data.ref} 上传 ${data.uploadSource}'
+          : '向网页文件框 ${data.ref} 上传本地文件',
     _ => data.actionLabel,
   };
 }

@@ -46,6 +46,7 @@ class WorkbenchBrowserView extends StatefulWidget {
     required this.onStopAgent,
     required this.onTakeOver,
     required this.onResumeAgent,
+    this.onClearBrowserData,
     this.activeCue,
     this.sessionStartedAt,
     this.pausedAt,
@@ -77,6 +78,7 @@ class WorkbenchBrowserView extends StatefulWidget {
   final VoidCallback onStopAgent;
   final VoidCallback onTakeOver;
   final VoidCallback onResumeAgent;
+  final VoidCallback? onClearBrowserData;
 
   @override
   State<WorkbenchBrowserView> createState() => _WorkbenchBrowserViewState();
@@ -454,7 +456,7 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
         elevation: const WidgetStatePropertyAll(6),
         padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
         minimumSize: const WidgetStatePropertyAll(Size(menuWidth, 0)),
-        maximumSize: const WidgetStatePropertyAll(Size(menuWidth, 280)),
+        maximumSize: const WidgetStatePropertyAll(Size(menuWidth, 320)),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -493,6 +495,14 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
           onPressed: hasUrl ? () => unawaited(_openInSystemBrowser()) : null,
           child: const Text('在系统浏览器打开'),
         ),
+        if (widget.onClearBrowserData != null)
+          AppMenuItemButton(
+            key: const ValueKey('workbench-browser-clear-data'),
+            style: itemStyle,
+            leadingIcon: Icon(LucideIcons.trash2, size: 16, color: qy.ink2),
+            onPressed: widget.isActing ? null : widget.onClearBrowserData,
+            child: const Text('清理浏览数据'),
+          ),
         AppMenuItemButton(
           style: itemStyle,
           leadingIcon: Icon(LucideIcons.x, size: 16, color: qy.ink2),

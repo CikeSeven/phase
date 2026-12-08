@@ -1,16 +1,38 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../core/error/failure.dart';
+import '../../../data/repositories/workspace_repository.dart';
+import '../../tools/file_text.dart';
 import '../../tools/tool.dart';
+import '../../workspace/workspace_file_access.dart';
 import '../browser_api.g.dart';
 import '../browser_driver.dart';
 import '../browser_tool.dart';
 import 'workbench_models.dart';
 
 part 'workbench_controller.g.dart';
+
+/// 前台 WebView 触发被动下载并尝试归档至会话工作区后的用户通知。
+@immutable
+class WorkbenchDownloadNotice {
+  const WorkbenchDownloadNotice({
+    required this.ownerId,
+    required this.ok,
+    required this.message,
+    this.savedPath,
+  });
+
+  final String ownerId;
+  final bool ok;
+  final String message;
+  final String? savedPath;
+}
 
 /// 临时草稿会话使用的工作台归属标识，避免尚未落库的新会话无法打开右侧工作台。
 const String draftWorkbenchOwnerId = '_draft_workbench';
@@ -29,6 +51,10 @@ class WorkbenchController extends _$WorkbenchController
       '你正在接管当前网页。完成后点「继续，让相月接管」，相月会接着当前页面继续操作。';
 
   StreamSubscription<BrowserDriverEvent>? _eventSub;
+  final _downloadNotices =
+      StreamController<WorkbenchDownloadNotice>.broadcast();
+  final Map<String, ({String? workspaceId, String? workingDirectory})>
+  _workspaceBindings = {};
   final Map<String, Completer<bool>> _takeoverGates = {};
   final Map<String, Timer> _cueFadeTimers = {};
   final Map<String, Timer> _cueClearTimers = {};
@@ -38,6 +64,20 @@ class WorkbenchController extends _$WorkbenchController
   int _localTabSeq = 1;
   int _stepSeq = 1;
 
+  Stream<WorkbenchDownloadNotice> downloadNoticeStream() =>
+      _downloadNotices.stream;
+
+  void bindWorkspace(
+    String ownerId, {
+    String? workspaceId,
+    String? workingDirectory,
+  }) {
+    _workspaceBindings[ownerId] = (
+      workspaceId: workspaceId?.trim(),
+      workingDirectory: workingDirectory?.trim(),
+    );
+  }
+
   @override
   Map<String, OwnerWorkbenchState> build() {
     final driver = ref.read(browserDriverProvider);
@@ -46,6 +86,8 @@ class WorkbenchController extends _$WorkbenchController
     ref.onDispose(() {
       unawaited(_eventSub?.cancel());
       _eventSub = null;
+      unawaited(_downloadNotices.close());
+      _workspaceBindings.clear();
       for (final timer in _cueFadeTimers.values) {
         timer.cancel();
       }
@@ -93,7 +135,149 @@ class WorkbenchController extends _$WorkbenchController
         _mergeNativeTabs(ownerId, tabs, activeTabId);
       case BrowserTabUpdatedEvent(:final ownerId, :final tab):
         _mergeSingleNativeTab(ownerId, tab);
+      case BrowserDownloadFinishedEvent(:final ownerId, :final event):
+        unawaited(_archivePassiveDownload(ownerId, event));
     }
+  }
+
+  Future<void> _archivePassiveDownload(
+    String ownerId,
+    BrowserDownloadEvent event,
+  ) async {
+    void emit(WorkbenchDownloadNotice notice) {
+      if (!_downloadNotices.isClosed) _downloadNotices.add(notice);
+    }
+
+    final tempPath = event.tempFilePath;
+    if (!event.ok || tempPath == null || tempPath.isEmpty) {
+      emit(
+        WorkbenchDownloadNotice(
+          ownerId: ownerId,
+          ok: false,
+          message: event.errorMessage?.trim().isNotEmpty == true
+              ? event.errorMessage!.trim()
+              : '网页文件下载失败',
+        ),
+      );
+      return;
+    }
+
+    final tempFile = File(tempPath);
+    final fileName = event.fileName.trim().isNotEmpty
+        ? event.fileName.trim()
+        : 'download.bin';
+    final binding = _workspaceBindings[ownerId];
+    final workspaceId = binding?.workspaceId;
+    final workingDirectory = binding?.workingDirectory;
+
+    Future<void> cleanupTemp() async {
+      try {
+        if (await tempFile.exists()) await tempFile.delete();
+      } on FileSystemException {
+        // 忽略临时文件清理异常。
+      }
+    }
+
+    try {
+      if (workspaceId != null &&
+          workspaceId.isNotEmpty &&
+          workspaceId != 'custom') {
+        final repo = await ref.read(workspaceRepositoryProvider.future);
+        final lease = await repo.acquire(workspaceId);
+        try {
+          final files = repo.files(lease.snapshot);
+          final targetPath = await _nextUniqueWorkspaceDownload(
+            files,
+            fileName,
+          );
+          await files.importPath(targetPath, tempPath, RunCancellation());
+          await cleanupTemp();
+          emit(
+            WorkbenchDownloadNotice(
+              ownerId: ownerId,
+              ok: true,
+              message: '已下载 $fileName 到工作区 $targetPath',
+              savedPath: targetPath,
+            ),
+          );
+          return;
+        } finally {
+          lease.close();
+        }
+      }
+      if (workingDirectory != null && workingDirectory.isNotEmpty) {
+        final dir = Directory(p.join(workingDirectory, 'downloads'));
+        await dir.create(recursive: true);
+        final target = await _nextUniqueLocalDownload(dir, fileName);
+        await tempFile.copy(target.path);
+        final rel = 'downloads/${p.basename(target.path)}';
+        await cleanupTemp();
+        emit(
+          WorkbenchDownloadNotice(
+            ownerId: ownerId,
+            ok: true,
+            message: '已下载 ${p.basename(target.path)} 到工作区 $rel',
+            savedPath: rel,
+          ),
+        );
+        return;
+      }
+      await cleanupTemp();
+      emit(
+        WorkbenchDownloadNotice(
+          ownerId: ownerId,
+          ok: false,
+          message: '当前会话未绑定工作区，无法保存 $fileName',
+        ),
+      );
+    } catch (error) {
+      await cleanupTemp();
+      emit(
+        WorkbenchDownloadNotice(
+          ownerId: ownerId,
+          ok: false,
+          message: error is Failure ? error.userMessage : '保存下载文件失败',
+        ),
+      );
+    } finally {
+      await cleanupTemp();
+    }
+  }
+
+  Future<String> _nextUniqueWorkspaceDownload(
+    WorkspaceFileAccess files,
+    String fileName,
+  ) async {
+    final baseName = p.posix.basenameWithoutExtension(fileName);
+    final ext = p.posix.extension(fileName);
+    final cancel = RunCancellation();
+    for (var i = 1; i <= 99; i++) {
+      final candidateName = i == 1 ? fileName : '$baseName ($i)$ext';
+      final candidate = 'downloads/$candidateName';
+      try {
+        final entry = await files.stat(candidate, cancel);
+        if (entry.type == 'missing') return candidate;
+      } on FileToolException {
+        return candidate;
+      } on Failure {
+        return candidate;
+      }
+    }
+    return 'downloads/${DateTime.now().millisecondsSinceEpoch}_$fileName';
+  }
+
+  Future<File> _nextUniqueLocalDownload(Directory dir, String fileName) async {
+    final baseName = p.basenameWithoutExtension(fileName);
+    final ext = p.extension(fileName);
+    for (var i = 1; i <= 99; i++) {
+      final candidate = File(
+        p.join(dir.path, i == 1 ? fileName : '$baseName ($i)$ext'),
+      );
+      if (!await candidate.exists()) return candidate;
+    }
+    return File(
+      p.join(dir.path, '${DateTime.now().millisecondsSinceEpoch}_$fileName'),
+    );
   }
 
   void _mergeNativeTabs(
@@ -811,6 +995,7 @@ class WorkbenchController extends _$WorkbenchController
         switch (action) {
           case 'click':
           case 'select':
+          case 'upload':
             if (point != null) {
               final prev = _lastMarkers[ownerId];
               nextCue = WorkbenchOperationCue(
@@ -985,6 +1170,9 @@ class WorkbenchController extends _$WorkbenchController
         return '等待页面就绪';
       }(),
       'console' => '查看控制台日志',
+      'eval' => '执行页面脚本',
+      'download' => '下载网页文件',
+      'upload' => '上传本地文件',
       'tabs' => '查看标签页',
       'close' => args['all'] == true ? '关闭全部标签' : '关闭标签',
       _ => '操作浏览器',

@@ -10,6 +10,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../browser/browser_clear_data_sheet.dart';
 import '../chat/chat_providers.dart';
 import '../../../data/models/permission_mode.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
@@ -57,6 +58,7 @@ class SettingsSearchResults extends ConsumerWidget {
     ['记忆', '长期记忆', '偏好', 'memory'],
     ['图像', '图片', '视频', '生图', '媒体', 'image', 'video'],
     ['动画', '动效', '文字动画', '输入框', '输入', '删除', '穿针', '剪线', 'animation', 'motion'],
+    ['浏览器', '浏览数据', 'cookie', '缓存', '清理', '登录态', 'cache', 'browser'],
     ['关于', '版本', '许可', '开源'],
   ];
 
@@ -313,6 +315,13 @@ class SettingsSearchResults extends ConsumerWidget {
         onTap: () => unawaited(
           _toggleInputTextAnimation(context, ref, !inputTextAnimationEnabled),
         ),
+      ),
+      _SearchEntry(
+        icon: LucideIcons.compass,
+        title: '浏览数据',
+        breadcrumb: '设置 › 通用 · Cookie、站点存储与缓存',
+        keywords: const ['浏览器', '浏览数据', 'cookie', '缓存', '清理', '登录态', '通用'],
+        onTap: () => unawaited(showBrowserClearDataSheet(context, ref)),
       ),
       const _SearchEntry(
         icon: LucideIcons.info,

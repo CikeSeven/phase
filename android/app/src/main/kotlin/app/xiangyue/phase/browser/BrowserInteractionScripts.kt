@@ -28,6 +28,11 @@ object BrowserInteractionScripts {
             val atBottom: Boolean? = null,
             val matched: Boolean = false,
             val matchedCondition: String? = null,
+            val evalValue: String? = null,
+            val evalValueType: String? = null,
+            val evalTruncated: Boolean? = null,
+            val uploadedFileName: String? = null,
+            val uploadedBytes: Long? = null,
         ) : ActionParseResult
 
         data class Failure(val errorCode: String, val message: String) : ActionParseResult
@@ -494,6 +499,130 @@ object BrowserInteractionScripts {
     }
 
     /**
+     * 在当前页面受限执行同步 JavaScript 表达式或语句块，安全序列化返回值并按 `maxChars` 截断。
+     */
+    fun buildEvalScript(script: String, maxChars: Int = 4000): String {
+        val boundedMax = maxChars.coerceIn(200, 16_000)
+        val scriptLit = jsStringLiteral(script)
+        return """
+            (function() {
+              try {
+                var code = $scriptLit;
+                var fn;
+                try {
+                  fn = new Function('return (\n' + code + '\n)');
+                } catch (_) {
+                  fn = new Function(code);
+                }
+                var val = fn();
+                if (val && typeof val.then === 'function') {
+                  return { __errorCode: 'evalFailed', __error: 'eval 仅支持同步表达式或同步函数体，不支持直接返回 Promise' };
+                }
+                var valueType = val === null ? 'null' : (Array.isArray(val) ? 'array' : typeof val);
+                var serialized;
+                if (val === undefined) {
+                  serialized = 'undefined';
+                } else if (typeof val === 'string') {
+                  serialized = val;
+                } else if (typeof val === 'number' || typeof val === 'boolean' || val === null) {
+                  serialized = String(val);
+                } else {
+                  var seen = [];
+                  try {
+                    serialized = JSON.stringify(val, function(k, v) {
+                      if (typeof v === 'object' && v !== null) {
+                        if (typeof Node !== 'undefined' && v instanceof Node) {
+                          return '<' + (v.nodeName || 'Node').toLowerCase() + '>';
+                        }
+                        if (seen.indexOf(v) !== -1) return '[Circular]';
+                        seen.push(v);
+                      }
+                      if (typeof v === 'bigint') return v.toString();
+                      return v;
+                    }, 2);
+                  } catch (_) {
+                    serialized = String(val);
+                  }
+                }
+                if (typeof serialized !== 'string') serialized = String(serialized);
+                var limit = $boundedMax;
+                var truncated = serialized.length > limit;
+                if (truncated) {
+                  serialized = serialized.slice(0, limit);
+                }
+                return {
+                  ok: true,
+                  evalValue: serialized,
+                  evalValueType: valueType,
+                  evalTruncated: truncated
+                };
+              } catch (e) {
+                return { __errorCode: 'evalFailed', __error: String(e && e.message ? e.message : e) };
+              }
+            })();
+        """.trimIndent()
+    }
+
+    /**
+     * 通过 `DataTransfer` + `File` 构造器向 `<input type="file">` 注入本地文件并派发 `input`/`change` 冒泡事件。
+     */
+    fun buildUploadScript(
+        ref: String,
+        fileName: String,
+        mimeType: String,
+        base64Content: String,
+    ): String {
+        val refLit = jsStringLiteral(ref)
+        val nameLit = jsStringLiteral(fileName)
+        val mimeLit = jsStringLiteral(mimeType)
+        val b64Lit = jsStringLiteral(base64Content)
+        return """
+            (function() {
+              try {
+                $HELPER_JS
+                var el = document.querySelector('[data-phase-ref=' + $refLit + ']');
+                if (!el || !el.isConnected) {
+                  return { __errorCode: 'elementNotFound', __error: '未找到文件上传控件引用 ' + $refLit + '，请重新 snapshot 获取最新引用' };
+                }
+                var tag = (el.tagName || '').toLowerCase();
+                var inputType = tag === 'input' ? (el.getAttribute('type') || '').toLowerCase() : '';
+                if (tag !== 'input' || inputType !== 'file') {
+                  return { __errorCode: 'notFileInput', __error: '目标元素不是文件选择框（input[type=file]）' };
+                }
+                if (el.disabled || el.getAttribute('aria-disabled') === 'true') {
+                  return { __errorCode: 'elementDisabled', __error: '目标文件上传控件当前已禁用' };
+                }
+                if (typeof DataTransfer === 'undefined' || typeof File === 'undefined') {
+                  return { __errorCode: 'uploadFailed', __error: '当前页面运行环境不支持编程式文件注入' };
+                }
+                var binary = atob($b64Lit);
+                var len = binary.length;
+                var bytes = new Uint8Array(len);
+                for (var i = 0; i < len; i++) {
+                  bytes[i] = binary.charCodeAt(i);
+                }
+                var file = new File([bytes], $nameLit, { type: $mimeLit });
+                var dt = new DataTransfer();
+                dt.items.add(file);
+                if (typeof el.scrollIntoView === 'function') {
+                  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                }
+                el.files = dt.files;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                var a = anchorOf(el);
+                a.ok = true;
+                a.uploadedFileName = $nameLit;
+                a.uploadedBytes = len;
+                return a;
+              } catch (e) {
+                return { __errorCode: 'uploadFailed', __error: String(e && e.message ? e.message : e) };
+              }
+            })();
+        """.trimIndent()
+    }
+
+    /**
      * 参考 ViaX `assets/web/head/desktop-viewport.js`：桌面模式下重写 viewport meta 为宽屏视口，
      * 避免移动端自适应站点仅凭 Desktop UA 仍按窄屏排版。
      */
@@ -593,6 +722,11 @@ object BrowserInteractionScripts {
             atBottom = obj["atBottom"] as? Boolean,
             matched = (obj["matched"] as? Boolean) ?: false,
             matchedCondition = obj["matchedCondition"] as? String,
+            evalValue = obj["evalValue"] as? String,
+            evalValueType = obj["evalValueType"] as? String,
+            evalTruncated = obj["evalTruncated"] as? Boolean,
+            uploadedFileName = obj["uploadedFileName"] as? String,
+            uploadedBytes = asLong(obj["uploadedBytes"]),
         )
     }
 

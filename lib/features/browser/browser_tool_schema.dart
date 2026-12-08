@@ -6,6 +6,8 @@ const _maxRefLength = 64;
 const _maxTypeTextLength = 8000;
 const _maxWaitTextLength = 500;
 const _maxSelectorLength = 500;
+const _maxEvalScriptLength = 8000;
+const _maxRelativePathLength = 240;
 
 const browserToolActions = [
   'navigate',
@@ -17,6 +19,9 @@ const browserToolActions = [
   'scroll',
   'wait',
   'console',
+  'eval',
+  'download',
+  'upload',
   'tabs',
   'close',
 ];
@@ -32,12 +37,12 @@ const browserToolInputSchema = <String, dynamic>{
     'action': {
       'type': 'string',
       'enum': browserToolActions,
-      'description': '浏览器动作：navigate、snapshot、screenshot、click、type、select、scroll、wait、console、tabs 或 close',
+      'description': '浏览器动作：navigate、snapshot、screenshot、click、type、select、scroll、wait、console、eval、download、upload、tabs 或 close',
     },
     'description': toolDescriptionSchemaProperty,
     'url': {
       'type': 'string',
-      'description': 'action=navigate 时要打开的 http 或 https 网址',
+      'description': 'action=navigate 或 action=download 时的 http 或 https 网址',
     },
     'direction': {
       'type': 'string',
@@ -53,9 +58,11 @@ const browserToolInputSchema = <String, dynamic>{
     },
     'maxChars': {
       'type': 'integer',
-      'minimum': 500,
+      'minimum': 200,
       'maximum': 32000,
-      'description': 'action=snapshot 时正文最大字符数（默认 12000）',
+      'description':
+          'action=snapshot 时正文最大字符数（500–32000，默认 12000）；'
+          'action=eval 时返回值最大字符数（200–16000，默认 4000）',
     },
     'maxElements': {
       'type': 'integer',
@@ -65,8 +72,7 @@ const browserToolInputSchema = <String, dynamic>{
     },
     'ref': {
       'type': 'string',
-      'description':
-          '最近一次 snapshot 返回的元素引用（如 e1）；用于 click、type、select 或指定滚动容器 scroll',
+      'description': '最近一次 snapshot 返回的元素引用（如 e1）；用于 click、type、select、upload 或指定滚动容器 scroll',
     },
     'x': {
       'type': 'number',
@@ -125,6 +131,20 @@ const browserToolInputSchema = <String, dynamic>{
       'maximum': 100,
       'description': 'action=console 时返回的最新日志最大条数（1–100，默认 30）',
     },
+    'script': {
+      'type': 'string',
+      'description': 'action=eval 时在当前网页执行的同步 JavaScript 表达式或函数体',
+    },
+    'path': {
+      'type': 'string',
+      'description':
+          '工作区相对路径：action=download 时指定保存位置（省略默认保存至 downloads/）；'
+          'action=upload 时指定待上传的工作区文件（与 attachment 二选一）',
+    },
+    'attachment': {
+      'type': 'string',
+      'description': 'action=upload 时待上传的会话附件 ID 或文件名（与 path 二选一）',
+    },
     'all': {'type': 'boolean', 'description': 'action=close 时是否关闭当前会话全部标签'},
     'timeoutMs': {
       'type': 'integer',
@@ -170,6 +190,9 @@ String? validateBrowserToolArguments(Map<String, dynamic> arguments) {
     'scroll' => const {'action', 'tabId', 'direction', 'deltaY', 'ref'},
     'wait' => const {'action', 'tabId', 'ms', 'text', 'selector', 'timeoutMs'},
     'console' => const {'action', 'tabId', 'level', 'limit'},
+    'eval' => const {'action', 'tabId', 'script', 'maxChars', 'timeoutMs'},
+    'download' => const {'action', 'tabId', 'url', 'path', 'timeoutMs'},
+    'upload' => const {'action', 'tabId', 'ref', 'path', 'attachment'},
     'tabs' => const {'action'},
     'close' => const {'action', 'tabId', 'all'},
     _ => const <String>{},
@@ -202,7 +225,7 @@ String? validateBrowserToolArguments(Map<String, dynamic> arguments) {
   final timeoutMs = arguments['timeoutMs'];
   if (timeoutMs != null) {
     final minTimeout = action == 'wait' ? 1000 : 3000;
-    final maxTimeout = action == 'wait' ? 30000 : 60000;
+    final maxTimeout = (action == 'wait' || action == 'eval') ? 30000 : 60000;
     if (timeoutMs is! int || timeoutMs < minTimeout || timeoutMs > maxTimeout) {
       return 'timeoutMs 必须是 $minTimeout–$maxTimeout 的整数毫秒';
     }
@@ -359,6 +382,47 @@ String? validateBrowserToolArguments(Map<String, dynamic> arguments) {
       if (limit != null && (limit is! int || limit < 1 || limit > 100)) {
         return 'limit 必须是 1–100 的整数';
       }
+    case 'eval':
+      final script = arguments['script'];
+      if (script is! String ||
+          script.trim().isEmpty ||
+          script.contains('\u0000')) {
+        return 'script 必须是非空字符串';
+      }
+      if (script.length > _maxEvalScriptLength) {
+        return 'script 长度不能超过 $_maxEvalScriptLength 字符';
+      }
+      final maxChars = arguments['maxChars'];
+      if (maxChars != null &&
+          (maxChars is! int || maxChars < 200 || maxChars > 16000)) {
+        return 'maxChars 必须是 200–16000 的整数';
+      }
+    case 'download':
+      final urlError = validateBrowserNavigationUrl(arguments['url']);
+      if (urlError != null) return urlError;
+      if (arguments['path'] != null) {
+        final pathError = _validateWorkspaceRelativePath(arguments['path']);
+        if (pathError != null) return pathError;
+      }
+    case 'upload':
+      final refErr = _validateRef(arguments['ref']);
+      if (refErr != null) return refErr;
+      final path = arguments['path'];
+      final attachment = arguments['attachment'];
+      if ((path == null) == (attachment == null)) {
+        return 'upload 必须提供 path 或 attachment（二选一）';
+      }
+      if (path != null) {
+        final pathError = _validateWorkspaceRelativePath(path);
+        if (pathError != null) return pathError;
+      }
+      if (attachment != null &&
+          (attachment is! String ||
+              attachment.trim().isEmpty ||
+              attachment.length > 160 ||
+              attachment.contains('\u0000'))) {
+        return 'attachment 必须是非空附件 ID 或文件名';
+      }
     case 'close':
       final closeAll = arguments['all'];
       if (closeAll != null && closeAll is! bool) {
@@ -441,6 +505,23 @@ String describeBrowserToolAction(Map<String, dynamic> arguments) {
         'warn' => '读取网页控制台警告与错误日志',
         _ => '读取网页控制台日志',
       };
+    case 'eval':
+      return '在当前网页执行 JavaScript 脚本';
+    case 'download':
+      final safeUrl = sanitizeBrowserUrlForDisplay(arguments['url'] as String?);
+      final targetPath = (arguments['path'] as String?)?.trim();
+      final base = safeUrl.isEmpty ? '从网页下载文件' : '从 $safeUrl 下载文件';
+      return (targetPath != null && targetPath.isNotEmpty)
+          ? '$base 到 $targetPath'
+          : base;
+    case 'upload':
+      final ref = (arguments['ref'] as String?)?.trim();
+      final src = ((arguments['path'] ?? arguments['attachment']) as String?)
+          ?.trim();
+      final target = (ref != null && ref.isNotEmpty) ? '控件 $ref' : '网页文件框';
+      return (src != null && src.isNotEmpty)
+          ? '向$target上传 $src'
+          : '向$target上传文件';
     case 'tabs':
       return '查看当前会话的浏览器标签列表';
     case 'close':
@@ -488,6 +569,28 @@ String? _validateRef(Object? raw) {
       trimmed.length > _maxRefLength ||
       trimmed.contains('\u0000')) {
     return 'ref 必须是非空字符串';
+  }
+  return null;
+}
+
+String? _validateWorkspaceRelativePath(Object? raw) {
+  if (raw is! String) return 'path 必须是工作区相对路径字符串';
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty ||
+      trimmed.length > _maxRelativePathLength ||
+      trimmed.contains('\u0000') ||
+      trimmed.contains('\r') ||
+      trimmed.contains('\n')) {
+    return 'path 必须是有效的工作区相对路径';
+  }
+  if (trimmed.startsWith('/') || trimmed.startsWith('\\')) {
+    return 'path 必须使用工作区相对路径';
+  }
+  final normalized = trimmed.replaceAll('\\', '/');
+  for (final part in normalized.split('/')) {
+    if (part == '..') {
+      return 'path 不能包含上级目录跳转（..）';
+    }
   }
   return null;
 }

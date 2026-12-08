@@ -9,9 +9,11 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_icon_badge.dart';
+import '../../../core/widgets/app_snack_bar.dart';
 import '../../chat/chat_controller.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/task_activity.dart';
+import '../browser_clear_data_sheet.dart';
 import 'workbench_browser_view.dart';
 import 'workbench_controller.dart';
 import 'workbench_models.dart';
@@ -72,12 +74,31 @@ class WorkbenchPanel extends ConsumerStatefulWidget {
 
 class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
   bool _syncedOwner = false;
+  StreamSubscription<WorkbenchDownloadNotice>? _downloadSub;
 
   @override
   void initState() {
     super.initState();
     widget.settledListenable?.addListener(_onSettledChanged);
+    _bindWorkspaceAndListen();
     _scheduleSyncIfReady();
+  }
+
+  void _bindWorkspaceAndListen() {
+    final controller = ref.read(workbenchControllerProvider.notifier);
+    controller.bindWorkspace(
+      widget.ownerId,
+      workspaceId: widget.workspaceId,
+      workingDirectory: widget.workingDirectory,
+    );
+    _downloadSub?.cancel();
+    _downloadSub = controller.downloadNoticeStream().listen((notice) {
+      if (!mounted || notice.ownerId != widget.ownerId) return;
+      if (Scaffold.maybeOf(context) == null) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(buildAppSnackBar(content: Text(notice.message)));
+    });
   }
 
   @override
@@ -87,6 +108,11 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
       oldWidget.settledListenable?.removeListener(_onSettledChanged);
       widget.settledListenable?.addListener(_onSettledChanged);
     }
+    if (oldWidget.ownerId != widget.ownerId ||
+        oldWidget.workspaceId != widget.workspaceId ||
+        oldWidget.workingDirectory != widget.workingDirectory) {
+      _bindWorkspaceAndListen();
+    }
     if (oldWidget.ownerId != widget.ownerId) {
       _syncedOwner = false;
       _scheduleSyncIfReady();
@@ -95,6 +121,8 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
 
   @override
   void dispose() {
+    unawaited(_downloadSub?.cancel());
+    _downloadSub = null;
     widget.settledListenable?.removeListener(_onSettledChanged);
     super.dispose();
   }
@@ -293,6 +321,8 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           onStopAgent: _stopAgentRun,
           onTakeOver: () => controller.takeOver(widget.ownerId),
           onResumeAgent: () => _resumeAgent(externalUserAction),
+          onClearBrowserData: () =>
+              unawaited(showBrowserClearDataSheet(context, ref)),
         );
       case WorkbenchTabKind.files:
         return WorkbenchWorkspaceFilesView(

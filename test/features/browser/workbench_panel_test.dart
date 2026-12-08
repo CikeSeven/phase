@@ -31,6 +31,11 @@ class _MemoryBrowserDriver implements BrowserDriver {
   int _seq = 1;
   int createTabCount = 0;
   String? lastNavigatedUrl;
+  BrowserClearDataRequest? lastClearDataRequest;
+
+  void emitDownloadFinished(String ownerId, BrowserDownloadEvent event) {
+    _events.add(BrowserDownloadFinishedEvent(ownerId: ownerId, event: event));
+  }
 
   @override
   Stream<BrowserDriverEvent> get events => _events.stream;
@@ -259,6 +264,44 @@ class _MemoryBrowserDriver implements BrowserDriver {
   @override
   Future<BrowserResult> console(BrowserConsoleRequest request) async =>
       BrowserResult(ok: true, totalConsoleEntries: 0);
+
+  @override
+  Future<BrowserResult> eval(
+    BrowserEvalRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    return BrowserResult(
+      ok: true,
+      evalValue: 'ok',
+      evalValueType: 'string',
+      evalTruncated: false,
+    );
+  }
+
+  @override
+  Future<BrowserResult> download(
+    BrowserDownloadRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    return BrowserResult(ok: true);
+  }
+
+  @override
+  Future<BrowserResult> upload(
+    BrowserUploadRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    return BrowserResult(ok: true, uploadedFileName: request.fileName);
+  }
+
+  @override
+  Future<BrowserResult> clearData(BrowserClearDataRequest request) async {
+    lastClearDataRequest = request;
+    return BrowserResult(ok: true);
+  }
 
   @override
   Future<BrowserResult> stopLoading(BrowserTabActionRequest request) async =>
@@ -1201,6 +1244,95 @@ void main() {
       expect(state.activeCue?.normalizedEndPoint, const Offset(0.84, 0.26));
 
       workbench.endAgentSession('conv-loop');
+    });
+
+    testWidgets('工作台更多菜单支持「清理浏览数据」底板并按勾选项调用原生 clearData', (tester) async {
+      await _pumpWorkbench(
+        tester,
+        driver: driver,
+        ownerId: 'conv-clear',
+        initialState: const OwnerWorkbenchState(
+          ownerId: 'conv-clear',
+          activeTabId: 'tab_1',
+          tabs: [
+            WorkbenchTab(
+              id: 'tab_1',
+              kind: WorkbenchTabKind.browser,
+              title: '示例页',
+              url: 'https://example.com',
+              nativeTabId: 'tab_1',
+            ),
+          ],
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('workbench-browser-more')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('workbench-browser-clear-data')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('workbench-browser-clear-data')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('清理浏览数据'), findsOneWidget);
+      expect(find.text('Cookie 与登录态'), findsOneWidget);
+
+      // 取消勾选「站点本地存储」再点「立即清理」
+      await tester.tap(find.byKey(const ValueKey('browser-clear-storage-row')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('browser-clear-data-confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(driver.lastClearDataRequest, isNotNull);
+      expect(driver.lastClearDataRequest!.clearCookies, isTrue);
+      expect(driver.lastClearDataRequest!.clearStorage, isFalse);
+      expect(driver.lastClearDataRequest!.clearCache, isTrue);
+      expect(find.text('清理浏览数据'), findsNothing);
+    });
+
+    test('前台被动下载事件自动将文件归档到已绑定工作区的 downloads/ 并清理临时文件', () async {
+      final tempDir = Directory.systemTemp.createTempSync('wb_passive_dl_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+      final wsDir = Directory('${tempDir.path}/ws')
+        ..createSync(recursive: true);
+      final rawTemp = File('${tempDir.path}/dl_raw.txt')
+        ..writeAsStringSync('downloaded-content');
+
+      final container = ProviderContainer(
+        overrides: [browserDriverProvider.overrideWithValue(driver)],
+      );
+      addTearDown(container.dispose);
+
+      final wb = container.read(workbenchControllerProvider.notifier);
+      wb.bindWorkspace('conv-dl', workingDirectory: wsDir.path);
+      final noticeFuture = wb.downloadNoticeStream().first;
+
+      driver.emitDownloadFinished(
+        'conv-dl',
+        BrowserDownloadEvent(
+          ok: true,
+          url: 'https://example.com/manual.txt',
+          tempFilePath: rawTemp.path,
+          fileName: 'manual.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 18,
+          sha256: 'abc',
+        ),
+      );
+
+      final notice = await noticeFuture;
+      expect(notice.ok, isTrue);
+      expect(notice.savedPath, 'downloads/manual.txt');
+      expect(await rawTemp.exists(), isFalse);
+      expect(
+        File('${wsDir.path}/downloads/manual.txt').readAsStringSync(),
+        'downloaded-content',
+      );
     });
   });
 }

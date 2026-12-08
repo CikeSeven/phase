@@ -1,14 +1,18 @@
 package app.xiangyue.phase.browser
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -20,20 +24,27 @@ import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewDatabase
 import android.widget.FrameLayout
 import app.xiangyue.phase.bridge.browser.BrowserActionAnchor
+import app.xiangyue.phase.bridge.browser.BrowserClearDataRequest
 import app.xiangyue.phase.bridge.browser.BrowserClickRequest
 import app.xiangyue.phase.bridge.browser.BrowserCloseRequest
 import app.xiangyue.phase.bridge.browser.BrowserConsoleEntry
 import app.xiangyue.phase.bridge.browser.BrowserConsoleLevel
 import app.xiangyue.phase.bridge.browser.BrowserConsoleRequest
 import app.xiangyue.phase.bridge.browser.BrowserCreateTabRequest
+import app.xiangyue.phase.bridge.browser.BrowserDownloadEvent
+import app.xiangyue.phase.bridge.browser.BrowserDownloadRequest
+import app.xiangyue.phase.bridge.browser.BrowserEvalRequest
 import app.xiangyue.phase.bridge.browser.BrowserFlutterApi
 import app.xiangyue.phase.bridge.browser.BrowserHostApi
 import app.xiangyue.phase.bridge.browser.BrowserNavigateRequest
@@ -46,18 +57,22 @@ import app.xiangyue.phase.bridge.browser.BrowserSnapshotRequest
 import app.xiangyue.phase.bridge.browser.BrowserTabActionRequest
 import app.xiangyue.phase.bridge.browser.BrowserTabInfo
 import app.xiangyue.phase.bridge.browser.BrowserTypeRequest
+import app.xiangyue.phase.bridge.browser.BrowserUploadRequest
 import app.xiangyue.phase.bridge.browser.BrowserWaitRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 
 /**
  * 原生 Android WebView 浏览器宿主（同时支撑离屏自动化与工作台前景 PlatformView 挂载）。
@@ -76,9 +91,55 @@ class BrowserSessionHost(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val notifyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val owners = LinkedHashMap<String, OwnerSession>()
     private val pendingContainers = LinkedHashMap<Pair<String, String>, WeakReference<FrameLayout>>()
     private val nextTabSeq = AtomicInteger(1)
+    private var hostActivity: WeakReference<Activity>? = null
+    private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
+
+    fun attachActivity(activity: Activity) {
+        hostActivity = WeakReference(activity)
+    }
+
+    fun detachActivity(activity: Activity) {
+        if (hostActivity?.get() === activity) {
+            hostActivity = null
+            cancelPendingFileChooser()
+        }
+    }
+
+    /** 处理前台 WebView `<input type="file">` 拉起的系统文件选择器结果。 */
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != REQUEST_CODE_FILE_CHOOSER) return false
+        val callback = pendingFileChooser
+        pendingFileChooser = null
+        if (callback == null) return true
+        val uris = extractChooserUris(resultCode, data)
+        callback.onReceiveValue(uris)
+        return true
+    }
+
+    private fun cancelPendingFileChooser() {
+        val pending = pendingFileChooser ?: return
+        pendingFileChooser = null
+        runCatching { pending.onReceiveValue(null) }
+    }
+
+    private fun extractChooserUris(resultCode: Int, data: Intent?): Array<Uri>? {
+        if (resultCode != Activity.RESULT_OK || data == null) return null
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            val collected = ArrayList<Uri>(clip.itemCount)
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let(collected::add)
+            }
+            if (collected.isNotEmpty()) return collected.toTypedArray()
+        }
+        val single = data.data
+        if (single != null) return arrayOf(single)
+        return WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+    }
 
     private class OwnerSession(val ownerId: String) {
         val tabs = LinkedHashMap<String, BrowserTab>()
@@ -1104,13 +1165,268 @@ class BrowserSessionHost(
             }
             val limit = request.limit.toInt().coerceIn(1, MAX_CONSOLE_ENTRIES)
             val slice = if (filtered.size > limit) filtered.takeLast(limit) else filtered
-            BrowserResult(
-                ok = true,
+            okResult(
                 tab = tab.toInfo(session.activeTabId),
-                tabs = emptyList(),
                 consoleEntries = slice,
                 totalConsoleEntries = filtered.size.toLong(),
             )
+        }
+
+    override suspend fun eval(request: BrowserEvalRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val session = owners[request.ownerId.trim()]
+                ?: return@withContext errorResult("noActiveTab", "尚未打开浏览器标签，请先使用 navigate 打开网页")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+
+            val scriptBody = request.script.trim()
+            if (scriptBody.isEmpty()) {
+                return@withContext errorResult("invalidArguments", "eval 需要提供非空 script 脚本")
+            }
+
+            cancelPendingLocked(session, "已开始新的浏览器操作")
+            session.activeTabId = tab.tabId
+            tab.touch()
+            layoutWebView(tab.webView)
+
+            val deferred = CompletableDeferred<BrowserResult>()
+            val op = PendingOperation(deferred = deferred, onCancel = {})
+            session.activeOperation = op
+
+            val timeoutMs = request.timeoutMs.coerceIn(3_000L, 30_000L)
+            op.postDelayed(mainHandler, timeoutMs) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(errorResult("timeout", "网页脚本执行超时"), mainHandler)
+            }
+
+            val wrapped = BrowserInteractionScripts.buildEvalScript(
+                script = scriptBody,
+                maxChars = request.maxChars.toInt(),
+            )
+            try {
+                tab.webView.evaluateJavascript(wrapped) { raw ->
+                    if (op.completed) return@evaluateJavascript
+                    if (session.activeOperation === op) session.activeOperation = null
+                    val result = when (val parsed = BrowserInteractionScripts.parseActionJson(raw, "evalFailed")) {
+                        is BrowserInteractionScripts.ActionParseResult.Failure ->
+                            errorResult(parsed.errorCode, parsed.message)
+                        is BrowserInteractionScripts.ActionParseResult.Success -> okResult(
+                            tab = tab.toInfo(session.activeTabId),
+                            evalValue = parsed.evalValue,
+                            evalValueType = parsed.evalValueType,
+                            evalTruncated = parsed.evalTruncated,
+                        )
+                    }
+                    op.complete(result, mainHandler)
+                }
+            } catch (e: Throwable) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(
+                    errorResult("evalFailed", "网页脚本执行失败：${e.message ?: "未知错误"}"),
+                    mainHandler,
+                )
+            }
+
+            deferred.await()
+        }
+
+    override suspend fun download(request: BrowserDownloadRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val ownerId = request.ownerId.trim()
+            if (ownerId.isEmpty()) {
+                return@withContext errorResult("invalidArguments", "缺少会话标识")
+            }
+            val cleanUrl = when (val check = BrowserUrlPolicy.validateNavigationUrl(request.url)) {
+                is BrowserUrlPolicy.ValidationResult.Rejected ->
+                    return@withContext errorResult(check.errorCode, check.message)
+                is BrowserUrlPolicy.ValidationResult.Allowed -> check.normalizedUrl
+            }
+
+            val session = owners.getOrPut(ownerId) { OwnerSession(ownerId) }
+            val tab = resolveTabLocked(session, request.tabId)
+            val userAgent = tab?.webView?.settings?.userAgentString?.takeIf { it.isNotBlank() }
+                ?: BrowserUrlPolicy.normalizeMobileUserAgent(WebSettings.getDefaultUserAgent(context))
+            val referer = tab?.webView?.url ?: tab?.currentUrl
+            tab?.touch()
+
+            cancelPendingLocked(session, "已开始新的浏览器操作")
+            val cancelled = AtomicBoolean(false)
+            val deferred = CompletableDeferred<BrowserResult>()
+            val op = PendingOperation(
+                deferred = deferred,
+                onCancel = { cancelled.set(true) },
+            )
+            session.activeOperation = op
+
+            val timeoutMs = request.timeoutMs.coerceIn(3_000L, 60_000L).toInt()
+            ioScope.launch {
+                val res = BrowserDownloadHelper.downloadToTempFile(
+                    url = cleanUrl,
+                    cacheDir = context.cacheDir,
+                    userAgent = userAgent,
+                    cookieProvider = { target ->
+                        runCatching { CookieManager.getInstance().getCookie(target) }.getOrNull()
+                    },
+                    referer = referer,
+                    suggestedFileName = request.suggestedFileName,
+                    timeoutMs = timeoutMs,
+                    isCancelled = { cancelled.get() || op.completed },
+                )
+                mainHandler.post {
+                    if (session.activeOperation === op) session.activeOperation = null
+                    val tabInfo = tab?.toInfo(session.activeTabId)
+                    val out = when (res) {
+                        is BrowserDownloadHelper.DownloadResult.Failure ->
+                            errorResult(res.errorCode, res.message)
+                        is BrowserDownloadHelper.DownloadResult.Success -> okResult(
+                            tab = tabInfo,
+                            downloadTempPath = res.tempFile.absolutePath,
+                            downloadFileName = res.fileName,
+                            downloadMimeType = res.mimeType,
+                            downloadBytes = res.sizeBytes,
+                            downloadSha256 = res.sha256,
+                        )
+                    }
+                    op.complete(out, mainHandler)
+                }
+            }
+
+            deferred.await()
+        }
+
+    override suspend fun upload(request: BrowserUploadRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val session = owners[request.ownerId.trim()]
+                ?: return@withContext errorResult("noActiveTab", "尚未打开浏览器标签，请先使用 navigate 打开网页")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+
+            val ref = request.ref.trim()
+            if (ref.isEmpty()) {
+                return@withContext errorResult("invalidArguments", "upload 需要提供文件控件引用 ref")
+            }
+
+            cancelPendingLocked(session, "已开始新的浏览器操作")
+            session.activeTabId = tab.tabId
+            tab.touch()
+            layoutWebView(tab.webView)
+
+            val encoded = withContext(Dispatchers.IO) {
+                val file = File(request.filePath)
+                if (!file.exists() || !file.isFile) {
+                    return@withContext null to errorResult("fileNotFound", "待上传的本地文件不存在")
+                }
+                val size = file.length()
+                if (size > BrowserDownloadHelper.MAX_UPLOAD_BYTES) {
+                    val maxMb = BrowserDownloadHelper.MAX_UPLOAD_BYTES / (1024L * 1024L)
+                    return@withContext null to errorResult(
+                        "uploadTooLarge",
+                        "单次网页上传文件不能超过 $maxMb MiB",
+                    )
+                }
+                try {
+                    val bytes = file.readBytes()
+                    Base64.encodeToString(bytes, Base64.NO_WRAP) to null
+                } catch (e: Throwable) {
+                    null to errorResult("uploadFailed", "读取待上传文件失败：${e.message ?: "未知错误"}")
+                }
+            }
+            val base64 = encoded.first ?: return@withContext encoded.second!!
+
+            val deferred = CompletableDeferred<BrowserResult>()
+            val op = PendingOperation(deferred = deferred, onCancel = {})
+            session.activeOperation = op
+            op.postDelayed(mainHandler, DEFAULT_SCRIPT_TIMEOUT_MS) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(errorResult("timeout", "注入网页上传文件超时"), mainHandler)
+            }
+
+            val script = BrowserInteractionScripts.buildUploadScript(
+                ref = ref,
+                fileName = request.fileName.trim().ifEmpty { "upload.bin" },
+                mimeType = request.mimeType.trim().ifEmpty { "application/octet-stream" },
+                base64Content = base64,
+            )
+            try {
+                tab.webView.evaluateJavascript(script) { raw ->
+                    if (op.completed) return@evaluateJavascript
+                    if (session.activeOperation === op) session.activeOperation = null
+                    val result = when (val parsed = BrowserInteractionScripts.parseActionJson(raw, "uploadFailed")) {
+                        is BrowserInteractionScripts.ActionParseResult.Failure ->
+                            errorResult(parsed.errorCode, parsed.message)
+                        is BrowserInteractionScripts.ActionParseResult.Success -> okResult(
+                            tab = tab.toInfo(session.activeTabId),
+                            anchor = parsed.anchor,
+                            uploadedFileName = parsed.uploadedFileName,
+                            uploadedBytes = parsed.uploadedBytes,
+                        )
+                    }
+                    op.complete(result, mainHandler)
+                }
+            } catch (e: Throwable) {
+                if (session.activeOperation === op) session.activeOperation = null
+                op.complete(
+                    errorResult("uploadFailed", "网页上传脚本执行失败：${e.message ?: "未知错误"}"),
+                    mainHandler,
+                )
+            }
+
+            deferred.await()
+        }
+
+    override suspend fun clearData(request: BrowserClearDataRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            try {
+                if (request.clearCache) {
+                    val allTabs = owners.values.flatMap { it.tabs.values }
+                    if (allTabs.isEmpty()) {
+                        // 参考 ViaX ClearDataController：无活动标签时通过短暂实例清理内核缓存。
+                        runCatching {
+                            val temp = WebView(context.applicationContext)
+                            temp.clearCache(true)
+                            temp.clearSslPreferences()
+                            temp.destroy()
+                        }
+                    } else {
+                        for (tab in allTabs) {
+                            runCatching {
+                                tab.webView.clearCache(true)
+                                tab.webView.clearSslPreferences()
+                            }
+                        }
+                    }
+                    withContext(Dispatchers.IO) {
+                        clearScreenshotCache()
+                        BrowserDownloadHelper.clearDownloadCache(context.cacheDir)
+                    }
+                }
+                if (request.clearStorage) {
+                    runCatching { WebStorage.getInstance().deleteAllData() }
+                }
+                if (request.clearCookies) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        WebViewDatabase.getInstance(context.applicationContext).apply {
+                            clearFormData()
+                            clearHttpAuthUsernamePassword()
+                        }
+                    }
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        runCatching {
+                            val cm = CookieManager.getInstance()
+                            cm.removeAllCookies {
+                                runCatching { cm.flush() }
+                                if (cont.isActive) cont.resume(Unit)
+                            }
+                        }.onFailure {
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+                    }
+                }
+                okResult()
+            } catch (e: Throwable) {
+                errorResult("clearDataFailed", "清理浏览数据失败：${e.message ?: "未知错误"}")
+            }
         }
 
     /**
@@ -1420,6 +1736,57 @@ class BrowserSessionHost(
                 }
                 return true
             }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                if (filePathCallback == null) return false
+                // 参考 ViaX BrowserPageBinder：保证单次回调交付，并在启动新选择器前释放旧回调。
+                cancelPendingFileChooser()
+                val activity = hostActivity?.get()
+                if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
+                val delivered = AtomicBoolean(false)
+                val safeCallback = ValueCallback<Array<Uri>> { uris ->
+                    if (delivered.compareAndSet(false, true)) {
+                        filePathCallback.onReceiveValue(uris)
+                    }
+                }
+                val intent = runCatching {
+                    val base = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        base.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    base.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    base
+                }.getOrElse {
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                pendingFileChooser = safeCallback
+                return try {
+                    activity.startActivityForResult(intent, REQUEST_CODE_FILE_CHOOSER)
+                    true
+                } catch (_: Throwable) {
+                    pendingFileChooser = null
+                    safeCallback.onReceiveValue(null)
+                    true
+                }
+            }
+        }
+
+        tab.webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            handlePassiveDownload(tab, url, userAgent, contentDisposition, mimeType)
         }
 
         tab.webView.webViewClient = object : WebViewClient() {
@@ -1553,6 +1920,85 @@ class BrowserSessionHost(
                 destroyTabLocked(tab)
                 return true
             }
+        }
+    }
+
+    private fun handlePassiveDownload(
+        tab: BrowserTab,
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+    ) {
+        val rawUrl = url?.trim().orEmpty()
+        val safeDisplayUrl = BrowserUrlPolicy.sanitizeUrlForDisplay(rawUrl)
+        when (val check = BrowserUrlPolicy.validateNavigationUrl(rawUrl)) {
+            is BrowserUrlPolicy.ValidationResult.Rejected -> {
+                notifyDownloadFinished(
+                    tab.ownerId,
+                    BrowserDownloadEvent(
+                        ok = false,
+                        url = safeDisplayUrl,
+                        fileName = "",
+                        sizeBytes = 0L,
+                        errorMessage = check.message,
+                    ),
+                )
+                return
+            }
+            is BrowserUrlPolicy.ValidationResult.Allowed -> {
+                val effectiveUa = userAgent?.takeIf { it.isNotBlank() }
+                    ?: tab.webView.settings.userAgentString
+                    ?: tab.mobileUserAgent
+                val referer = tab.webView.url ?: tab.currentUrl
+                ioScope.launch {
+                    val result = BrowserDownloadHelper.downloadToTempFile(
+                        url = check.normalizedUrl,
+                        cacheDir = context.cacheDir,
+                        userAgent = effectiveUa,
+                        cookieProvider = { target ->
+                            runCatching { CookieManager.getInstance().getCookie(target) }.getOrNull()
+                        },
+                        referer = referer,
+                        hintedContentDisposition = contentDisposition,
+                        hintedMimeType = mimeType,
+                    )
+                    val event = when (result) {
+                        is BrowserDownloadHelper.DownloadResult.Success -> BrowserDownloadEvent(
+                            ok = true,
+                            url = safeDisplayUrl,
+                            tempFilePath = result.tempFile.absolutePath,
+                            fileName = result.fileName,
+                            mimeType = result.mimeType,
+                            sizeBytes = result.sizeBytes,
+                            sha256 = result.sha256,
+                        )
+                        is BrowserDownloadHelper.DownloadResult.Failure -> BrowserDownloadEvent(
+                            ok = false,
+                            url = safeDisplayUrl,
+                            fileName = "",
+                            sizeBytes = 0L,
+                            errorMessage = result.message,
+                        )
+                    }
+                    notifyDownloadFinished(tab.ownerId, event)
+                }
+            }
+        }
+    }
+
+    private fun notifyDownloadFinished(ownerId: String, event: BrowserDownloadEvent) {
+        val api = flutterApi ?: return
+        notifyScope.launch {
+            runCatching { api.onDownloadFinished(ownerId, event) }
+        }
+    }
+
+    private fun clearScreenshotCache() {
+        val dir = File(context.cacheDir, SCREENSHOT_CACHE_DIR)
+        if (!dir.exists()) return
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile) file.delete()
         }
     }
 
@@ -1745,6 +2191,16 @@ class BrowserSessionHost(
         waitedMs: Long? = null,
         consoleEntries: List<BrowserConsoleEntry> = emptyList(),
         totalConsoleEntries: Long? = null,
+        evalValue: String? = null,
+        evalValueType: String? = null,
+        evalTruncated: Boolean? = null,
+        downloadTempPath: String? = null,
+        downloadFileName: String? = null,
+        downloadMimeType: String? = null,
+        downloadBytes: Long? = null,
+        downloadSha256: String? = null,
+        uploadedFileName: String? = null,
+        uploadedBytes: Long? = null,
     ): BrowserResult = BrowserResult(
         ok = true,
         tab = tab,
@@ -1768,6 +2224,16 @@ class BrowserSessionHost(
         waitedMs = waitedMs,
         consoleEntries = consoleEntries,
         totalConsoleEntries = totalConsoleEntries,
+        evalValue = evalValue,
+        evalValueType = evalValueType,
+        evalTruncated = evalTruncated,
+        downloadTempPath = downloadTempPath,
+        downloadFileName = downloadFileName,
+        downloadMimeType = downloadMimeType,
+        downloadBytes = downloadBytes,
+        downloadSha256 = downloadSha256,
+        uploadedFileName = uploadedFileName,
+        uploadedBytes = uploadedBytes,
     )
 
     private fun errorResult(errorCode: String, message: String): BrowserResult = BrowserResult(
@@ -1779,6 +2245,7 @@ class BrowserSessionHost(
     )
 
     companion object {
+        private const val REQUEST_CODE_FILE_CHOOSER = 4107
         private const val MAX_TABS_PER_OWNER = 8
         private const val MAX_GLOBAL_TABS = 16
         private const val VIEWPORT_WIDTH_DP = 412

@@ -1082,6 +1082,283 @@ data class BrowserConsoleRequest (
 }
 
 /** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserEvalRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val script: String,
+  val maxChars: Long,
+  val timeoutMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserEvalRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val script = pigeonVar_list[2] as String
+      val maxChars = pigeonVar_list[3] as Long
+      val timeoutMs = pigeonVar_list[4] as Long
+      return BrowserEvalRequest(ownerId, tabId, script, maxChars, timeoutMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      script,
+      maxChars,
+      timeoutMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserEvalRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.script, other.script) && BrowserApiPigeonUtils.deepEquals(this.maxChars, other.maxChars) && BrowserApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.script)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.maxChars)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.timeoutMs)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserEvalRequest(ownerId=$ownerId, tabId=$tabId, script=$script, maxChars=$maxChars, timeoutMs=$timeoutMs)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserDownloadRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val url: String,
+  val suggestedFileName: String? = null,
+  val timeoutMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserDownloadRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val url = pigeonVar_list[2] as String
+      val suggestedFileName = pigeonVar_list[3] as String?
+      val timeoutMs = pigeonVar_list[4] as Long
+      return BrowserDownloadRequest(ownerId, tabId, url, suggestedFileName, timeoutMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      url,
+      suggestedFileName,
+      timeoutMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserDownloadRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.url, other.url) && BrowserApiPigeonUtils.deepEquals(this.suggestedFileName, other.suggestedFileName) && BrowserApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.url)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.suggestedFileName)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.timeoutMs)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserDownloadRequest(ownerId=$ownerId, tabId=$tabId, url=$url, suggestedFileName=$suggestedFileName, timeoutMs=$timeoutMs)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserUploadRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val ref: String,
+  val filePath: String,
+  val fileName: String,
+  val mimeType: String
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserUploadRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val ref = pigeonVar_list[2] as String
+      val filePath = pigeonVar_list[3] as String
+      val fileName = pigeonVar_list[4] as String
+      val mimeType = pigeonVar_list[5] as String
+      return BrowserUploadRequest(ownerId, tabId, ref, filePath, fileName, mimeType)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      ref,
+      filePath,
+      fileName,
+      mimeType,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserUploadRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.ref, other.ref) && BrowserApiPigeonUtils.deepEquals(this.filePath, other.filePath) && BrowserApiPigeonUtils.deepEquals(this.fileName, other.fileName) && BrowserApiPigeonUtils.deepEquals(this.mimeType, other.mimeType)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ref)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.filePath)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.fileName)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.mimeType)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserUploadRequest(ownerId=$ownerId, tabId=$tabId, ref=$ref, filePath=$filePath, fileName=$fileName, mimeType=$mimeType)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserClearDataRequest (
+  val clearCookies: Boolean,
+  val clearStorage: Boolean,
+  val clearCache: Boolean
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserClearDataRequest {
+      val clearCookies = pigeonVar_list[0] as Boolean
+      val clearStorage = pigeonVar_list[1] as Boolean
+      val clearCache = pigeonVar_list[2] as Boolean
+      return BrowserClearDataRequest(clearCookies, clearStorage, clearCache)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      clearCookies,
+      clearStorage,
+      clearCache,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserClearDataRequest
+    return BrowserApiPigeonUtils.deepEquals(this.clearCookies, other.clearCookies) && BrowserApiPigeonUtils.deepEquals(this.clearStorage, other.clearStorage) && BrowserApiPigeonUtils.deepEquals(this.clearCache, other.clearCache)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.clearCookies)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.clearStorage)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.clearCache)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserClearDataRequest(clearCookies=$clearCookies, clearStorage=$clearStorage, clearCache=$clearCache)"
+  }
+}
+
+/**
+ * 前台 WebView 触发下载并落盘至临时目录后回传 Dart 的事件（供归档至当前会话工作区）。
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class BrowserDownloadEvent (
+  val ok: Boolean,
+  val url: String,
+  val tempFilePath: String? = null,
+  val fileName: String,
+  val mimeType: String? = null,
+  val sizeBytes: Long,
+  val sha256: String? = null,
+  val errorMessage: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserDownloadEvent {
+      val ok = pigeonVar_list[0] as Boolean
+      val url = pigeonVar_list[1] as String
+      val tempFilePath = pigeonVar_list[2] as String?
+      val fileName = pigeonVar_list[3] as String
+      val mimeType = pigeonVar_list[4] as String?
+      val sizeBytes = pigeonVar_list[5] as Long
+      val sha256 = pigeonVar_list[6] as String?
+      val errorMessage = pigeonVar_list[7] as String?
+      return BrowserDownloadEvent(ok, url, tempFilePath, fileName, mimeType, sizeBytes, sha256, errorMessage)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ok,
+      url,
+      tempFilePath,
+      fileName,
+      mimeType,
+      sizeBytes,
+      sha256,
+      errorMessage,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserDownloadEvent
+    return BrowserApiPigeonUtils.deepEquals(this.ok, other.ok) && BrowserApiPigeonUtils.deepEquals(this.url, other.url) && BrowserApiPigeonUtils.deepEquals(this.tempFilePath, other.tempFilePath) && BrowserApiPigeonUtils.deepEquals(this.fileName, other.fileName) && BrowserApiPigeonUtils.deepEquals(this.mimeType, other.mimeType) && BrowserApiPigeonUtils.deepEquals(this.sizeBytes, other.sizeBytes) && BrowserApiPigeonUtils.deepEquals(this.sha256, other.sha256) && BrowserApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ok)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.url)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tempFilePath)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.fileName)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.mimeType)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.sizeBytes)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.sha256)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.errorMessage)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserDownloadEvent(ok=$ok, url=$url, tempFilePath=$tempFilePath, fileName=$fileName, mimeType=$mimeType, sizeBytes=$sizeBytes, sha256=$sha256, errorMessage=$errorMessage)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
 data class BrowserCloseRequest (
   val ownerId: String,
   val tabId: String? = null,
@@ -1150,6 +1427,16 @@ data class BrowserResult (
   val waitedMs: Long? = null,
   val consoleEntries: List<BrowserConsoleEntry>,
   val totalConsoleEntries: Long? = null,
+  val evalValue: String? = null,
+  val evalValueType: String? = null,
+  val evalTruncated: Boolean? = null,
+  val downloadTempPath: String? = null,
+  val downloadFileName: String? = null,
+  val downloadMimeType: String? = null,
+  val downloadBytes: Long? = null,
+  val downloadSha256: String? = null,
+  val uploadedFileName: String? = null,
+  val uploadedBytes: Long? = null,
   val errorCode: String? = null,
   val errorMessage: String? = null
 )
@@ -1178,9 +1465,19 @@ data class BrowserResult (
       val waitedMs = pigeonVar_list[19] as Long?
       val consoleEntries = pigeonVar_list[20] as List<BrowserConsoleEntry>
       val totalConsoleEntries = pigeonVar_list[21] as Long?
-      val errorCode = pigeonVar_list[22] as String?
-      val errorMessage = pigeonVar_list[23] as String?
-      return BrowserResult(ok, tab, tabs, snapshot, screenshotPath, screenshotWidth, screenshotHeight, closedCount, navigated, anchor, selectedValue, selectedLabel, scrollY, scrollHeight, viewportHeight, movedPx, atTop, atBottom, matchedCondition, waitedMs, consoleEntries, totalConsoleEntries, errorCode, errorMessage)
+      val evalValue = pigeonVar_list[22] as String?
+      val evalValueType = pigeonVar_list[23] as String?
+      val evalTruncated = pigeonVar_list[24] as Boolean?
+      val downloadTempPath = pigeonVar_list[25] as String?
+      val downloadFileName = pigeonVar_list[26] as String?
+      val downloadMimeType = pigeonVar_list[27] as String?
+      val downloadBytes = pigeonVar_list[28] as Long?
+      val downloadSha256 = pigeonVar_list[29] as String?
+      val uploadedFileName = pigeonVar_list[30] as String?
+      val uploadedBytes = pigeonVar_list[31] as Long?
+      val errorCode = pigeonVar_list[32] as String?
+      val errorMessage = pigeonVar_list[33] as String?
+      return BrowserResult(ok, tab, tabs, snapshot, screenshotPath, screenshotWidth, screenshotHeight, closedCount, navigated, anchor, selectedValue, selectedLabel, scrollY, scrollHeight, viewportHeight, movedPx, atTop, atBottom, matchedCondition, waitedMs, consoleEntries, totalConsoleEntries, evalValue, evalValueType, evalTruncated, downloadTempPath, downloadFileName, downloadMimeType, downloadBytes, downloadSha256, uploadedFileName, uploadedBytes, errorCode, errorMessage)
     }
   }
   fun toList(): List<Any?> {
@@ -1207,6 +1504,16 @@ data class BrowserResult (
       waitedMs,
       consoleEntries,
       totalConsoleEntries,
+      evalValue,
+      evalValueType,
+      evalTruncated,
+      downloadTempPath,
+      downloadFileName,
+      downloadMimeType,
+      downloadBytes,
+      downloadSha256,
+      uploadedFileName,
+      uploadedBytes,
       errorCode,
       errorMessage,
     )
@@ -1219,7 +1526,7 @@ data class BrowserResult (
       return true
     }
     val other = other as BrowserResult
-    return BrowserApiPigeonUtils.deepEquals(this.ok, other.ok) && BrowserApiPigeonUtils.deepEquals(this.tab, other.tab) && BrowserApiPigeonUtils.deepEquals(this.tabs, other.tabs) && BrowserApiPigeonUtils.deepEquals(this.snapshot, other.snapshot) && BrowserApiPigeonUtils.deepEquals(this.screenshotPath, other.screenshotPath) && BrowserApiPigeonUtils.deepEquals(this.screenshotWidth, other.screenshotWidth) && BrowserApiPigeonUtils.deepEquals(this.screenshotHeight, other.screenshotHeight) && BrowserApiPigeonUtils.deepEquals(this.closedCount, other.closedCount) && BrowserApiPigeonUtils.deepEquals(this.navigated, other.navigated) && BrowserApiPigeonUtils.deepEquals(this.anchor, other.anchor) && BrowserApiPigeonUtils.deepEquals(this.selectedValue, other.selectedValue) && BrowserApiPigeonUtils.deepEquals(this.selectedLabel, other.selectedLabel) && BrowserApiPigeonUtils.deepEquals(this.scrollY, other.scrollY) && BrowserApiPigeonUtils.deepEquals(this.scrollHeight, other.scrollHeight) && BrowserApiPigeonUtils.deepEquals(this.viewportHeight, other.viewportHeight) && BrowserApiPigeonUtils.deepEquals(this.movedPx, other.movedPx) && BrowserApiPigeonUtils.deepEquals(this.atTop, other.atTop) && BrowserApiPigeonUtils.deepEquals(this.atBottom, other.atBottom) && BrowserApiPigeonUtils.deepEquals(this.matchedCondition, other.matchedCondition) && BrowserApiPigeonUtils.deepEquals(this.waitedMs, other.waitedMs) && BrowserApiPigeonUtils.deepEquals(this.consoleEntries, other.consoleEntries) && BrowserApiPigeonUtils.deepEquals(this.totalConsoleEntries, other.totalConsoleEntries) && BrowserApiPigeonUtils.deepEquals(this.errorCode, other.errorCode) && BrowserApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
+    return BrowserApiPigeonUtils.deepEquals(this.ok, other.ok) && BrowserApiPigeonUtils.deepEquals(this.tab, other.tab) && BrowserApiPigeonUtils.deepEquals(this.tabs, other.tabs) && BrowserApiPigeonUtils.deepEquals(this.snapshot, other.snapshot) && BrowserApiPigeonUtils.deepEquals(this.screenshotPath, other.screenshotPath) && BrowserApiPigeonUtils.deepEquals(this.screenshotWidth, other.screenshotWidth) && BrowserApiPigeonUtils.deepEquals(this.screenshotHeight, other.screenshotHeight) && BrowserApiPigeonUtils.deepEquals(this.closedCount, other.closedCount) && BrowserApiPigeonUtils.deepEquals(this.navigated, other.navigated) && BrowserApiPigeonUtils.deepEquals(this.anchor, other.anchor) && BrowserApiPigeonUtils.deepEquals(this.selectedValue, other.selectedValue) && BrowserApiPigeonUtils.deepEquals(this.selectedLabel, other.selectedLabel) && BrowserApiPigeonUtils.deepEquals(this.scrollY, other.scrollY) && BrowserApiPigeonUtils.deepEquals(this.scrollHeight, other.scrollHeight) && BrowserApiPigeonUtils.deepEquals(this.viewportHeight, other.viewportHeight) && BrowserApiPigeonUtils.deepEquals(this.movedPx, other.movedPx) && BrowserApiPigeonUtils.deepEquals(this.atTop, other.atTop) && BrowserApiPigeonUtils.deepEquals(this.atBottom, other.atBottom) && BrowserApiPigeonUtils.deepEquals(this.matchedCondition, other.matchedCondition) && BrowserApiPigeonUtils.deepEquals(this.waitedMs, other.waitedMs) && BrowserApiPigeonUtils.deepEquals(this.consoleEntries, other.consoleEntries) && BrowserApiPigeonUtils.deepEquals(this.totalConsoleEntries, other.totalConsoleEntries) && BrowserApiPigeonUtils.deepEquals(this.evalValue, other.evalValue) && BrowserApiPigeonUtils.deepEquals(this.evalValueType, other.evalValueType) && BrowserApiPigeonUtils.deepEquals(this.evalTruncated, other.evalTruncated) && BrowserApiPigeonUtils.deepEquals(this.downloadTempPath, other.downloadTempPath) && BrowserApiPigeonUtils.deepEquals(this.downloadFileName, other.downloadFileName) && BrowserApiPigeonUtils.deepEquals(this.downloadMimeType, other.downloadMimeType) && BrowserApiPigeonUtils.deepEquals(this.downloadBytes, other.downloadBytes) && BrowserApiPigeonUtils.deepEquals(this.downloadSha256, other.downloadSha256) && BrowserApiPigeonUtils.deepEquals(this.uploadedFileName, other.uploadedFileName) && BrowserApiPigeonUtils.deepEquals(this.uploadedBytes, other.uploadedBytes) && BrowserApiPigeonUtils.deepEquals(this.errorCode, other.errorCode) && BrowserApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
   }
 
   override fun hashCode(): Int {
@@ -1246,12 +1553,22 @@ data class BrowserResult (
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.waitedMs)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.consoleEntries)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.totalConsoleEntries)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.evalValue)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.evalValueType)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.evalTruncated)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.downloadTempPath)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.downloadFileName)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.downloadMimeType)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.downloadBytes)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.downloadSha256)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.uploadedFileName)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.uploadedBytes)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.errorCode)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.errorMessage)
     return result
   }
   override fun toString(): String {
-    return "BrowserResult(ok=$ok, tab=$tab, tabs=$tabs, snapshot=$snapshot, screenshotPath=$screenshotPath, screenshotWidth=$screenshotWidth, screenshotHeight=$screenshotHeight, closedCount=$closedCount, navigated=$navigated, anchor=$anchor, selectedValue=$selectedValue, selectedLabel=$selectedLabel, scrollY=$scrollY, scrollHeight=$scrollHeight, viewportHeight=$viewportHeight, movedPx=$movedPx, atTop=$atTop, atBottom=$atBottom, matchedCondition=$matchedCondition, waitedMs=$waitedMs, consoleEntries=$consoleEntries, totalConsoleEntries=$totalConsoleEntries, errorCode=$errorCode, errorMessage=$errorMessage)"
+    return "BrowserResult(ok=$ok, tab=$tab, tabs=$tabs, snapshot=$snapshot, screenshotPath=$screenshotPath, screenshotWidth=$screenshotWidth, screenshotHeight=$screenshotHeight, closedCount=$closedCount, navigated=$navigated, anchor=$anchor, selectedValue=$selectedValue, selectedLabel=$selectedLabel, scrollY=$scrollY, scrollHeight=$scrollHeight, viewportHeight=$viewportHeight, movedPx=$movedPx, atTop=$atTop, atBottom=$atBottom, matchedCondition=$matchedCondition, waitedMs=$waitedMs, consoleEntries=$consoleEntries, totalConsoleEntries=$totalConsoleEntries, evalValue=$evalValue, evalValueType=$evalValueType, evalTruncated=$evalTruncated, downloadTempPath=$downloadTempPath, downloadFileName=$downloadFileName, downloadMimeType=$downloadMimeType, downloadBytes=$downloadBytes, downloadSha256=$downloadSha256, uploadedFileName=$uploadedFileName, uploadedBytes=$uploadedBytes, errorCode=$errorCode, errorMessage=$errorMessage)"
   }
 }
 
@@ -1430,20 +1747,45 @@ private open class BrowserApiPigeonCodec : StandardMessageCodec() {
       }
       146.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserCloseRequest.fromList(it)
+          BrowserEvalRequest.fromList(it)
         }
       }
       147.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserResult.fromList(it)
+          BrowserDownloadRequest.fromList(it)
         }
       }
       148.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          BrowserCreateTabRequest.fromList(it)
+          BrowserUploadRequest.fromList(it)
         }
       }
       149.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserClearDataRequest.fromList(it)
+        }
+      }
+      150.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserDownloadEvent.fromList(it)
+        }
+      }
+      151.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserCloseRequest.fromList(it)
+        }
+      }
+      152.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserResult.fromList(it)
+        }
+      }
+      153.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserCreateTabRequest.fromList(it)
+        }
+      }
+      154.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           BrowserTabActionRequest.fromList(it)
         }
@@ -1521,20 +1863,40 @@ private open class BrowserApiPigeonCodec : StandardMessageCodec() {
         stream.write(145)
         writeValue(stream, value.toList())
       }
-      is BrowserCloseRequest -> {
+      is BrowserEvalRequest -> {
         stream.write(146)
         writeValue(stream, value.toList())
       }
-      is BrowserResult -> {
+      is BrowserDownloadRequest -> {
         stream.write(147)
         writeValue(stream, value.toList())
       }
-      is BrowserCreateTabRequest -> {
+      is BrowserUploadRequest -> {
         stream.write(148)
         writeValue(stream, value.toList())
       }
-      is BrowserTabActionRequest -> {
+      is BrowserClearDataRequest -> {
         stream.write(149)
+        writeValue(stream, value.toList())
+      }
+      is BrowserDownloadEvent -> {
+        stream.write(150)
+        writeValue(stream, value.toList())
+      }
+      is BrowserCloseRequest -> {
+        stream.write(151)
+        writeValue(stream, value.toList())
+      }
+      is BrowserResult -> {
+        stream.write(152)
+        writeValue(stream, value.toList())
+      }
+      is BrowserCreateTabRequest -> {
+        stream.write(153)
+        writeValue(stream, value.toList())
+      }
+      is BrowserTabActionRequest -> {
+        stream.write(154)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -1554,6 +1916,10 @@ interface BrowserHostApi {
   suspend fun scroll(request: BrowserScrollRequest): BrowserResult
   suspend fun wait(request: BrowserWaitRequest): BrowserResult
   suspend fun console(request: BrowserConsoleRequest): BrowserResult
+  suspend fun eval(request: BrowserEvalRequest): BrowserResult
+  suspend fun download(request: BrowserDownloadRequest): BrowserResult
+  suspend fun upload(request: BrowserUploadRequest): BrowserResult
+  suspend fun clearData(request: BrowserClearDataRequest): BrowserResult
   suspend fun listTabs(ownerId: String): BrowserResult
   suspend fun createTab(request: BrowserCreateTabRequest): BrowserResult
   suspend fun selectTab(request: BrowserTabActionRequest): BrowserResult
@@ -1733,6 +2099,82 @@ interface BrowserHostApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.console(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.eval$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserEvalRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.eval(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.download$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserDownloadRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.download(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.upload$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserUploadRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.upload(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.clearData$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserClearDataRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.clearData(requestArg))
               } catch (exception: Throwable) {
                 BrowserApiPigeonUtils.wrapError(exception)
               }
@@ -1930,6 +2372,25 @@ class BrowserFlutterApi(private val binaryMessenger: BinaryMessenger, private va
       val channelName = "dev.flutter.pigeon.phase.BrowserFlutterApi.onTabUpdated$separatedMessageChannelSuffix"
       val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
       channel.send(listOf(ownerIdArg, tabArg)) {
+        if (it is List<*>) {
+          if (it.size > 1) {
+            continuation.resumeWithException(FlutterError(it[0] as String, it[1] as String, it[2] as String?))
+          } else {
+            continuation.resume(Unit)
+          }
+        } else {
+          continuation.resumeWithException(BrowserApiPigeonUtils.createConnectionError(channelName))
+        }
+      }
+    }
+  }
+  suspend fun onDownloadFinished(ownerIdArg: String, eventArg: BrowserDownloadEvent)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    return suspendCancellableCoroutine { continuation ->
+      val channelName = "dev.flutter.pigeon.phase.BrowserFlutterApi.onDownloadFinished$separatedMessageChannelSuffix"
+      val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+      channel.send(listOf(ownerIdArg, eventArg)) {
         if (it is List<*>) {
           if (it.size > 1) {
             continuation.resumeWithException(FlutterError(it[0] as String, it[1] as String, it[2] as String?))

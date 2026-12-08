@@ -288,6 +288,91 @@ class BrowserConsoleRequest {
   int limit;
 }
 
+class BrowserEvalRequest {
+  BrowserEvalRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.script,
+    this.maxChars = 4000,
+    this.timeoutMs = 10000,
+  });
+
+  String ownerId;
+  String? tabId;
+  String script;
+  int maxChars;
+  int timeoutMs;
+}
+
+class BrowserDownloadRequest {
+  BrowserDownloadRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.url,
+    this.suggestedFileName,
+    this.timeoutMs = 30000,
+  });
+
+  String ownerId;
+  String? tabId;
+  String url;
+  String? suggestedFileName;
+  int timeoutMs;
+}
+
+class BrowserUploadRequest {
+  BrowserUploadRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.ref,
+    required this.filePath,
+    required this.fileName,
+    required this.mimeType,
+  });
+
+  String ownerId;
+  String? tabId;
+  String ref;
+  String filePath;
+  String fileName;
+  String mimeType;
+}
+
+class BrowserClearDataRequest {
+  BrowserClearDataRequest({
+    this.clearCookies = true,
+    this.clearStorage = true,
+    this.clearCache = true,
+  });
+
+  bool clearCookies;
+  bool clearStorage;
+  bool clearCache;
+}
+
+/// 前台 WebView 触发下载并落盘至临时目录后回传 Dart 的事件（供归档至当前会话工作区）。
+class BrowserDownloadEvent {
+  BrowserDownloadEvent({
+    required this.ok,
+    required this.url,
+    this.tempFilePath,
+    required this.fileName,
+    this.mimeType,
+    this.sizeBytes = 0,
+    this.sha256,
+    this.errorMessage,
+  });
+
+  bool ok;
+  String url;
+  String? tempFilePath;
+  String fileName;
+  String? mimeType;
+  int sizeBytes;
+  String? sha256;
+  String? errorMessage;
+}
+
 class BrowserCloseRequest {
   BrowserCloseRequest({
     required this.ownerId,
@@ -324,6 +409,16 @@ class BrowserResult {
     this.waitedMs,
     this.consoleEntries = const [],
     this.totalConsoleEntries,
+    this.evalValue,
+    this.evalValueType,
+    this.evalTruncated,
+    this.downloadTempPath,
+    this.downloadFileName,
+    this.downloadMimeType,
+    this.downloadBytes,
+    this.downloadSha256,
+    this.uploadedFileName,
+    this.uploadedBytes,
     this.errorCode,
     this.errorMessage,
   });
@@ -350,6 +445,16 @@ class BrowserResult {
   int? waitedMs;
   List<BrowserConsoleEntry> consoleEntries;
   int? totalConsoleEntries;
+  String? evalValue;
+  String? evalValueType;
+  bool? evalTruncated;
+  String? downloadTempPath;
+  String? downloadFileName;
+  String? downloadMimeType;
+  int? downloadBytes;
+  String? downloadSha256;
+  String? uploadedFileName;
+  int? uploadedBytes;
   String? errorCode;
   String? errorMessage;
 }
@@ -394,6 +499,14 @@ abstract class BrowserHostApi {
   @async
   BrowserResult console(BrowserConsoleRequest request);
   @async
+  BrowserResult eval(BrowserEvalRequest request);
+  @async
+  BrowserResult download(BrowserDownloadRequest request);
+  @async
+  BrowserResult upload(BrowserUploadRequest request);
+  @async
+  BrowserResult clearData(BrowserClearDataRequest request);
+  @async
   BrowserResult listTabs(String ownerId);
   @async
   BrowserResult createTab(BrowserCreateTabRequest request);
@@ -417,4 +530,5 @@ abstract class BrowserFlutterApi {
     String? activeTabId,
   );
   void onTabUpdated(String ownerId, BrowserTabInfo tab);
+  void onDownloadFinished(String ownerId, BrowserDownloadEvent event);
 }

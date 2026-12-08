@@ -167,5 +167,37 @@ class BrowserInteractionScriptsTest {
 
         val snapshotScript = BrowserDomScripts.buildSnapshotScript(12000, 60)
         assertTrue(snapshotScript.contains("getElementsByTagName('iframe')"))
+
+        val evalScript = BrowserInteractionScripts.buildEvalScript("document.title", maxChars = 1000)
+        assertTrue(evalScript.contains("new Function"))
+        assertTrue(evalScript.contains("var limit = 1000;"))
+
+        val uploadScript = BrowserInteractionScripts.buildUploadScript(
+            ref = "e5",
+            fileName = "demo.txt",
+            mimeType = "text/plain",
+            base64Content = "aGVsbG8=",
+        )
+        assertTrue(uploadScript.contains("new DataTransfer()"))
+        assertTrue(uploadScript.contains("notFileInput"))
+    }
+
+    @Test
+    fun parsesEvalAndUploadResults() {
+        val evalRes = BrowserInteractionScripts.parseActionJson(
+            """{"ok":true,"evalValue":"{\"total\":3}","evalValueType":"object","evalTruncated":true}""",
+            "evalFailed",
+        ) as BrowserInteractionScripts.ActionParseResult.Success
+        assertEquals("{\"total\":3}", evalRes.evalValue)
+        assertEquals("object", evalRes.evalValueType)
+        assertEquals(true, evalRes.evalTruncated)
+
+        val uploadRes = BrowserInteractionScripts.parseActionJson(
+            """{"ok":true,"normX":0.5,"normY":0.4,"targetName":"选择附件","uploadedFileName":"report.pdf","uploadedBytes":2048}""",
+            "uploadFailed",
+        ) as BrowserInteractionScripts.ActionParseResult.Success
+        assertEquals("report.pdf", uploadRes.uploadedFileName)
+        assertEquals(2048L, uploadRes.uploadedBytes)
+        assertEquals("选择附件", uploadRes.anchor?.targetName)
     }
 }

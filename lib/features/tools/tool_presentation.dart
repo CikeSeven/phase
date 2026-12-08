@@ -314,6 +314,9 @@ class ToolPresentation {
       'selector': 'CSS 选择器',
       'level': '日志级别',
       'limit': '条数上限',
+      'script': '执行脚本',
+      'path': '工作区路径',
+      'attachment': '会话附件',
       'all': '关闭全部',
       'timeoutMs': '超时（毫秒）',
     },
@@ -426,7 +429,13 @@ class ToolPresentation {
   };
 
   /// 正文类参数按多行展示；其余按单行值展示。
-  static const _multilineKeys = {'content', 'body', 'skillMd', 'json'};
+  static const _multilineKeys = {
+    'content',
+    'body',
+    'skillMd',
+    'json',
+    'script',
+  };
 
   static ToolParameterDetail _detail(String key, String label, Object? value) {
     if (value == null) {

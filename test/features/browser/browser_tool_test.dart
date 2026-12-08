@@ -8,12 +8,14 @@ import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_permission.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/models/tool_source.dart';
+import 'package:phase/data/models/workspace.dart';
 import 'package:phase/features/browser/browser_api.g.dart';
 import 'package:phase/features/browser/browser_driver.dart';
 import 'package:phase/features/browser/browser_tool.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_permission_grants.dart';
 import 'package:phase/features/tools/tool_permission_policy.dart';
+import 'package:phase/features/workspace/workspace_file_access.dart';
 
 void main() {
   late Directory tempDir;
@@ -762,6 +764,256 @@ void main() {
         isNull,
       );
     });
+
+    test('eval/download/upload 主流程：脚本执行、工作区下载归档防重名、上传及单次确认隔离', () async {
+      final tool = BrowserTool(() => driver);
+      final wsDir = Directory('${tempDir.path}/ws')
+        ..createSync(recursive: true);
+      final stagingDir = Directory('${tempDir.path}/stage')
+        ..createSync(recursive: true);
+      final wsAccess = LocalWorkspaceFileAccess(
+        WorkspaceSnapshot(
+          id: 'ws-1',
+          name: '测试工作区',
+          rootPath: wsDir.path,
+          environmentRoot: null,
+          environmentRevision: null,
+        ),
+        stagingDir,
+      );
+      ToolContext wsContext({List<Attachment> attachments = const []}) =>
+          ToolContext(
+            conversationId: 'conv-m13',
+            runId: 'run-m13',
+            toolCallId: 'call-m13',
+            storage: storage,
+            attachments: attachments,
+            workspaceDirectory: wsDir.path,
+            fileAccess: wsAccess,
+          );
+
+      // 1. eval
+      driver.nextEval = BrowserResult(
+        ok: true,
+        tab: BrowserTabInfo(
+          tabId: 'tab_1',
+          url: 'https://example.com',
+          title: 'Example',
+          active: true,
+          canGoBack: false,
+          canGoForward: false,
+          loading: false,
+        ),
+        evalValue: '{"items":3}',
+        evalValueType: 'object',
+        evalTruncated: false,
+      );
+      final evalOut = await tool.execute(
+        const {'action': 'eval', 'script': '({ items: 3 })'},
+        wsContext(),
+        RunCancellation(),
+      );
+      expect(evalOut.ok, isTrue);
+      expect(driver.lastEvalRequest?.script, '({ items: 3 })');
+      final evalJson = jsonDecode(evalOut.content) as Map<String, dynamic>;
+      expect(evalJson['valueType'], 'object');
+      expect(evalJson['value'], '{"items":3}');
+
+      // 2. download 落入会话工作区 downloads/ 并自动清理临时文件 + 同名去重
+      Future<File> makeTempDownload(String content) async {
+        final f = File(
+          '${tempDir.path}/dl_${DateTime.now().microsecondsSinceEpoch}.pdf',
+        );
+        await f.writeAsString(content);
+        return f;
+      }
+
+      final tmp1 = await makeTempDownload('pdf-v1');
+      driver.nextDownload = BrowserResult(
+        ok: true,
+        downloadTempPath: tmp1.path,
+        downloadFileName: 'report.pdf',
+        downloadMimeType: 'application/pdf',
+        downloadBytes: 6,
+        downloadSha256: 'abc123',
+      );
+      final dl1 = await tool.execute(
+        const {
+          'action': 'download',
+          'url': 'https://example.com/files/report.pdf?token=secret',
+        },
+        wsContext(),
+        RunCancellation(),
+      );
+      expect(dl1.ok, isTrue);
+      expect(await tmp1.exists(), isFalse);
+      final dl1Json = jsonDecode(dl1.content) as Map<String, dynamic>;
+      expect(dl1Json['savedTo'], 'workspace');
+      expect(dl1Json['path'], 'downloads/report.pdf');
+      expect(dl1Json['url'], 'https://example.com/files/report.pdf');
+      expect(
+        File('${wsDir.path}/downloads/report.pdf').readAsStringSync(),
+        'pdf-v1',
+      );
+
+      // 第二次下载同名文件自动落盘为 report (2).pdf
+      final tmp2 = await makeTempDownload('pdf-v2');
+      driver.nextDownload = BrowserResult(
+        ok: true,
+        downloadTempPath: tmp2.path,
+        downloadFileName: 'report.pdf',
+        downloadMimeType: 'application/pdf',
+        downloadBytes: 6,
+        downloadSha256: 'def456',
+      );
+      final dl2 = await tool.execute(
+        const {
+          'action': 'download',
+          'url': 'https://example.com/files/report.pdf',
+        },
+        wsContext(),
+        RunCancellation(),
+      );
+      expect(dl2.ok, isTrue);
+      final dl2Json = jsonDecode(dl2.content) as Map<String, dynamic>;
+      expect(dl2Json['path'], 'downloads/report (2).pdf');
+
+      // 无工作区时回退登记会话产物
+      final tmp3 = await makeTempDownload('pdf-artifact');
+      driver.nextDownload = BrowserResult(
+        ok: true,
+        downloadTempPath: tmp3.path,
+        downloadFileName: 'standalone.pdf',
+        downloadMimeType: 'application/pdf',
+        downloadBytes: 12,
+        downloadSha256: '7890',
+      );
+      final dlArt = await tool.execute(
+        const {
+          'action': 'download',
+          'url': 'https://example.com/standalone.pdf',
+        },
+        makeContext(),
+        RunCancellation(),
+      );
+      expect(dlArt.ok, isTrue);
+      expect(dlArt.artifacts, hasLength(1));
+      expect(await tmp3.exists(), isFalse);
+
+      // 3. upload（从工作区路径与会话附件上传）
+      driver.nextUpload = BrowserResult(
+        ok: true,
+        uploadedFileName: 'report.pdf',
+        uploadedBytes: 6,
+        anchor: BrowserActionAnchor(normX: 0.5, normY: 0.4, targetName: '选择文件'),
+      );
+      final upOut = await tool.execute(
+        const {'action': 'upload', 'ref': 'e6', 'path': 'downloads/report.pdf'},
+        wsContext(),
+        RunCancellation(),
+      );
+      expect(upOut.ok, isTrue);
+      expect(driver.lastUploadRequest?.ref, 'e6');
+      expect(driver.lastUploadRequest?.fileName, 'report.pdf');
+      expect(driver.lastUploadRequest?.mimeType, 'application/pdf');
+
+      // 4. 校验路径越界与参数非法
+      expect(
+        tool.validateArguments(const {
+          'action': 'download',
+          'url': 'https://example.com/a',
+          'path': '../escape.txt',
+        }),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {
+          'action': 'download',
+          'url': 'https://example.com/a',
+          'path': '/etc/passwd',
+        }),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {'action': 'eval', 'script': '   '}),
+        isNotNull,
+      );
+      expect(
+        tool.validateArguments(const {
+          'action': 'upload',
+          'ref': 'e1',
+          'path': 'a.txt',
+          'attachment': 'att-1',
+        }),
+        isNotNull,
+      );
+
+      // 5. 高权限单次确认隔离：即使已批准「允许本轮浏览器操作」，eval/download/upload 仍强制单次确认
+      final grants = ToolPermissionGrants();
+      final cancel = RunCancellation();
+      grants.bind('run-iso', cancel);
+      final registry = ToolRegistry([tool]);
+      final navDecision = evaluateToolPermission(
+        mode: PermissionMode.basic,
+        tool: tool,
+        arguments: const {'action': 'navigate', 'url': 'https://example.com'},
+        snapshotPolicy: ToolPolicy.ask,
+      );
+      grants.issue(
+        record: ToolCallRecord(
+          id: 'tc-nav-iso',
+          runId: 'run-iso',
+          assistantMessageId: 'm1',
+          toolName: 'browser',
+          arguments: const {'action': 'navigate', 'url': 'https://example.com'},
+          channel: ExecutionChannel.app,
+          defaultPolicy: ToolPolicy.ask,
+          status: ToolCallStatus.awaitingConfirmation,
+          createdAt: DateTime(2026, 12, 8),
+        ),
+        tool: tool,
+        decision: navDecision,
+        scope: PermissionGrantScope.run,
+        rulesRevision: 'rev-1',
+        registry: registry,
+        enabledTools: const {'browser'},
+      );
+
+      for (final highRiskArgs in const [
+        {'action': 'eval', 'script': 'document.title'},
+        {'action': 'download', 'url': 'https://example.com/a.zip'},
+        {'action': 'upload', 'ref': 'e5', 'path': 'downloads/report.pdf'},
+      ]) {
+        final d = evaluateToolPermission(
+          mode: PermissionMode.basic,
+          tool: tool,
+          arguments: highRiskArgs,
+          snapshotPolicy: ToolPolicy.ask,
+        );
+        expect(d.policy, ToolPolicy.ask);
+        expect(d.canApproveForRun, isFalse);
+        expect(d.request.approvalCategory, isNull);
+        expect(
+          grants.find(
+            record: ToolCallRecord(
+              id: 'tc-high',
+              runId: 'run-iso',
+              assistantMessageId: 'm1',
+              toolName: 'browser',
+              arguments: highRiskArgs,
+              channel: ExecutionChannel.app,
+              defaultPolicy: ToolPolicy.ask,
+              status: ToolCallStatus.awaitingConfirmation,
+              createdAt: DateTime(2026, 12, 8),
+            ),
+            tool: tool,
+            decision: d,
+            rulesRevision: 'rev-1',
+          ),
+          isNull,
+        );
+      }
+    });
   });
 }
 
@@ -774,6 +1026,10 @@ class _FakeBrowserDriver implements BrowserDriver {
   BrowserScrollRequest? lastScrollRequest;
   BrowserWaitRequest? lastWaitRequest;
   BrowserConsoleRequest? lastConsoleRequest;
+  BrowserEvalRequest? lastEvalRequest;
+  BrowserDownloadRequest? lastDownloadRequest;
+  BrowserUploadRequest? lastUploadRequest;
+  BrowserClearDataRequest? lastClearDataRequest;
   BrowserCloseRequest? lastCloseRequest;
   int screenshotCallCount = 0;
 
@@ -786,6 +1042,10 @@ class _FakeBrowserDriver implements BrowserDriver {
   BrowserResult nextScroll = BrowserResult(ok: true);
   BrowserResult nextWait = BrowserResult(ok: true);
   BrowserResult nextConsole = BrowserResult(ok: true);
+  BrowserResult nextEval = BrowserResult(ok: true);
+  BrowserResult nextDownload = BrowserResult(ok: true);
+  BrowserResult nextUpload = BrowserResult(ok: true);
+  BrowserResult nextClearData = BrowserResult(ok: true);
   BrowserResult nextTabs = BrowserResult(ok: true);
   BrowserResult nextClose = BrowserResult(ok: true);
 
@@ -879,6 +1139,42 @@ class _FakeBrowserDriver implements BrowserDriver {
   }
 
   @override
+  Future<BrowserResult> eval(
+    BrowserEvalRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    lastEvalRequest = request;
+    return nextEval;
+  }
+
+  @override
+  Future<BrowserResult> download(
+    BrowserDownloadRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    lastDownloadRequest = request;
+    return nextDownload;
+  }
+
+  @override
+  Future<BrowserResult> upload(
+    BrowserUploadRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    lastUploadRequest = request;
+    return nextUpload;
+  }
+
+  @override
+  Future<BrowserResult> clearData(BrowserClearDataRequest request) async {
+    lastClearDataRequest = request;
+    return nextClearData;
+  }
+
+  @override
   Future<BrowserResult> listTabs(String ownerId) async => nextTabs;
 
   @override
@@ -928,8 +1224,24 @@ class _FakeToolStorage implements ToolStorage {
     String? sha256,
     String? extractedTextPath,
     String? extractionError,
-  }) {
-    throw UnimplementedError();
+  }) async {
+    final bytes = await File(path).readAsBytes();
+    final id = 'art-${registeredBytes.length + 1}';
+    registeredBytes.add((
+      name: name,
+      mimeType: 'application/octet-stream',
+      bytes: bytes,
+    ));
+    return Attachment(
+      id: id,
+      kind: AttachmentKind.artifact,
+      name: name,
+      mimeType: 'application/octet-stream',
+      size: bytes.length,
+      localPath: '$root/$name',
+      sha256: sha256 ?? 'sha-$id',
+      createdAt: DateTime(2026, 12, 8),
+    );
   }
 
   @override

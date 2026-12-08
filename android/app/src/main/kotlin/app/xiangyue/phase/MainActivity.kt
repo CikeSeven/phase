@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         runtime.coordinator.setup.attach(this)
+        runtime.browser.attachActivity(this)
         runtime.commands.changed()
         runtime.coordinator.setActivityResumed(true)
         if (!checkedApplicationListPermission) {
@@ -44,11 +45,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         runtime.coordinator.setup.detach(this)
+        runtime.browser.detachActivity(this)
         super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         runtime.coordinator.setup.pickerResult(requestCode, resultCode, data)
+        runtime.browser.onActivityResult(requestCode, resultCode, data)
     }
 }

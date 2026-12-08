@@ -1173,6 +1173,346 @@ class BrowserConsoleRequest {
   }
 }
 
+class BrowserEvalRequest {
+  BrowserEvalRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.script,
+    this.maxChars = 4000,
+    this.timeoutMs = 10000,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  String script;
+
+  int maxChars;
+
+  int timeoutMs;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, script, maxChars, timeoutMs];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserEvalRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserEvalRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      script: result[2]! as String,
+      maxChars: result[3]! as int,
+      timeoutMs: result[4]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserEvalRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(script, other.script) &&
+        _deepEquals(maxChars, other.maxChars) &&
+        _deepEquals(timeoutMs, other.timeoutMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserEvalRequest(ownerId: $ownerId, tabId: $tabId, script: $script, maxChars: $maxChars, timeoutMs: $timeoutMs)';
+  }
+}
+
+class BrowserDownloadRequest {
+  BrowserDownloadRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.url,
+    this.suggestedFileName,
+    this.timeoutMs = 30000,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  String url;
+
+  String? suggestedFileName;
+
+  int timeoutMs;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, url, suggestedFileName, timeoutMs];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserDownloadRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserDownloadRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      url: result[2]! as String,
+      suggestedFileName: result[3] as String?,
+      timeoutMs: result[4]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserDownloadRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(url, other.url) &&
+        _deepEquals(suggestedFileName, other.suggestedFileName) &&
+        _deepEquals(timeoutMs, other.timeoutMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserDownloadRequest(ownerId: $ownerId, tabId: $tabId, url: $url, suggestedFileName: $suggestedFileName, timeoutMs: $timeoutMs)';
+  }
+}
+
+class BrowserUploadRequest {
+  BrowserUploadRequest({
+    required this.ownerId,
+    this.tabId,
+    required this.ref,
+    required this.filePath,
+    required this.fileName,
+    required this.mimeType,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  String ref;
+
+  String filePath;
+
+  String fileName;
+
+  String mimeType;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, ref, filePath, fileName, mimeType];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserUploadRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserUploadRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      ref: result[2]! as String,
+      filePath: result[3]! as String,
+      fileName: result[4]! as String,
+      mimeType: result[5]! as String,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserUploadRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(ref, other.ref) &&
+        _deepEquals(filePath, other.filePath) &&
+        _deepEquals(fileName, other.fileName) &&
+        _deepEquals(mimeType, other.mimeType);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserUploadRequest(ownerId: $ownerId, tabId: $tabId, ref: $ref, filePath: $filePath, fileName: $fileName, mimeType: $mimeType)';
+  }
+}
+
+class BrowserClearDataRequest {
+  BrowserClearDataRequest({
+    this.clearCookies = true,
+    this.clearStorage = true,
+    this.clearCache = true,
+  });
+
+  bool clearCookies;
+
+  bool clearStorage;
+
+  bool clearCache;
+
+  List<Object?> _toList() {
+    return <Object?>[clearCookies, clearStorage, clearCache];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserClearDataRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserClearDataRequest(
+      clearCookies: result[0]! as bool,
+      clearStorage: result[1]! as bool,
+      clearCache: result[2]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserClearDataRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(clearCookies, other.clearCookies) &&
+        _deepEquals(clearStorage, other.clearStorage) &&
+        _deepEquals(clearCache, other.clearCache);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserClearDataRequest(clearCookies: $clearCookies, clearStorage: $clearStorage, clearCache: $clearCache)';
+  }
+}
+
+/// 前台 WebView 触发下载并落盘至临时目录后回传 Dart 的事件（供归档至当前会话工作区）。
+class BrowserDownloadEvent {
+  BrowserDownloadEvent({
+    required this.ok,
+    required this.url,
+    this.tempFilePath,
+    required this.fileName,
+    this.mimeType,
+    this.sizeBytes = 0,
+    this.sha256,
+    this.errorMessage,
+  });
+
+  bool ok;
+
+  String url;
+
+  String? tempFilePath;
+
+  String fileName;
+
+  String? mimeType;
+
+  int sizeBytes;
+
+  String? sha256;
+
+  String? errorMessage;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      ok,
+      url,
+      tempFilePath,
+      fileName,
+      mimeType,
+      sizeBytes,
+      sha256,
+      errorMessage,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserDownloadEvent decode(Object result) {
+    result as List<Object?>;
+    return BrowserDownloadEvent(
+      ok: result[0]! as bool,
+      url: result[1]! as String,
+      tempFilePath: result[2] as String?,
+      fileName: result[3]! as String,
+      mimeType: result[4] as String?,
+      sizeBytes: result[5]! as int,
+      sha256: result[6] as String?,
+      errorMessage: result[7] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserDownloadEvent || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ok, other.ok) &&
+        _deepEquals(url, other.url) &&
+        _deepEquals(tempFilePath, other.tempFilePath) &&
+        _deepEquals(fileName, other.fileName) &&
+        _deepEquals(mimeType, other.mimeType) &&
+        _deepEquals(sizeBytes, other.sizeBytes) &&
+        _deepEquals(sha256, other.sha256) &&
+        _deepEquals(errorMessage, other.errorMessage);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserDownloadEvent(ok: $ok, url: $url, tempFilePath: $tempFilePath, fileName: $fileName, mimeType: $mimeType, sizeBytes: $sizeBytes, sha256: $sha256, errorMessage: $errorMessage)';
+  }
+}
+
 class BrowserCloseRequest {
   BrowserCloseRequest({
     required this.ownerId,
@@ -1251,6 +1591,16 @@ class BrowserResult {
     this.waitedMs,
     this.consoleEntries = const [],
     this.totalConsoleEntries,
+    this.evalValue,
+    this.evalValueType,
+    this.evalTruncated,
+    this.downloadTempPath,
+    this.downloadFileName,
+    this.downloadMimeType,
+    this.downloadBytes,
+    this.downloadSha256,
+    this.uploadedFileName,
+    this.uploadedBytes,
     this.errorCode,
     this.errorMessage,
   });
@@ -1299,6 +1649,26 @@ class BrowserResult {
 
   int? totalConsoleEntries;
 
+  String? evalValue;
+
+  String? evalValueType;
+
+  bool? evalTruncated;
+
+  String? downloadTempPath;
+
+  String? downloadFileName;
+
+  String? downloadMimeType;
+
+  int? downloadBytes;
+
+  String? downloadSha256;
+
+  String? uploadedFileName;
+
+  int? uploadedBytes;
+
   String? errorCode;
 
   String? errorMessage;
@@ -1327,6 +1697,16 @@ class BrowserResult {
       waitedMs,
       consoleEntries,
       totalConsoleEntries,
+      evalValue,
+      evalValueType,
+      evalTruncated,
+      downloadTempPath,
+      downloadFileName,
+      downloadMimeType,
+      downloadBytes,
+      downloadSha256,
+      uploadedFileName,
+      uploadedBytes,
       errorCode,
       errorMessage,
     ];
@@ -1362,8 +1742,18 @@ class BrowserResult {
       consoleEntries: (result[20]! as List<Object?>)
           .cast<BrowserConsoleEntry>(),
       totalConsoleEntries: result[21] as int?,
-      errorCode: result[22] as String?,
-      errorMessage: result[23] as String?,
+      evalValue: result[22] as String?,
+      evalValueType: result[23] as String?,
+      evalTruncated: result[24] as bool?,
+      downloadTempPath: result[25] as String?,
+      downloadFileName: result[26] as String?,
+      downloadMimeType: result[27] as String?,
+      downloadBytes: result[28] as int?,
+      downloadSha256: result[29] as String?,
+      uploadedFileName: result[30] as String?,
+      uploadedBytes: result[31] as int?,
+      errorCode: result[32] as String?,
+      errorMessage: result[33] as String?,
     );
   }
 
@@ -1398,6 +1788,16 @@ class BrowserResult {
         _deepEquals(waitedMs, other.waitedMs) &&
         _deepEquals(consoleEntries, other.consoleEntries) &&
         _deepEquals(totalConsoleEntries, other.totalConsoleEntries) &&
+        _deepEquals(evalValue, other.evalValue) &&
+        _deepEquals(evalValueType, other.evalValueType) &&
+        _deepEquals(evalTruncated, other.evalTruncated) &&
+        _deepEquals(downloadTempPath, other.downloadTempPath) &&
+        _deepEquals(downloadFileName, other.downloadFileName) &&
+        _deepEquals(downloadMimeType, other.downloadMimeType) &&
+        _deepEquals(downloadBytes, other.downloadBytes) &&
+        _deepEquals(downloadSha256, other.downloadSha256) &&
+        _deepEquals(uploadedFileName, other.uploadedFileName) &&
+        _deepEquals(uploadedBytes, other.uploadedBytes) &&
         _deepEquals(errorCode, other.errorCode) &&
         _deepEquals(errorMessage, other.errorMessage);
   }
@@ -1408,7 +1808,7 @@ class BrowserResult {
 
   @override
   String toString() {
-    return 'BrowserResult(ok: $ok, tab: $tab, tabs: $tabs, snapshot: $snapshot, screenshotPath: $screenshotPath, screenshotWidth: $screenshotWidth, screenshotHeight: $screenshotHeight, closedCount: $closedCount, navigated: $navigated, anchor: $anchor, selectedValue: $selectedValue, selectedLabel: $selectedLabel, scrollY: $scrollY, scrollHeight: $scrollHeight, viewportHeight: $viewportHeight, movedPx: $movedPx, atTop: $atTop, atBottom: $atBottom, matchedCondition: $matchedCondition, waitedMs: $waitedMs, consoleEntries: $consoleEntries, totalConsoleEntries: $totalConsoleEntries, errorCode: $errorCode, errorMessage: $errorMessage)';
+    return 'BrowserResult(ok: $ok, tab: $tab, tabs: $tabs, snapshot: $snapshot, screenshotPath: $screenshotPath, screenshotWidth: $screenshotWidth, screenshotHeight: $screenshotHeight, closedCount: $closedCount, navigated: $navigated, anchor: $anchor, selectedValue: $selectedValue, selectedLabel: $selectedLabel, scrollY: $scrollY, scrollHeight: $scrollHeight, viewportHeight: $viewportHeight, movedPx: $movedPx, atTop: $atTop, atBottom: $atBottom, matchedCondition: $matchedCondition, waitedMs: $waitedMs, consoleEntries: $consoleEntries, totalConsoleEntries: $totalConsoleEntries, evalValue: $evalValue, evalValueType: $evalValueType, evalTruncated: $evalTruncated, downloadTempPath: $downloadTempPath, downloadFileName: $downloadFileName, downloadMimeType: $downloadMimeType, downloadBytes: $downloadBytes, downloadSha256: $downloadSha256, uploadedFileName: $uploadedFileName, uploadedBytes: $uploadedBytes, errorCode: $errorCode, errorMessage: $errorMessage)';
   }
 }
 
@@ -1570,17 +1970,32 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is BrowserConsoleRequest) {
       buffer.putUint8(145);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserCloseRequest) {
+    } else if (value is BrowserEvalRequest) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserResult) {
+    } else if (value is BrowserDownloadRequest) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserCreateTabRequest) {
+    } else if (value is BrowserUploadRequest) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    } else if (value is BrowserTabActionRequest) {
+    } else if (value is BrowserClearDataRequest) {
       buffer.putUint8(149);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserDownloadEvent) {
+      buffer.putUint8(150);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserCloseRequest) {
+      buffer.putUint8(151);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserResult) {
+      buffer.putUint8(152);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserCreateTabRequest) {
+      buffer.putUint8(153);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserTabActionRequest) {
+      buffer.putUint8(154);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1628,12 +2043,22 @@ class _PigeonCodec extends StandardMessageCodec {
       case 145:
         return BrowserConsoleRequest.decode(readValue(buffer)!);
       case 146:
-        return BrowserCloseRequest.decode(readValue(buffer)!);
+        return BrowserEvalRequest.decode(readValue(buffer)!);
       case 147:
-        return BrowserResult.decode(readValue(buffer)!);
+        return BrowserDownloadRequest.decode(readValue(buffer)!);
       case 148:
-        return BrowserCreateTabRequest.decode(readValue(buffer)!);
+        return BrowserUploadRequest.decode(readValue(buffer)!);
       case 149:
+        return BrowserClearDataRequest.decode(readValue(buffer)!);
+      case 150:
+        return BrowserDownloadEvent.decode(readValue(buffer)!);
+      case 151:
+        return BrowserCloseRequest.decode(readValue(buffer)!);
+      case 152:
+        return BrowserResult.decode(readValue(buffer)!);
+      case 153:
+        return BrowserCreateTabRequest.decode(readValue(buffer)!);
+      case 154:
         return BrowserTabActionRequest.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -1847,6 +2272,90 @@ class BrowserHostApi {
     return pigeonVar_replyValue! as BrowserResult;
   }
 
+  Future<BrowserResult> eval(BrowserEvalRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.eval$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> download(BrowserDownloadRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.download$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> upload(BrowserUploadRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.upload$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> clearData(BrowserClearDataRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.clearData$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
   Future<BrowserResult> listTabs(String ownerId) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.phase.BrowserHostApi.listTabs$pigeonVar_messageChannelSuffix';
@@ -2025,6 +2534,8 @@ abstract class BrowserFlutterApi {
 
   void onTabUpdated(String ownerId, BrowserTabInfo tab);
 
+  void onDownloadFinished(String ownerId, BrowserDownloadEvent event);
+
   static void setUp(
     BrowserFlutterApi? api, {
     BinaryMessenger? binaryMessenger,
@@ -2076,6 +2587,33 @@ abstract class BrowserFlutterApi {
           final BrowserTabInfo arg_tab = args[1]! as BrowserTabInfo;
           try {
             api.onTabUpdated(arg_ownerId, arg_tab);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.phase.BrowserFlutterApi.onDownloadFinished$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_ownerId = args[0]! as String;
+          final BrowserDownloadEvent arg_event =
+              args[1]! as BrowserDownloadEvent;
+          try {
+            api.onDownloadFinished(arg_ownerId, arg_event);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

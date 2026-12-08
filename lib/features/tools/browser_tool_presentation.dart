@@ -33,6 +33,9 @@ String browserActionLabel(
   },
   'wait' => '等待网页就绪',
   'console' => '查看控制台日志',
+  'eval' => '执行网页脚本',
+  'download' => '下载网页文件',
+  'upload' => '上传本地文件',
   'tabs' => '查看浏览器标签',
   'close' => closeAll ? '关闭全部标签' : '关闭浏览器标签',
   _ => '内置浏览器',
@@ -60,6 +63,9 @@ String? browserActionShortLabel(String? action, {String? direction}) =>
       },
       'wait' => '等待',
       'console' => '控制台',
+      'eval' => '脚本',
+      'download' => '下载',
+      'upload' => '上传',
       'tabs' => '标签',
       'close' => '关闭',
       _ => null,
@@ -127,6 +133,18 @@ String? browserToolDetail(ToolCallRecord record) {
         'warn' => '警告与错误',
         _ => null,
       };
+    case 'eval':
+      if (data.title.isNotEmpty) return data.title;
+      if (data.compactUrl.isNotEmpty) return data.compactUrl;
+      return '当前网页';
+    case 'download':
+      if (data.downloadFileName.isNotEmpty) return data.downloadFileName;
+      if (data.downloadPath.isNotEmpty) return data.downloadPath;
+      return data.compactUrl.isNotEmpty ? data.compactUrl : null;
+    case 'upload':
+      if (data.uploadFileName.isNotEmpty) return data.uploadFileName;
+      if (data.uploadSource.isNotEmpty) return data.uploadSource;
+      return data.ref.isNotEmpty ? '控件 ${data.ref}' : null;
     case 'tabs':
       if (data.hasResult) return '${data.tabs.length} 个标签';
       return null;
@@ -172,6 +190,11 @@ String? browserToolRightSummary(ToolCallRecord record) {
     'wait' => data.waitedMs > 0 ? '耗时 ${data.waitedMs}ms' : '已就绪',
     'console' =>
       data.consoleEntries.isEmpty ? '无日志' : '${data.consoleEntries.length} 条日志',
+    'eval' => data.evalTruncated ? '已截断' : '已执行',
+    'download' =>
+      data.downloadSize > 0 ? formatBrowserByteSize(data.downloadSize) : '已下载',
+    'upload' =>
+      data.uploadSize > 0 ? formatBrowserByteSize(data.uploadSize) : '已上传',
     'tabs' => '${data.tabs.length} 个标签',
     'close' => '关闭 ${data.closedCount} 个',
     _ => null,
@@ -258,6 +281,31 @@ String? presentBrowserToolOutput(
         for (final entry in data.consoleEntries)
           '[${entry.levelLabel}] ${entry.message}'
               '${entry.sourceLocation != null ? ' (${entry.sourceLocation})' : ''}',
+      ].join('\n');
+    case 'eval':
+      return [
+        '返回类型：${evalValueTypeLabel(data.evalValueType)}',
+        data.evalValue,
+        if (data.evalTruncated) '（返回值已按上限截断）',
+      ].join('\n');
+    case 'download':
+      return [
+        if (data.downloadPath.isNotEmpty)
+          '保存路径：${data.downloadPath}'
+        else if (data.downloadFileName.isNotEmpty)
+          '文件名：${data.downloadFileName}',
+        if (data.downloadSize > 0)
+          '文件大小：${formatBrowserByteSize(data.downloadSize)}',
+        if (data.downloadMimeType.isNotEmpty) '文件类型：${data.downloadMimeType}',
+        if (data.sanitizedUrl.isNotEmpty) '来源地址：${data.sanitizedUrl}',
+      ].join('\n');
+    case 'upload':
+      return [
+        if (data.uploadFileName.isNotEmpty) '上传文件：${data.uploadFileName}',
+        if (data.uploadSize > 0)
+          '文件大小：${formatBrowserByteSize(data.uploadSize)}',
+        if (data.ref.isNotEmpty) '目标控件：${data.ref}',
+        if (data.sanitizedUrl.isNotEmpty) '页面地址：${data.sanitizedUrl}',
       ].join('\n');
     case 'tabs':
       if (data.tabs.isEmpty) return '当前会话暂无已打开的浏览器标签';
@@ -393,6 +441,18 @@ class BrowserToolViewData {
     this.consoleLevel = 'all',
     this.consoleEntries = const [],
     this.totalConsoleEntries = 0,
+    this.evalScript = '',
+    this.evalValue = '',
+    this.evalValueType = '',
+    this.evalTruncated = false,
+    this.downloadPath = '',
+    this.downloadFileName = '',
+    this.downloadMimeType = '',
+    this.downloadSize = 0,
+    this.downloadSavedTo = '',
+    this.uploadSource = '',
+    this.uploadFileName = '',
+    this.uploadSize = 0,
     this.tabs = const [],
     this.closedCount = 0,
     this.remainingTabs = 0,
@@ -446,6 +506,18 @@ class BrowserToolViewData {
   final String consoleLevel;
   final List<BrowserConsoleViewItem> consoleEntries;
   final int totalConsoleEntries;
+  final String evalScript;
+  final String evalValue;
+  final String evalValueType;
+  final bool evalTruncated;
+  final String downloadPath;
+  final String downloadFileName;
+  final String downloadMimeType;
+  final int downloadSize;
+  final String downloadSavedTo;
+  final String uploadSource;
+  final String uploadFileName;
+  final int uploadSize;
   final List<BrowserTabViewItem> tabs;
   final int closedCount;
   final int remainingTabs;
@@ -642,6 +714,30 @@ class BrowserToolViewData {
       consoleEntries: consoleEntries,
       totalConsoleEntries:
           (decoded?['total'] as num?)?.toInt() ?? consoleEntries.length,
+      evalScript: (args['script'] as String?)?.trim() ?? '',
+      evalValue: (decoded?['value'] as String?) ?? '',
+      evalValueType: (decoded?['valueType'] as String?)?.trim() ?? '',
+      evalTruncated: decoded?['truncated'] == true,
+      downloadPath:
+          (decoded?['path'] as String?)?.trim() ??
+          (action == 'download'
+              ? ((args['path'] as String?)?.trim() ?? '')
+              : ''),
+      downloadFileName: (decoded?['fileName'] as String?)?.trim() ?? '',
+      downloadMimeType: (decoded?['mimeType'] as String?)?.trim() ?? '',
+      downloadSize: action == 'download'
+          ? (decoded?['size'] as num?)?.toInt() ?? 0
+          : 0,
+      downloadSavedTo: (decoded?['savedTo'] as String?)?.trim() ?? '',
+      uploadSource: action == 'upload'
+          ? (((args['path'] ?? args['attachment']) as String?)?.trim() ?? '')
+          : '',
+      uploadFileName: action == 'upload'
+          ? ((decoded?['fileName'] as String?)?.trim() ?? '')
+          : '',
+      uploadSize: action == 'upload'
+          ? (decoded?['size'] as num?)?.toInt() ?? 0
+          : 0,
       tabs: tabs,
       closedCount: (decoded?['closedCount'] as num?)?.toInt() ?? 0,
       remainingTabs: (decoded?['remainingTabs'] as num?)?.toInt() ?? 0,
@@ -667,6 +763,25 @@ bool _looksLikeSensitiveInput(String description, String targetName) {
     '验证码',
   ];
   return hints.any(combined.contains);
+}
+
+String evalValueTypeLabel(String type) => switch (type) {
+  'string' => '文本',
+  'number' => '数值',
+  'boolean' => '布尔',
+  'object' => '对象',
+  'array' => '数组',
+  'null' => '空值',
+  'undefined' => '无返回值',
+  _ => '返回值',
+};
+
+String formatBrowserByteSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
 }
 
 String _consoleLevelLabel(String level) => switch (level) {
@@ -776,6 +891,46 @@ BrowserErrorDiagnosis _diagnoseError(
       title: 'CSS 选择器语法无效',
       message: message,
       hint: '请提供合法的 CSS 选择器，或改用文本条件等待。',
+    ),
+    'evalFailed' => BrowserErrorDiagnosis(
+      title: '网页脚本执行失败',
+      message: message,
+      hint: '脚本在页面上下文抛出异常，请核对语法、元素是否存在及同步返回值要求。',
+    ),
+    'downloadFailed' => BrowserErrorDiagnosis(
+      title: '网页文件下载失败',
+      message: message,
+      hint: sanitizedUrl.isEmpty ? '请检查下载链接与登录态是否有效。' : '无法下载 $sanitizedUrl。',
+    ),
+    'downloadTooLarge' => BrowserErrorDiagnosis(
+      title: '下载文件超出上限',
+      message: message,
+      hint: '内置浏览器单次下载上限为 50 MiB。',
+    ),
+    'uploadFailed' => BrowserErrorDiagnosis(
+      title: '网页文件上传失败',
+      message: message,
+      hint: '可在右侧工作台接管页面，直接点击网页上传按钮选择文件。',
+    ),
+    'uploadTooLarge' => BrowserErrorDiagnosis(
+      title: '上传文件超出上限',
+      message: message,
+      hint: '单次自动上传上限为 10 MiB，大文件建议在工作台手动选择上传。',
+    ),
+    'notFileInput' => BrowserErrorDiagnosis(
+      title: '目标不是文件上传框',
+      message: message,
+      hint: '请使用 snapshot 中类型为 file 的输入框引用，或在工作台手动上传。',
+    ),
+    'noWorkspace' => BrowserErrorDiagnosis(
+      title: '当前会话未绑定工作区',
+      message: message,
+      hint: '可先为会话绑定工作区，或改用会话附件执行上传。',
+    ),
+    'fileNotFound' => BrowserErrorDiagnosis(
+      title: '未找到本地文件',
+      message: message,
+      hint: '请核对工作区相对路径或会话附件名称是否存在。',
     ),
     'renderProcessGone' => BrowserErrorDiagnosis(
       title: '网页渲染异常退出',

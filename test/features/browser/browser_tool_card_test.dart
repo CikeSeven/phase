@@ -348,6 +348,131 @@ void main() {
         expect(find.textContaining('重新读取网页快照'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
+
+      testWidgets('eval/download/upload 确认预览、完成卡片与失败诊断渲染完整且无泄漏', (
+        tester,
+      ) async {
+        // 1. eval 确认预览（显示脚本代码与「单次确认」徽章）
+        final evalConfirm = makeRecord(
+          id: 'eval-confirm',
+          status: ToolCallStatus.awaitingConfirmation,
+          arguments: const {
+            'action': 'eval',
+            'script': 'document.querySelectorAll("article").length',
+          },
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: evalConfirm),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('执行网页脚本'), findsWidgets);
+        expect(find.text('单次确认'), findsOneWidget);
+        expect(find.textContaining('querySelectorAll'), findsOneWidget);
+
+        // 2. eval 完成回执
+        final evalDone = makeRecord(
+          id: 'eval-done',
+          arguments: const {'action': 'eval', 'script': 'document.title'},
+          result: jsonEncode({
+            'action': 'eval',
+            'tabId': 'tab_1',
+            'valueType': 'string',
+            'value': 'Phase Docs',
+          }),
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: evalDone),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(ValueKey('tool-toggle-${evalDone.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('页面脚本返回值'), findsOneWidget);
+        expect(find.text('文本'), findsOneWidget);
+        expect(find.text('Phase Docs'), findsOneWidget);
+
+        // 3. download 完成回执（脱敏 URL + 工作区路径 + 大小）
+        final dlDone = makeRecord(
+          id: 'dl-done',
+          arguments: const {
+            'action': 'download',
+            'url': 'https://example.com/files/spec.pdf?token=leak123',
+          },
+          result: jsonEncode({
+            'action': 'download',
+            'tabId': 'tab_1',
+            'url': 'https://example.com/files/spec.pdf',
+            'savedTo': 'workspace',
+            'path': 'downloads/spec.pdf',
+            'fileName': 'spec.pdf',
+            'mimeType': 'application/pdf',
+            'size': 2048,
+          }),
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: dlDone),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('下载网页文件'), findsOneWidget);
+        expect(find.text('2.0 KB'), findsOneWidget);
+        await tester.tap(find.byKey(ValueKey('tool-toggle-${dlDone.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('已保存到工作区：downloads/spec.pdf'), findsOneWidget);
+        expect(find.textContaining('token=leak123'), findsNothing);
+
+        // 4. upload 确认预览与失败诊断
+        final upConfirm = makeRecord(
+          id: 'up-confirm',
+          status: ToolCallStatus.awaitingConfirmation,
+          arguments: const {
+            'action': 'upload',
+            'ref': 'e7',
+            'path': 'docs/resume.pdf',
+          },
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: upConfirm),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('上传本地文件'), findsWidgets);
+        expect(find.text('外发文件'), findsOneWidget);
+        expect(find.text('向网页文件框 e7 上传 docs/resume.pdf'), findsOneWidget);
+
+        final notFileErr = makeRecord(
+          id: 'up-err',
+          status: ToolCallStatus.failed,
+          errorCode: 'notFileInput',
+          arguments: const {'action': 'upload', 'ref': 'e2', 'path': 'a.txt'},
+          result: '目标元素不是文件选择框（input[type=file]）',
+        );
+        await tester.pumpWidget(
+          buildHarness(
+            dark: dark,
+            width: 320,
+            child: ToolCard(record: notFileErr),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(ValueKey('tool-toggle-${notFileErr.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('目标不是文件上传框'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
     });
   }
 

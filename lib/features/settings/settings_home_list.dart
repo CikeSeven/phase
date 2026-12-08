@@ -22,6 +22,7 @@ import '../../data/repositories/memory_repository.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/skill_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
+import '../browser/browser_clear_data_sheet.dart';
 import '../chat/chat_providers.dart';
 import '../commands/command_channels_controller.dart';
 import '../execution/execution_api.g.dart';
@@ -423,6 +424,13 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
                   : () => unawaited(
                       _toggleInputTextAnimation(!inputTextAnimationEnabled),
                     ),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-browser-clear-data'),
+              icon: LucideIcons.compass,
+              title: '浏览数据',
+              subtitle: '清理内置浏览器 Cookie、站点存储与缓存',
+              onTap: () => unawaited(showBrowserClearDataSheet(context, ref)),
             ),
             QiaoyueSettingsRow(
               icon: LucideIcons.info,

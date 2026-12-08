@@ -130,7 +130,7 @@ ToolPermissionRequest permissionRequestFor(
                 tool is VisualTool ||
                 tool is ShizukuDisplayTool)
         ? applicationOperationsPolicyKey
-        : tool is BrowserTool
+        : tool is BrowserTool && !BrowserTool.isSingleApprovalAction(arguments)
         ? browserOperationsPolicyKey
         : null,
   );

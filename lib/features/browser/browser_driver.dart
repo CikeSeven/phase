@@ -33,6 +33,16 @@ final class BrowserTabUpdatedEvent extends BrowserDriverEvent {
   final BrowserTabInfo tab;
 }
 
+final class BrowserDownloadFinishedEvent extends BrowserDriverEvent {
+  const BrowserDownloadFinishedEvent({
+    required this.ownerId,
+    required this.event,
+  });
+
+  final String ownerId;
+  final BrowserDownloadEvent event;
+}
+
 /// Dart 侧内置浏览器原生宿主访问接口；便于单测注入内存桩实现。
 abstract interface class BrowserDriver {
   Stream<BrowserDriverEvent> get events;
@@ -70,6 +80,19 @@ abstract interface class BrowserDriver {
     RunCancellation cancellation,
   );
   Future<BrowserResult> console(BrowserConsoleRequest request);
+  Future<BrowserResult> eval(
+    BrowserEvalRequest request,
+    RunCancellation cancellation,
+  );
+  Future<BrowserResult> download(
+    BrowserDownloadRequest request,
+    RunCancellation cancellation,
+  );
+  Future<BrowserResult> upload(
+    BrowserUploadRequest request,
+    RunCancellation cancellation,
+  );
+  Future<BrowserResult> clearData(BrowserClearDataRequest request);
   Future<BrowserResult> listTabs(String ownerId);
   Future<BrowserResult> createTab(BrowserCreateTabRequest request);
   Future<BrowserResult> selectTab(BrowserTabActionRequest request);
@@ -122,6 +145,12 @@ class PlatformBrowserDriver implements BrowserDriver, BrowserFlutterApi {
   void onTabUpdated(String ownerId, BrowserTabInfo tab) {
     if (_events.isClosed) return;
     _events.add(BrowserTabUpdatedEvent(ownerId: ownerId, tab: tab));
+  }
+
+  @override
+  void onDownloadFinished(String ownerId, BrowserDownloadEvent event) {
+    if (_events.isClosed) return;
+    _events.add(BrowserDownloadFinishedEvent(ownerId: ownerId, event: event));
   }
 
   void dispose() {
@@ -213,6 +242,37 @@ class PlatformBrowserDriver implements BrowserDriver, BrowserFlutterApi {
   @override
   Future<BrowserResult> console(BrowserConsoleRequest request) =>
       _runBoundary(() => _host.console(request));
+
+  @override
+  Future<BrowserResult> eval(
+    BrowserEvalRequest request,
+    RunCancellation cancellation,
+  ) =>
+      _runCancellable(request.ownerId, cancellation, () => _host.eval(request));
+
+  @override
+  Future<BrowserResult> download(
+    BrowserDownloadRequest request,
+    RunCancellation cancellation,
+  ) => _runCancellable(
+    request.ownerId,
+    cancellation,
+    () => _host.download(request),
+  );
+
+  @override
+  Future<BrowserResult> upload(
+    BrowserUploadRequest request,
+    RunCancellation cancellation,
+  ) => _runCancellable(
+    request.ownerId,
+    cancellation,
+    () => _host.upload(request),
+  );
+
+  @override
+  Future<BrowserResult> clearData(BrowserClearDataRequest request) =>
+      _runBoundary(() => _host.clearData(request));
 
   @override
   Future<BrowserResult> listTabs(String ownerId) =>
