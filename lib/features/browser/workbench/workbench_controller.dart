@@ -393,7 +393,8 @@ class WorkbenchController extends _$WorkbenchController
     _insertLocalTab(ownerId, WorkbenchTabKind.browser);
   }
 
-  /// 同步原生宿主已存在的标签；仅做轻量内存查询，不为空白页提前初始化 WebView。
+  /// 同步原生宿主已存在的标签；仅做轻量内存查询，不为空白页提前初始化 WebView，
+  /// 无已打开标签时保持空标签集以直接呈现工作台三入口启动页。
   Future<void> ensureInitialized(String ownerId) async {
     final current = stateFor(ownerId);
     final hasNativeBrowser = current.tabs.any(
@@ -404,15 +405,93 @@ class WorkbenchController extends _$WorkbenchController
         final listed = await ref.read(browserDriverProvider).listTabs(ownerId);
         if (listed.ok && listed.tabs.isNotEmpty) {
           _mergeNativeTabs(ownerId, listed.tabs, listed.tab?.tabId);
-          return;
         }
       } catch (_) {
-        // 非 Android 平台或宿主未就绪时保留本地空白浏览器标签。
+        // 非 Android 平台或宿主未就绪时保留当前工作台状态。
       }
     }
-    if (stateFor(ownerId).tabs.isEmpty) {
-      prepareInitialTab(ownerId);
+  }
+
+  /// 从工作台首页或空白浏览器页启动指定能力；若指定了未使用的空白浏览器占位标签，
+  /// 则在原位替换或关闭占位标签，避免堆积多余的「新标签页」。
+  Future<WorkbenchTab> openFromLauncher(
+    String ownerId,
+    WorkbenchTabKind kind, {
+    String? replaceBlankTabId,
+  }) async {
+    final current = stateFor(ownerId);
+    final blankIdx = replaceBlankTabId == null
+        ? -1
+        : current.tabs.indexWhere(
+            (t) =>
+                t.id == replaceBlankTabId &&
+                t.isBrowser &&
+                t.nativeTabId == null &&
+                t.url.trim().isEmpty,
+          );
+
+    if (kind == WorkbenchTabKind.files) {
+      final existingFiles = current.tabs
+          .where((t) => t.kind == WorkbenchTabKind.files)
+          .firstOrNull;
+      if (existingFiles != null) {
+        if (blankIdx >= 0) {
+          final remaining = [...current.tabs]..removeAt(blankIdx);
+          _updateOwner(
+            ownerId,
+            (c) => c.copyWith(tabs: remaining, activeTabId: existingFiles.id),
+          );
+        } else {
+          await selectTab(ownerId, existingFiles.id);
+        }
+        return existingFiles;
+      }
     }
+
+    if (blankIdx >= 0) {
+      if (kind == WorkbenchTabKind.browser) {
+        final existing = current.tabs[blankIdx];
+        _updateOwner(ownerId, (c) => c.copyWith(activeTabId: existing.id));
+        return existing;
+      }
+      final replacement = _buildLocalTab(kind);
+      final updated = [...current.tabs];
+      updated[blankIdx] = replacement;
+      _updateOwner(
+        ownerId,
+        (c) => c.copyWith(tabs: updated, activeTabId: replacement.id),
+      );
+      return replacement;
+    }
+
+    return addTab(ownerId, kind);
+  }
+
+  /// 绑定或解除侧问标签当前查看的侧问线程，同时同步底部标签标题。
+  void bindSideAskThread(
+    String ownerId,
+    String tabId,
+    String? threadId, {
+    String? title,
+  }) {
+    _updateOwner(ownerId, (c) {
+      final updated = [
+        for (final tab in c.tabs)
+          if (tab.id == tabId && tab.kind == WorkbenchTabKind.sideAsk)
+            tab.copyWith(
+              sideAskThreadId: threadId,
+              clearSideAskThreadId: threadId == null,
+              title: threadId == null
+                  ? '侧问'
+                  : (title?.trim().isNotEmpty == true
+                        ? title!.trim()
+                        : tab.title),
+            )
+          else
+            tab,
+      ];
+      return c.copyWith(tabs: updated);
+    });
   }
 
   /// 新建指定类型标签（浏览器 / 文件管理 / 侧问）并设为当前活动标签。
@@ -446,17 +525,13 @@ class WorkbenchController extends _$WorkbenchController
     return _insertLocalTab(ownerId, kind, initialUrl: cleanUrl);
   }
 
-  WorkbenchTab _insertLocalTab(
-    String ownerId,
-    WorkbenchTabKind kind, {
-    String? initialUrl,
-  }) {
+  WorkbenchTab _buildLocalTab(WorkbenchTabKind kind, {String? initialUrl}) {
     final id = switch (kind) {
       WorkbenchTabKind.browser => 'local_browser_${_localTabSeq++}',
       WorkbenchTabKind.files => 'files_${_localTabSeq++}',
       WorkbenchTabKind.sideAsk => 'sideask_${_localTabSeq++}',
     };
-    final tab = WorkbenchTab(
+    return WorkbenchTab(
       id: id,
       kind: kind,
       title: switch (kind) {
@@ -466,6 +541,14 @@ class WorkbenchController extends _$WorkbenchController
       },
       url: initialUrl ?? '',
     );
+  }
+
+  WorkbenchTab _insertLocalTab(
+    String ownerId,
+    WorkbenchTabKind kind, {
+    String? initialUrl,
+  }) {
+    final tab = _buildLocalTab(kind, initialUrl: initialUrl);
     _updateOwner(
       ownerId,
       (current) =>

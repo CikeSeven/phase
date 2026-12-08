@@ -200,11 +200,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final ownerId =
         ref.read(activeConversationProvider).conversationId ??
         draftWorkbenchOwnerId;
-    final workbench = ref.read(workbenchControllerProvider.notifier);
-    // 同步预置初始空白标签，避免首帧滑入时先渲染空态再中途切换导致闪烁与卡顿。
-    workbench.prepareInitialTab(ownerId);
     if (tabId != null && tabId.isNotEmpty) {
-      workbench.focusAgentBrowserTab(ownerId, preferredTabId: tabId);
+      ref
+          .read(workbenchControllerProvider.notifier)
+          .focusAgentBrowserTab(ownerId, preferredTabId: tabId);
     }
     _workbenchDrawer.open();
   }
@@ -298,6 +297,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       (previous, next) {
         if (previous != next) {
           _drawerPushBack.invalidateSnapshots();
+          if (next == null && _workbenchOpen.value) {
+            _workbenchDrawer.close();
+          }
         }
         final target = _editingTarget.value;
         if (target != null && target.message.conversationId != next) {
@@ -498,21 +500,23 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                   color: qy.ink,
                                 ),
                               ),
-                            _WorkbenchTopBarButton(
-                              ownerId: workbenchOwnerId,
-                              onPressed: _openWorkbench,
-                            ),
-                            IconButton(
-                              tooltip: '新会话',
-                              onPressed: () => ref
-                                  .read(chatControllerProvider.notifier)
-                                  .startNewConversation(projectId: projectId),
-                              icon: Icon(
-                                LucideIcons.squarePen,
-                                size: 20,
-                                color: qy.ink,
+                            if (conversationId != null) ...[
+                              _WorkbenchTopBarButton(
+                                ownerId: workbenchOwnerId,
+                                onPressed: _openWorkbench,
                               ),
-                            ),
+                              IconButton(
+                                tooltip: '新会话',
+                                onPressed: () => ref
+                                    .read(chatControllerProvider.notifier)
+                                    .startNewConversation(projectId: projectId),
+                                icon: Icon(
+                                  LucideIcons.squarePen,
+                                  size: 20,
+                                  color: qy.ink,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

@@ -23,6 +23,7 @@ class WorkbenchTabBar extends StatefulWidget {
     required this.onCloseOtherTabs,
     required this.onAddTab,
     this.awaitingExternalUser = false,
+    this.streamingSideAskThreadIds = const {},
     super.key,
   });
 
@@ -32,6 +33,7 @@ class WorkbenchTabBar extends StatefulWidget {
   final ValueChanged<String> onCloseOtherTabs;
   final ValueChanged<WorkbenchTabKind> onAddTab;
   final bool awaitingExternalUser;
+  final Set<String> streamingSideAskThreadIds;
 
   @override
   State<WorkbenchTabBar> createState() => _WorkbenchTabBarState();
@@ -107,9 +109,13 @@ class _WorkbenchTabBarState extends State<WorkbenchTabBar>
                     tab: tabs[i],
                     active: tabs[i].id == activeId,
                     status: tabs[i].effectiveStatus(
-                      isAgentActingTab: widget.state.isAgentOperatingTab(
-                        tabs[i].id,
-                      ),
+                      isAgentActingTab:
+                          widget.state.isAgentOperatingTab(tabs[i].id) ||
+                          (tabs[i].kind == WorkbenchTabKind.sideAsk &&
+                              tabs[i].sideAskThreadId != null &&
+                              widget.streamingSideAskThreadIds.contains(
+                                tabs[i].sideAskThreadId,
+                              )),
                       isAwaitingUserTab:
                           widget.state.isAwaitingUserOnTab(tabs[i].id) ||
                           (widget.awaitingExternalUser &&

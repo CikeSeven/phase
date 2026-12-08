@@ -28,6 +28,7 @@ import '../../data/repositories/conversation_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
 import '../../providers/provider_factory.dart';
 import '../browser/browser_driver.dart';
+import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../execution/execution_controller.dart';
 import '../settings/default_permission_mode_controller.dart';
@@ -1296,6 +1297,11 @@ class ChatController extends _$ChatController {
         conversationId: conversationId,
         pending: true,
       );
+      if (ref.mounted) {
+        await ref
+            .read(sideAskControllerProvider.notifier)
+            .stopConversation(conversationId);
+      }
       await repository.deleteConversation(conversationId);
       unawaited(ref.read(browserDriverProvider).releaseOwner(conversationId));
       if (ref.mounted) {

@@ -28,6 +28,7 @@ class WorkbenchTab {
     this.errorMessage,
     this.desktopMode = false,
     this.nativeTabId,
+    this.sideAskThreadId,
   });
 
   final String id;
@@ -43,6 +44,9 @@ class WorkbenchTab {
 
   /// 原生 Android WebView 宿主的真实标签 ID；占位或未创建原生视图时为 null。
   final String? nativeTabId;
+
+  /// 侧问标签当前绑定的侧问线程 ID；新建侧问尚未发消息时为 null（此时展示当前会话侧问列表）。
+  final String? sideAskThreadId;
 
   bool get isBrowser => kind == WorkbenchTabKind.browser;
 
@@ -83,6 +87,8 @@ class WorkbenchTab {
     bool? desktopMode,
     String? nativeTabId,
     bool clearNativeTabId = false,
+    String? sideAskThreadId,
+    bool clearSideAskThreadId = false,
   }) => WorkbenchTab(
     id: id ?? this.id,
     kind: kind ?? this.kind,
@@ -95,6 +101,9 @@ class WorkbenchTab {
     errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     desktopMode: desktopMode ?? this.desktopMode,
     nativeTabId: clearNativeTabId ? null : (nativeTabId ?? this.nativeTabId),
+    sideAskThreadId: clearSideAskThreadId
+        ? null
+        : (sideAskThreadId ?? this.sideAskThreadId),
   );
 }
 

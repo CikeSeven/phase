@@ -9,9 +9,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/models/attachment.dart';
+import 'package:phase/data/models/side_ask.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/models/workspace.dart';
+import 'package:phase/data/repositories/side_ask_repository.dart';
 import 'package:phase/features/browser/browser_api.g.dart';
 import 'package:phase/features/browser/browser_driver.dart';
 import 'package:phase/features/browser/browser_tool.dart';
@@ -351,6 +353,8 @@ Future<ProviderContainer> _pumpWorkbench(
   final container = ProviderContainer(
     overrides: [
       browserDriverProvider.overrideWithValue(driver),
+      sideAskThreadsProvider(ownerId)
+          .overrideWith((_) => Stream.value(const <SideAskThread>[])),
       ...extraOverrides.cast(),
     ],
   );
@@ -434,16 +438,20 @@ void main() {
       expect(find.text('尚无会话工作区'), findsOneWidget);
       expect(find.text('关闭标签'), findsOneWidget);
 
-      // 再新建「侧问」占位页（设计稿 06）
+      // 再新建「侧问」标签（未发送消息时展示当前会话侧问列表/空态，输入栏真实可用）
       await tester.tap(find.byKey(const ValueKey('workbench-add-tab-button')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('workbench-new-tab-sideask')));
       await tester.pumpAndSettle();
       expect(find.text('基于当前对话 · 查《宋词选注》借阅'), findsOneWidget);
-      expect(find.text('另起一问，不打断主对话，回答不写入主线。功能正在开发。'), findsOneWidget);
-      expect(find.text('侧问开发中'), findsOneWidget);
+      expect(find.text('当前会话暂无侧问'), findsOneWidget);
+      expect(find.text('侧问开发中'), findsNothing);
       expect(
-        find.byKey(const ValueKey('workbench-sideask-disabled-composer')),
+        find.byKey(const ValueKey('workbench-sideask-input')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workbench-sideask-send')),
         findsOneWidget,
       );
 

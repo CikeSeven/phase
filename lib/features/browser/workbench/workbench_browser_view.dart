@@ -11,6 +11,7 @@ import '../../../core/widgets/app_menu_anchor.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../browser_tool.dart';
 import 'workbench_action_line_card.dart';
+import 'workbench_launcher_view.dart';
 import 'workbench_models.dart';
 import 'workbench_operation_overlay.dart';
 
@@ -47,6 +48,9 @@ class WorkbenchBrowserView extends StatefulWidget {
     required this.onTakeOver,
     required this.onResumeAgent,
     this.onClearBrowserData,
+    this.onOpenFiles,
+    this.onOpenSideAsk,
+    this.autoFocusAddressBar = false,
     this.activeCue,
     this.sessionStartedAt,
     this.pausedAt,
@@ -79,6 +83,9 @@ class WorkbenchBrowserView extends StatefulWidget {
   final VoidCallback onTakeOver;
   final VoidCallback onResumeAgent;
   final VoidCallback? onClearBrowserData;
+  final VoidCallback? onOpenFiles;
+  final VoidCallback? onOpenSideAsk;
+  final bool autoFocusAddressBar;
 
   @override
   State<WorkbenchBrowserView> createState() => _WorkbenchBrowserViewState();
@@ -94,6 +101,15 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
   void initState() {
     super.initState();
     _urlFocus.addListener(_onUrlFocusChanged);
+    if (widget.autoFocusAddressBar &&
+        widget.tab.url.trim().isEmpty &&
+        !widget.isActing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_editingUrl && widget.tab.url.trim().isEmpty) {
+          _beginEditUrl();
+        }
+      });
+    }
   }
 
   @override
@@ -104,6 +120,17 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
         _editingUrl = false;
         _urlFocus.unfocus();
       }
+    }
+    if (!oldWidget.autoFocusAddressBar &&
+        widget.autoFocusAddressBar &&
+        widget.tab.url.trim().isEmpty &&
+        !widget.isActing &&
+        !_editingUrl) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_editingUrl && widget.tab.url.trim().isEmpty) {
+          _beginEditUrl();
+        }
+      });
     }
   }
 
@@ -191,11 +218,13 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
                   ignoring: widget.isActing && !widget.isAwaitingUser,
                   child: _buildViewport(context, tab),
                 ),
-                if (tab.url.trim().isEmpty &&
-                    !tab.loading &&
-                    !tab.hasError &&
-                    widget.viewportBuilder == null)
-                  _BlankBrowserPlaceholder(onTapAddress: _beginEditUrl),
+                if (tab.url.trim().isEmpty && !tab.loading && !tab.hasError)
+                  WorkbenchLauncherBody(
+                    browserSubtitle: '点此或上方地址栏输入网址访问',
+                    onOpenBrowser: _beginEditUrl,
+                    onOpenFiles: widget.onOpenFiles ?? () {},
+                    onOpenSideAsk: widget.onOpenSideAsk ?? () {},
+                  ),
                 if (tab.hasError)
                   _BrowserErrorOverlay(
                     message: tab.errorMessage!,
@@ -561,64 +590,6 @@ class _TopBarActionButton extends StatelessWidget {
             child: Center(child: Icon(icon, size: 20, color: color)),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _BlankBrowserPlaceholder extends StatelessWidget {
-  const _BlankBrowserPlaceholder({required this.onTapAddress});
-
-  final VoidCallback onTapAddress;
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return Container(
-      color: qy.bg,
-      alignment: Alignment.topLeft,
-      padding: const EdgeInsets.fromLTRB(32, 72, 32, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(LucideIcons.globe, size: 28, color: qy.ink2),
-          const SizedBox(height: 16),
-          Text(
-            '内置浏览器',
-            style: QiaoyueTypography.serif(
-              fontSize: 22,
-              height: 30,
-              fontWeight: FontWeight.w600,
-              color: qy.ink,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '点击上方地址栏输入网址，或让相月在对话中自动打开网页并实时追看操作。',
-            style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink2),
-          ),
-          const SizedBox(height: 20),
-          SizedBox(
-            height: 40,
-            child: OutlinedButton.icon(
-              onPressed: onTapAddress,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: qy.ink,
-                side: BorderSide(color: qy.outline),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                textStyle: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              icon: const Icon(LucideIcons.search, size: 16),
-              label: const Text('输入网址'),
-            ),
-          ),
-        ],
       ),
     );
   }

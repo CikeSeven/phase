@@ -11741,6 +11741,1022 @@ class CommandTasksCompanion extends UpdateCompanion<CommandTaskRow> {
   }
 }
 
+class $SideAskThreadsTable extends SideAskThreads
+    with TableInfo<$SideAskThreadsTable, SideAskThreadRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SideAskThreadsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES conversations (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    additionalChecks: GeneratedColumn.checkTextLength(
+      minTextLength: 0,
+      maxTextLength: 200,
+    ),
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastPreviewMeta = const VerificationMeta(
+    'lastPreview',
+  );
+  @override
+  late final GeneratedColumn<String> lastPreview = GeneratedColumn<String>(
+    'last_preview',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _includeMainContextMeta =
+      const VerificationMeta('includeMainContext');
+  @override
+  late final GeneratedColumn<bool> includeMainContext = GeneratedColumn<bool>(
+    'include_main_context',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("include_main_context" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    conversationId,
+    title,
+    lastPreview,
+    includeMainContext,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'side_ask_threads';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SideAskThreadRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('last_preview')) {
+      context.handle(
+        _lastPreviewMeta,
+        lastPreview.isAcceptableOrUnknown(
+          data['last_preview']!,
+          _lastPreviewMeta,
+        ),
+      );
+    }
+    if (data.containsKey('include_main_context')) {
+      context.handle(
+        _includeMainContextMeta,
+        includeMainContext.isAcceptableOrUnknown(
+          data['include_main_context']!,
+          _includeMainContextMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SideAskThreadRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SideAskThreadRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      lastPreview: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_preview'],
+      )!,
+      includeMainContext: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}include_main_context'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SideAskThreadsTable createAlias(String alias) {
+    return $SideAskThreadsTable(attachedDatabase, alias);
+  }
+}
+
+class SideAskThreadRow extends DataClass
+    implements Insertable<SideAskThreadRow> {
+  final String id;
+  final String conversationId;
+  final String title;
+  final String lastPreview;
+  final bool includeMainContext;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  const SideAskThreadRow({
+    required this.id,
+    required this.conversationId,
+    required this.title,
+    required this.lastPreview,
+    required this.includeMainContext,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['title'] = Variable<String>(title);
+    map['last_preview'] = Variable<String>(lastPreview);
+    map['include_main_context'] = Variable<bool>(includeMainContext);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  SideAskThreadsCompanion toCompanion(bool nullToAbsent) {
+    return SideAskThreadsCompanion(
+      id: Value(id),
+      conversationId: Value(conversationId),
+      title: Value(title),
+      lastPreview: Value(lastPreview),
+      includeMainContext: Value(includeMainContext),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory SideAskThreadRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SideAskThreadRow(
+      id: serializer.fromJson<String>(json['id']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      title: serializer.fromJson<String>(json['title']),
+      lastPreview: serializer.fromJson<String>(json['lastPreview']),
+      includeMainContext: serializer.fromJson<bool>(json['includeMainContext']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'title': serializer.toJson<String>(title),
+      'lastPreview': serializer.toJson<String>(lastPreview),
+      'includeMainContext': serializer.toJson<bool>(includeMainContext),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  SideAskThreadRow copyWith({
+    String? id,
+    String? conversationId,
+    String? title,
+    String? lastPreview,
+    bool? includeMainContext,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => SideAskThreadRow(
+    id: id ?? this.id,
+    conversationId: conversationId ?? this.conversationId,
+    title: title ?? this.title,
+    lastPreview: lastPreview ?? this.lastPreview,
+    includeMainContext: includeMainContext ?? this.includeMainContext,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  SideAskThreadRow copyWithCompanion(SideAskThreadsCompanion data) {
+    return SideAskThreadRow(
+      id: data.id.present ? data.id.value : this.id,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      title: data.title.present ? data.title.value : this.title,
+      lastPreview: data.lastPreview.present
+          ? data.lastPreview.value
+          : this.lastPreview,
+      includeMainContext: data.includeMainContext.present
+          ? data.includeMainContext.value
+          : this.includeMainContext,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SideAskThreadRow(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('title: $title, ')
+          ..write('lastPreview: $lastPreview, ')
+          ..write('includeMainContext: $includeMainContext, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    conversationId,
+    title,
+    lastPreview,
+    includeMainContext,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SideAskThreadRow &&
+          other.id == this.id &&
+          other.conversationId == this.conversationId &&
+          other.title == this.title &&
+          other.lastPreview == this.lastPreview &&
+          other.includeMainContext == this.includeMainContext &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class SideAskThreadsCompanion extends UpdateCompanion<SideAskThreadRow> {
+  final Value<String> id;
+  final Value<String> conversationId;
+  final Value<String> title;
+  final Value<String> lastPreview;
+  final Value<bool> includeMainContext;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const SideAskThreadsCompanion({
+    this.id = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.lastPreview = const Value.absent(),
+    this.includeMainContext = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SideAskThreadsCompanion.insert({
+    required String id,
+    required String conversationId,
+    required String title,
+    this.lastPreview = const Value.absent(),
+    this.includeMainContext = const Value.absent(),
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       conversationId = Value(conversationId),
+       title = Value(title),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<SideAskThreadRow> custom({
+    Expression<String>? id,
+    Expression<String>? conversationId,
+    Expression<String>? title,
+    Expression<String>? lastPreview,
+    Expression<bool>? includeMainContext,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (title != null) 'title': title,
+      if (lastPreview != null) 'last_preview': lastPreview,
+      if (includeMainContext != null)
+        'include_main_context': includeMainContext,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SideAskThreadsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? conversationId,
+    Value<String>? title,
+    Value<String>? lastPreview,
+    Value<bool>? includeMainContext,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return SideAskThreadsCompanion(
+      id: id ?? this.id,
+      conversationId: conversationId ?? this.conversationId,
+      title: title ?? this.title,
+      lastPreview: lastPreview ?? this.lastPreview,
+      includeMainContext: includeMainContext ?? this.includeMainContext,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (lastPreview.present) {
+      map['last_preview'] = Variable<String>(lastPreview.value);
+    }
+    if (includeMainContext.present) {
+      map['include_main_context'] = Variable<bool>(includeMainContext.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SideAskThreadsCompanion(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('title: $title, ')
+          ..write('lastPreview: $lastPreview, ')
+          ..write('includeMainContext: $includeMainContext, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SideAskMessagesTable extends SideAskMessages
+    with TableInfo<$SideAskMessagesTable, SideAskMessageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SideAskMessagesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES side_ask_threads (id) ON DELETE CASCADE',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<SideAskRole, String> role =
+      GeneratedColumn<String>(
+        'role',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<SideAskRole>($SideAskMessagesTable.$converterrole);
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _reasoningMeta = const VerificationMeta(
+    'reasoning',
+  );
+  @override
+  late final GeneratedColumn<String> reasoning = GeneratedColumn<String>(
+    'reasoning',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<SideAskMessageStatus, String>
+  status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: Constant(SideAskMessageStatus.completed.name),
+  ).withConverter<SideAskMessageStatus>($SideAskMessagesTable.$converterstatus);
+  static const VerificationMeta _errorMessageMeta = const VerificationMeta(
+    'errorMessage',
+  );
+  @override
+  late final GeneratedColumn<String> errorMessage = GeneratedColumn<String>(
+    'error_message',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    threadId,
+    role,
+    content,
+    reasoning,
+    status,
+    errorMessage,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'side_ask_messages';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SideAskMessageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('content')) {
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
+    }
+    if (data.containsKey('reasoning')) {
+      context.handle(
+        _reasoningMeta,
+        reasoning.isAcceptableOrUnknown(data['reasoning']!, _reasoningMeta),
+      );
+    }
+    if (data.containsKey('error_message')) {
+      context.handle(
+        _errorMessageMeta,
+        errorMessage.isAcceptableOrUnknown(
+          data['error_message']!,
+          _errorMessageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SideAskMessageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SideAskMessageRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      role: $SideAskMessagesTable.$converterrole.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}role'],
+        )!,
+      ),
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      reasoning: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reasoning'],
+      ),
+      status: $SideAskMessagesTable.$converterstatus.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}status'],
+        )!,
+      ),
+      errorMessage: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error_message'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SideAskMessagesTable createAlias(String alias) {
+    return $SideAskMessagesTable(attachedDatabase, alias);
+  }
+
+  static JsonTypeConverter2<SideAskRole, String, String> $converterrole =
+      const EnumNameConverter<SideAskRole>(SideAskRole.values);
+  static JsonTypeConverter2<SideAskMessageStatus, String, String>
+  $converterstatus = const EnumNameConverter<SideAskMessageStatus>(
+    SideAskMessageStatus.values,
+  );
+}
+
+class SideAskMessageRow extends DataClass
+    implements Insertable<SideAskMessageRow> {
+  final String id;
+  final String threadId;
+  final SideAskRole role;
+  final String content;
+  final String? reasoning;
+  final SideAskMessageStatus status;
+  final String? errorMessage;
+  final DateTime createdAt;
+  const SideAskMessageRow({
+    required this.id,
+    required this.threadId,
+    required this.role,
+    required this.content,
+    this.reasoning,
+    required this.status,
+    this.errorMessage,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['thread_id'] = Variable<String>(threadId);
+    {
+      map['role'] = Variable<String>(
+        $SideAskMessagesTable.$converterrole.toSql(role),
+      );
+    }
+    map['content'] = Variable<String>(content);
+    if (!nullToAbsent || reasoning != null) {
+      map['reasoning'] = Variable<String>(reasoning);
+    }
+    {
+      map['status'] = Variable<String>(
+        $SideAskMessagesTable.$converterstatus.toSql(status),
+      );
+    }
+    if (!nullToAbsent || errorMessage != null) {
+      map['error_message'] = Variable<String>(errorMessage);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  SideAskMessagesCompanion toCompanion(bool nullToAbsent) {
+    return SideAskMessagesCompanion(
+      id: Value(id),
+      threadId: Value(threadId),
+      role: Value(role),
+      content: Value(content),
+      reasoning: reasoning == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reasoning),
+      status: Value(status),
+      errorMessage: errorMessage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(errorMessage),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory SideAskMessageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SideAskMessageRow(
+      id: serializer.fromJson<String>(json['id']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      role: $SideAskMessagesTable.$converterrole.fromJson(
+        serializer.fromJson<String>(json['role']),
+      ),
+      content: serializer.fromJson<String>(json['content']),
+      reasoning: serializer.fromJson<String?>(json['reasoning']),
+      status: $SideAskMessagesTable.$converterstatus.fromJson(
+        serializer.fromJson<String>(json['status']),
+      ),
+      errorMessage: serializer.fromJson<String?>(json['errorMessage']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'threadId': serializer.toJson<String>(threadId),
+      'role': serializer.toJson<String>(
+        $SideAskMessagesTable.$converterrole.toJson(role),
+      ),
+      'content': serializer.toJson<String>(content),
+      'reasoning': serializer.toJson<String?>(reasoning),
+      'status': serializer.toJson<String>(
+        $SideAskMessagesTable.$converterstatus.toJson(status),
+      ),
+      'errorMessage': serializer.toJson<String?>(errorMessage),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  SideAskMessageRow copyWith({
+    String? id,
+    String? threadId,
+    SideAskRole? role,
+    String? content,
+    Value<String?> reasoning = const Value.absent(),
+    SideAskMessageStatus? status,
+    Value<String?> errorMessage = const Value.absent(),
+    DateTime? createdAt,
+  }) => SideAskMessageRow(
+    id: id ?? this.id,
+    threadId: threadId ?? this.threadId,
+    role: role ?? this.role,
+    content: content ?? this.content,
+    reasoning: reasoning.present ? reasoning.value : this.reasoning,
+    status: status ?? this.status,
+    errorMessage: errorMessage.present ? errorMessage.value : this.errorMessage,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  SideAskMessageRow copyWithCompanion(SideAskMessagesCompanion data) {
+    return SideAskMessageRow(
+      id: data.id.present ? data.id.value : this.id,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      role: data.role.present ? data.role.value : this.role,
+      content: data.content.present ? data.content.value : this.content,
+      reasoning: data.reasoning.present ? data.reasoning.value : this.reasoning,
+      status: data.status.present ? data.status.value : this.status,
+      errorMessage: data.errorMessage.present
+          ? data.errorMessage.value
+          : this.errorMessage,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SideAskMessageRow(')
+          ..write('id: $id, ')
+          ..write('threadId: $threadId, ')
+          ..write('role: $role, ')
+          ..write('content: $content, ')
+          ..write('reasoning: $reasoning, ')
+          ..write('status: $status, ')
+          ..write('errorMessage: $errorMessage, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    threadId,
+    role,
+    content,
+    reasoning,
+    status,
+    errorMessage,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SideAskMessageRow &&
+          other.id == this.id &&
+          other.threadId == this.threadId &&
+          other.role == this.role &&
+          other.content == this.content &&
+          other.reasoning == this.reasoning &&
+          other.status == this.status &&
+          other.errorMessage == this.errorMessage &&
+          other.createdAt == this.createdAt);
+}
+
+class SideAskMessagesCompanion extends UpdateCompanion<SideAskMessageRow> {
+  final Value<String> id;
+  final Value<String> threadId;
+  final Value<SideAskRole> role;
+  final Value<String> content;
+  final Value<String?> reasoning;
+  final Value<SideAskMessageStatus> status;
+  final Value<String?> errorMessage;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const SideAskMessagesCompanion({
+    this.id = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.role = const Value.absent(),
+    this.content = const Value.absent(),
+    this.reasoning = const Value.absent(),
+    this.status = const Value.absent(),
+    this.errorMessage = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SideAskMessagesCompanion.insert({
+    required String id,
+    required String threadId,
+    required SideAskRole role,
+    this.content = const Value.absent(),
+    this.reasoning = const Value.absent(),
+    this.status = const Value.absent(),
+    this.errorMessage = const Value.absent(),
+    required DateTime createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       threadId = Value(threadId),
+       role = Value(role),
+       createdAt = Value(createdAt);
+  static Insertable<SideAskMessageRow> custom({
+    Expression<String>? id,
+    Expression<String>? threadId,
+    Expression<String>? role,
+    Expression<String>? content,
+    Expression<String>? reasoning,
+    Expression<String>? status,
+    Expression<String>? errorMessage,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (threadId != null) 'thread_id': threadId,
+      if (role != null) 'role': role,
+      if (content != null) 'content': content,
+      if (reasoning != null) 'reasoning': reasoning,
+      if (status != null) 'status': status,
+      if (errorMessage != null) 'error_message': errorMessage,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SideAskMessagesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? threadId,
+    Value<SideAskRole>? role,
+    Value<String>? content,
+    Value<String?>? reasoning,
+    Value<SideAskMessageStatus>? status,
+    Value<String?>? errorMessage,
+    Value<DateTime>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return SideAskMessagesCompanion(
+      id: id ?? this.id,
+      threadId: threadId ?? this.threadId,
+      role: role ?? this.role,
+      content: content ?? this.content,
+      reasoning: reasoning ?? this.reasoning,
+      status: status ?? this.status,
+      errorMessage: errorMessage ?? this.errorMessage,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (role.present) {
+      map['role'] = Variable<String>(
+        $SideAskMessagesTable.$converterrole.toSql(role.value),
+      );
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (reasoning.present) {
+      map['reasoning'] = Variable<String>(reasoning.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(
+        $SideAskMessagesTable.$converterstatus.toSql(status.value),
+      );
+    }
+    if (errorMessage.present) {
+      map['error_message'] = Variable<String>(errorMessage.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SideAskMessagesCompanion(')
+          ..write('id: $id, ')
+          ..write('threadId: $threadId, ')
+          ..write('role: $role, ')
+          ..write('content: $content, ')
+          ..write('reasoning: $reasoning, ')
+          ..write('status: $status, ')
+          ..write('errorMessage: $errorMessage, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -11771,6 +12787,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $UsageArchivesTable usageArchives = $UsageArchivesTable(this);
   late final $MemoryEntriesTable memoryEntries = $MemoryEntriesTable(this);
   late final $CommandTasksTable commandTasks = $CommandTasksTable(this);
+  late final $SideAskThreadsTable sideAskThreads = $SideAskThreadsTable(this);
+  late final $SideAskMessagesTable sideAskMessages = $SideAskMessagesTable(
+    this,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -11795,6 +12815,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     usageArchives,
     memoryEntries,
     commandTasks,
+    sideAskThreads,
+    sideAskMessages,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -11881,6 +12903,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('command_tasks', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'conversations',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('side_ask_threads', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'side_ask_threads',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('side_ask_messages', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -14284,6 +15320,24 @@ final class $$ConversationsTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<$SideAskThreadsTable, List<SideAskThreadRow>>
+  _sideAskThreadsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.sideAskThreads,
+    aliasName: 'conversations__id__side_ask_threads__conversation_id',
+  );
+
+  $$SideAskThreadsTableProcessedTableManager get sideAskThreadsRefs {
+    final manager = $$SideAskThreadsTableTableManager(
+      $_db,
+      $_db.sideAskThreads,
+    ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_sideAskThreadsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$ConversationsTableFilterComposer
@@ -14558,6 +15612,31 @@ class $$ConversationsTableFilterComposer
           }) => $$CommandTasksTableFilterComposer(
             $db: $db,
             $table: $db.commandTasks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> sideAskThreadsRefs(
+    Expression<bool> Function($$SideAskThreadsTableFilterComposer f) f,
+  ) {
+    final $$SideAskThreadsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.sideAskThreads,
+      getReferencedColumn: (t) => t.conversationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SideAskThreadsTableFilterComposer(
+            $db: $db,
+            $table: $db.sideAskThreads,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -14944,6 +16023,31 @@ class $$ConversationsTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> sideAskThreadsRefs<T extends Object>(
+    Expression<T> Function($$SideAskThreadsTableAnnotationComposer a) f,
+  ) {
+    final $$SideAskThreadsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.sideAskThreads,
+      getReferencedColumn: (t) => t.conversationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SideAskThreadsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.sideAskThreads,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$ConversationsTableTableManager
@@ -14969,6 +16073,7 @@ class $$ConversationsTableTableManager
             bool modelRequestsRefs,
             bool usageArchivesRefs,
             bool commandTasksRefs,
+            bool sideAskThreadsRefs,
           })
         > {
   $$ConversationsTableTableManager(_$AppDatabase db, $ConversationsTable table)
@@ -15061,6 +16166,7 @@ class $$ConversationsTableTableManager
                 modelRequestsRefs = false,
                 usageArchivesRefs = false,
                 commandTasksRefs = false,
+                sideAskThreadsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -15072,6 +16178,7 @@ class $$ConversationsTableTableManager
                     if (modelRequestsRefs) db.modelRequests,
                     if (usageArchivesRefs) db.usageArchives,
                     if (commandTasksRefs) db.commandTasks,
+                    if (sideAskThreadsRefs) db.sideAskThreads,
                   ],
                   addJoins:
                       <
@@ -15263,6 +16370,27 @@ class $$ConversationsTableTableManager
                               ),
                           typedResults: items,
                         ),
+                      if (sideAskThreadsRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          SideAskThreadRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._sideAskThreadsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).sideAskThreadsRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -15293,6 +16421,7 @@ typedef $$ConversationsTableProcessedTableManager =
         bool modelRequestsRefs,
         bool usageArchivesRefs,
         bool commandTasksRefs,
+        bool sideAskThreadsRefs,
       })
     >;
 typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
@@ -20680,6 +21809,861 @@ typedef $$CommandTasksTableProcessedTableManager =
       CommandTaskRow,
       PrefetchHooks Function({bool conversationId, bool workspaceId})
     >;
+typedef $$SideAskThreadsTableCreateCompanionBuilder =
+    SideAskThreadsCompanion Function({
+      required String id,
+      required String conversationId,
+      required String title,
+      Value<String> lastPreview,
+      Value<bool> includeMainContext,
+      required DateTime createdAt,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$SideAskThreadsTableUpdateCompanionBuilder =
+    SideAskThreadsCompanion Function({
+      Value<String> id,
+      Value<String> conversationId,
+      Value<String> title,
+      Value<String> lastPreview,
+      Value<bool> includeMainContext,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$SideAskThreadsTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $SideAskThreadsTable, SideAskThreadRow> {
+  $$SideAskThreadsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ConversationsTable _conversationIdTable(_$AppDatabase db) => db
+      .conversations
+      .createAlias('side_ask_threads__conversation_id__conversations__id');
+
+  $$ConversationsTableProcessedTableManager get conversationId {
+    final $_column = $_itemColumn<String>('conversation_id')!;
+
+    final manager = $$ConversationsTableTableManager(
+      $_db,
+      $_db.conversations,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$SideAskMessagesTable, List<SideAskMessageRow>>
+  _sideAskMessagesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.sideAskMessages,
+    aliasName: 'side_ask_threads__id__side_ask_messages__thread_id',
+  );
+
+  $$SideAskMessagesTableProcessedTableManager get sideAskMessagesRefs {
+    final manager = $$SideAskMessagesTableTableManager(
+      $_db,
+      $_db.sideAskMessages,
+    ).filter((f) => f.threadId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _sideAskMessagesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$SideAskThreadsTableFilterComposer
+    extends Composer<_$AppDatabase, $SideAskThreadsTable> {
+  $$SideAskThreadsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastPreview => $composableBuilder(
+    column: $table.lastPreview,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get includeMainContext => $composableBuilder(
+    column: $table.includeMainContext,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ConversationsTableFilterComposer get conversationId {
+    final $$ConversationsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableFilterComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> sideAskMessagesRefs(
+    Expression<bool> Function($$SideAskMessagesTableFilterComposer f) f,
+  ) {
+    final $$SideAskMessagesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.sideAskMessages,
+      getReferencedColumn: (t) => t.threadId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SideAskMessagesTableFilterComposer(
+            $db: $db,
+            $table: $db.sideAskMessages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$SideAskThreadsTableOrderingComposer
+    extends Composer<_$AppDatabase, $SideAskThreadsTable> {
+  $$SideAskThreadsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastPreview => $composableBuilder(
+    column: $table.lastPreview,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get includeMainContext => $composableBuilder(
+    column: $table.includeMainContext,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ConversationsTableOrderingComposer get conversationId {
+    final $$ConversationsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableOrderingComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SideAskThreadsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SideAskThreadsTable> {
+  $$SideAskThreadsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get lastPreview => $composableBuilder(
+    column: $table.lastPreview,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get includeMainContext => $composableBuilder(
+    column: $table.includeMainContext,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$ConversationsTableAnnotationComposer get conversationId {
+    final $$ConversationsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> sideAskMessagesRefs<T extends Object>(
+    Expression<T> Function($$SideAskMessagesTableAnnotationComposer a) f,
+  ) {
+    final $$SideAskMessagesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.sideAskMessages,
+      getReferencedColumn: (t) => t.threadId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SideAskMessagesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.sideAskMessages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$SideAskThreadsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SideAskThreadsTable,
+          SideAskThreadRow,
+          $$SideAskThreadsTableFilterComposer,
+          $$SideAskThreadsTableOrderingComposer,
+          $$SideAskThreadsTableAnnotationComposer,
+          $$SideAskThreadsTableCreateCompanionBuilder,
+          $$SideAskThreadsTableUpdateCompanionBuilder,
+          (SideAskThreadRow, $$SideAskThreadsTableReferences),
+          SideAskThreadRow,
+          PrefetchHooks Function({
+            bool conversationId,
+            bool sideAskMessagesRefs,
+          })
+        > {
+  $$SideAskThreadsTableTableManager(
+    _$AppDatabase db,
+    $SideAskThreadsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SideAskThreadsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SideAskThreadsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SideAskThreadsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> lastPreview = const Value.absent(),
+                Value<bool> includeMainContext = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SideAskThreadsCompanion(
+                id: id,
+                conversationId: conversationId,
+                title: title,
+                lastPreview: lastPreview,
+                includeMainContext: includeMainContext,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String conversationId,
+                required String title,
+                Value<String> lastPreview = const Value.absent(),
+                Value<bool> includeMainContext = const Value.absent(),
+                required DateTime createdAt,
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => SideAskThreadsCompanion.insert(
+                id: id,
+                conversationId: conversationId,
+                title: title,
+                lastPreview: lastPreview,
+                includeMainContext: includeMainContext,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SideAskThreadsTable, SideAskThreadRow>(table),
+                  $$SideAskThreadsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({conversationId = false, sideAskMessagesRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (sideAskMessagesRefs) db.sideAskMessages,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (conversationId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.conversationId,
+                            referencedTable: $$SideAskThreadsTableReferences
+                                ._conversationIdTable(db),
+                            referencedColumn: $$SideAskThreadsTableReferences
+                                ._conversationIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (sideAskMessagesRefs)
+                        await $_getPrefetchedData<
+                          SideAskThreadRow,
+                          $SideAskThreadsTable,
+                          SideAskMessageRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$SideAskThreadsTableReferences
+                              ._sideAskMessagesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$SideAskThreadsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).sideAskMessagesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.threadId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$SideAskThreadsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SideAskThreadsTable,
+      SideAskThreadRow,
+      $$SideAskThreadsTableFilterComposer,
+      $$SideAskThreadsTableOrderingComposer,
+      $$SideAskThreadsTableAnnotationComposer,
+      $$SideAskThreadsTableCreateCompanionBuilder,
+      $$SideAskThreadsTableUpdateCompanionBuilder,
+      (SideAskThreadRow, $$SideAskThreadsTableReferences),
+      SideAskThreadRow,
+      PrefetchHooks Function({bool conversationId, bool sideAskMessagesRefs})
+    >;
+typedef $$SideAskMessagesTableCreateCompanionBuilder =
+    SideAskMessagesCompanion Function({
+      required String id,
+      required String threadId,
+      required SideAskRole role,
+      Value<String> content,
+      Value<String?> reasoning,
+      Value<SideAskMessageStatus> status,
+      Value<String?> errorMessage,
+      required DateTime createdAt,
+      Value<int> rowid,
+    });
+typedef $$SideAskMessagesTableUpdateCompanionBuilder =
+    SideAskMessagesCompanion Function({
+      Value<String> id,
+      Value<String> threadId,
+      Value<SideAskRole> role,
+      Value<String> content,
+      Value<String?> reasoning,
+      Value<SideAskMessageStatus> status,
+      Value<String?> errorMessage,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+
+final class $$SideAskMessagesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $SideAskMessagesTable,
+          SideAskMessageRow
+        > {
+  $$SideAskMessagesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $SideAskThreadsTable _threadIdTable(_$AppDatabase db) => db
+      .sideAskThreads
+      .createAlias('side_ask_messages__thread_id__side_ask_threads__id');
+
+  $$SideAskThreadsTableProcessedTableManager get threadId {
+    final $_column = $_itemColumn<String>('thread_id')!;
+
+    final manager = $$SideAskThreadsTableTableManager(
+      $_db,
+      $_db.sideAskThreads,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_threadIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$SideAskMessagesTableFilterComposer
+    extends Composer<_$AppDatabase, $SideAskMessagesTable> {
+  $$SideAskMessagesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<SideAskRole, SideAskRole, String> get role =>
+      $composableBuilder(
+        column: $table.role,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reasoning => $composableBuilder(
+    column: $table.reasoning,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    SideAskMessageStatus,
+    SideAskMessageStatus,
+    String
+  >
+  get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$SideAskThreadsTableFilterComposer get threadId {
+    final $$SideAskThreadsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.threadId,
+      referencedTable: $db.sideAskThreads,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SideAskThreadsTableFilterComposer(
+            $db: $db,
+            $table: $db.sideAskThreads,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SideAskMessagesTableOrderingComposer
+    extends Composer<_$AppDatabase, $SideAskMessagesTable> {
+  $$SideAskMessagesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reasoning => $composableBuilder(
+    column: $table.reasoning,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$SideAskThreadsTableOrderingComposer get threadId {
+    final $$SideAskThreadsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.threadId,
+      referencedTable: $db.sideAskThreads,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SideAskThreadsTableOrderingComposer(
+            $db: $db,
+            $table: $db.sideAskThreads,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SideAskMessagesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SideAskMessagesTable> {
+  $$SideAskMessagesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<SideAskRole, String> get role =>
+      $composableBuilder(column: $table.role, builder: (column) => column);
+
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<String> get reasoning =>
+      $composableBuilder(column: $table.reasoning, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<SideAskMessageStatus, String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$SideAskThreadsTableAnnotationComposer get threadId {
+    final $$SideAskThreadsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.threadId,
+      referencedTable: $db.sideAskThreads,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SideAskThreadsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.sideAskThreads,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SideAskMessagesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SideAskMessagesTable,
+          SideAskMessageRow,
+          $$SideAskMessagesTableFilterComposer,
+          $$SideAskMessagesTableOrderingComposer,
+          $$SideAskMessagesTableAnnotationComposer,
+          $$SideAskMessagesTableCreateCompanionBuilder,
+          $$SideAskMessagesTableUpdateCompanionBuilder,
+          (SideAskMessageRow, $$SideAskMessagesTableReferences),
+          SideAskMessageRow,
+          PrefetchHooks Function({bool threadId})
+        > {
+  $$SideAskMessagesTableTableManager(
+    _$AppDatabase db,
+    $SideAskMessagesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SideAskMessagesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SideAskMessagesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SideAskMessagesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<SideAskRole> role = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<String?> reasoning = const Value.absent(),
+                Value<SideAskMessageStatus> status = const Value.absent(),
+                Value<String?> errorMessage = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SideAskMessagesCompanion(
+                id: id,
+                threadId: threadId,
+                role: role,
+                content: content,
+                reasoning: reasoning,
+                status: status,
+                errorMessage: errorMessage,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String threadId,
+                required SideAskRole role,
+                Value<String> content = const Value.absent(),
+                Value<String?> reasoning = const Value.absent(),
+                Value<SideAskMessageStatus> status = const Value.absent(),
+                Value<String?> errorMessage = const Value.absent(),
+                required DateTime createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => SideAskMessagesCompanion.insert(
+                id: id,
+                threadId: threadId,
+                role: role,
+                content: content,
+                reasoning: reasoning,
+                status: status,
+                errorMessage: errorMessage,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SideAskMessagesTable, SideAskMessageRow>(table),
+                  $$SideAskMessagesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({threadId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (threadId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.threadId,
+                        referencedTable: $$SideAskMessagesTableReferences
+                            ._threadIdTable(db),
+                        referencedColumn: $$SideAskMessagesTableReferences
+                            ._threadIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$SideAskMessagesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SideAskMessagesTable,
+      SideAskMessageRow,
+      $$SideAskMessagesTableFilterComposer,
+      $$SideAskMessagesTableOrderingComposer,
+      $$SideAskMessagesTableAnnotationComposer,
+      $$SideAskMessagesTableCreateCompanionBuilder,
+      $$SideAskMessagesTableUpdateCompanionBuilder,
+      (SideAskMessageRow, $$SideAskMessagesTableReferences),
+      SideAskMessageRow,
+      PrefetchHooks Function({bool threadId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -20722,6 +22706,10 @@ class $AppDatabaseManager {
       $$MemoryEntriesTableTableManager(_db, _db.memoryEntries);
   $$CommandTasksTableTableManager get commandTasks =>
       $$CommandTasksTableTableManager(_db, _db.commandTasks);
+  $$SideAskThreadsTableTableManager get sideAskThreads =>
+      $$SideAskThreadsTableTableManager(_db, _db.sideAskThreads);
+  $$SideAskMessagesTableTableManager get sideAskMessages =>
+      $$SideAskMessagesTableTableManager(_db, _db.sideAskMessages);
 }
 
 // **************************************************************************

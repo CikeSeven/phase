@@ -14,10 +14,12 @@ import '../../chat/chat_controller.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/task_activity.dart';
 import '../browser_clear_data_sheet.dart';
+import 'side_ask/side_ask_controller.dart';
+import 'side_ask/workbench_side_ask_view.dart';
 import 'workbench_browser_view.dart';
 import 'workbench_controller.dart';
+import 'workbench_launcher_view.dart';
 import 'workbench_models.dart';
-import 'workbench_placeholder_tabs.dart';
 import 'workbench_tab_bar.dart';
 import 'workbench_workspace_files_view.dart';
 
@@ -40,7 +42,7 @@ class WorkbenchHostScope extends InheritedWidget {
       oldWidget.onOpenWorkbench != onOpenWorkbench;
 }
 
-/// 右侧工作台主面板：承载浏览器、当前会话工作区文件管理与侧问（占位）多标签视图，
+/// 右侧工作台主面板：承载浏览器、当前会话工作区文件管理与侧问多标签视图，
 /// 底部固定 48dp 标签栏，并承接相月操作可视化、人工接管与关闭确认规则。
 class WorkbenchPanel extends ConsumerStatefulWidget {
   const WorkbenchPanel({
@@ -74,6 +76,7 @@ class WorkbenchPanel extends ConsumerStatefulWidget {
 
 class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
   bool _syncedOwner = false;
+  String? _autoFocusBrowserTabId;
   StreamSubscription<WorkbenchDownloadNotice>? _downloadSub;
 
   @override
@@ -221,6 +224,16 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
     }
   }
 
+  Future<void> _openBrowserFromHome(WorkbenchController controller) async {
+    final tab = await controller.openFromLauncher(
+      widget.ownerId,
+      WorkbenchTabKind.browser,
+    );
+    if (mounted) {
+      setState(() => _autoFocusBrowserTabId = tab.id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
@@ -232,6 +245,9 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
     );
     final externalUserAction = ref.watch(
       executionControllerProvider.select((e) => e.userAction),
+    );
+    final streamingSideAskIds = ref.watch(
+      sideAskControllerProvider.select((map) => map.keys.toSet()),
     );
     final controller = ref.read(workbenchControllerProvider.notifier);
     final activeTab = ownerState.activeTab;
@@ -245,12 +261,21 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
             child: SafeArea(
               bottom: false,
               child: activeTab == null
-                  ? _EmptyWorkbenchView(
+                  ? WorkbenchHomeView(
+                      conversationTitle: widget.conversationTitle,
                       onCollapse: widget.onCollapse,
-                      onNewBrowser: () => unawaited(
-                        controller.addTab(
+                      onOpenBrowser: () =>
+                          unawaited(_openBrowserFromHome(controller)),
+                      onOpenFiles: () => unawaited(
+                        controller.openFromLauncher(
                           widget.ownerId,
-                          WorkbenchTabKind.browser,
+                          WorkbenchTabKind.files,
+                        ),
+                      ),
+                      onOpenSideAsk: () => unawaited(
+                        controller.openFromLauncher(
+                          widget.ownerId,
+                          WorkbenchTabKind.sideAsk,
                         ),
                       ),
                     )
@@ -265,6 +290,7 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           WorkbenchTabBar(
             state: ownerState,
             awaitingExternalUser: externalUserAction != null,
+            streamingSideAskThreadIds: streamingSideAskIds,
             onSelectTab: (tabId) =>
                 unawaited(controller.selectTab(widget.ownerId, tabId)),
             onCloseTab: (tabId) =>
@@ -290,6 +316,7 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
         final isAwaiting =
             state.isAwaitingUserOnTab(tab.id) || externalUserAction != null;
         final isActing = !isAwaiting && state.isAgentOperatingTab(tab.id);
+        final shouldAutoFocus = _autoFocusBrowserTabId == tab.id;
         return WorkbenchBrowserView(
           key: ValueKey('workbench-browser-view-${tab.id}'),
           ownerId: widget.ownerId,
@@ -305,6 +332,7 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           awaitingPrompt:
               externalUserAction?.prompt ?? state.awaitingUserPrompt,
           viewportBuilder: widget.viewportBuilder,
+          autoFocusAddressBar: shouldAutoFocus,
           onCollapse: widget.onCollapse,
           onBack: () => unawaited(controller.goBack(widget.ownerId, tab.id)),
           onForward: () =>
@@ -323,6 +351,20 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           onResumeAgent: () => _resumeAgent(externalUserAction),
           onClearBrowserData: () =>
               unawaited(showBrowserClearDataSheet(context, ref)),
+          onOpenFiles: () => unawaited(
+            controller.openFromLauncher(
+              widget.ownerId,
+              WorkbenchTabKind.files,
+              replaceBlankTabId: tab.id,
+            ),
+          ),
+          onOpenSideAsk: () => unawaited(
+            controller.openFromLauncher(
+              widget.ownerId,
+              WorkbenchTabKind.sideAsk,
+              replaceBlankTabId: tab.id,
+            ),
+          ),
         );
       case WorkbenchTabKind.files:
         return WorkbenchWorkspaceFilesView(
@@ -334,126 +376,20 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           onNestedBackChanged: widget.onNestedBackChanged,
         );
       case WorkbenchTabKind.sideAsk:
-        return WorkbenchSideAskPlaceholderView(
+        return WorkbenchSideAskView(
           key: ValueKey('workbench-sideask-view-${tab.id}'),
+          ownerId: widget.ownerId,
+          tab: tab,
           conversationTitle: widget.conversationTitle,
           onCollapse: widget.onCollapse,
+          onBindThread: (threadId, {title}) => controller.bindSideAskThread(
+            widget.ownerId,
+            tab.id,
+            threadId,
+            title: title,
+          ),
+          onNestedBackChanged: widget.onNestedBackChanged,
         );
     }
-  }
-}
-
-class _EmptyWorkbenchView extends StatelessWidget {
-  const _EmptyWorkbenchView({
-    required this.onCollapse,
-    required this.onNewBrowser,
-  });
-
-  final VoidCallback onCollapse;
-  final VoidCallback onNewBrowser;
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: 56,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              children: [
-                Semantics(
-                  button: true,
-                  label: '收起工作台',
-                  child: Tooltip(
-                    message: '收起工作台',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: onCollapse,
-                      child: SizedBox(
-                        width: 40,
-                        height: 44,
-                        child: Center(
-                          child: Icon(
-                            LucideIcons.panelRightClose,
-                            size: 20,
-                            color: qy.ink,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  '工作台',
-                  style: QiaoyueTypography.serif(
-                    fontSize: 18,
-                    height: 24,
-                    fontWeight: FontWeight.w600,
-                    color: qy.ink,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Expanded(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: qy.line)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(40, 96, 40, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '暂无打开的标签',
-                    style: QiaoyueTypography.serif(
-                      fontSize: 22,
-                      height: 30,
-                      fontWeight: FontWeight.w600,
-                      color: qy.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '点下方「+」或按钮新建浏览器标签开始浏览。',
-                    style: TextStyle(
-                      fontSize: 15,
-                      height: 24 / 15,
-                      color: qy.ink2,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    height: 44,
-                    child: OutlinedButton(
-                      onPressed: onNewBrowser,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        foregroundColor: qy.ink,
-                        side: BorderSide(color: qy.outline),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        textStyle: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      child: const Text('新建浏览器标签'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
   }
 }

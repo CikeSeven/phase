@@ -1089,9 +1089,15 @@ void main() {
               tester.getRect(find.text(_profile.defaultModel!)).right,
           closeTo(3, 0.5),
         );
+        // 未初始化的新会话右上角不显示工作台与新会话按钮。
+        expect(find.byTooltip('新会话'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('chat-workbench-button')),
+          findsNothing,
+        );
         expect(
           iconRect.right,
-          lessThanOrEqualTo(tester.getRect(find.byTooltip('新会话')).left),
+          lessThanOrEqualTo(tester.getRect(find.byType(AppTopBar)).right),
         );
         expect(
           tester.getSize(find.byTooltip('打开侧栏')).shortestSide,
@@ -1252,9 +1258,15 @@ void main() {
         );
         final iconRect = tester.getRect(icon);
         expect(iconRect.left - textRight, closeTo(3, 0.5));
+        // 未初始化的新会话右上角不显示工作台与新会话按钮。
+        expect(find.byTooltip('新会话'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('chat-workbench-button')),
+          findsNothing,
+        );
         expect(
           iconRect.right,
-          lessThanOrEqualTo(tester.getRect(find.byTooltip('新会话')).left),
+          lessThanOrEqualTo(tester.getRect(find.byType(AppTopBar)).right),
         );
         // 顶栏默认高度下两行紧凑排布；字号放大时按文字实际高度增高。
         final toolbarHeight = tester.getSize(find.byType(AppTopBar)).height;
@@ -1849,5 +1861,47 @@ void main() {
     final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
     expect(scaffold.isDrawerOpen, isFalse);
     expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('新会话右上角隐藏工作台与新会话按钮，会话初始化后显示并可打开工作台三入口页', (tester) async {
+    final repository = _MemoryConversations()..seed(1);
+    final harness = await pumpChat(tester, repository: repository);
+
+    // 未初始化新会话：隐藏工作台按钮与新会话按钮
+    expect(find.byKey(const ValueKey('chat-workbench-button')), findsNothing);
+    expect(find.byTooltip('新会话'), findsNothing);
+
+    // 会话初始化/打开后：两个按钮立即显示
+    harness.container.read(activeConversationProvider.notifier).open('seed-0');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-workbench-button')), findsOneWidget);
+    expect(find.byTooltip('新会话'), findsOneWidget);
+
+    // 点开右上角工作台按钮，直接呈现浏览器 / 文件管理 / 侧问三入口，无旧版占位文案
+    await tester.tap(find.byKey(const ValueKey('chat-workbench-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('workbench-launcher')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('workbench-launcher-browser')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('workbench-launcher-files')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('workbench-launcher-sideask')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('点击上方地址栏'), findsNothing);
+
+    // 切回新会话：工作台自动收起且右上角两枚按钮再次隐藏
+    harness.container
+        .read(chatControllerProvider.notifier)
+        .startNewConversation();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-workbench-button')), findsNothing);
+    expect(find.byTooltip('新会话'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

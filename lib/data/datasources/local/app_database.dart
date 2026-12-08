@@ -11,6 +11,7 @@ import '../../../core/error/failure.dart';
 import '../../../core/utils/logger.dart';
 import '../../models/agent_run.dart';
 import '../../models/chat_message.dart';
+import '../../models/side_ask.dart';
 import '../../models/tool_call_record.dart';
 import '../../models/tool_policy.dart';
 import '../../models/permission_mode.dart';
@@ -408,6 +409,42 @@ class MemoryEntries extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// 侧问线程；挂在主会话下，主会话删除时级联清理，不污染主线消息表。
+@DataClassName('SideAskThreadRow')
+class SideAskThreads extends Table {
+  TextColumn get id => text()();
+  TextColumn get conversationId =>
+      text().references(Conversations, #id, onDelete: KeyAction.cascade)();
+  TextColumn get title => text().withLength(min: 0, max: 200)();
+  TextColumn get lastPreview => text().withDefault(const Constant(''))();
+  BoolColumn get includeMainContext =>
+      boolean().withDefault(const Constant(true))();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 侧问消息；所属侧问线程删除时级联清理。
+@DataClassName('SideAskMessageRow')
+class SideAskMessages extends Table {
+  TextColumn get id => text()();
+  TextColumn get threadId =>
+      text().references(SideAskThreads, #id, onDelete: KeyAction.cascade)();
+  TextColumn get role => textEnum<SideAskRole>()();
+  TextColumn get content => text().withDefault(const Constant(''))();
+  TextColumn get reasoning => text().nullable()();
+  TextColumn get status => textEnum<SideAskMessageStatus>().withDefault(
+    Constant(SideAskMessageStatus.completed.name),
+  )();
+  TextColumn get errorMessage => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 /// 当前初版业务库。
 ///
 /// 数据库从创建时加密；覆盖安装升级保留业务数据，失败回滚。
@@ -432,20 +469,22 @@ class MemoryEntries extends Table {
     UsageArchives,
     MemoryEntries,
     CommandTasks,
+    SideAskThreads,
+    SideAskMessages,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表。
   @override
-  int get schemaVersion => 17;
+  int get schemaVersion => 18;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 16 || to != 17) {
+      if (from < 10 || from > 17 || to != 18) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -533,17 +572,33 @@ class AppDatabase extends _$AppDatabase {
             );
             await customStatement('DROP TABLE IF EXISTS agent_plans');
           }
+          if (from < 18) {
+            await migrator.createTable(sideAskThreads);
+            await migrator.createTable(sideAskMessages);
+          }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 17 保数据升级已提交');
+      AppLogger.info('数据库 $from → 18 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );
 
   /// 每次打开都确保外键与索引就绪（建表、升级后都会执行）。
   Future<void> _prepareDatabase(OpeningDetails details) async {
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_side_ask_threads_conversation '
+      'ON side_ask_threads (conversation_id, updated_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_side_ask_messages_thread '
+      'ON side_ask_messages (thread_id, created_at ASC)',
+    );
+    await customStatement(
+      "UPDATE side_ask_messages SET status = 'cancelled' "
+      "WHERE status = 'streaming'",
+    );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_conversations_project '
       'ON conversations (project_id, pinned DESC, updated_at DESC)',
