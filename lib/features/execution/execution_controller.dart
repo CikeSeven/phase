@@ -868,6 +868,8 @@ class ExecutionController extends _$ExecutionController {
           stopRun(runId);
           state = state.copyWith(failure: failure);
         }
+      } on Object catch (error) {
+        AppLogger.warning('同步原生任务面板异常 (${error.runtimeType})');
       }
     });
   }
@@ -911,6 +913,8 @@ class ExecutionController extends _$ExecutionController {
           stopRun(runId);
           state = state.copyWith(failure: failure);
         }
+      } on Object catch (error) {
+        AppLogger.warning('同步原生确认状态异常 (${error.runtimeType})');
       }
     });
   }

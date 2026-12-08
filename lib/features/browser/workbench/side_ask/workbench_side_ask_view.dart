@@ -301,10 +301,10 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
         ? '侧问'
         : (activeThread?.title ?? widget.tab.displayTitle);
 
-    return SizedBox(
-      height: 56,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Row(
           children: [
             WorkbenchCollapseIconButton(onPressed: widget.onCollapse),
@@ -455,8 +455,11 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
                         onTap: () =>
                             unawaited(_toggleIncludeMainContext(activeThread)),
                         child: Container(
-                          height: 32,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          constraints: const BoxConstraints(minHeight: 32),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
                           decoration: BoxDecoration(
                             color: includeMainContext
                                 ? qy.track

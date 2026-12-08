@@ -125,6 +125,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     .addStorageMount(raw);
                 if (sheetContext.mounted) Navigator.of(sheetContext).pop();
               } catch (error) {
+                if (!sheetContext.mounted) return;
                 setSheetState(() {
                   inlineError = error is Failure ? error.userMessage : '添加目录失败';
                 });
@@ -169,7 +170,6 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         child: TextField(
                           controller: customController,
                           autocorrect: false,
-                          enableSuggestions: false,
                           style: QiaoyueTypography.mono(
                             fontSize: 13,
                             height: 18,

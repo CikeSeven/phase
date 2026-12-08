@@ -241,10 +241,12 @@ class UserActionRequest {
     required this.runId,
     required this.toolCallId,
     required this.prompt,
+    this.conversationId,
   });
   final String runId;
   final String toolCallId;
   final String prompt;
+  final String? conversationId;
 }
 
 String panelExcerpt(String value, {int limit = 800}) {

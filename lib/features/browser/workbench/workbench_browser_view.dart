@@ -49,7 +49,9 @@ class WorkbenchBrowserView extends StatefulWidget {
     required this.onResumeAgent,
     this.onClearBrowserData,
     this.onOpenFiles,
+    this.onOpenTerminal,
     this.onOpenSideAsk,
+    this.onNestedBackChanged,
     this.autoFocusAddressBar = false,
     this.activeCue,
     this.sessionStartedAt,
@@ -84,7 +86,9 @@ class WorkbenchBrowserView extends StatefulWidget {
   final VoidCallback onResumeAgent;
   final VoidCallback? onClearBrowserData;
   final VoidCallback? onOpenFiles;
+  final VoidCallback? onOpenTerminal;
   final VoidCallback? onOpenSideAsk;
+  final ValueChanged<bool>? onNestedBackChanged;
   final bool autoFocusAddressBar;
 
   @override
@@ -96,11 +100,16 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
   final TextEditingController _urlController = TextEditingController();
   final FocusNode _urlFocus = FocusNode();
   bool _editingUrl = false;
+  LocalHistoryEntry? _browserBackHistory;
+  bool _reportedCanGoBack = false;
 
   @override
   void initState() {
     super.initState();
     _urlFocus.addListener(_onUrlFocusChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncBrowserBackState();
+    });
     if (widget.autoFocusAddressBar &&
         widget.tab.url.trim().isEmpty &&
         !widget.isActing) {
@@ -121,6 +130,11 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
         _urlFocus.unfocus();
       }
     }
+    if (oldWidget.tab.canGoBack != widget.tab.canGoBack ||
+        oldWidget.isActing != widget.isActing ||
+        oldWidget.tab.id != widget.tab.id) {
+      _syncBrowserBackState();
+    }
     if (!oldWidget.autoFocusAddressBar &&
         widget.autoFocusAddressBar &&
         widget.tab.url.trim().isEmpty &&
@@ -134,8 +148,49 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
     }
   }
 
+  void _syncBrowserBackState() {
+    final canNestedBack = widget.tab.canGoBack && !widget.isActing;
+    if (canNestedBack && _browserBackHistory == null) {
+      final route = ModalRoute.of(context);
+      if (route != null) {
+        late final LocalHistoryEntry entry;
+        entry = LocalHistoryEntry(
+          impliesAppBarDismissal: false,
+          onRemove: () {
+            if (_browserBackHistory == entry) {
+              _browserBackHistory = null;
+              if (mounted && widget.tab.canGoBack && !widget.isActing) {
+                widget.onBack();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _syncBrowserBackState();
+                });
+              }
+            }
+          },
+        );
+        _browserBackHistory = entry;
+        route.addLocalHistoryEntry(entry);
+      }
+    } else if (!canNestedBack && _browserBackHistory != null) {
+      final entry = _browserBackHistory;
+      _browserBackHistory = null;
+      entry?.remove();
+    }
+    if (_reportedCanGoBack != canNestedBack) {
+      _reportedCanGoBack = canNestedBack;
+      widget.onNestedBackChanged?.call(canNestedBack);
+    }
+  }
+
   @override
   void dispose() {
+    final entry = _browserBackHistory;
+    _browserBackHistory = null;
+    entry?.remove();
+    if (_reportedCanGoBack) {
+      _reportedCanGoBack = false;
+      widget.onNestedBackChanged?.call(false);
+    }
     _urlFocus.removeListener(_onUrlFocusChanged);
     _urlFocus.dispose();
     _urlController.dispose();
@@ -223,6 +278,7 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
                     browserSubtitle: '点此或上方地址栏输入网址访问',
                     onOpenBrowser: _beginEditUrl,
                     onOpenFiles: widget.onOpenFiles ?? () {},
+                    onOpenTerminal: widget.onOpenTerminal ?? () {},
                     onOpenSideAsk: widget.onOpenSideAsk ?? () {},
                   ),
                 if (tab.hasError)

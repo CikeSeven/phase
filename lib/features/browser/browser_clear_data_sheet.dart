@@ -188,7 +188,7 @@ class _BrowserClearDataSheetState
                   onPressed: (_busy || !_hasSelection)
                       ? null
                       : () => unawaited(_submit()),
-                  style: AppControlStyle.madderConfirm(context),
+                  style: AppControlStyle.dangerPrimary(context),
                   child: Text(_busy ? '清理中…' : '立即清理'),
                 ),
               ),

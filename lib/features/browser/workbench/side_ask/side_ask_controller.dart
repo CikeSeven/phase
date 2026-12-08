@@ -16,6 +16,7 @@ import '../../../../data/models/side_ask.dart';
 import '../../../../data/repositories/conversation_repository.dart';
 import '../../../../data/repositories/provider_credential_resolver.dart';
 import '../../../../data/repositories/side_ask_repository.dart';
+import '../../../../providers/ai_provider.dart';
 import '../../../../providers/provider_factory.dart';
 import '../../../chat/chat_model_selection.dart';
 
@@ -88,12 +89,14 @@ class SideAskController extends _$SideAskController {
   static const _flushInterval = Duration(milliseconds: 32);
 
   final Map<String, _ActiveSideAskRun> _runs = {};
+  final Set<String> _startingThreads = {};
 
   @override
   Map<String, SideAskLiveStream> build() {
     ref.onDispose(() {
       final active = _runs.values.toList();
       _runs.clear();
+      _startingThreads.clear();
       for (final run in active) {
         run.requestCancel();
         run.flushTimer?.cancel();
@@ -104,7 +107,8 @@ class SideAskController extends _$SideAskController {
     return const {};
   }
 
-  bool isStreaming(String threadId) => _runs.containsKey(threadId);
+  bool isStreaming(String threadId) =>
+      _runs.containsKey(threadId) || _startingThreads.contains(threadId);
 
   Future<void> waitForIdle(String threadId) async {
     final run = _runs[threadId];
@@ -126,57 +130,62 @@ class SideAskController extends _$SideAskController {
     if (trimmed.isEmpty) {
       throw const OperationFailure('请输入侧问内容');
     }
-    if (threadId != null && _runs.containsKey(threadId)) {
+    if (threadId != null &&
+        (_runs.containsKey(threadId) || _startingThreads.contains(threadId))) {
       throw const OperationFailure('当前侧问正在回复中，请稍候或先停止');
     }
+    if (threadId != null) _startingThreads.add(threadId);
+    try {
+      final credentials = await _resolveRequiredCredentials(selection);
+      final sideAskRepo = await ref.read(sideAskRepositoryProvider.future);
 
-    final credentials = await _resolveRequiredCredentials(selection);
-    final sideAskRepo = await ref.read(sideAskRepositoryProvider.future);
-
-    late SideAskThread thread;
-    if (threadId == null) {
-      thread = await sideAskRepo.createThread(
-        conversationId: conversationId,
-        title: SideAskRepository.deriveTitle(trimmed),
-        includeMainContext: includeMainContext,
-        lastPreview: trimmed,
-      );
-    } else {
-      final existing = await sideAskRepo.getThread(threadId);
-      if (existing == null) {
-        throw const OperationFailure('该侧问已不存在');
-      }
-      if (existing.includeMainContext != includeMainContext) {
-        await sideAskRepo.setIncludeMainContext(threadId, includeMainContext);
-        thread = existing.copyWith(includeMainContext: includeMainContext);
+      late SideAskThread thread;
+      if (threadId == null) {
+        thread = await sideAskRepo.createThread(
+          conversationId: conversationId,
+          title: SideAskRepository.deriveTitle(trimmed),
+          includeMainContext: includeMainContext,
+          lastPreview: trimmed,
+        );
       } else {
-        thread = existing;
+        final existing = await sideAskRepo.getThread(threadId);
+        if (existing == null) {
+          throw const OperationFailure('该侧问已不存在');
+        }
+        if (existing.includeMainContext != includeMainContext) {
+          await sideAskRepo.setIncludeMainContext(threadId, includeMainContext);
+          thread = existing.copyWith(includeMainContext: includeMainContext);
+        } else {
+          thread = existing;
+        }
       }
+
+      await sideAskRepo.insertMessage(
+        threadId: thread.id,
+        role: SideAskRole.user,
+        content: trimmed,
+        status: SideAskMessageStatus.completed,
+      );
+
+      final assistantPlaceholder = await sideAskRepo.insertMessage(
+        threadId: thread.id,
+        role: SideAskRole.assistant,
+        content: '',
+        status: SideAskMessageStatus.streaming,
+        touchPreview: false,
+      );
+
+      _startRun(
+        thread: thread,
+        assistantMessageId: assistantPlaceholder.id,
+        selection: selection,
+        credentials: credentials,
+        sideAskRepo: sideAskRepo,
+      );
+      return thread;
+    } finally {
+      if (threadId != null) _startingThreads.remove(threadId);
     }
-
-    await sideAskRepo.insertMessage(
-      threadId: thread.id,
-      role: SideAskRole.user,
-      content: trimmed,
-      status: SideAskMessageStatus.completed,
-    );
-
-    final assistantPlaceholder = await sideAskRepo.insertMessage(
-      threadId: thread.id,
-      role: SideAskRole.assistant,
-      content: '',
-      status: SideAskMessageStatus.streaming,
-      touchPreview: false,
-    );
-
-    _startRun(
-      thread: thread,
-      assistantMessageId: assistantPlaceholder.id,
-      selection: selection,
-      credentials: credentials,
-      sideAskRepo: sideAskRepo,
-    );
-    return thread;
   }
 
   /// 对失败或已取消的最后一条助手回复发起重试，不重复插入用户提问。
@@ -184,48 +193,52 @@ class SideAskController extends _$SideAskController {
     required String threadId,
     required ChatModelSelection selection,
   }) async {
-    if (_runs.containsKey(threadId)) return;
-    final credentials = await _resolveRequiredCredentials(selection);
-    final sideAskRepo = await ref.read(sideAskRepositoryProvider.future);
-    final thread = await sideAskRepo.getThread(threadId);
-    if (thread == null) {
-      throw const OperationFailure('该侧问已不存在');
-    }
-    final messages = await sideAskRepo.getMessages(threadId);
-    if (messages.isEmpty) return;
+    if (_runs.containsKey(threadId) || !_startingThreads.add(threadId)) return;
+    try {
+      final credentials = await _resolveRequiredCredentials(selection);
+      final sideAskRepo = await ref.read(sideAskRepositoryProvider.future);
+      final thread = await sideAskRepo.getThread(threadId);
+      if (thread == null) {
+        throw const OperationFailure('该侧问已不存在');
+      }
+      final messages = await sideAskRepo.getMessages(threadId);
+      if (messages.isEmpty) return;
 
-    String assistantMessageId;
-    final last = messages.last;
-    if (last.isAssistant &&
-        (last.status == SideAskMessageStatus.failed ||
-            last.status == SideAskMessageStatus.cancelled)) {
-      assistantMessageId = last.id;
-      await sideAskRepo.updateMessage(
-        assistantMessageId,
-        threadId: threadId,
-        content: '',
-        reasoning: null,
-        status: SideAskMessageStatus.streaming,
-        errorMessage: null,
-      );
-    } else {
-      final inserted = await sideAskRepo.insertMessage(
-        threadId: threadId,
-        role: SideAskRole.assistant,
-        content: '',
-        status: SideAskMessageStatus.streaming,
-        touchPreview: false,
-      );
-      assistantMessageId = inserted.id;
-    }
+      String assistantMessageId;
+      final last = messages.last;
+      if (last.isAssistant &&
+          (last.status == SideAskMessageStatus.failed ||
+              last.status == SideAskMessageStatus.cancelled)) {
+        assistantMessageId = last.id;
+        await sideAskRepo.updateMessage(
+          assistantMessageId,
+          threadId: threadId,
+          content: '',
+          reasoning: null,
+          status: SideAskMessageStatus.streaming,
+          errorMessage: null,
+        );
+      } else {
+        final inserted = await sideAskRepo.insertMessage(
+          threadId: threadId,
+          role: SideAskRole.assistant,
+          content: '',
+          status: SideAskMessageStatus.streaming,
+          touchPreview: false,
+        );
+        assistantMessageId = inserted.id;
+      }
 
-    _startRun(
-      thread: thread,
-      assistantMessageId: assistantMessageId,
-      selection: selection,
-      credentials: credentials,
-      sideAskRepo: sideAskRepo,
-    );
+      _startRun(
+        thread: thread,
+        assistantMessageId: assistantMessageId,
+        selection: selection,
+        credentials: credentials,
+        sideAskRepo: sideAskRepo,
+      );
+    } finally {
+      _startingThreads.remove(threadId);
+    }
   }
 
   Future<void> setIncludeMainContext(
@@ -323,13 +336,15 @@ class SideAskController extends _$SideAskController {
     required ProviderRuntimeCredentials credentials,
     required SideAskRepository sideAskRepo,
   }) async {
-    final texts = <String, String>{};
-    final reasonings = <String, String>{};
+    final texts = <String, StringBuffer>{};
+    final reasonings = <String, StringBuffer>{};
     var streamComplete = false;
     String? errorMessage;
+    Object? createdProvider;
 
-    String currentText() => texts.values.join('\n');
-    String currentReasoning() => reasonings.values.join('\n');
+    String currentText() => texts.values.map((b) => b.toString()).join('\n');
+    String currentReasoning() =>
+        reasonings.values.map((b) => b.toString()).join('\n');
 
     void publishLive({bool immediate = false}) {
       if (!ref.mounted || run.finished) return;
@@ -399,6 +414,7 @@ class SideAskController extends _$SideAskController {
         selection.profile,
         credentials,
       );
+      createdProvider = provider;
 
       final streamEnded = Completer<void>();
       var emittedFirstToken = false;
@@ -424,29 +440,35 @@ class SideAskController extends _$SideAskController {
                   kind: PartKind.text,
                   :final initialContent,
                 ):
-                  texts.putIfAbsent(partId, () => initialContent ?? '');
+                  texts.putIfAbsent(
+                    partId,
+                    () => StringBuffer(initialContent ?? ''),
+                  );
                   changed = initialContent != null && initialContent.isNotEmpty;
                 case TextDelta(:final partId, :final text):
-                  texts[partId] = '${texts[partId] ?? ''}$text';
+                  texts.putIfAbsent(partId, StringBuffer.new).write(text);
                   changed = text.isNotEmpty;
                 case PartEnd(:final partId, part: TextPart(:final text)):
-                  texts[partId] = text;
+                  texts[partId] = StringBuffer(text);
                   changed = true;
                 case PartStart(
                   :final partId,
                   kind: PartKind.reasoning,
                   :final initialContent,
                 ):
-                  reasonings.putIfAbsent(partId, () => initialContent ?? '');
+                  reasonings.putIfAbsent(
+                    partId,
+                    () => StringBuffer(initialContent ?? ''),
+                  );
                   changed = initialContent != null && initialContent.isNotEmpty;
                 case ReasoningDelta(:final partId, :final text):
-                  reasonings[partId] = '${reasonings[partId] ?? ''}$text';
+                  reasonings.putIfAbsent(partId, StringBuffer.new).write(text);
                   changed = text.isNotEmpty;
                 case PartEnd(
                   :final partId,
                   part: ReasoningPart(:final publicText),
                 ):
-                  reasonings[partId] = publicText;
+                  reasonings[partId] = StringBuffer(publicText);
                   changed = true;
                 case ResponseError(:final error):
                   errorMessage = error.displayMessage(
@@ -499,6 +521,9 @@ class SideAskController extends _$SideAskController {
         await run.subscription?.cancel();
       } catch (_) {}
       run.subscription = null;
+      if (createdProvider is AiProvider) {
+        closeAiProvider(createdProvider);
+      }
 
       final finalText = currentText();
       final finalReasoning = currentReasoning();
@@ -530,13 +555,15 @@ class SideAskController extends _$SideAskController {
           errorMessage: persistedError,
         );
       } catch (error) {
-        AppLogger.warning('落盘侧问结果失败（可能所属会话已删除）: $error');
+        AppLogger.warning('落盘侧问结果失败（可能所属会话已删除，${error.runtimeType}）');
       }
 
-      _runs.remove(run.threadId);
-      if (ref.mounted && state.containsKey(run.threadId)) {
-        final next = {...state}..remove(run.threadId);
-        state = next;
+      if (identical(_runs[run.threadId], run)) {
+        _runs.remove(run.threadId);
+        if (ref.mounted && state.containsKey(run.threadId)) {
+          final next = {...state}..remove(run.threadId);
+          state = next;
+        }
       }
       if (!run.done.isCompleted) {
         run.done.complete();
@@ -592,7 +619,7 @@ class SideAskController extends _$SideAskController {
       }
       return lines.isEmpty ? null : lines.join('\n');
     } catch (error) {
-      AppLogger.warning('读取主对话节选失败，将按无上下文继续侧问: $error');
+      AppLogger.warning('读取主对话节选失败，将按无上下文继续侧问 (${error.runtimeType})');
       return null;
     }
   }

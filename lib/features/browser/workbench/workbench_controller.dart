@@ -10,6 +10,7 @@ import '../../../core/error/failure.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../../tools/file_text.dart';
 import '../../tools/tool.dart';
+import '../../workspace/terminal/terminal_session_controller.dart';
 import '../../workspace/workspace_file_access.dart';
 import '../browser_api.g.dart';
 import '../browser_driver.dart';
@@ -49,6 +50,7 @@ class WorkbenchController extends _$WorkbenchController
     implements BrowserWorkbenchObserver {
   static const _manualTakeoverPrompt =
       '你正在接管当前网页。完成后点「继续，让相月接管」，相月会接着当前页面继续操作。';
+  static const int _maxRetainedSteps = 20;
 
   StreamSubscription<BrowserDriverEvent>? _eventSub;
   final _downloadNotices =
@@ -88,6 +90,7 @@ class WorkbenchController extends _$WorkbenchController
       _eventSub = null;
       unawaited(_downloadNotices.close());
       _workspaceBindings.clear();
+      _localBindTargets.clear();
       for (final timer in _cueFadeTimers.values) {
         timer.cancel();
       }
@@ -524,7 +527,7 @@ class WorkbenchController extends _$WorkbenchController
     }
   }
 
-  /// 新建指定类型标签（浏览器 / 文件管理 / 侧问）并设为当前活动标签。
+  /// 新建指定类型标签（浏览器 / 文件管理 / 终端 / 侧问）并设为当前活动标签。
   ///
   /// 空白浏览器标签延迟至首次实际导航时才分配原生 WebView，消除冷启动主线程卡顿。
   Future<WorkbenchTab> addTab(
@@ -559,6 +562,7 @@ class WorkbenchController extends _$WorkbenchController
     final id = switch (kind) {
       WorkbenchTabKind.browser => 'local_browser_${_localTabSeq++}',
       WorkbenchTabKind.files => 'files_${_localTabSeq++}',
+      WorkbenchTabKind.terminal => 'term_${_localTabSeq++}',
       WorkbenchTabKind.sideAsk => 'sideask_${_localTabSeq++}',
     };
     return WorkbenchTab(
@@ -567,6 +571,7 @@ class WorkbenchController extends _$WorkbenchController
       title: switch (kind) {
         WorkbenchTabKind.browser => '新标签页',
         WorkbenchTabKind.files => '文件',
+        WorkbenchTabKind.terminal => '终端',
         WorkbenchTabKind.sideAsk => '侧问',
       },
       url: initialUrl ?? '',
@@ -654,6 +659,12 @@ class WorkbenchController extends _$WorkbenchController
         clearActiveCue: closingAgentTab,
       ),
     );
+
+    if (target.kind == WorkbenchTabKind.terminal) {
+      await ref
+          .read(terminalSessionControllerProvider.notifier)
+          .closeSession(tabId);
+    }
 
     if (target.isBrowser && target.nativeTabId != null) {
       try {
@@ -932,9 +943,23 @@ class WorkbenchController extends _$WorkbenchController
     );
   }
 
-  /// 删除会话时彻底释放该会话的工作台状态。
+  /// 删除会话时彻底释放该会话的工作台状态与全部关联终端进程。
   void releaseOwner(String ownerId) {
+    final existing = state[ownerId];
+    if (existing != null) {
+      for (final tab in existing.tabs) {
+        if (tab.kind == WorkbenchTabKind.terminal) {
+          unawaited(
+            ref
+                .read(terminalSessionControllerProvider.notifier)
+                .closeSession(tab.id),
+          );
+        }
+      }
+    }
     endAgentSession(ownerId);
+    _workspaceBindings.remove(ownerId);
+    _localBindTargets.remove(ownerId);
     if (!ref.mounted || !state.containsKey(ownerId)) return;
     final next = {...state}..remove(ownerId);
     state = next;
@@ -988,11 +1013,15 @@ class WorkbenchController extends _$WorkbenchController
               stepNumber: nextStepNumber,
             )
           : null;
+      final allSteps = [...current.steps, step];
+      final boundedSteps = allSteps.length > _maxRetainedSteps
+          ? allSteps.sublist(allSteps.length - _maxRetainedSteps)
+          : allSteps;
       return current.copyWith(
         agentActing: true,
         agentTabId: targetTabId,
         sessionStartedAt: current.sessionStartedAt ?? now,
-        steps: [...current.steps, step],
+        steps: boundedSteps,
         activeCue: cue,
         clearActiveCue: cue == null,
       );

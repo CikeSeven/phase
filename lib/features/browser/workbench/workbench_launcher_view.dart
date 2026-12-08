@@ -5,7 +5,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'workbench_placeholder_tabs.dart';
 
-/// 工作台默认三入口内容区：浏览器、文件管理、侧问。
+/// 工作台默认四入口内容区：浏览器、文件管理、终端、侧问。
 ///
 /// 同时用于「暂无打开标签」的工作台首页与新建空白浏览器标签的内容区，
 /// 让用户在任一入口都能一键直达全部工作台能力。
@@ -13,6 +13,7 @@ class WorkbenchLauncherBody extends StatelessWidget {
   const WorkbenchLauncherBody({
     required this.onOpenBrowser,
     required this.onOpenFiles,
+    required this.onOpenTerminal,
     required this.onOpenSideAsk,
     this.browserSubtitle = '访问网页，或实时追看相月操作',
     super.key,
@@ -20,6 +21,7 @@ class WorkbenchLauncherBody extends StatelessWidget {
 
   final VoidCallback onOpenBrowser;
   final VoidCallback onOpenFiles;
+  final VoidCallback onOpenTerminal;
   final VoidCallback onOpenSideAsk;
   final String browserSubtitle;
 
@@ -60,7 +62,7 @@ class WorkbenchLauncherBody extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Text(
-                '浏览器、会话工作区文件管理与侧问均在此处随时切换。',
+                '浏览器、文件管理、终端与侧问均在此处随时切换。',
                 style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink2),
               ),
             ),
@@ -83,6 +85,13 @@ class WorkbenchLauncherBody extends StatelessWidget {
                   onTap: onOpenFiles,
                 ),
                 QiaoyueSettingsRow(
+                  key: const ValueKey('workbench-launcher-terminal'),
+                  icon: LucideIcons.terminal,
+                  title: '终端',
+                  subtitle: '在当前工作区启动本地 Ubuntu 或远端 SSH 交互终端',
+                  onTap: onOpenTerminal,
+                ),
+                QiaoyueSettingsRow(
                   key: const ValueKey('workbench-launcher-sideask'),
                   icon: LucideIcons.messageCircleQuestionMark,
                   title: '侧问',
@@ -98,12 +107,13 @@ class WorkbenchLauncherBody extends StatelessWidget {
   }
 }
 
-/// 暂无打开标签时的工作台首页（56dp 顶栏 + 三入口启动区）。
+/// 暂无打开标签时的工作台首页（56dp 顶栏 + 四入口启动区）。
 class WorkbenchHomeView extends StatelessWidget {
   const WorkbenchHomeView({
     required this.onCollapse,
     required this.onOpenBrowser,
     required this.onOpenFiles,
+    required this.onOpenTerminal,
     required this.onOpenSideAsk,
     this.conversationTitle,
     super.key,
@@ -112,6 +122,7 @@ class WorkbenchHomeView extends StatelessWidget {
   final VoidCallback onCollapse;
   final VoidCallback onOpenBrowser;
   final VoidCallback onOpenFiles;
+  final VoidCallback onOpenTerminal;
   final VoidCallback onOpenSideAsk;
   final String? conversationTitle;
 
@@ -173,6 +184,7 @@ class WorkbenchHomeView extends StatelessWidget {
             child: WorkbenchLauncherBody(
               onOpenBrowser: onOpenBrowser,
               onOpenFiles: onOpenFiles,
+              onOpenTerminal: onOpenTerminal,
               onOpenSideAsk: onOpenSideAsk,
             ),
           ),

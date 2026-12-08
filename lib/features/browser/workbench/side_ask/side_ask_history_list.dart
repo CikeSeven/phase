@@ -32,7 +32,6 @@ class SideAskHistoryList extends ConsumerWidget {
     }
 
     final threadsAsync = ref.watch(sideAskThreadsProvider(conversationId));
-    final activeStreams = ref.watch(sideAskControllerProvider);
 
     return threadsAsync.when(
       loading: () => const Center(child: AppLoadingIndicator()),
@@ -86,7 +85,6 @@ class SideAskHistoryList extends ConsumerWidget {
                 for (final thread in threads)
                   _SideAskHistoryRow(
                     thread: thread,
-                    streaming: activeStreams.containsKey(thread.id),
                     onTap: () => onSelectThread(thread),
                     onDelete: () => onDeleteThread(thread),
                   ),
@@ -99,22 +97,23 @@ class SideAskHistoryList extends ConsumerWidget {
   }
 }
 
-class _SideAskHistoryRow extends StatelessWidget {
+class _SideAskHistoryRow extends ConsumerWidget {
   const _SideAskHistoryRow({
     required this.thread,
-    required this.streaming,
     required this.onTap,
     required this.onDelete,
   });
 
   final SideAskThread thread;
-  final bool streaming;
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final qy = context.qy;
+    final streaming = ref.watch(
+      sideAskControllerProvider.select((map) => map.containsKey(thread.id)),
+    );
     final preview = thread.lastPreview.trim();
     final timeLabel = _formatSideAskTime(thread.updatedAt);
     final subtitle = streaming

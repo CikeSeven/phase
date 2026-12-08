@@ -30,14 +30,36 @@ class _WorkbenchOperationOverlayState extends State<WorkbenchOperationOverlay>
     duration: const Duration(milliseconds: 1100),
   );
 
+  bool get _needsPulse =>
+      widget.cue.kind == WorkbenchCueKind.click ||
+      widget.cue.kind == WorkbenchCueKind.type;
+
+  void _syncPulse() {
+    final shouldAnimate =
+        _needsPulse &&
+        !AppMotion.reduce(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (shouldAnimate) {
+      if (!_pulse.isAnimating) {
+        _pulse.repeat(reverse: true);
+      }
+    } else {
+      _pulse.stop();
+      _pulse.value = 0.0;
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (AppMotion.reduce(context)) {
-      _pulse.stop();
-      _pulse.value = 0.0;
-    } else if (!_pulse.isAnimating) {
-      _pulse.repeat(reverse: true);
+    _syncPulse();
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkbenchOperationOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cue.kind != widget.cue.kind) {
+      _syncPulse();
     }
   }
 
@@ -58,12 +80,14 @@ class _WorkbenchOperationOverlayState extends State<WorkbenchOperationOverlay>
       WorkbenchCueKind.readPage => _buildReadPageOverlay(context),
     };
 
-    return IgnorePointer(
-      child: AnimatedOpacity(
-        duration: reduced ? Duration.zero : const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-        opacity: cue.fadingOut ? 0.0 : 1.0,
-        child: child,
+    return RepaintBoundary(
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+          opacity: cue.fadingOut ? 0.0 : 1.0,
+          child: child,
+        ),
       ),
     );
   }
@@ -131,7 +155,7 @@ class _WorkbenchOperationOverlayState extends State<WorkbenchOperationOverlay>
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: qy.accent,
-                      border: Border.all(color: Colors.white, width: 2),
+                      border: Border.all(color: qy.onAccent, width: 2),
                     ),
                   ),
                 ),
@@ -202,7 +226,7 @@ class _WorkbenchOperationOverlayState extends State<WorkbenchOperationOverlay>
                 height: 36,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.94),
+                  color: qy.surface.withValues(alpha: 0.96),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: qy.accent, width: 1.5),
                 ),
@@ -215,10 +239,7 @@ class _WorkbenchOperationOverlayState extends State<WorkbenchOperationOverlay>
                           displayText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Color(0xFF1A1A1A),
-                          ),
+                          style: TextStyle(fontSize: 14, color: qy.ink),
                         ),
                       ),
                     const SizedBox(width: 2),
@@ -315,7 +336,7 @@ class _StepBadge extends StatelessWidget {
           fontSize: 11,
           height: 14,
           fontWeight: FontWeight.w600,
-          color: active ? Colors.white : qy.accent,
+          color: active ? qy.onAccent : qy.accent,
         ),
       ),
     );

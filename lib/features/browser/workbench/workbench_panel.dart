@@ -15,13 +15,13 @@ import '../../chat/chat_controller.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/task_activity.dart';
 import '../browser_clear_data_sheet.dart';
-import 'side_ask/side_ask_controller.dart';
 import 'side_ask/workbench_side_ask_view.dart';
 import 'workbench_browser_view.dart';
 import 'workbench_controller.dart';
 import 'workbench_launcher_view.dart';
 import 'workbench_models.dart';
 import 'workbench_tab_bar.dart';
+import 'workbench_terminal_view.dart';
 import 'workbench_workspace_files_view.dart';
 
 /// 向消息区浏览器工具卡片暴露「在工作台查看」入口的轻量上下文作用域。
@@ -168,7 +168,7 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           ),
           FilledButton(
             key: const ValueKey('workbench-confirm-close-acting-tab'),
-            style: AppControlStyle.madderConfirm(dialogContext, compact: true),
+            style: AppControlStyle.dangerPrimary(dialogContext, compact: true),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('停止并关闭'),
           ),
@@ -238,23 +238,28 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final ownerState = ref.watch(
-      workbenchControllerProvider.select(
-        (map) =>
-            map[widget.ownerId] ?? OwnerWorkbenchState(ownerId: widget.ownerId),
-      ),
-    );
+    final ownerState =
+        ref.watch(
+          workbenchControllerProvider.select((map) => map[widget.ownerId]),
+        ) ??
+        OwnerWorkbenchState(ownerId: widget.ownerId);
     final externalUserAction = ref.watch(
-      executionControllerProvider.select((e) => e.userAction),
-    );
-    final streamingSideAskIds = ref.watch(
-      sideAskControllerProvider.select((map) => map.keys.toSet()),
+      executionControllerProvider.select((e) {
+        final action = e.userAction;
+        if (action == null) return null;
+        if (action.conversationId != null &&
+            action.conversationId != widget.ownerId) {
+          return null;
+        }
+        return action;
+      }),
     );
     final controller = ref.read(workbenchControllerProvider.notifier);
     final activeTab = ownerState.activeTab;
     final media = MediaQuery.of(context);
     final bottomSafePadding = media.viewPadding.bottom;
-    final tabBarExtent = WorkbenchTabBar.barHeight + bottomSafePadding;
+    final tabBarExtent =
+        WorkbenchTabBar.barHeightFor(context) + bottomSafePadding;
     final viewInsetBottom = media.viewInsets.bottom;
     // 输入法升起时先自然覆盖底部标签栏，超过标签栏高度后内容区与输入框贴齐键盘顶缘 1:1 跟随上移。
     final contentBottomInset = math.max(tabBarExtent, viewInsetBottom);
@@ -278,7 +283,6 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
                   child: WorkbenchTabBar(
                     state: ownerState,
                     awaitingExternalUser: externalUserAction != null,
-                    streamingSideAskThreadIds: streamingSideAskIds,
                     bottomSafePadding: bottomSafePadding,
                     onSelectTab: (tabId) =>
                         unawaited(controller.selectTab(widget.ownerId, tabId)),
@@ -318,6 +322,12 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
                               controller.openFromLauncher(
                                 widget.ownerId,
                                 WorkbenchTabKind.files,
+                              ),
+                            ),
+                            onOpenTerminal: () => unawaited(
+                              controller.openFromLauncher(
+                                widget.ownerId,
+                                WorkbenchTabKind.terminal,
                               ),
                             ),
                             onOpenSideAsk: () => unawaited(
@@ -396,6 +406,13 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
               replaceBlankTabId: tab.id,
             ),
           ),
+          onOpenTerminal: () => unawaited(
+            controller.openFromLauncher(
+              widget.ownerId,
+              WorkbenchTabKind.terminal,
+              replaceBlankTabId: tab.id,
+            ),
+          ),
           onOpenSideAsk: () => unawaited(
             controller.openFromLauncher(
               widget.ownerId,
@@ -403,6 +420,7 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
               replaceBlankTabId: tab.id,
             ),
           ),
+          onNestedBackChanged: widget.onNestedBackChanged,
         );
       case WorkbenchTabKind.files:
         return WorkbenchWorkspaceFilesView(
@@ -412,6 +430,17 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           onCollapse: widget.onCollapse,
           onCloseTab: () => unawaited(_handleCloseTab(state, tab.id)),
           onNestedBackChanged: widget.onNestedBackChanged,
+        );
+      case WorkbenchTabKind.terminal:
+        return WorkbenchTerminalView(
+          key: ValueKey('workbench-terminal-view-${tab.id}'),
+          tab: tab,
+          workspaceId: widget.workspaceId,
+          workingDirectory: widget.workingDirectory,
+          onCollapse: widget.onCollapse,
+          onNewTerminalTab: () => unawaited(
+            controller.addTab(widget.ownerId, WorkbenchTabKind.terminal),
+          ),
         );
       case WorkbenchTabKind.sideAsk:
         return WorkbenchSideAskView(

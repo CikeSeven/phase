@@ -86,6 +86,19 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
     });
   }
 
+  void _syncBreathe() {
+    final shouldAnimate =
+        !widget.isAwaitingUser &&
+        !AppMotion.reduce(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (shouldAnimate) {
+      if (!_breathe.isAnimating) _breathe.repeat(reverse: true);
+    } else {
+      _breathe.stop();
+      _breathe.value = 0.5;
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -96,17 +109,15 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
     _expandController.reverseDuration = reduced
         ? Duration.zero
         : AppMotion.expansionClose;
-    if (reduced) {
-      _breathe.stop();
-      _breathe.value = 0.5;
-    } else if (!_breathe.isAnimating) {
-      _breathe.repeat(reverse: true);
-    }
+    _syncBreathe();
   }
 
   @override
   void didUpdateWidget(covariant WorkbenchActionLineCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.isAwaitingUser != widget.isAwaitingUser) {
+      _syncBreathe();
+    }
     if (oldWidget.collapsed != widget.collapsed) {
       if (AppMotion.reduce(context)) {
         _expandController.value = widget.collapsed ? 0.0 : 1.0;
@@ -151,44 +162,46 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
     final qy = context.qy;
     final awaiting = widget.isAwaitingUser;
 
-    return Semantics(
-      liveRegion: true,
-      child: Container(
-        key: const ValueKey('workbench-action-line-card'),
-        decoration: BoxDecoration(
-          color: qy.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: qy.line),
-          boxShadow: [
-            BoxShadow(
-              color: qy.shadow,
-              blurRadius: 24,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        padding: EdgeInsets.fromLTRB(14, awaiting ? 12 : 10, 14, 10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            awaiting ? _buildAwaitingHeader(qy) : _buildActingHeader(qy),
-            ClipRect(
-              child: SizeTransition(
-                sizeFactor: _sizeFactor,
-                alignment: Alignment.topCenter,
-                child: FadeTransition(
-                  opacity: _bodyOpacity,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: awaiting
-                        ? _buildAwaitingBody(qy)
-                        : _buildActingBody(qy),
+    return RepaintBoundary(
+      child: Semantics(
+        liveRegion: true,
+        child: Container(
+          key: const ValueKey('workbench-action-line-card'),
+          decoration: BoxDecoration(
+            color: qy.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: qy.line),
+            boxShadow: [
+              BoxShadow(
+                color: qy.shadow,
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          padding: EdgeInsets.fromLTRB(14, awaiting ? 12 : 10, 14, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              awaiting ? _buildAwaitingHeader(qy) : _buildActingHeader(qy),
+              ClipRect(
+                child: SizeTransition(
+                  sizeFactor: _sizeFactor,
+                  alignment: Alignment.topCenter,
+                  child: FadeTransition(
+                    opacity: _bodyOpacity,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: awaiting
+                          ? _buildAwaitingBody(qy)
+                          : _buildActingBody(qy),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -220,8 +233,8 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
   Widget _buildActingHeader(QiaoyueColors qy) {
     final stepCount = widget.stepCount > 0 ? widget.stepCount : 1;
     final elapsed = _formatClock(widget.sessionStartedAt);
-    return SizedBox(
-      height: 30,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 30),
       child: Row(
         children: [
           const SizedBox(width: 2),
@@ -255,12 +268,16 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
             ),
           ),
           const SizedBox(width: 8),
-          Text(
-            '第 $stepCount 步 · $elapsed',
-            style: QiaoyueTypography.mono(
-              fontSize: 12,
-              height: 18,
-              color: qy.ink2,
+          Flexible(
+            child: Text(
+              '第 $stepCount 步 · $elapsed',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: QiaoyueTypography.mono(
+                fontSize: 12,
+                height: 18,
+                color: qy.ink2,
+              ),
             ),
           ),
           const SizedBox(width: 4),
@@ -309,14 +326,13 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
         const SizedBox(height: 10),
         Row(
           children: [
-            SizedBox(
-              width: 92,
-              height: 40,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 76, minHeight: 40),
               child: OutlinedButton(
                 key: const ValueKey('workbench-action-stop'),
                 onPressed: widget.onStop,
                 style: OutlinedButton.styleFrom(
-                  padding: EdgeInsets.zero,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   foregroundColor: qy.ink,
                   side: BorderSide(color: qy.outline),
                   shape: RoundedRectangleBorder(
@@ -327,13 +343,17 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                child: const Text('停止'),
+                child: const Text(
+                  '停止',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: SizedBox(
-                height: 40,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 40),
                 child: FilledButton.icon(
                   key: const ValueKey('workbench-action-takeover'),
                   onPressed: widget.onTakeOver,
@@ -350,7 +370,11 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
                     ),
                   ),
                   icon: const Icon(LucideIcons.hand, size: 16),
-                  label: const Text('接管操作'),
+                  label: const Text(
+                    '接管操作',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ),
@@ -362,8 +386,8 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
 
   Widget _buildAwaitingHeader(QiaoyueColors qy) {
     final elapsed = _formatClock(widget.pausedAt ?? widget.sessionStartedAt);
-    return SizedBox(
-      height: 22,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 24),
       child: Row(
         children: [
           Icon(LucideIcons.hand, size: 15, color: qy.accent),
@@ -456,53 +480,56 @@ class _ActionStepRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 28,
-      child: Row(
-        children: [
-          SizedBox(
-            width: 14,
-            child: Center(
-              child: Transform.rotate(
-                angle: 0.7853981633974483, // 45°
-                child: Container(
-                  width: isLatest ? 10 : 7,
-                  height: isLatest ? 10 : 7,
-                  decoration: BoxDecoration(
-                    color: isLatest ? qy.accent : qy.thread,
-                    borderRadius: BorderRadius.circular(isLatest ? 3 : 2),
-                    boxShadow: isLatest
-                        ? [BoxShadow(color: qy.halo, spreadRadius: 3)]
-                        : null,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 28),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 14,
+              child: Center(
+                child: Transform.rotate(
+                  angle: 0.7853981633974483, // 45°
+                  child: Container(
+                    width: isLatest ? 10 : 7,
+                    height: isLatest ? 10 : 7,
+                    decoration: BoxDecoration(
+                      color: isLatest ? qy.accent : qy.thread,
+                      borderRadius: BorderRadius.circular(isLatest ? 3 : 2),
+                      boxShadow: isLatest
+                          ? [BoxShadow(color: qy.halo, spreadRadius: 3)]
+                          : null,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              step.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isLatest ? FontWeight.w500 : FontWeight.w400,
-                color: isLatest ? qy.ink : qy.ink3,
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                step.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: isLatest ? FontWeight.w500 : FontWeight.w400,
+                  color: isLatest ? qy.ink : qy.ink3,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            durationLabel,
-            style: QiaoyueTypography.mono(
-              fontSize: 12,
-              height: 18,
-              fontWeight: isLatest ? FontWeight.w600 : FontWeight.w400,
-              color: isLatest ? qy.accent : qy.ink2,
+            const SizedBox(width: 8),
+            Text(
+              durationLabel,
+              style: QiaoyueTypography.mono(
+                fontSize: 12,
+                height: 18,
+                fontWeight: isLatest ? FontWeight.w600 : FontWeight.w400,
+                color: isLatest ? qy.accent : qy.ink2,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
