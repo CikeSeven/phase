@@ -33,6 +33,7 @@ import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
 import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/chat_drawer_push_back.dart';
+import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/chat/chat_empty_state.dart';
 import 'package:phase/features/chat/chat_page.dart';
 import 'package:phase/features/chat/chat_transcript.dart';
@@ -765,7 +766,10 @@ void main() {
     }
     expect(pushBack.progress, 0.0);
     expect(pushBack.debugHasActiveSnapshot, isFalse);
-    expect(find.text('已收起 8 条'), findsOneWidget);
+    expect(
+      find.text('已收起 ${12 - kDefaultChoreographyWindowSize} 条'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
