@@ -10,6 +10,7 @@ import '../tools/tool.dart';
 import '../tools/tool_output_limits.dart';
 import 'process_api.g.dart';
 import 'process_driver.dart';
+import 'ssh/ssh_connection_manager.dart';
 import 'workspace_file_access.dart';
 
 class WorkspaceSearchRequest {
@@ -35,9 +36,10 @@ class WorkspaceSearchRequest {
 
 /// Fixed ripgrep flags and quoted values; no model-supplied command is dispatched.
 class WorkspaceSearch {
-  const WorkspaceSearch(this.binding, this.processes);
+  const WorkspaceSearch(this.binding, this.processes, {this.ssh});
   final WorkspaceSnapshot binding;
   final ProcessDriver? processes;
+  final SshConnectionManager? ssh;
 
   Future<String> run(
     WorkspaceSearchRequest request,
@@ -45,7 +47,11 @@ class WorkspaceSearch {
     RunCancellation cancellation,
   ) async {
     cancellation.throwIfCancelled();
-    if (!binding.executable || processes == null) {
+    if (binding.isRemote) {
+      if (ssh == null || binding.sshProfile == null) {
+        throw const WorkspaceFailure('environmentMissing', '当前 SSH 搜索环境未就绪');
+      }
+    } else if (!binding.executable || processes == null) {
       throw const WorkspaceFailure('environmentMissing', '当前搜索环境未就绪');
     }
     final path = resolveToolExecutionPath(binding, request.path);
@@ -72,50 +78,75 @@ class WorkspaceSearch {
         '搜索参数过长，请缩短 pattern 或 glob',
       );
     }
-    LinuxProcess? process;
     int? exitCode;
     String? processError;
     var outputLimitExceeded = false;
     var interrupted = false;
-    var settled = false;
-    try {
-      process = await processes!.start(
-        LinuxProcessSpec(
-          ownerId: context.runId,
-          processId: context.toolCallId,
-          rootfs: binding.environmentRoot!,
-          executable: '/bin/sh',
-          argv: ['-c', command],
-          cwd: binding.executionRoot,
-          environment: {},
-          outputLimitBytes: 8 * 1024 * 1024,
-          bindMounts: binding.effectiveBindMounts,
-          useRootChroot: binding.useRootChroot,
-          enableAndroidBridge: false,
-        ),
-        receive,
+
+    if (binding.isRemote) {
+      final combinedCancel = RunCancellation();
+      unawaited(
+        cancellation.whenCancelled.then((_) => combinedCancel.cancel()),
       );
-      await process.closeInput();
-      final done = process.exited;
-      final completed = await Future.any<bool>([
-        done.then((_) => true),
-        cancellation.whenCancelled.then((_) => false),
-        output.stopped.future.then((_) => false),
-      ]);
-      if (!completed) await process.cancel();
-      final result = await done;
-      settled = true;
-      exitCode = result.exitCode;
-      processError = result.error;
-      interrupted = result.cancelled || result.signal != null;
-      outputLimitExceeded = result.outputLimitExceeded;
-    } finally {
+      unawaited(output.stopped.future.then((_) => combinedCancel.cancel()));
       try {
-        if (!settled) {
-          if (process != null) await process.cancel();
-        }
+        final result = await ssh!.execCommand(
+          binding.sshProfile!,
+          command: command,
+          cwd: binding.executionRoot,
+          outputLimitBytes: 8 * 1024 * 1024,
+          onBytes: receive,
+          cancellation: combinedCancel,
+        );
+        exitCode = result.exitCode;
+        processError = result.error;
+        interrupted = result.cancelled || result.signal != null;
+        outputLimitExceeded = result.outputLimitExceeded;
       } finally {
         input.close();
+      }
+    } else {
+      LinuxProcess? process;
+      var settled = false;
+      try {
+        process = await processes!.start(
+          LinuxProcessSpec(
+            ownerId: context.runId,
+            processId: context.toolCallId,
+            rootfs: binding.environmentRoot!,
+            executable: '/bin/sh',
+            argv: ['-c', command],
+            cwd: binding.executionRoot,
+            environment: {},
+            outputLimitBytes: 8 * 1024 * 1024,
+            bindMounts: binding.effectiveBindMounts,
+            useRootChroot: binding.useRootChroot,
+            enableAndroidBridge: false,
+          ),
+          receive,
+        );
+        await process.closeInput();
+        final done = process.exited;
+        final completed = await Future.any<bool>([
+          done.then((_) => true),
+          cancellation.whenCancelled.then((_) => false),
+          output.stopped.future.then((_) => false),
+        ]);
+        if (!completed) await process.cancel();
+        final result = await done;
+        settled = true;
+        exitCode = result.exitCode;
+        processError = result.error;
+        interrupted = result.cancelled || result.signal != null;
+        outputLimitExceeded = result.outputLimitExceeded;
+      } finally {
+        try {
+          if (!settled) {
+            if (process != null) await process.cancel();
+          }
+        } finally {
+          input.close();
+        }
       }
     }
     cancellation.throwIfCancelled();

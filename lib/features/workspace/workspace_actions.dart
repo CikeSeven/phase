@@ -30,28 +30,48 @@ Future<String> _resolveBrowseHostRoot(
   WorkspaceRepository repository,
   String workingDirectory,
 ) async {
-  if (workingDirectory.startsWith('/storage/')) {
-    if (!await Directory(workingDirectory).exists()) {
-      throw WorkspaceFailure(
-        'mountUnavailable',
-        '工作区目录不存在或无访问权限：$workingDirectory',
-      );
+  final trimmed = workingDirectory.trim();
+  if (trimmed.isEmpty ||
+      trimmed.contains('\u0000') ||
+      trimmed.split('/').contains('..')) {
+    throw const WorkspaceFailure('invalidPath', '工作区目录路径无效');
+  }
+  if (trimmed.startsWith('/storage/')) {
+    if (trimmed == '/storage/emulated') {
+      throw const WorkspaceFailure('invalidPath', '不允许直接浏览该存储路径');
     }
-    return workingDirectory;
+    final dir = Directory(trimmed);
+    if (!await dir.exists()) {
+      throw WorkspaceFailure('mountUnavailable', '工作区目录不存在或无访问权限：$trimmed');
+    }
+    final canonical = await dir.resolveSymbolicLinks();
+    if (!canonical.startsWith('/storage/') ||
+        canonical == '/storage/emulated') {
+      throw const WorkspaceFailure('invalidPath', '目录链接越出存储范围');
+    }
+    return canonical;
   }
   final env = await repository.environment();
   final rootfs = env.rootPath;
   if (rootfs == null || !repository.environmentReady(env)) {
     throw const WorkspaceFailure('environmentMissing', 'Ubuntu 环境未就绪，无法浏览该目录');
   }
-  final rel = workingDirectory.startsWith('/')
-      ? workingDirectory.substring(1)
-      : workingDirectory;
-  final hostPath = p.normalize(p.join(rootfs, rel));
-  if (!await Directory(hostPath).exists()) {
-    throw WorkspaceFailure('fileMissing', '目录不存在：$workingDirectory');
+  final canonicalRootfs = await Directory(rootfs).resolveSymbolicLinks();
+  final rel = trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
+  final hostPath = p.normalize(p.join(canonicalRootfs, rel));
+  if (hostPath != canonicalRootfs && !p.isWithin(canonicalRootfs, hostPath)) {
+    throw const WorkspaceFailure('invalidPath', '工作区目录越出环境根目录');
   }
-  return hostPath;
+  final dir = Directory(hostPath);
+  if (!await dir.exists()) {
+    throw WorkspaceFailure('fileMissing', '目录不存在：$trimmed');
+  }
+  final canonicalTarget = await dir.resolveSymbolicLinks();
+  if (canonicalTarget != canonicalRootfs &&
+      !p.isWithin(canonicalRootfs, canonicalTarget)) {
+    throw const WorkspaceFailure('invalidPath', '目录符号链接越出环境根目录');
+  }
+  return canonicalTarget;
 }
 
 @riverpod
@@ -120,6 +140,29 @@ class WorkspaceActions extends _$WorkspaceActions {
     if (value == null || value.deleting) throw const OperationFailure('工作区已删除');
     final lease = await repository.acquire(id);
     try {
+      if (lease.snapshot.isRemote) {
+        final files = repository.files(lease.snapshot);
+        final cancel = RunCancellation();
+        final entry = await files.stat(relative, cancel);
+        if (entry.type != 'file') {
+          throw const WorkspaceFailure('fileMissing', '远端文件不存在或不是普通文件');
+        }
+        if (entry.size > WorkspaceFiles.maxCopyBytes) {
+          throw const OperationFailure('单次预览或导出文件上限为 64 MiB');
+        }
+        final temp = await files.temporary();
+        final local = p.join(temp.path, p.basename(relative));
+        await files.exportPath(relative, local, cancel);
+        return Attachment(
+          id: generateId(),
+          kind: AttachmentKind.artifact,
+          name: p.basename(relative),
+          mimeType: lookupMimeType(relative) ?? 'application/octet-stream',
+          size: await File(local).length(),
+          localPath: local,
+          createdAt: DateTime.now(),
+        );
+      }
       final path = await workspacePath(value.rootPath, relative);
       return Attachment(
         id: generateId(),
@@ -179,6 +222,46 @@ class WorkspaceActions extends _$WorkspaceActions {
     String? workingDirectory,
   }) async {
     await perform(() async {
+      final repository = await ref.read(workspaceRepositoryProvider.future);
+      final value = workingDirectory != null && workingDirectory.isNotEmpty
+          ? null
+          : await repository.get(id);
+      if (value != null && !value.deleting && value.isRemote) {
+        final lease = await repository.acquire(id);
+        Directory? temporary;
+        try {
+          final files = repository.files(lease.snapshot);
+          final cancel = RunCancellation();
+          final entry = await files.stat(relative, cancel);
+          if (entry.type != 'file') {
+            throw const WorkspaceFailure('fileMissing', '远端文件不存在或不是普通文件');
+          }
+          if (entry.size > WorkspaceFiles.maxCopyBytes) {
+            throw const OperationFailure('单次导出文件上限为 64 MiB');
+          }
+          temporary = await files.temporary();
+          final local = p.join(temporary.path, p.basename(relative));
+          await files.exportPath(relative, local, cancel);
+          await _export(
+            Attachment(
+              id: generateId(),
+              kind: AttachmentKind.artifact,
+              name: p.basename(relative),
+              mimeType: lookupMimeType(relative) ?? 'application/octet-stream',
+              size: await File(local).length(),
+              localPath: local,
+              createdAt: DateTime.now(),
+            ),
+          );
+          return true;
+        } finally {
+          try {
+            await temporary?.delete(recursive: true);
+          } finally {
+            lease.close();
+          }
+        }
+      }
       final file = await preview(
         id,
         relative,

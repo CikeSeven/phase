@@ -398,13 +398,7 @@ Future<String> _ubuntuPath(
     throw const WorkspaceFailure('invalidPath', 'Ubuntu 环境目录已改变');
   }
   var currentGuest = guest;
-  String hostPath(String path) =>
-      const [
-        '/dev',
-        '/proc',
-      ].any((prefix) => path == prefix || p.posix.isWithin(prefix, path))
-      ? path
-      : p.join(root, path.substring(1));
+  String hostPath(String path) => p.join(root, path.substring(1));
   for (var links = 0; links <= 40; links++) {
     final components = currentGuest.substring(1).split('/');
     var host = root;

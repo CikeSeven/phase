@@ -16,6 +16,7 @@ import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/workspace.dart';
+import '../../../data/repositories/ssh_profile_repository.dart';
 import '../commands/command_channels_controller.dart';
 import '../commands/command_channels_section.dart';
 import 'dependency_controller.dart';
@@ -277,6 +278,19 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                       label: const Text('重试安装 Ubuntu'),
                     ),
                   ),
+                ] else if (!isBusy && envReady) ...[
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('workspaces-open-terminal'),
+                      style: AppControlStyle.secondaryOutlined(context),
+                      onPressed: () =>
+                          context.push('/settings/workspaces/terminal'),
+                      icon: const Icon(LucideIcons.terminal, size: 17),
+                      label: const Text('打开终端'),
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -484,6 +498,10 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
             ),
           ],
           const SizedBox(height: 20),
+          const QiaoyueSectionHeader(title: '远程与文件互通'),
+          const SizedBox(height: 8),
+          _RemoteAndSafCard(isAndroid: isAndroid),
+          const SizedBox(height: 20),
           const CommandChannelsSection(),
         ],
       ),
@@ -589,3 +607,39 @@ String _phase(EnvironmentPhase? phase) => switch (phase) {
   EnvironmentPhase.failed => '安装失败',
   EnvironmentPhase.cancelled => '已取消',
 };
+
+class _RemoteAndSafCard extends ConsumerWidget {
+  const _RemoteAndSafCard({required this.isAndroid});
+
+  final bool isAndroid;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sshProfiles = ref.watch(sshProfilesStreamProvider);
+    final sshCount = sshProfiles.value?.length ?? 0;
+
+    return QiaoyueGroupedCard(
+      children: [
+        QiaoyueSettingsRow(
+          icon: LucideIcons.server,
+          title: 'SSH 远程主机',
+          subtitle: sshCount > 0
+              ? '已配置 $sshCount 台主机 · 可在项目中绑定远程工作区与终端'
+              : '连接远程 Linux 主机，提供 SFTP 文件访问、命令执行与交互终端',
+          onTap: () => context.push('/settings/workspaces/ssh'),
+        ),
+        if (isAndroid)
+          const QiaoyueSettingsRow(
+            icon: LucideIcons.folderSync,
+            title: 'Android 文件互通（SAF）',
+            subtitle: '已在系统文件管理器、MT 管理器与外部编辑器中开放「相月」项目、会话与共享目录',
+            showChevron: false,
+            trailing: QiaoyueStatusPill(
+              label: '已启用',
+              tone: QiaoyuePillTone.ready,
+            ),
+          ),
+      ],
+    );
+  }
+}

@@ -15,11 +15,13 @@ class LinuxPlatformInfo {
     required this.abi,
     required this.available,
     required this.freeBytes,
+    this.ptyAvailable = false,
   });
   String rootDirectory;
   String abi;
   bool available;
   int freeBytes;
+  bool ptyAvailable;
 }
 
 class LinuxProcessSpec {
@@ -37,6 +39,9 @@ class LinuxProcessSpec {
     this.useRootChroot = false,
     this.enableAndroidBridge = false,
     this.fixOwnerDirectory,
+    this.usePty = false,
+    this.ptyRows = 24,
+    this.ptyColumns = 80,
   });
   String ownerId;
   String processId;
@@ -62,6 +67,15 @@ class LinuxProcessSpec {
 
   /// Root chroot 退出后将属主归还应用 UID 的托管工作区宿主目录（可选）。
   String? fixOwnerDirectory;
+
+  /// true 时为进程分配 POSIX PTY，用于交互式终端会话。
+  bool usePty;
+
+  /// PTY 初始行数（1–500）。
+  int ptyRows;
+
+  /// PTY 初始列数（1–500）。
+  int ptyColumns;
 }
 
 enum LinuxEventKind { started, stdout, stderr, exited }
@@ -110,6 +124,8 @@ abstract class LinuxProcessHostApi {
   void closeStdin(String ownerId, String processId);
   @async
   void cancel(String ownerId, String processId);
+  @async
+  void resize(String ownerId, String processId, int rows, int columns);
   @async
   void fixRootfsOwnership();
 }

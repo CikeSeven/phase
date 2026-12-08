@@ -1,3 +1,4 @@
+import 'ssh_profile.dart';
 import 'storage_mount.dart';
 import 'ubuntu_filesystem_layout.dart';
 
@@ -113,6 +114,7 @@ class Workspace {
     required this.createdAt,
     this.kind = WorkspaceKind.session,
     this.deleting = false,
+    this.sshProfileId,
   });
   final String id;
   final String name;
@@ -120,10 +122,13 @@ class Workspace {
   final DateTime createdAt;
   final WorkspaceKind kind;
   final bool deleting;
+  final String? sshProfileId;
+
+  bool get isRemote => sshProfileId != null && sshProfileId!.isNotEmpty;
 }
 
-/// 一次运行固定的 Ubuntu 环境；rootPath 始终是宿主私有目录，
-/// executionRoot 表示当前会话生效的工作目录（手动指定优先，否则回落托管目录）。
+/// 一次运行固定的工作区快照；本地工作区绑定 Ubuntu 环境，
+/// 远程工作区绑定脱敏后的 SSH 主机配置（不含凭据）。
 class WorkspaceSnapshot {
   const WorkspaceSnapshot({
     required this.id,
@@ -137,6 +142,8 @@ class WorkspaceSnapshot {
     this.sharedExchangeRoot,
     this.sharedStorageRoot,
     this.useRootChroot = false,
+    this.sshProfileId,
+    this.sshProfile,
   });
   final String id;
   final String name;
@@ -158,10 +165,21 @@ class WorkspaceSnapshot {
   /// Root 模式下是否以原生 `su` + 私有 mount namespace `chroot` 运行 Ubuntu。
   final bool useRootChroot;
 
-  String get defaultExecutionRoot => switch (kind) {
-    WorkspaceKind.session => UbuntuFilesystemLayout.sessionGuestPath(id),
-    WorkspaceKind.project => UbuntuFilesystemLayout.projectGuestPath(id),
-  };
+  /// 绑定的 SSH 远程主机配置 ID（为空表示本地工作区）。
+  final String? sshProfileId;
+
+  /// 绑定的 SSH 远程主机脱敏配置（不含任何明文凭据）。
+  final SshProfile? sshProfile;
+
+  bool get isRemote => sshProfileId != null && sshProfile != null;
+
+  String get defaultExecutionRoot {
+    if (isRemote) return sshProfile!.normalizedRemoteRoot;
+    return switch (kind) {
+      WorkspaceKind.session => UbuntuFilesystemLayout.sessionGuestPath(id),
+      WorkspaceKind.project => UbuntuFilesystemLayout.projectGuestPath(id),
+    };
+  }
 
   String get executionRoot => workingDirectory ?? defaultExecutionRoot;
 
@@ -170,6 +188,7 @@ class WorkspaceSnapshot {
 
   /// 合并公共交换目录、已授权共享存储根目录、用户显式挂载项与会话自定义手机目录。
   List<StorageMount> get effectiveStorageMounts {
+    if (isRemote) return const [];
     final byPath = <String, StorageMount>{};
     if (sharedExchangeRoot case final exchange?
         when exchange.startsWith('/storage/')) {
@@ -192,15 +211,16 @@ class WorkspaceSnapshot {
 
   /// 传给 Ubuntu（PRoot / Root chroot）的实际 bind-mount 目录列表。
   List<String> get effectiveBindMounts {
+    if (isRemote) return const [];
     final paths = <String>{
       for (final mount in effectiveStorageMounts) mount.path,
     };
     return List.unmodifiable(paths);
   }
 
-  bool get executable => linuxAvailable;
+  bool get executable => isRemote || linuxAvailable;
   bool get linuxAvailable =>
-      environmentRoot != null && environmentRevision != null;
+      !isRemote && environmentRoot != null && environmentRevision != null;
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
@@ -214,6 +234,8 @@ class WorkspaceSnapshot {
     if (sharedExchangeRoot != null) 'sharedExchangeRoot': sharedExchangeRoot,
     if (sharedStorageRoot != null) 'sharedStorageRoot': sharedStorageRoot,
     if (useRootChroot) 'useRootChroot': true,
+    if (sshProfileId != null) 'sshProfileId': sshProfileId,
+    if (sshProfile != null) 'sshProfile': sshProfile!.toJson(),
   };
   factory WorkspaceSnapshot.fromJson(Map<String, dynamic> json) =>
       WorkspaceSnapshot(
@@ -236,5 +258,12 @@ class WorkspaceSnapshot {
         sharedExchangeRoot: json['sharedExchangeRoot'] as String?,
         sharedStorageRoot: json['sharedStorageRoot'] as String?,
         useRootChroot: json['useRootChroot'] as bool? ?? false,
+        sshProfileId: json['sshProfileId'] as String?,
+        sshProfile: json['sshProfile'] is Map
+            ? SshProfile.fromJson(
+                (json['sshProfile'] as Map<dynamic, dynamic>)
+                    .cast<String, dynamic>(),
+              )
+            : null,
       );
 }

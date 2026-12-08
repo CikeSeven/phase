@@ -1958,6 +1958,741 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
   }
 }
 
+class $SshProfilesTable extends SshProfiles
+    with TableInfo<$SshProfilesTable, SshProfileRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SshProfilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    additionalChecks: GeneratedColumn.checkTextLength(
+      minTextLength: 1,
+      maxTextLength: 100,
+    ),
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _hostMeta = const VerificationMeta('host');
+  @override
+  late final GeneratedColumn<String> host = GeneratedColumn<String>(
+    'host',
+    aliasedName,
+    false,
+    additionalChecks: GeneratedColumn.checkTextLength(
+      minTextLength: 1,
+      maxTextLength: 255,
+    ),
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _portMeta = const VerificationMeta('port');
+  @override
+  late final GeneratedColumn<int> port = GeneratedColumn<int>(
+    'port',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(22),
+  );
+  static const VerificationMeta _usernameMeta = const VerificationMeta(
+    'username',
+  );
+  @override
+  late final GeneratedColumn<String> username = GeneratedColumn<String>(
+    'username',
+    aliasedName,
+    false,
+    additionalChecks: GeneratedColumn.checkTextLength(
+      minTextLength: 1,
+      maxTextLength: 128,
+    ),
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _authKindMeta = const VerificationMeta(
+    'authKind',
+  );
+  @override
+  late final GeneratedColumn<String> authKind = GeneratedColumn<String>(
+    'auth_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('privateKey'),
+  );
+  static const VerificationMeta _credentialRefMeta = const VerificationMeta(
+    'credentialRef',
+  );
+  @override
+  late final GeneratedColumn<String> credentialRef = GeneratedColumn<String>(
+    'credential_ref',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _defaultRemoteRootMeta = const VerificationMeta(
+    'defaultRemoteRoot',
+  );
+  @override
+  late final GeneratedColumn<String> defaultRemoteRoot =
+      GeneratedColumn<String>(
+        'default_remote_root',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('/root'),
+      );
+  static const VerificationMeta _hostKeyTypeMeta = const VerificationMeta(
+    'hostKeyType',
+  );
+  @override
+  late final GeneratedColumn<String> hostKeyType = GeneratedColumn<String>(
+    'host_key_type',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _hostKeyFingerprintMeta =
+      const VerificationMeta('hostKeyFingerprint');
+  @override
+  late final GeneratedColumn<String> hostKeyFingerprint =
+      GeneratedColumn<String>(
+        'host_key_fingerprint',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    host,
+    port,
+    username,
+    authKind,
+    credentialRef,
+    defaultRemoteRoot,
+    hostKeyType,
+    hostKeyFingerprint,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ssh_profiles';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SshProfileRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('host')) {
+      context.handle(
+        _hostMeta,
+        host.isAcceptableOrUnknown(data['host']!, _hostMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_hostMeta);
+    }
+    if (data.containsKey('port')) {
+      context.handle(
+        _portMeta,
+        port.isAcceptableOrUnknown(data['port']!, _portMeta),
+      );
+    }
+    if (data.containsKey('username')) {
+      context.handle(
+        _usernameMeta,
+        username.isAcceptableOrUnknown(data['username']!, _usernameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_usernameMeta);
+    }
+    if (data.containsKey('auth_kind')) {
+      context.handle(
+        _authKindMeta,
+        authKind.isAcceptableOrUnknown(data['auth_kind']!, _authKindMeta),
+      );
+    }
+    if (data.containsKey('credential_ref')) {
+      context.handle(
+        _credentialRefMeta,
+        credentialRef.isAcceptableOrUnknown(
+          data['credential_ref']!,
+          _credentialRefMeta,
+        ),
+      );
+    }
+    if (data.containsKey('default_remote_root')) {
+      context.handle(
+        _defaultRemoteRootMeta,
+        defaultRemoteRoot.isAcceptableOrUnknown(
+          data['default_remote_root']!,
+          _defaultRemoteRootMeta,
+        ),
+      );
+    }
+    if (data.containsKey('host_key_type')) {
+      context.handle(
+        _hostKeyTypeMeta,
+        hostKeyType.isAcceptableOrUnknown(
+          data['host_key_type']!,
+          _hostKeyTypeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('host_key_fingerprint')) {
+      context.handle(
+        _hostKeyFingerprintMeta,
+        hostKeyFingerprint.isAcceptableOrUnknown(
+          data['host_key_fingerprint']!,
+          _hostKeyFingerprintMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SshProfileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SshProfileRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      host: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}host'],
+      )!,
+      port: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}port'],
+      )!,
+      username: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}username'],
+      )!,
+      authKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}auth_kind'],
+      )!,
+      credentialRef: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}credential_ref'],
+      ),
+      defaultRemoteRoot: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}default_remote_root'],
+      )!,
+      hostKeyType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}host_key_type'],
+      ),
+      hostKeyFingerprint: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}host_key_fingerprint'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SshProfilesTable createAlias(String alias) {
+    return $SshProfilesTable(attachedDatabase, alias);
+  }
+}
+
+class SshProfileRow extends DataClass implements Insertable<SshProfileRow> {
+  final String id;
+  final String name;
+  final String host;
+  final int port;
+  final String username;
+  final String authKind;
+  final String? credentialRef;
+  final String defaultRemoteRoot;
+  final String? hostKeyType;
+  final String? hostKeyFingerprint;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  const SshProfileRow({
+    required this.id,
+    required this.name,
+    required this.host,
+    required this.port,
+    required this.username,
+    required this.authKind,
+    this.credentialRef,
+    required this.defaultRemoteRoot,
+    this.hostKeyType,
+    this.hostKeyFingerprint,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['name'] = Variable<String>(name);
+    map['host'] = Variable<String>(host);
+    map['port'] = Variable<int>(port);
+    map['username'] = Variable<String>(username);
+    map['auth_kind'] = Variable<String>(authKind);
+    if (!nullToAbsent || credentialRef != null) {
+      map['credential_ref'] = Variable<String>(credentialRef);
+    }
+    map['default_remote_root'] = Variable<String>(defaultRemoteRoot);
+    if (!nullToAbsent || hostKeyType != null) {
+      map['host_key_type'] = Variable<String>(hostKeyType);
+    }
+    if (!nullToAbsent || hostKeyFingerprint != null) {
+      map['host_key_fingerprint'] = Variable<String>(hostKeyFingerprint);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  SshProfilesCompanion toCompanion(bool nullToAbsent) {
+    return SshProfilesCompanion(
+      id: Value(id),
+      name: Value(name),
+      host: Value(host),
+      port: Value(port),
+      username: Value(username),
+      authKind: Value(authKind),
+      credentialRef: credentialRef == null && nullToAbsent
+          ? const Value.absent()
+          : Value(credentialRef),
+      defaultRemoteRoot: Value(defaultRemoteRoot),
+      hostKeyType: hostKeyType == null && nullToAbsent
+          ? const Value.absent()
+          : Value(hostKeyType),
+      hostKeyFingerprint: hostKeyFingerprint == null && nullToAbsent
+          ? const Value.absent()
+          : Value(hostKeyFingerprint),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory SshProfileRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SshProfileRow(
+      id: serializer.fromJson<String>(json['id']),
+      name: serializer.fromJson<String>(json['name']),
+      host: serializer.fromJson<String>(json['host']),
+      port: serializer.fromJson<int>(json['port']),
+      username: serializer.fromJson<String>(json['username']),
+      authKind: serializer.fromJson<String>(json['authKind']),
+      credentialRef: serializer.fromJson<String?>(json['credentialRef']),
+      defaultRemoteRoot: serializer.fromJson<String>(json['defaultRemoteRoot']),
+      hostKeyType: serializer.fromJson<String?>(json['hostKeyType']),
+      hostKeyFingerprint: serializer.fromJson<String?>(
+        json['hostKeyFingerprint'],
+      ),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'name': serializer.toJson<String>(name),
+      'host': serializer.toJson<String>(host),
+      'port': serializer.toJson<int>(port),
+      'username': serializer.toJson<String>(username),
+      'authKind': serializer.toJson<String>(authKind),
+      'credentialRef': serializer.toJson<String?>(credentialRef),
+      'defaultRemoteRoot': serializer.toJson<String>(defaultRemoteRoot),
+      'hostKeyType': serializer.toJson<String?>(hostKeyType),
+      'hostKeyFingerprint': serializer.toJson<String?>(hostKeyFingerprint),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  SshProfileRow copyWith({
+    String? id,
+    String? name,
+    String? host,
+    int? port,
+    String? username,
+    String? authKind,
+    Value<String?> credentialRef = const Value.absent(),
+    String? defaultRemoteRoot,
+    Value<String?> hostKeyType = const Value.absent(),
+    Value<String?> hostKeyFingerprint = const Value.absent(),
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => SshProfileRow(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    host: host ?? this.host,
+    port: port ?? this.port,
+    username: username ?? this.username,
+    authKind: authKind ?? this.authKind,
+    credentialRef: credentialRef.present
+        ? credentialRef.value
+        : this.credentialRef,
+    defaultRemoteRoot: defaultRemoteRoot ?? this.defaultRemoteRoot,
+    hostKeyType: hostKeyType.present ? hostKeyType.value : this.hostKeyType,
+    hostKeyFingerprint: hostKeyFingerprint.present
+        ? hostKeyFingerprint.value
+        : this.hostKeyFingerprint,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  SshProfileRow copyWithCompanion(SshProfilesCompanion data) {
+    return SshProfileRow(
+      id: data.id.present ? data.id.value : this.id,
+      name: data.name.present ? data.name.value : this.name,
+      host: data.host.present ? data.host.value : this.host,
+      port: data.port.present ? data.port.value : this.port,
+      username: data.username.present ? data.username.value : this.username,
+      authKind: data.authKind.present ? data.authKind.value : this.authKind,
+      credentialRef: data.credentialRef.present
+          ? data.credentialRef.value
+          : this.credentialRef,
+      defaultRemoteRoot: data.defaultRemoteRoot.present
+          ? data.defaultRemoteRoot.value
+          : this.defaultRemoteRoot,
+      hostKeyType: data.hostKeyType.present
+          ? data.hostKeyType.value
+          : this.hostKeyType,
+      hostKeyFingerprint: data.hostKeyFingerprint.present
+          ? data.hostKeyFingerprint.value
+          : this.hostKeyFingerprint,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SshProfileRow(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('host: $host, ')
+          ..write('port: $port, ')
+          ..write('username: $username, ')
+          ..write('authKind: $authKind, ')
+          ..write('credentialRef: $credentialRef, ')
+          ..write('defaultRemoteRoot: $defaultRemoteRoot, ')
+          ..write('hostKeyType: $hostKeyType, ')
+          ..write('hostKeyFingerprint: $hostKeyFingerprint, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    host,
+    port,
+    username,
+    authKind,
+    credentialRef,
+    defaultRemoteRoot,
+    hostKeyType,
+    hostKeyFingerprint,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SshProfileRow &&
+          other.id == this.id &&
+          other.name == this.name &&
+          other.host == this.host &&
+          other.port == this.port &&
+          other.username == this.username &&
+          other.authKind == this.authKind &&
+          other.credentialRef == this.credentialRef &&
+          other.defaultRemoteRoot == this.defaultRemoteRoot &&
+          other.hostKeyType == this.hostKeyType &&
+          other.hostKeyFingerprint == this.hostKeyFingerprint &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class SshProfilesCompanion extends UpdateCompanion<SshProfileRow> {
+  final Value<String> id;
+  final Value<String> name;
+  final Value<String> host;
+  final Value<int> port;
+  final Value<String> username;
+  final Value<String> authKind;
+  final Value<String?> credentialRef;
+  final Value<String> defaultRemoteRoot;
+  final Value<String?> hostKeyType;
+  final Value<String?> hostKeyFingerprint;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const SshProfilesCompanion({
+    this.id = const Value.absent(),
+    this.name = const Value.absent(),
+    this.host = const Value.absent(),
+    this.port = const Value.absent(),
+    this.username = const Value.absent(),
+    this.authKind = const Value.absent(),
+    this.credentialRef = const Value.absent(),
+    this.defaultRemoteRoot = const Value.absent(),
+    this.hostKeyType = const Value.absent(),
+    this.hostKeyFingerprint = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SshProfilesCompanion.insert({
+    required String id,
+    required String name,
+    required String host,
+    this.port = const Value.absent(),
+    required String username,
+    this.authKind = const Value.absent(),
+    this.credentialRef = const Value.absent(),
+    this.defaultRemoteRoot = const Value.absent(),
+    this.hostKeyType = const Value.absent(),
+    this.hostKeyFingerprint = const Value.absent(),
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       name = Value(name),
+       host = Value(host),
+       username = Value(username),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<SshProfileRow> custom({
+    Expression<String>? id,
+    Expression<String>? name,
+    Expression<String>? host,
+    Expression<int>? port,
+    Expression<String>? username,
+    Expression<String>? authKind,
+    Expression<String>? credentialRef,
+    Expression<String>? defaultRemoteRoot,
+    Expression<String>? hostKeyType,
+    Expression<String>? hostKeyFingerprint,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (name != null) 'name': name,
+      if (host != null) 'host': host,
+      if (port != null) 'port': port,
+      if (username != null) 'username': username,
+      if (authKind != null) 'auth_kind': authKind,
+      if (credentialRef != null) 'credential_ref': credentialRef,
+      if (defaultRemoteRoot != null) 'default_remote_root': defaultRemoteRoot,
+      if (hostKeyType != null) 'host_key_type': hostKeyType,
+      if (hostKeyFingerprint != null)
+        'host_key_fingerprint': hostKeyFingerprint,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SshProfilesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? name,
+    Value<String>? host,
+    Value<int>? port,
+    Value<String>? username,
+    Value<String>? authKind,
+    Value<String?>? credentialRef,
+    Value<String>? defaultRemoteRoot,
+    Value<String?>? hostKeyType,
+    Value<String?>? hostKeyFingerprint,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return SshProfilesCompanion(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      host: host ?? this.host,
+      port: port ?? this.port,
+      username: username ?? this.username,
+      authKind: authKind ?? this.authKind,
+      credentialRef: credentialRef ?? this.credentialRef,
+      defaultRemoteRoot: defaultRemoteRoot ?? this.defaultRemoteRoot,
+      hostKeyType: hostKeyType ?? this.hostKeyType,
+      hostKeyFingerprint: hostKeyFingerprint ?? this.hostKeyFingerprint,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (host.present) {
+      map['host'] = Variable<String>(host.value);
+    }
+    if (port.present) {
+      map['port'] = Variable<int>(port.value);
+    }
+    if (username.present) {
+      map['username'] = Variable<String>(username.value);
+    }
+    if (authKind.present) {
+      map['auth_kind'] = Variable<String>(authKind.value);
+    }
+    if (credentialRef.present) {
+      map['credential_ref'] = Variable<String>(credentialRef.value);
+    }
+    if (defaultRemoteRoot.present) {
+      map['default_remote_root'] = Variable<String>(defaultRemoteRoot.value);
+    }
+    if (hostKeyType.present) {
+      map['host_key_type'] = Variable<String>(hostKeyType.value);
+    }
+    if (hostKeyFingerprint.present) {
+      map['host_key_fingerprint'] = Variable<String>(hostKeyFingerprint.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SshProfilesCompanion(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('host: $host, ')
+          ..write('port: $port, ')
+          ..write('username: $username, ')
+          ..write('authKind: $authKind, ')
+          ..write('credentialRef: $credentialRef, ')
+          ..write('defaultRemoteRoot: $defaultRemoteRoot, ')
+          ..write('hostKeyType: $hostKeyType, ')
+          ..write('hostKeyFingerprint: $hostKeyFingerprint, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $WorkspacesTable extends Workspaces
     with TableInfo<$WorkspacesTable, WorkspaceRow> {
   @override
@@ -2007,6 +2742,20 @@ class $WorkspacesTable extends Workspaces
         requiredDuringInsert: false,
         defaultValue: Constant(WorkspaceKind.session.name),
       ).withConverter<WorkspaceKind>($WorkspacesTable.$converterkind);
+  static const VerificationMeta _sshProfileIdMeta = const VerificationMeta(
+    'sshProfileId',
+  );
+  @override
+  late final GeneratedColumn<String> sshProfileId = GeneratedColumn<String>(
+    'ssh_profile_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES ssh_profiles (id) ON DELETE SET NULL',
+    ),
+  );
   static const VerificationMeta _deletingMeta = const VerificationMeta(
     'deleting',
   );
@@ -2039,6 +2788,7 @@ class $WorkspacesTable extends Workspaces
     name,
     environmentId,
     kind,
+    sshProfileId,
     deleting,
     createdAt,
   ];
@@ -2077,6 +2827,15 @@ class $WorkspacesTable extends Workspaces
       );
     } else if (isInserting) {
       context.missing(_environmentIdMeta);
+    }
+    if (data.containsKey('ssh_profile_id')) {
+      context.handle(
+        _sshProfileIdMeta,
+        sshProfileId.isAcceptableOrUnknown(
+          data['ssh_profile_id']!,
+          _sshProfileIdMeta,
+        ),
+      );
     }
     if (data.containsKey('deleting')) {
       context.handle(
@@ -2119,6 +2878,10 @@ class $WorkspacesTable extends Workspaces
           data['${effectivePrefix}kind'],
         )!,
       ),
+      sshProfileId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ssh_profile_id'],
+      ),
       deleting: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}deleting'],
@@ -2144,6 +2907,7 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
   final String name;
   final String environmentId;
   final WorkspaceKind kind;
+  final String? sshProfileId;
   final bool deleting;
   final DateTime createdAt;
   const WorkspaceRow({
@@ -2151,6 +2915,7 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
     required this.name,
     required this.environmentId,
     required this.kind,
+    this.sshProfileId,
     required this.deleting,
     required this.createdAt,
   });
@@ -2165,6 +2930,9 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
         $WorkspacesTable.$converterkind.toSql(kind),
       );
     }
+    if (!nullToAbsent || sshProfileId != null) {
+      map['ssh_profile_id'] = Variable<String>(sshProfileId);
+    }
     map['deleting'] = Variable<bool>(deleting);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
@@ -2176,6 +2944,9 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
       name: Value(name),
       environmentId: Value(environmentId),
       kind: Value(kind),
+      sshProfileId: sshProfileId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sshProfileId),
       deleting: Value(deleting),
       createdAt: Value(createdAt),
     );
@@ -2193,6 +2964,7 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
       kind: $WorkspacesTable.$converterkind.fromJson(
         serializer.fromJson<String>(json['kind']),
       ),
+      sshProfileId: serializer.fromJson<String?>(json['sshProfileId']),
       deleting: serializer.fromJson<bool>(json['deleting']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
@@ -2207,6 +2979,7 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
       'kind': serializer.toJson<String>(
         $WorkspacesTable.$converterkind.toJson(kind),
       ),
+      'sshProfileId': serializer.toJson<String?>(sshProfileId),
       'deleting': serializer.toJson<bool>(deleting),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
@@ -2217,6 +2990,7 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
     String? name,
     String? environmentId,
     WorkspaceKind? kind,
+    Value<String?> sshProfileId = const Value.absent(),
     bool? deleting,
     DateTime? createdAt,
   }) => WorkspaceRow(
@@ -2224,6 +2998,7 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
     name: name ?? this.name,
     environmentId: environmentId ?? this.environmentId,
     kind: kind ?? this.kind,
+    sshProfileId: sshProfileId.present ? sshProfileId.value : this.sshProfileId,
     deleting: deleting ?? this.deleting,
     createdAt: createdAt ?? this.createdAt,
   );
@@ -2235,6 +3010,9 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
           ? data.environmentId.value
           : this.environmentId,
       kind: data.kind.present ? data.kind.value : this.kind,
+      sshProfileId: data.sshProfileId.present
+          ? data.sshProfileId.value
+          : this.sshProfileId,
       deleting: data.deleting.present ? data.deleting.value : this.deleting,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
@@ -2247,6 +3025,7 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
           ..write('name: $name, ')
           ..write('environmentId: $environmentId, ')
           ..write('kind: $kind, ')
+          ..write('sshProfileId: $sshProfileId, ')
           ..write('deleting: $deleting, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
@@ -2254,8 +3033,15 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, name, environmentId, kind, deleting, createdAt);
+  int get hashCode => Object.hash(
+    id,
+    name,
+    environmentId,
+    kind,
+    sshProfileId,
+    deleting,
+    createdAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2264,6 +3050,7 @@ class WorkspaceRow extends DataClass implements Insertable<WorkspaceRow> {
           other.name == this.name &&
           other.environmentId == this.environmentId &&
           other.kind == this.kind &&
+          other.sshProfileId == this.sshProfileId &&
           other.deleting == this.deleting &&
           other.createdAt == this.createdAt);
 }
@@ -2273,6 +3060,7 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
   final Value<String> name;
   final Value<String> environmentId;
   final Value<WorkspaceKind> kind;
+  final Value<String?> sshProfileId;
   final Value<bool> deleting;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
@@ -2281,6 +3069,7 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
     this.name = const Value.absent(),
     this.environmentId = const Value.absent(),
     this.kind = const Value.absent(),
+    this.sshProfileId = const Value.absent(),
     this.deleting = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -2290,6 +3079,7 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
     required String name,
     required String environmentId,
     this.kind = const Value.absent(),
+    this.sshProfileId = const Value.absent(),
     this.deleting = const Value.absent(),
     required DateTime createdAt,
     this.rowid = const Value.absent(),
@@ -2302,6 +3092,7 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
     Expression<String>? name,
     Expression<String>? environmentId,
     Expression<String>? kind,
+    Expression<String>? sshProfileId,
     Expression<bool>? deleting,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
@@ -2311,6 +3102,7 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
       if (name != null) 'name': name,
       if (environmentId != null) 'environment_id': environmentId,
       if (kind != null) 'kind': kind,
+      if (sshProfileId != null) 'ssh_profile_id': sshProfileId,
       if (deleting != null) 'deleting': deleting,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
@@ -2322,6 +3114,7 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
     Value<String>? name,
     Value<String>? environmentId,
     Value<WorkspaceKind>? kind,
+    Value<String?>? sshProfileId,
     Value<bool>? deleting,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
@@ -2331,6 +3124,7 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
       name: name ?? this.name,
       environmentId: environmentId ?? this.environmentId,
       kind: kind ?? this.kind,
+      sshProfileId: sshProfileId ?? this.sshProfileId,
       deleting: deleting ?? this.deleting,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
@@ -2354,6 +3148,9 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
         $WorkspacesTable.$converterkind.toSql(kind.value),
       );
     }
+    if (sshProfileId.present) {
+      map['ssh_profile_id'] = Variable<String>(sshProfileId.value);
+    }
     if (deleting.present) {
       map['deleting'] = Variable<bool>(deleting.value);
     }
@@ -2373,6 +3170,7 @@ class WorkspacesCompanion extends UpdateCompanion<WorkspaceRow> {
           ..write('name: $name, ')
           ..write('environmentId: $environmentId, ')
           ..write('kind: $kind, ')
+          ..write('sshProfileId: $sshProfileId, ')
           ..write('deleting: $deleting, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
@@ -7406,12 +8204,64 @@ class $McpServersTable extends McpServers
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _resourcesJsonMeta = const VerificationMeta(
+    'resourcesJson',
+  );
+  @override
+  late final GeneratedColumn<String> resourcesJson = GeneratedColumn<String>(
+    'resources_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _resourceTemplatesJsonMeta =
+      const VerificationMeta('resourceTemplatesJson');
+  @override
+  late final GeneratedColumn<String> resourceTemplatesJson =
+      GeneratedColumn<String>(
+        'resource_templates_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('[]'),
+      );
+  static const VerificationMeta _promptsJsonMeta = const VerificationMeta(
+    'promptsJson',
+  );
+  @override
+  late final GeneratedColumn<String> promptsJson = GeneratedColumn<String>(
+    'prompts_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _capabilitiesJsonMeta = const VerificationMeta(
+    'capabilitiesJson',
+  );
+  @override
+  late final GeneratedColumn<String> capabilitiesJson = GeneratedColumn<String>(
+    'capabilities_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
     profileJson,
     toolsJson,
     protocolVersion,
+    resourcesJson,
+    resourceTemplatesJson,
+    promptsJson,
+    capabilitiesJson,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -7456,6 +8306,42 @@ class $McpServersTable extends McpServers
         ),
       );
     }
+    if (data.containsKey('resources_json')) {
+      context.handle(
+        _resourcesJsonMeta,
+        resourcesJson.isAcceptableOrUnknown(
+          data['resources_json']!,
+          _resourcesJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('resource_templates_json')) {
+      context.handle(
+        _resourceTemplatesJsonMeta,
+        resourceTemplatesJson.isAcceptableOrUnknown(
+          data['resource_templates_json']!,
+          _resourceTemplatesJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('prompts_json')) {
+      context.handle(
+        _promptsJsonMeta,
+        promptsJson.isAcceptableOrUnknown(
+          data['prompts_json']!,
+          _promptsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('capabilities_json')) {
+      context.handle(
+        _capabilitiesJsonMeta,
+        capabilitiesJson.isAcceptableOrUnknown(
+          data['capabilities_json']!,
+          _capabilitiesJsonMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -7481,6 +8367,22 @@ class $McpServersTable extends McpServers
         DriftSqlType.string,
         data['${effectivePrefix}protocol_version'],
       ),
+      resourcesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}resources_json'],
+      )!,
+      resourceTemplatesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}resource_templates_json'],
+      )!,
+      promptsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}prompts_json'],
+      )!,
+      capabilitiesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}capabilities_json'],
+      )!,
     );
   }
 
@@ -7495,11 +8397,19 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
   final String profileJson;
   final String toolsJson;
   final String? protocolVersion;
+  final String resourcesJson;
+  final String resourceTemplatesJson;
+  final String promptsJson;
+  final String capabilitiesJson;
   const McpServerRow({
     required this.id,
     required this.profileJson,
     required this.toolsJson,
     this.protocolVersion,
+    required this.resourcesJson,
+    required this.resourceTemplatesJson,
+    required this.promptsJson,
+    required this.capabilitiesJson,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -7510,6 +8420,10 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
     if (!nullToAbsent || protocolVersion != null) {
       map['protocol_version'] = Variable<String>(protocolVersion);
     }
+    map['resources_json'] = Variable<String>(resourcesJson);
+    map['resource_templates_json'] = Variable<String>(resourceTemplatesJson);
+    map['prompts_json'] = Variable<String>(promptsJson);
+    map['capabilities_json'] = Variable<String>(capabilitiesJson);
     return map;
   }
 
@@ -7521,6 +8435,10 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
       protocolVersion: protocolVersion == null && nullToAbsent
           ? const Value.absent()
           : Value(protocolVersion),
+      resourcesJson: Value(resourcesJson),
+      resourceTemplatesJson: Value(resourceTemplatesJson),
+      promptsJson: Value(promptsJson),
+      capabilitiesJson: Value(capabilitiesJson),
     );
   }
 
@@ -7534,6 +8452,12 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
       profileJson: serializer.fromJson<String>(json['profileJson']),
       toolsJson: serializer.fromJson<String>(json['toolsJson']),
       protocolVersion: serializer.fromJson<String?>(json['protocolVersion']),
+      resourcesJson: serializer.fromJson<String>(json['resourcesJson']),
+      resourceTemplatesJson: serializer.fromJson<String>(
+        json['resourceTemplatesJson'],
+      ),
+      promptsJson: serializer.fromJson<String>(json['promptsJson']),
+      capabilitiesJson: serializer.fromJson<String>(json['capabilitiesJson']),
     );
   }
   @override
@@ -7544,6 +8468,10 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
       'profileJson': serializer.toJson<String>(profileJson),
       'toolsJson': serializer.toJson<String>(toolsJson),
       'protocolVersion': serializer.toJson<String?>(protocolVersion),
+      'resourcesJson': serializer.toJson<String>(resourcesJson),
+      'resourceTemplatesJson': serializer.toJson<String>(resourceTemplatesJson),
+      'promptsJson': serializer.toJson<String>(promptsJson),
+      'capabilitiesJson': serializer.toJson<String>(capabilitiesJson),
     };
   }
 
@@ -7552,6 +8480,10 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
     String? profileJson,
     String? toolsJson,
     Value<String?> protocolVersion = const Value.absent(),
+    String? resourcesJson,
+    String? resourceTemplatesJson,
+    String? promptsJson,
+    String? capabilitiesJson,
   }) => McpServerRow(
     id: id ?? this.id,
     profileJson: profileJson ?? this.profileJson,
@@ -7559,6 +8491,10 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
     protocolVersion: protocolVersion.present
         ? protocolVersion.value
         : this.protocolVersion,
+    resourcesJson: resourcesJson ?? this.resourcesJson,
+    resourceTemplatesJson: resourceTemplatesJson ?? this.resourceTemplatesJson,
+    promptsJson: promptsJson ?? this.promptsJson,
+    capabilitiesJson: capabilitiesJson ?? this.capabilitiesJson,
   );
   McpServerRow copyWithCompanion(McpServersCompanion data) {
     return McpServerRow(
@@ -7570,6 +8506,18 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
       protocolVersion: data.protocolVersion.present
           ? data.protocolVersion.value
           : this.protocolVersion,
+      resourcesJson: data.resourcesJson.present
+          ? data.resourcesJson.value
+          : this.resourcesJson,
+      resourceTemplatesJson: data.resourceTemplatesJson.present
+          ? data.resourceTemplatesJson.value
+          : this.resourceTemplatesJson,
+      promptsJson: data.promptsJson.present
+          ? data.promptsJson.value
+          : this.promptsJson,
+      capabilitiesJson: data.capabilitiesJson.present
+          ? data.capabilitiesJson.value
+          : this.capabilitiesJson,
     );
   }
 
@@ -7579,13 +8527,26 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
           ..write('id: $id, ')
           ..write('profileJson: $profileJson, ')
           ..write('toolsJson: $toolsJson, ')
-          ..write('protocolVersion: $protocolVersion')
+          ..write('protocolVersion: $protocolVersion, ')
+          ..write('resourcesJson: $resourcesJson, ')
+          ..write('resourceTemplatesJson: $resourceTemplatesJson, ')
+          ..write('promptsJson: $promptsJson, ')
+          ..write('capabilitiesJson: $capabilitiesJson')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, profileJson, toolsJson, protocolVersion);
+  int get hashCode => Object.hash(
+    id,
+    profileJson,
+    toolsJson,
+    protocolVersion,
+    resourcesJson,
+    resourceTemplatesJson,
+    promptsJson,
+    capabilitiesJson,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -7593,7 +8554,11 @@ class McpServerRow extends DataClass implements Insertable<McpServerRow> {
           other.id == this.id &&
           other.profileJson == this.profileJson &&
           other.toolsJson == this.toolsJson &&
-          other.protocolVersion == this.protocolVersion);
+          other.protocolVersion == this.protocolVersion &&
+          other.resourcesJson == this.resourcesJson &&
+          other.resourceTemplatesJson == this.resourceTemplatesJson &&
+          other.promptsJson == this.promptsJson &&
+          other.capabilitiesJson == this.capabilitiesJson);
 }
 
 class McpServersCompanion extends UpdateCompanion<McpServerRow> {
@@ -7601,12 +8566,20 @@ class McpServersCompanion extends UpdateCompanion<McpServerRow> {
   final Value<String> profileJson;
   final Value<String> toolsJson;
   final Value<String?> protocolVersion;
+  final Value<String> resourcesJson;
+  final Value<String> resourceTemplatesJson;
+  final Value<String> promptsJson;
+  final Value<String> capabilitiesJson;
   final Value<int> rowid;
   const McpServersCompanion({
     this.id = const Value.absent(),
     this.profileJson = const Value.absent(),
     this.toolsJson = const Value.absent(),
     this.protocolVersion = const Value.absent(),
+    this.resourcesJson = const Value.absent(),
+    this.resourceTemplatesJson = const Value.absent(),
+    this.promptsJson = const Value.absent(),
+    this.capabilitiesJson = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   McpServersCompanion.insert({
@@ -7614,6 +8587,10 @@ class McpServersCompanion extends UpdateCompanion<McpServerRow> {
     required String profileJson,
     this.toolsJson = const Value.absent(),
     this.protocolVersion = const Value.absent(),
+    this.resourcesJson = const Value.absent(),
+    this.resourceTemplatesJson = const Value.absent(),
+    this.promptsJson = const Value.absent(),
+    this.capabilitiesJson = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        profileJson = Value(profileJson);
@@ -7622,6 +8599,10 @@ class McpServersCompanion extends UpdateCompanion<McpServerRow> {
     Expression<String>? profileJson,
     Expression<String>? toolsJson,
     Expression<String>? protocolVersion,
+    Expression<String>? resourcesJson,
+    Expression<String>? resourceTemplatesJson,
+    Expression<String>? promptsJson,
+    Expression<String>? capabilitiesJson,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -7629,6 +8610,11 @@ class McpServersCompanion extends UpdateCompanion<McpServerRow> {
       if (profileJson != null) 'profile_json': profileJson,
       if (toolsJson != null) 'tools_json': toolsJson,
       if (protocolVersion != null) 'protocol_version': protocolVersion,
+      if (resourcesJson != null) 'resources_json': resourcesJson,
+      if (resourceTemplatesJson != null)
+        'resource_templates_json': resourceTemplatesJson,
+      if (promptsJson != null) 'prompts_json': promptsJson,
+      if (capabilitiesJson != null) 'capabilities_json': capabilitiesJson,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -7638,6 +8624,10 @@ class McpServersCompanion extends UpdateCompanion<McpServerRow> {
     Value<String>? profileJson,
     Value<String>? toolsJson,
     Value<String?>? protocolVersion,
+    Value<String>? resourcesJson,
+    Value<String>? resourceTemplatesJson,
+    Value<String>? promptsJson,
+    Value<String>? capabilitiesJson,
     Value<int>? rowid,
   }) {
     return McpServersCompanion(
@@ -7645,6 +8635,11 @@ class McpServersCompanion extends UpdateCompanion<McpServerRow> {
       profileJson: profileJson ?? this.profileJson,
       toolsJson: toolsJson ?? this.toolsJson,
       protocolVersion: protocolVersion ?? this.protocolVersion,
+      resourcesJson: resourcesJson ?? this.resourcesJson,
+      resourceTemplatesJson:
+          resourceTemplatesJson ?? this.resourceTemplatesJson,
+      promptsJson: promptsJson ?? this.promptsJson,
+      capabilitiesJson: capabilitiesJson ?? this.capabilitiesJson,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -7664,6 +8659,20 @@ class McpServersCompanion extends UpdateCompanion<McpServerRow> {
     if (protocolVersion.present) {
       map['protocol_version'] = Variable<String>(protocolVersion.value);
     }
+    if (resourcesJson.present) {
+      map['resources_json'] = Variable<String>(resourcesJson.value);
+    }
+    if (resourceTemplatesJson.present) {
+      map['resource_templates_json'] = Variable<String>(
+        resourceTemplatesJson.value,
+      );
+    }
+    if (promptsJson.present) {
+      map['prompts_json'] = Variable<String>(promptsJson.value);
+    }
+    if (capabilitiesJson.present) {
+      map['capabilities_json'] = Variable<String>(capabilitiesJson.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -7677,6 +8686,10 @@ class McpServersCompanion extends UpdateCompanion<McpServerRow> {
           ..write('profileJson: $profileJson, ')
           ..write('toolsJson: $toolsJson, ')
           ..write('protocolVersion: $protocolVersion, ')
+          ..write('resourcesJson: $resourcesJson, ')
+          ..write('resourceTemplatesJson: $resourceTemplatesJson, ')
+          ..write('promptsJson: $promptsJson, ')
+          ..write('capabilitiesJson: $capabilitiesJson, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -13096,6 +14109,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $ModelsTable models = $ModelsTable(this);
   late final $AssistantsTable assistants = $AssistantsTable(this);
+  late final $SshProfilesTable sshProfiles = $SshProfilesTable(this);
   late final $WorkspacesTable workspaces = $WorkspacesTable(this);
   late final $ProjectsTable projects = $ProjectsTable(this);
   late final $ConversationsTable conversations = $ConversationsTable(this);
@@ -13130,6 +14144,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     providerProfiles,
     models,
     assistants,
+    sshProfiles,
     workspaces,
     projects,
     conversations,
@@ -13157,6 +14172,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('models', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'ssh_profiles',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('workspaces', kind: UpdateKind.update)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -14407,11 +15429,456 @@ typedef $$AssistantsTableProcessedTableManager =
       AssistantRow,
       PrefetchHooks Function()
     >;
+typedef $$SshProfilesTableCreateCompanionBuilder =
+    SshProfilesCompanion Function({
+      required String id,
+      required String name,
+      required String host,
+      Value<int> port,
+      required String username,
+      Value<String> authKind,
+      Value<String?> credentialRef,
+      Value<String> defaultRemoteRoot,
+      Value<String?> hostKeyType,
+      Value<String?> hostKeyFingerprint,
+      required DateTime createdAt,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$SshProfilesTableUpdateCompanionBuilder =
+    SshProfilesCompanion Function({
+      Value<String> id,
+      Value<String> name,
+      Value<String> host,
+      Value<int> port,
+      Value<String> username,
+      Value<String> authKind,
+      Value<String?> credentialRef,
+      Value<String> defaultRemoteRoot,
+      Value<String?> hostKeyType,
+      Value<String?> hostKeyFingerprint,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$SshProfilesTableReferences
+    extends BaseReferences<_$AppDatabase, $SshProfilesTable, SshProfileRow> {
+  $$SshProfilesTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static MultiTypedResultKey<$WorkspacesTable, List<WorkspaceRow>>
+  _workspacesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.workspaces,
+    aliasName: 'ssh_profiles__id__workspaces__ssh_profile_id',
+  );
+
+  $$WorkspacesTableProcessedTableManager get workspacesRefs {
+    final manager = $$WorkspacesTableTableManager(
+      $_db,
+      $_db.workspaces,
+    ).filter((f) => f.sshProfileId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_workspacesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$SshProfilesTableFilterComposer
+    extends Composer<_$AppDatabase, $SshProfilesTable> {
+  $$SshProfilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get host => $composableBuilder(
+    column: $table.host,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get port => $composableBuilder(
+    column: $table.port,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get authKind => $composableBuilder(
+    column: $table.authKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get credentialRef => $composableBuilder(
+    column: $table.credentialRef,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get defaultRemoteRoot => $composableBuilder(
+    column: $table.defaultRemoteRoot,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hostKeyType => $composableBuilder(
+    column: $table.hostKeyType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hostKeyFingerprint => $composableBuilder(
+    column: $table.hostKeyFingerprint,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> workspacesRefs(
+    Expression<bool> Function($$WorkspacesTableFilterComposer f) f,
+  ) {
+    final $$WorkspacesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.sshProfileId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableFilterComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$SshProfilesTableOrderingComposer
+    extends Composer<_$AppDatabase, $SshProfilesTable> {
+  $$SshProfilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get host => $composableBuilder(
+    column: $table.host,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get port => $composableBuilder(
+    column: $table.port,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get authKind => $composableBuilder(
+    column: $table.authKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get credentialRef => $composableBuilder(
+    column: $table.credentialRef,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get defaultRemoteRoot => $composableBuilder(
+    column: $table.defaultRemoteRoot,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hostKeyType => $composableBuilder(
+    column: $table.hostKeyType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hostKeyFingerprint => $composableBuilder(
+    column: $table.hostKeyFingerprint,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SshProfilesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SshProfilesTable> {
+  $$SshProfilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get host =>
+      $composableBuilder(column: $table.host, builder: (column) => column);
+
+  GeneratedColumn<int> get port =>
+      $composableBuilder(column: $table.port, builder: (column) => column);
+
+  GeneratedColumn<String> get username =>
+      $composableBuilder(column: $table.username, builder: (column) => column);
+
+  GeneratedColumn<String> get authKind =>
+      $composableBuilder(column: $table.authKind, builder: (column) => column);
+
+  GeneratedColumn<String> get credentialRef => $composableBuilder(
+    column: $table.credentialRef,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get defaultRemoteRoot => $composableBuilder(
+    column: $table.defaultRemoteRoot,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get hostKeyType => $composableBuilder(
+    column: $table.hostKeyType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get hostKeyFingerprint => $composableBuilder(
+    column: $table.hostKeyFingerprint,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  Expression<T> workspacesRefs<T extends Object>(
+    Expression<T> Function($$WorkspacesTableAnnotationComposer a) f,
+  ) {
+    final $$WorkspacesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.sshProfileId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$SshProfilesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SshProfilesTable,
+          SshProfileRow,
+          $$SshProfilesTableFilterComposer,
+          $$SshProfilesTableOrderingComposer,
+          $$SshProfilesTableAnnotationComposer,
+          $$SshProfilesTableCreateCompanionBuilder,
+          $$SshProfilesTableUpdateCompanionBuilder,
+          (SshProfileRow, $$SshProfilesTableReferences),
+          SshProfileRow,
+          PrefetchHooks Function({bool workspacesRefs})
+        > {
+  $$SshProfilesTableTableManager(_$AppDatabase db, $SshProfilesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SshProfilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SshProfilesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SshProfilesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> host = const Value.absent(),
+                Value<int> port = const Value.absent(),
+                Value<String> username = const Value.absent(),
+                Value<String> authKind = const Value.absent(),
+                Value<String?> credentialRef = const Value.absent(),
+                Value<String> defaultRemoteRoot = const Value.absent(),
+                Value<String?> hostKeyType = const Value.absent(),
+                Value<String?> hostKeyFingerprint = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SshProfilesCompanion(
+                id: id,
+                name: name,
+                host: host,
+                port: port,
+                username: username,
+                authKind: authKind,
+                credentialRef: credentialRef,
+                defaultRemoteRoot: defaultRemoteRoot,
+                hostKeyType: hostKeyType,
+                hostKeyFingerprint: hostKeyFingerprint,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String name,
+                required String host,
+                Value<int> port = const Value.absent(),
+                required String username,
+                Value<String> authKind = const Value.absent(),
+                Value<String?> credentialRef = const Value.absent(),
+                Value<String> defaultRemoteRoot = const Value.absent(),
+                Value<String?> hostKeyType = const Value.absent(),
+                Value<String?> hostKeyFingerprint = const Value.absent(),
+                required DateTime createdAt,
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => SshProfilesCompanion.insert(
+                id: id,
+                name: name,
+                host: host,
+                port: port,
+                username: username,
+                authKind: authKind,
+                credentialRef: credentialRef,
+                defaultRemoteRoot: defaultRemoteRoot,
+                hostKeyType: hostKeyType,
+                hostKeyFingerprint: hostKeyFingerprint,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SshProfilesTable, SshProfileRow>(table),
+                  $$SshProfilesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({workspacesRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [if (workspacesRefs) db.workspaces],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (workspacesRefs)
+                    await $_getPrefetchedData<
+                      SshProfileRow,
+                      $SshProfilesTable,
+                      WorkspaceRow
+                    >(
+                      currentTable: table,
+                      referencedTable: $$SshProfilesTableReferences
+                          ._workspacesRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$SshProfilesTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).workspacesRefs,
+                      referencedItemsForCurrentItem: (item, referencedItems) =>
+                          referencedItems.where(
+                            (e) => e.sshProfileId == item.id,
+                          ),
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$SshProfilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SshProfilesTable,
+      SshProfileRow,
+      $$SshProfilesTableFilterComposer,
+      $$SshProfilesTableOrderingComposer,
+      $$SshProfilesTableAnnotationComposer,
+      $$SshProfilesTableCreateCompanionBuilder,
+      $$SshProfilesTableUpdateCompanionBuilder,
+      (SshProfileRow, $$SshProfilesTableReferences),
+      SshProfileRow,
+      PrefetchHooks Function({bool workspacesRefs})
+    >;
 typedef $$WorkspacesTableCreateCompanionBuilder = WorkspacesCompanion Function({
   required String id,
   required String name,
   required String environmentId,
   Value<WorkspaceKind> kind,
+  Value<String?> sshProfileId,
   Value<bool> deleting,
   required DateTime createdAt,
   Value<int> rowid,
@@ -14421,6 +15888,7 @@ typedef $$WorkspacesTableUpdateCompanionBuilder = WorkspacesCompanion Function({
   Value<String> name,
   Value<String> environmentId,
   Value<WorkspaceKind> kind,
+  Value<String?> sshProfileId,
   Value<bool> deleting,
   Value<DateTime> createdAt,
   Value<int> rowid,
@@ -14429,6 +15897,24 @@ typedef $$WorkspacesTableUpdateCompanionBuilder = WorkspacesCompanion Function({
 final class $$WorkspacesTableReferences
     extends BaseReferences<_$AppDatabase, $WorkspacesTable, WorkspaceRow> {
   $$WorkspacesTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $SshProfilesTable _sshProfileIdTable(_$AppDatabase db) => db
+      .sshProfiles
+      .createAlias('workspaces__ssh_profile_id__ssh_profiles__id');
+
+  $$SshProfilesTableProcessedTableManager? get sshProfileId {
+    final $_column = $_itemColumn<String>('ssh_profile_id');
+    if ($_column == null) return null;
+    final manager = $$SshProfilesTableTableManager(
+      $_db,
+      $_db.sshProfiles,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_sshProfileIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
 
   static MultiTypedResultKey<$ProjectsTable, List<ProjectRow>>
   _projectsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
@@ -14544,6 +16030,29 @@ class $$WorkspacesTableFilterComposer
     column: $table.createdAt,
     builder: (column) => ColumnFilters(column),
   );
+
+  $$SshProfilesTableFilterComposer get sshProfileId {
+    final $$SshProfilesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sshProfileId,
+      referencedTable: $db.sshProfiles,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SshProfilesTableFilterComposer(
+            $db: $db,
+            $table: $db.sshProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 
   Expression<bool> projectsRefs(
     Expression<bool> Function($$ProjectsTableFilterComposer f) f,
@@ -14684,6 +16193,29 @@ class $$WorkspacesTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  $$SshProfilesTableOrderingComposer get sshProfileId {
+    final $$SshProfilesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sshProfileId,
+      referencedTable: $db.sshProfiles,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SshProfilesTableOrderingComposer(
+            $db: $db,
+            $table: $db.sshProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $$WorkspacesTableAnnotationComposer
@@ -14714,6 +16246,29 @@ class $$WorkspacesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$SshProfilesTableAnnotationComposer get sshProfileId {
+    final $$SshProfilesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sshProfileId,
+      referencedTable: $db.sshProfiles,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SshProfilesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.sshProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 
   Expression<T> projectsRefs<T extends Object>(
     Expression<T> Function($$ProjectsTableAnnotationComposer a) f,
@@ -14830,6 +16385,7 @@ class $$WorkspacesTableTableManager
           (WorkspaceRow, $$WorkspacesTableReferences),
           WorkspaceRow,
           PrefetchHooks Function({
+            bool sshProfileId,
             bool projectsRefs,
             bool conversationsRefs,
             bool workspaceCopiesRefs,
@@ -14853,6 +16409,7 @@ class $$WorkspacesTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<String> environmentId = const Value.absent(),
                 Value<WorkspaceKind> kind = const Value.absent(),
+                Value<String?> sshProfileId = const Value.absent(),
                 Value<bool> deleting = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -14861,6 +16418,7 @@ class $$WorkspacesTableTableManager
                 name: name,
                 environmentId: environmentId,
                 kind: kind,
+                sshProfileId: sshProfileId,
                 deleting: deleting,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -14871,6 +16429,7 @@ class $$WorkspacesTableTableManager
                 required String name,
                 required String environmentId,
                 Value<WorkspaceKind> kind = const Value.absent(),
+                Value<String?> sshProfileId = const Value.absent(),
                 Value<bool> deleting = const Value.absent(),
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
@@ -14879,6 +16438,7 @@ class $$WorkspacesTableTableManager
                 name: name,
                 environmentId: environmentId,
                 kind: kind,
+                sshProfileId: sshProfileId,
                 deleting: deleting,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -14893,6 +16453,7 @@ class $$WorkspacesTableTableManager
               .toList(),
           prefetchHooksCallback:
               ({
+                sshProfileId = false,
                 projectsRefs = false,
                 conversationsRefs = false,
                 workspaceCopiesRefs = false,
@@ -14906,7 +16467,36 @@ class $$WorkspacesTableTableManager
                     if (workspaceCopiesRefs) db.workspaceCopies,
                     if (commandTasksRefs) db.commandTasks,
                   ],
-                  addJoins: null,
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (sshProfileId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.sshProfileId,
+                            referencedTable: $$WorkspacesTableReferences
+                                ._sshProfileIdTable(db),
+                            referencedColumn: $$WorkspacesTableReferences
+                                ._sshProfileIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
                   getPrefetchedDataCallback: (items) async {
                     return [
                       if (projectsRefs)
@@ -15014,6 +16604,7 @@ typedef $$WorkspacesTableProcessedTableManager =
       (WorkspaceRow, $$WorkspacesTableReferences),
       WorkspaceRow,
       PrefetchHooks Function({
+        bool sshProfileId,
         bool projectsRefs,
         bool conversationsRefs,
         bool workspaceCopiesRefs,
@@ -19169,6 +20760,10 @@ typedef $$McpServersTableCreateCompanionBuilder = McpServersCompanion Function({
   required String profileJson,
   Value<String> toolsJson,
   Value<String?> protocolVersion,
+  Value<String> resourcesJson,
+  Value<String> resourceTemplatesJson,
+  Value<String> promptsJson,
+  Value<String> capabilitiesJson,
   Value<int> rowid,
 });
 typedef $$McpServersTableUpdateCompanionBuilder = McpServersCompanion Function({
@@ -19176,6 +20771,10 @@ typedef $$McpServersTableUpdateCompanionBuilder = McpServersCompanion Function({
   Value<String> profileJson,
   Value<String> toolsJson,
   Value<String?> protocolVersion,
+  Value<String> resourcesJson,
+  Value<String> resourceTemplatesJson,
+  Value<String> promptsJson,
+  Value<String> capabilitiesJson,
   Value<int> rowid,
 });
 
@@ -19205,6 +20804,26 @@ class $$McpServersTableFilterComposer
 
   ColumnFilters<String> get protocolVersion => $composableBuilder(
     column: $table.protocolVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get resourcesJson => $composableBuilder(
+    column: $table.resourcesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get resourceTemplatesJson => $composableBuilder(
+    column: $table.resourceTemplatesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get promptsJson => $composableBuilder(
+    column: $table.promptsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get capabilitiesJson => $composableBuilder(
+    column: $table.capabilitiesJson,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -19237,6 +20856,26 @@ class $$McpServersTableOrderingComposer
     column: $table.protocolVersion,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get resourcesJson => $composableBuilder(
+    column: $table.resourcesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get resourceTemplatesJson => $composableBuilder(
+    column: $table.resourceTemplatesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get promptsJson => $composableBuilder(
+    column: $table.promptsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get capabilitiesJson => $composableBuilder(
+    column: $table.capabilitiesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$McpServersTableAnnotationComposer
@@ -19261,6 +20900,26 @@ class $$McpServersTableAnnotationComposer
 
   GeneratedColumn<String> get protocolVersion => $composableBuilder(
     column: $table.protocolVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get resourcesJson => $composableBuilder(
+    column: $table.resourcesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get resourceTemplatesJson => $composableBuilder(
+    column: $table.resourceTemplatesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get promptsJson => $composableBuilder(
+    column: $table.promptsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get capabilitiesJson => $composableBuilder(
+    column: $table.capabilitiesJson,
     builder: (column) => column,
   );
 }
@@ -19300,12 +20959,20 @@ class $$McpServersTableTableManager
                 Value<String> profileJson = const Value.absent(),
                 Value<String> toolsJson = const Value.absent(),
                 Value<String?> protocolVersion = const Value.absent(),
+                Value<String> resourcesJson = const Value.absent(),
+                Value<String> resourceTemplatesJson = const Value.absent(),
+                Value<String> promptsJson = const Value.absent(),
+                Value<String> capabilitiesJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => McpServersCompanion(
                 id: id,
                 profileJson: profileJson,
                 toolsJson: toolsJson,
                 protocolVersion: protocolVersion,
+                resourcesJson: resourcesJson,
+                resourceTemplatesJson: resourceTemplatesJson,
+                promptsJson: promptsJson,
+                capabilitiesJson: capabilitiesJson,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -19314,12 +20981,20 @@ class $$McpServersTableTableManager
                 required String profileJson,
                 Value<String> toolsJson = const Value.absent(),
                 Value<String?> protocolVersion = const Value.absent(),
+                Value<String> resourcesJson = const Value.absent(),
+                Value<String> resourceTemplatesJson = const Value.absent(),
+                Value<String> promptsJson = const Value.absent(),
+                Value<String> capabilitiesJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => McpServersCompanion.insert(
                 id: id,
                 profileJson: profileJson,
                 toolsJson: toolsJson,
                 protocolVersion: protocolVersion,
+                resourcesJson: resourcesJson,
+                resourceTemplatesJson: resourceTemplatesJson,
+                promptsJson: promptsJson,
+                capabilitiesJson: capabilitiesJson,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -23127,6 +24802,8 @@ class $AppDatabaseManager {
       $$ModelsTableTableManager(_db, _db.models);
   $$AssistantsTableTableManager get assistants =>
       $$AssistantsTableTableManager(_db, _db.assistants);
+  $$SshProfilesTableTableManager get sshProfiles =>
+      $$SshProfilesTableTableManager(_db, _db.sshProfiles);
   $$WorkspacesTableTableManager get workspaces =>
       $$WorkspacesTableTableManager(_db, _db.workspaces);
   $$ProjectsTableTableManager get projects =>

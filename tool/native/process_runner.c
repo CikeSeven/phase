@@ -97,14 +97,24 @@ static int mkdir_p_owned(
             char saved = buf[i];
             buf[i] = '\0';
             struct stat st;
-            if (lstat(buf, &st) != 0) {
+            if (lstat(buf, &st) == 0) {
+                if (!S_ISDIR(st.st_mode)) {
+                    buf[i] = saved;
+                    return -1;
+                }
+            } else {
                 if (mkdir(buf, 0755) == 0) {
                     if (has_app_uid) {
                         if (lchown(buf, app_uid, app_gid) != 0) {
                             /* Best-effort mountpoint ownership. */
                         }
                     }
-                } else if (errno != EEXIST) {
+                } else if (errno == EEXIST) {
+                    if (lstat(buf, &st) != 0 || !S_ISDIR(st.st_mode)) {
+                        buf[i] = saved;
+                        return -1;
+                    }
+                } else {
                     buf[i] = saved;
                     return -1;
                 }
@@ -206,20 +216,34 @@ static int load_chroot_spec(const char *path, struct chroot_spec *spec) {
                 spec->argv[0] = val;
                 break;
             case 'A':
-                if (spec->argc < MAX_CHROOT_ARGS + 1) {
-                    spec->argv[spec->argc++] = val;
+                if (spec->argc >= MAX_CHROOT_ARGS + 1) {
+                    fprintf(stderr, "phase-chroot: too many argv entries\n");
+                    free(spec->raw);
+                    spec->raw = NULL;
+                    return -1;
                 }
+                spec->argv[spec->argc++] = val;
                 break;
             case 'E':
-                if (spec->envc < MAX_CHROOT_ENV) {
-                    spec->envp[spec->envc++] = val;
+                if (spec->envc >= MAX_CHROOT_ENV) {
+                    fprintf(stderr, "phase-chroot: too many env entries\n");
+                    free(spec->raw);
+                    spec->raw = NULL;
+                    return -1;
                 }
+                spec->envp[spec->envc++] = val;
                 break;
             case 'M':
                 pending_host = val;
                 break;
             case 'G':
-                if (pending_host != NULL && spec->mountc < MAX_CHROOT_MOUNTS) {
+                if (pending_host != NULL) {
+                    if (spec->mountc >= MAX_CHROOT_MOUNTS) {
+                        fprintf(stderr, "phase-chroot: too many mount entries\n");
+                        free(spec->raw);
+                        spec->raw = NULL;
+                        return -1;
+                    }
                     spec->mounts[spec->mountc].host = pending_host;
                     spec->mounts[spec->mountc].guest = val;
                     spec->mountc++;
@@ -460,6 +484,64 @@ static void run_chroot_child(void *ctx) {
     exec_root_chroot(spec);
 }
 
+static volatile pid_t pty_child_pid;
+static void pty_forward_handler(int sig) {
+    pid_t target = pty_child_pid;
+    if (target > 0) {
+        kill(target, sig);
+    }
+}
+
+static int run_root_chroot_pty(const struct chroot_spec *spec) {
+    if (!spec->fix_owner_dir || !spec->has_app_uid) {
+        /* Direct exec preserves the inherited PTY session and controlling terminal. */
+        exec_root_chroot(spec);
+        return 127;
+    }
+
+    sigset_t block_mask, old_mask;
+    sigemptyset(&block_mask);
+    sigaddset(&block_mask, SIGTERM);
+    sigaddset(&block_mask, SIGHUP);
+    sigprocmask(SIG_BLOCK, &block_mask, &old_mask);
+
+    pid_t child = fork();
+    if (child < 0) {
+        sigprocmask(SIG_SETMASK, &old_mask, NULL);
+        fprintf(stderr, "phase-chroot: fork failed: %s\n", strerror(errno));
+        return 125;
+    }
+    if (child == 0) {
+        /* Restore inherited signal mask before exec; keep controlling PTY. */
+        sigprocmask(SIG_SETMASK, &old_mask, NULL);
+        exec_root_chroot(spec);
+        _exit(127);
+    }
+
+    pty_child_pid = child;
+    signal(SIGINT, SIG_IGN);
+    signal(SIGQUIT, SIG_IGN);
+    signal(SIGTSTP, SIG_IGN);
+    signal(SIGTTIN, SIG_IGN);
+    signal(SIGTTOU, SIG_IGN);
+    signal(SIGTERM, pty_forward_handler);
+    signal(SIGHUP, pty_forward_handler);
+    sigprocmask(SIG_SETMASK, &old_mask, NULL);
+
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    pty_child_pid = 0;
+
+    fix_owner_tree(spec->fix_owner_dir, spec->app_uid, spec->app_gid);
+    if (waited < 0) return 125;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     if (argc == 5 && strcmp(argv[1], "--fix-owner") == 0) {
         if (geteuid() != 0) return 126;
@@ -467,6 +549,18 @@ int main(int argc, char **argv) {
         gid_t gid = (gid_t)strtoul(argv[4], NULL, 10);
         fix_owner_tree(argv[2], uid, gid);
         return 0;
+    }
+
+    if (argc == 3 && strcmp(argv[1], "--root-chroot-pty") == 0) {
+        if (geteuid() != 0) {
+            fprintf(stderr, "phase-chroot: root privileges required\n");
+            return 126;
+        }
+        struct chroot_spec spec;
+        if (load_chroot_spec(argv[2], &spec) != 0) return 125;
+        int code = run_root_chroot_pty(&spec);
+        free(spec.raw);
+        return code;
     }
 
     if (argc == 4 && strcmp(argv[1], "--root-chroot") == 0) {

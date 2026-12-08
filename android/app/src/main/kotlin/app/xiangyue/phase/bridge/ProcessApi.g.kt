@@ -219,7 +219,8 @@ data class LinuxPlatformInfo (
   val rootDirectory: String,
   val abi: String,
   val available: Boolean,
-  val freeBytes: Long
+  val freeBytes: Long,
+  val ptyAvailable: Boolean
 )
  {
   companion object {
@@ -228,7 +229,8 @@ data class LinuxPlatformInfo (
       val abi = pigeonVar_list[1] as String
       val available = pigeonVar_list[2] as Boolean
       val freeBytes = pigeonVar_list[3] as Long
-      return LinuxPlatformInfo(rootDirectory, abi, available, freeBytes)
+      val ptyAvailable = pigeonVar_list[4] as Boolean
+      return LinuxPlatformInfo(rootDirectory, abi, available, freeBytes, ptyAvailable)
     }
   }
   fun toList(): List<Any?> {
@@ -237,6 +239,7 @@ data class LinuxPlatformInfo (
       abi,
       available,
       freeBytes,
+      ptyAvailable,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -247,7 +250,7 @@ data class LinuxPlatformInfo (
       return true
     }
     val other = other as LinuxPlatformInfo
-    return ProcessApiPigeonUtils.deepEquals(this.rootDirectory, other.rootDirectory) && ProcessApiPigeonUtils.deepEquals(this.abi, other.abi) && ProcessApiPigeonUtils.deepEquals(this.available, other.available) && ProcessApiPigeonUtils.deepEquals(this.freeBytes, other.freeBytes)
+    return ProcessApiPigeonUtils.deepEquals(this.rootDirectory, other.rootDirectory) && ProcessApiPigeonUtils.deepEquals(this.abi, other.abi) && ProcessApiPigeonUtils.deepEquals(this.available, other.available) && ProcessApiPigeonUtils.deepEquals(this.freeBytes, other.freeBytes) && ProcessApiPigeonUtils.deepEquals(this.ptyAvailable, other.ptyAvailable)
   }
 
   override fun hashCode(): Int {
@@ -256,10 +259,11 @@ data class LinuxPlatformInfo (
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.abi)
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.available)
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.freeBytes)
+    result = 31 * result + ProcessApiPigeonUtils.deepHash(this.ptyAvailable)
     return result
   }
   override fun toString(): String {
-    return "LinuxPlatformInfo(rootDirectory=$rootDirectory, abi=$abi, available=$available, freeBytes=$freeBytes)"
+    return "LinuxPlatformInfo(rootDirectory=$rootDirectory, abi=$abi, available=$available, freeBytes=$freeBytes, ptyAvailable=$ptyAvailable)"
   }
 }
 
@@ -285,7 +289,13 @@ data class LinuxProcessSpec (
   /** true 时向进程注入本机 `android-sh` 桥接地址与一次性 Token。 */
   val enableAndroidBridge: Boolean,
   /** Root chroot 退出后将属主归还应用 UID 的托管工作区宿主目录（可选）。 */
-  val fixOwnerDirectory: String? = null
+  val fixOwnerDirectory: String? = null,
+  /** true 时为进程分配 POSIX PTY，用于交互式终端会话。 */
+  val usePty: Boolean,
+  /** PTY 初始行数（1–500）。 */
+  val ptyRows: Long,
+  /** PTY 初始列数（1–500）。 */
+  val ptyColumns: Long
 )
  {
   companion object {
@@ -303,7 +313,10 @@ data class LinuxProcessSpec (
       val useRootChroot = pigeonVar_list[10] as Boolean
       val enableAndroidBridge = pigeonVar_list[11] as Boolean
       val fixOwnerDirectory = pigeonVar_list[12] as String?
-      return LinuxProcessSpec(ownerId, processId, rootfs, executable, argv, cwd, environment, timeoutMs, outputLimitBytes, bindMounts, useRootChroot, enableAndroidBridge, fixOwnerDirectory)
+      val usePty = pigeonVar_list[13] as Boolean
+      val ptyRows = pigeonVar_list[14] as Long
+      val ptyColumns = pigeonVar_list[15] as Long
+      return LinuxProcessSpec(ownerId, processId, rootfs, executable, argv, cwd, environment, timeoutMs, outputLimitBytes, bindMounts, useRootChroot, enableAndroidBridge, fixOwnerDirectory, usePty, ptyRows, ptyColumns)
     }
   }
   fun toList(): List<Any?> {
@@ -321,6 +334,9 @@ data class LinuxProcessSpec (
       useRootChroot,
       enableAndroidBridge,
       fixOwnerDirectory,
+      usePty,
+      ptyRows,
+      ptyColumns,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -331,7 +347,7 @@ data class LinuxProcessSpec (
       return true
     }
     val other = other as LinuxProcessSpec
-    return ProcessApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && ProcessApiPigeonUtils.deepEquals(this.processId, other.processId) && ProcessApiPigeonUtils.deepEquals(this.rootfs, other.rootfs) && ProcessApiPigeonUtils.deepEquals(this.executable, other.executable) && ProcessApiPigeonUtils.deepEquals(this.argv, other.argv) && ProcessApiPigeonUtils.deepEquals(this.cwd, other.cwd) && ProcessApiPigeonUtils.deepEquals(this.environment, other.environment) && ProcessApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs) && ProcessApiPigeonUtils.deepEquals(this.outputLimitBytes, other.outputLimitBytes) && ProcessApiPigeonUtils.deepEquals(this.bindMounts, other.bindMounts) && ProcessApiPigeonUtils.deepEquals(this.useRootChroot, other.useRootChroot) && ProcessApiPigeonUtils.deepEquals(this.enableAndroidBridge, other.enableAndroidBridge) && ProcessApiPigeonUtils.deepEquals(this.fixOwnerDirectory, other.fixOwnerDirectory)
+    return ProcessApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && ProcessApiPigeonUtils.deepEquals(this.processId, other.processId) && ProcessApiPigeonUtils.deepEquals(this.rootfs, other.rootfs) && ProcessApiPigeonUtils.deepEquals(this.executable, other.executable) && ProcessApiPigeonUtils.deepEquals(this.argv, other.argv) && ProcessApiPigeonUtils.deepEquals(this.cwd, other.cwd) && ProcessApiPigeonUtils.deepEquals(this.environment, other.environment) && ProcessApiPigeonUtils.deepEquals(this.timeoutMs, other.timeoutMs) && ProcessApiPigeonUtils.deepEquals(this.outputLimitBytes, other.outputLimitBytes) && ProcessApiPigeonUtils.deepEquals(this.bindMounts, other.bindMounts) && ProcessApiPigeonUtils.deepEquals(this.useRootChroot, other.useRootChroot) && ProcessApiPigeonUtils.deepEquals(this.enableAndroidBridge, other.enableAndroidBridge) && ProcessApiPigeonUtils.deepEquals(this.fixOwnerDirectory, other.fixOwnerDirectory) && ProcessApiPigeonUtils.deepEquals(this.usePty, other.usePty) && ProcessApiPigeonUtils.deepEquals(this.ptyRows, other.ptyRows) && ProcessApiPigeonUtils.deepEquals(this.ptyColumns, other.ptyColumns)
   }
 
   override fun hashCode(): Int {
@@ -349,10 +365,13 @@ data class LinuxProcessSpec (
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.useRootChroot)
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.enableAndroidBridge)
     result = 31 * result + ProcessApiPigeonUtils.deepHash(this.fixOwnerDirectory)
+    result = 31 * result + ProcessApiPigeonUtils.deepHash(this.usePty)
+    result = 31 * result + ProcessApiPigeonUtils.deepHash(this.ptyRows)
+    result = 31 * result + ProcessApiPigeonUtils.deepHash(this.ptyColumns)
     return result
   }
   override fun toString(): String {
-    return "LinuxProcessSpec(ownerId=$ownerId, processId=$processId, rootfs=$rootfs, executable=$executable, argv=$argv, cwd=$cwd, environment=$environment, timeoutMs=$timeoutMs, outputLimitBytes=$outputLimitBytes, bindMounts=$bindMounts, useRootChroot=$useRootChroot, enableAndroidBridge=$enableAndroidBridge, fixOwnerDirectory=$fixOwnerDirectory)"
+    return "LinuxProcessSpec(ownerId=$ownerId, processId=$processId, rootfs=$rootfs, executable=$executable, argv=$argv, cwd=$cwd, environment=$environment, timeoutMs=$timeoutMs, outputLimitBytes=$outputLimitBytes, bindMounts=$bindMounts, useRootChroot=$useRootChroot, enableAndroidBridge=$enableAndroidBridge, fixOwnerDirectory=$fixOwnerDirectory, usePty=$usePty, ptyRows=$ptyRows, ptyColumns=$ptyColumns)"
   }
 }
 
@@ -492,6 +511,7 @@ interface LinuxProcessHostApi {
   suspend fun writeStdin(ownerId: String, processId: String, bytes: ByteArray)
   suspend fun closeStdin(ownerId: String, processId: String)
   suspend fun cancel(ownerId: String, processId: String)
+  suspend fun resize(ownerId: String, processId: String, rows: Long, columns: Long)
   suspend fun fixRootfsOwnership()
 
   companion object {
@@ -653,6 +673,29 @@ interface LinuxProcessHostApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 api.cancel(ownerIdArg, processIdArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                ProcessApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.LinuxProcessHostApi.resize$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val ownerIdArg = args[0] as String
+            val processIdArg = args[1] as String
+            val rowsArg = args[2] as Long
+            val columnsArg = args[3] as Long
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.resize(ownerIdArg, processIdArg, rowsArg, columnsArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 ProcessApiPigeonUtils.wrapError(exception)

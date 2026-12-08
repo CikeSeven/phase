@@ -335,7 +335,6 @@ class _WorkspacePickerSheetState extends ConsumerState<WorkspacePickerSheet>
                   key: const ValueKey('workspace-custom-input'),
                   controller: _customController,
                   autocorrect: false,
-                  enableSuggestions: false,
                   style: QiaoyueTypography.mono(
                     fontSize: 13,
                     height: 18,

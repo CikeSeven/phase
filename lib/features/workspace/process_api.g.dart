@@ -119,6 +119,7 @@ class LinuxPlatformInfo {
     required this.abi,
     required this.available,
     required this.freeBytes,
+    this.ptyAvailable = false,
   });
 
   String rootDirectory;
@@ -129,8 +130,10 @@ class LinuxPlatformInfo {
 
   int freeBytes;
 
+  bool ptyAvailable;
+
   List<Object?> _toList() {
-    return <Object?>[rootDirectory, abi, available, freeBytes];
+    return <Object?>[rootDirectory, abi, available, freeBytes, ptyAvailable];
   }
 
   Object encode() {
@@ -144,6 +147,7 @@ class LinuxPlatformInfo {
       abi: result[1]! as String,
       available: result[2]! as bool,
       freeBytes: result[3]! as int,
+      ptyAvailable: result[4]! as bool,
     );
   }
 
@@ -159,7 +163,8 @@ class LinuxPlatformInfo {
     return _deepEquals(rootDirectory, other.rootDirectory) &&
         _deepEquals(abi, other.abi) &&
         _deepEquals(available, other.available) &&
-        _deepEquals(freeBytes, other.freeBytes);
+        _deepEquals(freeBytes, other.freeBytes) &&
+        _deepEquals(ptyAvailable, other.ptyAvailable);
   }
 
   @override
@@ -168,7 +173,7 @@ class LinuxPlatformInfo {
 
   @override
   String toString() {
-    return 'LinuxPlatformInfo(rootDirectory: $rootDirectory, abi: $abi, available: $available, freeBytes: $freeBytes)';
+    return 'LinuxPlatformInfo(rootDirectory: $rootDirectory, abi: $abi, available: $available, freeBytes: $freeBytes, ptyAvailable: $ptyAvailable)';
   }
 }
 
@@ -187,6 +192,9 @@ class LinuxProcessSpec {
     this.useRootChroot = false,
     this.enableAndroidBridge = false,
     this.fixOwnerDirectory,
+    this.usePty = false,
+    this.ptyRows = 24,
+    this.ptyColumns = 80,
   });
 
   String ownerId;
@@ -221,6 +229,15 @@ class LinuxProcessSpec {
   /// Root chroot 退出后将属主归还应用 UID 的托管工作区宿主目录（可选）。
   String? fixOwnerDirectory;
 
+  /// true 时为进程分配 POSIX PTY，用于交互式终端会话。
+  bool usePty;
+
+  /// PTY 初始行数（1–500）。
+  int ptyRows;
+
+  /// PTY 初始列数（1–500）。
+  int ptyColumns;
+
   List<Object?> _toList() {
     return <Object?>[
       ownerId,
@@ -236,6 +253,9 @@ class LinuxProcessSpec {
       useRootChroot,
       enableAndroidBridge,
       fixOwnerDirectory,
+      usePty,
+      ptyRows,
+      ptyColumns,
     ];
   }
 
@@ -259,6 +279,9 @@ class LinuxProcessSpec {
       useRootChroot: result[10]! as bool,
       enableAndroidBridge: result[11]! as bool,
       fixOwnerDirectory: result[12] as String?,
+      usePty: result[13]! as bool,
+      ptyRows: result[14]! as int,
+      ptyColumns: result[15]! as int,
     );
   }
 
@@ -283,7 +306,10 @@ class LinuxProcessSpec {
         _deepEquals(bindMounts, other.bindMounts) &&
         _deepEquals(useRootChroot, other.useRootChroot) &&
         _deepEquals(enableAndroidBridge, other.enableAndroidBridge) &&
-        _deepEquals(fixOwnerDirectory, other.fixOwnerDirectory);
+        _deepEquals(fixOwnerDirectory, other.fixOwnerDirectory) &&
+        _deepEquals(usePty, other.usePty) &&
+        _deepEquals(ptyRows, other.ptyRows) &&
+        _deepEquals(ptyColumns, other.ptyColumns);
   }
 
   @override
@@ -292,7 +318,7 @@ class LinuxProcessSpec {
 
   @override
   String toString() {
-    return 'LinuxProcessSpec(ownerId: $ownerId, processId: $processId, rootfs: $rootfs, executable: $executable, argv: $argv, cwd: $cwd, environment: $environment, timeoutMs: $timeoutMs, outputLimitBytes: $outputLimitBytes, bindMounts: $bindMounts, useRootChroot: $useRootChroot, enableAndroidBridge: $enableAndroidBridge, fixOwnerDirectory: $fixOwnerDirectory)';
+    return 'LinuxProcessSpec(ownerId: $ownerId, processId: $processId, rootfs: $rootfs, executable: $executable, argv: $argv, cwd: $cwd, environment: $environment, timeoutMs: $timeoutMs, outputLimitBytes: $outputLimitBytes, bindMounts: $bindMounts, useRootChroot: $useRootChroot, enableAndroidBridge: $enableAndroidBridge, fixOwnerDirectory: $fixOwnerDirectory, usePty: $usePty, ptyRows: $ptyRows, ptyColumns: $ptyColumns)';
   }
 }
 
@@ -614,6 +640,31 @@ class LinuxProcessHostApi {
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
       <Object?>[ownerId, processId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> resize(
+    String ownerId,
+    String processId,
+    int rows,
+    int columns,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.LinuxProcessHostApi.resize$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[ownerId, processId, rows, columns],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 

@@ -67,6 +67,8 @@ dependencies:
   yaml: ^3.1.4
   html: ^0.15.6
   url_launcher: ^6.3.2
+  xterm2: ^5.6.0
+  dartssh2: ^4.3.0
 
 dev_dependencies:
   flutter_test:

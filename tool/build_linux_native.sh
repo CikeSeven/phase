@@ -16,8 +16,8 @@ llvm="$ndk_dir/toolchains/llvm/prebuilt/$ndk_host/bin"
 cc=("$llvm/clang" --target=aarch64-linux-android24)
 printf -v make_cc '%q ' "${cc[@]}"
 # Versioned source archives and local build inputs determine the cache key.
-fingerprint=$(cat tool/build_linux_native.sh tool/native/talloc_replace.h tool/native/process_runner.c "$ndk_dir/source.properties" | sha256sum | cut -d ' ' -f1)
-if [[ -f "$output/stamp" && "$(cat "$output/stamp")" == "$fingerprint" && -f "$jni_dir/libphase_proot.so" && -f "$jni_dir/libphase_loader.so" && -f "$jni_dir/libphase_talloc.so" && -f "$jni_dir/libphase_exec.so" ]]; then exit 0; fi
+fingerprint=$(cat tool/build_linux_native.sh tool/native/talloc_replace.h tool/native/process_runner.c tool/native/pty_bridge.c "$ndk_dir/source.properties" | sha256sum | cut -d ' ' -f1)
+if [[ -f "$output/stamp" && "$(cat "$output/stamp")" == "$fingerprint" && -f "$jni_dir/libphase_proot.so" && -f "$jni_dir/libphase_loader.so" && -f "$jni_dir/libphase_talloc.so" && -f "$jni_dir/libphase_exec.so" && -f "$jni_dir/libphase_pty.so" ]]; then exit 0; fi
 mkdir -p "$source_dir"
 mkdir -p "$jni_dir"
 # Remove only the obsolete generated command runner from earlier builds.
@@ -48,5 +48,6 @@ make -C "$source_dir/proot-5.1.107.92/src" -j4 \
 cp "$source_dir/proot-5.1.107.92/src/proot" "$jni_dir/libphase_proot.so"
 cp "$source_dir/proot-5.1.107.92/src/loader/loader" "$jni_dir/libphase_loader.so"
 "${cc[@]}" -O2 -Wall -Wextra -Werror tool/native/process_runner.c -Wl,-z,max-page-size=16384 -o "$jni_dir/libphase_exec.so"
+"${cc[@]}" -O2 -Wall -Wextra -Werror -fPIC -shared tool/native/pty_bridge.c -Wl,-soname,libphase_pty.so,-z,max-page-size=16384 -o "$jni_dir/libphase_pty.so"
 "$llvm/llvm-strip" "$jni_dir/"*.so
 printf '%s' "$fingerprint" > "$output/stamp"

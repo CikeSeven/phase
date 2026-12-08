@@ -862,6 +862,7 @@ class ChatRunDriver implements AgentLoopHost {
         runId: context.runId,
         toolCallId: context.toolCallId,
         prompt: prompt,
+        conversationId: context.conversationId,
       ),
       cancellation,
     );

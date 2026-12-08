@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import app.xiangyue.phase.bridge.process.*
@@ -11,6 +12,9 @@ import app.xiangyue.phase.commands.AndroidShellBridgeServer
 import app.xiangyue.phase.execution.ExecutionService
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -250,7 +254,8 @@ class LinuxProcessHost(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val owners = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val tasks = ConcurrentHashMap<String, Running>()
-    private val seen = ConcurrentHashMap.newKeySet<String>()
+    private val seenLock = Any()
+    private val seen = LinkedHashSet<String>()
     private var service: ExecutionService? = null
     private val root = File(context.noBackupFilesDir, "linux").canonicalFile.apply { mkdirs() }
     private val sharedExchangeDir =
@@ -269,6 +274,7 @@ class LinuxProcessHost(
             File(nativeDir, "libphase_proot.so").canExecute() &&
             File(nativeDir, "libphase_loader.so").canExecute(),
         root.usableSpace,
+        PtyNative.isAvailable,
     )
 
     override suspend fun setModes(paths: List<String>, modes: List<Long>) = withContext(Dispatchers.IO) {
@@ -354,34 +360,83 @@ class LinuxProcessHost(
         withContext(Dispatchers.Main) { service?.finishProcess(ownerId) }
     }
 
+    private fun isAllowedAppShellCwd(path: String): Boolean {
+        if (path == "/") return true
+        val dir = runCatching { File(path).canonicalFile }.getOrNull() ?: return false
+        if (!dir.isDirectory) return false
+        val allowedRoots = listOf(
+            root.canonicalPath,
+            context.filesDir.canonicalPath,
+            sharedExchangeDir.canonicalPath,
+        )
+        return allowedRoots.any { base ->
+            dir.path == base || dir.path.startsWith(base + File.separator)
+        }
+    }
+
     override suspend fun start(spec: LinuxProcessSpec) {
         require(idPattern.matches(spec.ownerId) && owners[spec.ownerId]?.isCompleted == true && idPattern.matches(spec.processId))
-        require(platformInfo().available)
-        // Only the fixed Ubuntu root or an installer staging root can execute.
-        val rootfs = UbuntuFilesystemLayout.managedRootfs(root, spec.rootfs)
+        val appShellPty = spec.usePty && spec.rootfs.isEmpty()
+        if (spec.usePty) {
+            require(PtyNative.isAvailable) { "ptyUnavailable" }
+            require(spec.ptyRows in 1..500 && spec.ptyColumns in 1..500)
+        }
+        val rootfs: File? = if (appShellPty) {
+            require(spec.executable == "/system/bin/sh")
+            require(isAllowedAppShellCwd(spec.cwd))
+            null
+        } else {
+            require(platformInfo().available)
+            // Only the fixed Ubuntu root or an installer staging root can execute.
+            UbuntuFilesystemLayout.managedRootfs(root, spec.rootfs)
+        }
         require(spec.executable.startsWith("/") && spec.executable.length <= 4096 && !spec.executable.contains('\u0000'))
         require(spec.cwd.startsWith("/") && spec.cwd.length <= 4096 && !spec.cwd.contains('\u0000'))
-        require(spec.timeoutMs == null || spec.timeoutMs!! >= 1)
-        require(spec.outputLimitBytes == null || spec.outputLimitBytes!! in 1..(64L * 1024 * 1024))
+        require(spec.timeoutMs == null || spec.timeoutMs >= 1)
+        require(spec.outputLimitBytes == null || spec.outputLimitBytes in 1..(64L * 1024 * 1024))
         require(spec.argv.size <= 128 && spec.argv.sumOf { it.length } <= 131072 && spec.argv.none { it.contains('\u0000') })
         require(spec.environment.size <= 64 && spec.environment.all { (key, value) -> key.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) && !value.contains('\u0000') && value.length <= 32768 })
         require(spec.bindMounts.size <= 32 && spec.bindMounts.all { isValidStorageMount(it) })
-        val fixOwnerDir = spec.fixOwnerDirectory?.let { raw ->
-            val file = File(raw).canonicalFile
-            val sessionsBase = UbuntuFilesystemLayout.sessions(root).canonicalPath + File.separator
-            val projectsBase = UbuntuFilesystemLayout.projects(root).canonicalPath + File.separator
-            require(
-                file.isDirectory &&
-                    (file.path.startsWith(sessionsBase) || file.path.startsWith(projectsBase)),
-            )
-            file.path
+        val fixOwnerDir = if (appShellPty) {
+            null
+        } else {
+            spec.fixOwnerDirectory?.let { raw ->
+                val file = File(raw).canonicalFile
+                val sessionsBase = UbuntuFilesystemLayout.sessions(root).canonicalPath + File.separator
+                val projectsBase = UbuntuFilesystemLayout.projects(root).canonicalPath + File.separator
+                require(
+                    file.isDirectory &&
+                        (file.path.startsWith(sessionsBase) || file.path.startsWith(projectsBase)),
+                )
+                file.path
+            }
         }
-        require(seen.add(spec.processId)) { "processIdAlreadyUsed" }
-        val useRootChroot = spec.useRootChroot && isRootEnabled()
+        val registered = synchronized(seenLock) {
+            if (seen.contains(spec.processId)) {
+                false
+            } else {
+                if (seen.size >= 4096) {
+                    val oldest = seen.iterator()
+                    if (oldest.hasNext()) {
+                        oldest.next()
+                        oldest.remove()
+                    }
+                }
+                seen.add(spec.processId)
+                true
+            }
+        }
+        require(registered) { "processIdAlreadyUsed" }
+        val useRootChroot = !appShellPty && spec.useRootChroot && isRootEnabled()
         val running = Running(spec, rootfs, useRootChroot, fixOwnerDir)
         tasks[spec.processId] = running
         scope.launch { running.run() }
-        withTimeout(10000) { running.awaitStarted() }
+        try {
+            withTimeout(10000) { running.awaitStarted() }
+        } catch (t: Throwable) {
+            running.terminate(cancelled = true)
+            throw t
+        }
     }
 
     private fun owned(owner: String, id: String): Running =
@@ -405,30 +460,97 @@ class LinuxProcessHost(
         running.done.await()
     }
 
+    override suspend fun resize(ownerId: String, processId: String, rows: Long, columns: Long) {
+        require(rows in 1..500 && columns in 1..500)
+        owned(ownerId, processId).resize(rows.toInt(), columns.toInt())
+    }
+
+    private fun resolveContainedDirectory(
+        rootfs: File,
+        relativeSegments: List<String>,
+        createMissing: Boolean,
+    ): File? {
+        val canonicalRoot = rootfs.canonicalFile
+        val rootPrefix = canonicalRoot.path + File.separator
+        var current = canonicalRoot
+        for (segment in relativeSegments) {
+            val next = File(current, segment)
+            val stat = runCatching { Os.lstat(next.path) }.getOrNull()
+            if (stat != null) {
+                if (!OsConstants.S_ISDIR(stat.st_mode)) return null
+            } else if (createMissing) {
+                if (!next.mkdir() && !next.isDirectory) return null
+                val createdStat = runCatching { Os.lstat(next.path) }.getOrNull() ?: return null
+                if (!OsConstants.S_ISDIR(createdStat.st_mode)) return null
+            } else {
+                return null
+            }
+            if (!next.canonicalPath.startsWith(rootPrefix)) return null
+            current = next
+        }
+        return current
+    }
+
+    private fun writeContainedHelper(
+        rootfs: File,
+        directory: File,
+        fileName: String,
+        content: String,
+        mode: Int? = null,
+    ) {
+        val rootPrefix = rootfs.canonicalPath + File.separator
+        if (!directory.canonicalPath.startsWith(rootPrefix)) return
+        val target = File(directory, fileName)
+        val stat = runCatching { Os.lstat(target.path) }.getOrNull()
+        if (stat != null) {
+            if (OsConstants.S_ISLNK(stat.st_mode)) {
+                if (!target.delete()) return
+            } else if (!OsConstants.S_ISREG(stat.st_mode)) {
+                return
+            }
+        }
+        val current = if (target.isFile) runCatching { target.readText() }.getOrNull() else null
+        if (current != content) {
+            target.writeText(content)
+        }
+        if (mode != null) {
+            Os.chmod(target.path, mode)
+        }
+    }
+
     private fun prepareGuestHelpers(rootfs: File, enableBridge: Boolean, useRootChroot: Boolean) {
         if (enableBridge) {
             runCatching {
-                val binDir = File(rootfs, "usr/local/bin")
-                if (binDir.isDirectory || binDir.mkdirs()) {
-                    val scriptFile = File(binDir, "android-sh")
-                    val current = if (scriptFile.isFile) runCatching { scriptFile.readText() }.getOrNull() else null
-                    if (current != ANDROID_SH_SCRIPT) {
-                        scriptFile.writeText(ANDROID_SH_SCRIPT)
-                    }
-                    Os.chmod(scriptFile.path, 493) // 0755
+                val binDir = resolveContainedDirectory(
+                    rootfs,
+                    listOf("usr", "local", "bin"),
+                    createMissing = true,
+                )
+                if (binDir != null) {
+                    writeContainedHelper(
+                        rootfs = rootfs,
+                        directory = binDir,
+                        fileName = "android-sh",
+                        content = ANDROID_SH_SCRIPT,
+                        mode = 493, // 0755
+                    )
                 }
             }
         }
         if (useRootChroot) {
             runCatching {
-                val aptConfDir = File(rootfs, "etc/apt/apt.conf.d")
-                if (aptConfDir.isDirectory) {
-                    val conf = File(aptConfDir, "99phase-chroot")
-                    val content = "APT::Sandbox::User \"root\";\n"
-                    val current = if (conf.isFile) runCatching { conf.readText() }.getOrNull() else null
-                    if (current != content) {
-                        conf.writeText(content)
-                    }
+                val aptConfDir = resolveContainedDirectory(
+                    rootfs,
+                    listOf("etc", "apt", "apt.conf.d"),
+                    createMissing = false,
+                )
+                if (aptConfDir != null) {
+                    writeContainedHelper(
+                        rootfs = rootfs,
+                        directory = aptConfDir,
+                        fileName = "99phase-chroot",
+                        content = "APT::Sandbox::User \"root\";\n",
+                    )
                 }
             }
         }
@@ -472,7 +594,7 @@ class LinuxProcessHost(
 
     private inner class Running(
         val spec: LinuxProcessSpec,
-        val rootfs: File,
+        val rootfs: File?,
         val useRootChroot: Boolean,
         val fixOwnerDir: String?,
     ) {
@@ -480,18 +602,45 @@ class LinuxProcessHost(
         private val inputMutex = Mutex()
         private val eventMutex = Mutex()
         private val started = CompletableDeferred<Unit>()
+        private val ptyFdLock = Any()
         @Volatile private var process: Process? = null
+        @Volatile private var ptyFd: ParcelFileDescriptor? = null
+        @Volatile private var ptyOut: FileOutputStream? = null
         @Volatile private var pid = 0
         @Volatile private var cancelled = false
         @Volatile private var timedOut = false
         @Volatile private var limited = false
         @Volatile private var terminating = false
+        @Volatile private var reaped = false
         private var sequence = 0L
         private var received = 0L
         private val outputLimit = spec.outputLimitBytes ?: Long.MAX_VALUE
         private var error: String? = null
         private val resultFile = File(File(root, "processes").apply { mkdirs() }, spec.processId)
         private val temporary = File(resultFile.parentFile, "tmp-${spec.processId}").apply { mkdirs() }
+
+        private fun closePtyMaster() {
+            val fdToClose: ParcelFileDescriptor?
+            val outToClose: FileOutputStream?
+            synchronized(ptyFdLock) {
+                fdToClose = ptyFd
+                outToClose = ptyOut
+                ptyFd = null
+                ptyOut = null
+            }
+            try { outToClose?.close() } catch (_: Exception) { }
+            try { fdToClose?.close() } catch (_: Exception) { }
+        }
+
+        fun resize(rows: Int, cols: Int) {
+            if (!spec.usePty) return
+            synchronized(ptyFdLock) {
+                val fd = ptyFd?.fd ?: -1
+                if (fd >= 0) {
+                    PtyNative.setWindowSize(fd, rows, cols)
+                }
+            }
+        }
 
         fun terminate(cancelled: Boolean = false, timeout: Boolean = false) {
             val targetPid: Int
@@ -502,14 +651,42 @@ class LinuxProcessHost(
                 targetPid = pid
             }
             bridgeServer?.cancelForParent(spec.processId)
-            if (targetPid > 0) {
+            if (spec.usePty) {
+                if (targetPid > 0 && !reaped) {
+                    PtyNative.killProcessGroup(targetPid, OsConstants.SIGHUP)
+                    PtyNative.killProcessGroup(targetPid, OsConstants.SIGTERM)
+                    scope.launch(Dispatchers.IO) {
+                        if (useRootChroot && !reaped) {
+                            runCatching {
+                                ProcessBuilder("su", "-c", "kill -HUP -$targetPid 2>/dev/null; kill -TERM -$targetPid 2>/dev/null; kill -TERM $targetPid 2>/dev/null").start().waitFor()
+                            }
+                        }
+                        delay(1_000)
+                        if (!reaped && !done.isCompleted) {
+                            PtyNative.killProcessGroup(targetPid, OsConstants.SIGKILL)
+                            if (useRootChroot && !reaped) {
+                                runCatching {
+                                    ProcessBuilder("su", "-c", "kill -KILL -$targetPid 2>/dev/null; kill -KILL $targetPid 2>/dev/null").start().waitFor()
+                                }
+                            }
+                            closePtyMaster()
+                        }
+                    }
+                } else {
+                    closePtyMaster()
+                }
+                return
+            }
+            if (targetPid > 0 && !reaped) {
                 if (useRootChroot) {
                     scope.launch(Dispatchers.IO) {
-                        runCatching {
-                            ProcessBuilder("su", "-c", "kill -TERM $targetPid").start().waitFor()
+                        if (!reaped) {
+                            runCatching {
+                                ProcessBuilder("su", "-c", "kill -TERM $targetPid").start().waitFor()
+                            }
                         }
                         delay(1_200)
-                        if (!done.isCompleted) {
+                        if (!reaped && !done.isCompleted) {
                             runCatching {
                                 ProcessBuilder("su", "-c", "kill -KILL $targetPid").start().waitFor()
                             }
@@ -522,7 +699,7 @@ class LinuxProcessHost(
                     } catch (_: Exception) {
                     }
                 }
-            } else if (useRootChroot) {
+            } else if (useRootChroot && !reaped) {
                 runCatching { process?.destroyForcibly() }
             }
             // The supervisor sends TERM, then KILL, and reaps the entire group.
@@ -537,8 +714,14 @@ class LinuxProcessHost(
             inputMutex.withLock {
                 check(!terminating && !done.isCompleted)
                 withContext(Dispatchers.IO) {
-                    process!!.outputStream.write(bytes)
-                    process!!.outputStream.flush()
+                    if (spec.usePty) {
+                        val out = ptyOut ?: throw IllegalStateException("processUnavailable")
+                        out.write(bytes)
+                        out.flush()
+                    } else {
+                        process!!.outputStream.write(bytes)
+                        process!!.outputStream.flush()
+                    }
                 }
             }
         }
@@ -546,7 +729,19 @@ class LinuxProcessHost(
         suspend fun closeInput() {
             started.await()
             inputMutex.withLock {
-                withContext(Dispatchers.IO) { process!!.outputStream.close() }
+                withContext(Dispatchers.IO) {
+                    if (spec.usePty) {
+                        // Send EOT (Ctrl-D) rather than closing the master PTY fd, which would drop output.
+                        ptyOut?.let { out ->
+                            runCatching {
+                                out.write(0x04)
+                                out.flush()
+                            }
+                        }
+                    } else {
+                        process!!.outputStream.close()
+                    }
+                }
             }
         }
 
@@ -574,27 +769,269 @@ class LinuxProcessHost(
         }
 
         suspend fun pump(input: java.io.InputStream, kind: LinuxEventKind) {
+            val pending = ByteArrayOutputStream(32768)
             try {
                 val buffer = ByteArray(16384)
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    val accepted = synchronized(this) {
-                        val size = minOf(count.toLong(), (outputLimit - received).coerceAtLeast(0)).toInt()
-                        received += size
-                        if (size < count || received == outputLimit) limited = true
-                        size
+                    var chunk = count
+                    while (chunk > 0) {
+                        val accepted = synchronized(this) {
+                            val size = minOf(chunk.toLong(), (outputLimit - received).coerceAtLeast(0)).toInt()
+                            received += size
+                            if (size < chunk || received == outputLimit) limited = true
+                            size
+                        }
+                        if (accepted > 0) pending.write(buffer, 0, accepted)
+                        if (limited || pending.size() >= 32768) break
+                        val avail = runCatching { input.available() }.getOrDefault(0)
+                        if (avail <= 0) break
+                        val toRead = minOf(buffer.size, 32768 - pending.size(), avail)
+                        if (toRead <= 0) break
+                        chunk = input.read(buffer, 0, toRead)
                     }
-                    if (accepted > 0) emit(kind, buffer.copyOf(accepted))
-                    if (limited) terminate()
+                    if (pending.size() > 0) {
+                        emit(kind, pending.toByteArray())
+                        pending.reset()
+                    }
+                    if (limited) {
+                        terminate()
+                        break
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
+                if (pending.size() > 0) {
+                    runCatching { emit(kind, pending.toByteArray()) }
+                    pending.reset()
+                }
                 error = "outputReadFailed"
                 terminate()
             }
         }
 
+        suspend fun pumpPty(input: FileInputStream) {
+            val buffer = ByteArray(8192)
+            val pending = ByteArrayOutputStream(32768)
+            try {
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) {
+                        pending.write(buffer, 0, count)
+                        // Drain immediately buffered PTY bytes up to 32 KiB without delaying interactive echo.
+                        while (pending.size() < 32768) {
+                            val avail = runCatching { input.available() }.getOrDefault(0)
+                            if (avail <= 0) break
+                            val nextRead = input.read(buffer, 0, minOf(buffer.size, 32768 - pending.size(), avail))
+                            if (nextRead <= 0) break
+                            pending.write(buffer, 0, nextRead)
+                        }
+                        emit(LinuxEventKind.STDOUT, pending.toByteArray())
+                        pending.reset()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                if (pending.size() > 0) {
+                    runCatching { emit(LinuxEventKind.STDOUT, pending.toByteArray()) }
+                    pending.reset()
+                }
+                // On Linux/Android, closing the slave PTY triggers EIO on master reads.
+            } catch (_: Exception) {
+                if (pending.size() > 0) {
+                    runCatching { emit(LinuxEventKind.STDOUT, pending.toByteArray()) }
+                    pending.reset()
+                }
+                if (!terminating) {
+                    error = "outputReadFailed"
+                    terminate()
+                }
+            }
+        }
+
+        private suspend fun runPty() {
+            var timeout: Job? = null
+            var exitCode: Long? = null
+            var signal: Long? = null
+            try {
+                if (terminating) return
+                sharedExchangeDir.mkdirs()
+                val ptyCmd: String
+                val hostCwd: String
+                val ptyArgs: List<String>
+                val hostEnv: Map<String, String>
+                val managedRootfs = rootfs
+                if (managedRootfs == null) {
+                    ptyCmd = "/system/bin/sh"
+                    hostCwd = spec.cwd
+                    ptyArgs = listOf("/system/bin/sh") + spec.argv
+                    hostEnv = LinkedHashMap<String, String>().apply {
+                        put("TERM", "xterm-256color")
+                        put("COLORTERM", "truecolor")
+                        put("HOME", sharedExchangeDir.path)
+                        put("PATH", "/system/bin:/system/xbin:/vendor/bin")
+                        put("TMPDIR", temporary.path)
+                        putAll(spec.environment)
+                    }
+                } else {
+                    prepareGuestHelpers(
+                        rootfs = managedRootfs,
+                        enableBridge = spec.enableAndroidBridge && bridgeServer != null,
+                        useRootChroot = useRootChroot,
+                    )
+                    val extraEnv = LinkedHashMap<String, String>().apply {
+                        put("TERM", "xterm-256color")
+                        put("COLORTERM", "truecolor")
+                        put("PHASE_SHARED", sharedExchangeDir.path)
+                        put("PHASE_SDCARD", sharedStorageRoot)
+                        put("PHASE_CWD", spec.cwd)
+                        put("PHASE_LINUX_BACKEND", if (useRootChroot) "root" else "proot")
+                        if (spec.enableAndroidBridge && bridgeServer != null) {
+                            val endpoint = bridgeServer.ensureStarted()
+                            put("PHASE_ANDROID_BRIDGE_URL", endpoint.url)
+                            put("PHASE_ANDROID_BRIDGE_TOKEN", endpoint.token)
+                            put("PHASE_PARENT_PROCESS_ID", spec.processId)
+                        }
+                    }
+                    val mountPairs = resolveBindMountPairs(
+                        bindMounts = spec.bindMounts,
+                        sharedStorageRoot = sharedStorageRoot,
+                        sharedExchangeDir = sharedExchangeDir,
+                    )
+                    val mergedEnv = LinkedHashMap<String, String>().apply {
+                        put("HOME", "/root")
+                        put("PATH", DEFAULT_PATH)
+                        put("LANG", "C.UTF-8")
+                        put("TMPDIR", "/tmp")
+                        putAll(extraEnv)
+                        putAll(spec.environment)
+                    }
+                    if (useRootChroot) {
+                        val specFile = File(temporary, "chroot.spec")
+                        writeChrootSpecFile(
+                            file = specFile,
+                            rootfs = managedRootfs,
+                            spec = spec,
+                            mountPairs = mountPairs,
+                            mergedEnv = mergedEnv,
+                            fixOwnerDir = fixOwnerDir,
+                        )
+                        val execBin = File(nativeDir, "libphase_exec.so").path
+                        val suCommand = "exec ${shellQuote(execBin)} --root-chroot-pty ${shellQuote(specFile.path)}"
+                        ptyCmd = "/system/bin/sh"
+                        hostCwd = managedRootfs.path
+                        ptyArgs = listOf("/system/bin/sh", "-c", "exec su -c ${shellQuote(suCommand)}")
+                        hostEnv = mapOf(
+                            "PATH" to "/sbin:/system/sbin:/system/bin:/system/xbin:/su/bin:/debug_ramdisk:/vendor/bin",
+                            "TERM" to (mergedEnv["TERM"] ?: "xterm-256color"),
+                        )
+                    } else {
+                        val prootBin = File(nativeDir, "libphase_proot.so").path
+                        val mounts = mountPairs.flatMap { (host, guest) -> listOf("-b", "$host:$guest") }
+                        ptyCmd = prootBin
+                        hostCwd = managedRootfs.path
+                        ptyArgs = listOf(
+                            prootBin,
+                            "--kill-on-exit",
+                            "--link2symlink",
+                            "-0",
+                            "-r",
+                            managedRootfs.path,
+                            "-b",
+                            "/dev",
+                            "-b",
+                            "/proc",
+                        ) + mounts + listOf(
+                            "-w",
+                            spec.cwd,
+                            "/usr/bin/env",
+                            "-i",
+                            "-C",
+                            spec.cwd,
+                        ) + mergedEnv.map { (k, v) -> "$k=$v" } + listOf(spec.executable) + spec.argv
+                        hostEnv = mapOf(
+                            "PROOT_LOADER" to File(nativeDir, "libphase_loader.so").path,
+                            "PROOT_NO_SECCOMP" to "1",
+                            "LD_LIBRARY_PATH" to nativeDir.path,
+                            "TMPDIR" to temporary.path,
+                            "PROOT_TMP_DIR" to temporary.path,
+                        )
+                    }
+                }
+
+                val pty = withContext(Dispatchers.IO) {
+                    PtyNative.createSubprocess(
+                        cmd = ptyCmd,
+                        cwd = hostCwd,
+                        args = ptyArgs,
+                        env = hostEnv,
+                        rows = spec.ptyRows.toInt(),
+                        cols = spec.ptyColumns.toInt(),
+                    )
+                }
+                val masterInput: FileInputStream
+                synchronized(ptyFdLock) {
+                    ptyFd = pty.masterFd
+                    ptyOut = FileOutputStream(pty.masterFd.fileDescriptor)
+                    masterInput = FileInputStream(pty.masterFd.fileDescriptor)
+                }
+                synchronized(this) {
+                    pid = pty.pid
+                    if (terminating) terminate()
+                }
+                timeout = spec.timeoutMs?.let { milliseconds ->
+                    scope.launch {
+                        delay(milliseconds)
+                        terminate(timeout = true)
+                    }
+                }
+                started.complete(Unit)
+                emit(LinuxEventKind.STARTED)
+                coroutineScope {
+                    val pumpJob = launch(Dispatchers.IO) { pumpPty(masterInput) }
+                    val waitResult = withContext(Dispatchers.IO) { PtyNative.waitFor(pty.pid) }
+                    reaped = true
+                    if (waitResult >= 0) {
+                        exitCode = waitResult.toLong()
+                    } else if (waitResult != Int.MIN_VALUE) {
+                        signal = (-waitResult).toLong()
+                    }
+                    // Allow trailing PTY buffer bytes to drain, then close master if a detached grandchild held slave open.
+                    withTimeoutOrNull(1_200) { pumpJob.join() }
+                    closePtyMaster()
+                    pumpJob.cancel()
+                }
+            } catch (_: Exception) {
+                error = "processFailed"
+                terminate()
+                val targetPid = pid
+                if (targetPid > 0 && !reaped) {
+                    withContext(Dispatchers.IO) { PtyNative.waitFor(targetPid) }
+                    reaped = true
+                }
+            } finally {
+                timeout?.cancel()
+                bridgeServer?.cancelForParent(spec.processId)
+                started.completeExceptionally(IllegalStateException("processExited"))
+                closePtyMaster()
+                resultFile.delete()
+                temporary.deleteRecursively()
+                try { emit(LinuxEventKind.EXITED, code = exitCode, signal = signal) } catch (_: Exception) { }
+                tasks.remove(spec.processId, this)
+                done.complete(Unit)
+            }
+        }
+
         suspend fun run() {
+            if (spec.usePty) {
+                runPty()
+                return
+            }
+            val managedRootfs = rootfs ?: return
             var timeout: Job? = null
             var exitCode: Long? = null
             var signal: Long? = null
@@ -602,7 +1039,7 @@ class LinuxProcessHost(
                 if (terminating) return
                 sharedExchangeDir.mkdirs()
                 prepareGuestHelpers(
-                    rootfs = rootfs,
+                    rootfs = managedRootfs,
                     enableBridge = spec.enableAndroidBridge && bridgeServer != null,
                     useRootChroot = useRootChroot,
                 )
@@ -635,7 +1072,7 @@ class LinuxProcessHost(
                     val specFile = File(temporary, "chroot.spec")
                     writeChrootSpecFile(
                         file = specFile,
-                        rootfs = rootfs,
+                        rootfs = managedRootfs,
                         spec = spec,
                         mountPairs = mountPairs,
                         mergedEnv = mergedEnv,
@@ -648,12 +1085,12 @@ class LinuxProcessHost(
                     val args = commandArguments(
                         nativeDir = nativeDir,
                         resultFile = resultFile,
-                        rootfs = rootfs,
+                        rootfs = managedRootfs,
                         spec = spec,
                         extraEnvironment = extraEnv,
                         mountPairs = mountPairs,
                     )
-                    val builder = ProcessBuilder(args).directory(rootfs)
+                    val builder = ProcessBuilder(args).directory(managedRootfs)
                     builder.environment().apply {
                         clear()
                         put("PROOT_LOADER", File(nativeDir, "libphase_loader.so").path)
@@ -685,10 +1122,15 @@ class LinuxProcessHost(
                     val out = launch(Dispatchers.IO) { pump(child.inputStream, LinuxEventKind.STDOUT) }
                     val err = launch(Dispatchers.IO) { pump(child.errorStream, LinuxEventKind.STDERR) }
                     exitCode = withContext(Dispatchers.IO) { child.waitFor().toLong() }
+                    reaped = true
                     out.join()
                     err.join()
                 }
-                val status = if (resultFile.isFile) resultFile.readText().trim().split(' ').map(String::toLong) else emptyList()
+                val status = if (resultFile.isFile) {
+                    resultFile.readText().trim().split(' ').mapNotNull(String::toLongOrNull)
+                } else {
+                    emptyList()
+                }
                 if (status.size == 2) {
                     exitCode = status[0].takeIf { it >= 0 }
                     signal = status[1].takeIf { it > 0 }
@@ -696,7 +1138,10 @@ class LinuxProcessHost(
             } catch (_: Exception) {
                 error = "processFailed"
                 terminate()
-                process?.waitFor()
+                if (!reaped) {
+                    process?.waitFor()
+                    reaped = true
+                }
             } finally {
                 timeout?.cancel()
                 bridgeServer?.cancelForParent(spec.processId)

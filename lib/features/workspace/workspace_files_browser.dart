@@ -307,15 +307,23 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
         ),
       ),
       data: (values) {
-        final allDirectories = <(String, int)>[];
-        final allFiles = <(String, int)>[];
+        final allDirectories = <({String path, String name, String lower})>[];
+        final allFiles =
+            <({String path, String name, String lower, int size})>[];
         var totalBytes = 0;
 
         for (final entry in values) {
+          final name = entry.$1.split('/').last;
+          final lower = name.toLowerCase();
           if (entry.$2 < 0) {
-            allDirectories.add(entry);
+            allDirectories.add((path: entry.$1, name: name, lower: lower));
           } else {
-            allFiles.add(entry);
+            allFiles.add((
+              path: entry.$1,
+              name: name,
+              lower: lower,
+              size: entry.$2,
+            ));
             totalBytes += entry.$2;
           }
         }
@@ -323,86 +331,39 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
         final query = _searchQuery.toLowerCase();
         final filteredDirs = query.isEmpty
             ? List.of(allDirectories)
-            : allDirectories
-                  .where(
-                    (d) => d.$1.split('/').last.toLowerCase().contains(query),
-                  )
-                  .toList();
+            : allDirectories.where((d) => d.lower.contains(query)).toList();
 
         final filteredFiles = query.isEmpty
             ? List.of(allFiles)
-            : allFiles
-                  .where(
-                    (f) => f.$1.split('/').last.toLowerCase().contains(query),
-                  )
-                  .toList();
+            : allFiles.where((f) => f.lower.contains(query)).toList();
 
         if (_sortMode == FileSortMode.nameDesc) {
-          filteredDirs.sort(
-            (a, b) => b.$1
-                .split('/')
-                .last
-                .toLowerCase()
-                .compareTo(a.$1.split('/').last.toLowerCase()),
-          );
+          filteredDirs.sort((a, b) => b.lower.compareTo(a.lower));
         } else {
-          filteredDirs.sort(
-            (a, b) => a.$1
-                .split('/')
-                .last
-                .toLowerCase()
-                .compareTo(b.$1.split('/').last.toLowerCase()),
-          );
+          filteredDirs.sort((a, b) => a.lower.compareTo(b.lower));
         }
 
         switch (_sortMode) {
           case FileSortMode.nameAsc:
-            filteredFiles.sort(
-              (a, b) => a.$1
-                  .split('/')
-                  .last
-                  .toLowerCase()
-                  .compareTo(b.$1.split('/').last.toLowerCase()),
-            );
+            filteredFiles.sort((a, b) => a.lower.compareTo(b.lower));
           case FileSortMode.nameDesc:
-            filteredFiles.sort(
-              (a, b) => b.$1
-                  .split('/')
-                  .last
-                  .toLowerCase()
-                  .compareTo(a.$1.split('/').last.toLowerCase()),
-            );
+            filteredFiles.sort((a, b) => b.lower.compareTo(a.lower));
           case FileSortMode.sizeDesc:
             filteredFiles.sort((a, b) {
-              final cmp = b.$2.compareTo(a.$2);
-              if (cmp != 0) return cmp;
-              return a.$1
-                  .split('/')
-                  .last
-                  .toLowerCase()
-                  .compareTo(b.$1.split('/').last.toLowerCase());
+              final cmp = b.size.compareTo(a.size);
+              return cmp != 0 ? cmp : a.lower.compareTo(b.lower);
             });
           case FileSortMode.sizeAsc:
             filteredFiles.sort((a, b) {
-              final cmp = a.$2.compareTo(b.$2);
-              if (cmp != 0) return cmp;
-              return a.$1
-                  .split('/')
-                  .last
-                  .toLowerCase()
-                  .compareTo(b.$1.split('/').last.toLowerCase());
+              final cmp = a.size.compareTo(b.size);
+              return cmp != 0 ? cmp : a.lower.compareTo(b.lower);
             });
           case FileSortMode.type:
             filteredFiles.sort((a, b) {
-              final extA = p.extension(a.$1).toLowerCase();
-              final extB = p.extension(b.$1).toLowerCase();
+              final extA = p.extension(a.lower);
+              final extB = p.extension(b.lower);
               final cmp = extA.compareTo(extB);
-              if (cmp != 0) return cmp;
-              return a.$1
-                  .split('/')
-                  .last
-                  .toLowerCase()
-                  .compareTo(b.$1.split('/').last.toLowerCase());
+              return cmp != 0 ? cmp : a.lower.compareTo(b.lower);
             });
         }
 
@@ -544,87 +505,105 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
                         child: const Text('清除搜索'),
                       ),
                     )
-                  : ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        4,
-                        16,
-                        24 + MediaQuery.paddingOf(context).bottom,
-                      ),
-                      children: [
-                        if (filteredDirs.isNotEmpty &&
-                            filteredFiles.isNotEmpty) ...[
-                          QiaoyueSectionHeader(
-                            title: '文件夹 · ${filteredDirs.length}',
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        for (final dir in filteredDirs)
-                          Padding(
-                            key: ValueKey('dir-${dir.$1}'),
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: WorkspaceFileTile(
-                              name: dir.$1.split('/').last,
-                              path: dir.$1,
-                              size: -1,
-                              isDirectory: true,
-                              isBusy: action.isLoading,
-                              onTap: () => _navigateTo(dir.$1),
+                  : CustomScrollView(
+                      slivers: [
+                        if (filteredDirs.isNotEmpty && filteredFiles.isNotEmpty)
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                            sliver: SliverToBoxAdapter(
+                              child: QiaoyueSectionHeader(
+                                title: '文件夹 · ${filteredDirs.length}',
+                              ),
                             ),
                           ),
-                        if (filteredDirs.isNotEmpty &&
-                            filteredFiles.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          QiaoyueSectionHeader(
-                            title: '文件 · ${filteredFiles.length}',
+                        if (filteredDirs.isNotEmpty)
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(
+                              16,
+                              filteredFiles.isNotEmpty ? 0 : 4,
+                              16,
+                              filteredFiles.isNotEmpty
+                                  ? 0
+                                  : 24 + MediaQuery.paddingOf(context).bottom,
+                            ),
+                            sliver: SliverList.builder(
+                              itemCount: filteredDirs.length,
+                              itemBuilder: (context, index) {
+                                final dir = filteredDirs[index];
+                                return Padding(
+                                  key: ValueKey('dir-${dir.path}'),
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: WorkspaceFileTile(
+                                    name: dir.name,
+                                    path: dir.path,
+                                    size: -1,
+                                    isDirectory: true,
+                                    isBusy: action.isLoading,
+                                    onTap: () => _navigateTo(dir.path),
+                                  ),
+                                );
+                              },
+                            ),
                           ),
-                          const SizedBox(height: 8),
-                        ],
-                        for (final file in filteredFiles)
-                          Padding(
-                            key: ValueKey('file-${file.$1}'),
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: WorkspaceFileTile(
-                              name: file.$1.split('/').last,
-                              path: file.$1,
-                              size: file.$2,
-                              isDirectory: false,
-                              isBusy: action.isLoading,
-                              onTap: () async {
-                                final actions = ref.read(
-                                  workspaceActionsProvider.notifier,
-                                );
-                                final attachment = await actions.perform(
-                                  () => actions.preview(
-                                    widget.id,
-                                    file.$1,
-                                    workingDirectory: widget.workingDirectory,
+                        if (filteredDirs.isNotEmpty && filteredFiles.isNotEmpty)
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                            sliver: SliverToBoxAdapter(
+                              child: QiaoyueSectionHeader(
+                                title: '文件 · ${filteredFiles.length}',
+                              ),
+                            ),
+                          ),
+                        if (filteredFiles.isNotEmpty)
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(
+                              16,
+                              filteredDirs.isNotEmpty ? 0 : 4,
+                              16,
+                              24 + MediaQuery.paddingOf(context).bottom,
+                            ),
+                            sliver: SliverList.builder(
+                              itemCount: filteredFiles.length,
+                              itemBuilder: (context, index) {
+                                final file = filteredFiles[index];
+                                Future<void> openPreview() async {
+                                  final actions = ref.read(
+                                    workspaceActionsProvider.notifier,
+                                  );
+                                  final attachment = await actions.perform(
+                                    () => actions.preview(
+                                      widget.id,
+                                      file.path,
+                                      workingDirectory: widget.workingDirectory,
+                                    ),
+                                  );
+                                  if (attachment != null && context.mounted) {
+                                    await showToolArtifact(context, attachment);
+                                  }
+                                }
+
+                                return Padding(
+                                  key: ValueKey('file-${file.path}'),
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: WorkspaceFileTile(
+                                    name: file.name,
+                                    path: file.path,
+                                    size: file.size,
+                                    isDirectory: false,
+                                    isBusy: action.isLoading,
+                                    onTap: openPreview,
+                                    onPreview: openPreview,
+                                    onExport: widget.workingDirectory != null
+                                        ? null
+                                        : () => ref
+                                              .read(
+                                                workspaceActionsProvider
+                                                    .notifier,
+                                              )
+                                              .exportFile(widget.id, file.path),
                                   ),
                                 );
-                                if (attachment != null && context.mounted) {
-                                  await showToolArtifact(context, attachment);
-                                }
                               },
-                              onPreview: () async {
-                                final actions = ref.read(
-                                  workspaceActionsProvider.notifier,
-                                );
-                                final attachment = await actions.perform(
-                                  () => actions.preview(
-                                    widget.id,
-                                    file.$1,
-                                    workingDirectory: widget.workingDirectory,
-                                  ),
-                                );
-                                if (attachment != null && context.mounted) {
-                                  await showToolArtifact(context, attachment);
-                                }
-                              },
-                              onExport: widget.workingDirectory != null
-                                  ? null
-                                  : () => ref
-                                        .read(workspaceActionsProvider.notifier)
-                                        .exportFile(widget.id, file.$1),
                             ),
                           ),
                       ],

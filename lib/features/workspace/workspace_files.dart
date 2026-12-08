@@ -361,7 +361,12 @@ String workspacePrompt(WorkspaceSnapshot? workspace) {
     '</cwd>',
     '当前工作目录为 <cwd>${workspace.hasCustomWorkingDirectory ? '（会话手动指定）' : ''}。文件工具优先使用相对路径，也支持绝对路径与 ~。',
   ];
-  if (workspace.executable) {
+  if (workspace.isRemote) {
+    final profile = workspace.sshProfile!;
+    lines.add(
+      '当前为 SSH 远程工作区（${profile.name} · ${profile.endpointLabel}）；文件工具、搜索与 shell 命令均直接作用于该远端主机。',
+    );
+  } else if (workspace.executable) {
     final backend = workspace.useRootChroot ? 'Root chroot（su）' : 'PRoot';
     lines.add(
       'Ubuntu 环境可用（$backend）；在 shell 脚本内可通过 `android-sh "<命令>"` 调用 Android 宿主机命令。',

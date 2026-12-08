@@ -13,6 +13,7 @@ import '../tools/tool_output_limits.dart';
 import '../tasks/command_task_controller.dart';
 import 'process_api.g.dart';
 import 'process_driver.dart';
+import 'ssh/ssh_connection_manager.dart';
 import 'workspace_files.dart';
 
 abstract final class ShellLimits {
@@ -21,7 +22,13 @@ abstract final class ShellLimits {
 }
 
 class ShellTool extends Tool {
-  const ShellTool({this.workspace, this.driver, this.files, this.tasks});
+  const ShellTool({
+    this.workspace,
+    this.driver,
+    this.files,
+    this.tasks,
+    this.ssh,
+  });
   @override
   ExecutionChannel get channel => ExecutionChannel.app;
   @override
@@ -30,6 +37,7 @@ class ShellTool extends Tool {
   final ProcessDriver? driver;
   final WorkspaceFiles? files;
   final CommandTaskController? tasks;
+  final SshConnectionManager? ssh;
   @override
   String get name => 'shell';
   @override
@@ -89,8 +97,14 @@ class ShellTool extends Tool {
   @override
   ToolPolicy get defaultPolicy => ToolPolicy.ask;
   @override
-  String describeAction(Map<String, dynamic> arguments) =>
-      'Ubuntu · ${workspace?.name ?? "会话工作区"}\n目录：${arguments['cwd'] ?? workspace?.executionRoot ?? '所属会话目录'}\n${arguments['command']}';
+  String describeAction(Map<String, dynamic> arguments) {
+    final binding = workspace;
+    final prefix = binding?.isRemote == true
+        ? 'SSH · ${binding!.sshProfile!.endpointLabel}'
+        : 'Ubuntu · ${binding?.name ?? "会话工作区"}';
+    return '$prefix\n目录：${arguments['cwd'] ?? binding?.executionRoot ?? '所属会话目录'}\n${arguments['command']}';
+  }
+
   @override
   String? validateArguments(Map<String, dynamic> arguments) {
     if (arguments['background'] != null && arguments['background'] is! bool) {
@@ -138,10 +152,16 @@ class ShellTool extends Tool {
     ToolProgress? onProgress,
   }) async {
     final binding = workspace;
-    if (binding == null ||
-        !binding.linuxAvailable ||
-        driver == null ||
-        files == null) {
+    if (binding == null) {
+      return const ToolOutcome.failure(
+        '当前会话未绑定工作区',
+        errorCode: 'environmentMissing',
+      );
+    }
+    if (binding.isRemote) {
+      return _executeRemoteSsh(binding, arguments, context, cancellation);
+    }
+    if (!binding.linuxAvailable || driver == null || files == null) {
       return const ToolOutcome.failure(
         '请先在设置中安装 Ubuntu 环境',
         errorCode: 'environmentMissing',
@@ -334,6 +354,98 @@ class ShellTool extends Tool {
           : exit?.timedOut == true
           ? 'timeout'
           : exit?.outputLimitExceeded == true
+          ? 'outputLimit'
+          : 'commandFailed',
+    );
+  }
+
+  Future<ToolOutcome> _executeRemoteSsh(
+    WorkspaceSnapshot binding,
+    Map<String, dynamic> arguments,
+    ToolContext context,
+    RunCancellation cancellation,
+  ) async {
+    final manager = ssh;
+    final profile = binding.sshProfile;
+    if (manager == null || profile == null) {
+      return const ToolOutcome.failure(
+        'SSH 远程执行能力不可用',
+        errorCode: 'sshUnavailable',
+      );
+    }
+    if (arguments['background'] == true || arguments['yieldMs'] != null) {
+      return const ToolOutcome.failure(
+        'SSH 远程工作区暂不支持托管后台任务，请在工作台终端使用 tmux / nohup 或直接前台执行',
+        errorCode: 'unsupportedOnSsh',
+      );
+    }
+    final output = CommandOutputCollector(context);
+    final cwd = arguments['cwd'] as String? ?? binding.executionRoot;
+    final timeout = arguments['timeout'] == null
+        ? null
+        : Duration(milliseconds: ((arguments['timeout'] as num) * 1000).ceil());
+    SshExecResult? execResult;
+    String? execError;
+    try {
+      cancellation.throwIfCancelled();
+      execResult = await manager.execCommand(
+        profile,
+        command: arguments['command'] as String,
+        cwd: cwd,
+        timeout: timeout,
+        outputLimitBytes: ShellLimits.outputBytes,
+        onBytes: output.add,
+        cancellation: cancellation,
+      );
+      await output.finish();
+    } on StorageFailure {
+      rethrow;
+    } on ToolCancelled {
+      return const ToolOutcome.cancelled('SSH 命令启动前已停止');
+    } on Failure catch (error) {
+      execError = error.userMessage;
+    } finally {
+      try {
+        await output.close();
+      } on CommandChannelFailure catch (error) {
+        execError ??= error.userMessage;
+      }
+    }
+    final stopped = execResult?.cancelled == true || cancellation.isCancelled;
+    final ok =
+        execResult?.exitCode == 0 &&
+        execResult?.signal == null &&
+        execResult?.error == null &&
+        execError == null &&
+        !stopped &&
+        execResult?.timedOut != true &&
+        execResult?.outputLimitExceeded != true;
+    final payload = jsonEncode({
+      'environment': 'ssh:${profile.endpointLabel}',
+      'workspace': binding.name,
+      'cwd': cwd,
+      'exitCode': execResult?.exitCode,
+      'signal': execResult?.signal,
+      'cancelled': stopped,
+      'timedOut': execResult?.timedOut ?? false,
+      'outputLimitExceeded': execResult?.outputLimitExceeded ?? false,
+      ...output.result,
+      'artifactIds': output.artifacts,
+      if (execError != null || execResult?.error != null)
+        'error': execError ?? execResult!.error,
+    });
+    return ToolOutcome(
+      ok: ok,
+      content: payload,
+      artifacts: output.artifacts,
+      cancelled: stopped,
+      errorCode: ok
+          ? null
+          : stopped
+          ? 'cancelled'
+          : execResult?.timedOut == true
+          ? 'timeout'
+          : execResult?.outputLimitExceeded == true
           ? 'outputLimit'
           : 'commandFailed',
     );

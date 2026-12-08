@@ -52,6 +52,7 @@ import '../../mcp/manage_mcp_tool.dart';
 import '../../mcp/mcp_connections.dart';
 import '../../mcp/mcp_management_service.dart';
 import '../../mcp/mcp_proxy_tools.dart';
+import '../../mcp/mcp_resource_prompt_tools.dart';
 import '../../mcp/mcp_runtime.dart';
 import '../../memory/memory_tools.dart';
 import '../../skills/manage_skill_tool.dart';
@@ -81,7 +82,9 @@ import '../context/read_history_tool.dart';
 const _environmentTools = {'shell', 'install_packages', 'grep', 'find'};
 
 bool workspaceToolAvailable(String name, WorkspaceSnapshot? workspace) =>
-    workspace?.linuxAvailable == true;
+    name == 'install_packages'
+    ? workspace?.linuxAvailable == true
+    : workspace?.executable == true;
 
 bool shouldUseMcpProxy(
   McpToolExposureMode mode,
@@ -432,14 +435,31 @@ class ChatToolRuntimeFactory {
     final entries = supportsTools && mcpServerIds.isNotEmpty
         ? await (await loadMcpServers()).list()
         : const <McpServerEntry>[];
+    bool hasDiscoveredCapabilities(McpServerEntry entry) =>
+        entry.tools.isNotEmpty ||
+        entry.resources.isNotEmpty ||
+        entry.resourceTemplates.isNotEmpty ||
+        entry.prompts.isNotEmpty ||
+        entry.capabilities.resources ||
+        entry.capabilities.prompts;
+
     final activeMcpEntries = [
       for (final entry in entries)
         if (mcpServerIds.contains(entry.profile.id) &&
             entry.profile.enabled &&
             !entry.profile.deleting &&
-            entry.tools.isNotEmpty)
+            hasDiscoveredCapabilities(entry))
           entry,
     ];
+    final hasAnyMcpResources = activeMcpEntries.any(
+      (entry) =>
+          entry.capabilities.resources ||
+          entry.resources.isNotEmpty ||
+          entry.resourceTemplates.isNotEmpty,
+    );
+    final hasAnyMcpPrompts = activeMcpEntries.any(
+      (entry) => entry.capabilities.prompts || entry.prompts.isNotEmpty,
+    );
     final useProxy = shouldUseMcpProxy(
       settings.readMcpToolExposureMode(),
       activeMcpEntries,
@@ -497,6 +517,8 @@ class ChatToolRuntimeFactory {
         McpSearchTool(proxyPreviewRuntime),
         McpCallTool(proxyPreviewRuntime),
       ],
+      if (hasAnyMcpResources) McpResourceTool(null),
+      if (hasAnyMcpPrompts) McpPromptTool(null),
     ];
     final preEnabled = supportsTools
         ? {
@@ -586,17 +608,38 @@ class ChatToolRuntimeFactory {
     McpRunRuntime? mcp;
     if (config.mcpServers.isNotEmpty) {
       final mcpRepo = await loadMcpServers();
-      List<McpServerEntry>? initialEntries;
-      if (useProxyInitially) {
-        final serverIds = {for (final s in config.mcpServers) s.id};
-        initialEntries = [
-          for (final entry in await mcpRepo.list())
-            if (serverIds.contains(entry.profile.id) &&
-                entry.profile.enabled &&
-                !entry.profile.deleting)
-              entry,
-        ];
+      final serverIds = {for (final s in config.mcpServers) s.id};
+      final byServerSnapshot = <String, List<ToolSnapshot>>{};
+      for (final snapshot in config.toolSnapshots) {
+        if (snapshot.source.kind == ToolSourceKind.mcp) {
+          (byServerSnapshot[snapshot.source.id] ??= []).add(snapshot);
+        }
       }
+      final stored = {
+        for (final entry in await mcpRepo.list()) entry.profile.id: entry,
+      };
+      final initialEntries = <McpServerEntry>[
+        for (final server in config.mcpServers)
+          if (serverIds.contains(server.id))
+            if (stored[server.id] case final existing?
+                when existing.profile.enabled && !existing.profile.deleting)
+              McpServerEntry(
+                profile: server,
+                tools: useProxyInitially
+                    ? existing.tools
+                    : (byServerSnapshot[server.id] ?? existing.tools),
+                protocolVersion: existing.protocolVersion,
+                capabilities: existing.capabilities,
+                resources: existing.resources,
+                resourceTemplates: existing.resourceTemplates,
+                prompts: existing.prompts,
+              )
+            else
+              McpServerEntry(
+                profile: server,
+                tools: byServerSnapshot[server.id] ?? const [],
+              ),
+      ];
       mcp = McpRunRuntime(
         run: run,
         repository: mcpRepo,
@@ -614,7 +657,8 @@ class ChatToolRuntimeFactory {
     if (commandDriver != null) {
       await commandDriver.setEnabled(settings.readCommandChannels().channels);
     }
-    final processDriver = binding?.executable != true ? null : processes();
+    final processDriver = binding?.linuxAvailable != true ? null : processes();
+    final sshManager = workspaces?.sshManager;
 
     late final ChatToolRuntime runtime;
     void markDirty() => runtime.markExtensionsDirty();
@@ -712,13 +756,14 @@ class ChatToolRuntimeFactory {
           driver: processDriver,
           files: files,
           tasks: tasks?.call(),
+          ssh: sshManager,
         ),
       if (binding?.executable == true)
         for (final findFiles in [false, true])
           WorkspaceSearchTool(
             findFiles: findFiles,
             workspace: binding,
-            search: WorkspaceSearch(binding!, processDriver),
+            search: WorkspaceSearch(binding!, processDriver, ssh: sshManager),
           ),
       if (binding?.linuxAvailable == true)
         InstallTool(
@@ -735,6 +780,8 @@ class ChatToolRuntimeFactory {
         McpCallTool(mcp),
       ] else if (mcp != null)
         ...mcp.tools(),
+      if (mcp != null && mcp.hasAnyResources) McpResourceTool(mcp),
+      if (mcp != null && mcp.hasAnyPrompts) McpPromptTool(mcp),
       ?skill,
     ]);
 
@@ -800,11 +847,13 @@ class ChatToolRuntimeFactory {
                 status: '准备${ToolPresentation.toolLabel(tool.name)}',
               ),
         );
-        if ((tool is ShellTool &&
-                arguments['background'] != true &&
-                arguments['yieldMs'] == null) ||
-            tool is WorkspaceSearchTool) {
-          await processDriver!.beginTask(
+        if (processDriver != null &&
+            binding?.isRemote != true &&
+            ((tool is ShellTool &&
+                    arguments['background'] != true &&
+                    arguments['yieldMs'] == null) ||
+                tool is WorkspaceSearchTool)) {
+          await processDriver.beginTask(
             run.id,
             tool is ShellTool ? '工作区命令' : '文件搜索',
           );
@@ -902,7 +951,12 @@ class ChatToolRuntime {
         if (boundMcpIds.contains(entry.profile.id) &&
             entry.profile.enabled &&
             !entry.profile.deleting &&
-            entry.tools.isNotEmpty)
+            (entry.tools.isNotEmpty ||
+                entry.resources.isNotEmpty ||
+                entry.resourceTemplates.isNotEmpty ||
+                entry.prompts.isNotEmpty ||
+                entry.capabilities.resources ||
+                entry.capabilities.prompts))
           entry,
     ];
 
@@ -931,11 +985,15 @@ class ChatToolRuntime {
       assistantId,
       currentRun.configuration.workspace,
     );
-    final dynamicMcpTools = activeMcpEntries.isEmpty
-        ? const <Tool>[]
-        : useProxy
-        ? <Tool>[McpSearchTool(mcp!), McpCallTool(mcp!)]
-        : mcp!.tools();
+    final dynamicMcpTools = <Tool>[
+      if (activeMcpEntries.isNotEmpty && useProxy) ...[
+        McpSearchTool(mcp!),
+        McpCallTool(mcp!),
+      ] else if (activeMcpEntries.isNotEmpty)
+        ...mcp!.tools(),
+      if (mcp != null && mcp!.hasAnyResources) McpResourceTool(mcp),
+      if (mcp != null && mcp!.hasAnyPrompts) McpPromptTool(mcp),
+    ];
 
     final baseEnabled = {
       for (final name in currentRun.configuration.enabledTools)

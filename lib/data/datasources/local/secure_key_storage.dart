@@ -66,6 +66,30 @@ class SecureKeyStorage {
     }
   }
 
+  Future<String?> readSsh(String reference) async {
+    try {
+      return await _store.read('ssh_secret_$reference');
+    } catch (error) {
+      throw StorageFailure('读取 SSH 凭据失败', cause: error);
+    }
+  }
+
+  Future<void> writeSsh(String reference, String value) async {
+    try {
+      await _store.write('ssh_secret_$reference', value);
+    } catch (error) {
+      throw StorageFailure('保存 SSH 凭据失败', cause: error);
+    }
+  }
+
+  Future<void> deleteSsh(String reference) async {
+    try {
+      await _store.delete('ssh_secret_$reference');
+    } catch (error) {
+      throw StorageFailure('删除 SSH 凭据失败', cause: error);
+    }
+  }
+
   String _keyFor(String profileId) => 'api_key_$profileId';
   String _poolKeyFor(String profileId, String keyId) =>
       'api_key_${profileId}_entry_$keyId';

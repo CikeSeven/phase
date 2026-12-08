@@ -12,12 +12,17 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_empty_state.dart';
 import '../../core/widgets/app_loading_indicator.dart';
+import '../../core/widgets/app_option_sheet.dart';
 import '../../core/widgets/app_scaffold.dart';
+import '../../core/widgets/app_sheet.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/conversation.dart';
 import '../../data/models/conversation_search_result.dart';
 import '../../data/models/project.dart';
+import '../../data/models/ssh_profile.dart';
+import '../../data/repositories/ssh_profile_repository.dart';
+import '../../data/repositories/workspace_repository.dart';
 import '../chat/chat_controller.dart';
 import '../chat/conversation_action_menu.dart';
 import '../chat/conversation_search_result_tile.dart';
@@ -248,6 +253,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                         '/settings/workspaces/${project.workspaceId}',
                       ),
                     ),
+                    _ProjectSshBindingRow(workspaceId: project.workspaceId),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.section),
@@ -466,5 +472,138 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
         );
       },
     );
+  }
+}
+
+class _ProjectSshBindingRow extends ConsumerWidget {
+  const _ProjectSshBindingRow({required this.workspaceId});
+
+  final String workspaceId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final workspace = ref.watch(workspaceProvider(workspaceId)).value;
+    final profiles = ref.watch(sshProfilesStreamProvider).value ?? const [];
+    final boundId = workspace?.sshProfileId;
+    SshProfile? bound;
+    if (boundId != null) {
+      for (final item in profiles) {
+        if (item.id == boundId) {
+          bound = item;
+          break;
+        }
+      }
+    }
+
+    return QiaoyueSettingsRow(
+      key: const ValueKey('project-ssh-binding'),
+      icon: bound == null ? LucideIcons.hardDrive : LucideIcons.server,
+      title: '工作区环境',
+      subtitle: bound == null
+          ? '本机 Ubuntu 工作区'
+          : 'SSH · ${bound.name}（${bound.endpointLabel}）',
+      trailing: bound == null
+          ? null
+          : const QiaoyueStatusPill(label: 'SSH', tone: QiaoyuePillTone.ready),
+      onTap: () => _openPicker(context, ref, boundId, profiles),
+    );
+  }
+
+  Future<void> _openPicker(
+    BuildContext context,
+    WidgetRef ref,
+    String? currentId,
+    List<SshProfile> profiles,
+  ) async {
+    final qy = context.qy;
+    await showAppOptionSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return AppSheet(
+          title: '选择项目工作区环境',
+          fitContent: true,
+          scrollableChild: true,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                QiaoyueGroupedCard(
+                  children: [
+                    QiaoyueSettingsRow(
+                      icon: LucideIcons.hardDrive,
+                      title: '本机 Ubuntu 工作区',
+                      subtitle: '使用手机本地托管目录与 Ubuntu 运行环境',
+                      showChevron: false,
+                      trailing: currentId == null
+                          ? Icon(LucideIcons.check, size: 18, color: qy.accent)
+                          : null,
+                      onTap: () async {
+                        Navigator.pop(sheetContext);
+                        await _bind(context, ref, null);
+                      },
+                    ),
+                    for (final profile in profiles)
+                      QiaoyueSettingsRow(
+                        icon: LucideIcons.server,
+                        title: profile.name,
+                        subtitle:
+                            '${profile.endpointLabel} · ${profile.normalizedRemoteRoot}',
+                        showChevron: false,
+                        trailing: currentId == profile.id
+                            ? Icon(
+                                LucideIcons.check,
+                                size: 18,
+                                color: qy.accent,
+                              )
+                            : null,
+                        onTap: () async {
+                          Navigator.pop(sheetContext);
+                          await _bind(context, ref, profile.id);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  style: AppControlStyle.secondaryOutlined(sheetContext),
+                  onPressed: () {
+                    Navigator.pop(sheetContext);
+                    context.push('/settings/workspaces/ssh');
+                  },
+                  icon: const Icon(LucideIcons.plus, size: 16),
+                  label: const Text('管理 SSH 远程主机'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _bind(
+    BuildContext context,
+    WidgetRef ref,
+    String? sshProfileId,
+  ) async {
+    try {
+      final repo = await ref.read(workspaceRepositoryProvider.future);
+      await repo.bindSshProfile(workspaceId, sshProfileId);
+      ref.invalidate(workspaceProvider(workspaceId));
+      ref.invalidate(workspaceEntriesProvider);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        buildAppSnackBar(
+          content: Text(sshProfileId == null ? '已切换回本机工作区' : '已绑定 SSH 远程工作区'),
+        ),
+      );
+    } on Failure catch (failure) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(buildAppSnackBar(content: Text(failure.userMessage)));
+    }
   }
 }

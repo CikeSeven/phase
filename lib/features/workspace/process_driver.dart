@@ -15,6 +15,7 @@ abstract interface class LinuxProcess {
   Future<void> write(Uint8List bytes);
   Future<void> closeInput();
   Future<void> cancel();
+  Future<void> resize(int rows, int columns);
 }
 
 abstract interface class ProcessDriver {
@@ -48,7 +49,7 @@ class PigeonProcessDriver implements ProcessDriver, LinuxProcessFlutterApi {
     try {
       return await action().timeout(const Duration(seconds: 15));
     } on PlatformException catch (error) {
-      AppLogger.error('Linux 进程通道调用失败: ${error.code}', error);
+      AppLogger.error('Linux 进程通道调用失败: ${error.code}');
       throw const WorkspaceFailure(
         'processUnavailable',
         'Linux 进程操作失败，请检查工作区运行环境后重试',
@@ -197,6 +198,15 @@ class _PigeonProcess implements LinuxProcess {
   @override
   Future<void> cancel() =>
       driver._call(() => driver._host.cancel(spec.ownerId, spec.processId));
+
+  @override
+  Future<void> resize(int rows, int columns) async {
+    if (!done.isCompleted) {
+      await driver._call(
+        () => driver._host.resize(spec.ownerId, spec.processId, rows, columns),
+      );
+    }
+  }
 }
 
 /// Cancellation is awaited before returning; already dispatched commands are never retried.

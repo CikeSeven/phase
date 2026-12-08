@@ -1,4 +1,6 @@
 import '../datasources/local/ubuntu_filesystem.dart';
+import '../../features/workspace/ssh/ssh_connection_manager.dart';
+import '../../features/workspace/ssh/ssh_workspace_file_access.dart';
 import '../../features/workspace/workspace_file_access.dart';
 
 import 'dart:convert';
@@ -15,6 +17,7 @@ import '../../features/execution/channel_driver.dart';
 import '../../features/workspace/process_driver.dart';
 import '../datasources/local/app_database.dart';
 import '../datasources/local/settings_storage.dart';
+import '../models/ssh_profile.dart';
 import '../models/storage_mount.dart';
 import '../models/workspace.dart';
 
@@ -45,17 +48,27 @@ class WorkspaceRepository {
     this.root, {
     this.readStorageMounts,
     this.readRuntimeContext,
+    this.sshManager,
   }) : filesystem = UbuntuFilesystem(root);
 
   final List<StorageMount> Function()? readStorageMounts;
   final Future<WorkspaceRuntimeContext> Function()? readRuntimeContext;
+  final SshConnectionManager? sshManager;
 
-  WorkspaceFileAccess files(WorkspaceSnapshot binding) =>
-      LocalWorkspaceFileAccess(
+  WorkspaceFileAccess files(WorkspaceSnapshot binding) {
+    if (binding.isRemote && sshManager != null) {
+      return SshWorkspaceFileAccess(
         binding,
         Directory(p.join(root.path, 'staging')),
-        skillsRoot: filesystem.layout.skills,
+        sshManager: sshManager!,
       );
+    }
+    return LocalWorkspaceFileAccess(
+      binding,
+      Directory(p.join(root.path, 'staging')),
+      skillsRoot: filesystem.layout.skills,
+    );
+  }
 
   final AppDatabase db;
   final Directory root;
@@ -138,7 +151,23 @@ class WorkspaceRepository {
     kind: row.kind,
     createdAt: row.createdAt,
     deleting: row.deleting,
+    sshProfileId: row.sshProfileId,
   );
+
+  /// 为工作区绑定或解绑 SSH 远程主机；传 null 恢复为本地工作区。
+  Future<void> bindSshProfile(String workspaceId, String? sshProfileId) =>
+      _records(() async {
+        if (sshProfileId != null) {
+          final exists = await (db.select(
+            db.sshProfiles,
+          )..where((t) => t.id.equals(sshProfileId))).getSingleOrNull();
+          if (exists == null) {
+            throw const OperationFailure('所选 SSH 主机配置不存在');
+          }
+        }
+        await (db.update(db.workspaces)..where((t) => t.id.equals(workspaceId)))
+            .write(WorkspacesCompanion(sshProfileId: Value(sshProfileId)));
+      });
   JoinedSelectStatement<HasResultSet, dynamic> _ownedWorkspaces() =>
       db.select(db.workspaces).join([
           leftOuterJoin(
@@ -491,6 +520,32 @@ class WorkspaceRepository {
             useRootChroot: false,
           )
         : await readRuntimeContext!();
+    SshProfile? sshProfile;
+    if (workspace.sshProfileId case final sshId?) {
+      final row = await (db.select(
+        db.sshProfiles,
+      )..where((t) => t.id.equals(sshId))).getSingleOrNull();
+      if (row != null) {
+        sshProfile = SshProfile(
+          id: row.id,
+          name: row.name,
+          host: row.host,
+          port: row.port,
+          username: row.username,
+          authKind: SshAuthKind.values.byName(
+            SshAuthKind.values.any((e) => e.name == row.authKind)
+                ? row.authKind
+                : SshAuthKind.privateKey.name,
+          ),
+          credentialRef: row.credentialRef,
+          defaultRemoteRoot: row.defaultRemoteRoot,
+          hostKeyType: row.hostKeyType,
+          hostKeyFingerprint: row.hostKeyFingerprint,
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+        );
+      }
+    }
     return WorkspaceSnapshot(
       id: workspace.id,
       name: workspace.name,
@@ -507,6 +562,8 @@ class WorkspaceRepository {
       sharedExchangeRoot: runtime.sharedExchangeRoot,
       sharedStorageRoot: runtime.sharedStorageRoot,
       useRootChroot: runtime.useRootChroot,
+      sshProfileId: sshProfile == null ? null : workspace.sshProfileId,
+      sshProfile: sshProfile,
     );
   }
 
@@ -608,6 +665,7 @@ Future<WorkspaceRepository> workspaceRepository(Ref ref) async {
   final repository = WorkspaceRepository(
     db,
     Directory(info.rootDirectory),
+    sshManager: ref.watch(sshConnectionManagerProvider),
     readStorageMounts: () =>
         ref.read(settingsStorageProvider).readStorageMounts(),
     readRuntimeContext: () async {

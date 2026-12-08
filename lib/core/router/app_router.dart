@@ -1,4 +1,7 @@
 import '../../features/memory/memories_page.dart';
+import '../../features/workspace/ssh/ssh_profile_edit_page.dart';
+import '../../features/workspace/ssh/ssh_profiles_page.dart';
+import '../../features/workspace/terminal/terminal_page.dart';
 import '../../features/workspace/workspace_packages_page.dart';
 import '../../features/workspace/workspaces_page.dart';
 import '../../features/workspace/workspace_files_page.dart';
@@ -224,6 +227,30 @@ GoRouter appRouter(Ref ref) {
                 path: 'packages',
                 pageBuilder: (context, state) =>
                     materialPage(state, const WorkspacePackagesPage()),
+              ),
+              GoRoute(
+                path: 'terminal',
+                pageBuilder: (context, state) =>
+                    materialPage(state, const TerminalPage()),
+              ),
+              GoRoute(
+                path: 'ssh',
+                pageBuilder: (context, state) =>
+                    materialPage(state, const SshProfilesPage()),
+                routes: [
+                  GoRoute(
+                    path: 'new',
+                    pageBuilder: (context, state) =>
+                        materialPage(state, const SshProfileEditPage()),
+                  ),
+                  GoRoute(
+                    path: ':id',
+                    pageBuilder: (context, state) => materialPage(
+                      state,
+                      SshProfileEditPage(profileId: state.pathParameters['id']),
+                    ),
+                  ),
+                ],
               ),
               GoRoute(
                 path: ':id',
