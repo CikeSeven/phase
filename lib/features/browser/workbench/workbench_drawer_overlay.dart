@@ -1,19 +1,19 @@
-import 'dart:math' as math;
+import 'dart:ui' show clampDouble, lerpDouble;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/app_menu_anchor.dart';
 import '../../chat/chat_drawer_push_back.dart';
 
-/// 右侧工作台滑出面板控制器：支持程序化开关、全屏左滑跟手拖动与左缘右滑跟手收起。
+/// 右侧工作台滑出面板控制器：仅由按钮 / 代码开关与系统返回触发，不响应水平拖拽手势。
 ///
 /// 职责边界：
-/// - 输入：手势增量、释放速度与开关指令；
+/// - 输入：[open] / [close] 开关指令；
 /// - 输出：[progressListenable]（0 收起 → 1 铺满全屏）与 [isOpenListenable]；
 /// - 副作用：驱动内部 [AnimationController] 并在状态变化时回调页面级状态同步。
 class WorkbenchDrawerController {
@@ -51,16 +51,6 @@ class WorkbenchDrawerController {
 
   void close() => _state?.close();
 
-  void startDrag() => _state?.startDrag();
-
-  void updateDrag(double deltaX, double viewportWidth, TextDirection dir) =>
-      _state?.updateDrag(deltaX, viewportWidth, dir);
-
-  void endDrag(double velocityX, double viewportWidth, TextDirection dir) =>
-      _state?.endDrag(velocityX, viewportWidth, dir);
-
-  void cancelDrag() => _state?.cancelDrag();
-
   void dispose() {
     _state = null;
     _isOpen.dispose();
@@ -69,9 +59,10 @@ class WorkbenchDrawerController {
 }
 
 /// 铺满全屏的右侧工作台滑出容器（严格对齐设计稿 01）：
-/// - 滑动过程中（0 < progress < 1）前缘（左侧）保持 20dp 圆角与向左阴影；
+/// - 仅通过按钮或系统返回 / Android 预测性返回手势开关，无左右边缘滑动手势；
+/// - 滑动与预测性返回拖动期间（0 < progress < 1）前缘（左侧）保持 20dp 圆角与向左阴影；
 /// - 展开落稳后（progress == 1）贴合全屏直角，避免四角露出暗色底角；
-/// - 经 [ChatDrawerPushBackProbe] 驱动聊天页向左侧缩成圆角卡片。
+/// - 经 [ChatDrawerPushBackProbe] 驱动聊天页向左侧缩成圆角卡片并在返回手势中同步复原。
 class WorkbenchDrawerOverlay extends StatefulWidget {
   const WorkbenchDrawerOverlay({
     required this.controller,
@@ -89,9 +80,11 @@ class WorkbenchDrawerOverlay extends StatefulWidget {
 }
 
 class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
-    with SingleTickerProviderStateMixin {
-  static const _minFlingVelocity = 365.0;
-  static const _closeEdgeDragWidth = 24.0;
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  static const double _maxBackRetract = 0.28;
+  static const Duration _backCancelDuration = Duration(milliseconds: 220);
+  static const Curve _backDragCurve = Curves.easeOutQuad;
+  static const Curve _backCancelCurve = Curves.easeOutCubic;
 
   late final AnimationController _animation =
       AnimationController(
@@ -102,11 +95,22 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
         ..addListener(_onAnimationTick)
         ..addStatusListener(_onStatusChanged);
 
-  bool _dragging = false;
+  LocalHistoryEntry? _historyEntry;
+  bool _backGestureActive = false;
+  double _backGestureStartValue = 1.0;
+
+  bool get _canHandleBackGesture {
+    if (!mounted) return false;
+    if (AppMotion.reduce(context)) return false;
+    if (!widget.controller.isOpen || _animation.value <= 0.2) return false;
+    if (AppMenuAnchor.hasOpenMenu) return false;
+    return ModalRoute.isCurrentOf(context) == true;
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.controller._attach(this);
   }
 
@@ -123,11 +127,40 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
 
   @override
   void dispose() {
+    // 路由销毁阶段不再反向调用 entry.remove()，防止在树卸载过程中触发 OverlayEntry.setState。
+    _historyEntry = null;
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller._detach(this);
     _animation.removeListener(_onAnimationTick);
     _animation.removeStatusListener(_onStatusChanged);
     _animation.dispose();
     super.dispose();
+  }
+
+  void _ensureHistoryEntry() {
+    if (_historyEntry != null) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    _historyEntry = LocalHistoryEntry(
+      onRemove: _handleHistoryEntryRemoved,
+      impliesAppBarDismissal: false,
+    );
+    route.addLocalHistoryEntry(_historyEntry!);
+  }
+
+  void _removeHistoryEntry() {
+    final entry = _historyEntry;
+    if (entry == null) return;
+    _historyEntry = null;
+    entry.remove();
+  }
+
+  void _handleHistoryEntryRemoved() {
+    // 若 _historyEntry 已由 _removeHistoryEntry 清空，说明是 close() 主动清理，避免重入。
+    if (_historyEntry == null) return;
+    _historyEntry = null;
+    if (!mounted) return;
+    close();
   }
 
   void _onAnimationTick() {
@@ -137,15 +170,19 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
   }
 
   void _onStatusChanged(AnimationStatus status) {
-    if (status == AnimationStatus.completed) {
-      widget.controller._syncOpen(true);
-    } else if (status == AnimationStatus.dismissed) {
-      widget.controller._syncOpen(false);
+    // animateTo(0.0) 结束时也会上报 AnimationStatus.completed，必须按实际进度判定开关态。
+    if (status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed) {
+      final isOpen = _animation.value >= 0.5;
+      if (!isOpen) _removeHistoryEntry();
+      widget.controller._syncOpen(isOpen);
     }
   }
 
   void open() {
     FocusManager.instance.primaryFocus?.unfocus();
+    _backGestureActive = false;
+    _ensureHistoryEntry();
     widget.pushBackController.wake();
     widget.controller._syncOpen(true);
     if (AppMotion.reduce(context)) {
@@ -161,8 +198,11 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
 
   void close() {
     FocusManager.instance.primaryFocus?.unfocus();
+    _backGestureActive = false;
+    _removeHistoryEntry();
     widget.pushBackController.wake();
     widget.controller._syncOpen(false);
+    if (_animation.value <= 0) return;
     if (AppMotion.reduce(context)) {
       _animation.value = 0.0;
       return;
@@ -175,76 +215,57 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
     );
   }
 
-  void startDrag() {
-    _dragging = true;
+  void _applyBackProgress(double rawProgress) {
+    final eased = _backDragCurve.transform(clampDouble(rawProgress, 0, 1));
+    final minVal = (_backGestureStartValue - _maxBackRetract).clamp(0.0, 1.0);
+    _animation.value = lerpDouble(_backGestureStartValue, minVal, eased)!;
+  }
+
+  // WidgetsBindingObserver: Android 预测性返回手势回调。
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    if (backEvent.isButtonEvent || !_canHandleBackGesture) {
+      return false;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
+    _backGestureActive = true;
     _animation.stop();
+    _backGestureStartValue = _animation.value;
     widget.pushBackController.wake();
+    _applyBackProgress(backEvent.progress);
+    return true;
   }
 
-  void updateDrag(double deltaX, double viewportWidth, TextDirection dir) {
-    if (viewportWidth <= 0) return;
-    final sign = dir == TextDirection.ltr ? -1.0 : 1.0;
-    final next = (_animation.value + (deltaX / viewportWidth) * sign).clamp(
-      0.0,
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
+    if (!mounted || !_backGestureActive) return;
+    widget.pushBackController.wake();
+    _applyBackProgress(backEvent.progress);
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    if (!mounted || !_backGestureActive) return;
+    _backGestureActive = false;
+    widget.pushBackController.wake();
+    if (_animation.value >= 0.999) {
+      _animation.value = 1.0;
+      return;
+    }
+    _animation.animateTo(
       1.0,
+      duration: _backCancelDuration,
+      curve: _backCancelCurve,
     );
-    _animation.value = next;
-    widget.controller._syncOpen(next > 0.5);
   }
 
-  void endDrag(double velocityX, double viewportWidth, TextDirection dir) {
-    _dragging = false;
-    if (_animation.isDismissed) {
-      widget.controller._syncOpen(false);
-      return;
-    }
-    final sign = dir == TextDirection.ltr ? -1.0 : 1.0;
-    final directedVelocity = velocityX * sign;
-    final reduced = AppMotion.reduce(context);
-    if (directedVelocity.abs() >= _minFlingVelocity) {
-      final shouldOpen = directedVelocity > 0;
-      widget.controller._syncOpen(shouldOpen);
-      if (reduced) {
-        _animation.value = shouldOpen ? 1.0 : 0.0;
-        return;
-      }
-      final normalizedVelocity = (directedVelocity / math.max(1, viewportWidth))
-          .clamp(-8.0, 8.0);
-      if (shouldOpen) {
-        _animation.animateWith(
-          SpringSimulation(
-            AppMotion.criticalSpring,
-            _animation.value,
-            1.0,
-            normalizedVelocity,
-          ),
-        );
-      } else {
-        // 收起始终起手即滑且无回弹。
-        _animation.animateTo(
-          0.0,
-          duration: AppMotion.drawerClose,
-          curve: AppMotion.pageExitCurve,
-        );
-      }
-      return;
-    }
-    if (_animation.value >= 0.38) {
-      open();
-    } else {
-      close();
-    }
-  }
-
-  void cancelDrag() {
-    if (!_dragging) return;
-    _dragging = false;
-    if (_animation.value >= 0.5) {
-      open();
-    } else {
-      close();
-    }
+  @override
+  void handleCommitBackGesture() {
+    if (!mounted || !_backGestureActive) return;
+    _backGestureActive = false;
+    // 直接从当前已退缩的 _animation.value 起步丝滑收拢至 0，零跳变。
+    close();
   }
 
   @override
@@ -291,222 +312,11 @@ class _WorkbenchDrawerOverlayState extends State<WorkbenchDrawerOverlay>
                       ]
                     : null,
               ),
-              child: ClipRRect(
-                borderRadius: radius,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    widget.child,
-                    // 面板前缘 24dp 边缘热区：支持右滑跟手收起，同时不抢占网页正文横向滑动。
-                    PositionedDirectional(
-                      start: 0,
-                      top: 0,
-                      bottom: 0,
-                      width: _closeEdgeDragWidth,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onHorizontalDragStart: (_) => startDrag(),
-                        onHorizontalDragUpdate: (details) => updateDrag(
-                          details.primaryDelta ?? 0,
-                          size.width,
-                          dir,
-                        ),
-                        onHorizontalDragEnd: (details) => endDrag(
-                          details.velocity.pixelsPerSecond.dx,
-                          size.width,
-                          dir,
-                        ),
-                        onHorizontalDragCancel: cancelDrag,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              child: ClipRRect(borderRadius: radius, child: widget.child),
             ),
           ),
         ),
       ],
     );
   }
-}
-
-/// 仅接受向工作台展开方向（LTR 为左滑）的全屏手势探测器。
-///
-/// 向右滑动时立刻主动放弃手势竞技场，让位于左侧全屏会话侧栏；
-/// 嵌套在 [ChatHorizontalDragRegion] 内，因此代码块/表格横滚仍享有最高优先级。
-class WorkbenchOpenSwipeDetector extends StatelessWidget {
-  const WorkbenchOpenSwipeDetector({
-    required this.controller,
-    required this.enabledListenable,
-    required this.child,
-    this.touchSlop = 36.0,
-    super.key,
-  });
-
-  final WorkbenchDrawerController controller;
-  final ValueListenable<bool> enabledListenable;
-  final double touchSlop;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    final dir = Directionality.of(context);
-    return RawGestureDetector(
-      behavior: HitTestBehavior.translucent,
-      gestures: {
-        _DirectionalWorkbenchSwipeRecognizer:
-            GestureRecognizerFactoryWithHandlers<
-              _DirectionalWorkbenchSwipeRecognizer
-            >(
-              () => _DirectionalWorkbenchSwipeRecognizer(
-                textDirection: dir,
-                slop: touchSlop,
-                isEnabled: () => enabledListenable.value,
-              ),
-              (recognizer) {
-                recognizer.textDirection = dir;
-                recognizer.slop = touchSlop;
-                recognizer.isEnabled = () => enabledListenable.value;
-                recognizer.onStart = controller.startDrag;
-                recognizer.onUpdate = (dx) =>
-                    controller.updateDrag(dx, width, dir);
-                recognizer.onEnd = (vx) => controller.endDrag(vx, width, dir);
-                recognizer.onCancel = controller.cancelDrag;
-              },
-            ),
-      },
-      child: child,
-    );
-  }
-}
-
-class _DirectionalWorkbenchSwipeRecognizer
-    extends OneSequenceGestureRecognizer {
-  _DirectionalWorkbenchSwipeRecognizer({
-    required this.textDirection,
-    required this.slop,
-    required this.isEnabled,
-  });
-
-  TextDirection textDirection;
-  double slop;
-  bool Function() isEnabled;
-  VoidCallback? onStart;
-  ValueChanged<double>? onUpdate;
-  ValueChanged<double>? onEnd;
-  VoidCallback? onCancel;
-
-  int? _pointer;
-  Offset _startPosition = Offset.zero;
-  Offset _lastPosition = Offset.zero;
-  bool _accepted = false;
-  VelocityTracker? _velocityTracker;
-
-  @override
-  String get debugDescription => 'directional workbench open swipe';
-
-  @override
-  void addAllowedPointer(PointerDownEvent event) {
-    if (!isEnabled() || _pointer != null) return;
-    _pointer = event.pointer;
-    _startPosition = event.position;
-    _lastPosition = event.position;
-    _accepted = false;
-    _velocityTracker = VelocityTracker.withKind(event.kind)
-      ..addPosition(event.timeStamp, event.position);
-    startTrackingPointer(event.pointer, event.transform);
-  }
-
-  @override
-  void handleEvent(PointerEvent event) {
-    if (event.pointer != _pointer) return;
-    if (event is PointerMoveEvent) {
-      _velocityTracker?.addPosition(event.timeStamp, event.position);
-      final delta = event.position - _lastPosition;
-      _lastPosition = event.position;
-      if (_accepted) {
-        onUpdate?.call(delta.dx);
-        return;
-      }
-      final total = event.position - _startPosition;
-      // LTR 需向左拖（dx < 0），RTL 需向右拖（dx > 0）。
-      final openingDelta = textDirection == TextDirection.ltr
-          ? -total.dx
-          : total.dx;
-      final absDy = total.dy.abs();
-      if (openingDelta < -8 || (absDy > slop && absDy >= openingDelta.abs())) {
-        _rejectCurrent();
-        return;
-      }
-      if (openingDelta >= slop && openingDelta > absDy * 1.15) {
-        _accepted = true;
-        resolve(GestureDisposition.accepted);
-        onStart?.call();
-        // 越过门槛后的首段有效位移平滑带入，不跳变也不丢失跟手。
-        onUpdate?.call(delta.dx);
-      }
-    } else if (event is PointerUpEvent) {
-      final pointer = _pointer;
-      final velocity = _velocityTracker?.getVelocity().pixelsPerSecond.dx ?? 0;
-      final wasAccepted = _accepted;
-      if (!wasAccepted && pointer != null) {
-        resolvePointer(pointer, GestureDisposition.rejected);
-      }
-      _reset();
-      if (wasAccepted) {
-        onEnd?.call(velocity);
-      }
-    } else if (event is PointerCancelEvent) {
-      final pointer = _pointer;
-      final wasAccepted = _accepted;
-      if (!wasAccepted && pointer != null) {
-        resolvePointer(pointer, GestureDisposition.rejected);
-      }
-      _reset();
-      if (wasAccepted) {
-        onCancel?.call();
-      }
-    }
-  }
-
-  void _rejectCurrent() {
-    final pointer = _pointer;
-    if (pointer != null) {
-      resolvePointer(pointer, GestureDisposition.rejected);
-    }
-    _reset();
-  }
-
-  void _reset() {
-    final pointer = _pointer;
-    _pointer = null;
-    _accepted = false;
-    _velocityTracker = null;
-    if (pointer != null) {
-      stopTrackingPointer(pointer);
-    }
-  }
-
-  @override
-  void acceptGesture(int pointer) {
-    if (pointer != _pointer) return;
-    // 未达到有效左滑门槛时被竞技场 sweep 选中（如空白处轻点）不得误触发展开。
-    if (!_accepted) {
-      _reset();
-    }
-  }
-
-  @override
-  void rejectGesture(int pointer) {
-    if (pointer != _pointer) return;
-    final wasAccepted = _accepted;
-    _reset();
-    if (wasAccepted) {
-      onCancel?.call();
-    }
-  }
-
-  @override
-  void didStopTrackingLastPointer(int pointer) {}
 }

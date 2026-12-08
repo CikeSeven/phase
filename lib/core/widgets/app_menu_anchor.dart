@@ -24,6 +24,11 @@ class AppMenuAnchor extends StatefulWidget {
     super.key,
   });
 
+  static int _openCount = 0;
+
+  /// 当前是否存在已打开的锚点菜单；用于让侧栏预测性返回把返回键优先让给顶层浮层菜单。
+  static bool get hasOpenMenu => _openCount > 0;
+
   final MenuController controller;
   final List<Widget> menuChildren;
   final RawMenuAnchorChildBuilder builder;
@@ -68,6 +73,7 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
   final _scroll = ScrollController();
   VoidCallback? _hideOverlay;
   bool _reduced = false;
+  bool _countedOpen = false;
 
   bool get _interactive => _animation.status.isForwardOrCompleted;
 
@@ -120,7 +126,14 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
     hide?.call();
   }
 
-  void _overlayChanged(VoidCallback? callback) {
+  void _overlayChanged(VoidCallback? callback, {required bool isOpen}) {
+    if (isOpen && !_countedOpen) {
+      _countedOpen = true;
+      AppMenuAnchor._openCount += 1;
+    } else if (!isOpen && _countedOpen) {
+      _countedOpen = false;
+      AppMenuAnchor._openCount = math.max(0, AppMenuAnchor._openCount - 1);
+    }
     callback?.call();
     // 菜单可能增删 LocalHistoryEntry，首页也需要同步 Android 的返回处理状态。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -159,6 +172,10 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
 
   @override
   void dispose() {
+    if (_countedOpen) {
+      _countedOpen = false;
+      AppMenuAnchor._openCount = math.max(0, AppMenuAnchor._openCount - 1);
+    }
     _hideOverlay = null;
     _transform.dispose();
     _opacity.dispose();
@@ -175,8 +192,8 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
     consumeOutsideTaps: true,
     onOpenRequested: _open,
     onCloseRequested: _close,
-    onOpen: () => _overlayChanged(widget.onOpen),
-    onClose: () => _overlayChanged(widget.onClose),
+    onOpen: () => _overlayChanged(widget.onOpen, isOpen: true),
+    onClose: () => _overlayChanged(widget.onClose, isOpen: false),
     builder: (context, controller, child) =>
         _shortcuts(widget.builder(context, controller, child)),
     overlayBuilder: _buildOverlay,

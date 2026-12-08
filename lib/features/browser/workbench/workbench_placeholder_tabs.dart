@@ -9,20 +9,12 @@ class WorkbenchFilesPlaceholderView extends StatelessWidget {
     required this.onCollapse,
     required this.onCloseTab,
     this.workspacePath = '~/workspace',
-    this.onHeaderDragStart,
-    this.onHeaderDragUpdate,
-    this.onHeaderDragEnd,
-    this.onHeaderDragCancel,
     super.key,
   });
 
   final VoidCallback onCollapse;
   final VoidCallback onCloseTab;
   final String workspacePath;
-  final GestureDragStartCallback? onHeaderDragStart;
-  final GestureDragUpdateCallback? onHeaderDragUpdate;
-  final GestureDragEndCallback? onHeaderDragEnd;
-  final GestureDragCancelCallback? onHeaderDragCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -30,51 +22,44 @@ class WorkbenchFilesPlaceholderView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: onHeaderDragStart,
-          onHorizontalDragUpdate: onHeaderDragUpdate,
-          onHorizontalDragEnd: onHeaderDragEnd,
-          onHorizontalDragCancel: onHeaderDragCancel,
-          child: SizedBox(
-            height: 56,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  _WorkbenchCollapseIconButton(onPressed: onCollapse),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '文件',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: QiaoyueTypography.serif(
-                            fontSize: 18,
-                            height: 24,
-                            fontWeight: FontWeight.w600,
-                            color: qy.ink,
-                          ),
+        SizedBox(
+          height: 56,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                _WorkbenchCollapseIconButton(onPressed: onCollapse),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '文件',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: QiaoyueTypography.serif(
+                          fontSize: 18,
+                          height: 24,
+                          fontWeight: FontWeight.w600,
+                          color: qy.ink,
                         ),
-                        Text(
-                          workspacePath,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: QiaoyueTypography.mono(
-                            fontSize: 12,
-                            height: 16,
-                            color: qy.ink2,
-                          ),
+                      ),
+                      Text(
+                        workspacePath,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: QiaoyueTypography.mono(
+                          fontSize: 12,
+                          height: 16,
+                          color: qy.ink2,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -149,19 +134,11 @@ class WorkbenchSideAskPlaceholderView extends StatelessWidget {
   const WorkbenchSideAskPlaceholderView({
     required this.onCollapse,
     this.conversationTitle,
-    this.onHeaderDragStart,
-    this.onHeaderDragUpdate,
-    this.onHeaderDragEnd,
-    this.onHeaderDragCancel,
     super.key,
   });
 
   final VoidCallback onCollapse;
   final String? conversationTitle;
-  final GestureDragStartCallback? onHeaderDragStart;
-  final GestureDragUpdateCallback? onHeaderDragUpdate;
-  final GestureDragEndCallback? onHeaderDragEnd;
-  final GestureDragCancelCallback? onHeaderDragCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -172,51 +149,44 @@ class WorkbenchSideAskPlaceholderView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: onHeaderDragStart,
-          onHorizontalDragUpdate: onHeaderDragUpdate,
-          onHorizontalDragEnd: onHeaderDragEnd,
-          onHorizontalDragCancel: onHeaderDragCancel,
-          child: SizedBox(
-            height: 56,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  _WorkbenchCollapseIconButton(onPressed: onCollapse),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '侧问',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: QiaoyueTypography.serif(
-                            fontSize: 18,
-                            height: 24,
-                            fontWeight: FontWeight.w600,
-                            color: qy.ink,
-                          ),
+        SizedBox(
+          height: 56,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                _WorkbenchCollapseIconButton(onPressed: onCollapse),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '侧问',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: QiaoyueTypography.serif(
+                          fontSize: 18,
+                          height: 24,
+                          fontWeight: FontWeight.w600,
+                          color: qy.ink,
                         ),
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 16 / 12,
-                            color: qy.ink2,
-                          ),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 16 / 12,
+                          color: qy.ink2,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

@@ -728,7 +728,7 @@ void main() {
     expect(inputHasPrimaryFocus(), isFalse);
     expect(find.byType(Drawer), findsNothing);
 
-    // 聚焦输入框后拖拽打开（全屏铺满） + 左滑关闭
+    // 聚焦输入框后拖拽打开（宽度 min(屏宽×88%, 344dp)） + 左滑关闭
     await tester.tap(find.byKey(const ValueKey('chat-message-input')));
     await tester.pumpAndSettle();
     final drag = await tester.startGesture(const Offset(100, 300));
@@ -739,9 +739,9 @@ void main() {
     await drag.up();
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsOneWidget);
-    expect(tester.getSize(find.byType(Drawer)).width, closeTo(360, 0.5));
+    expect(tester.getSize(find.byType(Drawer)).width, closeTo(316.8, 0.5));
     expect(inputHasPrimaryFocus(), isFalse);
-    final closeDrag = await tester.startGesture(const Offset(320, 300));
+    final closeDrag = await tester.startGesture(const Offset(280, 300));
     await closeDrag.moveBy(const Offset(-40, 0));
     await tester.pump();
     await closeDrag.moveBy(const Offset(-220, 0));
@@ -764,48 +764,62 @@ void main() {
   });
 
   for (final dark in [false, true]) {
-    testWidgets('右滑会话抽屉铺满全屏且无外描边圆角裁切（${dark ? "深色" : "浅色"}）', (tester) async {
-      await pumpChat(
-        tester,
-        size: const Size(412, 915),
-        dark: dark,
-        repository: _MemoryConversations()..seed(6),
-      );
-      await openDrawer(tester);
+    testWidgets(
+      '右滑会话抽屉宽度为 min(屏宽×88%, 344dp) 且保留右侧 20dp 圆角与 1dp 描边（${dark ? "深色" : "浅色"}）',
+      (tester) async {
+        await pumpChat(
+          tester,
+          size: const Size(412, 915),
+          dark: dark,
+          repository: _MemoryConversations()..seed(6),
+        );
+        await openDrawer(tester);
 
-      final drawerFinder = find.byType(Drawer);
-      expect(drawerFinder, findsOneWidget);
-      final drawerRect = tester.getRect(drawerFinder);
-      expect(drawerRect.left, closeTo(0, 0.5));
-      expect(drawerRect.width, closeTo(412, 0.5));
-      expect(drawerRect.right, closeTo(412, 0.5));
+        final drawerFinder = find.byType(Drawer);
+        expect(drawerFinder, findsOneWidget);
+        final drawerRect = tester.getRect(drawerFinder);
+        expect(drawerRect.left, closeTo(0, 0.5));
+        expect(drawerRect.width, closeTo(344, 0.5));
+        expect(drawerRect.right, closeTo(344, 0.5));
 
-      final drawer = tester.widget<Drawer>(drawerFinder);
-      expect(
-        (drawer.shape! as RoundedRectangleBorder).borderRadius,
-        BorderRadius.zero,
-      );
-      final materials = tester
-          .widgetList<Material>(
-            find.descendant(of: drawerFinder, matching: find.byType(Material)),
-          )
-          .where((m) => m.shape is RoundedRectangleBorder)
-          .toList();
-      final surfaceShape = materials.first.shape! as RoundedRectangleBorder;
-      expect(surfaceShape.borderRadius, BorderRadius.zero);
-      expect(surfaceShape.side, BorderSide.none);
+        final expectedRadius = const BorderRadius.horizontal(
+          right: Radius.circular(20),
+        );
+        final drawer = tester.widget<Drawer>(drawerFinder);
+        expect(
+          (drawer.shape! as RoundedRectangleBorder).borderRadius,
+          expectedRadius,
+        );
+        final materials = tester
+            .widgetList<Material>(
+              find.descendant(
+                of: drawerFinder,
+                matching: find.byType(Material),
+              ),
+            )
+            .where(
+              (m) =>
+                  m.color != null &&
+                  m.color != Colors.transparent &&
+                  m.shape is RoundedRectangleBorder,
+            )
+            .toList();
+        final surfaceShape = materials.first.shape! as RoundedRectangleBorder;
+        expect(surfaceShape.borderRadius, expectedRadius);
+        expect(surfaceShape.side.width, closeTo(1, 0.1));
 
-      // 全屏抽屉可向左侧滑关闭
-      final closeDrag = await tester.startGesture(const Offset(360, 420));
-      await closeDrag.moveBy(const Offset(-40, 0));
-      await tester.pump();
-      await closeDrag.moveBy(const Offset(-240, 0));
-      await tester.pump();
-      await closeDrag.up();
-      await tester.pumpAndSettle();
-      expect(find.byType(Drawer), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
+        // 抽屉可向左侧滑关闭
+        final closeDrag = await tester.startGesture(const Offset(300, 420));
+        await closeDrag.moveBy(const Offset(-40, 0));
+        await tester.pump();
+        await closeDrag.moveBy(const Offset(-220, 0));
+        await tester.pump();
+        await closeDrag.up();
+        await tester.pumpAndSettle();
+        expect(find.byType(Drawer), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   testWidgets('侧栏打开时系统返回只关闭侧栏，不退出根页面', (tester) async {

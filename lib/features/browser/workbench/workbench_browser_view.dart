@@ -51,10 +51,6 @@ class WorkbenchBrowserView extends StatefulWidget {
     this.pausedAt,
     this.awaitingPrompt,
     this.viewportBuilder,
-    this.onHeaderDragStart,
-    this.onHeaderDragUpdate,
-    this.onHeaderDragEnd,
-    this.onHeaderDragCancel,
     super.key,
   });
 
@@ -81,10 +77,6 @@ class WorkbenchBrowserView extends StatefulWidget {
   final VoidCallback onStopAgent;
   final VoidCallback onTakeOver;
   final VoidCallback onResumeAgent;
-  final GestureDragStartCallback? onHeaderDragStart;
-  final GestureDragUpdateCallback? onHeaderDragUpdate;
-  final GestureDragEndCallback? onHeaderDragEnd;
-  final GestureDragCancelCallback? onHeaderDragCancel;
 
   @override
   State<WorkbenchBrowserView> createState() => _WorkbenchBrowserViewState();
@@ -264,114 +256,137 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
     final isHttps = tab.url.trim().toLowerCase().startsWith('https://');
     final displayUrl = compactBrowserUrlForDisplay(tab.url);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: widget.onHeaderDragStart,
-      onHorizontalDragUpdate: widget.onHeaderDragUpdate,
-      onHorizontalDragEnd: widget.onHeaderDragEnd,
-      onHorizontalDragCancel: widget.onHeaderDragCancel,
-      child: SizedBox(
-        height: 56,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            children: [
-              _TopBarActionButton(
-                key: const ValueKey('workbench-collapse-button'),
-                width: 40,
-                tooltip: '收起工作台',
-                icon: LucideIcons.panelRightClose,
-                color: qy.ink,
-                onPressed: widget.onCollapse,
-              ),
-              const SizedBox(width: 2),
-              _TopBarActionButton(
-                key: const ValueKey('workbench-browser-back'),
-                width: 36,
-                tooltip: '后退',
-                icon: LucideIcons.chevronLeft,
-                color: canBack ? qy.ink : qy.disFg,
-                onPressed: canBack ? widget.onBack : null,
-              ),
-              const SizedBox(width: 2),
-              _TopBarActionButton(
-                key: const ValueKey('workbench-browser-forward'),
-                width: 36,
-                tooltip: '前进',
-                icon: LucideIcons.chevronRight,
-                color: canForward ? qy.ink : qy.disFg,
-                onPressed: canForward ? widget.onForward : null,
-              ),
-              const SizedBox(width: 2),
-              Expanded(
-                child: Container(
-                  height: 38,
-                  padding: const EdgeInsets.only(left: 10, right: 4),
-                  decoration: BoxDecoration(
-                    color: qy.track,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        isHttps ? LucideIcons.lock : LucideIcons.globe,
-                        size: 14,
-                        color: qy.ink2,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: _editingUrl
-                            ? TextField(
-                                key: const ValueKey(
-                                  'workbench-address-text-field',
+    return SizedBox(
+      height: 56,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          children: [
+            _TopBarActionButton(
+              key: const ValueKey('workbench-collapse-button'),
+              width: 40,
+              tooltip: '收起工作台',
+              icon: LucideIcons.panelRightClose,
+              color: qy.ink,
+              onPressed: widget.onCollapse,
+            ),
+            const SizedBox(width: 2),
+            _TopBarActionButton(
+              key: const ValueKey('workbench-browser-back'),
+              width: 36,
+              tooltip: '后退',
+              icon: LucideIcons.chevronLeft,
+              color: canBack ? qy.ink : qy.disFg,
+              onPressed: canBack ? widget.onBack : null,
+            ),
+            const SizedBox(width: 2),
+            _TopBarActionButton(
+              key: const ValueKey('workbench-browser-forward'),
+              width: 36,
+              tooltip: '前进',
+              icon: LucideIcons.chevronRight,
+              color: canForward ? qy.ink : qy.disFg,
+              onPressed: canForward ? widget.onForward : null,
+            ),
+            const SizedBox(width: 2),
+            Expanded(
+              // 与设置页搜索框（QiaoyueSearchBar）保持同一胶囊结构：
+              // track 底、圆角 12、内置无框 TextField 且不关闭联想避免 Android 弹出密码键盘。
+              child: Container(
+                height: 44,
+                padding: const EdgeInsets.only(left: 12, right: 6),
+                decoration: BoxDecoration(
+                  color: qy.track,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                alignment: Alignment.center,
+                child: Row(
+                  children: [
+                    Icon(
+                      isHttps ? LucideIcons.lock : LucideIcons.globe,
+                      size: 16,
+                      color: qy.ink2,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _editingUrl
+                          ? TextField(
+                              key: const ValueKey(
+                                'workbench-address-text-field',
+                              ),
+                              controller: _urlController,
+                              focusNode: _urlFocus,
+                              textInputAction: TextInputAction.go,
+                              onChanged: (_) => setState(() {}),
+                              onSubmitted: _submitUrl,
+                              style: TextStyle(fontSize: 14, color: qy.ink),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                filled: false,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                                errorBorder: InputBorder.none,
+                                focusedErrorBorder: InputBorder.none,
+                                contentPadding: EdgeInsets.zero,
+                                hintText: '输入网址',
+                                hintStyle: TextStyle(
+                                  fontSize: 14,
+                                  color: qy.ink2,
                                 ),
-                                controller: _urlController,
-                                focusNode: _urlFocus,
-                                keyboardType: TextInputType.url,
-                                textInputAction: TextInputAction.go,
-                                autocorrect: false,
-                                enableSuggestions: false,
-                                onSubmitted: _submitUrl,
-                                style: QiaoyueTypography.mono(
-                                  fontSize: 12,
-                                  height: 16,
-                                  color: qy.ink,
+                              ),
+                            )
+                          : GestureDetector(
+                              key: const ValueKey('workbench-address-pill'),
+                              behavior: HitTestBehavior.opaque,
+                              onTap: widget.isActing ? null : _beginEditUrl,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  displayUrl.isNotEmpty ? displayUrl : '输入网址',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: displayUrl.isNotEmpty
+                                      ? QiaoyueTypography.mono(
+                                          fontSize: 12.5,
+                                          height: 18,
+                                          color: qy.ink3,
+                                        )
+                                      : TextStyle(fontSize: 14, color: qy.ink2),
                                 ),
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  border: InputBorder.none,
-                                  contentPadding: EdgeInsets.zero,
-                                  hintText: '输入网址…',
-                                  hintStyle: QiaoyueTypography.mono(
-                                    fontSize: 12,
-                                    height: 16,
+                              ),
+                            ),
+                    ),
+                    if (_editingUrl) ...[
+                      if (_urlController.text.isNotEmpty)
+                        Semantics(
+                          button: true,
+                          label: '清除网址',
+                          child: Tooltip(
+                            message: '清除网址',
+                            child: GestureDetector(
+                              key: const ValueKey('workbench-address-clear'),
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                _urlController.clear();
+                                setState(() {});
+                              },
+                              child: SizedBox(
+                                width: 30,
+                                height: 30,
+                                child: Center(
+                                  child: Icon(
+                                    LucideIcons.x,
+                                    size: 16,
                                     color: qy.ink2,
                                   ),
                                 ),
-                              )
-                            : GestureDetector(
-                                key: const ValueKey('workbench-address-pill'),
-                                behavior: HitTestBehavior.opaque,
-                                onTap: widget.isActing ? null : _beginEditUrl,
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    displayUrl.isNotEmpty
-                                        ? displayUrl
-                                        : '输入网址…',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: QiaoyueTypography.mono(
-                                      fontSize: 12,
-                                      height: 16,
-                                      color: displayUrl.isNotEmpty
-                                          ? qy.ink3
-                                          : qy.ink2,
-                                    ),
-                                  ),
-                                ),
                               ),
-                      ),
+                            ),
+                          ),
+                        ),
+                    ] else
                       Semantics(
                         button: true,
                         enabled: canReload,
@@ -398,14 +413,13 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 2),
-              _buildMoreMenuButton(qy, canReload),
-            ],
-          ),
+            ),
+            const SizedBox(width: 2),
+            _buildMoreMenuButton(qy, canReload),
+          ],
         ),
       ),
     );

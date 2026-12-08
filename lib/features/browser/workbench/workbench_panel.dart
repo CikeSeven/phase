@@ -45,10 +45,6 @@ class WorkbenchPanel extends ConsumerStatefulWidget {
     this.conversationTitle,
     this.workspacePath = '~/workspace',
     this.viewportBuilder,
-    this.onHeaderDragStart,
-    this.onHeaderDragUpdate,
-    this.onHeaderDragEnd,
-    this.onHeaderDragCancel,
     super.key,
   });
 
@@ -57,10 +53,6 @@ class WorkbenchPanel extends ConsumerStatefulWidget {
   final String? conversationTitle;
   final String workspacePath;
   final WorkbenchBrowserViewportBuilder? viewportBuilder;
-  final GestureDragStartCallback? onHeaderDragStart;
-  final GestureDragUpdateCallback? onHeaderDragUpdate;
-  final GestureDragEndCallback? onHeaderDragEnd;
-  final GestureDragCancelCallback? onHeaderDragCancel;
 
   @override
   ConsumerState<WorkbenchPanel> createState() => _WorkbenchPanelState();
@@ -200,10 +192,6 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
                           WorkbenchTabKind.browser,
                         ),
                       ),
-                      onHeaderDragStart: widget.onHeaderDragStart,
-                      onHeaderDragUpdate: widget.onHeaderDragUpdate,
-                      onHeaderDragEnd: widget.onHeaderDragEnd,
-                      onHeaderDragCancel: widget.onHeaderDragCancel,
                     )
                   : _buildTabContent(
                       activeTab,
@@ -272,10 +260,6 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           onStopAgent: _stopAgentRun,
           onTakeOver: () => controller.takeOver(widget.ownerId),
           onResumeAgent: () => _resumeAgent(externalUserAction),
-          onHeaderDragStart: widget.onHeaderDragStart,
-          onHeaderDragUpdate: widget.onHeaderDragUpdate,
-          onHeaderDragEnd: widget.onHeaderDragEnd,
-          onHeaderDragCancel: widget.onHeaderDragCancel,
         );
       case WorkbenchTabKind.files:
         return WorkbenchFilesPlaceholderView(
@@ -283,20 +267,12 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           workspacePath: widget.workspacePath,
           onCollapse: widget.onCollapse,
           onCloseTab: () => unawaited(_handleCloseTab(state, tab.id)),
-          onHeaderDragStart: widget.onHeaderDragStart,
-          onHeaderDragUpdate: widget.onHeaderDragUpdate,
-          onHeaderDragEnd: widget.onHeaderDragEnd,
-          onHeaderDragCancel: widget.onHeaderDragCancel,
         );
       case WorkbenchTabKind.sideAsk:
         return WorkbenchSideAskPlaceholderView(
           key: ValueKey('workbench-sideask-view-${tab.id}'),
           conversationTitle: widget.conversationTitle,
           onCollapse: widget.onCollapse,
-          onHeaderDragStart: widget.onHeaderDragStart,
-          onHeaderDragUpdate: widget.onHeaderDragUpdate,
-          onHeaderDragEnd: widget.onHeaderDragEnd,
-          onHeaderDragCancel: widget.onHeaderDragCancel,
         );
     }
   }
@@ -306,18 +282,10 @@ class _EmptyWorkbenchView extends StatelessWidget {
   const _EmptyWorkbenchView({
     required this.onCollapse,
     required this.onNewBrowser,
-    this.onHeaderDragStart,
-    this.onHeaderDragUpdate,
-    this.onHeaderDragEnd,
-    this.onHeaderDragCancel,
   });
 
   final VoidCallback onCollapse;
   final VoidCallback onNewBrowser;
-  final GestureDragStartCallback? onHeaderDragStart;
-  final GestureDragUpdateCallback? onHeaderDragUpdate;
-  final GestureDragEndCallback? onHeaderDragEnd;
-  final GestureDragCancelCallback? onHeaderDragCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -325,52 +293,45 @@ class _EmptyWorkbenchView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: onHeaderDragStart,
-          onHorizontalDragUpdate: onHeaderDragUpdate,
-          onHorizontalDragEnd: onHeaderDragEnd,
-          onHorizontalDragCancel: onHeaderDragCancel,
-          child: SizedBox(
-            height: 56,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  Semantics(
-                    button: true,
-                    label: '收起工作台',
-                    child: Tooltip(
-                      message: '收起工作台',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: onCollapse,
-                        child: SizedBox(
-                          width: 40,
-                          height: 44,
-                          child: Center(
-                            child: Icon(
-                              LucideIcons.panelRightClose,
-                              size: 20,
-                              color: qy.ink,
-                            ),
+        SizedBox(
+          height: 56,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                Semantics(
+                  button: true,
+                  label: '收起工作台',
+                  child: Tooltip(
+                    message: '收起工作台',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: onCollapse,
+                      child: SizedBox(
+                        width: 40,
+                        height: 44,
+                        child: Center(
+                          child: Icon(
+                            LucideIcons.panelRightClose,
+                            size: 20,
+                            color: qy.ink,
                           ),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '工作台',
-                    style: QiaoyueTypography.serif(
-                      fontSize: 18,
-                      height: 24,
-                      fontWeight: FontWeight.w600,
-                      color: qy.ink,
-                    ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '工作台',
+                  style: QiaoyueTypography.serif(
+                    fontSize: 18,
+                    height: 24,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

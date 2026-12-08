@@ -27,8 +27,8 @@ import 'conversation_groups.dart';
 import 'conversation_tile.dart';
 import 'sidebar_mode.dart';
 
-/// 巧月会话侧栏：默认铺满屏宽、`surface` 底色、分段切换「聊天 / 项目」、
-/// 墨色「新会话」、可折叠时间分组列表（置顶 / 今天 / 昨天 / 最近 7 天 / 最近 30 天 / 按月）、
+/// 巧月会话侧栏：宽 `min(屏宽 × 88%, 344dp)`、`surface` 底色、右侧 20dp 圆角与 1dp `line` 描边、
+/// 分段切换「聊天 / 项目」、墨色「新会话」、可折叠时间分组列表（置顶 / 今天 / 昨天 / 最近 7 天 / 最近 30 天 / 按月）、
 /// 底部深色开关与设置入口。
 class ConversationDrawer extends ConsumerStatefulWidget {
   const ConversationDrawer({

@@ -338,6 +338,66 @@ void main() {
       expect(find.text('重新加载'), findsOneWidget);
     });
 
+    testWidgets('地址栏遵循胶囊内嵌输入框规范：无内框线、44dp 高度、不触发密码键盘、支持一键清空与回车导航', (
+      tester,
+    ) async {
+      await _pumpWorkbench(
+        tester,
+        driver: driver,
+        initialState: const OwnerWorkbenchState(
+          ownerId: 'conv-1',
+          tabs: [
+            WorkbenchTab(
+              id: 'tab_1',
+              kind: WorkbenchTabKind.browser,
+              title: '书目检索',
+              url: 'https://library.example.com/search',
+              nativeTabId: 'tab_1',
+            ),
+          ],
+          activeTabId: 'tab_1',
+        ),
+      );
+
+      final pill = find.byKey(const ValueKey('workbench-address-pill'));
+      expect(pill, findsOneWidget);
+      expect(tester.getSize(pill).height, closeTo(44, 0.5));
+
+      // 点击地址栏进入编辑态
+      await tester.tap(pill);
+      await tester.pump();
+
+      final fieldFinder = find.byKey(
+        const ValueKey('workbench-address-text-field'),
+      );
+      expect(fieldFinder, findsOneWidget);
+      final field = tester.widget<TextField>(fieldFinder);
+      final decoration = field.decoration!;
+      expect(decoration.filled, isFalse);
+      expect(decoration.border, InputBorder.none);
+      expect(decoration.enabledBorder, InputBorder.none);
+      expect(decoration.focusedBorder, InputBorder.none);
+      expect(decoration.disabledBorder, InputBorder.none);
+      expect(decoration.errorBorder, InputBorder.none);
+      expect(decoration.focusedErrorBorder, InputBorder.none);
+      expect(decoration.contentPadding, EdgeInsets.zero);
+      // 严禁 enableSuggestions: false，避免 Android 输入法拉起密码键盘
+      expect(field.enableSuggestions, isTrue);
+      expect(field.textInputAction, TextInputAction.go);
+
+      // 一键清空并输入新网址提交
+      final clearBtn = find.byKey(const ValueKey('workbench-address-clear'));
+      expect(clearBtn, findsOneWidget);
+      await tester.tap(clearBtn);
+      await tester.pump();
+      expect(field.controller!.text, isEmpty);
+
+      await tester.enterText(fieldFinder, 'example.org/docs');
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      await tester.pump();
+      expect(driver.lastNavigatedUrl, 'https://example.org/docs');
+    });
+
     testWidgets('非当前标签长按呼出菜单可关闭其他标签，窄屏 320dp 与墨纸深色模式零溢出', (tester) async {
       await _pumpWorkbench(
         tester,
