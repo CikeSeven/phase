@@ -22,11 +22,14 @@ import '../projects/create_project_dialog.dart';
 import '../projects/project_providers.dart';
 import '../settings/theme_mode_controller.dart';
 import 'chat_controller.dart';
+import 'conversation_group_section.dart';
+import 'conversation_groups.dart';
 import 'conversation_tile.dart';
 import 'sidebar_mode.dart';
 
 /// 巧月会话侧栏：316dp 宽、`surface` 底色、右侧圆角 20、分段切换「聊天 / 项目」、
-/// 墨色「新会话」、分组列表（置顶 / 今天 / 更早）、底部深色开关与设置入口。
+/// 墨色「新会话」、可折叠时间分组列表（置顶 / 今天 / 昨天 / 最近 7 天 / 最近 30 天 / 按月）、
+/// 底部深色开关与设置入口。
 class ConversationDrawer extends ConsumerStatefulWidget {
   const ConversationDrawer({
     required this.width,
@@ -76,6 +79,13 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
   bool _overscrollingRight = false;
   bool _projectTabAnimated = false;
   bool _animateIntro = false;
+  // 记录本次侧栏打开后用户主动折叠/展开过的分组，手动展开时不叠加首次入场错峰滑入。
+  final Set<String> _toggledGroups = <String>{};
+
+  void _toggleGroup(String groupId) {
+    _toggledGroups.add(groupId);
+    ref.read(sidebarCollapsedGroupsControllerProvider.notifier).toggle(groupId);
+  }
 
   bool get _isOpen => widget.openListenable?.value ?? widget.open;
 
@@ -544,54 +554,63 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
 
         if (query.isNotEmpty) {
           return [
-            _groupHeaderSliver('搜索结果'),
-            _conversationListSliver(filtered),
+            _groupHeaderSliver('搜索结果', isFirst: true),
+            _conversationListSliver(filtered, showInlineTime: true),
+            const SliverToBoxAdapter(child: SizedBox(height: 12)),
           ];
         }
 
-        final now = DateTime.now();
-        final todayStart = DateTime(now.year, now.month, now.day);
-        final pinned = <Conversation>[];
-        final today = <Conversation>[];
-        final earlier = <Conversation>[];
-        for (final item in filtered) {
-          if (item.pinned) {
-            pinned.add(item);
-          } else if (!item.updatedAt.isBefore(todayStart)) {
-            today.add(item);
-          } else {
-            earlier.add(item);
-          }
-        }
-
+        final collapsedGroups = ref.watch(
+          sidebarCollapsedGroupsControllerProvider,
+        );
+        final groups = groupConversations(filtered);
         var staggerIndex = 0;
         final animate = _animateIntro && query.isEmpty;
 
-        SliverToBoxAdapter header(String label) {
-          final order = staggerIndex++;
-          return _groupHeaderSliver(
-            label,
-            animate: animate && order < AppMotion.listStaggerMax,
-            delay: Duration(milliseconds: 20 + order * 24),
+        final slivers = <Widget>[];
+        for (var i = 0; i < groups.length; i++) {
+          final group = groups[i];
+          final expanded = !collapsedGroups.contains(group.id);
+          final headerOrder = staggerIndex++;
+          final animateGroup = animate && !_toggledGroups.contains(group.id);
+          final baseOrder = staggerIndex;
+          if (expanded && animateGroup) {
+            staggerIndex += group.items.length;
+          }
+
+          slivers.add(
+            SliverToBoxAdapter(
+              // 隔离分组标题入场动画，避免 SliverToBoxAdapter 向上污染整张 CustomScrollView。
+              child: RepaintBoundary(
+                child: QiaoyueReveal(
+                  key: ValueKey('conversation-group-reveal-${group.id}'),
+                  kind: QiaoyueRevealKind.slideItem,
+                  animate: animate && headerOrder < AppMotion.listStaggerMax,
+                  delay: Duration(milliseconds: 20 + headerOrder * 24),
+                  child: ConversationGroupHeader(
+                    group: group,
+                    expanded: expanded,
+                    isFirst: i == 0,
+                    onToggle: () => _toggleGroup(group.id),
+                  ),
+                ),
+              ),
+            ),
+          );
+          slivers.add(
+            SliverCollapsible(
+              key: ValueKey('conversation-group-body-${group.id}'),
+              expanded: expanded,
+              sliverBuilder: (context) => _conversationListSliver(
+                group.items,
+                animate: animateGroup,
+                baseOrder: baseOrder,
+              ),
+            ),
           );
         }
-
-        Widget listSliver(List<Conversation> list) {
-          final baseIndex = staggerIndex;
-          staggerIndex += list.length;
-          return _conversationListSliver(
-            list,
-            animate: animate,
-            baseOrder: baseIndex,
-          );
-        }
-
-        return [
-          if (pinned.isNotEmpty) ...[header('置顶'), listSliver(pinned)],
-          if (today.isNotEmpty) ...[header('今天'), listSliver(today)],
-          if (earlier.isNotEmpty) ...[header('更早'), listSliver(earlier)],
-          const SliverToBoxAdapter(child: SizedBox(height: 16)),
-        ];
+        slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 12)));
+        return slivers;
       },
       loading: () => [
         SliverToBoxAdapter(
@@ -635,6 +654,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
 
   SliverToBoxAdapter _groupHeaderSliver(
     String label, {
+    bool isFirst = false,
     bool animate = false,
     Duration delay = Duration.zero,
   }) {
@@ -647,7 +667,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
           animate: animate,
           delay: delay,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+            padding: EdgeInsets.fromLTRB(18, isFirst ? 6 : 12, 18, 4),
             child: Text(
               label,
               style: TextStyle(
@@ -667,6 +687,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
     List<Conversation> list, {
     bool animate = false,
     int baseOrder = 0,
+    bool showInlineTime = false,
   }) {
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -685,6 +706,8 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
               padding: const EdgeInsets.only(bottom: 2),
               child: ConversationTile(
                 conversation: item,
+                compact: true,
+                showInlineTime: showInlineTime,
                 onOpen: () => _openConversation(item),
                 onClose: _close,
                 onDuplicated: widget.onDuplicatedConversation,
@@ -727,7 +750,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
           });
         }
         return [
-          _groupHeaderSliver(query.isEmpty ? '项目' : '搜索结果'),
+          _groupHeaderSliver(query.isEmpty ? '项目' : '搜索结果', isFirst: true),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
             sliver: SliverList.builder(

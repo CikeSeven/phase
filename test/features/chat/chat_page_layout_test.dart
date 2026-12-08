@@ -803,8 +803,9 @@ void main() {
     await openDrawer(tester);
     final row = find.byKey(const ValueKey('conversation-row-seed-0'));
     final button = find.byKey(const ValueKey('conversation-menu-seed-0'));
-    expect(tester.getSize(row).height, inInclusiveRange(46, 60));
-    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44));
+    expect(tester.getSize(row).height, inInclusiveRange(38, 42));
+    expect(tester.getSize(button).width, greaterThanOrEqualTo(36));
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(40));
     final buttonRect = tester.getRect(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
@@ -824,7 +825,17 @@ void main() {
   testWidgets('靠近侧栏底部的菜单向上避让，不偏到左侧或超出屏幕', (tester) async {
     await pumpChat(tester, repository: _MemoryConversations()..seed(30));
     await openDrawer(tester);
-    final button = find.byKey(const ValueKey('conversation-menu-seed-6'));
+    final button = find.byKey(const ValueKey('conversation-menu-seed-10'));
+    await tester.scrollUntilVisible(
+      button,
+      80,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const ValueKey('conversation-drawer-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await Scrollable.ensureVisible(tester.element(button), alignment: 1);
     await tester.pumpAndSettle();
     final buttonRect = tester.getRect(button);

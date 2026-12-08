@@ -24,6 +24,8 @@ class ConversationTile extends ConsumerStatefulWidget {
   const ConversationTile({
     required this.conversation,
     required this.onOpen,
+    this.compact = false,
+    this.showInlineTime = false,
     this.onDeleted,
     this.onDuplicated,
     this.onClose,
@@ -32,6 +34,12 @@ class ConversationTile extends ConsumerStatefulWidget {
 
   final Conversation conversation;
   final VoidCallback onOpen;
+
+  /// 单行紧凑样式：用于已按时间细化分组的侧栏列表，省略独立时间副行以压缩行高。
+  final bool compact;
+
+  /// 在单行紧凑模式下于右侧展示极简时间（如搜索结果无时间分组时）。
+  final bool showInlineTime;
   final VoidCallback? onDeleted;
   final ValueChanged<String>? onDuplicated;
   final VoidCallback? onClose;
@@ -124,6 +132,59 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
         : null;
 
     final reduced = AppMotion.reduce(context);
+    final compact = widget.compact;
+    final menuButtonStyle = IconButton.styleFrom(
+      minimumSize: compact ? const Size(36, 40) : const Size.square(38),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      foregroundColor: qy.ink2,
+    );
+
+    final leadingBadge = SizedBox(
+      width: compact ? 16 : 18,
+      child: Center(
+        child: AnimatedSwitcher(
+          duration: reduced ? Duration.zero : AppMotion.toggleBounce,
+          switchInCurve: AppMotion.bounceCurve,
+          switchOutCurve: AppMotion.criticalFastReverseCurve,
+          transitionBuilder: (child, anim) =>
+              ScaleTransition(scale: anim, child: child),
+          child: isRunning
+              ? const QiaoyueLiveDiamondBadge(key: ValueKey('running'))
+              : selected
+              ? Container(
+                  key: const ValueKey('selected'),
+                  width: compact ? 7 : 8,
+                  height: compact ? 7 : 8,
+                  decoration: BoxDecoration(
+                    color: qy.accent,
+                    shape: BoxShape.circle,
+                  ),
+                )
+              : conversation.pinned
+              ? Icon(
+                  LucideIcons.pin,
+                  key: const ValueKey('pinned'),
+                  size: compact ? 12.5 : 13,
+                  color: qy.ink2,
+                )
+              : const SizedBox.shrink(key: ValueKey('empty')),
+        ),
+      ),
+    );
+
+    final titleText = Text(
+      conversation.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 14,
+        height: 20 / 14,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+        color: qy.ink,
+      ),
+    );
+
     return Semantics(
       selected: selected,
       value: semanticStatus,
@@ -145,114 +206,108 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
               widget.onOpen();
             },
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 46),
+              constraints: BoxConstraints(minHeight: compact ? 40 : 48),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 6, 2, 6),
+                padding: compact
+                    ? const EdgeInsets.fromLTRB(8, 0, 2, 0)
+                    : const EdgeInsets.fromLTRB(10, 5, 2, 5),
                 child: Row(
                   children: [
-                    SizedBox(
-                      width: 18,
-                      child: Center(
-                        child: AnimatedSwitcher(
-                          duration: reduced
-                              ? Duration.zero
-                              : AppMotion.toggleBounce,
-                          switchInCurve: AppMotion.bounceCurve,
-                          switchOutCurve: AppMotion.criticalFastReverseCurve,
-                          transitionBuilder: (child, anim) =>
-                              ScaleTransition(scale: anim, child: child),
-                          child: isRunning
-                              ? const QiaoyueLiveDiamondBadge(
-                                  key: ValueKey('running'),
-                                )
-                              : selected
-                              ? Container(
-                                  key: const ValueKey('selected'),
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    color: qy.accent,
-                                    shape: BoxShape.circle,
-                                  ),
-                                )
-                              : conversation.pinned
-                              ? Icon(
-                                  LucideIcons.pin,
-                                  key: const ValueKey('pinned'),
-                                  size: 13,
-                                  color: qy.ink2,
-                                )
-                              : const SizedBox.shrink(key: ValueKey('empty')),
+                    leadingBadge,
+                    const SizedBox(width: 6),
+                    if (compact) ...[
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: titleText,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            conversation.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14,
-                              height: 20 / 14,
-                              fontWeight: selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: qy.ink,
-                            ),
+                      if (isRunning) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          '运行中',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 16 / 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: qy.accent,
                           ),
-                          const SizedBox(height: 1),
-                          Row(
-                            children: [
-                              if (isRunning)
-                                Text(
-                                  '运行中',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    height: 16 / 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: qy.accent,
-                                  ),
-                                )
-                              else ...[
-                                Text(
-                                  _relativeTime(conversation.updatedAt),
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    height: 16 / 11.5,
-                                    color: qy.ink2,
-                                  ),
-                                ),
-                                if (isCompleted) ...[
-                                  const SizedBox(width: 6),
-                                  Icon(
-                                    LucideIcons.check,
-                                    key: ValueKey(
-                                      'conversation-completed-${conversation.id}',
+                        ),
+                      ] else if (isCompleted) ...[
+                        const SizedBox(width: 6),
+                        Icon(
+                          LucideIcons.check,
+                          key: ValueKey(
+                            'conversation-completed-${conversation.id}',
+                          ),
+                          size: 13,
+                          color: qy.ready,
+                          semanticLabel: '已完成',
+                        ),
+                      ] else if (widget.showInlineTime) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          _compactTime(conversation.updatedAt),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 16 / 11.5,
+                            color: qy.ink2,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ] else
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            titleText,
+                            const SizedBox(height: 1),
+                            Row(
+                              children: [
+                                if (isRunning)
+                                  Text(
+                                    '运行中',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      height: 16 / 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: qy.accent,
                                     ),
-                                    size: 12,
-                                    color: qy.ready,
-                                    semanticLabel: '已完成',
+                                  )
+                                else ...[
+                                  Text(
+                                    _relativeTime(conversation.updatedAt),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      height: 16 / 11.5,
+                                      color: qy.ink2,
+                                    ),
                                   ),
+                                  if (isCompleted) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      LucideIcons.check,
+                                      key: ValueKey(
+                                        'conversation-completed-${conversation.id}',
+                                      ),
+                                      size: 12,
+                                      color: qy.ready,
+                                      semanticLabel: '已完成',
+                                    ),
+                                  ],
                                 ],
                               ],
-                            ],
-                          ),
-                        ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
                     if (!_menuMounted)
                       IconButton(
                         key: ValueKey('conversation-menu-${conversation.id}'),
                         tooltip: '会话菜单',
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size.square(36),
-                          foregroundColor: qy.ink2,
-                        ),
+                        style: menuButtonStyle,
                         onPressed: _toggleMenu,
                         icon: const Icon(LucideIcons.ellipsis, size: 16),
                       )
@@ -358,10 +413,7 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                           focusNode: _menuFocus,
                           key: ValueKey('conversation-menu-${conversation.id}'),
                           tooltip: '会话菜单',
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size.square(36),
-                            foregroundColor: qy.ink2,
-                          ),
+                          style: menuButtonStyle,
                           onPressed: _toggleMenu,
                           icon: const Icon(LucideIcons.ellipsis, size: 16),
                         ),
@@ -491,6 +543,22 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
     if (diff.inDays < 1) return '${diff.inHours} 小时前';
     if (diff.inDays < 7) return '${diff.inDays} 天前';
     return '${time.month}月${time.day}日';
+  }
+
+  static String _compactTime(DateTime time) {
+    final now = DateTime.now();
+    final local = time.toLocal();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final yesterdayStart = DateTime(now.year, now.month, now.day - 1);
+    if (!local.isBefore(todayStart)) {
+      final hh = local.hour.toString().padLeft(2, '0');
+      final mm = local.minute.toString().padLeft(2, '0');
+      return '$hh:$mm';
+    }
+    if (!local.isBefore(yesterdayStart)) return '昨天';
+    if (local.year == now.year) return '${local.month}/${local.day}';
+    final yy = (local.year % 100).toString().padLeft(2, '0');
+    return '$yy/${local.month}/${local.day}';
   }
 }
 
