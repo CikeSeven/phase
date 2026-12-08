@@ -70,7 +70,7 @@ final class TurnToolCallsProvider
   }
 }
 
-String _$turnToolCallsHash() => r'198690d03e100d312d200328a8e2529701136862';
+String _$turnToolCallsHash() => r'9377e0dfe65073a470c88c22ed529ee21819518e';
 
 /// 批量订阅单轮助手消息关联的全部工具记录（以逗号拼接的有序去重 ID 作为稳定键）。
 
@@ -155,7 +155,7 @@ final class TurnRunTimingProvider
   }
 }
 
-String _$turnRunTimingHash() => r'770ff6931f03a371917d2168081dcdc9701b4ed4';
+String _$turnRunTimingHash() => r'48ca48e8faa967a8d27f1841fcb4de757cce63a8';
 
 /// 订阅单次运行的起止时间戳与终态，屏蔽无关字段刷新。
 

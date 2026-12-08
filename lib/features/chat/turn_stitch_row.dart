@@ -413,6 +413,7 @@ class _StaticStitchStripPainter extends CustomPainter {
 }
 
 /// 活跃回合中已落定的静态单针：无 Ticker、无 GlobalKey、无状态，保证百针长轮 O(1) 动画开销。
+/// 统一固定行高 6dp，与 [_StaticStitchStrip] 的 `_rowHeight` 对齐，避免淡出切换静态条时跳高。
 class _StaticStitchMark extends StatelessWidget {
   const _StaticStitchMark({required this.stitch, required this.qy, super.key});
 
@@ -425,7 +426,7 @@ class _StaticStitchMark extends StatelessWidget {
     final w = _stitchWidth(kind);
     final h = _stitchHeight(kind);
     if (kind == StitchKind.gap) {
-      return SizedBox(width: w + 3.0, height: 1);
+      return SizedBox(width: w + 3.0, height: 6.0);
     }
     final Widget shape;
     if (kind == StitchKind.think) {
@@ -455,7 +456,13 @@ class _StaticStitchMark extends StatelessWidget {
         ),
       );
     }
-    return Padding(padding: const EdgeInsets.only(right: 3.0), child: shape);
+    return SizedBox(
+      height: 6.0,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 3.0),
+        child: Center(widthFactor: 1.0, child: shape),
+      ),
+    );
   }
 }
 
@@ -583,7 +590,7 @@ class _AnimatedStitchMarkState extends State<_AnimatedStitchMark>
     final mr = 3.0 * slotT;
 
     if (kind == StitchKind.gap) {
-      return SizedBox(width: w + mr, height: 1);
+      return SizedBox(width: w + mr, height: 6.0);
     }
 
     Widget shape;
@@ -617,9 +624,12 @@ class _AnimatedStitchMarkState extends State<_AnimatedStitchMark>
       );
     }
 
-    return Padding(
-      padding: EdgeInsets.only(right: mr),
-      child: shape,
+    return SizedBox(
+      height: 6.0,
+      child: Padding(
+        padding: EdgeInsets.only(right: mr),
+        child: Center(widthFactor: 1.0, child: shape),
+      ),
     );
   }
 
@@ -837,7 +847,19 @@ class _StitchLiveCursorState extends State<_StitchLiveCursor>
               child: dot,
             );
           }
-          return Opacity(opacity: opacity, child: dot);
+          // 布局行高锁定为 6dp（与针脚行静态条 `_rowHeight` 一致），视觉上仍完整绘制 10×10 茜环与呼吸晕，
+          // 避免指示针脚淡出切换静态条时产生 4dp 延迟跳动。
+          return SizedBox(
+            width: 10,
+            height: 6,
+            child: OverflowBox(
+              minWidth: 10,
+              maxWidth: 10,
+              minHeight: 10,
+              maxHeight: 10,
+              child: Opacity(opacity: opacity, child: dot),
+            ),
+          );
         },
       ),
     );

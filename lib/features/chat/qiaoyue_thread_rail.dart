@@ -308,6 +308,7 @@ class QiaoyueThreadRow extends StatefulWidget {
     this.hideKnot = false,
     this.animateEntrance = false,
     this.growHeightOnEntrance = true,
+    this.slideContentOnEntrance = true,
     this.staggerDelay = Duration.zero,
   });
 
@@ -337,6 +338,9 @@ class QiaoyueThreadRow extends StatefulWidget {
 
   final bool animateEntrance;
   final bool growHeightOnEntrance;
+
+  /// 入场期间是否附带 6dp 弹簧上移；正文行设为 false 以保证首帧起零垂直位移与零超调。
+  final bool slideContentOnEntrance;
   final Duration staggerDelay;
 
   bool get _breathes =>
@@ -580,14 +584,16 @@ class _QiaoyueThreadRowState extends State<QiaoyueThreadRow>
           final opacity = settled
               ? 1.0
               : Curves.easeOut.transform((riseRaw * 1.9).clamp(0.0, 1.0));
-          final riseT = settled
+          final riseT = settled || !widget.slideContentOnEntrance
               ? 1.0
               : AppMotion.rowRiseCurve.transform(riseRaw);
           // 保持与入场期间一致的包装树，避免结束帧拆壳重建内部 ToolCard 状态。
           return Opacity(
             opacity: opacity,
             child: Transform.translate(
-              offset: settled ? Offset.zero : Offset(0, 6 * (1 - riseT)),
+              offset: settled || !widget.slideContentOnEntrance
+                  ? Offset.zero
+                  : Offset(0, 6 * (1 - riseT)),
               child: child,
             ),
           );

@@ -13,6 +13,7 @@ import 'package:phase/data/datasources/local/attachment_storage.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
+import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/chat_message.dart';
@@ -397,6 +398,9 @@ class _FakeRuns implements AgentRunRepository {
     bool afterRestart = false,
     String? activeRunId,
   }) async => const [];
+
+  @override
+  Stream<AgentRun?> watchById(String id) => Stream.value(null);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

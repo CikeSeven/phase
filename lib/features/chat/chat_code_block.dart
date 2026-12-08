@@ -93,10 +93,37 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
     return buffer.toString();
   }
 
+  /// 统一规范化代码正文：闭合态去除末尾单个换行，流式未闭合态同步剥离末尾等待下一行的
+  /// 孤立换行或半截闭合围栏前缀（`` ` `` / `` `` `` / `~` / `~~`），确保行数单调递增、
+  /// 闭合瞬间高度变化严格为 0dp。
+  static String _normalizeCode(String raw, {required bool closed}) {
+    if (raw.isEmpty) return raw;
+    if (closed) {
+      return raw.endsWith('\n') ? raw.substring(0, raw.length - 1) : raw;
+    }
+    final lastNewline = raw.lastIndexOf('\n');
+    if (lastNewline >= 0) {
+      final tail = raw.substring(lastNewline + 1).trim();
+      if (tail.isEmpty || _isPartialClosingFence(tail)) {
+        return raw.substring(0, lastNewline);
+      }
+      return raw;
+    }
+    return _isPartialClosingFence(raw.trim()) ? '' : raw;
+  }
+
+  static bool _isPartialClosingFence(String trimmed) {
+    if (trimmed.isEmpty || trimmed.length > 2) return false;
+    final first = trimmed.codeUnitAt(0);
+    if (first != 0x60 && first != 0x7E) return false; // ` or ~
+    for (var i = 1; i < trimmed.length; i++) {
+      if (trimmed.codeUnitAt(i) != first) return false;
+    }
+    return true;
+  }
+
   void _parseCode() {
-    final code = widget.closed && widget.code.endsWith('\n')
-        ? widget.code.substring(0, widget.code.length - 1)
-        : widget.code;
+    final code = _normalizeCode(widget.code, closed: widget.closed);
     _normalized = code;
     _lineCount = _countLines(code);
     _joinedLineNumbers = _lineCount > _individualLineNumberLimit

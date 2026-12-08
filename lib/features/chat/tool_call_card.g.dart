@@ -68,7 +68,7 @@ final class ToolCallRecordProvider
   }
 }
 
-String _$toolCallRecordHash() => r'334a5ec1bf85223a9b18c79bbcdd4ee6e5ea7d7f';
+String _$toolCallRecordHash() => r'40bab8742e0455f632c3bdf362d821c3dfb7e2a5';
 
 /// 一条工具记录的流：卡片跟随记录状态更新。
 
