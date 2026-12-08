@@ -36,8 +36,8 @@ import 'tool_call_card.dart';
 import 'turn_bead_flight.dart';
 import 'turn_choreography.dart';
 import 'turn_choreography_providers.dart';
+import 'turn_choreography_scope.dart';
 import 'turn_section_widgets.dart';
-import 'turn_sticky_header_layout.dart';
 import 'turn_stitch_and_outcome.dart';
 import 'user_message_bubble.dart';
 
@@ -533,9 +533,7 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
 
 class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     with AutomaticKeepAliveClientMixin {
-  final GlobalKey _stickyHeaderKey = GlobalKey(
-    debugLabel: 'turn-sticky-header',
-  );
+  final GlobalKey _turnHeaderKey = GlobalKey(debugLabel: 'turn-header');
   final GlobalKey _stitchStripKey = GlobalKey(debugLabel: 'turn-stitch-strip');
   final ValueNotifier<int> _cursorNudge = ValueNotifier<int>(0);
 
@@ -760,7 +758,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       turnId: widget.message.id,
       earliestPinIndex: minIdx,
       anchorRowKey: _keyForStep(anchorRow.stableId),
-      stickyHeaderKey: _stickyHeaderKey,
       revealRowKey: wasPinned ? null : _keyForStep(stableId),
     );
   }
@@ -871,7 +868,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
           (AppMotion.beadFlight.inMilliseconds * AppMotion.beadLandFraction)
               .round();
       final staggerMs = AppMotion.beadStagger.inMilliseconds;
-      final stickyFallback = _stickyBottomRailGlobal();
+      final headerFallback = _turnHeaderBottomRailGlobal();
 
       for (var i = from; i < fc && i < choreography.steps.length; i++) {
         final step = choreography.steps[i];
@@ -883,7 +880,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
 
         if (reduced || step.stitches.isEmpty) continue;
 
-        final knotCenter = _captureKnotGlobalCenter(step) ?? stickyFallback;
+        final knotCenter = _captureKnotGlobalCenter(step) ?? headerFallback;
         final leadKind = step is ThinkingChoreographyRow
             ? BeadStartKind.think
             : BeadStartKind.diamond;
@@ -908,7 +905,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 targetKind: step.stitches[k],
                 targetStitchKey: _keyForStitch(stitchId),
                 fallbackStripKey: _stitchStripKey,
-                stickyHeaderKey: _stickyHeaderKey,
+                headerKey: _turnHeaderKey,
                 onLand: _onBeadLanded,
               ),
             );
@@ -973,8 +970,8 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     return pos;
   }
 
-  Offset? _stickyBottomRailGlobal() {
-    final ro = _stickyHeaderKey.currentContext?.findRenderObject();
+  Offset? _turnHeaderBottomRailGlobal() {
+    final ro = _turnHeaderKey.currentContext?.findRenderObject();
     if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
     final pos = ro.localToGlobal(Offset(12.0, ro.size.height + 6.0));
     if (!pos.dx.isFinite || !pos.dy.isFinite) return null;
@@ -1171,190 +1168,46 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         choreography.hasFinalAnswer || isError || showEndActions;
     final hasBelowFinalAnswer = isError || showEndActions;
 
-    final stickyHeader = KeyedSubtree(
-      key: _stickyHeaderKey,
-      child: ColoredBox(
-        color: qy.bg,
-        child: Padding(
-          padding: const EdgeInsets.only(right: AppSpacing.page),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TurnHeaderRow(
-                label: message.modelLabel ?? '相月',
-                activeTurn: activeTurn,
-                isError: isError,
-                isStopped: isStopped,
-                stepCount: choreography.totalStepCount,
-                startedAt: timing?.createdAt ?? message.createdAt,
-                totalDuration: choreography.totalDuration,
-                bottomLine: choreography.headerBottomLine,
-                animateEntrance: activeTurn,
-              ),
-              QiaoyueCollapsible.rollingPanel(
-                key: const ValueKey('turn-stitch-collapsible'),
-                expanded: choreography.hasStitchRow,
-                maintainState: false,
-                builder: (context) => TurnStitchRow(
-                  choreography: choreography,
-                  running: activeTurn,
-                  stopped: isStopped,
-                  failed: isError,
-                  expanded: _processExpanded,
-                  onToggle: _toggleProcessExpanded,
-                  animateEntrance: liveStrip,
-                  stitchLandDelaysMs: _stitchLandDelaysMs,
-                  stitchKeyFor: liveStrip ? _keyForStitch : null,
-                  stripKey: _stitchStripKey,
-                  cursorNudge: _cursorNudge,
-                  showCursor: showCursor,
-                  cursorFadingOut: _cursorFadingOut,
-                  cursorFadeDelayMs: _cursorFadeDelayMs,
-                  onCursorFadeComplete: _onCursorFadeComplete,
-                  onStitchSettled: _onStitchSettled,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    final body = Padding(
-      padding: const EdgeInsets.only(right: AppSpacing.page),
+    final turnHeader = KeyedSubtree(
+      key: _turnHeaderKey,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (choreography.showOutcomeBar)
-            TurnOutcomeBar(
+          TurnHeaderRow(
+            label: message.modelLabel ?? '相月',
+            activeTurn: activeTurn,
+            isError: isError,
+            isStopped: isStopped,
+            stepCount: choreography.totalStepCount,
+            startedAt: timing?.createdAt ?? message.createdAt,
+            totalDuration: choreography.totalDuration,
+            bottomLine: choreography.headerBottomLine,
+            animateEntrance: activeTurn,
+          ),
+          QiaoyueCollapsible.rollingPanel(
+            key: const ValueKey('turn-stitch-collapsible'),
+            expanded: choreography.hasStitchRow,
+            maintainState: false,
+            builder: (context) => TurnStitchRow(
               choreography: choreography,
               running: activeTurn,
-              records: records,
-              animateEntrance: activeTurn,
-              hasBelow: hasBelowOutcome,
-            ),
-          if (historySteps.isNotEmpty)
-            QiaoyueCollapsible.rollingPanel(
-              key: const ValueKey('turn-history-panel'),
+              stopped: isStopped,
+              failed: isError,
               expanded: _processExpanded,
-              maintainState: false,
-              builder: (context) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final step in historySteps)
-                    _buildStepWidget(
-                      context,
-                      row: step,
-                      choreography: choreography,
-                      activeTurn: false,
-                      isEvicting: false,
-                      reduced: reduced,
-                      hasProviderScope: hasProviderScope,
-                    ),
-                ],
-              ),
+              onToggle: _toggleProcessExpanded,
+              animateEntrance: liveStrip,
+              stitchLandDelaysMs: _stitchLandDelaysMs,
+              stitchKeyFor: liveStrip ? _keyForStitch : null,
+              stripKey: _stitchStripKey,
+              cursorNudge: _cursorNudge,
+              showCursor: showCursor,
+              cursorFadingOut: _cursorFadingOut,
+              cursorFadeDelayMs: _cursorFadeDelayMs,
+              onCursorFadeComplete: _onCursorFadeComplete,
+              onStitchSettled: _onStitchSettled,
             ),
-          for (final step in windowAndEvictingSteps)
-            QiaoyueCollapsible.rollingRow(
-              key: ValueKey('step-wrap-${step.stableId}'),
-              expanded: !step.folded,
-              maintainState: !step.folded,
-              onCollapsed: () => _finishFoldAnimation(step.stableId),
-              builder: (context) => KeyedSubtree(
-                key: _keyForStep(step.stableId),
-                child: _buildStepWidget(
-                  context,
-                  row: step,
-                  choreography: choreography,
-                  activeTurn: activeTurn,
-                  isEvicting: step.folded,
-                  reduced: reduced,
-                  hasProviderScope: hasProviderScope,
-                ),
-              ),
-            ),
-          if (showCollapseButton)
-            CollapseProcessRow(
-              onCollapse: _collapseProcess,
-              hasBelow: hasBelowCollapse,
-            ),
-          if (choreography.hasFinalAnswer)
-            QiaoyueThreadRow(
-              key: const ValueKey('turn-final-answer-row'),
-              topLine: choreography.finalAnswerTopLine,
-              bottomLine:
-                  (hasBelowFinalAnswer ||
-                      (activeTurn && choreography.finalAnswerStreaming))
-                  ? (isError
-                        ? QiaoyueLineTone.dashed
-                        : activeTurn && choreography.finalAnswerStreaming
-                        ? QiaoyueLineTone.accent
-                        : choreography.finalAnswerBottomLine)
-                  : QiaoyueLineTone.none,
-              knot: QiaoyueKnotKind.none,
-              animateEntrance: activeTurn,
-              child: ChatSelectionArea(
-                child: KeyedSubtree(
-                  key: const ValueKey('message-body'),
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 4),
-                    child: ChatMarkdown(
-                      key: const ValueKey('message-markdown'),
-                      text: choreography.finalAnswer!,
-                      textColor: qy.ink,
-                      streaming: choreography.finalAnswerStreaming,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (activeTurn && choreography.finalAnswerStreaming)
-            QiaoyueThreadRow(
-              key: const ValueKey('turn-streaming-tail-row'),
-              topLine: QiaoyueLineTone.accent,
-              bottomLine: QiaoyueLineTone.none,
-              knot: QiaoyueKnotKind.none,
-              animateEntrance: true,
-              child: Align(
-                key: const ValueKey('generation-cursor'),
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: _GenerationCursor(color: qy.accent),
-                ),
-              ),
-            ),
-          if (isError)
-            QiaoyueThreadRow(
-              key: const ValueKey('turn-error-row'),
-              topLine: QiaoyueLineTone.dashed,
-              bottomLine: showEndActions
-                  ? QiaoyueLineTone.dashed
-                  : QiaoyueLineTone.none,
-              knot: QiaoyueKnotKind.retryDashed,
-              knotY: 23,
-              child: _IncompleteReplyCard(
-                onRetry: widget.canRegenerate ? widget.onRegenerate : null,
-              ),
-            ),
-          if (showEndActions)
-            QiaoyueThreadRow(
-              key: const ValueKey('turn-end-actions-row'),
-              topLine: QiaoyueLineTone.thread,
-              bottomLine: QiaoyueLineTone.none,
-              knot: QiaoyueKnotKind.endDone,
-              knotY: 20,
-              contentStart: AppSpacing.turnEndStart,
-              animateEntrance: false,
-              child: _AssistantActionBar(
-                copyText: copyableText,
-                canRegenerate: widget.canRegenerate,
-                onRegenerate: widget.onRegenerate,
-              ),
-            ),
+          ),
         ],
       ),
     );
@@ -1368,13 +1221,145 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                     copyContentText(context, copyableText),
               },
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
-          child: TurnStickyHeaderLayout(
-            stickyEnabled: choreography.hasStitchRow,
-            dividerColor: qy.line,
-            stickyTopInset: _scope?.stickyTopInset,
-            header: stickyHeader,
-            body: body,
+          padding: const EdgeInsets.only(
+            top: AppSpacing.s,
+            bottom: AppSpacing.s,
+            right: AppSpacing.page,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              turnHeader,
+              if (choreography.showOutcomeBar)
+                TurnOutcomeBar(
+                  choreography: choreography,
+                  running: activeTurn,
+                  records: records,
+                  animateEntrance: activeTurn,
+                  hasBelow: hasBelowOutcome,
+                ),
+              if (historySteps.isNotEmpty)
+                QiaoyueCollapsible.rollingPanel(
+                  key: const ValueKey('turn-history-panel'),
+                  expanded: _processExpanded,
+                  maintainState: false,
+                  builder: (context) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final step in historySteps)
+                        _buildStepWidget(
+                          context,
+                          row: step,
+                          choreography: choreography,
+                          activeTurn: false,
+                          isEvicting: false,
+                          reduced: reduced,
+                          hasProviderScope: hasProviderScope,
+                        ),
+                    ],
+                  ),
+                ),
+              for (final step in windowAndEvictingSteps)
+                QiaoyueCollapsible.rollingRow(
+                  key: ValueKey('step-wrap-${step.stableId}'),
+                  expanded: !step.folded,
+                  maintainState: !step.folded,
+                  onCollapsed: () => _finishFoldAnimation(step.stableId),
+                  builder: (context) => KeyedSubtree(
+                    key: _keyForStep(step.stableId),
+                    child: _buildStepWidget(
+                      context,
+                      row: step,
+                      choreography: choreography,
+                      activeTurn: activeTurn,
+                      isEvicting: step.folded,
+                      reduced: reduced,
+                      hasProviderScope: hasProviderScope,
+                    ),
+                  ),
+                ),
+              if (showCollapseButton)
+                CollapseProcessRow(
+                  onCollapse: _collapseProcess,
+                  hasBelow: hasBelowCollapse,
+                ),
+              if (choreography.hasFinalAnswer)
+                QiaoyueThreadRow(
+                  key: const ValueKey('turn-final-answer-row'),
+                  topLine: choreography.finalAnswerTopLine,
+                  bottomLine:
+                      (hasBelowFinalAnswer ||
+                          (activeTurn && choreography.finalAnswerStreaming))
+                      ? (isError
+                            ? QiaoyueLineTone.dashed
+                            : activeTurn && choreography.finalAnswerStreaming
+                            ? QiaoyueLineTone.accent
+                            : choreography.finalAnswerBottomLine)
+                      : QiaoyueLineTone.none,
+                  knot: QiaoyueKnotKind.none,
+                  animateEntrance: activeTurn,
+                  child: ChatSelectionArea(
+                    child: KeyedSubtree(
+                      key: const ValueKey('message-body'),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 4),
+                        child: ChatMarkdown(
+                          key: const ValueKey('message-markdown'),
+                          text: choreography.finalAnswer!,
+                          textColor: qy.ink,
+                          streaming: choreography.finalAnswerStreaming,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (activeTurn && choreography.finalAnswerStreaming)
+                QiaoyueThreadRow(
+                  key: const ValueKey('turn-streaming-tail-row'),
+                  topLine: QiaoyueLineTone.accent,
+                  bottomLine: QiaoyueLineTone.none,
+                  knot: QiaoyueKnotKind.none,
+                  animateEntrance: true,
+                  child: Align(
+                    key: const ValueKey('generation-cursor'),
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: _GenerationCursor(color: qy.accent),
+                    ),
+                  ),
+                ),
+              if (isError)
+                QiaoyueThreadRow(
+                  key: const ValueKey('turn-error-row'),
+                  topLine: QiaoyueLineTone.dashed,
+                  bottomLine: showEndActions
+                      ? QiaoyueLineTone.dashed
+                      : QiaoyueLineTone.none,
+                  knot: QiaoyueKnotKind.retryDashed,
+                  knotY: 23,
+                  child: _IncompleteReplyCard(
+                    onRetry: widget.canRegenerate ? widget.onRegenerate : null,
+                  ),
+                ),
+              if (showEndActions)
+                QiaoyueThreadRow(
+                  key: const ValueKey('turn-end-actions-row'),
+                  topLine: QiaoyueLineTone.thread,
+                  bottomLine: QiaoyueLineTone.none,
+                  knot: QiaoyueKnotKind.endDone,
+                  knotY: 20,
+                  contentStart: AppSpacing.turnEndStart,
+                  animateEntrance: false,
+                  child: _AssistantActionBar(
+                    copyText: copyableText,
+                    canRegenerate: widget.canRegenerate,
+                    onRegenerate: widget.onRegenerate,
+                  ),
+                ),
+            ],
           ),
         ),
       ),

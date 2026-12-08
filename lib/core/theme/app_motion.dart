@@ -46,7 +46,6 @@ abstract final class AppMotion {
   static const cursorNudge = Duration(milliseconds: 380);
   static const cursorFadeOutDelay = Duration(milliseconds: 200);
   static const cursorFadeOut = Duration(milliseconds: 300);
-  static const stickyShadowFade = Duration(milliseconds: 200);
   static const double beadLandFraction = 0.66;
   static const collapseSub = Duration(milliseconds: 320);
   static const collapseSubFade = Duration(milliseconds: 200);

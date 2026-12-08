@@ -13,7 +13,6 @@ import 'package:phase/features/chat/qiaoyue_thread_rail.dart';
 import 'package:phase/features/chat/turn_bead_flight.dart';
 import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/chat/turn_section_widgets.dart';
-import 'package:phase/features/chat/turn_sticky_header_layout.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -678,7 +677,7 @@ void main() {
     );
   });
 
-  group('ChatTranscript 集成：吸顶针脚、珠子飞行、多钉住、自由上滑与 6dp 归底解钉', () {
+  group('ChatTranscript 集成：自然滚动针脚、珠子飞行、多钉住、自由上滑与 6dp 归底解钉', () {
     testWidgets('80 步超长单轮持续挤出，活跃组件树严格 O(W) 裁剪，珠子飞行完即停 Ticker', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -805,7 +804,7 @@ void main() {
           conversationId: 'c-pin',
           role: i.isEven ? ChatRole.user : ChatRole.assistant,
           status: MessageStatus.completed,
-          parts: [TextPart(text: '历史轮次 #$i\n用于填满上方视口以验证自由上滑与吸顶针脚行。')],
+          parts: [TextPart(text: '历史轮次 #$i\n用于填满上方视口以验证自由上滑与钉住锚点。')],
           createdAt: baseTime.subtract(Duration(minutes: 20 - i)),
         ),
       );
@@ -923,7 +922,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('吸顶针脚行在长轮次内随滚动贴顶且在吸顶态可点击展开历史', (tester) async {
+    testWidgets('针脚汇总行随长轮次消息列表自然滚动不吸顶，滚回顶部可展开与收起历史', (tester) async {
       tester.view.physicalSize = const Size(390, 640);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -933,9 +932,9 @@ void main() {
         streaming: false,
         finalAnswer: List.generate(
           40,
-          (i) => '最终回答第 $i 行：验证长回答滚动时顶部针脚行贴顶吸住。',
+          (i) => '最终回答第 $i 行：验证长回答滚动时顶部针脚行随正文自然滚走且不吸顶。',
         ).join('\n\n'),
-        messageId: 'a-sticky',
+        messageId: 'a-scroll',
       );
 
       await tester.pumpWidget(
@@ -953,7 +952,7 @@ void main() {
             ),
             home: Scaffold(
               body: ChatTranscript(
-                conversationId: 'c-sticky',
+                conversationId: 'c-scroll',
                 messages: [seq.message],
                 topPadding: 48,
                 bottomPadding: 64,
@@ -964,25 +963,113 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 长回答位于底部，吸顶针脚行应贴在 topPadding=48 附近并处于吸顶态。
-      final stickyRender = tester.renderObject<RenderTurnStickyHeaderLayout>(
-        find.byType(TurnStickyHeaderLayout),
-      );
-      expect(stickyRender.debugStickyOffset, greaterThan(10.0));
+      final scrollFinder = find.byKey(const ValueKey('transcript-c-scroll'));
+      final controller = tester
+          .widget<CustomScrollView>(scrollFinder)
+          .controller!;
+      expect(controller.position.pixels, greaterThan(200.0));
 
-      final stitchRect = tester.getRect(
-        find.byKey(const ValueKey('turn-stitch-toggle')),
-      );
-      expect(stitchRect.top, greaterThanOrEqualTo(48.0));
-      expect(stitchRect.top, lessThan(140.0));
+      // 长回答停在底部时，针脚汇总行应随轮次顶部自然滚出视口上方，绝不吸顶停留在 topPadding 附近。
+      final stitchFinder = find.byKey(const ValueKey('turn-stitch-toggle'));
+      if (stitchFinder.evaluate().isNotEmpty) {
+        final bottomStateRect = tester.getRect(stitchFinder);
+        expect(bottomStateRect.bottom, lessThanOrEqualTo(0.0));
+      }
 
-      // 吸顶态直接点击针脚行可以正常展开历史过程。
-      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      // 滚回列表顶部：针脚汇总行自然回到可视区顶部，可点击展开并收起历史过程。
+      controller.jumpTo(controller.position.minScrollExtent);
+      await tester.pumpAndSettle();
+
+      final topRect = tester.getRect(stitchFinder);
+      expect(topRect.top, greaterThanOrEqualTo(48.0));
+      expect(topRect.top, lessThan(160.0));
+
+      await tester.tap(stitchFinder);
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('turn-collapse-process')),
         findsOneWidget,
       );
+
+      // 向下滚动 160dp：针脚行随内容同步上移，绝不固定在顶部。
+      controller.jumpTo(controller.position.minScrollExtent + 160.0);
+      await tester.pumpAndSettle();
+      final scrolledRect = tester.getRect(stitchFinder);
+      expect(scrolledRect.top, closeTo(topRect.top - 160.0, 1.0));
+
+      // 回到顶部并再次点击针脚行收起历史过程。
+      controller.jumpTo(controller.position.minScrollExtent);
+      await tester.pumpAndSettle();
+      await tester.tap(stitchFinder);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('turn-collapse-process')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('运行中「已收起 N 条」在深色主题下随列表上下滚动不固定在顶部', (tester) async {
+      tester.view.physicalSize = const Size(390, 560);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final seq = buildStepSequence(
+        stepCount: 12,
+        streaming: true,
+        lastActive: true,
+        messageId: 'a-live-scroll',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _MemoryToolCalls(seq.records),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: ChatTranscript(
+                conversationId: 'c-live-scroll',
+                messages: [seq.message],
+                isGenerating: true,
+                topPadding: 48,
+                bottomPadding: 64,
+                windowSize: 4,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scrollFinder = find.byKey(
+        const ValueKey('transcript-c-live-scroll'),
+      );
+      final controller = tester
+          .widget<CustomScrollView>(scrollFinder)
+          .controller!;
+      final stitchFinder = find.byKey(const ValueKey('turn-stitch-toggle'));
+
+      // 滚动到顶部让「已收起 8 条」完全可见。
+      controller.jumpTo(controller.position.minScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.text('已收起 8 条'), findsOneWidget);
+      final initialTop = tester.getRect(stitchFinder).top;
+
+      // 向下滚动 140dp（内容上移）：「已收起 8 条」随文档流上移而非贴顶吸住。
+      final maxDelta =
+          (controller.position.maxScrollExtent -
+                  controller.position.minScrollExtent)
+              .clamp(0.0, 140.0);
+      expect(maxDelta, greaterThan(40.0));
+      controller.jumpTo(controller.position.minScrollExtent + maxDelta);
+      await tester.pumpAndSettle();
+      final afterScrollTop = tester.getRect(stitchFinder).top;
+      expect(afterScrollTop, closeTo(initialTop - maxDelta, 1.0));
       expect(tester.takeException(), isNull);
     });
 
