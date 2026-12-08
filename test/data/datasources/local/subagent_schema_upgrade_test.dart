@@ -144,7 +144,7 @@ void main() {
           (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
             'user_version',
           ),
-          20,
+          db.schemaVersion,
         );
 
         // 写入 v20 子运行记录并验证查询与索引生效。

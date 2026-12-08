@@ -11,12 +11,15 @@ import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
 import '../content/content_toolbox.dart';
 import 'attachment_chips.dart';
+import 'branch_switcher.dart';
 import 'chat_selection_area.dart';
+import 'message_branch_tree.dart';
 
 /// 巧月用户消息气泡：
-/// - 输入：用户消息、解析后的附件、错误态、入场动画开关及左侧操作栏受控状态。
-/// - 输出：右对齐最大 78% 宽色块，支持长按选中文本（与助手消息一致）与点按在左侧展开编辑/复制按钮。
-/// - 副作用：触发剪贴板复制、编辑重发回调或清理页面文本选区。
+/// - 输入：用户消息、解析后的附件、错误态、入场动画开关、同级分支元信息及左侧操作栏受控状态。
+/// - 输出：右对齐最大 78% 宽色块，支持长按选中文本（与助手消息一致）、点按左侧展开编辑/复制，
+///   存在同级编辑分支时在气泡下方右对齐展示 `< 1/2 >` 分支切换器。
+/// - 副作用：触发剪贴板复制、编辑重发、分支切换回调或清理页面文本选区。
 class UserMessageBubble extends StatefulWidget {
   const UserMessageBubble({
     required this.message,
@@ -28,6 +31,10 @@ class UserMessageBubble extends StatefulWidget {
     this.onToggleActions,
     this.onDismissActions,
     this.onEdit,
+    this.branchInfo,
+    this.onSwitchBranch,
+    this.disableBranchSwitch = false,
+    this.highlighted = false,
     super.key,
   });
 
@@ -45,6 +52,14 @@ class UserMessageBubble extends StatefulWidget {
   final VoidCallback? onToggleActions;
   final VoidCallback? onDismissActions;
   final VoidCallback? onEdit;
+
+  /// 同级编辑分支元信息；`hasSiblings == true` 时在气泡下方右对齐渲染切换器。
+  final MessageBranchInfo? branchInfo;
+  final ValueChanged<String>? onSwitchBranch;
+  final bool disableBranchSwitch;
+
+  /// 全文搜索定位命中的短暂高亮态。
+  final bool highlighted;
 
   @override
   State<UserMessageBubble> createState() => _UserMessageBubbleState();
@@ -145,8 +160,13 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
     final hasCopyableText = _hasCopyableText;
     final userText = hasText ? widget.message.text : '';
     final showActions = _isExpanded && _hasAnyAction;
-    final showOutline = showActions || widget.isEditing;
-    final outlineColor = widget.isError ? qy.errBorder : qy.outline;
+    final showOutline = showActions || widget.isEditing || widget.highlighted;
+    final outlineColor = widget.isError
+        ? qy.errBorder
+        : widget.highlighted
+        ? qy.accent
+        : qy.outline;
+    final hasSiblings = widget.branchInfo?.hasSiblings ?? false;
 
     final customActions = <CustomSemanticsAction, VoidCallback>{
       if (widget.onEdit != null)
@@ -156,7 +176,11 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
     };
 
     Widget bubbleMaterial = Material(
-      color: widget.isError ? qy.errBg : qy.user,
+      color: widget.isError
+          ? qy.errBg
+          : widget.highlighted
+          ? qy.halo
+          : qy.user,
       animationDuration: reduced ? Duration.zero : AppMotion.colorTransition,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.controlAll,
@@ -206,35 +230,50 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
     final bubble = Semantics(
       customSemanticsActions: customActions.isEmpty ? null : customActions,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           AppSpacing.page,
           AppSpacing.s,
           AppSpacing.page,
-          AppSpacing.s,
+          hasSiblings ? AppSpacing.xs : AppSpacing.s,
         ),
-        child: LayoutBuilder(
-          builder: (context, constraints) => Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              _UserMessageActionCluster(
-                messageId: widget.message.id,
-                visible: showActions,
-                canEdit: widget.onEdit != null,
-                canCopy: hasCopyableText,
-                onEdit: _handleEdit,
-                onCopy: _handleCopy,
-              ),
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth * 0.78,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) => Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _UserMessageActionCluster(
+                    messageId: widget.message.id,
+                    visible: showActions,
+                    canEdit: widget.onEdit != null,
+                    canCopy: hasCopyableText,
+                    onEdit: _handleEdit,
+                    onCopy: _handleCopy,
                   ),
-                  child: bubbleMaterial,
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth * 0.78,
+                      ),
+                      child: bubbleMaterial,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (hasSiblings)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: BranchSwitcher(
+                  branchInfo: widget.branchInfo!,
+                  onSwitchToRoot: widget.onSwitchBranch,
+                  disabled: widget.disableBranchSwitch,
                 ),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );

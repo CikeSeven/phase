@@ -36,21 +36,25 @@ import '../tools/run_recovery_controller.dart';
 import '../tools/tool.dart';
 import '../tasks/command_task_controller.dart';
 import 'active_conversation.dart';
+import 'chat_jump_target.dart';
 import 'chat_operation.dart';
 import 'chat_providers.dart';
 import 'chat_state.dart';
 import 'context/context_configuration.dart';
 import 'conversation_providers.dart';
+import 'message_branch_tree.dart';
 import 'model_selection.dart';
 import 'runtime/chat_run_driver.dart';
 import 'runtime/chat_run_factory.dart';
 import 'runtime/chat_run_update.dart';
 
 export 'active_conversation.dart';
+export 'chat_jump_target.dart';
 export 'chat_state.dart';
 export 'chat_projection.dart';
 export 'chat_providers.dart';
 export 'conversation_providers.dart';
+export 'message_branch_tree.dart';
 
 part 'chat_controller.g.dart';
 
@@ -85,6 +89,7 @@ class ChatController extends _$ChatController {
   final _completionTimers = <String, Timer>{};
   final _blockedCompletions = <String>{};
   final _pausedCompletions = <String>{};
+  final _preferredBranchLeaves = <String, String>{};
   bool _busyFor(String? conversationId) =>
       conversationId != null &&
       _conversationOperations.containsKey(conversationId);
@@ -202,6 +207,52 @@ class ChatController extends _$ChatController {
     expectedProjectId: expectedProjectId,
     isCurrent: isCurrent,
   );
+
+  /// 打开会话并定位到指定消息；若目标消息处于非活跃历史分支，自动先切至包含该消息的分支。
+  Future<void> openConversationAndReveal(
+    String conversationId, {
+    String? messageId,
+    String? query,
+    String? expectedProjectId,
+    bool Function()? isCurrent,
+  }) async {
+    if (messageId != null && !_busyFor(conversationId)) {
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      final thread = await repository.getThread(conversationId);
+      if (thread != null) {
+        final onCurrentBranch = thread.branch.any((m) => m.id == messageId);
+        final existsInTree =
+            onCurrentBranch || thread.messages.any((m) => m.id == messageId);
+        if (!onCurrentBranch && existsInTree) {
+          final leafId = resolveLeafForMessage(
+            allMessages: thread.messages,
+            targetMessageId: messageId,
+          );
+          await repository.setCurrentMessage(
+            conversationId,
+            leafId,
+            touchUpdatedAt: false,
+          );
+        }
+      }
+    }
+    await _openConversation(
+      conversationId,
+      expectedProjectId: expectedProjectId,
+      isCurrent: isCurrent,
+    );
+    if (messageId != null &&
+        ref.mounted &&
+        ref.read(activeConversationProvider).conversationId == conversationId) {
+      ref
+          .read(chatJumpTargetControllerProvider.notifier)
+          .request(
+            conversationId: conversationId,
+            messageId: messageId,
+            query: query,
+          );
+    }
+  }
 
   Future<void> restoreConversation(ActiveConversationState previous) async {
     final id = previous.conversationId;
@@ -920,6 +971,56 @@ class ChatController extends _$ChatController {
     final copy = await repository.duplicateConversation(conversationId);
     if (open) await openConversation(copy.id);
     return copy.id;
+  }
+
+  /// 在分叉点切换到指定同级分支 [targetBranchRootId]，记住当前分支叶子以便切回恢复。
+  Future<void> switchBranch({
+    required String conversationId,
+    required String currentBranchRootId,
+    required String targetBranchRootId,
+  }) async {
+    if (currentBranchRootId == targetBranchRootId) return;
+    if (_busyFor(conversationId)) {
+      throw const OperationFailure('会话正在运行中，请先停止后再切换分支');
+    }
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    final thread = await repository.getThread(conversationId);
+    if (thread == null) return;
+    if (thread.currentMessageId case final currentLeaf?) {
+      _preferredBranchLeaves['$conversationId::$currentBranchRootId'] =
+          currentLeaf;
+    }
+    final targetLeaf = resolvePreferredLeaf(
+      allMessages: thread.messages,
+      branchRootId: targetBranchRootId,
+      preferredLeafId:
+          _preferredBranchLeaves['$conversationId::$targetBranchRootId'],
+    );
+    await repository.setCurrentMessage(
+      conversationId,
+      targetLeaf,
+      touchUpdatedAt: false,
+    );
+  }
+
+  /// 从指定 AI 消息（[targetMessageId]，即该视觉轮次的尾消息 ID）分叉出新会话并切换。
+  Future<String> forkFromMessage({
+    required String conversationId,
+    required String targetMessageId,
+    bool open = true,
+  }) async {
+    if (_busyFor(conversationId)) {
+      throw const OperationFailure('请先停止此会话的任务，再分叉会话');
+    }
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    final forked = await repository.forkConversation(
+      conversationId,
+      untilMessageId: targetMessageId,
+    );
+    if (open) {
+      await openConversation(forked.id, expectedProjectId: forked.projectId);
+    }
+    return forked.id;
   }
 
   /// 空闲规划只读取目录与历史，不创建会话或运行。

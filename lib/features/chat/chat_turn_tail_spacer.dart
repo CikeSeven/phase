@@ -110,13 +110,14 @@ class TurnTailMetrics {
   }
 }
 
-/// 包装 `SliverList` 单项，在需要时同步记录其布局高度，不影响子组件身份与状态。
+/// 包装 `SliverList` 单项，在需要时同步记录其布局高度与挂载渲染盒，不影响子组件身份与状态。
 class TurnItemHeightTracker extends SingleChildRenderObjectWidget {
   const TurnItemHeightTracker({
     required this.metrics,
     required this.entryKey,
     required this.tracked,
     required super.child,
+    this.entryRegistry,
     super.key,
   });
 
@@ -124,9 +125,12 @@ class TurnItemHeightTracker extends SingleChildRenderObjectWidget {
   final Key entryKey;
   final bool tracked;
 
+  /// 可选注册表：记录当前已挂载条目的 [RenderBox]，供全文搜索跳转精准定位。
+  final Map<Key, RenderBox>? entryRegistry;
+
   @override
   RenderTurnItemHeightTracker createRenderObject(BuildContext context) =>
-      RenderTurnItemHeightTracker(metrics, entryKey, tracked);
+      RenderTurnItemHeightTracker(metrics, entryKey, tracked, entryRegistry);
 
   @override
   void updateRenderObject(
@@ -135,6 +139,7 @@ class TurnItemHeightTracker extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..metrics = metrics
+      ..entryRegistry = entryRegistry
       ..entryKey = entryKey
       ..tracked = tracked;
   }
@@ -142,11 +147,17 @@ class TurnItemHeightTracker extends SingleChildRenderObjectWidget {
 
 /// 负责在布局阶段同步回报单项高度给 [TurnTailMetrics] 的代理渲染对象。
 class RenderTurnItemHeightTracker extends RenderProxyBox {
-  RenderTurnItemHeightTracker(this._metrics, this._entryKey, this._tracked);
+  RenderTurnItemHeightTracker(
+    this._metrics,
+    this._entryKey,
+    this._tracked,
+    this._entryRegistry,
+  );
 
   TurnTailMetrics _metrics;
   Key _entryKey;
   bool _tracked;
+  Map<Key, RenderBox>? _entryRegistry;
 
   set metrics(TurnTailMetrics value) {
     if (identical(_metrics, value)) return;
@@ -156,9 +167,26 @@ class RenderTurnItemHeightTracker extends RenderProxyBox {
     }
   }
 
+  set entryRegistry(Map<Key, RenderBox>? value) {
+    if (identical(_entryRegistry, value)) return;
+    if (attached && identical(_entryRegistry?[_entryKey], this)) {
+      _entryRegistry?.remove(_entryKey);
+    }
+    _entryRegistry = value;
+    if (attached) {
+      _entryRegistry?[_entryKey] = this;
+    }
+  }
+
   set entryKey(Key value) {
     if (_entryKey == value) return;
+    if (attached && identical(_entryRegistry?[_entryKey], this)) {
+      _entryRegistry?.remove(_entryKey);
+    }
     _entryKey = value;
+    if (attached) {
+      _entryRegistry?[_entryKey] = this;
+    }
     if (_tracked && hasSize) {
       _metrics.recordHeight(_entryKey, size.height);
     }
@@ -170,6 +198,20 @@ class RenderTurnItemHeightTracker extends RenderProxyBox {
     if (_tracked && hasSize) {
       _metrics.recordHeight(_entryKey, size.height);
     }
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _entryRegistry?[_entryKey] = this;
+  }
+
+  @override
+  void detach() {
+    if (identical(_entryRegistry?[_entryKey], this)) {
+      _entryRegistry?.remove(_entryKey);
+    }
+    super.detach();
   }
 
   @override

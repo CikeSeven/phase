@@ -10,6 +10,10 @@ import '../chat/chat_controller.dart';
 
 /// 会话 ID 更新会替换路由，实际离开页面后仍需恢复上一页选择。
 class ProjectChatNavigation {
+  ProjectChatNavigation({this.messageId, this.query});
+
+  final String? messageId;
+  final String? query;
   final _closed = Completer<void>();
   Future<void> get closed => _closed.future;
 
@@ -38,9 +42,11 @@ Future<void> openProjectConversation(
   WidgetRef ref,
   String projectId, {
   String? conversationId,
+  String? messageId,
+  String? query,
 }) async {
   final previous = ref.read(activeConversationProvider);
-  final navigation = ProjectChatNavigation();
+  final navigation = ProjectChatNavigation(messageId: messageId, query: query);
   unawaited(
     context
         .push<void>(

@@ -27,7 +27,7 @@ void _showFeedback(BuildContext context, String message) {
     ..showSnackBar(buildAppSnackBar(content: Text(message)));
 }
 
-/// 巧月 32×40 紧凑图标操作按钮栏（复制 / 重新生成 / 保存）。
+/// 巧月 32×40 紧凑图标操作按钮栏（复制 / 保存 / 分叉 / 重新生成 / 尾随分支切换）。
 ///
 /// 使用 [MaterialTapTargetSize.shrinkWrap] 避免移动端 48dp 隐式扩张拉大相邻图标间距；
 /// 32dp 宽搭配 16dp 图标可保持 16dp 视觉间隔且按钮热区无缝衔接。
@@ -35,7 +35,11 @@ class ContentToolbox extends StatelessWidget {
   const ContentToolbox({
     this.text,
     this.attachment,
+    this.onFork,
+    this.forkMessageId,
+    this.forkBusy = false,
     this.onRegenerate,
+    this.trailing,
     super.key,
   });
 
@@ -45,7 +49,11 @@ class ContentToolbox extends StatelessWidget {
 
   final String? text;
   final Attachment? attachment;
+  final VoidCallback? onFork;
+  final String? forkMessageId;
+  final bool forkBusy;
   final VoidCallback? onRegenerate;
+  final Widget? trailing;
 
   static ButtonStyle compactButtonStyle(BuildContext context) {
     final qy = context.qy;
@@ -63,6 +71,11 @@ class ContentToolbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final buttonStyle = compactButtonStyle(context);
+    final hasLeadingButtons =
+        (text?.trim().isNotEmpty ?? false) ||
+        attachment != null ||
+        onFork != null ||
+        onRegenerate != null;
     return Wrap(
       spacing: 0,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -76,6 +89,20 @@ class ContentToolbox extends StatelessWidget {
             icon: const Icon(LucideIcons.copy, size: iconSize),
           ),
         if (attachment case final file?) _SaveButton(attachment: file),
+        if (onFork != null)
+          IconButton(
+            key: ValueKey(
+              forkMessageId == null
+                  ? 'fork-message'
+                  : 'fork-message-$forkMessageId',
+            ),
+            tooltip: '从此处分叉',
+            style: buttonStyle,
+            onPressed: forkBusy ? null : onFork,
+            icon: forkBusy
+                ? const AppLoadingIndicator.small(semanticsLabel: '正在分叉会话')
+                : const Icon(LucideIcons.gitFork, size: iconSize),
+          ),
         if (onRegenerate != null)
           IconButton(
             key: const ValueKey('regenerate-message'),
@@ -83,6 +110,11 @@ class ContentToolbox extends StatelessWidget {
             style: buttonStyle,
             onPressed: onRegenerate,
             icon: const Icon(LucideIcons.rotateCw, size: iconSize),
+          ),
+        if (trailing case final tail?)
+          Padding(
+            padding: EdgeInsets.only(left: hasLeadingButtons ? 2 : 0),
+            child: tail,
           ),
       ],
     );

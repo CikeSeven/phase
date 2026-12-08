@@ -21,6 +21,7 @@ import '../../data/repositories/tool_call_repository.dart';
 import '../content/content_toolbox.dart';
 import '../tools/tool_card.dart';
 import 'activity_card_group.dart';
+import 'branch_switcher.dart';
 import 'chat_controller.dart';
 import 'chat_markdown.dart';
 import 'chat_retry_message.dart';
@@ -423,6 +424,11 @@ class MessageBubble extends StatelessWidget {
     this.onToggleUserActions,
     this.onDismissUserActions,
     this.onEditUserMessage,
+    this.branchInfo,
+    this.onSwitchBranch,
+    this.onFork,
+    this.disableBranchSwitch = false,
+    this.highlighted = false,
     this.windowSize = kDefaultChoreographyWindowSize,
     this.trackProcessAnchor = false,
     this.toolRecordsOverride,
@@ -449,6 +455,16 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onToggleUserActions;
   final VoidCallback? onDismissUserActions;
   final VoidCallback? onEditUserMessage;
+
+  /// 当前可见消息在会话树中的同级分支与 Fork 元信息。
+  final MessageBranchInfo? branchInfo;
+  final void Function(MessageBranchInfo info, String targetRootId)?
+  onSwitchBranch;
+  final Future<void> Function(String tailMessageId)? onFork;
+  final bool disableBranchSwitch;
+
+  /// 全文搜索跳转定位命中的短暂高亮态。
+  final bool highlighted;
 
   /// 滚动窗口容量（规范允许 3–6，默认 5：最新 4 条展开预览，最旧 1 条先收起为单行）。
   final int windowSize;
@@ -478,6 +494,7 @@ class MessageBubble extends StatelessWidget {
       return SystemMessageBubble(message: message);
     }
     if (_isUser) {
+      final info = branchInfo;
       return UserMessageBubble(
         message: message,
         attachments: resolveMessageAttachments(message, attachments),
@@ -488,6 +505,12 @@ class MessageBubble extends StatelessWidget {
         onToggleActions: onToggleUserActions,
         onDismissActions: onDismissUserActions,
         onEdit: onEditUserMessage,
+        branchInfo: info,
+        onSwitchBranch: info != null && onSwitchBranch != null
+            ? (targetRootId) => onSwitchBranch!(info, targetRootId)
+            : null,
+        disableBranchSwitch: disableBranchSwitch,
+        highlighted: highlighted,
       );
     }
 
@@ -498,6 +521,11 @@ class MessageBubble extends StatelessWidget {
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: onRegenerate,
+      branchInfo: branchInfo,
+      onSwitchBranch: onSwitchBranch,
+      onFork: onFork,
+      disableBranchSwitch: disableBranchSwitch,
+      highlighted: highlighted,
       windowSize: windowSize,
       trackProcessAnchor: trackProcessAnchor,
       toolRecordsOverride: toolRecordsOverride,
@@ -515,6 +543,11 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
     required this.showFailure,
     required this.canRegenerate,
     required this.onRegenerate,
+    required this.branchInfo,
+    required this.onSwitchBranch,
+    required this.onFork,
+    required this.disableBranchSwitch,
+    required this.highlighted,
     required this.windowSize,
     required this.trackProcessAnchor,
     this.toolRecordsOverride,
@@ -528,6 +561,12 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
   final bool showFailure;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
+  final MessageBranchInfo? branchInfo;
+  final void Function(MessageBranchInfo info, String targetRootId)?
+  onSwitchBranch;
+  final Future<void> Function(String tailMessageId)? onFork;
+  final bool disableBranchSwitch;
+  final bool highlighted;
   final int windowSize;
   final bool trackProcessAnchor;
   final Map<String, ToolCallRecord>? toolRecordsOverride;
@@ -1152,10 +1191,19 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     final hasCopyableText = message.parts.any(
       (part) => part is TextPart && part.text.trim().isNotEmpty,
     );
+    final canFork =
+        !widget.isRunning &&
+        !streaming &&
+        widget.onFork != null &&
+        (widget.branchInfo?.canFork ?? false);
+    final hasBranchSwitcher = widget.branchInfo?.hasSiblings ?? false;
     final showEndActions =
         !widget.isRunning &&
         !streaming &&
-        (hasCopyableText || widget.canRegenerate);
+        (hasCopyableText ||
+            widget.canRegenerate ||
+            canFork ||
+            hasBranchSwitcher);
 
     final choreography = _resolveChoreography(
       message: message,
@@ -1182,6 +1230,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         streaming: streaming,
         isError: isError,
         isStopped: isStopped,
+        canFork: canFork,
         showEndActions: showEndActions,
         timing: timing,
         copyableText: copyableText,
@@ -1348,98 +1397,112 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
           readProcessHeight: _readToolProcessHeight,
           hasFinalAnswer: choreography.hasFinalAnswer,
           suppressAutoAnchor: _processExpanded || _collapsingManualProcess,
-          child: Padding(
-            padding: const EdgeInsets.only(
-              top: AppSpacing.s,
-              bottom: AppSpacing.s,
-              right: AppSpacing.page,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                processSection,
-                if (choreography.hasFinalAnswer)
-                  QiaoyueThreadRow(
-                    key: const ValueKey('turn-final-answer-row'),
-                    topLine: choreography.finalAnswerTopLine,
-                    bottomLine:
-                        (hasBelowFinalAnswer ||
-                            (activeTurn && choreography.finalAnswerStreaming))
-                        ? (isError
-                              ? QiaoyueLineTone.dashed
-                              : activeTurn && choreography.finalAnswerStreaming
-                              ? QiaoyueLineTone.accent
-                              : choreography.finalAnswerBottomLine)
-                        : QiaoyueLineTone.none,
-                    knot: QiaoyueKnotKind.none,
-                    animateEntrance: activeTurn,
-                    growHeightOnEntrance: false,
-                    slideContentOnEntrance: false,
-                    child: ChatSelectionArea(
-                      child: KeyedSubtree(
-                        key: const ValueKey('message-body'),
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 6, bottom: 4),
-                          child: ChatMarkdown(
-                            key: const ValueKey('message-markdown'),
-                            text: choreography.finalAnswer!,
-                            textColor: qy.ink,
-                            streaming: choreography.finalAnswerStreaming,
+          child: _SearchJumpHighlight(
+            highlighted: widget.highlighted,
+            child: Padding(
+              padding: const EdgeInsets.only(
+                top: AppSpacing.s,
+                bottom: AppSpacing.s,
+                right: AppSpacing.page,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  processSection,
+                  if (choreography.hasFinalAnswer)
+                    QiaoyueThreadRow(
+                      key: const ValueKey('turn-final-answer-row'),
+                      topLine: choreography.finalAnswerTopLine,
+                      bottomLine:
+                          (hasBelowFinalAnswer ||
+                              (activeTurn && choreography.finalAnswerStreaming))
+                          ? (isError
+                                ? QiaoyueLineTone.dashed
+                                : activeTurn &&
+                                      choreography.finalAnswerStreaming
+                                ? QiaoyueLineTone.accent
+                                : choreography.finalAnswerBottomLine)
+                          : QiaoyueLineTone.none,
+                      knot: QiaoyueKnotKind.none,
+                      animateEntrance: activeTurn,
+                      growHeightOnEntrance: false,
+                      slideContentOnEntrance: false,
+                      child: ChatSelectionArea(
+                        child: KeyedSubtree(
+                          key: const ValueKey('message-body'),
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 6, bottom: 4),
+                            child: ChatMarkdown(
+                              key: const ValueKey('message-markdown'),
+                              text: choreography.finalAnswer!,
+                              textColor: qy.ink,
+                              streaming: choreography.finalAnswerStreaming,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                if (activeTurn && choreography.finalAnswerStreaming)
-                  QiaoyueThreadRow(
-                    key: const ValueKey('turn-streaming-tail-row'),
-                    topLine: QiaoyueLineTone.accent,
-                    bottomLine: QiaoyueLineTone.none,
-                    knot: QiaoyueKnotKind.none,
-                    animateEntrance: true,
-                    growHeightOnEntrance: false,
-                    slideContentOnEntrance: false,
-                    child: Align(
-                      key: const ValueKey('generation-cursor'),
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: _GenerationCursor(color: qy.accent),
+                  if (activeTurn && choreography.finalAnswerStreaming)
+                    QiaoyueThreadRow(
+                      key: const ValueKey('turn-streaming-tail-row'),
+                      topLine: QiaoyueLineTone.accent,
+                      bottomLine: QiaoyueLineTone.none,
+                      knot: QiaoyueKnotKind.none,
+                      animateEntrance: true,
+                      growHeightOnEntrance: false,
+                      slideContentOnEntrance: false,
+                      child: Align(
+                        key: const ValueKey('generation-cursor'),
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: _GenerationCursor(color: qy.accent),
+                        ),
                       ),
                     ),
-                  ),
-                if (isError)
-                  QiaoyueThreadRow(
-                    key: const ValueKey('turn-error-row'),
-                    topLine: QiaoyueLineTone.dashed,
-                    bottomLine: showEndActions
-                        ? QiaoyueLineTone.dashed
-                        : QiaoyueLineTone.none,
-                    knot: QiaoyueKnotKind.retryDashed,
-                    knotY: 23,
-                    child: _IncompleteReplyCard(
-                      onRetry: widget.canRegenerate
-                          ? widget.onRegenerate
-                          : null,
+                  if (isError)
+                    QiaoyueThreadRow(
+                      key: const ValueKey('turn-error-row'),
+                      topLine: QiaoyueLineTone.dashed,
+                      bottomLine: showEndActions
+                          ? QiaoyueLineTone.dashed
+                          : QiaoyueLineTone.none,
+                      knot: QiaoyueKnotKind.retryDashed,
+                      knotY: 23,
+                      child: _IncompleteReplyCard(
+                        onRetry: widget.canRegenerate
+                            ? widget.onRegenerate
+                            : null,
+                      ),
                     ),
-                  ),
-                if (showEndActions)
-                  QiaoyueThreadRow(
-                    key: const ValueKey('turn-end-actions-row'),
-                    topLine: QiaoyueLineTone.thread,
-                    bottomLine: QiaoyueLineTone.none,
-                    knot: QiaoyueKnotKind.endDone,
-                    knotY: 20,
-                    contentStart: AppSpacing.turnEndStart,
-                    animateEntrance: false,
-                    child: _AssistantActionBar(
-                      copyText: copyableText,
-                      canRegenerate: widget.canRegenerate,
-                      onRegenerate: widget.onRegenerate,
+                  if (showEndActions)
+                    QiaoyueThreadRow(
+                      key: const ValueKey('turn-end-actions-row'),
+                      topLine: QiaoyueLineTone.thread,
+                      bottomLine: QiaoyueLineTone.none,
+                      knot: QiaoyueKnotKind.endDone,
+                      knotY: 20,
+                      contentStart: AppSpacing.turnEndStart,
+                      animateEntrance: false,
+                      child: _AssistantActionBar(
+                        messageId: message.id,
+                        copyText: copyableText,
+                        canRegenerate: widget.canRegenerate,
+                        onRegenerate: widget.onRegenerate,
+                        onFork: canFork
+                            ? () => widget.onFork!(
+                                widget.branchInfo!.branchTailMessageId,
+                              )
+                            : null,
+                        branchInfo: widget.branchInfo,
+                        disableBranchSwitch:
+                            widget.disableBranchSwitch || activeTurn,
+                        onSwitchBranch: widget.onSwitchBranch,
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1623,6 +1686,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     required bool streaming,
     required bool isError,
     required bool isStopped,
+    required bool canFork,
     required bool showEndActions,
     required TurnRunTiming? timing,
     required String copyableText,
@@ -1725,99 +1789,112 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
             readProcessHeight: _readPureProcessHeight,
             hasFinalAnswer: hasPureText,
             suppressAutoAnchor: _pureManualExpansion,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                0,
-                AppSpacing.s,
-                AppSpacing.page,
-                AppSpacing.s,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _TurnHeightProbe(
-                    onMeasured: _onMeasuredPureHeaderHeight,
-                    child: TurnHeaderRow(
-                      label: message.modelLabel ?? '相月',
-                      activeTurn: activeTurn,
-                      isError: isError,
-                      isStopped: isStopped,
-                      stepCount: segments
-                          .whereType<MessageThinkingSegment>()
-                          .length,
-                      startedAt: timing?.createdAt ?? message.createdAt,
-                      totalDuration: choreography.totalDuration,
-                      bottomLine: headerBottomLine,
-                      animateEntrance: activeTurn,
-                    ),
-                  ),
-                  ChatSelectionArea(
-                    child: KeyedSubtree(
-                      key: const ValueKey('message-body'),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (var i = 0; i < blocks.length; i++)
-                            buildPureBlock(i),
-                        ],
+            child: _SearchJumpHighlight(
+              highlighted: widget.highlighted,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  0,
+                  AppSpacing.s,
+                  AppSpacing.page,
+                  AppSpacing.s,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _TurnHeightProbe(
+                      onMeasured: _onMeasuredPureHeaderHeight,
+                      child: TurnHeaderRow(
+                        label: message.modelLabel ?? '相月',
+                        activeTurn: activeTurn,
+                        isError: isError,
+                        isStopped: isStopped,
+                        stepCount: segments
+                            .whereType<MessageThinkingSegment>()
+                            .length,
+                        startedAt: timing?.createdAt ?? message.createdAt,
+                        totalDuration: choreography.totalDuration,
+                        bottomLine: headerBottomLine,
+                        animateEntrance: activeTurn,
                       ),
                     ),
-                  ),
-                  if (isError)
-                    QiaoyueThreadRow(
-                      key: const ValueKey('pure-error-row'),
-                      topLine: QiaoyueLineTone.dashed,
-                      bottomLine: showEndActions
-                          ? QiaoyueLineTone.dashed
-                          : QiaoyueLineTone.none,
-                      knot: QiaoyueKnotKind.retryDashed,
-                      knotY: 23,
-                      child: _IncompleteReplyCard(
-                        onRetry: widget.canRegenerate
-                            ? widget.onRegenerate
-                            : null,
-                      ),
-                    ),
-                  if (showStreamingTail)
-                    QiaoyueThreadRow(
-                      key: const ValueKey('pure-streaming-tail-row'),
-                      topLine: QiaoyueLineTone.accent,
-                      bottomLine: QiaoyueLineTone.none,
-                      knot: QiaoyueKnotKind.none,
-                      animateEntrance: true,
-                      growHeightOnEntrance: false,
-                      slideContentOnEntrance: false,
-                      child: Align(
-                        key: const ValueKey('generation-cursor'),
-                        alignment: Alignment.centerLeft,
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child:
-                              message.parts.every(
-                                (p) => p is TextPart && p.text.isEmpty,
-                              )
-                              ? const AppBreathingDots(label: '正在思考')
-                              : _GenerationCursor(color: qy.accent),
+                    ChatSelectionArea(
+                      child: KeyedSubtree(
+                        key: const ValueKey('message-body'),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < blocks.length; i++)
+                              buildPureBlock(i),
+                          ],
                         ),
                       ),
                     ),
-                  if (showEndActions)
-                    QiaoyueThreadRow(
-                      key: const ValueKey('pure-end-actions-row'),
-                      topLine: QiaoyueLineTone.thread,
-                      bottomLine: QiaoyueLineTone.none,
-                      knot: QiaoyueKnotKind.endDone,
-                      knotY: 20,
-                      contentStart: AppSpacing.turnEndStart,
-                      child: _AssistantActionBar(
-                        copyText: copyableText,
-                        canRegenerate: widget.canRegenerate,
-                        onRegenerate: widget.onRegenerate,
+                    if (isError)
+                      QiaoyueThreadRow(
+                        key: const ValueKey('pure-error-row'),
+                        topLine: QiaoyueLineTone.dashed,
+                        bottomLine: showEndActions
+                            ? QiaoyueLineTone.dashed
+                            : QiaoyueLineTone.none,
+                        knot: QiaoyueKnotKind.retryDashed,
+                        knotY: 23,
+                        child: _IncompleteReplyCard(
+                          onRetry: widget.canRegenerate
+                              ? widget.onRegenerate
+                              : null,
+                        ),
                       ),
-                    ),
-                ],
+                    if (showStreamingTail)
+                      QiaoyueThreadRow(
+                        key: const ValueKey('pure-streaming-tail-row'),
+                        topLine: QiaoyueLineTone.accent,
+                        bottomLine: QiaoyueLineTone.none,
+                        knot: QiaoyueKnotKind.none,
+                        animateEntrance: true,
+                        growHeightOnEntrance: false,
+                        slideContentOnEntrance: false,
+                        child: Align(
+                          key: const ValueKey('generation-cursor'),
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child:
+                                message.parts.every(
+                                  (p) => p is TextPart && p.text.isEmpty,
+                                )
+                                ? const AppBreathingDots(label: '正在思考')
+                                : _GenerationCursor(color: qy.accent),
+                          ),
+                        ),
+                      ),
+                    if (showEndActions)
+                      QiaoyueThreadRow(
+                        key: const ValueKey('pure-end-actions-row'),
+                        topLine: QiaoyueLineTone.thread,
+                        bottomLine: QiaoyueLineTone.none,
+                        knot: QiaoyueKnotKind.endDone,
+                        knotY: 20,
+                        contentStart: AppSpacing.turnEndStart,
+                        child: _AssistantActionBar(
+                          messageId: message.id,
+                          copyText: copyableText,
+                          canRegenerate: widget.canRegenerate,
+                          onRegenerate: widget.onRegenerate,
+                          onFork: canFork
+                              ? () => widget.onFork!(
+                                  widget.branchInfo!.branchTailMessageId,
+                                )
+                              : null,
+                          branchInfo: widget.branchInfo,
+                          disableBranchSwitch:
+                              widget.disableBranchSwitch || activeTurn,
+                          onSwitchBranch: widget.onSwitchBranch,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1932,25 +2009,33 @@ class _IncompleteReplyCard extends StatelessWidget {
 
 /// 超长已完成助手消息的头部切片。
 class MessageHeaderSlice extends StatelessWidget {
-  const MessageHeaderSlice({required this.message, super.key});
+  const MessageHeaderSlice({
+    required this.message,
+    this.highlighted = false,
+    super.key,
+  });
 
   final ChatMessage message;
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, AppSpacing.s, AppSpacing.page, 0),
-      child: TurnHeaderRow(
-        label: message.modelLabel ?? '相月',
-        activeTurn: false,
-        isError: false,
-        isStopped: message.status == MessageStatus.cancelled,
-        stepCount: 0,
-        startedAt: message.createdAt,
-        totalDuration: message.thinkingDurationMs == null
-            ? null
-            : Duration(milliseconds: message.thinkingDurationMs!),
-        bottomLine: QiaoyueLineTone.thread,
+    return _SearchJumpHighlight(
+      highlighted: highlighted,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(0, AppSpacing.s, AppSpacing.page, 0),
+        child: TurnHeaderRow(
+          label: message.modelLabel ?? '相月',
+          activeTurn: false,
+          isError: false,
+          isStopped: message.status == MessageStatus.cancelled,
+          stepCount: 0,
+          startedAt: message.createdAt,
+          totalDuration: message.thinkingDurationMs == null
+              ? null
+              : Duration(milliseconds: message.thinkingDurationMs!),
+          bottomLine: QiaoyueLineTone.thread,
+        ),
       ),
     );
   }
@@ -1963,6 +2048,7 @@ class MessageMarkdownSlice extends StatelessWidget {
     this.addBottomGap = false,
     this.isFirstSlice = false,
     this.isFirstMarkdown = false,
+    this.highlighted = false,
     super.key,
   });
 
@@ -1970,26 +2056,32 @@ class MessageMarkdownSlice extends StatelessWidget {
   final bool addBottomGap;
   final bool isFirstSlice;
   final bool isFirstMarkdown;
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return Padding(
-      padding: const EdgeInsets.only(right: AppSpacing.page),
-      child: QiaoyueThreadRow(
-        topLine: QiaoyueLineTone.thread,
-        bottomLine: QiaoyueLineTone.thread,
-        knot: QiaoyueKnotKind.none,
-        child: Padding(
-          padding: EdgeInsets.only(
-            top: isFirstSlice ? 5 : 0,
-            bottom: addBottomGap ? ChatMarkdown.blockGap : 5,
-          ),
-          child: ChatSelectionArea(
-            child: ChatMarkdown(
-              key: isFirstMarkdown ? const ValueKey('message-markdown') : null,
-              text: text,
-              textColor: qy.ink,
+    return _SearchJumpHighlight(
+      highlighted: highlighted,
+      child: Padding(
+        padding: const EdgeInsets.only(right: AppSpacing.page),
+        child: QiaoyueThreadRow(
+          topLine: QiaoyueLineTone.thread,
+          bottomLine: QiaoyueLineTone.thread,
+          knot: QiaoyueKnotKind.none,
+          child: Padding(
+            padding: EdgeInsets.only(
+              top: isFirstSlice ? 5 : 0,
+              bottom: addBottomGap ? ChatMarkdown.blockGap : 5,
+            ),
+            child: ChatSelectionArea(
+              child: ChatMarkdown(
+                key: isFirstMarkdown
+                    ? const ValueKey('message-markdown')
+                    : null,
+                text: text,
+                textColor: qy.ink,
+              ),
             ),
           ),
         ),
@@ -2036,17 +2128,31 @@ class MessageFooterSlice extends StatelessWidget {
     required this.message,
     required this.canRegenerate,
     this.onRegenerate,
+    this.branchInfo,
+    this.onSwitchBranch,
+    this.onFork,
+    this.disableBranchSwitch = false,
     super.key,
   });
 
   final ChatMessage message;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
+  final MessageBranchInfo? branchInfo;
+  final void Function(MessageBranchInfo info, String targetRootId)?
+  onSwitchBranch;
+  final Future<void> Function(String tailMessageId)? onFork;
+  final bool disableBranchSwitch;
 
   @override
   Widget build(BuildContext context) {
     final copyText = messageHasText(message) ? message.text : '';
-    if (copyText.trim().isEmpty && !canRegenerate) {
+    final canFork = onFork != null && (branchInfo?.canFork ?? false);
+    final hasBranchSwitcher = branchInfo?.hasSiblings ?? false;
+    if (copyText.trim().isEmpty &&
+        !canRegenerate &&
+        !canFork &&
+        !hasBranchSwitcher) {
       return const SizedBox.shrink();
     }
     return Padding(
@@ -2058,35 +2164,109 @@ class MessageFooterSlice extends StatelessWidget {
         knotY: 20,
         contentStart: AppSpacing.turnEndStart,
         child: _AssistantActionBar(
+          messageId: message.id,
           copyText: copyText,
           canRegenerate: canRegenerate,
           onRegenerate: onRegenerate,
+          onFork: canFork
+              ? () => onFork!(branchInfo!.branchTailMessageId)
+              : null,
+          branchInfo: branchInfo,
+          disableBranchSwitch: disableBranchSwitch,
+          onSwitchBranch: onSwitchBranch,
         ),
       ),
     );
   }
 }
 
-class _AssistantActionBar extends StatelessWidget {
-  const _AssistantActionBar({
-    required this.copyText,
-    required this.canRegenerate,
-    required this.onRegenerate,
-  });
+/// 全文搜索命中定位时的短暂茜晕底色提示，遵循减少动画偏好且退场起手即淡。
+class _SearchJumpHighlight extends StatelessWidget {
+  const _SearchJumpHighlight({required this.highlighted, required this.child});
 
-  final String copyText;
-  final bool canRegenerate;
-  final Future<void> Function()? onRegenerate;
+  final bool highlighted;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final hasCopy = copyText.trim().isNotEmpty;
-    if (!hasCopy && !canRegenerate) {
+    final qy = context.qy;
+    final reduced = AppMotion.reduce(context);
+    return AnimatedContainer(
+      duration: reduced ? Duration.zero : AppMotion.colorTransition,
+      curve: Curves.easeOut,
+      decoration: BoxDecoration(
+        color: highlighted ? qy.halo : Colors.transparent,
+        borderRadius: AppRadius.cardAll,
+      ),
+      child: child,
+    );
+  }
+}
+
+class _AssistantActionBar extends StatefulWidget {
+  const _AssistantActionBar({
+    required this.messageId,
+    required this.copyText,
+    required this.canRegenerate,
+    required this.onRegenerate,
+    this.onFork,
+    this.branchInfo,
+    this.disableBranchSwitch = false,
+    this.onSwitchBranch,
+  });
+
+  final String messageId;
+  final String copyText;
+  final bool canRegenerate;
+  final Future<void> Function()? onRegenerate;
+  final Future<void> Function()? onFork;
+  final MessageBranchInfo? branchInfo;
+  final bool disableBranchSwitch;
+  final void Function(MessageBranchInfo info, String targetRootId)?
+  onSwitchBranch;
+
+  @override
+  State<_AssistantActionBar> createState() => _AssistantActionBarState();
+}
+
+class _AssistantActionBarState extends State<_AssistantActionBar> {
+  bool _forking = false;
+
+  Future<void> _handleFork() async {
+    final onFork = widget.onFork;
+    if (_forking || onFork == null) return;
+    setState(() => _forking = true);
+    try {
+      await onFork();
+    } finally {
+      if (mounted) setState(() => _forking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasCopy = widget.copyText.trim().isNotEmpty;
+    final info = widget.branchInfo;
+    final hasBranchSwitcher = info?.hasSiblings ?? false;
+    final hasFork = widget.onFork != null;
+    if (!hasCopy && !widget.canRegenerate && !hasFork && !hasBranchSwitcher) {
       return const SizedBox.shrink();
     }
     return ContentToolbox(
-      text: hasCopy ? copyText : null,
-      onRegenerate: canRegenerate ? onRegenerate : null,
+      text: hasCopy ? widget.copyText : null,
+      onFork: hasFork ? _handleFork : null,
+      forkMessageId: widget.messageId,
+      forkBusy: _forking,
+      onRegenerate: widget.canRegenerate ? widget.onRegenerate : null,
+      trailing: hasBranchSwitcher
+          ? BranchSwitcher(
+              branchInfo: info!,
+              onSwitchToRoot: widget.onSwitchBranch == null
+                  ? null
+                  : (rootId) => widget.onSwitchBranch!(info, rootId),
+              disabled: widget.disableBranchSwitch || _forking,
+            )
+          : null,
     );
   }
 }

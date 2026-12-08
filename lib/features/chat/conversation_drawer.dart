@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -17,13 +18,17 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/conversation.dart';
+import '../../../data/models/conversation_search_result.dart';
 import '../../../data/models/project.dart';
 import '../projects/create_project_dialog.dart';
+import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
 import '../settings/theme_mode_controller.dart';
 import 'chat_controller.dart';
+import 'conversation_action_menu.dart';
 import 'conversation_group_section.dart';
 import 'conversation_groups.dart';
+import 'conversation_search_result_tile.dart';
 import 'conversation_tile.dart';
 import 'sidebar_mode.dart';
 
@@ -39,6 +44,7 @@ class ConversationDrawer extends ConsumerStatefulWidget {
     this.consumeAnimateIntro,
     this.onNewConversation,
     this.onOpenConversation,
+    this.onOpenSearchHit,
     this.onOpenProject,
     this.onDuplicatedConversation,
     super.key,
@@ -57,6 +63,7 @@ class ConversationDrawer extends ConsumerStatefulWidget {
   final bool Function()? consumeAnimateIntro;
   final VoidCallback? onNewConversation;
   final ValueChanged<Conversation>? onOpenConversation;
+  final void Function(ConversationSearchHit hit, String query)? onOpenSearchHit;
   final ValueChanged<String>? onOpenProject;
   final ValueChanged<String>? onDuplicatedConversation;
 
@@ -70,6 +77,8 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
   final _projectSearch = TextEditingController();
   final _chatScroll = ScrollController();
   final _projectScroll = ScrollController();
+  Timer? _searchDebounce;
+  String _debouncedChatQuery = '';
   late final AnimationController _overscroll = AnimationController.unbounded(
     vsync: this,
     value: 0,
@@ -106,12 +115,29 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _overscroll.dispose();
     _chatSearch.dispose();
     _projectSearch.dispose();
     _chatScroll.dispose();
     _projectScroll.dispose();
     super.dispose();
+  }
+
+  void _onChatSearchChanged(String value) {
+    final trimmed = value.trim();
+    _searchDebounce?.cancel();
+    if (trimmed.isEmpty) {
+      setState(() => _debouncedChatQuery = '');
+      return;
+    }
+    setState(() {});
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      if (_debouncedChatQuery != trimmed) {
+        setState(() => _debouncedChatQuery = trimmed);
+      }
+    });
   }
 
   void _onPointerDown(PointerDownEvent event) {
@@ -196,13 +222,56 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
     }
   }
 
+  Future<void> _openSearchHit(
+    ConversationSearchHit hit,
+    String rawQuery,
+  ) async {
+    _close();
+    final callback = widget.onOpenSearchHit;
+    if (callback != null) {
+      callback(hit, rawQuery);
+      return;
+    }
+    final conv = hit.conversation;
+    if (conv.projectId case final projectId?) {
+      unawaited(
+        openProjectConversation(
+          context,
+          ref,
+          projectId,
+          conversationId: conv.id,
+          messageId: hit.matchedMessageId,
+          query: rawQuery,
+        ),
+      );
+      return;
+    }
+    try {
+      await ref
+          .read(chatControllerProvider.notifier)
+          .openConversationAndReveal(
+            conv.id,
+            messageId: hit.matchedMessageId,
+            query: rawQuery,
+          );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        buildAppSnackBar(
+          content: Text(error is Failure ? error.userMessage : '打开会话失败，重试'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
     final mode = ref.watch(sidebarModeControllerProvider);
     final isChat = mode == SidebarMode.chat;
     final search = isChat ? _chatSearch : _projectSearch;
-    final query = search.text.trim().toLowerCase();
+    final rawQuery = search.text.trim();
+    final query = rawQuery.toLowerCase();
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fullScreen = widget.width >= MediaQuery.sizeOf(context).width - 0.5;
     final radius = fullScreen
@@ -213,7 +282,11 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
 
     final reduced = AppMotion.reduce(context);
     final slivers = isChat
-        ? _chatSlivers(ref.watch(standaloneConversationsProvider), query)
+        ? _chatSlivers(
+            ref.watch(standaloneConversationsProvider),
+            rawQuery,
+            query,
+          )
         : _projectSlivers(ref.watch(projectsProvider), query);
 
     final actionControls = Column(
@@ -249,8 +322,9 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
           child: QiaoyueSearchBar(
             key: ValueKey(isChat ? 'conversation-search' : 'project-search'),
             controller: search,
-            hintText: isChat ? '搜索会话' : '搜索项目',
-            onChanged: (_) => setState(() {}),
+            hintText: isChat ? '搜索标题或消息内容' : '搜索项目',
+            onChanged: isChat ? _onChatSearchChanged : (_) => setState(() {}),
+            onClear: isChat ? () => _onChatSearchChanged('') : null,
           ),
         ),
       ],
@@ -534,22 +608,104 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
 
   List<Widget> _chatSlivers(
     AsyncValue<List<Conversation>> entries,
+    String rawQuery,
     String query,
   ) {
     final qy = context.qy;
+    if (rawQuery.isNotEmpty) {
+      final activeId = ref.watch(
+        activeConversationProvider.select((s) => s.conversationId),
+      );
+      final effectiveQuery = _debouncedChatQuery.isNotEmpty
+          ? _debouncedChatQuery
+          : rawQuery;
+      final searchAsync = ref.watch(
+        conversationSearchProvider(query: effectiveQuery),
+      );
+      final titleFallbackItems = [
+        for (final item in entries.value ?? const <Conversation>[])
+          if (item.title.toLowerCase().contains(query))
+            ConversationSearchHit(
+              conversation: item,
+              titleMatched: true,
+              matchCount: 0,
+              matchedAt: item.updatedAt,
+            ),
+      ];
+      final hits = searchAsync.when(
+        data: (results) => results,
+        loading: () => titleFallbackItems,
+        error: (_, _) => titleFallbackItems,
+      );
+      if (hits.isEmpty && searchAsync.isLoading) {
+        return [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                '正在搜索…',
+                style: TextStyle(fontSize: 13, color: qy.ink2),
+              ),
+            ),
+          ),
+        ];
+      }
+      if (hits.isEmpty) {
+        return [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                '没有匹配的会话或消息',
+                style: TextStyle(fontSize: 13, color: qy.ink2),
+              ),
+            ),
+          ),
+        ];
+      }
+      return [
+        _groupHeaderSliver('搜索结果', isFirst: true),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          sliver: SliverList.builder(
+            itemCount: hits.length,
+            itemBuilder: (context, index) {
+              final hit = hits[index];
+              final menuTrigger = ConversationMenuTrigger();
+              return Padding(
+                key: ValueKey('search-${hit.conversation.id}'),
+                padding: const EdgeInsets.only(bottom: 2),
+                child: ConversationSearchResultTile(
+                  hit: hit,
+                  query: rawQuery,
+                  selected: hit.conversation.id == activeId,
+                  onTap: () => _openSearchHit(hit, rawQuery),
+                  onLongPress: menuTrigger.toggle,
+                  trailingAction: ConversationActionMenu(
+                    conversation: hit.conversation,
+                    compact: true,
+                    trigger: menuTrigger,
+                    onClose: _close,
+                    onDuplicated: widget.onDuplicatedConversation,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SliverToBoxAdapter(child: SizedBox(height: 12)),
+      ];
+    }
+
     return entries.when(
       data: (items) {
-        final filtered = [
-          for (final item in items)
-            if (item.title.toLowerCase().contains(query)) item,
-        ];
-        if (filtered.isEmpty) {
+        if (items.isEmpty) {
           return [
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  query.isEmpty ? '暂无会话' : '没有匹配的会话',
+                  '暂无会话',
                   style: TextStyle(fontSize: 13, color: qy.ink2),
                 ),
               ),
@@ -557,20 +713,12 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
           ];
         }
 
-        if (query.isNotEmpty) {
-          return [
-            _groupHeaderSliver('搜索结果', isFirst: true),
-            _conversationListSliver(filtered, showInlineTime: true),
-            const SliverToBoxAdapter(child: SizedBox(height: 12)),
-          ];
-        }
-
         final collapsedGroups = ref.watch(
           sidebarCollapsedGroupsControllerProvider,
         );
-        final groups = groupConversations(filtered);
+        final groups = groupConversations(items);
         var staggerIndex = 0;
-        final animate = _animateIntro && query.isEmpty;
+        final animate = _animateIntro;
 
         final slivers = <Widget>[];
         for (var i = 0; i < groups.length; i++) {

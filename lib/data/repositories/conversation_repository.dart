@@ -9,16 +9,20 @@ import '../../core/utils/id.dart';
 import '../../core/utils/logger.dart';
 import '../datasources/local/app_database.dart';
 import '../datasources/local/attachment_storage.dart';
+import '../datasources/local/conversation_search_fts.dart';
 import '../models/attachment.dart';
 import '../models/chat_message.dart';
 import '../models/conversation.dart';
+import '../models/conversation_search_result.dart';
 import '../models/command_task.dart';
+import '../models/model_request_record.dart';
 import '../models/permission_mode.dart';
 import '../models/message_part.dart';
 import '../models/model_selection.dart';
 import '../models/tool_call_record.dart';
 import '../models/agent_run.dart';
 import '../models/workspace.dart';
+import 'conversation_search_queries.dart';
 import 'row_mappers.dart';
 import 'workspace_repository.dart';
 
@@ -75,6 +79,23 @@ class ConversationRepository {
   // --- 会话 ---
 
   Stream<List<Conversation>> watchConversations() => _watchConversations();
+
+  /// 会话全文搜索（标题 + SQLite FTS5 消息正文 BM25 检索，按会话聚合）。
+  Future<List<ConversationSearchHit>> searchConversations(
+    String query, {
+    String? projectId,
+    bool standaloneOnly = false,
+    int limit = 40,
+  }) => _guard(
+    '搜索会话失败',
+    () => executeConversationSearch(
+      _db,
+      query,
+      projectId: projectId,
+      standaloneOnly: standaloneOnly,
+      limit: limit,
+    ),
+  );
 
   Stream<List<Conversation>> _watchConversations([
     Expression<bool> Function(Conversations table)? filter,
@@ -329,6 +350,7 @@ class ConversationRepository {
       await _checkCommandTasksStopped(id, '删除会话');
       if (thread.conversation.projectId case final projectId?) {
         await _db.transaction(() async {
+          await deleteConversationSearchFts(_db, id);
           await (_db.update(
             _db.attachments,
           )..where((t) => t.conversationId.equals(id))).write(
@@ -347,6 +369,7 @@ class ConversationRepository {
         _db.attachments,
       )..where((t) => t.conversationId.equals(id))).get();
       Future<void> removeOwner() async {
+        await deleteConversationSearchFts(_db, id);
         await attachments?.deleteConversationFiles(id, [
           for (final row in rows) ...[row.localPath, ?row.extractedTextPath],
         ]);
@@ -383,8 +406,54 @@ class ConversationRepository {
   /// 复制会话：新会话带同样的助手、模型覆盖与全部消息（含其他分支）。
   ///
   /// 普通会话复制独立文件；项目会话的副本复用项目目录及资料。
-  Future<Conversation> duplicateConversation(String id) {
-    return _guardWorkspace('复制会话失败', () async {
+  Future<Conversation> duplicateConversation(String id) =>
+      _cloneConversation(id, operationLabel: '复制会话', errorPrefix: '复制会话失败');
+
+  /// 从指定 AI 消息（[untilMessageId]）分叉出一个独立新会话。
+  ///
+  /// 仅复制从根到 [untilMessageId] 的线性前缀及关联附件、工具记录与运行记录，
+  /// 原会话与其他分支不受影响；若目标前缀包含未闭合工具调用或源会话正在运行则拒绝。
+  Future<Conversation> forkConversation(
+    String id, {
+    required String untilMessageId,
+  }) => _cloneConversation(
+    id,
+    untilMessageId: untilMessageId,
+    operationLabel: '分叉会话',
+    errorPrefix: '分叉会话失败',
+  );
+
+  /// 生成不叠加重复后缀的分叉会话标题（如 `标题（分支 1）` → `标题（分支 2）`）。
+  static String forkConversationTitle(
+    String sourceTitle,
+    Set<String> existingTitles,
+  ) {
+    final trimmed = sourceTitle.trim().isEmpty ? '新会话' : sourceTitle.trim();
+    final match = _forkTitleSuffixPattern.firstMatch(trimmed);
+    final base = match == null
+        ? trimmed
+        : trimmed.substring(0, match.start).trimRight();
+    final start = match == null
+        ? 1
+        : (int.tryParse(match.group(1) ?? '') ?? 0) + 1;
+    var index = start < 1 ? 1 : start;
+    while (true) {
+      final candidate = '$base（分支 $index）';
+      if (!existingTitles.contains(candidate)) return candidate;
+      index++;
+    }
+  }
+
+  static final _forkTitleSuffixPattern = RegExp(r'（分支\s+(\d+)）$');
+
+  Future<Conversation> _cloneConversation(
+    String id, {
+    required String operationLabel,
+    required String errorPrefix,
+    String? untilMessageId,
+  }) {
+    final isFork = untilMessageId != null;
+    return _guardWorkspace(errorPrefix, () async {
       final source = await getThread(id);
       if (source == null) {
         throw const UnknownFailure('会话不存在或已删除');
@@ -399,24 +468,144 @@ class ConversationRepository {
           RunStatus.awaitingUser,
         }.contains(run.status),
       )) {
-        throw const OperationFailure('请先结束或处理此会话的任务，再复制会话');
+        throw OperationFailure('请先结束或处理此会话的任务，再$operationLabel');
       }
-      await _checkCommandTasksStopped(id, '复制会话');
-      final runIds = {for (final run in runRows) run.id: generateId()};
-      final callRows = await (_db.select(
+      await _checkCommandTasksStopped(id, operationLabel);
+
+      // Fork 场景仅截取从根到 untilMessageId 的线性前缀，并校验工具调用已全部闭合。
+      final List<ChatMessage> selectedMessages;
+      if (untilMessageId == null) {
+        selectedMessages = source.messages;
+      } else {
+        final byId = {for (final m in source.messages) m.id: m};
+        if (!byId.containsKey(untilMessageId)) {
+          throw const OperationFailure('目标消息不存在，无法分叉会话');
+        }
+        final reversed = <ChatMessage>[];
+        String? cursor = untilMessageId;
+        final seen = <String>{};
+        while (cursor != null && seen.add(cursor)) {
+          final msg = byId[cursor];
+          if (msg == null) break;
+          reversed.add(msg);
+          cursor = msg.parentId;
+        }
+        selectedMessages = reversed.reversed.toList(growable: false);
+        final lastMsg = selectedMessages.last;
+        if (lastMsg.role == ChatRole.user) {
+          throw const OperationFailure('请从助手回复处分叉会话');
+        }
+        final pendingCalls = <String>{};
+        for (final msg in selectedMessages) {
+          for (final part in msg.parts) {
+            if (part is ToolCallPart) {
+              pendingCalls.add(part.toolCallId);
+            } else if (part is ToolResultPart) {
+              pendingCalls.remove(part.toolCallId);
+            }
+          }
+        }
+        if (pendingCalls.isNotEmpty) {
+          throw const OperationFailure('该回复包含未完成的工具调用，无法从此处分叉');
+        }
+      }
+
+      final selectedMessageIds = {for (final m in selectedMessages) m.id};
+      final allCallRows = await (_db.select(
         _db.toolCalls,
-      )..where((t) => t.runId.isIn(runIds.keys))).get();
-      final callIds = {for (final call in callRows) call.id: generateId()};
+      )..where((t) => t.runId.isIn([for (final r in runRows) r.id]))).get();
+
+      final List<AgentRunRow> selectedRunRows;
+      final List<ToolCallRow> selectedCallRows;
+      if (!isFork) {
+        selectedRunRows = runRows;
+        selectedCallRows = allCallRows;
+      } else {
+        final directRunIds = {
+          for (final m in selectedMessages)
+            if (m.runId != null) m.runId!,
+        };
+        final directCallIds = <String>{
+          for (final m in selectedMessages)
+            for (final part in m.parts)
+              if (part is ToolCallPart)
+                part.toolCallId
+              else if (part is ToolResultPart)
+                part.toolCallId,
+        };
+        // 将已保留运行对应的子代理运行一并纳入（含嵌套扩展安全传递）。
+        final includedRunIds = {...directRunIds};
+        var expanded = true;
+        while (expanded) {
+          expanded = false;
+          for (final run in runRows) {
+            if (includedRunIds.contains(run.id)) continue;
+            final parentId = run.parentRunId;
+            if (parentId == null || !includedRunIds.contains(parentId)) {
+              continue;
+            }
+            if (run.parentToolCallId != null &&
+                !directCallIds.contains(run.parentToolCallId)) {
+              continue;
+            }
+            includedRunIds.add(run.id);
+            expanded = true;
+          }
+        }
+        selectedRunRows = [
+          for (final run in runRows)
+            if (includedRunIds.contains(run.id)) run,
+        ];
+        final childRunIds = {
+          for (final run in selectedRunRows)
+            if (run.parentRunId != null) run.id,
+        };
+        selectedCallRows = [
+          for (final call in allCallRows)
+            if (includedRunIds.contains(call.runId) &&
+                (childRunIds.contains(call.runId) ||
+                    selectedMessageIds.contains(call.assistantMessageId)))
+              call,
+        ];
+      }
+
+      final runIds = {for (final run in selectedRunRows) run.id: generateId()};
+      final callIds = {
+        for (final call in selectedCallRows) call.id: generateId(),
+      };
       final now = DateTime.now();
       final sessionId = generateId();
       final projectId = source.conversation.projectId;
-      final attachmentRows = await (_db.select(
+      final allAttachmentRows = await (_db.select(
         _db.attachments,
       )..where((t) => t.conversationId.equals(id))).get();
+
+      final List<AttachmentRow> attachmentRowsToCopy;
+      if (projectId != null) {
+        attachmentRowsToCopy = const [];
+      } else if (!isFork) {
+        attachmentRowsToCopy = allAttachmentRows;
+      } else {
+        final referencedAttachmentIds = <String>{
+          for (final m in selectedMessages)
+            for (final part in m.parts)
+              if (part is ImagePart)
+                part.attachmentId
+              else if (part is DocumentPart)
+                part.attachmentId,
+          for (final call in selectedCallRows)
+            ...toolCallFromRow(call).artifacts,
+        };
+        attachmentRowsToCopy = [
+          for (final row in allAttachmentRows)
+            if (referencedAttachmentIds.contains(row.id)) row,
+        ];
+      }
+
       if (projectId == null &&
-          attachmentRows.isNotEmpty &&
+          attachmentRowsToCopy.isNotEmpty &&
           attachments == null) {
-        throw const UnknownFailure('复制会话需要附件存储');
+        throw UnknownFailure('$operationLabel需要附件存储');
       }
       final attachmentIds = <String, String>{
         if (projectId != null)
@@ -427,9 +616,29 @@ class ConversationRepository {
       final workspace = projectId == null
           ? await workspaces.create('会话工作区', id: sessionId)
           : await _projectWorkspace(projectId);
+
+      final String newTitle;
+      if (!isFork) {
+        newTitle = '${source.conversation.title}（副本）';
+      } else {
+        final siblingQuery = _db.select(_db.conversations);
+        if (projectId == null) {
+          siblingQuery.where((t) => t.projectId.isNull());
+        } else {
+          siblingQuery.where((t) => t.projectId.equals(projectId));
+        }
+        final existingTitles = {
+          for (final row in await siblingQuery.get()) row.title,
+        };
+        newTitle = forkConversationTitle(
+          source.conversation.title,
+          existingTitles,
+        );
+      }
+
       final copy = Conversation(
         id: sessionId,
-        title: '${source.conversation.title}（副本）',
+        title: newTitle,
         assistantId: source.conversation.assistantId,
         permissions: source.conversation.permissions,
         workspaceId: workspace.id,
@@ -444,8 +653,7 @@ class ConversationRepository {
           final sourceWorkspace = source.conversation.workspaceId!;
           await workspaces.copyFiles(sourceWorkspace, workspace);
         }
-        for (final row
-            in projectId == null ? attachmentRows : <AttachmentRow>[]) {
+        for (final row in attachmentRowsToCopy) {
           final newId = generateId();
           final copied = await attachments!.copy(
             attachmentFromRow(row),
@@ -460,24 +668,30 @@ class ConversationRepository {
 
           // 旧消息 id → 新消息 id，用于重建父指针与当前分支指针。
           final idMap = {
-            for (final message in source.messages) message.id: generateId(),
+            for (final message in selectedMessages) message.id: generateId(),
           };
-          for (final message in source.messages) {
+          final lastMessageIdByRun = <String, String>{};
+          for (final message in selectedMessages) {
+            if (message.runId case final runId?) {
+              lastMessageIdByRun[runId] = message.id;
+            }
+            final newParts = _copyMessageParts(
+              message.parts,
+              attachmentIds,
+              callIds,
+            );
+            final newId = idMap[message.id]!;
             await _db
                 .into(_db.messages)
                 .insert(
                   messageCompanion(
                     message.copyTo(
                       conversationId: copy.id,
-                      id: idMap[message.id]!,
+                      id: newId,
                       parentId: message.parentId == null
                           ? null
                           : idMap[message.parentId!],
-                      parts: _copyMessageParts(
-                        message.parts,
-                        attachmentIds,
-                        callIds,
-                      ),
+                      parts: newParts,
                     ),
                   ).copyWith(
                     runId: Value(
@@ -485,15 +699,24 @@ class ConversationRepository {
                     ),
                   ),
                 );
+            await upsertMessageSearchFts(
+              _db,
+              messageId: newId,
+              conversationId: copy.id,
+              role: message.role,
+              status: message.status,
+              parts: newParts,
+            );
           }
 
           String mappedMessage(String old) =>
-              idMap[old] ?? (throw const OperationFailure('会话的运行消息引用不完整，无法复制'));
+              idMap[old] ??
+              (throw OperationFailure('会话的运行消息引用不完整，无法$operationLabel'));
           final childRunIds = {
-            for (final row in runRows)
+            for (final row in selectedRunRows)
               if (row.parentRunId != null) row.id,
           };
-          for (final row in runRows) {
+          for (final row in selectedRunRows) {
             final configuration = agentRunFromRow(row).configuration;
             final copiedConfiguration = configuration.toJson();
             if (configuration.workspace case final originalWorkspace?) {
@@ -507,6 +730,15 @@ class ConversationRepository {
             }
             final isChild = row.parentRunId != null;
             final newRunId = runIds[row.id]!;
+            final fallbackCurrent =
+                lastMessageIdByRun[row.id] ?? row.inputMessageId;
+            final mappedCurrent = row.currentMessageId == null
+                ? null
+                : isChild
+                ? (idMap[row.currentMessageId!] ?? 'subagent/$newRunId/current')
+                : isFork
+                ? (idMap[row.currentMessageId!] ?? idMap[fallbackCurrent])
+                : mappedMessage(row.currentMessageId!);
             await _db
                 .into(_db.agentRuns)
                 .insert(
@@ -534,14 +766,7 @@ class ConversationRepository {
                                     'subagent/$newRunId/input')
                               : mappedMessage(row.inputMessageId),
                         ),
-                        currentMessageId: Value(
-                          row.currentMessageId == null
-                              ? null
-                              : isChild
-                              ? (idMap[row.currentMessageId!] ??
-                                    'subagent/$newRunId/current')
-                              : mappedMessage(row.currentMessageId!),
-                        ),
+                        currentMessageId: Value(mappedCurrent),
                         activeToolCallId: Value(
                           row.activeToolCallId == null
                               ? null
@@ -554,6 +779,18 @@ class ConversationRepository {
             _db.modelRequests,
           )..where((t) => t.conversationId.equals(id))).get();
           for (final request in requests) {
+            if (isFork) {
+              if (!runIds.containsKey(request.runId)) continue;
+              if (request.purpose == ModelRequestPurpose.contextSummary.name ||
+                  request.purpose ==
+                      ModelRequestPurpose.turnPrefixSummary.name) {
+                continue;
+              }
+              if (request.assistantMessageId != null &&
+                  !idMap.containsKey(request.assistantMessageId)) {
+                continue;
+              }
+            }
             await _db
                 .into(_db.modelRequests)
                 .insert(
@@ -576,23 +813,43 @@ class ConversationRepository {
                       ),
                 );
           }
-          final archives = await (_db.select(
-            _db.usageArchives,
-          )..where((t) => t.conversationId.equals(id))).get();
-          for (final archive in archives) {
-            await _db
-                .into(_db.usageArchives)
-                .insert(
-                  archive
-                      .toCompanion(false)
-                      .copyWith(conversationId: Value(copy.id)),
-                );
+          if (!isFork) {
+            final archives = await (_db.select(
+              _db.usageArchives,
+            )..where((t) => t.conversationId.equals(id))).get();
+            for (final archive in archives) {
+              await _db
+                  .into(_db.usageArchives)
+                  .insert(
+                    archive
+                        .toCompanion(false)
+                        .copyWith(conversationId: Value(copy.id)),
+                  );
+            }
           }
-          // 摘要是分支派生缓存，副本按新的消息身份重新构建；长期记忆不复制。
-          for (final row in callRows) {
+          // 摘要是分支派生缓存，副本/分叉按新的消息身份重新构建；长期记忆不复制。
+          for (final row in selectedCallRows) {
             final record = toolCallFromRow(row);
             final isChildCall = childRunIds.contains(row.runId);
             final newRunId = runIds[row.runId]!;
+            String? mappedPermissionJson;
+            if (record.permission != null) {
+              final permMap = Map<String, dynamic>.of(
+                record.permission!.toJson(),
+              );
+              if (record.permission!.grantSourceCallId
+                  case final sourceCallId?) {
+                final mappedSource = callIds[sourceCallId];
+                if (mappedSource != null) {
+                  permMap['grantSourceCallId'] = mappedSource;
+                } else if (isFork) {
+                  permMap.remove('grantSourceCallId');
+                } else {
+                  throw const OperationFailure('授权记录引用不完整，无法复制');
+                }
+              }
+              mappedPermissionJson = jsonEncode(permMap);
+            }
             await _db
                 .into(_db.toolCalls)
                 .insert(
@@ -600,20 +857,7 @@ class ConversationRepository {
                       .toCompanion(false)
                       .copyWith(
                         id: Value(callIds[row.id]!),
-                        permissionJson: Value(
-                          record.permission == null
-                              ? null
-                              : jsonEncode({
-                                  ...record.permission!.toJson(),
-                                  if (record.permission!.grantSourceCallId
-                                      case final sourceCallId?)
-                                    'grantSourceCallId':
-                                        callIds[sourceCallId] ??
-                                        (throw const OperationFailure(
-                                          '授权记录引用不完整，无法复制',
-                                        )),
-                                }),
-                        ),
+                        permissionJson: Value(mappedPermissionJson),
                         runId: Value(newRunId),
                         assistantMessageId: Value(
                           isChildCall
@@ -626,14 +870,16 @@ class ConversationRepository {
                               ? null
                               : isChildCall
                               ? idMap[row.resultMessageId!]
+                              : isFork
+                              ? idMap[row.resultMessageId!]
                               : mappedMessage(row.resultMessageId!),
                         ),
                         artifactsJson: Value(
                           jsonEncode([
-                            for (final id in record.artifacts)
-                              attachmentIds[id] ??
-                                  (throw const OperationFailure(
-                                    '工具产物引用不完整，无法复制',
+                            for (final artId in record.artifacts)
+                              attachmentIds[artId] ??
+                                  (throw OperationFailure(
+                                    '工具产物引用不完整，无法$operationLabel',
                                   )),
                           ]),
                         ),
@@ -641,13 +887,15 @@ class ConversationRepository {
                 );
           }
 
-          final currentId = source.currentMessageId;
+          final targetCurrentId = isFork
+              ? untilMessageId
+              : source.currentMessageId;
           await (_db.update(
             _db.conversations,
           )..where((t) => t.id.equals(copy.id))).write(
             ConversationsCompanion(
               currentMessageId: Value(
-                currentId == null ? null : idMap[currentId],
+                targetCurrentId == null ? null : idMap[targetCurrentId],
               ),
             ),
           );
@@ -678,7 +926,7 @@ class ConversationRepository {
               .into(_db.conversations)
               .insertOnConflictUpdate(
                 conversationCompanion(
-                  copy.copyWith(title: '${copy.title}（复制未完成）'),
+                  copy.copyWith(title: '${copy.title}（未完成）'),
                 ),
               );
           throw OperationFailure('${cleanup.userMessage}；未完成副本已保留，请重试删除');
@@ -735,6 +983,14 @@ class ConversationRepository {
     return _guard('写入消息失败', () async {
       await _db.transaction(() async {
         await _db.into(_db.messages).insert(messageCompanion(message));
+        await upsertMessageSearchFts(
+          _db,
+          messageId: message.id,
+          conversationId: message.conversationId,
+          role: message.role,
+          status: message.status,
+          parts: message.parts,
+        );
         await (_db.update(
           _db.conversations,
         )..where((t) => t.id.equals(message.conversationId))).write(
@@ -761,7 +1017,7 @@ class ConversationRepository {
     });
   }
 
-  /// 落库助手消息的最终内容（流式结束后调用一次）。
+  /// 落库助手消息的最终内容（流式结束后调用一次；流式中间态不写入 FTS5 避免高频写放大）。
   Future<void> updateMessage({
     required String messageId,
     required List<MessagePart> parts,
@@ -769,15 +1025,42 @@ class ConversationRepository {
     int? thinkingDurationMs,
   }) {
     return _guard('更新消息失败', () async {
-      await (_db.update(
-        _db.messages,
-      )..where((t) => t.id.equals(messageId))).write(
-        MessagesCompanion(
-          partsJson: Value(encodeMessageParts(parts)),
-          status: Value(status),
-          thinkingDurationMs: Value(thinkingDurationMs),
-        ),
-      );
+      if (status == MessageStatus.streaming) {
+        await (_db.update(
+          _db.messages,
+        )..where((t) => t.id.equals(messageId))).write(
+          MessagesCompanion(
+            partsJson: Value(encodeMessageParts(parts)),
+            status: Value(status),
+            thinkingDurationMs: Value(thinkingDurationMs),
+          ),
+        );
+        return;
+      }
+      await _db.transaction(() async {
+        await (_db.update(
+          _db.messages,
+        )..where((t) => t.id.equals(messageId))).write(
+          MessagesCompanion(
+            partsJson: Value(encodeMessageParts(parts)),
+            status: Value(status),
+            thinkingDurationMs: Value(thinkingDurationMs),
+          ),
+        );
+        final row = await (_db.select(
+          _db.messages,
+        )..where((t) => t.id.equals(messageId))).getSingleOrNull();
+        if (row != null) {
+          await upsertMessageSearchFts(
+            _db,
+            messageId: row.id,
+            conversationId: row.conversationId,
+            role: row.role,
+            status: status,
+            parts: parts,
+          );
+        }
+      });
     });
   }
 
@@ -864,14 +1147,22 @@ class ConversationRepository {
   }
 
   /// 把当前分支指针移到指定消息（分支切换与重新生成的落点）。
-  Future<void> setCurrentMessage(String conversationId, String messageId) {
+  ///
+  /// [touchUpdatedAt] 设为 false 时仅切换浏览分支，不打乱侧栏会话时间排序。
+  Future<void> setCurrentMessage(
+    String conversationId,
+    String messageId, {
+    bool touchUpdatedAt = true,
+  }) {
     return _guard('切换分支失败', () async {
       await (_db.update(
         _db.conversations,
       )..where((t) => t.id.equals(conversationId))).write(
         ConversationsCompanion(
           currentMessageId: Value(messageId),
-          updatedAt: Value(DateTime.now()),
+          updatedAt: touchUpdatedAt
+              ? Value(DateTime.now())
+              : const Value.absent(),
         ),
       );
     });

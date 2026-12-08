@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,7 +16,11 @@ import '../../core/widgets/app_scaffold.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/conversation.dart';
+import '../../data/models/conversation_search_result.dart';
 import '../../data/models/project.dart';
+import '../chat/chat_controller.dart';
+import '../chat/conversation_action_menu.dart';
+import '../chat/conversation_search_result_tile.dart';
 import '../chat/conversation_tile.dart';
 import '../workspace/workspace_actions.dart';
 import 'project_navigation.dart';
@@ -31,15 +37,38 @@ class ProjectPage extends ConsumerStatefulWidget {
 
 class _ProjectPageState extends ConsumerState<ProjectPage> {
   final _search = TextEditingController();
+  Timer? _searchDebounce;
+  String _debouncedQuery = '';
   bool _opening = false;
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _openChat([String? conversationId]) async {
+  void _onSearchChanged(String value) {
+    final trimmed = value.trim();
+    _searchDebounce?.cancel();
+    if (trimmed.isEmpty) {
+      setState(() => _debouncedQuery = '');
+      return;
+    }
+    setState(() {});
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      if (_debouncedQuery != trimmed) {
+        setState(() => _debouncedQuery = trimmed);
+      }
+    });
+  }
+
+  Future<void> _openChat([
+    String? conversationId,
+    String? messageId,
+    String? query,
+  ]) async {
     if (_opening) return;
     FocusScope.of(context).unfocus();
     setState(() => _opening = true);
@@ -49,6 +78,8 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
         ref,
         widget.id,
         conversationId: conversationId,
+        messageId: messageId,
+        query: query,
       );
     } catch (error) {
       if (!mounted) return;
@@ -234,9 +265,9 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                 QiaoyueSearchBar(
                   key: const ValueKey('project-conversation-search'),
                   controller: _search,
-                  hintText: '搜索会话',
-                  onChanged: (_) => setState(() {}),
-                  onClear: () => setState(() {}),
+                  hintText: '搜索标题或消息内容',
+                  onChanged: _onSearchChanged,
+                  onClear: () => _onSearchChanged(''),
                 ),
               ],
             ),
@@ -281,88 +312,143 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
         ),
       ),
       data: (items) {
-        final query = _search.text.trim().toLowerCase();
-        final filtered = [
-          for (final item in items)
-            if (item.title.toLowerCase().contains(query)) item,
-        ];
-        if (filtered.isEmpty) {
+        final rawQuery = _search.text.trim();
+        final query = rawQuery.toLowerCase();
+        if (rawQuery.isNotEmpty) {
+          final effectiveQuery = _debouncedQuery.isNotEmpty
+              ? _debouncedQuery
+              : rawQuery;
+          final searchAsync = ref.watch(
+            conversationSearchProvider(
+              query: effectiveQuery,
+              projectId: widget.id,
+            ),
+          );
+          final titleFallback = [
+            for (final item in items)
+              if (item.title.toLowerCase().contains(query))
+                ConversationSearchHit(
+                  conversation: item,
+                  titleMatched: true,
+                  matchCount: 0,
+                  matchedAt: item.updatedAt,
+                ),
+          ];
+          final hits = searchAsync.when(
+            data: (results) => results,
+            loading: () => titleFallback,
+            error: (_, _) => titleFallback,
+          );
+          if (hits.isEmpty) {
+            return SliverToBoxAdapter(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.xl),
+                  child: Text(
+                    searchAsync.isLoading ? '正在搜索…' : '没有匹配的会话或消息',
+                    style: TextStyle(fontSize: 14, color: qy.ink2),
+                  ),
+                ),
+              ),
+            );
+          }
+          return SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s),
+            sliver: SliverList.builder(
+              itemCount: hits.length,
+              itemBuilder: (context, index) {
+                final hit = hits[index];
+                final menuTrigger = ConversationMenuTrigger();
+                return Padding(
+                  key: ValueKey('project-search-${hit.conversation.id}'),
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  child: ConversationSearchResultTile(
+                    hit: hit,
+                    query: rawQuery,
+                    selected: false,
+                    showProjectBadge: false,
+                    onTap: () => _openChat(
+                      hit.conversation.id,
+                      hit.matchedMessageId,
+                      rawQuery,
+                    ),
+                    onLongPress: menuTrigger.toggle,
+                    trailingAction: ConversationActionMenu(
+                      conversation: hit.conversation,
+                      compact: true,
+                      trigger: menuTrigger,
+                    ),
+                  ),
+                );
+              },
+            ),
+          );
+        }
+
+        if (items.isEmpty) {
           return SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.page,
                 vertical: AppSpacing.s,
               ),
-              child: query.isEmpty
-                  ? Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 28,
-                      ),
-                      decoration: BoxDecoration(
-                        color: qy.surface,
-                        borderRadius: AppRadius.panelAll,
-                        border: Border.all(color: qy.line),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const QiaoyueThreadEmptyArtwork(
-                            width: 140,
-                            height: 88,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            '暂无会话',
-                            style: QiaoyueTypography.serif(
-                              fontSize: 17,
-                              height: 24,
-                              fontWeight: FontWeight.w600,
-                              color: qy.ink,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '在此项目中发起新会话，与模型探讨项目代码或资料。',
-                            style: TextStyle(
-                              fontSize: 13,
-                              height: 20 / 13,
-                              color: qy.ink2,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            style: AppControlStyle.inkPrimary(context),
-                            onPressed: _opening ? null : () => _openChat(),
-                            icon: const Icon(LucideIcons.plus, size: 16),
-                            label: const Text('发起新会话'),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(AppSpacing.xl),
-                        child: Text(
-                          '没有匹配的会话',
-                          style: TextStyle(fontSize: 14, color: qy.ink2),
-                        ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 28,
+                ),
+                decoration: BoxDecoration(
+                  color: qy.surface,
+                  borderRadius: AppRadius.panelAll,
+                  border: Border.all(color: qy.line),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const QiaoyueThreadEmptyArtwork(width: 140, height: 88),
+                    const SizedBox(height: 12),
+                    Text(
+                      '暂无会话',
+                      style: QiaoyueTypography.serif(
+                        fontSize: 17,
+                        height: 24,
+                        fontWeight: FontWeight.w600,
+                        color: qy.ink,
                       ),
                     ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '在此项目中发起新会话，与模型探讨项目代码或资料。',
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 20 / 13,
+                        color: qy.ink2,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      style: AppControlStyle.inkPrimary(context),
+                      onPressed: _opening ? null : () => _openChat(),
+                      icon: const Icon(LucideIcons.plus, size: 16),
+                      label: const Text('发起新会话'),
+                    ),
+                  ],
+                ),
+              ),
             ),
           );
         }
         final indices = {
-          for (var index = 0; index < filtered.length; index++)
-            ValueKey(filtered[index].id): index,
+          for (var index = 0; index < items.length; index++)
+            ValueKey(items[index].id): index,
         };
         return SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s),
           sliver: SliverList(
             delegate: SliverChildBuilderDelegate(
               (context, index) {
-                final item = filtered[index];
+                final item = items[index];
                 return Padding(
                   key: ValueKey(item.id),
                   padding: const EdgeInsets.only(bottom: AppSpacing.xs),
@@ -373,7 +459,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                   ),
                 );
               },
-              childCount: filtered.length,
+              childCount: items.length,
               findChildIndexCallback: (key) => indices[key],
             ),
           ),

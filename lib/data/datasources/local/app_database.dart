@@ -16,6 +16,7 @@ import '../../models/tool_call_record.dart';
 import '../../models/tool_policy.dart';
 import '../../models/permission_mode.dart';
 import '../../models/workspace.dart';
+import 'conversation_search_fts.dart';
 import 'database_key.dart';
 import 'key_store.dart';
 import 'mcp_server_scope_upgrade.dart';
@@ -495,14 +496,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引。
   @override
-  int get schemaVersion => 20;
+  int get schemaVersion => 21;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 19 || to != 20) {
+      if (from < 10 || from > 20 || to != 21) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -637,17 +638,22 @@ class AppDatabase extends _$AppDatabase {
               await migrator.addColumn(agentRuns, agentRuns.parentToolCallId);
             }
           }
+          if (from < 21) {
+            await ensureMessageSearchFtsTables(this);
+            await backfillMessageSearchFts(this);
+          }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 20 保数据升级已提交');
+      AppLogger.info('数据库 $from → 21 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );
 
   /// 每次打开都确保外键与索引就绪（建表、升级后都会执行）。
   Future<void> _prepareDatabase(OpeningDetails details) async {
+    await ensureMessageSearchFtsTables(this);
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_side_ask_threads_conversation '
       'ON side_ask_threads (conversation_id, updated_at DESC)',

@@ -24,7 +24,9 @@ import '../../../data/datasources/local/attachment_storage.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/conversation.dart';
+import '../../../data/models/conversation_search_result.dart';
 import '../../../data/models/reasoning_effort.dart';
+import '../../../data/repositories/conversation_repository.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../browser/workbench/workbench_drawer_overlay.dart';
 import '../browser/workbench/workbench_panel.dart';
@@ -270,6 +272,58 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           .read(chatControllerProvider.notifier)
           .openConversation(
             conversation.id,
+            isCurrent: () =>
+                mounted && ModalRoute.of(context)?.isCurrent == true,
+          );
+      if (mounted &&
+          ref.read(activeConversationProvider).conversationId ==
+              conversation.id) {
+        context.go('/');
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        buildAppSnackBar(
+          content: Text(error is Failure ? error.userMessage : '打开会话失败，请重试'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openSearchHit(ConversationSearchHit hit, String query) async {
+    final conversation = hit.conversation;
+    final targetProjectId = conversation.projectId;
+    try {
+      if (targetProjectId != null) {
+        if (widget.projectId == targetProjectId) {
+          await ref
+              .read(chatControllerProvider.notifier)
+              .openConversationAndReveal(
+                conversation.id,
+                messageId: hit.matchedMessageId,
+                query: query,
+                expectedProjectId: targetProjectId,
+                isCurrent: () =>
+                    mounted && ModalRoute.of(context)?.isCurrent == true,
+              );
+        } else {
+          await openProjectConversation(
+            context,
+            ref,
+            targetProjectId,
+            conversationId: conversation.id,
+            messageId: hit.matchedMessageId,
+            query: query,
+          );
+        }
+        return;
+      }
+      await ref
+          .read(chatControllerProvider.notifier)
+          .openConversationAndReveal(
+            conversation.id,
+            messageId: hit.matchedMessageId,
+            query: query,
             isCurrent: () =>
                 mounted && ModalRoute.of(context)?.isCurrent == true,
           );
@@ -539,6 +593,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               ? null
                               : () => context.go('/'),
                           onOpenConversation: _openOrdinaryConversation,
+                          onOpenSearchHit: _openSearchHit,
                           onDuplicatedConversation: widget.projectId == null
                               ? null
                               : (_) => context.go('/'),
@@ -671,6 +726,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                                     _editingTarget,
                                                 onEditUserMessage:
                                                     _beginEditUserMessage,
+                                                onCancelEditing:
+                                                    _cancelEditUserMessage,
                                               ),
                                       ),
                                     ),
@@ -968,6 +1025,7 @@ class _ConversationMessages extends ConsumerStatefulWidget {
     required this.composerExtent,
     required this.editingTargetListenable,
     required this.onEditUserMessage,
+    required this.onCancelEditing,
     this.projectName,
     super.key,
   });
@@ -979,6 +1037,7 @@ class _ConversationMessages extends ConsumerStatefulWidget {
   final ValueListenable<ChatEditingTarget?> editingTargetListenable;
   final void Function(ChatMessage message, List<Attachment> attachments)
   onEditUserMessage;
+  final VoidCallback onCancelEditing;
   final String? projectName;
 
   @override
@@ -988,6 +1047,40 @@ class _ConversationMessages extends ConsumerStatefulWidget {
 
 class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
   final _projection = ChatProjectionCache();
+  ConversationThread? _branchSourceThread;
+  List<ChatMessage>? _branchSourceMessages;
+  bool _branchSourceGenerating = false;
+  ConversationBranchProjection _branchProjection =
+      ConversationBranchProjection.empty;
+  bool _forking = false;
+
+  ConversationBranchProjection _resolveBranchProjection({
+    required ConversationThread? thread,
+    required List<ChatMessage> messages,
+    required bool isGeneratingThisConversation,
+  }) {
+    if (thread == null || messages.isEmpty) {
+      _branchSourceThread = thread;
+      _branchSourceMessages = messages;
+      _branchSourceGenerating = isGeneratingThisConversation;
+      _branchProjection = ConversationBranchProjection.empty;
+      return _branchProjection;
+    }
+    if (identical(_branchSourceThread, thread) &&
+        identical(_branchSourceMessages, messages) &&
+        _branchSourceGenerating == isGeneratingThisConversation) {
+      return _branchProjection;
+    }
+    _branchSourceThread = thread;
+    _branchSourceMessages = messages;
+    _branchSourceGenerating = isGeneratingThisConversation;
+    _branchProjection = computeBranchProjection(
+      thread: thread,
+      visibleMessages: messages,
+      isGeneratingThisConversation: isGeneratingThisConversation,
+    );
+    return _branchProjection;
+  }
 
   /// 重新生成最后一整轮回答；失败按统一文案提示，旧记录留在历史分支。
   Future<void> _handleRegenerate() async {
@@ -995,6 +1088,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
     try {
       await ref.read(chatControllerProvider.notifier).regenerate();
     } on Failure catch (error) {
+      if (!messenger.mounted) return;
       messenger.showSnackBar(
         buildAppSnackBar(content: Text(error.userMessage)),
       );
@@ -1008,9 +1102,67 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
     widget.onEditUserMessage(message, attachments);
   }
 
+  Future<void> _handleSwitchBranch(
+    MessageBranchInfo info,
+    String targetRootId,
+  ) async {
+    widget.onCancelEditing();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref
+          .read(chatControllerProvider.notifier)
+          .switchBranch(
+            conversationId: widget.conversationId,
+            currentBranchRootId: info.currentBranchRootId,
+            targetBranchRootId: targetRootId,
+          );
+    } on Failure catch (error) {
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        buildAppSnackBar(content: Text(error.userMessage)),
+      );
+    }
+  }
+
+  Future<void> _handleForkMessage(String tailMessageId) async {
+    if (_forking) return;
+    _forking = true;
+    widget.onCancelEditing();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref
+          .read(chatControllerProvider.notifier)
+          .forkFromMessage(
+            conversationId: widget.conversationId,
+            targetMessageId: tailMessageId,
+          );
+      if (!messenger.mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(buildAppSnackBar(content: const Text('已分叉到新会话')));
+    } on Failure catch (error) {
+      if (!messenger.mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(buildAppSnackBar(content: Text(error.userMessage)));
+    } finally {
+      _forking = false;
+    }
+  }
+
+  void _handleJumpTargetConsumed(int nonce) {
+    ref.read(chatJumpTargetControllerProvider.notifier).consume(nonce);
+  }
+
   @override
   Widget build(BuildContext context) {
     final thread = ref.watch(conversationThreadProvider(widget.conversationId));
+    final jumpTarget = ref.watch(
+      chatJumpTargetControllerProvider.select(
+        (target) =>
+            target?.conversationId == widget.conversationId ? target : null,
+      ),
+    );
     final storage = ref.watch(
       attachmentStorageProvider.select((value) => value.value),
     );
@@ -1055,6 +1207,13 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             bottom: widget.composerExtent,
           );
         }
+        final isRunningThisConv = state.$3 && state.$4 == widget.conversationId;
+        final isBusyThisConv = state.$5 || isRunningThisConv;
+        final branchProjection = _resolveBranchProjection(
+          thread: value,
+          messages: messages,
+          isGeneratingThisConversation: isRunningThisConv,
+        );
         return ValueListenableBuilder<ChatEditingTarget?>(
           valueListenable: widget.editingTargetListenable,
           builder: (_, editingTarget, _) => ChatTranscript(
@@ -1064,7 +1223,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             attachments: state.$2,
             workingDirectory: value?.conversation.workingDirectory,
             allowedLocalRoots: allowedLocalRoots,
-            isGenerating: state.$3 && state.$4 == widget.conversationId,
+            isGenerating: isRunningThisConv,
             onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
             editingMessageId:
                 editingTarget?.message.conversationId == widget.conversationId
@@ -1073,6 +1232,11 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             onEditUserMessage: state.$5 || state.$3
                 ? null
                 : _handleEditUserMessage,
+            branchProjection: branchProjection,
+            onSwitchBranch: isBusyThisConv ? null : _handleSwitchBranch,
+            onForkMessage: isBusyThisConv ? null : _handleForkMessage,
+            jumpTarget: jumpTarget,
+            onJumpTargetConsumed: _handleJumpTargetConsumed,
             topPadding: widget.baseTopPadding,
             extraTopPaddingListenable: widget.runBannerExtent,
             bottomPaddingListenable: widget.composerExtent,

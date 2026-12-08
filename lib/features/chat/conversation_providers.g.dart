@@ -182,3 +182,112 @@ final class ConversationThreadFamily extends $Family
   @override
   String toString() => r'conversationThreadProvider';
 }
+
+/// 会话全文搜索查询（标题 + SQLite FTS5 正文，按会话聚合）。
+
+@ProviderFor(conversationSearch)
+final conversationSearchProvider = ConversationSearchFamily._();
+
+/// 会话全文搜索查询（标题 + SQLite FTS5 正文，按会话聚合）。
+
+final class ConversationSearchProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<ConversationSearchHit>>,
+          List<ConversationSearchHit>,
+          FutureOr<List<ConversationSearchHit>>
+        >
+    with
+        $FutureModifier<List<ConversationSearchHit>>,
+        $FutureProvider<List<ConversationSearchHit>> {
+  /// 会话全文搜索查询（标题 + SQLite FTS5 正文，按会话聚合）。
+  ConversationSearchProvider._({
+    required ConversationSearchFamily super.from,
+    required ({String query, String? projectId, bool standaloneOnly})
+    super.argument,
+  }) : super(
+         retry: null,
+         name: r'conversationSearchProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$conversationSearchHash();
+
+  @override
+  String toString() {
+    return r'conversationSearchProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<List<ConversationSearchHit>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<ConversationSearchHit>> create(Ref ref) {
+    final argument =
+        this.argument
+            as ({String query, String? projectId, bool standaloneOnly});
+    return conversationSearch(
+      ref,
+      query: argument.query,
+      projectId: argument.projectId,
+      standaloneOnly: argument.standaloneOnly,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ConversationSearchProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$conversationSearchHash() =>
+    r'7e3856817221172988a8f6fa7d691eb2ddcc29d7';
+
+/// 会话全文搜索查询（标题 + SQLite FTS5 正文，按会话聚合）。
+
+final class ConversationSearchFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<List<ConversationSearchHit>>,
+          ({String query, String? projectId, bool standaloneOnly})
+        > {
+  ConversationSearchFamily._()
+    : super(
+        retry: null,
+        name: r'conversationSearchProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// 会话全文搜索查询（标题 + SQLite FTS5 正文，按会话聚合）。
+
+  ConversationSearchProvider call({
+    required String query,
+    String? projectId,
+    bool standaloneOnly = false,
+  }) => ConversationSearchProvider._(
+    argument: (
+      query: query,
+      projectId: projectId,
+      standaloneOnly: standaloneOnly,
+    ),
+    from: this,
+  );
+
+  @override
+  String toString() => r'conversationSearchProvider';
+}

@@ -41,6 +41,7 @@ import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/conversation.dart';
+import 'package:phase/data/models/conversation_search_result.dart';
 import 'package:phase/data/models/model_selection.dart' as model;
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/provider_profile.dart';
@@ -421,13 +422,53 @@ class _MemoryConversations implements ConversationRepository {
   @override
   Future<void> setCurrentMessage(
     String conversationId,
-    String messageId,
-  ) async {
+    String messageId, {
+    bool touchUpdatedAt = true,
+  }) async {
     final index = items.indexWhere((item) => item.id == conversationId);
     if (index >= 0) {
       items[index] = items[index].copyWith(currentMessageId: messageId);
     }
     _notify();
+  }
+
+  @override
+  Future<List<ConversationSearchHit>> searchConversations(
+    String query, {
+    String? projectId,
+    bool standaloneOnly = false,
+    int limit = 40,
+  }) async {
+    final trimmed = query.trim().toLowerCase();
+    if (trimmed.isEmpty) return const [];
+    final hits = <ConversationSearchHit>[];
+    for (final item in items) {
+      if (projectId != null && item.projectId != projectId) continue;
+      if (standaloneOnly && item.projectId != null) continue;
+      final titleMatched = item.title.toLowerCase().contains(trimmed);
+      ChatMessage? matchedMsg;
+      var matchCount = 0;
+      for (final msg in messages[item.id] ?? const <ChatMessage>[]) {
+        if (msg.text.toLowerCase().contains(trimmed)) {
+          matchedMsg ??= msg;
+          matchCount++;
+        }
+      }
+      if (!titleMatched && matchedMsg == null) continue;
+      hits.add(
+        ConversationSearchHit(
+          conversation: item,
+          titleMatched: titleMatched,
+          matchedMessageId: matchedMsg?.id,
+          matchedMessageRole: matchedMsg?.role,
+          snippet: matchedMsg?.text,
+          matchCount: matchCount,
+          matchedAt: matchedMsg?.createdAt ?? item.updatedAt,
+        ),
+      );
+      if (hits.length >= limit) break;
+    }
+    return hits;
   }
 
   @override
@@ -444,6 +485,18 @@ class _MemoryConversations implements ConversationRepository {
   Future<Conversation> duplicateConversation(String id) async {
     final index = items.indexWhere((item) => item.id == id);
     final copy = items[index].copyWith(title: '${items[index].title}（副本）');
+    items.add(copy);
+    _notify();
+    return copy;
+  }
+
+  @override
+  Future<Conversation> forkConversation(
+    String id, {
+    required String untilMessageId,
+  }) async {
+    final index = items.indexWhere((item) => item.id == id);
+    final copy = items[index].copyWith(title: '${items[index].title}（分支 1）');
     items.add(copy);
     _notify();
     return copy;

@@ -99,6 +99,17 @@ class _ProjectChatPageState extends ConsumerState<ProjectChatPage> {
       final controller = ref.read(chatControllerProvider.notifier);
       if (id == null) {
         controller.startNewConversation(projectId: project.id);
+      } else if (widget.navigation?.messageId != null) {
+        await controller.openConversationAndReveal(
+          id,
+          messageId: widget.navigation!.messageId,
+          query: widget.navigation!.query,
+          expectedProjectId: project.id,
+          isCurrent: () =>
+              mounted &&
+              revision == _revision &&
+              ModalRoute.of(context)?.isCurrent == true,
+        );
       } else {
         await controller.openConversation(
           id,

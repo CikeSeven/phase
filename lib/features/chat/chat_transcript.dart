@@ -11,15 +11,18 @@ import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/app_breathing_dots.dart';
 import '../../../core/widgets/content_expansion_notification.dart';
+import '../../../data/datasources/local/conversation_search_fts.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
+import 'chat_jump_target.dart';
 import 'chat_markdown_blocks.dart';
 import 'chat_markdown_media.dart';
 import 'chat_retry_message.dart';
 import 'chat_return_to_bottom_button.dart';
 import 'chat_selection_area.dart';
 import 'chat_turn_tail_spacer.dart';
+import 'message_branch_tree.dart';
 import 'message_bubble.dart';
 import 'turn_bead_flight.dart';
 import 'turn_choreography.dart';
@@ -45,6 +48,11 @@ class _CachedMessageEntries {
     required this.isEditing,
     required this.canEdit,
     required this.onEditUserMessage,
+    required this.branchInfo,
+    required this.onSwitchBranch,
+    required this.onForkMessage,
+    required this.disableBranchSwitch,
+    required this.highlightedKey,
     required this.windowSize,
     required this.trackProcessAnchor,
     required this.entries,
@@ -61,6 +69,12 @@ class _CachedMessageEntries {
   final bool canEdit;
   final void Function(ChatMessage message, List<Attachment> attachments)?
   onEditUserMessage;
+  final MessageBranchInfo? branchInfo;
+  final void Function(MessageBranchInfo info, String targetRootId)?
+  onSwitchBranch;
+  final Future<void> Function(String tailMessageId)? onForkMessage;
+  final bool disableBranchSwitch;
+  final Key? highlightedKey;
   final int windowSize;
   final bool trackProcessAnchor;
   final List<_TranscriptEntry> entries;
@@ -102,6 +116,11 @@ class ChatTranscript extends StatefulWidget {
     this.onRegenerate,
     this.editingMessageId,
     this.onEditUserMessage,
+    this.branchProjection = ConversationBranchProjection.empty,
+    this.onSwitchBranch,
+    this.onForkMessage,
+    this.jumpTarget,
+    this.onJumpTargetConsumed,
     this.isGenerating = false,
     this.topPadding = 0,
     this.bottomPadding = 0,
@@ -131,6 +150,22 @@ class ChatTranscript extends StatefulWidget {
   /// 点按用户消息左侧「编辑」按钮时触发；生成中时不提供。
   final void Function(ChatMessage message, List<Attachment> attachments)?
   onEditUserMessage;
+
+  /// 当前活跃分支的同级分支与 Fork 截断元信息映射。
+  final ConversationBranchProjection branchProjection;
+
+  /// 点击同级分支切换箭头时触发；会话忙时可置空以禁用。
+  final void Function(MessageBranchInfo info, String targetRootId)?
+  onSwitchBranch;
+
+  /// 点击任意已完成助手消息的分叉按钮时触发，入参为该轮次的持久化尾消息 ID。
+  final Future<void> Function(String tailMessageId)? onForkMessage;
+
+  /// 全文搜索命中的一次性消息定位意图。
+  final ChatJumpTarget? jumpTarget;
+
+  /// 消费完 [jumpTarget] 后回告其 `nonce`，清理一次性状态。
+  final ValueChanged<int>? onJumpTargetConsumed;
 
   /// 当前会话的整轮运行仍活动；工具轮收口或请求间隙不代表运行已结束。
   final bool isGenerating;
@@ -230,6 +265,19 @@ class _ChatTranscriptState extends State<ChatTranscript>
   String? _selectedUserMessageId;
   ChatSelectionController? _selectionController;
 
+  /// 当前已挂载列表条目的渲染盒索引，供全文搜索跳转精准定位，不引入额外包装节点。
+  final Map<Key, RenderBox> _entryBoxes = <Key, RenderBox>{};
+  int? _lastConsumedJumpNonce;
+  Key? _highlightedEntryKey;
+  Timer? _highlightTimer;
+  int _jumpRevision = 0;
+  Key? _pendingJumpAlignKey;
+  int _pendingJumpIndex = -1;
+  int _pendingJumpAttempts = 0;
+  bool _needsJumpOffsetReset = false;
+
+  static const _jumpHighlightDuration = Duration(milliseconds: 1200);
+
   @override
   void initState() {
     super.initState();
@@ -237,12 +285,16 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _recordInitialMessageState();
     _initPinnedTurnForInitialState();
     _rebuildEntries();
-    _initAnchorForConversation();
-    _rebuildIndexMaps();
-    _syncTurnTailMetrics();
+    final initialJump = _matchingPendingJumpTarget();
+    if (initialJump == null ||
+        !_activateJumpTarget(initialJump, isInitial: true)) {
+      _initAnchorForConversation();
+      _rebuildIndexMaps();
+      _syncTurnTailMetrics();
+      _scheduleReconcile();
+    }
     widget.extraTopPaddingListenable?.addListener(_onDynamicPaddingChanged);
     widget.bottomPaddingListenable?.addListener(_onDynamicPaddingChanged);
-    _scheduleReconcile();
   }
 
   void _recordInitialMessageState() {
@@ -352,15 +404,20 @@ class _ChatTranscriptState extends State<ChatTranscript>
         conversationChanged ||
         !identical(oldWidget.messages, widget.messages) ||
         !identical(oldWidget.attachments, widget.attachments) ||
+        !identical(oldWidget.branchProjection, widget.branchProjection) ||
         oldWidget.isGenerating != widget.isGenerating ||
         oldWidget.onRegenerate != widget.onRegenerate ||
         oldWidget.editingMessageId != widget.editingMessageId ||
         oldWidget.onEditUserMessage != widget.onEditUserMessage ||
+        oldWidget.onSwitchBranch != widget.onSwitchBranch ||
+        oldWidget.onForkMessage != widget.onForkMessage ||
         oldWidget.windowSize != widget.windowSize;
 
     String? newPinnedUserId;
     if (conversationChanged) {
       _clearPinState();
+      _cancelPendingJump();
+      _clearHighlightFlash(rebuild: false);
       _processAnchorTracker.clear();
       _beadController.clearAll();
       _cancelReturnToBottom();
@@ -385,26 +442,45 @@ class _ChatTranscriptState extends State<ChatTranscript>
         _selectedUserMessageId = null;
       }
       if (!identical(oldWidget.messages, widget.messages)) {
+        // 切换历史分支会原地替换较早消息且不处于生成态，不重播发送入场动画也不置顶留白。
+        final oldMsgs = oldWidget.messages;
+        final newMsgs = widget.messages;
+        final sharedLen = math.min(oldMsgs.length, newMsgs.length);
+        var oldIsPrefix = oldMsgs.length <= newMsgs.length;
+        if (oldIsPrefix) {
+          for (var i = 0; i < sharedLen; i++) {
+            if (oldMsgs[i].id != newMsgs[i].id) {
+              oldIsPrefix = false;
+              break;
+            }
+          }
+        }
+        final tailStreaming =
+            newMsgs.isNotEmpty &&
+            newMsgs.last.status == MessageStatus.streaming;
+        final isHistoricalBranchSwitch =
+            !oldIsPrefix && !widget.isGenerating && !tailStreaming;
+
         // 同会话新发出的用户消息启用 420ms 标准弹簧抬升入场，历史消息不重播。
         ChatMessage? latestNewUser;
         var newUserCount = 0;
-        for (final m in widget.messages) {
-          if (_knownMessageIds.add(m.id) && m.role == ChatRole.user) {
+        for (final m in newMsgs) {
+          if (_knownMessageIds.add(m.id) &&
+              m.role == ChatRole.user &&
+              !isHistoricalBranchSwitch) {
             _newlySentUserIds.add(m.id);
             latestNewUser = m;
             newUserCount++;
           }
         }
         final isSingleFreshTurn =
+            !isHistoricalBranchSwitch &&
             newUserCount == 1 &&
             latestNewUser != null &&
-            (identical(latestNewUser, widget.messages.last) ||
-                (widget.messages.length >= 2 &&
-                    identical(
-                      latestNewUser,
-                      widget.messages[widget.messages.length - 2],
-                    ) &&
-                    widget.messages.last.role == ChatRole.assistant));
+            (identical(latestNewUser, newMsgs.last) ||
+                (newMsgs.length >= 2 &&
+                    identical(latestNewUser, newMsgs[newMsgs.length - 2]) &&
+                    newMsgs.last.role == ChatRole.assistant));
         if (isSingleFreshTurn) {
           newPinnedUserId = latestNewUser.id;
         }
@@ -422,6 +498,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     if (newPinnedUserId != null) {
       _pinnedTurnUserId = newPinnedUserId;
       _clearPinState();
+      _cancelPendingJump();
       _processAnchorTracker.clear();
       _releasePinsEpoch.value++;
       _cancelReturnToBottom();
@@ -434,14 +511,21 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _pendingPinNewTurn = true;
     }
 
+    var jumpActivated = false;
+    final pendingJump = _matchingPendingJumpTarget();
     if (inputsChanged) {
-      if (!conversationChanged && _tryFastUpdateTail(oldWidget)) {
+      if (!conversationChanged &&
+          pendingJump == null &&
+          _tryFastUpdateTail(oldWidget)) {
         // 仅末尾流式消息增量更新：零全表扫描，零反向索引重建。
       } else {
         final oldAnchor = _anchorIndex;
         final oldReverseHead = _tailAnchored ? _snapshotReversePrefix() : null;
         _rebuildEntries();
-        if (conversationChanged) {
+        if (pendingJump != null &&
+            _activateJumpTarget(pendingJump, isInitial: conversationChanged)) {
+          jumpActivated = true;
+        } else if (conversationChanged) {
           _initAnchorForConversation();
           _rebuildIndexMaps();
         } else {
@@ -455,11 +539,17 @@ class _ChatTranscriptState extends State<ChatTranscript>
               _sameReversePrefix(oldReverseHead);
           _rebuildIndexMaps(reuseReverse: reverseUnchanged);
         }
-        _syncTurnTailMetrics();
+        if (!jumpActivated) {
+          _syncTurnTailMetrics();
+        }
       }
+    } else if (pendingJump != null) {
+      jumpActivated = _activateJumpTarget(pendingJump, isInitial: false);
     }
 
-    if (newPinnedUserId != null) {
+    if (jumpActivated) {
+      // 跳转定位接管本轮滚动与高亮，不触发尾部贴底覆盖。
+    } else if (newPinnedUserId != null) {
       _scheduleReconcile();
     } else if (conversationChanged ||
         inputsChanged ||
@@ -531,6 +621,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
         _userScrolling ||
         _returningToBottom ||
         _pendingPinNewTurn ||
+        _pendingJumpAlignKey != null ||
         _pinAnchor != null ||
         _readingAnchor != null) {
       _processAnchorTracker.discardPendingDelta();
@@ -829,6 +920,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
+    _highlightTimer = null;
+    _pendingJumpAlignKey = null;
+    _entryBoxes.clear();
     _selectionController?.removeListener(_onTextSelectionChanged);
     _pinTicker?.dispose();
     _beadController.dispose();
@@ -838,6 +933,217 @@ class _ChatTranscriptState extends State<ChatTranscript>
     widget.bottomPaddingListenable?.removeListener(_onDynamicPaddingChanged);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  ChatJumpTarget? _matchingPendingJumpTarget() {
+    final target = widget.jumpTarget;
+    if (target == null) return null;
+    if (target.conversationId != widget.conversationId) return null;
+    if (target.nonce == _lastConsumedJumpNonce) return null;
+    return target;
+  }
+
+  Key? _highlightedKeyFor(String messageId) {
+    final key = _highlightedEntryKey;
+    if (key is! ValueKey<String>) return null;
+    final raw = key.value;
+    if (raw == messageId || raw.startsWith('$messageId#slice-')) {
+      return key;
+    }
+    return null;
+  }
+
+  ({int index, Key key})? _resolveJumpEntry(ChatJumpTarget target) {
+    final visibleId =
+        widget.branchProjection.rawToVisibleId[target.messageId] ??
+        target.messageId;
+    final query = target.query?.trim() ?? '';
+    final terms = query.isEmpty
+        ? const <String>[]
+        : extractSearchHighlightTerms(query);
+    if (terms.isNotEmpty) {
+      final slicePrefix = '$visibleId#slice-';
+      for (var i = 0; i < _entries.length; i++) {
+        final entry = _entries[i];
+        final key = entry.key;
+        if (key is ValueKey<String> &&
+            key.value.startsWith(slicePrefix) &&
+            entry.widget is MessageMarkdownSlice) {
+          final lower = (entry.widget as MessageMarkdownSlice).text
+              .toLowerCase();
+          if (terms.any(lower.contains)) {
+            return (index: i, key: key);
+          }
+        }
+      }
+    }
+    final exactKey = ValueKey<String>(visibleId);
+    for (var i = 0; i < _entries.length; i++) {
+      if (_entries[i].key == exactKey) {
+        return (index: i, key: exactKey);
+      }
+    }
+    return null;
+  }
+
+  void _setHighlightFlash(Key entryKey) {
+    _highlightTimer?.cancel();
+    _highlightedEntryKey = entryKey;
+    _highlightTimer = Timer(_jumpHighlightDuration, () {
+      _highlightTimer = null;
+      _clearHighlightFlash(rebuild: true);
+    });
+  }
+
+  void _clearHighlightFlash({required bool rebuild}) {
+    _highlightTimer?.cancel();
+    _highlightTimer = null;
+    if (_highlightedEntryKey == null) return;
+    if (!rebuild || !mounted) {
+      _highlightedEntryKey = null;
+      return;
+    }
+    setState(() {
+      _highlightedEntryKey = null;
+      _rebuildEntriesPreservingAnchor();
+    });
+  }
+
+  void _cancelPendingJump() {
+    if (_pendingJumpAlignKey == null) return;
+    _pendingJumpAlignKey = null;
+    _pendingJumpIndex = -1;
+    _needsJumpOffsetReset = false;
+    _jumpRevision++;
+  }
+
+  bool _activateJumpTarget(ChatJumpTarget target, {required bool isInitial}) {
+    final resolved = _resolveJumpEntry(target);
+    if (resolved == null) return false;
+    final oldTailAnchored = _tailAnchored;
+    final oldAnchorIndex = _anchorIndex;
+    _lastConsumedJumpNonce = target.nonce;
+    _clearPinState();
+    _cancelReturnToBottom();
+    _pendingPinNewTurn = false;
+    _readingAnchor = null;
+    _followTail = false;
+    _userScrolling = false;
+    _scrollingTowardLatest = false;
+    _resetDragTracking();
+    _setHighlightFlash(resolved.key);
+    _rebuildEntries();
+    // 目标落在本会话前部（≤ 16 项）时切到顶对齐，避免反向 sliver 不足一屏触发坐标系回弹；
+    // 目标落在深层历史时以该项为 center 锚点实现 O(1) 定位。
+    if (resolved.index <= _tailAnchorThreshold) {
+      _tailAnchored = false;
+      _anchorIndex = 0;
+    } else {
+      _tailAnchored = true;
+      _anchorIndex = resolved.index.clamp(0, _entries.length);
+    }
+    final anchorSpaceChanged =
+        !isInitial &&
+        (oldTailAnchored != _tailAnchored ||
+            (_tailAnchored && oldAnchorIndex != _anchorIndex));
+    _rebuildIndexMaps();
+    _syncTurnTailMetrics();
+    _pendingJumpAlignKey = resolved.key;
+    _pendingJumpIndex = resolved.index;
+    _pendingJumpAttempts = 0;
+    _needsJumpOffsetReset = anchorSpaceChanged;
+    final revision = ++_jumpRevision;
+    final nonce = target.nonce;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onJumpTargetConsumed?.call(nonce);
+    });
+    _alignJumpTarget(revision);
+    return true;
+  }
+
+  void _alignJumpTarget(int revision) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || revision != _jumpRevision) return;
+      final targetKey = _pendingJumpAlignKey;
+      if (targetKey == null || !_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      if (!position.hasContentDimensions) {
+        if (_pendingJumpAttempts++ < 5) _alignJumpTarget(revision);
+        return;
+      }
+
+      if (_needsJumpOffsetReset) {
+        _needsJumpOffsetReset = false;
+        final resetOffset = 0.0.clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if ((position.pixels - resetOffset).abs() > 0.5) {
+          _programmaticScroll = true;
+          _scrollController.jumpTo(resetOffset);
+          _programmaticScroll = false;
+          _alignJumpTarget(revision);
+          return;
+        }
+      }
+
+      final box = _entryBoxes[targetKey];
+      if (box == null || !box.attached || !box.hasSize) {
+        if (_pendingJumpAttempts++ >= 6) {
+          _pendingJumpAlignKey = null;
+          return;
+        }
+        if (_tailAnchored) {
+          final resetOffset = 0.0.clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          );
+          if ((position.pixels - resetOffset).abs() > 0.5) {
+            _programmaticScroll = true;
+            _scrollController.jumpTo(resetOffset);
+            _programmaticScroll = false;
+          }
+        } else if (_entries.length > 1 && _pendingJumpIndex >= 0) {
+          final ratio = _pendingJumpIndex / (_entries.length - 1);
+          final estimated =
+              (position.minScrollExtent +
+                      (position.maxScrollExtent - position.minScrollExtent) *
+                          ratio)
+                  .clamp(position.minScrollExtent, position.maxScrollExtent);
+          if ((position.pixels - estimated).abs() > 0.5) {
+            _programmaticScroll = true;
+            _scrollController.jumpTo(estimated);
+            _programmaticScroll = false;
+          }
+        }
+        _alignJumpTarget(revision);
+        return;
+      }
+
+      final vp = _renderBoxOf(_viewportKey);
+      if (vp == null) return;
+      final entryTopInVp = vp.globalToLocal(box.localToGlobal(Offset.zero)).dy;
+      final topInset =
+          widget.topPadding + (widget.extraTopPaddingListenable?.value ?? 0.0);
+      final desiredTop = topInset + 16.0;
+      final delta = entryTopInVp - desiredTop;
+      final targetPixels = (position.pixels + delta).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if ((targetPixels - position.pixels).abs() > 0.5) {
+        _programmaticScroll = true;
+        _scrollController.jumpTo(targetPixels);
+        _programmaticScroll = false;
+        if (_pendingJumpAttempts++ < 2) {
+          _alignJumpTarget(revision);
+          return;
+        }
+      }
+      _pendingJumpAlignKey = null;
+      _syncReturnButton(position);
+    });
   }
 
   void _onDynamicPaddingChanged() {
@@ -887,12 +1193,18 @@ class _ChatTranscriptState extends State<ChatTranscript>
         oldWidget.onRegenerate != widget.onRegenerate ||
         oldWidget.editingMessageId != widget.editingMessageId ||
         oldWidget.onEditUserMessage != widget.onEditUserMessage ||
+        oldWidget.onSwitchBranch != widget.onSwitchBranch ||
+        oldWidget.onForkMessage != widget.onForkMessage ||
         (widget.isGenerating && newMsgs.last.role == ChatRole.user) ||
         _entries.isEmpty) {
       return false;
     }
     for (var i = 0; i < count - 1; i++) {
       if (!identical(oldMsgs[i], newMsgs[i])) return false;
+      if (oldWidget.branchProjection.byVisibleId[oldMsgs[i].id] !=
+          widget.branchProjection.byVisibleId[newMsgs[i].id]) {
+        return false;
+      }
     }
     final oldTailCached = _messageCache[oldMsgs.last.id];
     if (oldTailCached == null || oldTailCached.entries.length != 1) {
@@ -1012,6 +1324,19 @@ class _ChatTranscriptState extends State<ChatTranscript>
     final canEdit =
         isUser && widget.onEditUserMessage != null && !widget.isGenerating;
     final effectiveOnEdit = canEdit ? widget.onEditUserMessage : null;
+    final branchInfo = widget.branchProjection.byVisibleId[message.id];
+    final disableBranchSwitch =
+        widget.isGenerating || widget.onSwitchBranch == null;
+    final effectiveOnSwitchBranch = disableBranchSwitch
+        ? null
+        : widget.onSwitchBranch;
+    final effectiveOnFork =
+        !widget.isGenerating &&
+            message.role == ChatRole.assistant &&
+            (branchInfo?.canFork ?? false)
+        ? widget.onForkMessage
+        : null;
+    final highlightedKey = _highlightedKeyFor(message.id);
 
     final cached = _messageCache[message.id];
     if (cached != null &&
@@ -1025,6 +1350,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
         cached.isEditing == isEditing &&
         cached.canEdit == canEdit &&
         cached.onEditUserMessage == effectiveOnEdit &&
+        cached.branchInfo == branchInfo &&
+        cached.onSwitchBranch == effectiveOnSwitchBranch &&
+        cached.onForkMessage == effectiveOnFork &&
+        cached.disableBranchSwitch == disableBranchSwitch &&
+        cached.highlightedKey == highlightedKey &&
         cached.windowSize == widget.windowSize &&
         cached.trackProcessAnchor == trackProcessAnchor) {
       return cached.entries;
@@ -1039,6 +1369,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
       userActionsExpanded: userActionsExpanded,
       isEditing: isEditing,
       onEditUserMessage: effectiveOnEdit,
+      branchInfo: branchInfo,
+      onSwitchBranch: effectiveOnSwitchBranch,
+      onForkMessage: effectiveOnFork,
+      disableBranchSwitch: disableBranchSwitch,
+      highlightedKey: highlightedKey,
       trackProcessAnchor: trackProcessAnchor,
     );
     _messageCache[message.id] = _CachedMessageEntries(
@@ -1052,6 +1387,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
       isEditing: isEditing,
       canEdit: canEdit,
       onEditUserMessage: effectiveOnEdit,
+      branchInfo: branchInfo,
+      onSwitchBranch: effectiveOnSwitchBranch,
+      onForkMessage: effectiveOnFork,
+      disableBranchSwitch: disableBranchSwitch,
+      highlightedKey: highlightedKey,
       windowSize: widget.windowSize,
       trackProcessAnchor: trackProcessAnchor,
       entries: built,
@@ -1069,6 +1409,12 @@ class _ChatTranscriptState extends State<ChatTranscript>
     required bool isEditing,
     required void Function(ChatMessage message, List<Attachment> attachments)?
     onEditUserMessage,
+    required MessageBranchInfo? branchInfo,
+    required void Function(MessageBranchInfo info, String targetRootId)?
+    onSwitchBranch,
+    required Future<void> Function(String tailMessageId)? onForkMessage,
+    required bool disableBranchSwitch,
+    required Key? highlightedKey,
     required bool trackProcessAnchor,
   }) {
     final isError = showFailure && message.status == MessageStatus.failed;
@@ -1114,7 +1460,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
         slices.add(
           _TranscriptEntry(
             key: headerKey,
-            widget: MessageHeaderSlice(key: headerKey, message: message),
+            widget: MessageHeaderSlice(
+              key: headerKey,
+              message: message,
+              highlighted: highlightedKey == headerKey,
+            ),
           ),
         );
 
@@ -1140,6 +1490,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
                   addBottomGap: nextIsText,
                   isFirstSlice: !prevIsText,
                   isFirstMarkdown: isFirst,
+                  highlighted: highlightedKey == sliceKey,
                 ),
               ),
             );
@@ -1168,6 +1519,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
               message: message,
               canRegenerate: canRegenerate,
               onRegenerate: onRegenerate,
+              branchInfo: branchInfo,
+              onSwitchBranch: onSwitchBranch,
+              onFork: onForkMessage,
+              disableBranchSwitch: disableBranchSwitch,
             ),
           ),
         );
@@ -1201,6 +1556,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
                   resolveMessageAttachments(message, widget.attachments),
                 )
               : null,
+          branchInfo: branchInfo,
+          onSwitchBranch: onSwitchBranch,
+          onFork: onForkMessage,
+          disableBranchSwitch: disableBranchSwitch,
+          highlighted: highlightedKey == bubbleKey,
           onRegenerate: onRegenerate,
         ),
       ),
@@ -1232,8 +1592,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
       final position = _scrollController.position;
       if (!position.hasContentDimensions) return;
 
-      // 超大屏短内容时，若尾部锚定导致负方向未填满视口，回退到顶部对齐模式。
-      if (_tailAnchored && position.minScrollExtent >= -0.5) {
+      // 超大屏短内容时，若尾部锚定导致负方向未填满视口，回退到顶部对齐模式（跳转对齐进行中暂不打断）。
+      if (_tailAnchored &&
+          _pendingJumpAlignKey == null &&
+          position.minScrollExtent >= -0.5) {
         setState(() {
           _tailAnchored = false;
           _anchorIndex = 0;
@@ -1302,6 +1664,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
   void _beginUserScroll(ScrollMetrics metrics) {
     _lastUserInputAt = DateTime.now();
     _pendingPinNewTurn = false;
+    _cancelPendingJump();
     _readingAnchor = null;
     _followTail = false;
     if (_userScrolling) return;
@@ -1592,6 +1955,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     metrics: _turnMetrics,
     entryKey: entry.key,
     tracked: _turnMetrics.isTracked(entry.key),
+    entryRegistry: _entryBoxes,
     child: entry.widget,
   );
 
@@ -1711,6 +2075,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
                           // 手指按下或滚轮向上回滚即刻交出滚动控制权，绝不和用户抢滚动。
                           onPointerDown: (_) {
                             _lastUserInputAt = DateTime.now();
+                            _cancelPendingJump();
                             _cancelReturnToBottom();
                           },
                           onPointerSignal: (event) {
@@ -1718,6 +2083,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
                               _lastUserInputAt = DateTime.now();
                               if (event.scrollDelta.dy < 0) {
                                 _pendingPinNewTurn = false;
+                                _cancelPendingJump();
                                 _cancelReturnToBottom();
                                 _followTail = false;
                               }
