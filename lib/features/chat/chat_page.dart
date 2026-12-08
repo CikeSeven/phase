@@ -1127,7 +1127,6 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
   Future<void> _handleForkMessage(String tailMessageId) async {
     if (_forking) return;
     _forking = true;
-    widget.onCancelEditing();
     final messenger = ScaffoldMessenger.of(context);
     try {
       await ref
@@ -1135,6 +1134,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           .forkFromMessage(
             conversationId: widget.conversationId,
             targetMessageId: tailMessageId,
+            open: false,
           );
       if (!messenger.mounted) return;
       messenger

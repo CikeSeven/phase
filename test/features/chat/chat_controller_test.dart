@@ -1321,4 +1321,38 @@ void main() {
     expect(activeConversation(), isNull);
     expect(state().isGenerating, isFalse);
   });
+
+  test('forkFromMessage 默认停留在当前会话不自动切换，且新分支会话已落库可独立查看', () async {
+    fakeProvider.streamFactory = () =>
+        Stream.fromIterable(textResponse('第一轮回复'));
+    await controller().send('第一轮提问');
+    final originalId = activeConversation()!;
+    final firstThread = await threadOf(originalId);
+    final firstAiId = firstThread.branch
+        .lastWhere((m) => m.role == ChatRole.assistant)
+        .id;
+
+    fakeProvider.streamFactory = () =>
+        Stream.fromIterable(textResponse('第二轮回复'));
+    await controller().send('第二轮提问');
+
+    final forkedId = await controller().forkFromMessage(
+      conversationId: originalId,
+      targetMessageId: firstAiId,
+    );
+
+    expect(forkedId, isNot(originalId));
+    // 默认停留在原会话，不切换到新分支会话。
+    expect(activeConversation(), originalId);
+
+    final forkedThread = await threadOf(forkedId);
+    expect(
+      forkedThread.branch.where((m) => m.role == ChatRole.user),
+      hasLength(1),
+    );
+    expect(
+      forkedThread.branch.lastWhere((m) => m.role == ChatRole.assistant).text,
+      '第一轮回复',
+    );
+  });
 }

@@ -1003,11 +1003,12 @@ class ChatController extends _$ChatController {
     );
   }
 
-  /// 从指定 AI 消息（[targetMessageId]，即该视觉轮次的尾消息 ID）分叉出新会话并切换。
+  /// 从指定 AI 消息（[targetMessageId]，即该视觉轮次的尾消息 ID）分叉出新会话；
+  /// 默认停留在当前会话，不自动切换。
   Future<String> forkFromMessage({
     required String conversationId,
     required String targetMessageId,
-    bool open = true,
+    bool open = false,
   }) async {
     if (_busyFor(conversationId)) {
       throw const OperationFailure('请先停止此会话的任务，再分叉会话');
@@ -1017,6 +1018,9 @@ class ChatController extends _$ChatController {
       conversationId,
       untilMessageId: targetMessageId,
     );
+    if (ref.mounted) {
+      ref.invalidate(conversationSearchProvider);
+    }
     if (open) {
       await openConversation(forked.id, expectedProjectId: forked.projectId);
     }
