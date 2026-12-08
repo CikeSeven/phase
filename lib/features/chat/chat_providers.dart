@@ -33,6 +33,7 @@ import '../../data/repositories/assistant_repository.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../../providers/provider_factory.dart';
 import '../browser/browser_driver.dart';
+import '../browser/workbench/workbench_controller.dart';
 import '../execution/channel_driver.dart';
 import '../tools/http_transport.dart';
 import '../tools/tool.dart';
@@ -54,6 +55,7 @@ ToolRegistry toolRegistry(Ref ref) {
   return buildBuiltInRegistry(
     platform: () => ref.read(channelDriverProvider),
     browser: () => ref.read(browserDriverProvider),
+    browserObserver: () => ref.read(workbenchControllerProvider.notifier),
     httpFetch: (request) => fetchToolHttp(dio, request),
   );
 }

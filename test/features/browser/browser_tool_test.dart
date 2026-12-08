@@ -459,6 +459,9 @@ class _FakeBrowserDriver implements BrowserDriver {
   BrowserResult nextClose = BrowserResult(ok: true);
 
   @override
+  Stream<BrowserDriverEvent> get events => const Stream.empty();
+
+  @override
   Future<BrowserResult> navigate(
     BrowserNavigateRequest request,
     RunCancellation cancellation,
@@ -490,6 +493,22 @@ class _FakeBrowserDriver implements BrowserDriver {
 
   @override
   Future<BrowserResult> listTabs(String ownerId) async => nextTabs;
+
+  @override
+  Future<BrowserResult> createTab(BrowserCreateTabRequest request) async =>
+      BrowserResult(ok: true);
+
+  @override
+  Future<BrowserResult> selectTab(BrowserTabActionRequest request) async =>
+      BrowserResult(ok: true);
+
+  @override
+  Future<BrowserResult> stopLoading(BrowserTabActionRequest request) async =>
+      BrowserResult(ok: true);
+
+  @override
+  Future<BrowserResult> setDesktopMode(BrowserTabActionRequest request) async =>
+      BrowserResult(ok: true);
 
   @override
   Future<BrowserResult> close(BrowserCloseRequest request) async {

@@ -21,6 +21,9 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 private object BrowserApiPigeonUtils {
 
+  fun createConnectionError(channelName: String): FlutterError {
+    return FlutterError("channel-error",  "Unable to establish connection on channel: '$channelName'.", "")  }
+
   fun wrapResult(result: Any?): List<Any?> {
     return listOf(result)
   }
@@ -219,7 +222,10 @@ data class BrowserTabInfo (
   val active: Boolean,
   val canGoBack: Boolean,
   val canGoForward: Boolean,
-  val loading: Boolean
+  val loading: Boolean,
+  val progress: Double,
+  val errorMessage: String? = null,
+  val desktopMode: Boolean
 )
  {
   companion object {
@@ -231,7 +237,10 @@ data class BrowserTabInfo (
       val canGoBack = pigeonVar_list[4] as Boolean
       val canGoForward = pigeonVar_list[5] as Boolean
       val loading = pigeonVar_list[6] as Boolean
-      return BrowserTabInfo(tabId, url, title, active, canGoBack, canGoForward, loading)
+      val progress = pigeonVar_list[7] as Double
+      val errorMessage = pigeonVar_list[8] as String?
+      val desktopMode = pigeonVar_list[9] as Boolean
+      return BrowserTabInfo(tabId, url, title, active, canGoBack, canGoForward, loading, progress, errorMessage, desktopMode)
     }
   }
   fun toList(): List<Any?> {
@@ -243,6 +252,9 @@ data class BrowserTabInfo (
       canGoBack,
       canGoForward,
       loading,
+      progress,
+      errorMessage,
+      desktopMode,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -253,7 +265,7 @@ data class BrowserTabInfo (
       return true
     }
     val other = other as BrowserTabInfo
-    return BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.url, other.url) && BrowserApiPigeonUtils.deepEquals(this.title, other.title) && BrowserApiPigeonUtils.deepEquals(this.active, other.active) && BrowserApiPigeonUtils.deepEquals(this.canGoBack, other.canGoBack) && BrowserApiPigeonUtils.deepEquals(this.canGoForward, other.canGoForward) && BrowserApiPigeonUtils.deepEquals(this.loading, other.loading)
+    return BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.url, other.url) && BrowserApiPigeonUtils.deepEquals(this.title, other.title) && BrowserApiPigeonUtils.deepEquals(this.active, other.active) && BrowserApiPigeonUtils.deepEquals(this.canGoBack, other.canGoBack) && BrowserApiPigeonUtils.deepEquals(this.canGoForward, other.canGoForward) && BrowserApiPigeonUtils.deepEquals(this.loading, other.loading) && BrowserApiPigeonUtils.deepEquals(this.progress, other.progress) && BrowserApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage) && BrowserApiPigeonUtils.deepEquals(this.desktopMode, other.desktopMode)
   }
 
   override fun hashCode(): Int {
@@ -265,10 +277,13 @@ data class BrowserTabInfo (
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.canGoBack)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.canGoForward)
     result = 31 * result + BrowserApiPigeonUtils.deepHash(this.loading)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.progress)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.errorMessage)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.desktopMode)
     return result
   }
   override fun toString(): String {
-    return "BrowserTabInfo(tabId=$tabId, url=$url, title=$title, active=$active, canGoBack=$canGoBack, canGoForward=$canGoForward, loading=$loading)"
+    return "BrowserTabInfo(tabId=$tabId, url=$url, title=$title, active=$active, canGoBack=$canGoBack, canGoForward=$canGoForward, loading=$loading, progress=$progress, errorMessage=$errorMessage, desktopMode=$desktopMode)"
   }
 }
 
@@ -698,6 +713,92 @@ data class BrowserResult (
     return "BrowserResult(ok=$ok, tab=$tab, tabs=$tabs, snapshot=$snapshot, screenshotPath=$screenshotPath, screenshotWidth=$screenshotWidth, screenshotHeight=$screenshotHeight, closedCount=$closedCount, errorCode=$errorCode, errorMessage=$errorMessage)"
   }
 }
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserCreateTabRequest (
+  val ownerId: String,
+  val initialUrl: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserCreateTabRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val initialUrl = pigeonVar_list[1] as String?
+      return BrowserCreateTabRequest(ownerId, initialUrl)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      initialUrl,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserCreateTabRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.initialUrl, other.initialUrl)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.initialUrl)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserCreateTabRequest(ownerId=$ownerId, initialUrl=$initialUrl)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class BrowserTabActionRequest (
+  val ownerId: String,
+  val tabId: String? = null,
+  val desktopMode: Boolean? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): BrowserTabActionRequest {
+      val ownerId = pigeonVar_list[0] as String
+      val tabId = pigeonVar_list[1] as String?
+      val desktopMode = pigeonVar_list[2] as Boolean?
+      return BrowserTabActionRequest(ownerId, tabId, desktopMode)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      ownerId,
+      tabId,
+      desktopMode,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as BrowserTabActionRequest
+    return BrowserApiPigeonUtils.deepEquals(this.ownerId, other.ownerId) && BrowserApiPigeonUtils.deepEquals(this.tabId, other.tabId) && BrowserApiPigeonUtils.deepEquals(this.desktopMode, other.desktopMode)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.ownerId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.tabId)
+    result = 31 * result + BrowserApiPigeonUtils.deepHash(this.desktopMode)
+    return result
+  }
+  override fun toString(): String {
+    return "BrowserTabActionRequest(ownerId=$ownerId, tabId=$tabId, desktopMode=$desktopMode)"
+  }
+}
 private open class BrowserApiPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
@@ -746,6 +847,16 @@ private open class BrowserApiPigeonCodec : StandardMessageCodec() {
           BrowserResult.fromList(it)
         }
       }
+      138.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserCreateTabRequest.fromList(it)
+        }
+      }
+      139.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          BrowserTabActionRequest.fromList(it)
+        }
+      }
       else -> super.readValueOfType(type, buffer)
     }
   }
@@ -787,6 +898,14 @@ private open class BrowserApiPigeonCodec : StandardMessageCodec() {
         stream.write(137)
         writeValue(stream, value.toList())
       }
+      is BrowserCreateTabRequest -> {
+        stream.write(138)
+        writeValue(stream, value.toList())
+      }
+      is BrowserTabActionRequest -> {
+        stream.write(139)
+        writeValue(stream, value.toList())
+      }
       else -> super.writeValue(stream, value)
     }
   }
@@ -799,6 +918,10 @@ interface BrowserHostApi {
   suspend fun snapshot(request: BrowserSnapshotRequest): BrowserResult
   suspend fun screenshot(request: BrowserScreenshotRequest): BrowserResult
   suspend fun listTabs(ownerId: String): BrowserResult
+  suspend fun createTab(request: BrowserCreateTabRequest): BrowserResult
+  suspend fun selectTab(request: BrowserTabActionRequest): BrowserResult
+  suspend fun stopLoading(request: BrowserTabActionRequest): BrowserResult
+  suspend fun setDesktopMode(request: BrowserTabActionRequest): BrowserResult
   suspend fun close(request: BrowserCloseRequest): BrowserResult
   fun cancel(ownerId: String)
   fun releaseOwner(ownerId: String)
@@ -889,6 +1012,82 @@ interface BrowserHostApi {
         }
       }
       run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.createTab$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserCreateTabRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.createTab(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.selectTab$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserTabActionRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.selectTab(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.stopLoading$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserTabActionRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.stopLoading(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.setDesktopMode$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as BrowserTabActionRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.setDesktopMode(requestArg))
+              } catch (exception: Throwable) {
+                BrowserApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
         val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.BrowserHostApi.close$separatedMessageChannelSuffix", codec)
         if (api != null) {
           channel.setMessageHandler { message, reply ->
@@ -941,6 +1140,53 @@ interface BrowserHostApi {
           }
         } else {
           channel.setMessageHandler(null)
+        }
+      }
+    }
+  }
+}
+/** Generated class from Pigeon that represents Flutter messages that can be called from Kotlin. */
+class BrowserFlutterApi(private val binaryMessenger: BinaryMessenger, private val messageChannelSuffix: String = "") {
+  companion object {
+    /** The codec used by BrowserFlutterApi. */
+    val codec: MessageCodec<Any?> by lazy {
+      BrowserApiPigeonCodec()
+    }
+  }
+  suspend fun onTabsChanged(ownerIdArg: String, tabsArg: List<BrowserTabInfo>, activeTabIdArg: String?)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    return suspendCancellableCoroutine { continuation ->
+      val channelName = "dev.flutter.pigeon.phase.BrowserFlutterApi.onTabsChanged$separatedMessageChannelSuffix"
+      val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+      channel.send(listOf(ownerIdArg, tabsArg, activeTabIdArg)) {
+        if (it is List<*>) {
+          if (it.size > 1) {
+            continuation.resumeWithException(FlutterError(it[0] as String, it[1] as String, it[2] as String?))
+          } else {
+            continuation.resume(Unit)
+          }
+        } else {
+          continuation.resumeWithException(BrowserApiPigeonUtils.createConnectionError(channelName))
+        }
+      }
+    }
+  }
+  suspend fun onTabUpdated(ownerIdArg: String, tabArg: BrowserTabInfo)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    return suspendCancellableCoroutine { continuation ->
+      val channelName = "dev.flutter.pigeon.phase.BrowserFlutterApi.onTabUpdated$separatedMessageChannelSuffix"
+      val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+      channel.send(listOf(ownerIdArg, tabArg)) {
+        if (it is List<*>) {
+          if (it.size > 1) {
+            continuation.resumeWithException(FlutterError(it[0] as String, it[1] as String, it[2] as String?))
+          } else {
+            continuation.resume(Unit)
+          }
+        } else {
+          continuation.resumeWithException(BrowserApiPigeonUtils.createConnectionError(channelName))
         }
       }
     }

@@ -1,5 +1,6 @@
 import '../browser/browser_driver.dart';
 import '../browser/browser_tool.dart';
+import '../browser/workbench/workbench_models.dart';
 import '../execution/wait_for_user_tool.dart';
 import '../workspace/install_tool.dart';
 import '../workspace/shell_tool.dart';
@@ -21,6 +22,7 @@ ToolRegistry buildBuiltInRegistry({
   int maxHttpBytes = 512 * 1024,
   ChannelDriver Function()? platform,
   BrowserDriver Function()? browser,
+  BrowserWorkbenchObserver Function()? browserObserver,
 }) {
   return ToolRegistry([
     const SystemInfoTool(),
@@ -48,7 +50,7 @@ ToolRegistry buildBuiltInRegistry({
       VisualTool(ExecutionAction.captureScreen, platform),
       VisualTool(ExecutionAction.performGestures, platform),
     ],
-    if (browser != null) BrowserTool(browser),
+    if (browser != null) BrowserTool(browser, observer: browserObserver),
     HttpRequestTool(fetch: httpFetch, maxBytes: maxHttpBytes),
   ]);
 }

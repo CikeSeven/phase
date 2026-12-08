@@ -48,4 +48,4 @@ final class BrowserDriverProvider
   }
 }
 
-String _$browserDriverHash() => r'11d02c41a69796b76b623cd0ae44b772e4d5bc75';
+String _$browserDriverHash() => r'45b34123b0c02d963a66fe2dbdf035f3c60cc942';

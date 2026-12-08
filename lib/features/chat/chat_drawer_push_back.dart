@@ -38,6 +38,9 @@ const double _fallbackCornerRadius = AppRadius.sheet;
 const int _settleTicks = 3;
 const double _settleEpsilon = 1e-4;
 
+/// 抽屉挂载边：起始侧（会话侧栏，向右侧推压聊天页）或结束侧（工作台，向左侧推压聊天页）。
+enum ChatDrawerPushBackSide { start, end }
+
 /// 连接侧栏探针与推压表面，由页面持有并在 dispose 时释放。
 class ChatDrawerPushBackController {
   ChatDrawerPushBackController() {
@@ -46,7 +49,9 @@ class ChatDrawerPushBackController {
 
   late final Ticker _ticker;
   final _surfaces = <_RenderPushBackSurface>{};
-  _RenderPushBackProbe? _probe;
+  _RenderPushBackProbe? _startProbe;
+  _RenderPushBackProbe? _endProbe;
+  ChatDrawerPushBackSide _activeSide = ChatDrawerPushBackSide.start;
   double _progress = 0;
   double _tickedProgress = 0;
   int _settledTicks = 0;
@@ -58,6 +63,10 @@ class ChatDrawerPushBackController {
   /// 最近一次绘制采用的侧栏展开进度（0 收起，1 完全展开）。
   @visibleForTesting
   double get progress => _progress;
+
+  /// 当前驱动推压方向的抽屉边。
+  @visibleForTesting
+  ChatDrawerPushBackSide get activeSide => _activeSide;
 
   /// 累计触发的 GPU 纹理快照捕获次数（测试用于断言拖动期间不逐帧重复捕获）。
   @visibleForTesting
@@ -86,7 +95,10 @@ class ChatDrawerPushBackController {
   /// 侧栏收起且无探针时不会凭空移动：首帧移动会挂载探针并由探针唤醒，
   /// 这里直接返回，避免普通滚动也逐帧重绘正文。
   void wake() {
-    if (_disposed || (_probe == null && _progress == 0)) return;
+    if (_disposed ||
+        (_startProbe == null && _endProbe == null && _progress == 0)) {
+      return;
+    }
     _settledTicks = 0;
     _settled = false;
     if (!_ticker.isActive) _ticker.start();
@@ -104,7 +116,8 @@ class ChatDrawerPushBackController {
     _disposed = true;
     _ticker.dispose();
     _surfaces.clear();
-    _probe = null;
+    _startProbe = null;
+    _endProbe = null;
   }
 
   void _onTick(Duration _) {
@@ -132,26 +145,40 @@ class ChatDrawerPushBackController {
   }
 
   void _attachProbe(_RenderPushBackProbe probe) {
-    _probe = probe;
+    switch (probe.side) {
+      case ChatDrawerPushBackSide.start:
+        _startProbe = probe;
+      case ChatDrawerPushBackSide.end:
+        _endProbe = probe;
+    }
     // 探针在侧栏离开收起态的那一帧挂载，当帧就要按侧栏位置绘制。
     _markSurfaces();
     wake();
   }
 
   void _detachProbe(_RenderPushBackProbe probe) {
-    if (!identical(_probe, probe)) return;
-    _probe = null;
+    var removed = false;
+    if (identical(_startProbe, probe)) {
+      _startProbe = null;
+      removed = true;
+    }
+    if (identical(_endProbe, probe)) {
+      _endProbe = null;
+      removed = true;
+    }
+    if (!removed) return;
     // 侧栏收回到底后探针随之卸载，必须再画一帧把卡片复原并释放快照纹理。
     _markSurfaces();
   }
 
-  /// 在表面自身（未变换）的坐标系里测量侧栏露出的比例。
-  double _resolve(RenderBox surface, TextDirection direction, Size stage) {
-    final probe = _probe;
-    if (probe == null || !probe.attached || !probe.hasSize) {
-      return _progress = 0;
-    }
-    // 侧栏与正文是 Scaffold 的兄弟槽位，经公共祖先换算，
+  double _measureProbe(
+    _RenderPushBackProbe? probe,
+    RenderBox surface,
+    TextDirection direction,
+    Size stage,
+  ) {
+    if (probe == null || !probe.attached || !probe.hasSize) return 0;
+    // 侧栏与正文是公共舞台的兄弟槽位，经公共祖先换算，
     // 路由转场或预测性返回施加在整页上的变换会相互抵消。
     final toSurface = probe.getTransformTo(surface);
     final left = MatrixUtils.transformPoint(toSurface, Offset.zero).dx;
@@ -160,9 +187,26 @@ class ChatDrawerPushBackController {
       Offset(probe.size.width, 0),
     ).dx;
     final width = right - left;
-    if (width <= 0) return _progress = 0;
-    final visible = direction == TextDirection.ltr ? right : stage.width - left;
-    return _progress = (visible / width).clamp(0.0, 1.0);
+    if (width <= 0) return 0;
+    final fromLeftEdge =
+        (probe.side == ChatDrawerPushBackSide.start) ==
+        (direction == TextDirection.ltr);
+    final visible = fromLeftEdge ? right : stage.width - left;
+    return (visible / width).clamp(0.0, 1.0);
+  }
+
+  /// 在表面自身（未变换）的坐标系里测量侧栏露出的比例。
+  double _resolve(RenderBox surface, TextDirection direction, Size stage) {
+    final startT = _measureProbe(_startProbe, surface, direction, stage);
+    final endT = _measureProbe(_endProbe, surface, direction, stage);
+    if (endT > startT) {
+      _activeSide = ChatDrawerPushBackSide.end;
+      return _progress = endT;
+    }
+    if (startT > 0) {
+      _activeSide = ChatDrawerPushBackSide.start;
+    }
+    return _progress = startT;
   }
 }
 
@@ -195,25 +239,39 @@ class ChatDrawerPushBackProbe extends SingleChildRenderObjectWidget {
   const ChatDrawerPushBackProbe({
     required this.controller,
     required super.child,
+    this.side = ChatDrawerPushBackSide.start,
     super.key,
   });
 
   final ChatDrawerPushBackController controller;
+  final ChatDrawerPushBackSide side;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderPushBackProbe(controller);
+      _RenderPushBackProbe(controller, side);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
-    (renderObject as _RenderPushBackProbe).controller = controller;
+    (renderObject as _RenderPushBackProbe)
+      ..controller = controller
+      ..side = side;
   }
 }
 
 class _RenderPushBackProbe extends RenderProxyBox {
-  _RenderPushBackProbe(this._controller);
+  _RenderPushBackProbe(this._controller, this._side);
 
   ChatDrawerPushBackController _controller;
+  ChatDrawerPushBackSide _side;
+
+  ChatDrawerPushBackSide get side => _side;
+
+  set side(ChatDrawerPushBackSide value) {
+    if (value == _side) return;
+    if (attached) _controller._detachProbe(this);
+    _side = value;
+    if (attached) _controller._attachProbe(this);
+  }
 
   set controller(ChatDrawerPushBackController value) {
     if (identical(value, _controller)) return;
@@ -570,7 +628,10 @@ class _RenderPushBackSurface extends RenderProxyBox {
       0.0,
       _stage.width * (1 - _pushBackScale) / 2 - _oppositeEdgeMargin,
     );
-    final direction = _textDirection == TextDirection.ltr ? 1.0 : -1.0;
+    final baseDirection = _textDirection == TextDirection.ltr ? 1.0 : -1.0;
+    final direction = _controller._activeSide == ChatDrawerPushBackSide.start
+        ? baseDirection
+        : -baseDirection;
     final center = _stage.center(Offset.zero);
     return Matrix4.translationValues(
         center.dx + direction * maxShift * t,

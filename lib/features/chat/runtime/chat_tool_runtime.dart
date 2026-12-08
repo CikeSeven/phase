@@ -592,7 +592,11 @@ class ChatToolRuntimeFactory {
           else if (tool is TaskTool)
             TaskTool(tool.action, controller: tasks?.call())
           else if (tool is BrowserTool)
-            BrowserTool(tool.driver, supportsImages: config.supportsImages)
+            BrowserTool(
+              tool.driver,
+              supportsImages: config.supportsImages,
+              observer: tool.observer,
+            )
           else
             tool,
       if (binding?.executable == true)

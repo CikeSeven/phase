@@ -87,4 +87,18 @@ class BrowserUrlPolicyTest {
         assertEquals(1568, landscapeW)
         assertEquals(784, landscapeH)
     }
+
+    @Test
+    fun normalizesMobileAndDesktopUserAgents() {
+        val raw = "Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.49 Mobile Safari/537.36"
+        val mobile = BrowserUrlPolicy.normalizeMobileUserAgent(raw)
+        assertTrue(!mobile.contains("; wv"))
+        assertTrue(mobile.contains("Chrome/133.0.6943.49"))
+
+        val desktop = BrowserUrlPolicy.toDesktopUserAgent(raw)
+        assertTrue(desktop.contains("X11; Linux x86_64"))
+        assertTrue(desktop.contains("Chrome/133.0.6943.49"))
+        assertTrue(!desktop.contains("Mobile"))
+    }
 }

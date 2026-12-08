@@ -5,6 +5,7 @@ import '../../../data/models/tool_policy.dart';
 import '../tools/tool.dart';
 import 'browser_api.g.dart';
 import 'browser_driver.dart';
+import 'workbench/workbench_models.dart';
 
 const _maxBrowserUrlLength = 4096;
 const _maxBrowserScreenshotBytes = 4 * 1024 * 1024;
@@ -43,7 +44,7 @@ String compactBrowserUrlForDisplay(String? raw) {
 /// - 输出：结构化 JSON 回执（截图同步登记为会话图片产物并清理临时文件）；
 /// - 副作用：驱动原生 WebView 会话；全局共享 Cookie 持久保留登录态。
 class BrowserTool extends Tool {
-  const BrowserTool(this.driver, {this.supportsImages = true});
+  const BrowserTool(this.driver, {this.supportsImages = true, this.observer});
 
   static const toolName = 'browser';
   static const actions = [
@@ -65,6 +66,7 @@ class BrowserTool extends Tool {
 
   final BrowserDriver Function() driver;
   final bool supportsImages;
+  final BrowserWorkbenchObserver Function()? observer;
 
   @override
   String get name => toolName;
@@ -284,30 +286,79 @@ class BrowserTool extends Tool {
     final action = arguments['action'] as String;
     final ownerId = context.conversationId;
     final tabId = (arguments['tabId'] as String?)?.trim();
+    final wb = observer?.call();
+    if (wb != null) {
+      await wb.beforeBrowserAction(
+        ownerId: ownerId,
+        action: action,
+        arguments: arguments,
+        cancellation: cancellation,
+      );
+    }
 
-    switch (action) {
-      case 'navigate':
-        return _executeNavigate(arguments, ownerId, tabId, cancellation);
-      case 'snapshot':
-        return _executeSnapshot(arguments, ownerId, tabId, cancellation);
-      case 'screenshot':
-        return _executeScreenshot(
+    late final ToolOutcome outcome;
+    try {
+      outcome = switch (action) {
+        'navigate' => await _executeNavigate(
+          arguments,
+          ownerId,
+          tabId,
+          cancellation,
+        ),
+        'snapshot' => await _executeSnapshot(
+          arguments,
+          ownerId,
+          tabId,
+          cancellation,
+        ),
+        'screenshot' => await _executeScreenshot(
           arguments,
           context,
           ownerId,
           tabId,
           cancellation,
-        );
-      case 'tabs':
-        return _executeTabs(ownerId, cancellation);
-      case 'close':
-        return _executeClose(arguments, ownerId, tabId, cancellation);
-      default:
-        return const ToolOutcome.failure(
+        ),
+        'tabs' => await _executeTabs(ownerId, cancellation),
+        'close' => await _executeClose(arguments, ownerId, tabId, cancellation),
+        _ => const ToolOutcome.failure(
           '不支持的浏览器动作',
           errorCode: 'invalidArguments',
-        );
+        ),
+      };
+    } catch (error) {
+      wb?.afterBrowserAction(
+        ownerId: ownerId,
+        action: action,
+        tabId: tabId,
+        ok: false,
+        errorMessage: error is ToolCancelled ? null : error.toString(),
+      );
+      rethrow;
     }
+
+    if (wb != null) {
+      Map<String, dynamic>? payload;
+      if (outcome.ok) {
+        try {
+          final decoded = jsonDecode(outcome.content);
+          if (decoded is Map<String, dynamic>) payload = decoded;
+        } on FormatException {
+          payload = null;
+        }
+      }
+      wb.afterBrowserAction(
+        ownerId: ownerId,
+        action: action,
+        tabId: (payload?['tabId'] as String?) ?? tabId,
+        url: payload?['url'] as String?,
+        title: payload?['title'] as String?,
+        canGoBack: payload?['canGoBack'] as bool?,
+        canGoForward: payload?['canGoForward'] as bool?,
+        ok: outcome.ok,
+        errorMessage: outcome.ok ? null : outcome.content,
+      );
+    }
+    return outcome;
   }
 
   Future<ToolOutcome> _executeNavigate(

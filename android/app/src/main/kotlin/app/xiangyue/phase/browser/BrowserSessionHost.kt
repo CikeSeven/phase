@@ -2,12 +2,14 @@ package app.xiangyue.phase.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
@@ -21,36 +23,49 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import app.xiangyue.phase.bridge.browser.BrowserCloseRequest
+import app.xiangyue.phase.bridge.browser.BrowserCreateTabRequest
+import app.xiangyue.phase.bridge.browser.BrowserFlutterApi
 import app.xiangyue.phase.bridge.browser.BrowserHostApi
 import app.xiangyue.phase.bridge.browser.BrowserNavigateRequest
 import app.xiangyue.phase.bridge.browser.BrowserNavigationDirection
 import app.xiangyue.phase.bridge.browser.BrowserResult
 import app.xiangyue.phase.bridge.browser.BrowserScreenshotRequest
 import app.xiangyue.phase.bridge.browser.BrowserSnapshotRequest
+import app.xiangyue.phase.bridge.browser.BrowserTabActionRequest
 import app.xiangyue.phase.bridge.browser.BrowserTabInfo
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 原生 Android WebView 离屏浏览器宿主。
+ * 原生 Android WebView 浏览器宿主（同时支撑离屏自动化与工作台前景 PlatformView 挂载）。
  *
  * 职责边界：
  * - 全局共享 Cookie 与 WebStorage（跨会话保持登录态）；
  * - 标签页按 `ownerId`（会话 ID）隔离，避免并发会话互相覆盖当前页；
- * - 统一收口 URL 安全校验、SSL 拒绝、弹窗静音、渲染进程崩溃恢复、截图落盘与取消。
+ * - 前景挂载与收起卸载共用同一 WebView 实例，通过 [MutableContextWrapper] 动态切换
+ *   Activity/Application 上下文以兼顾表单弹窗与零泄漏离屏保活；
+ * - 统一收口 URL 安全校验、SSL 拒绝、弹窗静音、渲染进程崩溃恢复、实时进度广播与取消。
  */
 class BrowserSessionHost(
     private val context: Context,
+    private val flutterApi: BrowserFlutterApi? = null,
 ) : BrowserHostApi {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val notifyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val owners = LinkedHashMap<String, OwnerSession>()
+    private val pendingContainers = LinkedHashMap<Pair<String, String>, WeakReference<FrameLayout>>()
     private val nextTabSeq = AtomicInteger(1)
 
     private class OwnerSession(val ownerId: String) {
@@ -78,13 +93,19 @@ class BrowserSessionHost(
     private inner class BrowserTab(
         val ownerId: String,
         val tabId: String,
+        val contextWrapper: MutableContextWrapper,
         val webView: WebView,
+        val mobileUserAgent: String,
     ) {
         var currentUrl: String = ""
         var currentTitle: String = ""
         var loading: Boolean = false
+        var progress: Double = 0.0
+        var errorMessage: String? = null
+        var desktopMode: Boolean = false
         var lastUsedAtMs: Long = System.currentTimeMillis()
         var pendingNavigation: PendingNavigation? = null
+        var attachedContainer: WeakReference<FrameLayout>? = null
 
         fun touch() {
             lastUsedAtMs = System.currentTimeMillis()
@@ -98,6 +119,9 @@ class BrowserSessionHost(
             canGoBack = webView.canGoBack(),
             canGoForward = webView.canGoForward(),
             loading = loading,
+            progress = progress,
+            errorMessage = errorMessage,
+            desktopMode = desktopMode,
         )
     }
 
@@ -106,6 +130,204 @@ class BrowserSessionHost(
     ) {
         var finishedOnce: Boolean = false
     }
+
+    /**
+     * 将指定标签的原生 WebView 挂载到工作台前景 PlatformView 容器。
+     */
+    fun attachTabToContainer(ownerId: String, tabId: String, container: FrameLayout) {
+        val cleanOwner = ownerId.trim()
+        val cleanTab = tabId.trim()
+        if (cleanOwner.isEmpty()) return
+        val runnable = Runnable {
+            val session = owners[cleanOwner]
+            val tab = if (session == null) {
+                null
+            } else if (cleanTab.isNotEmpty()) {
+                session.tabs[cleanTab]
+            } else {
+                session.activeTabId?.let { session.tabs[it] }
+            }
+            if (tab == null) {
+                if (cleanTab.isNotEmpty()) {
+                    pendingContainers[cleanOwner to cleanTab] = WeakReference(container)
+                }
+                return@Runnable
+            }
+            pendingContainers.remove(cleanOwner to tab.tabId)
+            attachWebViewLocked(tab, container)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runnable.run()
+        } else {
+            mainHandler.post(runnable)
+        }
+    }
+
+    /**
+     * 将原生 WebView 从工作台容器安全摘下并恢复离屏保活状态。
+     */
+    fun detachTabFromContainer(ownerId: String, tabId: String, container: FrameLayout) {
+        val cleanOwner = ownerId.trim()
+        val cleanTab = tabId.trim()
+        if (cleanOwner.isEmpty()) return
+        val runnable = Runnable {
+            if (cleanTab.isNotEmpty()) {
+                val pending = pendingContainers[cleanOwner to cleanTab]?.get()
+                if (pending === container) {
+                    pendingContainers.remove(cleanOwner to cleanTab)
+                }
+            }
+            val session = owners[cleanOwner] ?: return@Runnable
+            val tab = if (cleanTab.isNotEmpty()) {
+                session.tabs[cleanTab]
+            } else {
+                session.tabs.values.firstOrNull { it.attachedContainer?.get() === container }
+            } ?: return@Runnable
+            if (tab.webView.parent === container) {
+                container.removeView(tab.webView)
+            }
+            if (tab.attachedContainer?.get() === container) {
+                tab.attachedContainer = null
+            }
+            // 摘下后切回 applicationContext，避免离屏 WebView 长期持有已销毁 Activity。
+            tab.contextWrapper.baseContext = context.applicationContext
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runnable.run()
+        } else {
+            mainHandler.post(runnable)
+        }
+    }
+
+    private fun attachWebViewLocked(tab: BrowserTab, container: FrameLayout) {
+        val previousParent = tab.webView.parent as? ViewGroup
+        if (previousParent !== container) {
+            previousParent?.removeView(tab.webView)
+            container.removeAllViews()
+            // 挂载至前景视图时切到宿主 Activity 上下文，确保表单下拉与输入法正常弹出。
+            tab.contextWrapper.baseContext = container.context
+            container.addView(
+                tab.webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+        tab.attachedContainer = WeakReference(container)
+        tab.webView.onResume()
+        tab.webView.requestLayout()
+    }
+
+    override suspend fun createTab(request: BrowserCreateTabRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val ownerId = request.ownerId.trim()
+            if (ownerId.isEmpty()) {
+                return@withContext errorResult("invalidArguments", "缺少会话标识")
+            }
+            val rawUrl = request.initialUrl?.trim()?.takeIf { it.isNotEmpty() }
+            val normalizedUrl = if (rawUrl != null) {
+                when (val check = BrowserUrlPolicy.validateNavigationUrl(rawUrl)) {
+                    is BrowserUrlPolicy.ValidationResult.Rejected ->
+                        return@withContext errorResult(check.errorCode, check.message)
+                    is BrowserUrlPolicy.ValidationResult.Allowed -> check.normalizedUrl
+                }
+            } else {
+                null
+            }
+
+            val session = owners.getOrPut(ownerId) { OwnerSession(ownerId) }
+            val tab = createTabLocked(session)
+                ?: return@withContext errorResult(
+                    "tooManyTabs",
+                    "打开的浏览器标签数量已达上限，请先关闭不再使用的标签",
+                )
+            session.activeTabId = tab.tabId
+            tab.touch()
+
+            if (normalizedUrl != null) {
+                tab.currentUrl = normalizedUrl
+                tab.loading = true
+                tab.progress = 0.08
+                tab.errorMessage = null
+                tab.webView.loadUrl(normalizedUrl)
+            }
+
+            notifyTabsChanged(session)
+            BrowserResult(
+                ok = true,
+                tab = tab.toInfo(session.activeTabId),
+                tabs = session.tabs.values.map { it.toInfo(session.activeTabId) },
+            )
+        }
+
+    override suspend fun selectTab(request: BrowserTabActionRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val ownerId = request.ownerId.trim()
+            val session = owners[ownerId]
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+            session.activeTabId = tab.tabId
+            tab.touch()
+            notifyTabsChanged(session)
+            BrowserResult(
+                ok = true,
+                tab = tab.toInfo(session.activeTabId),
+                tabs = session.tabs.values.map { it.toInfo(session.activeTabId) },
+            )
+        }
+
+    override suspend fun stopLoading(request: BrowserTabActionRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val ownerId = request.ownerId.trim()
+            val session = owners[ownerId]
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+            if (tab.pendingNavigation != null) {
+                cancelPendingLocked(session, "已停止加载")
+            } else {
+                tab.webView.stopLoading()
+                tab.loading = false
+            }
+            notifyTabUpdated(session, tab)
+            BrowserResult(
+                ok = true,
+                tab = tab.toInfo(session.activeTabId),
+                tabs = session.tabs.values.map { it.toInfo(session.activeTabId) },
+            )
+        }
+
+    override suspend fun setDesktopMode(request: BrowserTabActionRequest): BrowserResult =
+        withContext(Dispatchers.Main.immediate) {
+            val ownerId = request.ownerId.trim()
+            val session = owners[ownerId]
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+            val tab = resolveTabLocked(session, request.tabId)
+                ?: return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
+            val desktop = request.desktopMode == true
+            tab.desktopMode = desktop
+            tab.webView.settings.userAgentString = if (desktop) {
+                BrowserUrlPolicy.toDesktopUserAgent(tab.mobileUserAgent)
+            } else {
+                tab.mobileUserAgent
+            }
+            tab.webView.settings.useWideViewPort = true
+            tab.webView.settings.loadWithOverviewMode = true
+            if (!tab.webView.url.isNullOrBlank() || tab.currentUrl.isNotBlank()) {
+                tab.loading = true
+                tab.progress = 0.08
+                tab.errorMessage = null
+                tab.webView.reload()
+            }
+            notifyTabUpdated(session, tab)
+            BrowserResult(
+                ok = true,
+                tab = tab.toInfo(session.activeTabId),
+                tabs = session.tabs.values.map { it.toInfo(session.activeTabId) },
+            )
+        }
 
     override suspend fun navigate(request: BrowserNavigateRequest): BrowserResult =
         withContext(Dispatchers.Main.immediate) {
@@ -125,6 +347,7 @@ class BrowserSessionHost(
             val session = owners.getOrPut(ownerId) { OwnerSession(ownerId) }
             cancelPendingLocked(session, "已开始新的浏览器操作")
 
+            var createdNewTab = false
             val tab = when {
                 request.direction == BrowserNavigationDirection.URL &&
                     (request.newTab || (request.tabId == null && session.activeTabId == null)) -> {
@@ -133,16 +356,19 @@ class BrowserSessionHost(
                             "tooManyTabs",
                             "打开的浏览器标签数量已达上限，请先关闭不再使用的标签",
                         )
+                    createdNewTab = true
                     created
                 }
                 else -> {
                     resolveTabLocked(session, request.tabId)
                         ?: if (request.direction == BrowserNavigationDirection.URL && request.tabId == null) {
-                            createTabLocked(session)
+                            val created = createTabLocked(session)
                                 ?: return@withContext errorResult(
                                     "tooManyTabs",
                                     "打开的浏览器标签数量已达上限，请先关闭不再使用的标签",
                                 )
+                            createdNewTab = true
+                            created
                         } else {
                             return@withContext errorResult("tabNotFound", "未找到指定的浏览器标签")
                         }
@@ -179,19 +405,25 @@ class BrowserSessionHost(
                     tab.pendingNavigation = null
                     tab.loading = false
                     tab.webView.stopLoading()
+                    notifyTabUpdated(session, tab)
                 },
             )
             session.activeOperation = op
             tab.pendingNavigation = PendingNavigation(op)
             tab.loading = true
+            tab.progress = 0.08
+            tab.errorMessage = null
 
             val timeoutMs = request.timeoutMs.coerceIn(3_000L, 60_000L)
             val timeoutRunnable = Runnable {
                 if (tab.pendingNavigation?.operation === op) {
                     tab.pendingNavigation = null
                     tab.loading = false
+                    tab.progress = 0.0
+                    tab.errorMessage = "网页加载超时（${timeoutMs / 1000} 秒）"
                     tab.webView.stopLoading()
                     if (session.activeOperation === op) session.activeOperation = null
+                    notifyTabUpdated(session, tab)
                     op.complete(
                         errorResult("timeout", "网页加载超时（${timeoutMs / 1000} 秒）"),
                         mainHandler,
@@ -208,16 +440,25 @@ class BrowserSessionHost(
                             BrowserUrlPolicy.validateNavigationUrl(request.url)
                                 as BrowserUrlPolicy.ValidationResult.Allowed
                             ).normalizedUrl
+                        tab.currentUrl = normalized
                         tab.webView.loadUrl(normalized)
                     }
                     BrowserNavigationDirection.BACK -> tab.webView.goBack()
                     BrowserNavigationDirection.FORWARD -> tab.webView.goForward()
                     BrowserNavigationDirection.RELOAD -> tab.webView.reload()
                 }
+                if (createdNewTab) {
+                    notifyTabsChanged(session)
+                } else {
+                    notifyTabUpdated(session, tab)
+                }
             } catch (e: Throwable) {
                 tab.pendingNavigation = null
                 tab.loading = false
+                tab.progress = 0.0
+                tab.errorMessage = "无法启动页面加载：${e.message ?: "未知错误"}"
                 if (session.activeOperation === op) session.activeOperation = null
+                notifyTabUpdated(session, tab)
                 op.complete(
                     errorResult("navigationFailed", "无法启动页面加载：${e.message ?: "未知错误"}"),
                     mainHandler,
@@ -395,9 +636,11 @@ class BrowserSessionHost(
                 }
             }
             flushCookiesQuietly()
-            val remaining = owners[ownerId]?.let { s ->
+            val remainingOwner = owners[ownerId]
+            val remaining = remainingOwner?.let { s ->
                 s.tabs.values.map { it.toInfo(s.activeTabId) }
             } ?: emptyList()
+            notifyTabsChangedRaw(ownerId, remaining, remainingOwner?.activeTabId)
             BrowserResult(
                 ok = true,
                 tab = remaining.firstOrNull { it.active },
@@ -426,6 +669,7 @@ class BrowserSessionHost(
             }
             session.tabs.clear()
             flushCookiesQuietly()
+            notifyTabsChangedRaw(key, emptyList(), null)
         }
     }
 
@@ -452,18 +696,26 @@ class BrowserSessionHost(
         }
 
         val tabId = "tab_${nextTabSeq.getAndIncrement()}"
-        val webView = WebView(context.applicationContext)
-        configureWebView(webView)
+        val contextWrapper = MutableContextWrapper(context.applicationContext)
+        val webView = WebView(contextWrapper)
+        val mobileUa = configureWebView(webView)
         val tab = BrowserTab(
             ownerId = session.ownerId,
             tabId = tabId,
+            contextWrapper = contextWrapper,
             webView = webView,
+            mobileUserAgent = mobileUa,
         )
         attachClients(tab)
         layoutWebView(webView)
         webView.onResume()
         session.tabs[tabId] = tab
         session.activeTabId = tabId
+
+        val pendingContainer = pendingContainers.remove(session.ownerId to tabId)?.get()
+        if (pendingContainer != null) {
+            attachWebViewLocked(tab, pendingContainer)
+        }
         return tab
     }
 
@@ -474,6 +726,7 @@ class BrowserSessionHost(
             if (owner.activeOperation != null) continue
             for (tab in owner.tabs.values) {
                 if (tab.pendingNavigation != null) continue
+                if (tab.attachedContainer?.get() != null) continue
                 if (candidateTab == null || tab.lastUsedAtMs < candidateTab.lastUsedAtMs) {
                     candidateOwner = owner
                     candidateTab = tab
@@ -490,11 +743,16 @@ class BrowserSessionHost(
         if (owner.tabs.isEmpty()) {
             owners.remove(owner.ownerId)
         }
+        notifyTabsChangedRaw(
+            owner.ownerId,
+            owner.tabs.values.map { it.toInfo(owner.activeTabId) },
+            owner.activeTabId,
+        )
         return true
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWebView(webView: WebView) {
+    private fun configureWebView(webView: WebView): String {
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -510,10 +768,16 @@ class BrowserSessionHost(
         settings.displayZoomControls = false
         settings.mediaPlaybackRequiresUserGesture = true
 
+        val normalizedUa = BrowserUrlPolicy.normalizeMobileUserAgent(settings.userAgentString.orEmpty())
+        if (normalizedUa.isNotEmpty()) {
+            settings.userAgentString = normalizedUa
+        }
+
         // 全局共享 Cookie 与登录态，跨会话持久化。
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(webView, true)
+        return normalizedUa
     }
 
     private fun attachClients(tab: BrowserTab) {
@@ -521,7 +785,14 @@ class BrowserSessionHost(
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) {
                     tab.currentTitle = title.trim()
+                    owners[tab.ownerId]?.let { notifyTabUpdated(it, tab) }
                 }
+            }
+
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                tab.progress = (newProgress.coerceIn(0, 100)) / 100.0
+                tab.loading = newProgress < 100
+                owners[tab.ownerId]?.let { notifyTabUpdated(it, tab) }
             }
 
             override fun onJsAlert(
@@ -594,6 +865,16 @@ class BrowserSessionHost(
                 }
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (!url.isNullOrBlank()) {
+                    tab.currentUrl = url
+                }
+                tab.loading = true
+                tab.progress = tab.progress.coerceAtLeast(0.08)
+                tab.errorMessage = null
+                owners[tab.ownerId]?.let { notifyTabUpdated(it, tab) }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (!url.isNullOrBlank()) {
                     tab.currentUrl = url
@@ -603,7 +884,9 @@ class BrowserSessionHost(
                     tab.currentTitle = title.trim()
                 }
                 tab.loading = false
+                tab.progress = 1.0
                 flushCookiesQuietly()
+                owners[tab.ownerId]?.let { notifyTabUpdated(it, tab) }
 
                 val pending = tab.pendingNavigation ?: return
                 if (pending.finishedOnce) return
@@ -637,6 +920,10 @@ class BrowserSessionHost(
                 if (request?.isForMainFrame != true) return
                 val desc = error?.description?.toString()?.takeIf { it.isNotBlank() }
                 val message = if (desc != null) "网页加载失败：$desc" else "网页加载失败"
+                tab.errorMessage = message
+                tab.loading = false
+                tab.progress = 0.0
+                owners[tab.ownerId]?.let { notifyTabUpdated(it, tab) }
                 failPendingNavigation(tab, "networkError", message)
             }
 
@@ -646,7 +933,12 @@ class BrowserSessionHost(
                 error: SslError?,
             ) {
                 handler?.cancel()
-                failPendingNavigation(tab, "sslError", "网页安全证书校验失败，已阻止加载")
+                val message = "网页安全证书校验失败，已阻止加载"
+                tab.errorMessage = message
+                tab.loading = false
+                tab.progress = 0.0
+                owners[tab.ownerId]?.let { notifyTabUpdated(it, tab) }
+                failPendingNavigation(tab, "sslError", message)
             }
 
             override fun onRenderProcessGone(
@@ -663,6 +955,11 @@ class BrowserSessionHost(
                     if (session.tabs.isEmpty()) {
                         owners.remove(tab.ownerId)
                     }
+                    notifyTabsChangedRaw(
+                        tab.ownerId,
+                        session.tabs.values.map { it.toInfo(session.activeTabId) },
+                        session.activeTabId,
+                    )
                 }
                 destroyTabLocked(tab)
                 return true
@@ -670,10 +967,38 @@ class BrowserSessionHost(
         }
     }
 
+    private fun notifyTabsChanged(session: OwnerSession) {
+        notifyTabsChangedRaw(
+            session.ownerId,
+            session.tabs.values.map { it.toInfo(session.activeTabId) },
+            session.activeTabId,
+        )
+    }
+
+    private fun notifyTabsChangedRaw(
+        ownerId: String,
+        tabs: List<BrowserTabInfo>,
+        activeTabId: String?,
+    ) {
+        val api = flutterApi ?: return
+        notifyScope.launch {
+            runCatching { api.onTabsChanged(ownerId, tabs, activeTabId) }
+        }
+    }
+
+    private fun notifyTabUpdated(session: OwnerSession, tab: BrowserTab) {
+        val api = flutterApi ?: return
+        val info = tab.toInfo(session.activeTabId)
+        notifyScope.launch {
+            runCatching { api.onTabUpdated(session.ownerId, info) }
+        }
+    }
+
     private fun failPendingNavigation(tab: BrowserTab, errorCode: String, message: String) {
         val pending = tab.pendingNavigation ?: return
         tab.pendingNavigation = null
         tab.loading = false
+        tab.errorMessage = message
         val session = owners[tab.ownerId]
         if (session?.activeOperation === pending.operation) {
             session.activeOperation = null
@@ -682,6 +1007,10 @@ class BrowserSessionHost(
     }
 
     private fun layoutWebView(webView: WebView): Pair<Int, Int> {
+        // 已挂载到前景 PlatformView 且完成布局时沿用真实视口尺寸，不打断前景排版。
+        if (webView.parent != null && webView.width > 0 && webView.height > 0) {
+            return webView.width to webView.height
+        }
         val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
         val widthPx = (VIEWPORT_WIDTH_DP * density).toInt().coerceIn(360, 1080)
         val heightPx = (VIEWPORT_HEIGHT_DP * density).toInt().coerceIn(640, 1920)
@@ -694,7 +1023,11 @@ class BrowserSessionHost(
 
     private fun destroyTabLocked(tab: BrowserTab) {
         tab.pendingNavigation = null
+        pendingContainers.remove(tab.ownerId to tab.tabId)
+        tab.attachedContainer = null
         try {
+            (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+            tab.contextWrapper.baseContext = context.applicationContext
             tab.webView.stopLoading()
             tab.webView.onPause()
             tab.webView.webChromeClient = null

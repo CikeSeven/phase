@@ -20,6 +20,9 @@ class BrowserTabInfo {
     required this.canGoBack,
     required this.canGoForward,
     required this.loading,
+    this.progress = 0.0,
+    this.errorMessage,
+    this.desktopMode = false,
   });
 
   String tabId;
@@ -29,6 +32,9 @@ class BrowserTabInfo {
   bool canGoBack;
   bool canGoForward;
   bool loading;
+  double progress;
+  String? errorMessage;
+  bool desktopMode;
 }
 
 class BrowserInteractiveElement {
@@ -171,6 +177,28 @@ class BrowserResult {
   String? errorMessage;
 }
 
+class BrowserCreateTabRequest {
+  BrowserCreateTabRequest({
+    required this.ownerId,
+    this.initialUrl,
+  });
+
+  String ownerId;
+  String? initialUrl;
+}
+
+class BrowserTabActionRequest {
+  BrowserTabActionRequest({
+    required this.ownerId,
+    this.tabId,
+    this.desktopMode,
+  });
+
+  String ownerId;
+  String? tabId;
+  bool? desktopMode;
+}
+
 @HostApi()
 abstract class BrowserHostApi {
   @async
@@ -182,7 +210,25 @@ abstract class BrowserHostApi {
   @async
   BrowserResult listTabs(String ownerId);
   @async
+  BrowserResult createTab(BrowserCreateTabRequest request);
+  @async
+  BrowserResult selectTab(BrowserTabActionRequest request);
+  @async
+  BrowserResult stopLoading(BrowserTabActionRequest request);
+  @async
+  BrowserResult setDesktopMode(BrowserTabActionRequest request);
+  @async
   BrowserResult close(BrowserCloseRequest request);
   void cancel(String ownerId);
   void releaseOwner(String ownerId);
+}
+
+@FlutterApi()
+abstract class BrowserFlutterApi {
+  void onTabsChanged(
+    String ownerId,
+    List<BrowserTabInfo> tabs,
+    String? activeTabId,
+  );
+  void onTabUpdated(String ownerId, BrowserTabInfo tab);
 }

@@ -61,7 +61,7 @@ final class ToolRegistryProvider
   }
 }
 
-String _$toolRegistryHash() => r'173580beed0b1d037bb58a12db393804562947e2';
+String _$toolRegistryHash() => r'c94365c7a92d2736842dbc96ff97c1eec4467d52';
 
 /// 单一重试预算，协议传输不再叠加第二层自动重试。
 

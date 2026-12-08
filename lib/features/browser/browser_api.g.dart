@@ -34,6 +34,20 @@ Object? _extractReplyValueOrThrow(
   return replyList.firstOrNull;
 }
 
+List<Object?> wrapResponse({
+  Object? result,
+  PlatformException? error,
+  bool empty = false,
+}) {
+  if (empty) {
+    return <Object?>[];
+  }
+  if (error == null) {
+    return <Object?>[result];
+  }
+  return <Object?>[error.code, error.message, error.details];
+}
+
 bool _deepEquals(Object? a, Object? b) {
   if (identical(a, b)) {
     return true;
@@ -108,6 +122,9 @@ class BrowserTabInfo {
     required this.canGoBack,
     required this.canGoForward,
     required this.loading,
+    this.progress = 0.0,
+    this.errorMessage,
+    this.desktopMode = false,
   });
 
   String tabId;
@@ -124,6 +141,12 @@ class BrowserTabInfo {
 
   bool loading;
 
+  double progress;
+
+  String? errorMessage;
+
+  bool desktopMode;
+
   List<Object?> _toList() {
     return <Object?>[
       tabId,
@@ -133,6 +156,9 @@ class BrowserTabInfo {
       canGoBack,
       canGoForward,
       loading,
+      progress,
+      errorMessage,
+      desktopMode,
     ];
   }
 
@@ -150,6 +176,9 @@ class BrowserTabInfo {
       canGoBack: result[4]! as bool,
       canGoForward: result[5]! as bool,
       loading: result[6]! as bool,
+      progress: result[7]! as double,
+      errorMessage: result[8] as String?,
+      desktopMode: result[9]! as bool,
     );
   }
 
@@ -168,7 +197,10 @@ class BrowserTabInfo {
         _deepEquals(active, other.active) &&
         _deepEquals(canGoBack, other.canGoBack) &&
         _deepEquals(canGoForward, other.canGoForward) &&
-        _deepEquals(loading, other.loading);
+        _deepEquals(loading, other.loading) &&
+        _deepEquals(progress, other.progress) &&
+        _deepEquals(errorMessage, other.errorMessage) &&
+        _deepEquals(desktopMode, other.desktopMode);
   }
 
   @override
@@ -177,7 +209,7 @@ class BrowserTabInfo {
 
   @override
   String toString() {
-    return 'BrowserTabInfo(tabId: $tabId, url: $url, title: $title, active: $active, canGoBack: $canGoBack, canGoForward: $canGoForward, loading: $loading)';
+    return 'BrowserTabInfo(tabId: $tabId, url: $url, title: $title, active: $active, canGoBack: $canGoBack, canGoForward: $canGoForward, loading: $loading, progress: $progress, errorMessage: $errorMessage, desktopMode: $desktopMode)';
   }
 }
 
@@ -727,6 +759,106 @@ class BrowserResult {
   }
 }
 
+class BrowserCreateTabRequest {
+  BrowserCreateTabRequest({required this.ownerId, this.initialUrl});
+
+  String ownerId;
+
+  String? initialUrl;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, initialUrl];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserCreateTabRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserCreateTabRequest(
+      ownerId: result[0]! as String,
+      initialUrl: result[1] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserCreateTabRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(initialUrl, other.initialUrl);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserCreateTabRequest(ownerId: $ownerId, initialUrl: $initialUrl)';
+  }
+}
+
+class BrowserTabActionRequest {
+  BrowserTabActionRequest({
+    required this.ownerId,
+    this.tabId,
+    this.desktopMode,
+  });
+
+  String ownerId;
+
+  String? tabId;
+
+  bool? desktopMode;
+
+  List<Object?> _toList() {
+    return <Object?>[ownerId, tabId, desktopMode];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BrowserTabActionRequest decode(Object result) {
+    result as List<Object?>;
+    return BrowserTabActionRequest(
+      ownerId: result[0]! as String,
+      tabId: result[1] as String?,
+      desktopMode: result[2] as bool?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BrowserTabActionRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ownerId, other.ownerId) &&
+        _deepEquals(tabId, other.tabId) &&
+        _deepEquals(desktopMode, other.desktopMode);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BrowserTabActionRequest(ownerId: $ownerId, tabId: $tabId, desktopMode: $desktopMode)';
+  }
+}
+
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -761,6 +893,12 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is BrowserResult) {
       buffer.putUint8(137);
       writeValue(buffer, value.encode());
+    } else if (value is BrowserCreateTabRequest) {
+      buffer.putUint8(138);
+      writeValue(buffer, value.encode());
+    } else if (value is BrowserTabActionRequest) {
+      buffer.putUint8(139);
+      writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
     }
@@ -788,6 +926,10 @@ class _PigeonCodec extends StandardMessageCodec {
         return BrowserCloseRequest.decode(readValue(buffer)!);
       case 137:
         return BrowserResult.decode(readValue(buffer)!);
+      case 138:
+        return BrowserCreateTabRequest.decode(readValue(buffer)!);
+      case 139:
+        return BrowserTabActionRequest.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -895,6 +1037,90 @@ class BrowserHostApi {
     return pigeonVar_replyValue! as BrowserResult;
   }
 
+  Future<BrowserResult> createTab(BrowserCreateTabRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.createTab$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> selectTab(BrowserTabActionRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.selectTab$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> stopLoading(BrowserTabActionRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.stopLoading$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
+  Future<BrowserResult> setDesktopMode(BrowserTabActionRequest request) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.BrowserHostApi.setDesktopMode$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as BrowserResult;
+  }
+
   Future<BrowserResult> close(BrowserCloseRequest request) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.phase.BrowserHostApi.close$pigeonVar_messageChannelSuffix';
@@ -954,5 +1180,81 @@ class BrowserHostApi {
       pigeonVar_channelName,
       isNullValid: true,
     );
+  }
+}
+
+abstract class BrowserFlutterApi {
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  void onTabsChanged(
+    String ownerId,
+    List<BrowserTabInfo> tabs,
+    String? activeTabId,
+  );
+
+  void onTabUpdated(String ownerId, BrowserTabInfo tab);
+
+  static void setUp(
+    BrowserFlutterApi? api, {
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) {
+    messageChannelSuffix = messageChannelSuffix.isNotEmpty
+        ? '.$messageChannelSuffix'
+        : '';
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.phase.BrowserFlutterApi.onTabsChanged$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_ownerId = args[0]! as String;
+          final List<BrowserTabInfo> arg_tabs = (args[1]! as List<Object?>)
+              .cast<BrowserTabInfo>();
+          final String? arg_activeTabId = args[2] as String?;
+          try {
+            api.onTabsChanged(arg_ownerId, arg_tabs, arg_activeTabId);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.phase.BrowserFlutterApi.onTabUpdated$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_ownerId = args[0]! as String;
+          final BrowserTabInfo arg_tab = args[1]! as BrowserTabInfo;
+          try {
+            api.onTabUpdated(arg_ownerId, arg_tab);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
+          }
+        });
+      }
+    }
   }
 }

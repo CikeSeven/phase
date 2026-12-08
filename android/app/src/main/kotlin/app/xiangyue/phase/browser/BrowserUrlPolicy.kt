@@ -128,4 +128,23 @@ object BrowserUrlPolicy {
         val outH = max(1, (safeH * scale).roundToInt())
         return outW to outH
     }
+
+    /**
+     * 清理 WebView 默认 User-Agent 中的 `; wv` 标记，保留真实 Chromium 内核版本。
+     */
+    fun normalizeMobileUserAgent(raw: String): String =
+        raw.replace(Regex(";\\s*wv\\b", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+
+    /**
+     * 将移动版 Chromium User-Agent 转换为桌面版，保留原始 Chrome 版本号。
+     */
+    fun toDesktopUserAgent(raw: String): String {
+        val cleaned = normalizeMobileUserAgent(raw)
+        val chromeVersion = Regex("Chrome/([0-9.]+)").find(cleaned)?.groupValues?.get(1)
+            ?: "131.0.0.0"
+        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
+    }
 }

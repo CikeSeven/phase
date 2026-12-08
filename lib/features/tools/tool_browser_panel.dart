@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -6,6 +8,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../browser/workbench/workbench_panel.dart';
 import 'browser_tool_presentation.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
@@ -22,6 +25,7 @@ class ToolBrowserPanel extends StatelessWidget {
     this.onOpenArtifact,
     this.onOpenImage,
     this.onCopy,
+    this.onOpenWorkbench,
     super.key,
   });
 
@@ -31,10 +35,30 @@ class ToolBrowserPanel extends StatelessWidget {
   final ValueChanged<Attachment>? onOpenArtifact;
   final void Function(Attachment artifact, Object heroTag)? onOpenImage;
   final void Function(String text, String label)? onCopy;
+  final void Function({String? tabId})? onOpenWorkbench;
 
   @override
   Widget build(BuildContext context) {
     final data = BrowserToolViewData.fromRecord(record);
+    final openWorkbench = onOpenWorkbench ?? WorkbenchHostScope.openOf(context);
+    final targetTabId = _extractTargetTabId(record);
+
+    Widget attachWorkbenchButton(Widget panel) {
+      if (openWorkbench == null || data.action == 'close') return panel;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          panel,
+          const SizedBox(height: 8),
+          _OpenWorkbenchButton(
+            onPressed: () => openWorkbench(
+              tabId: targetTabId?.isNotEmpty == true ? targetTabId : null,
+            ),
+          ),
+        ],
+      );
+    }
 
     if (record.status == ToolCallStatus.failed && data.error != null) {
       return _BrowserErrorBanner(
@@ -49,11 +73,13 @@ class ToolBrowserPanel extends StatelessWidget {
     }
 
     if (ToolPresentation.isInFlight(record.status) && !data.hasResult) {
-      if (runningPlaceholder != null) return runningPlaceholder!;
-      return _BrowserConfirmationPreview(recordId: record.id, data: data);
+      final base =
+          runningPlaceholder ??
+          _BrowserConfirmationPreview(recordId: record.id, data: data);
+      return attachWorkbenchButton(base);
     }
 
-    return switch (data.action) {
+    final body = switch (data.action) {
       'navigate' => _BrowserNavigateView(
         recordId: record.id,
         data: data,
@@ -78,6 +104,55 @@ class ToolBrowserPanel extends StatelessWidget {
       'close' => _BrowserCloseView(recordId: record.id, data: data),
       _ => _BrowserConfirmationPreview(recordId: record.id, data: data),
     };
+    return attachWorkbenchButton(body);
+  }
+}
+
+String? _extractTargetTabId(ToolCallRecord record) {
+  final rawResult = record.result;
+  if (rawResult != null && rawResult.trim().isNotEmpty) {
+    try {
+      final decoded = jsonDecode(rawResult);
+      if (decoded is Map<String, dynamic>) {
+        final tabId =
+            (decoded['tabId'] as String?) ??
+            (decoded['activeTabId'] as String?);
+        if (tabId != null && tabId.trim().isNotEmpty) return tabId.trim();
+      }
+    } on FormatException {
+      // 非 JSON 结果回退至入参 tabId。
+    }
+  }
+  final argTab = (record.arguments['tabId'] as String?)?.trim();
+  return (argTab != null && argTab.isNotEmpty) ? argTab : null;
+}
+
+class _OpenWorkbenchButton extends StatelessWidget {
+  const _OpenWorkbenchButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return SizedBox(
+      height: 36,
+      child: OutlinedButton.icon(
+        key: const ValueKey('browser-open-in-workbench'),
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: qy.ink,
+          side: BorderSide(color: qy.outline),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        icon: const Icon(LucideIcons.panelRight, size: 16),
+        label: const Text('在工作台查看'),
+      ),
+    );
   }
 }
 
