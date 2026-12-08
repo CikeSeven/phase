@@ -4,9 +4,6 @@ import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/features/execution/channel_driver.dart';
-import 'package:phase/features/execution/execution_api.g.dart';
-import 'package:phase/features/execution/platform_tools.dart';
-import 'package:phase/features/tools/file_tools.dart';
 import 'package:phase/features/tools/tool.dart';
 
 import '../../support/fake_channel_driver.dart';
@@ -42,42 +39,6 @@ void main() {
       expect((await h.latestRun()).status, RunStatus.completed);
     });
   }
-
-  test('原生读取缺少文件内容：回填实际错误，AI 可以继续回答', () async {
-    late FakeChannelDriver driver;
-    final h = await ToolLoopHarness.create(
-      registry: ToolRegistry([
-        ScopedFileTool(const ReadFileTool(), () => driver),
-      ]),
-    );
-    driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
-    driver.executeHandler = (request, _) async => ExecutionResult(
-      toolCallId: request.toolCallId,
-      status: ExecutionStatus.succeeded,
-      result: {},
-      artifacts: [
-        ExecutionArtifact(
-          uri: 'content://fixture/doc',
-          name: 'doc.txt',
-          size: 1,
-        ),
-      ],
-    );
-    h.provider.turns.addAll([
-      toolTurn(
-        callId: 'read',
-        toolName: 'read_file',
-        arguments: '{"path":"content://fixture/doc"}',
-      ),
-      textTurn('读取没有返回内容'),
-    ]);
-    await h.controller().send('test');
-    final record = (await h.recordsByCall())['read']!;
-    expect(record.result, contains('文件内容没有返回'));
-    expect(record.errorCode, isNot('storageError'));
-    expect(record.resultMessageId, isNotNull);
-    expect((await h.latestRun()).status, RunStatus.completed);
-  });
 
   test('设备宿主失败不取消根任务，其他工具仍可用', () async {
     final device = RecordingTool(

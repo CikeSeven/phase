@@ -54,9 +54,6 @@ ToolPermissionRequest permissionRequestFor(
       effects: const {ToolEffect.unknown},
     );
   }
-  if (tool is ScopedFileTool) {
-    return permissionRequestFor(tool.local, arguments);
-  }
   final action = tool is HttpRequestTool
       ? switch (arguments['method']) {
           String method => method.toUpperCase(),

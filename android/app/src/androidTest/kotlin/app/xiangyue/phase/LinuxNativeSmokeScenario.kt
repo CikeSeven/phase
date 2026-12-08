@@ -47,7 +47,18 @@ class LinuxNativeSmokeScenario(private val instrumentation: Instrumentation, pri
 
             fun start(command: String, cwd: String = "/sessions/a"): Pair<Process, Int> {
                 val result = File(root, "exit-${System.nanoTime()}")
-                val spec = LinuxProcessSpec("native-smoke", "process-${System.nanoTime()}", rootfs.path, "/bin/sh", listOf("-c", command), cwd, emptyMap())
+                val spec = LinuxProcessSpec(
+                    ownerId = "native-smoke",
+                    processId = "process-${System.nanoTime()}",
+                    rootfs = rootfs.path,
+                    executable = "/bin/sh",
+                    argv = listOf("-c", command),
+                    cwd = cwd,
+                    environment = emptyMap(),
+                    bindMounts = emptyList(),
+                    useRootChroot = false,
+                    enableAndroidBridge = false,
+                )
                 val args = LinuxProcessHost.commandArguments(libs, result, rootfs, spec)
                 check(args.none { it.contains(":/workspace") || it.contains(":/sessions") })
                 val builder = ProcessBuilder(args).directory(rootfs)

@@ -4,14 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:phase/core/theme/app_theme.dart';
-import 'package:phase/core/theme/brand_colors.dart';
 import 'package:phase/core/widgets/app_background.dart';
 import 'package:phase/core/widgets/app_bottom_bar.dart';
-import 'package:phase/core/widgets/app_card.dart';
 import 'package:phase/core/widgets/app_empty_state.dart';
 import 'package:phase/core/widgets/app_icon_badge.dart';
 import 'package:phase/core/widgets/app_scaffold.dart';
-import 'package:phase/core/widgets/app_section.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 
 void main() {
   for (final theme in [AppTheme.light(), AppTheme.dark()]) {
@@ -96,30 +94,17 @@ void main() {
               body: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  AppSection(
-                    title: '连接与模型配置',
-                    subtitle: '保存真实配置后才开始使用',
-                    action: TextButton(
-                      onPressed: () {},
-                      child: const Text('管理全部模型'),
-                    ),
-                    child: AppCard(
-                      tint: context.brandColors.teal,
-                      onTap: () => tapped++,
-                      child: const Row(
-                        children: [
-                          AppIconBadge(icon: Symbols.hub, tone: AppTone.teal),
-                          SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'example-provider/very-long-model-name-with-reasoning',
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
+                  const QiaoyueSectionHeader(title: '连接与模型配置'),
+                  const SizedBox(height: 8),
+                  QiaoyueGroupedCard(
+                    children: [
+                      QiaoyueSettingsRow(
+                        icon: LucideIcons.cpu,
+                        title: 'example-provider/very-long-model-name-with-reasoning',
+                        subtitle: '保存真实配置后才开始使用',
+                        onTap: () => tapped++,
                       ),
-                    ),
+                    ],
                   ),
                   const SizedBox(height: 24),
                   const Wrap(
@@ -140,8 +125,8 @@ void main() {
         expect(find.byType(AppBackground), findsOneWidget);
         expect(find.byType(IgnorePointer), findsWidgets);
         expect(tester.takeException(), isNull);
-        await tester.ensureVisible(find.byType(AppCard));
-        await tester.tap(find.byType(AppCard));
+        await tester.ensureVisible(find.byType(QiaoyueSettingsRow));
+        await tester.tap(find.byType(QiaoyueSettingsRow));
         await tester.pump();
         expect(tapped, 1);
         expect(tester.takeException(), isNull);

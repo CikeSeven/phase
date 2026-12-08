@@ -76,10 +76,6 @@ void main() {
       const WriteFileTool(),
       const EditFileTool(),
       const ListFilesTool(),
-      ScopedFileTool(const ReadFileTool(), dummyDriver),
-      ScopedFileTool(const WriteFileTool(), dummyDriver),
-      ScopedFileTool(const EditFileTool(), dummyDriver),
-      ScopedFileTool(const ListFilesTool(), dummyDriver),
       const WorkspaceSearchTool(findFiles: false),
       const WorkspaceSearchTool(findFiles: true),
       HttpRequestTool(
@@ -262,17 +258,6 @@ void main() {
       );
       await displayTool.execute(
         {'action': 'close', 'description': '释放虚拟屏'},
-        context,
-        RunCancellation(),
-      );
-      expect(
-        driver.requests.last.arguments.containsKey('description'),
-        isFalse,
-      );
-
-      final scopedRead = ScopedFileTool(const ReadFileTool(), () => driver);
-      await scopedRead.execute(
-        {'path': 'content://com.example/doc/1', 'description': '读取授权文档'},
         context,
         RunCancellation(),
       );

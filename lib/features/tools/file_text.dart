@@ -48,6 +48,23 @@ Future<FileTextPage> readFilePage(
   File file,
   Map<String, dynamic> arguments,
   RunCancellation cancellation,
+) => _readByteStreamPage(file.openRead(), arguments, cancellation);
+
+/// 对内存文本复用与文件读取一致的分页、行号与字节上限语义。
+Future<FileTextPage> readTextPage(
+  String content,
+  Map<String, dynamic> arguments,
+  RunCancellation cancellation,
+) => _readByteStreamPage(
+  Stream<List<int>>.value(utf8.encode(content)),
+  arguments,
+  cancellation,
+);
+
+Future<FileTextPage> _readByteStreamPage(
+  Stream<List<int>> stream,
+  Map<String, dynamic> arguments,
+  RunCancellation cancellation,
 ) async {
   final invalid = validateFileRead(arguments);
   if (invalid != null) throw ToolArgumentException('read_file', invalid);
@@ -79,7 +96,7 @@ Future<FileTextPage> readFilePage(
   }
 
   cancellation.throwIfCancelled();
-  await for (final chunk in file.openRead()) {
+  await for (final chunk in stream) {
     cancellation.throwIfCancelled();
     for (final byte in chunk) {
       if (byte == 10) {

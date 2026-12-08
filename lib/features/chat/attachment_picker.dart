@@ -13,47 +13,8 @@ import '../../../data/datasources/local/attachment_storage.dart';
 import '../../../data/models/attachment.dart';
 import '../execution/execution_api.g.dart';
 import 'attachment_processor.dart';
-import 'document_extractor.dart';
 
 part 'attachment_picker.g.dart';
-
-/// 保留旧常量以兼容引用；文件选择器现支持所有格式且仅传递路径。
-const textFileExtensions = {
-  'txt',
-  'md',
-  'markdown',
-  'json',
-  'jsonl',
-  'csv',
-  'log',
-  'yaml',
-  'yml',
-  'xml',
-  'html',
-  'htm',
-  'py',
-  'dart',
-  'js',
-  'ts',
-  'java',
-  'kt',
-  'kts',
-  'c',
-  'h',
-  'cpp',
-  'cc',
-  'rs',
-  'go',
-  'sh',
-  'sql',
-  'toml',
-  'ini',
-  'env',
-};
-
-const maxTextFileBytes = 1024 * 1024;
-const documentFileExtensions = {'pdf', 'docx'};
-const maxDocumentBytes = 20 * 1024 * 1024;
 
 /// 附件选择入口抽象：测试可注入假实现返回预制文件。
 abstract class AttachmentPicker {
@@ -72,13 +33,11 @@ class PlatformAttachmentPicker implements AttachmentPicker {
   PlatformAttachmentPicker(
     this._storage,
     this._processor, {
-    this.extractor = const DocumentExtractor(),
     ExecutionSetupApi? setupApi,
   }) : _setupApi = setupApi ?? ExecutionSetupApi();
 
   final AttachmentStorage _storage;
   final AttachmentImageProcessor _processor;
-  final DocumentExtractor extractor;
   final ExecutionSetupApi _setupApi;
   final _imagePicker = ImagePicker();
 
