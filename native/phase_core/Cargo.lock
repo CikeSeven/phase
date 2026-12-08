@@ -1403,7 +1403,6 @@ dependencies = [
 name = "phase-tools"
 version = "0.1.0"
 dependencies = [
- "base64",
  "flate2",
  "globset",
  "grep-regex",
@@ -1413,10 +1412,7 @@ dependencies = [
  "lopdf",
  "lru",
  "quick-xml",
- "serde",
- "serde_json",
  "tar",
- "thiserror 2.0.21",
  "tiktoken-rs",
  "zip",
 ]

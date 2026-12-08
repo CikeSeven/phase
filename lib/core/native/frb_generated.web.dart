@@ -9,6 +9,7 @@
 import 'api.dart';
 import 'api/doc_api.dart';
 import 'api/net_api.dart';
+import 'api/tools_api.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -58,6 +59,9 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiRenderBlock dco_decode_box_autoadd_ffi_render_block(dynamic raw);
 
   @protected
+  FfiSearchRequest dco_decode_box_autoadd_ffi_search_request(dynamic raw);
+
+  @protected
   FfiTokenUsage dco_decode_box_autoadd_ffi_token_usage(dynamic raw);
 
   @protected
@@ -77,6 +81,9 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   FfiApiProtocol dco_decode_ffi_api_protocol(dynamic raw);
+
+  @protected
+  FfiArchiveExtractResult dco_decode_ffi_archive_extract_result(dynamic raw);
 
   @protected
   FfiBlockKind dco_decode_ffi_block_kind(dynamic raw);
@@ -115,6 +122,9 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiDocPatch dco_decode_ffi_doc_patch(dynamic raw);
 
   @protected
+  FfiDocumentResult dco_decode_ffi_document_result(dynamic raw);
+
+  @protected
   FfiFootnoteEntry dco_decode_ffi_footnote_entry(dynamic raw);
 
   @protected
@@ -134,6 +144,12 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   FfiInlineSpan dco_decode_ffi_inline_span(dynamic raw);
+
+  @protected
+  FfiLineDiffEntry dco_decode_ffi_line_diff_entry(dynamic raw);
+
+  @protected
+  FfiLineDiffKind dco_decode_ffi_line_diff_kind(dynamic raw);
 
   @protected
   FfiListItem dco_decode_ffi_list_item(dynamic raw);
@@ -169,6 +185,12 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiRenderBlock dco_decode_ffi_render_block(dynamic raw);
 
   @protected
+  FfiSearchRequest dco_decode_ffi_search_request(dynamic raw);
+
+  @protected
+  FfiSearchResult dco_decode_ffi_search_result(dynamic raw);
+
+  @protected
   FfiTableAlignment dco_decode_ffi_table_alignment(dynamic raw);
 
   @protected
@@ -179,6 +201,9 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   FfiTokenUsage dco_decode_ffi_token_usage(dynamic raw);
+
+  @protected
+  FfiTokenizerKind dco_decode_ffi_tokenizer_kind(dynamic raw);
 
   @protected
   FfiTurnFrameBatch dco_decode_ffi_turn_frame_batch(dynamic raw);
@@ -215,6 +240,9 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   List<FfiInlineSpan> dco_decode_list_ffi_inline_span(dynamic raw);
+
+  @protected
+  List<FfiLineDiffEntry> dco_decode_list_ffi_line_diff_entry(dynamic raw);
 
   @protected
   List<FfiListItem> dco_decode_list_ffi_list_item(dynamic raw);
@@ -336,6 +364,11 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  FfiSearchRequest sse_decode_box_autoadd_ffi_search_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FfiTokenUsage sse_decode_box_autoadd_ffi_token_usage(
     SseDeserializer deserializer,
   );
@@ -357,6 +390,11 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   FfiApiProtocol sse_decode_ffi_api_protocol(SseDeserializer deserializer);
+
+  @protected
+  FfiArchiveExtractResult sse_decode_ffi_archive_extract_result(
+    SseDeserializer deserializer,
+  );
 
   @protected
   FfiBlockKind sse_decode_ffi_block_kind(SseDeserializer deserializer);
@@ -397,6 +435,11 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiDocPatch sse_decode_ffi_doc_patch(SseDeserializer deserializer);
 
   @protected
+  FfiDocumentResult sse_decode_ffi_document_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FfiFootnoteEntry sse_decode_ffi_footnote_entry(SseDeserializer deserializer);
 
   @protected
@@ -416,6 +459,12 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   FfiInlineSpan sse_decode_ffi_inline_span(SseDeserializer deserializer);
+
+  @protected
+  FfiLineDiffEntry sse_decode_ffi_line_diff_entry(SseDeserializer deserializer);
+
+  @protected
+  FfiLineDiffKind sse_decode_ffi_line_diff_kind(SseDeserializer deserializer);
 
   @protected
   FfiListItem sse_decode_ffi_list_item(SseDeserializer deserializer);
@@ -455,6 +504,12 @@ abstract class PhaseCoreApiApiImplPlatform
   FfiRenderBlock sse_decode_ffi_render_block(SseDeserializer deserializer);
 
   @protected
+  FfiSearchRequest sse_decode_ffi_search_request(SseDeserializer deserializer);
+
+  @protected
+  FfiSearchResult sse_decode_ffi_search_result(SseDeserializer deserializer);
+
+  @protected
   FfiTableAlignment sse_decode_ffi_table_alignment(
     SseDeserializer deserializer,
   );
@@ -467,6 +522,9 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   FfiTokenUsage sse_decode_ffi_token_usage(SseDeserializer deserializer);
+
+  @protected
+  FfiTokenizerKind sse_decode_ffi_tokenizer_kind(SseDeserializer deserializer);
 
   @protected
   FfiTurnFrameBatch sse_decode_ffi_turn_frame_batch(
@@ -513,6 +571,11 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   List<FfiInlineSpan> sse_decode_list_ffi_inline_span(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FfiLineDiffEntry> sse_decode_list_ffi_line_diff_entry(
     SseDeserializer deserializer,
   );
 
@@ -664,6 +727,12 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  void sse_encode_box_autoadd_ffi_search_request(
+    FfiSearchRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_ffi_token_usage(
     FfiTokenUsage self,
     SseSerializer serializer,
@@ -690,6 +759,12 @@ abstract class PhaseCoreApiApiImplPlatform
   @protected
   void sse_encode_ffi_api_protocol(
     FfiApiProtocol self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_archive_extract_result(
+    FfiArchiveExtractResult self,
     SseSerializer serializer,
   );
 
@@ -745,6 +820,12 @@ abstract class PhaseCoreApiApiImplPlatform
   void sse_encode_ffi_doc_patch(FfiDocPatch self, SseSerializer serializer);
 
   @protected
+  void sse_encode_ffi_document_result(
+    FfiDocumentResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_ffi_footnote_entry(
     FfiFootnoteEntry self,
     SseSerializer serializer,
@@ -776,6 +857,18 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   void sse_encode_ffi_inline_span(FfiInlineSpan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_line_diff_entry(
+    FfiLineDiffEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_line_diff_kind(
+    FfiLineDiffKind self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_ffi_list_item(FfiListItem self, SseSerializer serializer);
@@ -823,6 +916,18 @@ abstract class PhaseCoreApiApiImplPlatform
   );
 
   @protected
+  void sse_encode_ffi_search_request(
+    FfiSearchRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_search_result(
+    FfiSearchResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_ffi_table_alignment(
     FfiTableAlignment self,
     SseSerializer serializer,
@@ -836,6 +941,12 @@ abstract class PhaseCoreApiApiImplPlatform
 
   @protected
   void sse_encode_ffi_token_usage(FfiTokenUsage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_tokenizer_kind(
+    FfiTokenizerKind self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_ffi_turn_frame_batch(
@@ -897,6 +1008,12 @@ abstract class PhaseCoreApiApiImplPlatform
   @protected
   void sse_encode_list_ffi_inline_span(
     List<FfiInlineSpan> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ffi_line_diff_entry(
+    List<FfiLineDiffEntry> self,
     SseSerializer serializer,
   );
 

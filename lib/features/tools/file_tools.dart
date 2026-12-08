@@ -4,7 +4,6 @@ import '../workspace/workspace_file_access.dart';
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 
@@ -436,8 +435,10 @@ Future<ToolOutcome> _readDocumentFile(
   final path = file.path;
   final DocumentText extracted;
   try {
-    extracted = await Isolate.run(
-      () => const DocumentExtractor().extract(path: path, extension: extension),
+    // Rust phase-tools runs extraction off the Dart UI isolate via Tokio spawn_blocking.
+    extracted = await const DocumentExtractor().extract(
+      path: path,
+      extension: extension,
     );
   } on DocumentExtractionException catch (error) {
     return ToolOutcome.failure(

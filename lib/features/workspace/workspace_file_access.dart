@@ -338,6 +338,63 @@ String resolveToolExecutionPath(WorkspaceSnapshot binding, String path) {
   return normalized;
 }
 
+/// Resolves a local workspace tool path to its actual host filesystem path for
+/// direct Rust `phase-tools` operations (respecting storage mounts, `/skills`,
+/// workspace root, and optional Ubuntu rootfs without spawning PRoot).
+Future<String> resolveLocalToolHostPath(
+  WorkspaceSnapshot binding,
+  String path, {
+  String? skillsRoot,
+  bool mustExist = true,
+}) async {
+  final guest = resolveToolExecutionPath(binding, path);
+  final mount = _matchStorageMount(binding.effectiveStorageMounts, guest);
+  if (mount != null) {
+    return _mountedStoragePath(
+      mount,
+      guest,
+      mustExist: mustExist,
+      write: false,
+    );
+  }
+  final rootfs = binding.environmentRoot;
+  if (rootfs == null) {
+    if (skillsRoot != null &&
+        (guest == '/skills' || guest.startsWith('/skills/'))) {
+      final relative = guest == '/skills'
+          ? '.'
+          : p.posix.relative(guest, from: '/skills');
+      return workspacePath(skillsRoot, relative, mustExist: mustExist);
+    }
+    if (!p.posix.isWithin(binding.defaultExecutionRoot, guest) &&
+        guest != binding.defaultExecutionRoot) {
+      throw const WorkspaceFailure(
+        'environmentMissing',
+        '当前环境未就绪，不能访问工作区或已挂载目录以外的路径',
+      );
+    }
+    return workspacePath(
+      binding.rootPath,
+      p.posix.relative(guest, from: binding.defaultExecutionRoot),
+      mustExist: mustExist,
+    );
+  }
+  if (p.posix.isWithin(binding.defaultExecutionRoot, guest) ||
+      guest == binding.defaultExecutionRoot) {
+    return workspacePath(
+      binding.rootPath,
+      p.posix.relative(guest, from: binding.defaultExecutionRoot),
+      mustExist: mustExist,
+    );
+  }
+  final relative = guest.replaceFirst(RegExp(r'^/+'), '');
+  return workspacePath(
+    rootfs,
+    relative.isEmpty ? '.' : relative,
+    mustExist: mustExist,
+  );
+}
+
 StorageMount? _matchStorageMount(List<StorageMount> mounts, String guestPath) {
   StorageMount? best;
   for (final mount in mounts) {

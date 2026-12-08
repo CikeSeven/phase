@@ -3,9 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:syncfusion_flutter_pdf/pdf.dart';
-
 import '../../../core/error/failure.dart';
+import '../../../core/native/phase_tools_client.dart';
 import '../../models/web_search_result.dart';
 import 'web_page_text.dart';
 import 'web_request_scope.dart';
@@ -62,36 +61,26 @@ class WebFetchClient {
         if (truncated) {
           throw const WebFailure('responseTooLarge', 'PDF 超过读取上限，请使用较小的文档');
         }
-        final document = PdfDocument(inputBytes: raw);
         try {
-          if (document.pages.count > 100) {
+          scope.check();
+          final extracted = await PhaseToolsClient.extractDocument(
+            extension: 'pdf',
+            bytes: raw,
+            maxCharacters: maxCharacters,
+            maxPdfPages: 100,
+          );
+          scope.check();
+          content = extracted.text;
+          truncated = extracted.truncated;
+        } on RustToolException catch (err) {
+          if (err.code == 'tooManyPages') {
             throw const WebFailure('responseTooLarge', 'PDF 超过 100 页，请读取较小的文档');
           }
-          final text = StringBuffer();
-          final extractor = PdfTextExtractor(document);
-          for (var page = 0; page < document.pages.count; page++) {
-            scope.check();
-            final pageText = extractor.extractText(
-              startPageIndex: page,
-              endPageIndex: page,
-            );
-            final remaining = maxCharacters - text.length;
-            text.write(clipWebText(pageText, remaining));
-            if (pageText.length > remaining || text.length == maxCharacters) {
-              truncated |=
-                  pageText.length > remaining ||
-                  page < document.pages.count - 1;
-              break;
-            }
-            if (page < document.pages.count - 1 &&
-                text.length < maxCharacters) {
-              text.write('\n');
-            }
+          if (err.code == 'empty') {
+            content = '';
+          } else {
+            throw WebFailure('invalidResponse', err.message);
           }
-          content = text.toString();
-          title = document.documentInformation.title;
-        } finally {
-          document.dispose();
         }
       } else {
         if (!(mime.startsWith('text/') ||

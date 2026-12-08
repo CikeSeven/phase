@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
+import '../../../core/native/phase_core.dart';
+import '../../../core/native/phase_tools_client.dart';
 import '../../../data/models/workspace.dart';
 import '../tools/tool.dart';
 import '../tools/tool_output_limits.dart';
@@ -47,6 +49,9 @@ class WorkspaceSearch {
     RunCancellation cancellation,
   ) async {
     cancellation.throwIfCancelled();
+    if (!binding.isRemote && PhaseCore.isInitialized) {
+      return _runLocalRust(request, cancellation);
+    }
     if (binding.isRemote) {
       if (ssh == null || binding.sshProfile == null) {
         throw const WorkspaceFailure('environmentMissing', '当前 SSH 搜索环境未就绪');
@@ -173,6 +178,51 @@ class WorkspaceSearch {
       );
     }
     return output.render();
+  }
+
+  /// Native Rust local workspace search (`ignore` + `grep-searcher` + `globset`),
+  /// eliminating PRoot ptrace overhead and working even without Ubuntu installed.
+  Future<String> _runLocalRust(
+    WorkspaceSearchRequest request,
+    RunCancellation cancellation,
+  ) async {
+    if (utf8.encode(request.pattern).length +
+            utf8.encode(request.glob ?? '').length >
+        120 * 1024) {
+      throw const WorkspaceFailure(
+        'invalidArguments',
+        '搜索参数过长，请缩短 pattern 或 glob',
+      );
+    }
+    final hostPath = await resolveLocalToolHostPath(
+      binding,
+      request.path,
+      mustExist: false,
+    );
+    cancellation.throwIfCancelled();
+    try {
+      final result = await PhaseToolsClient.workspaceSearch(
+        rootDir: hostPath,
+        findFiles: request.findFiles,
+        pattern: request.pattern,
+        glob: request.glob,
+        ignoreCase: request.ignoreCase,
+        literal: request.literal,
+        contextLines: request.contextLines,
+        limit: request.limit,
+        maxBytes: ToolOutputLimits.maxBytes,
+        maxLineChars: ToolOutputLimits.grepLineCharacters,
+        cancelFuture: cancellation.whenCancelled,
+      );
+      cancellation.throwIfCancelled();
+      return result;
+    } on RustToolException catch (err) {
+      if (err.code == 'cancelled') {
+        cancellation.throwIfCancelled();
+        throw ToolCancelled();
+      }
+      throw WorkspaceFailure(err.code, err.message);
+    }
   }
 
   String _command(WorkspaceSearchRequest request, String path) {

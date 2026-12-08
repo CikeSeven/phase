@@ -10,7 +10,6 @@ import 'package:phase/data/models/attachment.dart';
 import 'package:phase/features/tools/file_text.dart';
 import 'package:phase/features/tools/file_tools.dart';
 import 'package:phase/features/tools/tool.dart';
-import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 void main() {
   late Directory root;
@@ -376,13 +375,35 @@ void main() {
   });
 
   test('read_file extracts PDF and DOCX text with pagination and reports invalid documents', () async {
-    final pdfDoc = PdfDocument();
-    pdfDoc.pages.add().graphics.drawString(
-      'Hello PDF via read_file',
-      PdfStandardFont(PdfFontFamily.helvetica, 14),
-    );
-    await workspaceFile('report.pdf').writeAsBytes(pdfDoc.saveSync());
-    pdfDoc.dispose();
+    const stream = 'BT /F1 14 Tf 50 700 Td (Hello PDF via read_file) Tj ET';
+    final objects = <String>[
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] '
+          '/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+      '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+      '5 0 obj\n<< /Length ${stream.length} >>\nstream\n$stream\nendstream\nendobj\n',
+    ];
+    final pdfBuf = StringBuffer('%PDF-1.4\n');
+    final offsets = <int>[0];
+    for (final obj in objects) {
+      offsets.add(pdfBuf.length);
+      pdfBuf.write(obj);
+    }
+    final xrefPos = pdfBuf.length;
+    pdfBuf.writeln('xref');
+    pdfBuf.writeln('0 ${objects.length + 1}');
+    pdfBuf.writeln('0000000000 65535 f ');
+    for (var i = 1; i < offsets.length; i++) {
+      pdfBuf.writeln('${offsets[i].toString().padLeft(10, '0')} 00000 n ');
+    }
+    pdfBuf.writeln('trailer');
+    pdfBuf.writeln('<< /Size ${objects.length + 1} /Root 1 0 R >>');
+    pdfBuf.writeln('startxref');
+    pdfBuf.writeln('$xrefPos');
+    pdfBuf.writeln('%%EOF');
+    await workspaceFile('report.pdf')
+        .writeAsBytes(utf8.encode(pdfBuf.toString()));
 
     final pdfResult = await read('report.pdf');
     expect(pdfResult.ok, isTrue);

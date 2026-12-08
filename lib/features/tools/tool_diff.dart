@@ -1,5 +1,9 @@
 import 'dart:typed_data';
 
+import '../../core/native/api/tools_api.dart' as frb_tools;
+import '../../core/native/phase_core.dart';
+import '../../core/native/phase_tools_client.dart';
+
 enum ToolDiffKind { context, added, removed, separator }
 
 class ToolDiffLine {
@@ -41,7 +45,24 @@ List<String> _lines(String text) {
   ];
 }
 
+/// Delegates line diffing to Rust `imara-diff` (Histogram algorithm, zero 500x500 matrix cap)
+/// whenever [PhaseCore] is initialized, keeping a compact Dart fallback for isolated tests.
 List<ToolDiffLine> _diff(String before, String after) {
+  if (PhaseCore.isInitialized) {
+    final entries = PhaseToolsClient.lineDiffSync(before, after);
+    return [
+      for (final e in entries)
+        ToolDiffLine(switch (e.kind) {
+          frb_tools.FfiLineDiffKind.context => ToolDiffKind.context,
+          frb_tools.FfiLineDiffKind.added => ToolDiffKind.added,
+          frb_tools.FfiLineDiffKind.removed => ToolDiffKind.removed,
+        }, e.text),
+    ];
+  }
+  return _dartFallbackDiff(before, after);
+}
+
+List<ToolDiffLine> _dartFallbackDiff(String before, String after) {
   final oldLines = _lines(before);
   final newLines = _lines(after);
   var start = 0;
@@ -64,7 +85,6 @@ List<ToolDiffLine> _diff(String before, String after) {
   ];
   final oldCount = oldEnd - start;
   final newCount = newEnd - start;
-  // 限制比较矩阵；大段替换保留完整删除/新增内容，避免阻塞聊天渲染。
   if ((oldCount + 1) * (newCount + 1) > 250000) {
     result.addAll([
       for (var i = start; i < oldEnd; i++)

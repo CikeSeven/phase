@@ -19,7 +19,6 @@ tokio = { version = "1.47", features = ["rt-multi-thread", "net", "time", "sync"
 tokio-util = { version = "0.7", features = ["rt"] }
 futures-util = "0.3"
 zeroize = { version = "1.8", features = ["derive"] }
-thiserror = "2.0"
 lru = "0.16"
 imara-diff = "0.2"
 
