@@ -91,4 +91,7 @@ class ControlledProcess implements LinuxProcess {
   Future<void> cancel() async {
     complete(cancelled: true);
   }
+
+  @override
+  Future<void> resize(int rows, int columns) async {}
 }

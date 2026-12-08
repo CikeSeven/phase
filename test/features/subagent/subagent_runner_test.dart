@@ -986,6 +986,61 @@ void main() {
       await execution.endRun('unrelated-host');
       await execution.endRun('parent-host');
     });
+
+    test('H4 + M8: 同步重入锁在首个 await 前拦截并发调用，且不完整流式响应返回失败而非伪装成功', () async {
+      final seeded = await seedParentRun(
+        enabledTools: const {'read_file'},
+        toolPolicies: const {'read_file': ToolPolicy.allow},
+      );
+      final incompleteProvider = _ScriptedAiProvider(
+        (_, _) => Stream<ChatChunk>.fromIterable(const [
+          TextDelta(partId: 't1', text: '部分输出但无结束标记'),
+        ]),
+      );
+      final runner = SubAgentRunner(
+        parentRun: seeded.parentRun,
+        parentSelection: mainSelection,
+        parentTools: () => [_FakeTool('read_file')],
+        parentCurrentPolicy: (_) async => ToolPolicy.allow,
+        execution: execution,
+        runs: runRepo,
+        calls: callRepo,
+        requests: requestRepo,
+        settings: settings,
+        profiles: profileRepo,
+        keys: keyStorage,
+        buildProvider: (_, _) => incompleteProvider,
+        modelCatalog: const ModelCatalog(providers: {}),
+      );
+
+      // 同步连续两次调用 run()（中间无 await）：第二次必须在首个 await 前立即被锁拒绝。
+      final first = runner.run(
+        request: const SubAgentTaskRequest(
+          description: '首次任务',
+          task: '检查',
+          profile: SubAgentProfile.explore,
+        ),
+        parentContext: seeded.parentCtx,
+        parentCancellation: RunCancellation(),
+      );
+      await expectLater(
+        () => runner.run(
+          request: const SubAgentTaskRequest(
+            description: '同步竞态重入',
+            task: '不应放行',
+            profile: SubAgentProfile.explore,
+          ),
+          parentContext: seeded.parentCtx,
+          parentCancellation: RunCancellation(),
+        ),
+        throwsA(isA<OperationFailure>()),
+      );
+
+      // 首次运行因流式响应缺少 ResponseEnd(complete: true)，必须收口为 failed。
+      final firstRes = await first;
+      expect(firstRes.status, 'failed');
+      expect(firstRes.error, isNotEmpty);
+    });
   });
 
   group('摘要与标题模型路由（summaryAndTitle）', () {

@@ -93,8 +93,11 @@ void main() {
       expect(find.text('待修复'), findsOneWidget);
       await _dragUntilTappable(tester, find.text('核心工具'));
       expect(find.text('核心工具'), findsOneWidget);
+      await _dragUntilTappable(tester, find.text('Python'));
       expect(find.text('Python'), findsOneWidget);
+      await _dragUntilTappable(tester, find.text('Node.js'));
       expect(find.text('Node.js'), findsOneWidget);
+      await _dragUntilTappable(tester, find.text('Git 与搜索工具'));
       expect(find.text('Git 与搜索工具'), findsOneWidget);
       expect(find.text('git version 2.43.0'), findsOneWidget);
       expect(find.byType(AppLinearProgressIndicator), findsNothing);

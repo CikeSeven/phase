@@ -182,4 +182,7 @@ class LocalProcess implements LinuxProcess {
       escalation.cancel();
     }
   }
+
+  @override
+  Future<void> resize(int rows, int columns) async {}
 }

@@ -57,6 +57,9 @@ class UbuntuFilesystemLayoutTest {
                 bindMounts = emptyList(),
                 useRootChroot = false,
                 enableAndroidBridge = false,
+                usePty = false,
+                ptyRows = 24,
+                ptyColumns = 80,
             )
             val args = LinuxProcessHost.commandArguments(File("/libs"), File("/receipt"), File(spec.rootfs), spec)
             assertEquals(listOf("-b", "/dev", "-b", "/proc", "-w", cwd), args.subList(args.indexOf("-b"), args.indexOf("/usr/bin/env")))

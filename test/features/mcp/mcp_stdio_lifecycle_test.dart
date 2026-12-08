@@ -243,4 +243,7 @@ class _Process implements LinuxProcess {
 
   @override
   Future<void> closeInput() async {}
+
+  @override
+  Future<void> resize(int rows, int columns) async {}
 }

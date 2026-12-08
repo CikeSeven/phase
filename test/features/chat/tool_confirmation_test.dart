@@ -168,7 +168,7 @@ void main() {
     );
 
     expect(find.text('HTTP 请求'), findsOneWidget);
-    expect(parameterText(tester, 'url'), 'https://example.com/a?b=1');
+    expect(parameterText(tester, 'url'), 'https://example.com/a?…');
     expect(parameterText(tester, 'method'), 'POST');
     expect(parameterText(tester, 'headers'), contains('"X-Trace": "abc"'));
     expect(parameterText(tester, 'body'), '{"q":1}');

@@ -355,7 +355,7 @@ void main() {
     test('通用详情面板对内置工具过滤 description，对 MCP 保留原样', () {
       final builtIn = ToolCallDisplay.fromRecord(
         record(
-          toolName: 'task_stop',
+          toolName: 'custom_builtin_tool',
           arguments: {'taskId': 't-1', 'description': '停止本地开发服务器'},
           result: '{}',
         ),

@@ -168,7 +168,10 @@ void main() {
       cwd: '/sessions/a',
       environment: {},
     );
-    expect((spec.encode() as List), hasLength(13));
+    expect((spec.encode() as List), hasLength(16));
+    expect(spec.usePty, isFalse);
+    expect(spec.ptyRows, 24);
+    expect(spec.ptyColumns, 80);
     expect(LinuxProcessSpec.decode(spec.encode()), spec);
     expect(spec.toString(), isNot(contains('workspace:')));
   });
