@@ -43,6 +43,7 @@ import 'package:phase/features/execution/execution_controller.dart';
 import 'package:phase/features/subagent/delegate_task_tool.dart';
 import 'package:phase/features/subagent/subagent_definition.dart';
 import 'package:phase/features/subagent/subagent_live_tracker.dart';
+import 'package:phase/features/tools/subagent_tool_presentation.dart';
 import 'package:phase/features/subagent/subagent_runner.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/providers/ai_provider.dart';
@@ -535,6 +536,33 @@ void main() {
       expect(result.steps.length, 1);
       expect(readTool.calls.length, 1);
       expect(writeTool.calls, isEmpty);
+      expect(result.usage?['requestCount'], 2);
+      expect(result.usage?['inputTokens'], 180);
+      expect(result.usage?['outputTokens'], 80);
+      expect(result.usage?['totalTokens'], 260);
+
+      // 端到端契约校验：回执 JSON 交由卡片视图模型解析后请求次数与 token 汇总一致。
+      final receiptRecord = ToolCallRecord(
+        id: seeded.parentCtx.toolCallId,
+        runId: seeded.parentRun.id,
+        assistantMessageId: 'msg-parent',
+        toolName: 'delegate_task',
+        arguments: const {
+          'description': '检查依赖配置',
+          'profile': 'explore',
+          'task': '读取 pubspec.yaml 并总结结构',
+        },
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: jsonEncode(result.toReceiptJson()),
+        createdAt: DateTime(2026, 12, 8, 12),
+      );
+      final cardVm = SubAgentCardViewModel.fromRecord(receiptRecord);
+      expect(cardVm.usage?.requestCount, 2);
+      expect(cardVm.usage?.inputTokens, 180);
+      expect(cardVm.usage?.outputTokens, 80);
+      expect(cardVm.usage?.totalTokens, 260);
 
       // 校验持久化子运行与 subagent 请求记录，以及主会话消息零污染。
       final children = await runRepo.listChildren(seeded.parentRun.id);

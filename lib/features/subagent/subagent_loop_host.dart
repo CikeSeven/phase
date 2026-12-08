@@ -130,6 +130,7 @@ class SubAgentLoopHost implements AgentLoopHost {
   final List<String> collectedArtifacts = [];
 
   int _turns = 0;
+  int _requestCount = 0;
   int _toolCount = 0;
   int _failedToolCount = 0;
   int _promptTokens = 0;
@@ -147,6 +148,7 @@ class SubAgentLoopHost implements AgentLoopHost {
   bool _lastTurnHadToolCalls = false;
 
   int get turns => _turns;
+  int get requestCount => _requestCount;
   int get toolCount => _toolCount;
   int get failedToolCount => _failedToolCount;
   String get lastAssistantText => _lastAssistantText;
@@ -154,14 +156,16 @@ class SubAgentLoopHost implements AgentLoopHost {
   String? get terminalReason => _terminalReason;
   AgentFinishReason? get loopFinishReason => _loopFinishReason;
 
-  Map<String, dynamic>? get usageSummary => !_hasUsage
+  Map<String, dynamic>? get usageSummary => !_hasUsage && _requestCount == 0
       ? null
       : {
+          'inputTokens': _promptTokens,
           'promptTokens': _promptTokens,
           'outputTokens': _outputTokens,
           if (_cacheReadTokens > 0) 'cacheReadTokens': _cacheReadTokens,
           if (_cacheWriteTokens > 0) 'cacheWriteTokens': _cacheWriteTokens,
           'totalTokens': _totalTokens,
+          'requestCount': _requestCount,
         };
 
   @override
@@ -523,6 +527,7 @@ class SubAgentLoopHost implements AgentLoopHost {
           cancelled: true,
         );
       }
+      _requestCount++;
 
       final request = ChatRequest(
         modelId: selection.model,

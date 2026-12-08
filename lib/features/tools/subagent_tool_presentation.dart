@@ -345,16 +345,24 @@ class SubAgentCardViewModel {
       for (final item in rawSteps)
         if (item is Map) _parseStep(Map<String, dynamic>.from(item)),
     ];
+    final turns = (decoded['turns'] as num? ?? 0).toInt();
     final usageMap = decoded['usage'] is Map
         ? Map<String, dynamic>.from(decoded['usage'] as Map)
         : null;
     final usage = usageMap == null
         ? null
         : SubAgentCardUsage(
-            inputTokens: (usageMap['inputTokens'] as num? ?? 0).toInt(),
+            inputTokens:
+                ((usageMap['inputTokens'] ?? usageMap['promptTokens'])
+                            as num? ??
+                        0)
+                    .toInt(),
             outputTokens: (usageMap['outputTokens'] as num? ?? 0).toInt(),
             totalTokens: (usageMap['totalTokens'] as num? ?? 0).toInt(),
-            requestCount: (usageMap['requestCount'] as num? ?? 0).toInt(),
+            // 兼容旧版未写入 requestCount 的历史回执：缺省时回退展示实际执行轮次。
+            requestCount: usageMap['requestCount'] is num
+                ? (usageMap['requestCount'] as num).toInt()
+                : turns,
           );
     final rawError = (decoded['error'] as String?)?.trim();
     final rawSummary = (decoded['summary'] as String?)?.trim() ?? '';
@@ -373,7 +381,7 @@ class SubAgentCardViewModel {
       statusLabel: subagentStatusLabel(status),
       modelProfileName: (modelMap['profileName'] as String? ?? '').trim(),
       modelId: (modelMap['modelId'] as String? ?? '').trim(),
-      turns: (decoded['turns'] as num? ?? 0).toInt(),
+      turns: turns,
       maxTurns: (decoded['maxTurns'] as num? ?? requestedMax ?? 0).toInt(),
       toolCount: (decoded['toolCount'] as num? ?? steps.length).toInt(),
       failedToolCount: (decoded['failedToolCount'] as num? ?? 0).toInt(),

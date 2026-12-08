@@ -745,7 +745,7 @@ class _SubagentCompletedView extends StatelessWidget {
               ),
             ),
         if (data.summaryArtifactId != null ||
-            (data.usage != null && data.usage!.totalTokens > 0))
+            _formatUsageSummary(data.usage) != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             child: Wrap(
@@ -765,9 +765,9 @@ class _SubagentCompletedView extends StatelessWidget {
                       ),
                     ],
                   ),
-                if (data.usage != null && data.usage!.totalTokens > 0)
+                if (_formatUsageSummary(data.usage) case final usageText?)
                   Text(
-                    '请求 ${data.usage!.requestCount} 次 · ${_formatTokens(data.usage!.totalTokens)} tokens',
+                    usageText,
                     style: QiaoyueTypography.mono(
                       fontSize: 11,
                       height: 15,
@@ -779,6 +779,15 @@ class _SubagentCompletedView extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  static String? _formatUsageSummary(SubAgentCardUsage? usage) {
+    if (usage == null) return null;
+    final parts = <String>[
+      if (usage.requestCount > 0) '请求 ${usage.requestCount} 次',
+      if (usage.totalTokens > 0) '${_formatTokens(usage.totalTokens)} tokens',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
   }
 
   static String _formatTokens(int count) {

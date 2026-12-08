@@ -837,5 +837,55 @@ void main() {
       expect(outerController.offset, lessThan(startOffset - 80));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('兼容旧版缺省 requestCount 的历史回执，回退展示实际轮次且绝不出现请求 0 次', (
+      tester,
+    ) async {
+      final legacyRecord = makeDelegateRecord(
+        id: 'sub-legacy-usage',
+        arguments: const {
+          'description': '核对历史回执用量',
+          'profile': 'explore',
+          'task': '读取历史数据',
+        },
+        result: jsonEncode({
+          'status': 'completed',
+          'profile': 'explore',
+          'description': '核对历史回执用量',
+          'childRunId': 'child-legacy-1',
+          'model': {
+            'profileId': 'p1',
+            'profileName': '轻量服务商',
+            'modelId': 'fast-mini',
+          },
+          'turns': 4,
+          'maxTurns': 0,
+          'toolCount': 3,
+          'failedToolCount': 0,
+          'durationMs': 5100,
+          'summary': '已完成历史回执核对。',
+          'usage': {
+            'promptTokens': 900,
+            'outputTokens': 300,
+            'totalTokens': 1200,
+          },
+          'steps': const [],
+        }),
+      );
+
+      await tester.pumpWidget(
+        buildHarness(
+          child: ToolCard(
+            record: legacyRecord,
+            displayMode: ToolCardDisplayMode.windowPreview,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('请求 4 次 · 1.2k tokens'), findsOneWidget);
+      expect(find.textContaining('请求 0 次'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
