@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
  * Uses `InputManagerGlobal` on Android 14+ and falls back to `InputManager` on older releases.
  */
 internal object InputInjector {
+    private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0
     private const val INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2
 
     private val setDisplayIdMethod by lazy {
@@ -39,7 +40,14 @@ internal object InputInjector {
         Backend(instance, inject)
     }.getOrNull()
 
-    fun inject(event: InputEvent, displayId: Int): Boolean {
+    fun inject(event: InputEvent, displayId: Int): Boolean =
+        injectWithMode(event, displayId, INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH)
+
+    /** 实时预览触控/按键使用非阻塞 ASYNC 注入，避免高刷滑动期间阻塞调用线程。 */
+    fun injectAsync(event: InputEvent, displayId: Int): Boolean =
+        injectWithMode(event, displayId, INJECT_INPUT_EVENT_MODE_ASYNC)
+
+    private fun injectWithMode(event: InputEvent, displayId: Int, mode: Int): Boolean {
         val setter = setDisplayIdMethod
         if (setter != null) {
             setter.invoke(event, displayId)
@@ -47,7 +55,7 @@ internal object InputInjector {
             return false
         }
         val target = backend ?: return false
-        return target.inject.invoke(target.instance, event, INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH) == true
+        return target.inject.invoke(target.instance, event, mode) == true
     }
 
     suspend fun stroke(

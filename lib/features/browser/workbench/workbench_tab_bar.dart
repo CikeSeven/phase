@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
+import '../../execution/virtual_display_preview_controller.dart';
 import '../../workspace/terminal/terminal_backend.dart';
 import '../../workspace/terminal/terminal_session.dart';
 import '../../workspace/terminal/terminal_session_controller.dart';
@@ -221,6 +222,13 @@ class _WorkbenchTabBarState extends State<WorkbenchTabBar>
           child: const Text('终端'),
         ),
         AppMenuItemButton(
+          key: const ValueKey('workbench-new-tab-virtual-display'),
+          style: itemStyle,
+          leadingIcon: Icon(LucideIcons.smartphone, size: 16, color: qy.ink2),
+          onPressed: () => widget.onAddTab(WorkbenchTabKind.virtualDisplay),
+          child: const Text('虚拟屏'),
+        ),
+        AppMenuItemButton(
           key: const ValueKey('workbench-new-tab-sideask'),
           style: itemStyle,
           leadingIcon: Icon(
@@ -389,6 +397,33 @@ class _WorkbenchTabSlot extends StatelessWidget {
       );
     }
 
+    if (tab.kind == WorkbenchTabKind.virtualDisplay) {
+      return Consumer(
+        builder: (context, ref, _) {
+          final summary = ref.watch(
+            virtualDisplayPreviewControllerProvider.select(
+              (s) => (
+                active: s.active,
+                agentControlled: s.agentControlled,
+                title: s.active ? s.displayTitle : '虚拟屏',
+                hasError: s.errorMessage != null && s.errorMessage!.isNotEmpty,
+              ),
+            ),
+          );
+          final status = summary.agentControlled
+              ? WorkbenchTabStatus.acting
+              : (summary.hasError
+                    ? WorkbenchTabStatus.failed
+                    : WorkbenchTabStatus.idle);
+          return _buildChip(
+            status: status,
+            titleOverride: summary.title,
+            isTerminalConnected: summary.active && !summary.agentControlled,
+          );
+        },
+      );
+    }
+
     if (tab.kind == WorkbenchTabKind.sideAsk && tab.sideAskThreadId != null) {
       final threadId = tab.sideAskThreadId!;
       if (streamingSideAskThreadIds != null) {
@@ -453,6 +488,7 @@ class _WorkbenchTabChipState extends State<_WorkbenchTabChip> {
       WorkbenchTabKind.browser => LucideIcons.globe,
       WorkbenchTabKind.files => LucideIcons.folder,
       WorkbenchTabKind.terminal => LucideIcons.terminal,
+      WorkbenchTabKind.virtualDisplay => LucideIcons.smartphone,
       WorkbenchTabKind.sideAsk => LucideIcons.messageCircleQuestionMark,
     };
   }

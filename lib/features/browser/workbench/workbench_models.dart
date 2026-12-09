@@ -4,8 +4,8 @@ import 'package:flutter/painting.dart';
 import '../../tools/tool.dart';
 import '../browser_api.g.dart';
 
-/// 右侧工作台标签类型（对齐设计稿 04 / 05 / 06 / 08，含交互终端）。
-enum WorkbenchTabKind { browser, files, terminal, sideAsk }
+/// 右侧工作台标签类型（浏览器、文件管理、终端、虚拟屏、侧问）。
+enum WorkbenchTabKind { browser, files, terminal, virtualDisplay, sideAsk }
 
 /// 底部标签状态（对齐设计稿 08 左列 4 种状态指示）。
 enum WorkbenchTabStatus { idle, acting, awaitingUser, loading, failed }
@@ -57,6 +57,7 @@ class WorkbenchTab {
     if (trimmed.isNotEmpty) return trimmed;
     if (kind == WorkbenchTabKind.files) return '文件';
     if (kind == WorkbenchTabKind.terminal) return '终端';
+    if (kind == WorkbenchTabKind.virtualDisplay) return '虚拟屏';
     if (kind == WorkbenchTabKind.sideAsk) return '侧问';
     final uri = Uri.tryParse(url.trim());
     if (uri != null && uri.host.isNotEmpty) return uri.host;

@@ -32,7 +32,10 @@ import '../browser/workbench/workbench_controller.dart';
 import '../browser/workbench/workbench_drawer_overlay.dart';
 import '../browser/workbench/workbench_models.dart';
 import '../browser/workbench/workbench_panel.dart';
+import '../execution/execution_api.g.dart';
 import '../execution/execution_controller.dart';
+import '../execution/execution_setup_controller.dart';
+import '../execution/virtual_display_preview_controller.dart';
 import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
 import '../tasks/command_task_controller.dart';
@@ -111,6 +114,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _drawerPushBack = ChatDrawerPushBackController();
   late final WorkbenchDrawerController _workbenchDrawer =
       WorkbenchDrawerController(onChanged: _onWorkbenchChanged);
+  StreamSubscription<void>? _virtualDisplayReturnSub;
   int _editRevision = 0;
   bool _drawerHasOpenedOnce = false;
   bool _drawerAnimateNextOpen = false;
@@ -120,6 +124,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   void initState() {
     super.initState();
     _selectionController.addListener(_onSelectionChanged);
+    _virtualDisplayReturnSub = ref
+        .read(virtualDisplayPreviewControllerProvider.notifier)
+        .returnToWorkbenchStream()
+        .listen((_) {
+          if (!mounted) return;
+          _openWorkbench(kind: WorkbenchTabKind.virtualDisplay);
+        });
   }
 
   void _syncSelectionState() {
@@ -162,6 +173,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   @override
   void dispose() {
+    unawaited(_virtualDisplayReturnSub?.cancel());
+    _virtualDisplayReturnSub = null;
     _selectionController.removeListener(_onSelectionChanged);
     _selectionController.dispose();
     _composerExtent.dispose();
@@ -200,17 +213,54 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _scaffoldKey.currentState?.openDrawer();
   }
 
-  void _openWorkbench({String? tabId}) {
+  void _openWorkbench({String? tabId, WorkbenchTabKind? kind}) {
     if (_drawerOpen.value) _scaffoldKey.currentState?.closeDrawer();
     final ownerId =
         ref.read(activeConversationProvider).conversationId ??
         draftWorkbenchOwnerId;
-    if (tabId != null && tabId.isNotEmpty) {
+    if (kind == WorkbenchTabKind.virtualDisplay) {
+      unawaited(
+        ref
+            .read(workbenchControllerProvider.notifier)
+            .focusOrOpenVirtualDisplayTab(ownerId),
+      );
+    } else if (tabId != null && tabId.isNotEmpty) {
       ref
           .read(workbenchControllerProvider.notifier)
           .focusAgentBrowserTab(ownerId, preferredTabId: tabId);
     }
     _workbenchDrawer.open();
+  }
+
+  Future<void> _floatVirtualDisplay() async {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final reply = await ref
+        .read(virtualDisplayPreviewControllerProvider.notifier)
+        .enterFloating(darkTheme: dark);
+    if (!mounted || reply.ok) return;
+    if (reply.errorCode == 'overlayPermissionRequired') {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(reply.message ?? '需要悬浮窗权限才能开启悬浮虚拟屏窗口'),
+            action: SnackBarAction(
+              label: '去授权',
+              onPressed: () => unawaited(
+                ref
+                    .read(executionSetupApiProvider)
+                    .openPermissionSettings(PermissionScreen.overlay),
+              ),
+            ),
+          ),
+        );
+      return;
+    }
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        buildAppSnackBar(content: Text(reply.message ?? '当前没有可悬浮的活跃虚拟屏')),
+      );
   }
 
   void _syncDrawerGuards() {
@@ -431,7 +481,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       ]),
       child: AppBackground(
         child: WorkbenchHostScope(
-          onOpenWorkbench: _openWorkbench,
+          onOpenWorkbench: ({tabId}) => _openWorkbench(tabId: tabId),
+          onOpenVirtualDisplay: () =>
+              _openWorkbench(kind: WorkbenchTabKind.virtualDisplay),
+          onFloatVirtualDisplay: () => unawaited(_floatVirtualDisplay()),
           child: ChatDrawerPushBackScope(
             controller: _drawerPushBack,
             child: Stack(
@@ -817,6 +870,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       conversationTitle: conversationTitle,
                       workspaceId: workspaceId,
                       workingDirectory: customWorkingDir,
+                      drawerOpenListenable: _workbenchDrawer.isOpenListenable,
                       settledListenable: _workbenchDrawer.isSettledListenable,
                       onNestedBackChanged:
                           _workbenchDrawer.setNestedBackBlocked,
@@ -1415,14 +1469,21 @@ class _WorkbenchTopBarButton extends ConsumerWidget {
             ),
       ),
     );
+    final virtualDisplayActing = ref.watch(
+      virtualDisplayPreviewControllerProvider.select(
+        (s) => s.active && s.agentControlled,
+      ),
+    );
     final awaiting = status.awaiting || externalAwaiting;
-    final active = status.acting || sideAskStreaming;
+    final active = status.acting || sideAskStreaming || virtualDisplayActing;
     final showBadge = active || awaiting;
     final label = awaiting
         ? '工作台，等你操作'
         : (status.acting
               ? '工作台，相月操作中'
-              : (sideAskStreaming ? '工作台，侧问生成中' : '工作台'));
+              : (virtualDisplayActing
+                    ? '工作台，相月正在操作虚拟屏'
+                    : (sideAskStreaming ? '工作台，侧问生成中' : '工作台')));
 
     return Semantics(
       button: true,

@@ -14,6 +14,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../chat/chat_controller.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/task_activity.dart';
+import '../../execution/virtual_display_preview_controller.dart';
 import '../browser_clear_data_sheet.dart';
 import 'side_ask/workbench_side_ask_view.dart';
 import 'workbench_browser_view.dart';
@@ -22,25 +23,40 @@ import 'workbench_launcher_view.dart';
 import 'workbench_models.dart';
 import 'workbench_tab_bar.dart';
 import 'workbench_terminal_view.dart';
+import 'workbench_virtual_display_view.dart';
 import 'workbench_workspace_files_view.dart';
 
-/// 向消息区浏览器工具卡片暴露「在工作台查看」入口的轻量上下文作用域。
+/// 向消息区浏览器与虚拟屏工具卡片暴露「在工作台查看 / 悬浮预览」入口的轻量上下文作用域。
 class WorkbenchHostScope extends InheritedWidget {
   const WorkbenchHostScope({
     required this.onOpenWorkbench,
+    this.onOpenVirtualDisplay,
+    this.onFloatVirtualDisplay,
     required super.child,
     super.key,
   });
 
   final void Function({String? tabId}) onOpenWorkbench;
+  final VoidCallback? onOpenVirtualDisplay;
+  final VoidCallback? onFloatVirtualDisplay;
 
   static void Function({String? tabId})? openOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<WorkbenchHostScope>()
       ?.onOpenWorkbench;
 
+  static VoidCallback? openVirtualDisplayOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<WorkbenchHostScope>()
+      ?.onOpenVirtualDisplay;
+
+  static VoidCallback? floatVirtualDisplayOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<WorkbenchHostScope>()
+      ?.onFloatVirtualDisplay;
+
   @override
   bool updateShouldNotify(WorkbenchHostScope oldWidget) =>
-      oldWidget.onOpenWorkbench != onOpenWorkbench;
+      oldWidget.onOpenWorkbench != onOpenWorkbench ||
+      oldWidget.onOpenVirtualDisplay != onOpenVirtualDisplay ||
+      oldWidget.onFloatVirtualDisplay != onFloatVirtualDisplay;
 }
 
 /// 右侧工作台主面板：承载浏览器、当前会话工作区文件管理与侧问多标签视图，
@@ -53,6 +69,8 @@ class WorkbenchPanel extends ConsumerStatefulWidget {
     this.workspaceId,
     this.workingDirectory,
     this.viewportBuilder,
+    this.virtualDisplayViewportBuilder,
+    this.drawerOpenListenable,
     this.settledListenable,
     this.onNestedBackChanged,
     super.key,
@@ -64,6 +82,10 @@ class WorkbenchPanel extends ConsumerStatefulWidget {
   final String? workspaceId;
   final String? workingDirectory;
   final WorkbenchBrowserViewportBuilder? viewportBuilder;
+  final WorkbenchVirtualDisplayViewportBuilder? virtualDisplayViewportBuilder;
+
+  /// 外层抽屉开关状态通知，用于控制虚拟屏零拷贝纹理仅在工作台展开时消费帧。
+  final ValueListenable<bool>? drawerOpenListenable;
 
   /// 外层滑出容器的落稳通知；非空时延后原生标签同步至滑入动画结束后执行，避免动画中途抢占主线程。
   final ValueListenable<bool>? settledListenable;
@@ -313,29 +335,60 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
                   child: SafeArea(
                     bottom: false,
                     child: activeTab == null
-                        ? WorkbenchHomeView(
-                            conversationTitle: widget.conversationTitle,
-                            onCollapse: widget.onCollapse,
-                            onOpenBrowser: () =>
-                                unawaited(_openBrowserFromHome(controller)),
-                            onOpenFiles: () => unawaited(
-                              controller.openFromLauncher(
-                                widget.ownerId,
-                                WorkbenchTabKind.files,
-                              ),
-                            ),
-                            onOpenTerminal: () => unawaited(
-                              controller.openFromLauncher(
-                                widget.ownerId,
-                                WorkbenchTabKind.terminal,
-                              ),
-                            ),
-                            onOpenSideAsk: () => unawaited(
-                              controller.openFromLauncher(
-                                widget.ownerId,
-                                WorkbenchTabKind.sideAsk,
-                              ),
-                            ),
+                        ? Consumer(
+                            builder: (context, ref, _) {
+                              final vdSummary = ref.watch(
+                                virtualDisplayPreviewControllerProvider.select(
+                                  (s) => (
+                                    active: s.active,
+                                    isFloating: s.isFloating,
+                                    agentControlled: s.agentControlled,
+                                    title: s.displayTitle,
+                                    available: s.available,
+                                  ),
+                                ),
+                              );
+                              final vdSubtitle = vdSummary.active
+                                  ? (vdSummary.isFloating
+                                        ? '悬浮窗实时预览中 · ${vdSummary.title}'
+                                        : (vdSummary.agentControlled
+                                              ? '相月正在操作 · ${vdSummary.title}'
+                                              : '正在运行 · ${vdSummary.title}'))
+                                  : (vdSummary.available
+                                        ? '独立虚拟屏实时预览，可转为悬浮窗口'
+                                        : '需在「执行与权限」中启用 Root 或 Shizuku');
+                              return WorkbenchHomeView(
+                                conversationTitle: widget.conversationTitle,
+                                virtualDisplaySubtitle: vdSubtitle,
+                                onCollapse: widget.onCollapse,
+                                onOpenBrowser: () =>
+                                    unawaited(_openBrowserFromHome(controller)),
+                                onOpenFiles: () => unawaited(
+                                  controller.openFromLauncher(
+                                    widget.ownerId,
+                                    WorkbenchTabKind.files,
+                                  ),
+                                ),
+                                onOpenTerminal: () => unawaited(
+                                  controller.openFromLauncher(
+                                    widget.ownerId,
+                                    WorkbenchTabKind.terminal,
+                                  ),
+                                ),
+                                onOpenVirtualDisplay: () => unawaited(
+                                  controller.openFromLauncher(
+                                    widget.ownerId,
+                                    WorkbenchTabKind.virtualDisplay,
+                                  ),
+                                ),
+                                onOpenSideAsk: () => unawaited(
+                                  controller.openFromLauncher(
+                                    widget.ownerId,
+                                    WorkbenchTabKind.sideAsk,
+                                  ),
+                                ),
+                              );
+                            },
                           )
                         : _buildTabContent(
                             activeTab,
@@ -413,6 +466,13 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
               replaceBlankTabId: tab.id,
             ),
           ),
+          onOpenVirtualDisplay: () => unawaited(
+            controller.openFromLauncher(
+              widget.ownerId,
+              WorkbenchTabKind.virtualDisplay,
+              replaceBlankTabId: tab.id,
+            ),
+          ),
           onOpenSideAsk: () => unawaited(
             controller.openFromLauncher(
               widget.ownerId,
@@ -441,6 +501,14 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
           onNewTerminalTab: () => unawaited(
             controller.addTab(widget.ownerId, WorkbenchTabKind.terminal),
           ),
+        );
+      case WorkbenchTabKind.virtualDisplay:
+        return WorkbenchVirtualDisplayView(
+          key: ValueKey('workbench-virtual-display-view-${tab.id}'),
+          ownerId: widget.ownerId,
+          visibleListenable: widget.drawerOpenListenable,
+          viewportBuilder: widget.virtualDisplayViewportBuilder,
+          onCollapse: widget.onCollapse,
         );
       case WorkbenchTabKind.sideAsk:
         return WorkbenchSideAskView(

@@ -49,7 +49,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val shizuku = ShizukuDeviceHost(context, ::stopFromSystem)
     val rootDisplay = ShizukuDeviceHost(context, ::stopFromSystem, rootBacked = true)
-    private val applications = ApplicationCatalog(context)
+    internal val applications = ApplicationCatalog(context)
     private val appLabelCache = mutableMapOf<String, String>()
     val setup = ExecutionSetup(context, applications)
     private val sessions = mutableMapOf<String, ExecutionSession>()
@@ -68,7 +68,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     private var launching = false
     private var overlaySuppressed = false
     private var openAppJob: Job? = null
-    private val overlayPermissions = OverlayPermissionManager(context)
+    internal val overlayPermissions = OverlayPermissionManager(context)
     private val overlayHost = OverlayHost(
         context = context,
         permissions = overlayPermissions,
@@ -806,7 +806,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
      * 3. 若 140ms 后仍未进入前台（如国产 ROM 拦截后台弹出）且 Root/Shizuku 可用，走特权 `am start` 补救；
      * 4. 若无特权通道仍被系统拦截，保留悬浮卡并给 Toast 提示，避免无响应。
      */
-    private fun openPhaseApp() {
+    internal fun openPhaseApp() {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
             addCategory(Intent.CATEGORY_LAUNCHER)

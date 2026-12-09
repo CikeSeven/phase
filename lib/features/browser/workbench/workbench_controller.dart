@@ -433,21 +433,23 @@ class WorkbenchController extends _$WorkbenchController
                 t.url.trim().isEmpty,
           );
 
-    if (kind == WorkbenchTabKind.files) {
-      final existingFiles = current.tabs
-          .where((t) => t.kind == WorkbenchTabKind.files)
+    if (kind == WorkbenchTabKind.files ||
+        kind == WorkbenchTabKind.virtualDisplay) {
+      final existingSingleton = current.tabs
+          .where((t) => t.kind == kind)
           .firstOrNull;
-      if (existingFiles != null) {
+      if (existingSingleton != null) {
         if (blankIdx >= 0) {
           final remaining = [...current.tabs]..removeAt(blankIdx);
           _updateOwner(
             ownerId,
-            (c) => c.copyWith(tabs: remaining, activeTabId: existingFiles.id),
+            (c) =>
+                c.copyWith(tabs: remaining, activeTabId: existingSingleton.id),
           );
         } else {
-          await selectTab(ownerId, existingFiles.id);
+          await selectTab(ownerId, existingSingleton.id);
         }
-        return existingFiles;
+        return existingSingleton;
       }
     }
 
@@ -535,6 +537,15 @@ class WorkbenchController extends _$WorkbenchController
     WorkbenchTabKind kind, {
     String? initialUrl,
   }) async {
+    if (kind == WorkbenchTabKind.virtualDisplay) {
+      final existing = stateFor(ownerId).tabs
+          .where((t) => t.kind == WorkbenchTabKind.virtualDisplay)
+          .firstOrNull;
+      if (existing != null) {
+        await selectTab(ownerId, existing.id);
+        return existing;
+      }
+    }
     final cleanUrl = initialUrl?.trim();
     if (kind == WorkbenchTabKind.browser &&
         cleanUrl != null &&
@@ -563,6 +574,7 @@ class WorkbenchController extends _$WorkbenchController
       WorkbenchTabKind.browser => 'local_browser_${_localTabSeq++}',
       WorkbenchTabKind.files => 'files_${_localTabSeq++}',
       WorkbenchTabKind.terminal => 'term_${_localTabSeq++}',
+      WorkbenchTabKind.virtualDisplay => 'vdisp_${_localTabSeq++}',
       WorkbenchTabKind.sideAsk => 'sideask_${_localTabSeq++}',
     };
     return WorkbenchTab(
@@ -572,6 +584,7 @@ class WorkbenchController extends _$WorkbenchController
         WorkbenchTabKind.browser => '新标签页',
         WorkbenchTabKind.files => '文件',
         WorkbenchTabKind.terminal => '终端',
+        WorkbenchTabKind.virtualDisplay => '虚拟屏',
         WorkbenchTabKind.sideAsk => '侧问',
       },
       url: initialUrl ?? '',
@@ -625,6 +638,10 @@ class WorkbenchController extends _$WorkbenchController
       unawaited(selectTab(ownerId, candidateId));
     }
   }
+
+  /// 聚焦或打开当前会话的「虚拟屏」标签页。
+  Future<WorkbenchTab> focusOrOpenVirtualDisplayTab(String ownerId) =>
+      openFromLauncher(ownerId, WorkbenchTabKind.virtualDisplay);
 
   /// 关闭单个标签；若为浏览器标签同步销毁原生 WebView。
   Future<void> closeTab(String ownerId, String tabId) async {

@@ -20,6 +20,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
+import '../browser/workbench/workbench_panel.dart';
 import '../chat/chat_code_highlighter.dart';
 import '../chat/choreography_primitives.dart';
 import '../chat/tool_confirmation_host.dart';
@@ -1171,6 +1172,9 @@ class _ToolCardState extends State<ToolCard>
         record.toolName == 'perform_gestures' ||
         record.toolName == 'shizuku_display' ||
         record.toolName == 'root_display') {
+      final isVirtualDisplay =
+          record.toolName == 'shizuku_display' ||
+          record.toolName == 'root_display';
       final shownImageId = !failed
           ? artifacts.where((e) => e.artifact.isImage).firstOrNull?.artifact.id
           : null;
@@ -1180,8 +1184,8 @@ class _ToolCardState extends State<ToolCard>
       return wrapWithExtras(
         _buildDeviceVisualPanel(context, record, display, artifacts),
         extraArtifacts: extra,
-        // 含截图产物时完整展示手机截图预览，避免滚动窗口 108dp 限高将截图拦腰截断。
-        clampInWindow: shownImageId == null,
+        // 含截图产物或虚拟屏实时预览入口时完整展示，避免 108dp 限高裁切截图或底部操作栏。
+        clampInWindow: shownImageId == null && !isVirtualDisplay,
       );
     }
 
@@ -2243,6 +2247,20 @@ class _ToolCardState extends State<ToolCard>
       return _buildErrorBanner(context, display.output ?? '设备操作失败');
     }
 
+    final isVirtualDisplay =
+        record.toolName == 'shizuku_display' ||
+        record.toolName == 'root_display';
+    final isCloseAction = record.arguments['action'] == 'close';
+    final openVirtualDisplay = WorkbenchHostScope.openVirtualDisplayOf(context);
+    final floatVirtualDisplay = WorkbenchHostScope.floatVirtualDisplayOf(
+      context,
+    );
+    final showVirtualDisplayActions =
+        isVirtualDisplay &&
+        !isCloseAction &&
+        record.status != ToolCallStatus.awaitingConfirmation &&
+        (openVirtualDisplay != null || floatVirtualDisplay != null);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2279,6 +2297,61 @@ class _ToolCardState extends State<ToolCard>
           )
         else
           _buildGestureStepList(context, record, actions, display),
+        if (showVirtualDisplayActions) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              if (openVirtualDisplay != null)
+                Expanded(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 36),
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('vdisp-open-in-workbench'),
+                      onPressed: openVirtualDisplay,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: qy.ink,
+                        side: BorderSide(color: qy.outline),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        textStyle: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      icon: const Icon(LucideIcons.panelRight, size: 15),
+                      label: const Text('工作台实时预览'),
+                    ),
+                  ),
+                ),
+              if (openVirtualDisplay != null && floatVirtualDisplay != null)
+                const SizedBox(width: 8),
+              if (floatVirtualDisplay != null)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 36),
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('vdisp-open-floating-from-card'),
+                    onPressed: floatVirtualDisplay,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: qy.ink,
+                      side: BorderSide(color: qy.outline),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      textStyle: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    icon: const Icon(LucideIcons.pictureInPicture2, size: 15),
+                    label: const Text('悬浮窗'),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }

@@ -54,3 +54,11 @@
 - 仅在本次运行专属 `displayId` 中定位目标应用的已聚焦可编辑节点，每次写入前复核显示屏、包名、焦点、可编辑性、内容与选区；单次输入上限 500 UTF-16 单元，参与编辑字段上限 16384 单元。
 - 使用 `ACTION_SET_TEXT` 写入中文、Emoji 等完整 Unicode，必要时配合 `ACTION_SET_SELECTION` 维护光标与选区，写入后有界回读核验一致性（节点原文不写入应用日志）。已标记密码或验证码特征的输入框拒绝自动写入。
 - 无论成功、失败或取消均立即释放临时节点与连接（创建连接超时 3 秒），不常驻后台输入服务。
+
+### 3.4 零拷贝实时预览与悬浮虚拟屏窗口
+
+入口：[pigeons/virtual_display_api.dart](../pigeons/virtual_display_api.dart)、[virtual_display_preview_controller.dart](../lib/features/execution/virtual_display_preview_controller.dart)、[workbench_virtual_display_view.dart](../lib/features/browser/workbench/workbench_virtual_display_view.dart)、`android/.../display/`（`VirtualDisplayPreviewController.kt`、`FloatingVirtualDisplayOverlay.kt`、`VirtualDisplayPreviewPolicy.kt`）。
+
+- **跨进程零拷贝硬件管线**：App 侧在工作台通过 Flutter `TextureRegistry.SurfaceProducer`（`Texture` widget）、在悬浮窗通过原生 `TextureView` 创建硬件 `Surface`，经 `IDeviceUserService.attachPreviewSurface` 直接挂载为 `VirtualDisplay.surface`，由 SurfaceFlinger 零拷贝直推帧缓冲；模型调用 `capture` 时仅在事件回调取帧的 1 帧窗口短暂切换捕获 Surface，取帧后先于 PNG 编码立即切回实时预览 Surface。
+- **唯一消费端与不可见零能耗**：`VirtualDisplayPreviewPolicy.resolveSurfaceTarget` 仲裁唯一消费目标（`NONE` / `WORKBENCH` / `FLOATING`）；工作台抽屉收起、切换非虚拟屏标签、应用切后台或悬浮窗最小化为结扣/贴边小签时，立即将 `VirtualDisplay.surface` 切回单缓冲保活 `idleReader.surface`，避免不可见期间的纹理合成与帧唤醒开销。
+- **工作台与悬浮窗无缝互转**：工作台「虚拟屏」标签支持跟随相月运行中虚拟屏（叠加实时操作落点与轨迹、锁止误触）或在空闲时一键启动独立互动虚拟屏，并可一键转为系统级悬浮虚拟屏窗口（支持拖动、边缘吸附小签、收起结扣、三档/自由缩放与异步 `oneway` 触控按键注入）或随时收回工作台。

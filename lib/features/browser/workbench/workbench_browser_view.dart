@@ -50,6 +50,7 @@ class WorkbenchBrowserView extends StatefulWidget {
     this.onClearBrowserData,
     this.onOpenFiles,
     this.onOpenTerminal,
+    this.onOpenVirtualDisplay,
     this.onOpenSideAsk,
     this.onNestedBackChanged,
     this.autoFocusAddressBar = false,
@@ -87,6 +88,7 @@ class WorkbenchBrowserView extends StatefulWidget {
   final VoidCallback? onClearBrowserData;
   final VoidCallback? onOpenFiles;
   final VoidCallback? onOpenTerminal;
+  final VoidCallback? onOpenVirtualDisplay;
   final VoidCallback? onOpenSideAsk;
   final ValueChanged<bool>? onNestedBackChanged;
   final bool autoFocusAddressBar;
@@ -279,6 +281,7 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
                     onOpenBrowser: _beginEditUrl,
                     onOpenFiles: widget.onOpenFiles ?? () {},
                     onOpenTerminal: widget.onOpenTerminal ?? () {},
+                    onOpenVirtualDisplay: widget.onOpenVirtualDisplay,
                     onOpenSideAsk: widget.onOpenSideAsk ?? () {},
                   ),
                 if (tab.hasError)

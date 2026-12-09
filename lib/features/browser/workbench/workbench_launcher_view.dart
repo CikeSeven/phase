@@ -5,7 +5,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'workbench_placeholder_tabs.dart';
 
-/// 工作台默认四入口内容区：浏览器、文件管理、终端、侧问。
+/// 工作台默认五入口内容区：浏览器、文件管理、终端、虚拟屏、侧问。
 ///
 /// 同时用于「暂无打开标签」的工作台首页与新建空白浏览器标签的内容区，
 /// 让用户在任一入口都能一键直达全部工作台能力。
@@ -15,15 +15,19 @@ class WorkbenchLauncherBody extends StatelessWidget {
     required this.onOpenFiles,
     required this.onOpenTerminal,
     required this.onOpenSideAsk,
+    this.onOpenVirtualDisplay,
     this.browserSubtitle = '访问网页，或实时追看相月操作',
+    this.virtualDisplaySubtitle = '独立虚拟屏实时预览，可转为悬浮窗口',
     super.key,
   });
 
   final VoidCallback onOpenBrowser;
   final VoidCallback onOpenFiles;
   final VoidCallback onOpenTerminal;
+  final VoidCallback? onOpenVirtualDisplay;
   final VoidCallback onOpenSideAsk;
   final String browserSubtitle;
+  final String virtualDisplaySubtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +36,7 @@ class WorkbenchLauncherBody extends StatelessWidget {
       key: const ValueKey('workbench-launcher'),
       color: qy.bg,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 40, 20, 24),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -45,7 +49,7 @@ class WorkbenchLauncherBody extends StatelessWidget {
                 hollowNode: false,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Text(
@@ -58,15 +62,15 @@ class WorkbenchLauncherBody extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Text(
-                '浏览器、文件管理、终端与侧问均在此处随时切换。',
+                '浏览器、文件管理、终端、虚拟屏与侧问均在此处随时切换。',
                 style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink2),
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 14),
             QiaoyueGroupedCard(
               dividerIndent: 62,
               children: [
@@ -91,6 +95,14 @@ class WorkbenchLauncherBody extends StatelessWidget {
                   subtitle: '在当前工作区启动本地 Ubuntu 或远端 SSH 交互终端',
                   onTap: onOpenTerminal,
                 ),
+                if (onOpenVirtualDisplay != null)
+                  QiaoyueSettingsRow(
+                    key: const ValueKey('workbench-launcher-virtual-display'),
+                    icon: LucideIcons.smartphone,
+                    title: '虚拟屏',
+                    subtitle: virtualDisplaySubtitle,
+                    onTap: onOpenVirtualDisplay!,
+                  ),
                 QiaoyueSettingsRow(
                   key: const ValueKey('workbench-launcher-sideask'),
                   icon: LucideIcons.messageCircleQuestionMark,
@@ -107,7 +119,7 @@ class WorkbenchLauncherBody extends StatelessWidget {
   }
 }
 
-/// 暂无打开标签时的工作台首页（56dp 顶栏 + 四入口启动区）。
+/// 暂无打开标签时的工作台首页（56dp 顶栏 + 五入口启动区）。
 class WorkbenchHomeView extends StatelessWidget {
   const WorkbenchHomeView({
     required this.onCollapse,
@@ -115,6 +127,8 @@ class WorkbenchHomeView extends StatelessWidget {
     required this.onOpenFiles,
     required this.onOpenTerminal,
     required this.onOpenSideAsk,
+    this.onOpenVirtualDisplay,
+    this.virtualDisplaySubtitle = '独立虚拟屏实时预览，可转为悬浮窗口',
     this.conversationTitle,
     super.key,
   });
@@ -123,7 +137,9 @@ class WorkbenchHomeView extends StatelessWidget {
   final VoidCallback onOpenBrowser;
   final VoidCallback onOpenFiles;
   final VoidCallback onOpenTerminal;
+  final VoidCallback? onOpenVirtualDisplay;
   final VoidCallback onOpenSideAsk;
+  final String virtualDisplaySubtitle;
   final String? conversationTitle;
 
   @override
@@ -185,6 +201,8 @@ class WorkbenchHomeView extends StatelessWidget {
               onOpenBrowser: onOpenBrowser,
               onOpenFiles: onOpenFiles,
               onOpenTerminal: onOpenTerminal,
+              onOpenVirtualDisplay: onOpenVirtualDisplay,
+              virtualDisplaySubtitle: virtualDisplaySubtitle,
               onOpenSideAsk: onOpenSideAsk,
             ),
           ),

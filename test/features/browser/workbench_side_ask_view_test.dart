@@ -265,15 +265,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 首页直接呈现三入口，不再展示旧「内置浏览器 / 点击上方地址栏...」文案
+      // 首页直接呈现入口，不再展示旧「内置浏览器 / 点击上方地址栏...」文案
       expect(find.byKey(const ValueKey('workbench-launcher')), findsOneWidget);
       expect(find.text('内置浏览器'), findsNothing);
       expect(find.textContaining('点击上方地址栏'), findsNothing);
       expect(find.text('浏览器'), findsOneWidget);
       expect(find.text('文件管理'), findsOneWidget);
+      expect(find.text('虚拟屏'), findsOneWidget);
       expect(find.text('侧问'), findsOneWidget);
 
-      // 点击「浏览器」新建浏览器标签并直接激活地址栏；失焦后空白页同样呈现三入口
+      // 点击「浏览器」新建浏览器标签并直接激活地址栏；失焦后空白页同样呈现各入口
       await tester.tap(
         find.byKey(const ValueKey('workbench-launcher-browser')),
       );
@@ -286,9 +287,12 @@ void main() {
       expect(find.textContaining('点击上方地址栏'), findsNothing);
 
       // 在空白浏览器页点击「侧问」应原位替换空白标签，不残留空「新标签页」
-      await tester.tap(
-        find.byKey(const ValueKey('workbench-launcher-sideask')),
+      final sideAskEntry = find.byKey(
+        const ValueKey('workbench-launcher-sideask'),
       );
+      await tester.ensureVisible(sideAskEntry);
+      await tester.pumpAndSettle();
+      await tester.tap(sideAskEntry);
       await tester.pumpAndSettle();
       final tabs = container
           .read(workbenchControllerProvider)['conv-home']!

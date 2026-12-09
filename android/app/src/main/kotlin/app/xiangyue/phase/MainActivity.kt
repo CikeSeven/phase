@@ -31,6 +31,7 @@ class MainActivity : FlutterActivity() {
         runtime.browser.attachActivity(this)
         runtime.commands.changed()
         runtime.coordinator.setActivityResumed(true)
+        runtime.virtualDisplay.setActivityResumed(true)
         if (!checkedApplicationListPermission) {
             // Set before dispatch: dismissing the permission dialog resumes this Activity again.
             checkedApplicationListPermission = true
@@ -39,6 +40,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        runtime.virtualDisplay.setActivityResumed(false)
         runtime.coordinator.setActivityResumed(false)
         super.onPause()
     }

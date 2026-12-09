@@ -4,12 +4,36 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.os.*
 import android.util.Log
+import android.view.MotionEvent
+import android.view.Surface
 import app.xiangyue.phase.bridge.*
 import app.xiangyue.phase.bridge.commands.CommandChannelStatus
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.*
 import rikka.shizuku.Shizuku
+
+/** 当前活跃虚拟屏元信息，供工作台与悬浮预览窗口实时跟踪。 */
+data class ActiveVirtualDisplayInfo(
+    val ownerId: String,
+    val backend: String,
+    val displayId: Int,
+    val packageName: String?,
+    val width: Int = ShizukuDeviceService.WIDTH,
+    val height: Int = ShizukuDeviceService.HEIGHT,
+    val agentControlled: Boolean,
+)
+
+/** 相月在虚拟屏派发操作时的实时信号，供预览叠加层展示落点与轨迹。 */
+data class VirtualDisplayActionEvent(
+    val ownerId: String,
+    val action: String,
+    val x: Int? = null,
+    val y: Int? = null,
+    val endX: Int? = null,
+    val endY: Int? = null,
+    val textPreview: String? = null,
+)
 
 /** App-process checks and lifecycle; the privileged service never owns conversation state. */
 class ShizukuDeviceHost(
@@ -19,22 +43,62 @@ class ShizukuDeviceHost(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val statusListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+    private val displayChangeListeners = java.util.concurrent.CopyOnWriteArrayList<(ActiveVirtualDisplayInfo?) -> Unit>()
+    private val displayActionListeners = java.util.concurrent.CopyOnWriteArrayList<(VirtualDisplayActionEvent) -> Unit>()
     fun addStatusListener(listener: () -> Unit) { statusListeners.add(listener) }
+    fun addVirtualDisplayListener(listener: (ActiveVirtualDisplayInfo?) -> Unit) { displayChangeListeners.add(listener) }
+    fun addVirtualDisplayActionListener(listener: (VirtualDisplayActionEvent) -> Unit) { displayActionListeners.add(listener) }
     private fun notifyStatusChanged() { statusListeners.forEach { runCatching(it) } }
+    private fun notifyDisplayChanged(info: ActiveVirtualDisplayInfo?) {
+        displayChangeListeners.forEach { runCatching { it(info) } }
+    }
+    private fun notifyDisplayAction(event: VirtualDisplayActionEvent) {
+        displayActionListeners.forEach { runCatching { it(event) } }
+    }
     private val shizuku = if (rootBacked) null
         else ShizukuConnection(context, ::notifyStatusChanged, ::onDisconnected)
     private val connection: DisplayConnection = shizuku ?: RootDisplayConnection(context, ::onDisconnected)
     @Volatile private var enabled = false
-    private class Owner(val uid: Long, val applicationExists: suspend (String) -> Boolean) {
+    private class Owner(val uid: Long, val applicationExists: suspend (String) -> Boolean, val interactive: Boolean = false) {
         val client = Binder()
         var target: String? = null
         var monitor: Job? = null
         var hasVirtualDisplay: Boolean = false
+        var displayId: Int? = null
     }
     private val owners = mutableMapOf<String, Owner>()
     private val ended = mutableSetOf<String>()
+    private var activeDisplayInfo: ActiveVirtualDisplayInfo? = null
     private val backend = if (rootBacked) "root" else "shizuku"
     private val revision = if (rootBacked) "root_device_v1" else ShizukuDeviceService.REVISION
+
+    fun currentActiveVirtualDisplay(): ActiveVirtualDisplayInfo? = activeDisplayInfo
+
+    private fun updateActiveDisplay(info: ActiveVirtualDisplayInfo?) {
+        if (activeDisplayInfo == info) return
+        activeDisplayInfo = info
+        notifyDisplayChanged(info)
+    }
+
+    private fun refreshFallbackActiveDisplay() {
+        val candidate = owners.entries
+            .filter { it.value.hasVirtualDisplay && it.value.displayId != null }
+            .sortedByDescending { !it.value.interactive }
+            .firstOrNull()
+        if (candidate == null) {
+            updateActiveDisplay(null)
+        } else {
+            updateActiveDisplay(
+                ActiveVirtualDisplayInfo(
+                    ownerId = candidate.key,
+                    backend = backend,
+                    displayId = candidate.value.displayId!!,
+                    packageName = candidate.value.target,
+                    agentControlled = !candidate.value.interactive,
+                ),
+            )
+        }
+    }
 
     private fun onDisconnected() {
         scope.launch {
@@ -145,9 +209,44 @@ class ShizukuDeviceHost(
                 }
                 checkpoint(mapOf("packageName" to target, "dispatchRequested" to true))
                 dispatched = true
+                if (action != "close") {
+                    notifyDisplayAction(
+                        VirtualDisplayActionEvent(
+                            ownerId = request.runId,
+                            action = action,
+                            x = (request.arguments["x"] as? Number)?.toInt(),
+                            y = (request.arguments["y"] as? Number)?.toInt(),
+                            endX = (request.arguments["endX"] as? Number)?.toInt(),
+                            endY = (request.arguments["endY"] as? Number)?.toInt(),
+                            textPreview = (request.arguments["text"] as? String)?.take(48),
+                        ),
+                    )
+                }
                 withContext(Dispatchers.IO) { remote.execute(spec, fd, object : IDeviceCallback.Stub() {
                     override fun finished(value: Bundle) { result.complete(value) }
-                    override fun stage(event: String?) {}
+                    override fun stage(event: String?) {
+                        if (event != null && event.startsWith("displayReady:")) {
+                            val parts = event.split(':', limit = 3)
+                            val readyDisplayId = parts.getOrNull(1)?.toIntOrNull()
+                            val readyPkg = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: target
+                            if (readyDisplayId != null) {
+                                scope.launch {
+                                    if (owners[request.runId] === owner) {
+                                        owner.displayId = readyDisplayId
+                                        updateActiveDisplay(
+                                            ActiveVirtualDisplayInfo(
+                                                ownerId = request.runId,
+                                                backend = backend,
+                                                displayId = readyDisplayId,
+                                                packageName = readyPkg,
+                                                agentControlled = true,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }, owner.client) }
             }
             val reply = withTimeout(15000) { result.await() }
@@ -159,6 +258,25 @@ class ShizukuDeviceHost(
             val details = mutableMapOf<String, Any?>("action" to action, "packageName" to target)
             for (key in listOf("actionDispatched", "actionAccepted", "released")) if (reply.containsKey(key)) details[key] = reply.getBoolean(key)
             if (reply.containsKey("displayId")) details["displayId"] = reply.getInt("displayId")
+            if (reply.getBoolean("ok")) {
+                if (action == "close" && reply.getBoolean("released")) {
+                    owner.displayId = null
+                    owner.hasVirtualDisplay = false
+                    refreshFallbackActiveDisplay()
+                } else if (reply.containsKey("displayId")) {
+                    val resolvedDisplayId = reply.getInt("displayId")
+                    owner.displayId = resolvedDisplayId
+                    updateActiveDisplay(
+                        ActiveVirtualDisplayInfo(
+                            ownerId = request.runId,
+                            backend = backend,
+                            displayId = resolvedDisplayId,
+                            packageName = target,
+                            agentControlled = true,
+                        ),
+                    )
+                }
+            }
             reply.getString("observationError")?.let { details["observationError"] = reason(it) }
             val artifacts = mutableListOf<ExecutionArtifact>()
             val snapshot = reply.getString("screenshotId")
@@ -500,10 +618,128 @@ class ShizukuDeviceHost(
         emptyList(),
         error,
     )
+    /** 用户在侧栏工作台主动创建或切换独立互动虚拟屏。 */
+    suspend fun ensureInteractiveDisplay(
+        ownerId: String,
+        packageName: String,
+        applicationExists: suspend (String) -> Boolean,
+    ): Result<ActiveVirtualDisplayInfo> = withContext(Dispatchers.Main.immediate) {
+        if (Build.VERSION.SDK_INT < 30) {
+            return@withContext Result.failure(IllegalStateException(reasonForBackend("displayUnsupported")))
+        }
+        if (!Regex("[a-zA-Z0-9_-]{1,100}").matches(ownerId)) {
+            return@withContext Result.failure(IllegalArgumentException(reasonForBackend("invalidArguments")))
+        }
+        if (!available()) {
+            return@withContext Result.failure(IllegalStateException(reasonForBackend("permissionRequired")))
+        }
+        if (locked()) {
+            return@withContext Result.failure(IllegalStateException(reasonForBackend("locked")))
+        }
+        if (!applicationExists(packageName)) {
+            return@withContext Result.failure(IllegalStateException(reasonForBackend("applicationUnavailable")))
+        }
+        val uid = activeUid()
+        if (uid < 0L || !permitted(uid)) {
+            return@withContext Result.failure(IllegalStateException(reasonForBackend("permissionRequired")))
+        }
+        ended.remove(ownerId)
+        val owner = owners.getOrPut(ownerId) { Owner(uid, applicationExists, interactive = true) }
+        owner.hasVirtualDisplay = true
+        owner.target = packageName
+        if (owner.monitor == null) {
+            owner.monitor = scope.launch {
+                while (isActive && owners[ownerId] === owner) {
+                    delay(500)
+                    val reason = when {
+                        !permitted(uid) -> "permissionRequired"
+                        locked() -> "locked"
+                        else -> null
+                    }
+                    if (reason != null) {
+                        stop(ownerId, reason)
+                        break
+                    }
+                }
+            }
+        }
+        try {
+            val remote = connection.get()
+            currentCoroutineContext().ensureActive()
+            if (owners[ownerId] !== owner || !permitted(uid)) {
+                return@withContext Result.failure(IllegalStateException(reasonForBackend("permissionRequired")))
+            }
+            val reply = withContext(Dispatchers.IO) {
+                remote.ensureInteractiveDisplay(ownerId, packageName, owner.client)
+            }
+            if (!reply.getBoolean("ok")) {
+                val errCode = reply.getString("error") ?: "deviceUnavailable"
+                if (owner.displayId == null) endOwner(ownerId)
+                return@withContext Result.failure(IllegalStateException(reasonForBackend(errCode)))
+            }
+            val displayId = reply.getInt("displayId")
+            owner.displayId = displayId
+            val info = ActiveVirtualDisplayInfo(
+                ownerId = ownerId,
+                backend = backend,
+                displayId = displayId,
+                packageName = packageName,
+                width = reply.getInt("width", ShizukuDeviceService.WIDTH),
+                height = reply.getInt("height", ShizukuDeviceService.HEIGHT),
+                agentControlled = false,
+            )
+            // 若此刻没有 Agent 正在占用虚拟屏，立即将此互动虚拟屏置为预览焦点。
+            if (activeDisplayInfo?.agentControlled != true) {
+                updateActiveDisplay(info)
+            }
+            Result.success(info)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            if (owner.displayId == null) endOwner(ownerId)
+            Result.failure(IllegalStateException(reasonForBackend("deviceUnavailable")))
+        }
+    }
+
+    /** 将零拷贝预览 Surface 挂载到指定虚拟屏；surface=null 时切回轻量保活 Surface 实现零能耗待机。 */
+    suspend fun attachPreviewSurface(ownerId: String, surface: Surface?): Boolean {
+        val remote = connection.remote ?: return false
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                remote.attachPreviewSurface(ownerId, surface).getBoolean("ok")
+            }.getOrDefault(false)
+        }
+    }
+
+    /** 异步 oneway 注入触控事件；调用方无需手动 recycle，此处保证回收。 */
+    fun injectTouch(ownerId: String, event: MotionEvent) {
+        val remote = connection.remote
+        if (remote == null) {
+            runCatching { event.recycle() }
+            return
+        }
+        try {
+            remote.injectTouch(ownerId, event)
+        } catch (_: Exception) {
+            // 忽略瞬态断连异常。
+        } finally {
+            runCatching { event.recycle() }
+        }
+    }
+
+    /** 异步 oneway 注入标准按键事件。 */
+    fun injectKey(ownerId: String, keyCode: Int) {
+        val remote = connection.remote ?: return
+        runCatching { remote.injectKey(ownerId, keyCode) }
+    }
+
     fun endOwner(ownerId: String) {
         val owner = owners.remove(ownerId) ?: return
-        ended.add(ownerId)
+        if (!owner.interactive) {
+            ended.add(ownerId)
+        }
         owner.monitor?.cancel()
+        refreshFallbackActiveDisplay()
         val remote = connection.remote
         scope.launch {
             withContext(Dispatchers.IO) {
@@ -513,17 +749,21 @@ class ShizukuDeviceHost(
             disconnectIfUnused(remote)
         }
     }
-    private fun stop(owner: String, reason: String) {
-        endOwner(owner)
-        stopped(owner, when {
+    private fun stop(ownerId: String, reason: String) {
+        val interactive = owners[ownerId]?.interactive == true
+        endOwner(ownerId)
+        if (interactive) return
+        stopped(ownerId, when {
             rootBacked && reason in setOf("permissionRequired", "channelDisabled", "channelDisconnected") -> "rootDisplayStopped"
             reason == "permissionRequired" -> "shizukuPermissionRequired"
             else -> reason
         })
     }
+    private fun reasonForBackend(code: String): String =
+        if (rootBacked) reason(code).replace("Shizuku", "Root") else reason(code)
     private fun failure(request: ExecutionRequest, code: String, dispatched: Boolean = false) = ExecutionResult(
         request.toolCallId, ExecutionStatus.FAILED,
-        mapOf("reason" to (if (rootBacked) reason(code).replace("Shizuku", "Root") else reason(code)),
+        mapOf("reason" to reasonForBackend(code),
             "dispatchRequested" to dispatched), emptyList(), ChannelError.EXECUTION_FAILED)
     companion object {
         fun reason(code: String): String = when (code) {
