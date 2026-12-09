@@ -256,6 +256,7 @@ class LinuxProcessHost(
     private val tasks = ConcurrentHashMap<String, Running>()
     private val seenLock = Any()
     private val seen = LinkedHashSet<String>()
+    private val guestEtcLock = Any()
     private var service: ExecutionService? = null
     private val root = File(context.noBackupFilesDir, "linux").canonicalFile.apply { mkdirs() }
     private val sharedExchangeDir =
@@ -519,6 +520,7 @@ class LinuxProcessHost(
     }
 
     private fun prepareGuestHelpers(rootfs: File, enableBridge: Boolean, useRootChroot: Boolean) {
+        syncGuestGroups(rootfs, useRootChroot)
         if (enableBridge) {
             runCatching {
                 val binDir = resolveContainedDirectory(
@@ -552,6 +554,31 @@ class LinuxProcessHost(
                         content = "APT::Sandbox::User \"root\";\n",
                     )
                 }
+            }
+        }
+    }
+
+    private fun syncGuestGroups(rootfs: File, useRootChroot: Boolean) {
+        runCatching {
+            val targetGids = GuestGroupSync.collectTargetGids(
+                processGids = GuestGroupSync.readProcessSupplementaryGids(),
+                useRootChroot = useRootChroot,
+            )
+            if (targetGids.isEmpty()) return
+            synchronized(guestEtcLock) {
+                GuestGroupSync.sync(
+                    rootfs = rootfs,
+                    targetGids = targetGids,
+                    readPosixMode = { file ->
+                        runCatching { Os.lstat(file.path) }
+                            .getOrNull()
+                            ?.takeIf { OsConstants.S_ISREG(it.st_mode) }
+                            ?.let { it.st_mode and 0x1FF }
+                    },
+                    writePosixMode = { file, mode ->
+                        Os.chmod(file.path, mode)
+                    },
+                )
             }
         }
     }

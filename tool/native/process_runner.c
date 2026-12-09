@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -136,6 +137,8 @@ static int bind_mount_dir(const char *src, const char *dst, int recursive) {
 #define MAX_CHROOT_ENV 128
 #define MAX_CHROOT_MOUNTS 64
 #define MAX_SPEC_BYTES (4 * 1024 * 1024)
+#define MAX_ETC_GROUP_BYTES (1024 * 1024)
+#define MAX_CHROOT_GROUPS 4096
 
 struct chroot_mount {
     const char *host;
@@ -283,6 +286,348 @@ static int is_path_within(const char *path, const char *prefix) {
     return path[plen] == '\0' || path[plen] == '/';
 }
 
+static char *read_fd_regular_etc_file(int fd, size_t *out_len) {
+    *out_len = 0;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        (size_t)st.st_size > MAX_ETC_GROUP_BYTES) {
+        return NULL;
+    }
+    if (lseek(fd, 0, SEEK_SET) < 0) return NULL;
+    size_t size = (size_t)st.st_size;
+    char *buf = malloc(size + 1);
+    if (!buf) return NULL;
+    size_t offset = 0;
+    while (offset < size) {
+        ssize_t n = read(fd, buf + offset, size - offset);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            free(buf);
+            return NULL;
+        }
+        if (n == 0) break;
+        offset += (size_t)n;
+    }
+    buf[offset] = '\0';
+    *out_len = offset;
+    return buf;
+}
+
+static char *read_regular_etc_file(const char *path, size_t *out_len) {
+    *out_len = 0;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    char *buf = read_fd_regular_etc_file(fd, out_len);
+    close(fd);
+    return buf;
+}
+
+static int etc_group_has_gid(const char *content, gid_t target) {
+    const char *p = content;
+    while (*p != '\0') {
+        const char *line_end = strchr(p, '\n');
+        size_t line_len = line_end ? (size_t)(line_end - p) : strlen(p);
+        if (line_len > 0 && p[0] != '#') {
+            const char *c1 = memchr(p, ':', line_len);
+            if (c1) {
+                size_t rem1 = line_len - (size_t)(c1 - p) - 1;
+                const char *c2 = memchr(c1 + 1, ':', rem1);
+                if (c2) {
+                    const char *gid_start = c2 + 1;
+                    if (gid_start < p + line_len && *gid_start >= '0' && *gid_start <= '9') {
+                        char *end = NULL;
+                        errno = 0;
+                        unsigned long parsed = strtoul(gid_start, &end, 10);
+                        if (errno == 0 && end != gid_start && end <= p + line_len &&
+                            (*end == ':' || *end == '\0' || *end == '\r' || *end == '\n') &&
+                            parsed == (unsigned long)target) {
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+        if (!line_end) break;
+        p = line_end + 1;
+    }
+    return 0;
+}
+
+static int etc_file_has_name(const char *content, const char *name) {
+    if (!content) return 0;
+    size_t name_len = strlen(name);
+    const char *p = content;
+    while (*p != '\0') {
+        const char *line_end = strchr(p, '\n');
+        size_t line_len = line_end ? (size_t)(line_end - p) : strlen(p);
+        if (line_len > 0 && p[0] != '#') {
+            const char *colon = memchr(p, ':', line_len);
+            if (colon && (size_t)(colon - p) == name_len && memcmp(p, name, name_len) == 0) {
+                return 1;
+            }
+        }
+        if (!line_end) break;
+        p = line_end + 1;
+    }
+    return 0;
+}
+
+static const char *known_android_group_name(gid_t gid) {
+    switch (gid) {
+        case 1000: return "aid_system";
+        case 1077: return "aid_external_storage";
+        case 2000: return "aid_shell";
+        case 3003: return "aid_inet";
+        case 3004: return "aid_net_raw";
+        case 9997: return "aid_everybody";
+        default: return NULL;
+    }
+}
+
+static int name_in_pending(const char *name, char names[][48], size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(names[i], name) == 0) return 1;
+    }
+    return 0;
+}
+
+static int choose_chroot_group_name(
+    gid_t gid,
+    const char *group_buf,
+    const char *gshadow_buf,
+    char pending_names[][48],
+    size_t pending_count,
+    char out[48]
+) {
+    const char *known = known_android_group_name(gid);
+    if (known &&
+        !etc_file_has_name(group_buf, known) &&
+        !etc_file_has_name(gshadow_buf, known) &&
+        !name_in_pending(known, pending_names, pending_count)) {
+        snprintf(out, 48, "%s", known);
+        return 0;
+    }
+    snprintf(out, 48, "aid_%lu", (unsigned long)gid);
+    if (!etc_file_has_name(group_buf, out) &&
+        !etc_file_has_name(gshadow_buf, out) &&
+        !name_in_pending(out, pending_names, pending_count)) {
+        return 0;
+    }
+    snprintf(out, 48, "aid_gid_%lu", (unsigned long)gid);
+    if (!etc_file_has_name(group_buf, out) &&
+        !etc_file_has_name(gshadow_buf, out) &&
+        !name_in_pending(out, pending_names, pending_count)) {
+        return 0;
+    }
+    for (unsigned int suffix = 2; suffix < 1000; suffix++) {
+        snprintf(out, 48, "aid_gid_%lu_%u", (unsigned long)gid, suffix);
+        if (!etc_file_has_name(group_buf, out) &&
+            !etc_file_has_name(gshadow_buf, out) &&
+            !name_in_pending(out, pending_names, pending_count)) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int write_all_fd(int fd, const char *data, size_t len) {
+    size_t written = 0;
+    while (written < len) {
+        ssize_t n = write(fd, data + written, len - written);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) return -1;
+        written += (size_t)n;
+    }
+    return 0;
+}
+
+static int append_regular_etc_file(const char *path, const char *data, size_t len) {
+    if (len == 0) return 0;
+    int fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return -1;
+    }
+    int rc = write_all_fd(fd, data, len);
+    close(fd);
+    return rc;
+}
+
+static size_t collect_missing_gids(
+    const gid_t *gids,
+    int actual,
+    const char *group_buf,
+    gid_t *missing
+) {
+    size_t missing_count = 0;
+    for (int i = 0; i < actual; i++) {
+        gid_t gid = gids[i];
+        if (gid == 0) continue;
+        int duplicate = 0;
+        for (size_t j = 0; j < missing_count; j++) {
+            if (missing[j] == gid) {
+                duplicate = 1;
+                break;
+            }
+        }
+        if (duplicate) continue;
+        if (!etc_group_has_gid(group_buf, gid)) {
+            missing[missing_count++] = gid;
+        }
+    }
+    return missing_count;
+}
+
+/*
+ * Fallback for Root chroot when `/etc/group` is owned by uid 0 (for example after
+ * `apt install` runs `groupadd`), preventing the unprivileged app process from syncing
+ * Android supplementary GIDs beforehand.
+ */
+static void ensure_chroot_etc_groups(void) {
+    int ngroups = getgroups(0, NULL);
+    if (ngroups <= 0 || ngroups > MAX_CHROOT_GROUPS) return;
+
+    gid_t *gids = calloc((size_t)ngroups, sizeof(gid_t));
+    if (!gids) return;
+    int actual = getgroups(ngroups, gids);
+    if (actual <= 0) {
+        free(gids);
+        return;
+    }
+
+    size_t probe_len = 0;
+    char *probe_buf = read_regular_etc_file("/etc/group", &probe_len);
+    if (!probe_buf) {
+        free(gids);
+        return;
+    }
+
+    gid_t *missing = calloc((size_t)actual, sizeof(gid_t));
+    if (!missing) {
+        free(probe_buf);
+        free(gids);
+        return;
+    }
+    /* Fast lock-free exit when all supplementary GIDs are already present. */
+    size_t missing_count = collect_missing_gids(gids, actual, probe_buf, missing);
+    free(probe_buf);
+    if (missing_count == 0) {
+        free(missing);
+        free(gids);
+        return;
+    }
+
+    int group_fd = open("/etc/group", O_RDWR | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+    if (group_fd < 0) {
+        free(missing);
+        free(gids);
+        return;
+    }
+    int locked = (flock(group_fd, LOCK_EX) == 0);
+
+    size_t group_len = 0;
+    char *group_buf = read_fd_regular_etc_file(group_fd, &group_len);
+    if (!group_buf) {
+        if (locked) (void)flock(group_fd, LOCK_UN);
+        close(group_fd);
+        free(missing);
+        free(gids);
+        return;
+    }
+
+    missing_count = collect_missing_gids(gids, actual, group_buf, missing);
+    free(gids);
+    if (missing_count == 0) {
+        free(group_buf);
+        if (locked) (void)flock(group_fd, LOCK_UN);
+        close(group_fd);
+        free(missing);
+        return;
+    }
+
+    size_t gshadow_len = 0;
+    char *gshadow_buf = read_regular_etc_file("/etc/gshadow", &gshadow_len);
+
+    char (*names)[48] = calloc(missing_count, sizeof(*names));
+    size_t group_cap = missing_count * 72 + 2;
+    size_t gshadow_cap = missing_count * 64 + 2;
+    char *group_append = malloc(group_cap);
+    char *gshadow_append = gshadow_buf ? malloc(gshadow_cap) : NULL;
+    if (!names || !group_append || (gshadow_buf && !gshadow_append)) {
+        free(names);
+        free(group_append);
+        free(gshadow_append);
+        free(gshadow_buf);
+        free(missing);
+        free(group_buf);
+        if (locked) (void)flock(group_fd, LOCK_UN);
+        close(group_fd);
+        return;
+    }
+
+    size_t group_pos = 0;
+    size_t gshadow_pos = 0;
+    if (group_len > 0 && group_buf[group_len - 1] != '\n') {
+        group_append[group_pos++] = '\n';
+    }
+    if (gshadow_buf && gshadow_len > 0 && gshadow_buf[gshadow_len - 1] != '\n') {
+        gshadow_append[gshadow_pos++] = '\n';
+    }
+
+    size_t accepted = 0;
+    size_t gshadow_added = 0;
+    for (size_t i = 0; i < missing_count; i++) {
+        if (choose_chroot_group_name(
+                missing[i], group_buf, gshadow_buf, names, accepted, names[accepted]
+            ) != 0) {
+            continue;
+        }
+        int gw = snprintf(
+            group_append + group_pos,
+            group_cap - group_pos,
+            "%s:x:%lu:\n",
+            names[accepted],
+            (unsigned long)missing[i]
+        );
+        if (gw <= 0 || (size_t)gw >= group_cap - group_pos) break;
+        group_pos += (size_t)gw;
+
+        if (gshadow_append && !etc_file_has_name(gshadow_buf, names[accepted])) {
+            int sw = snprintf(
+                gshadow_append + gshadow_pos,
+                gshadow_cap - gshadow_pos,
+                "%s:!::\n",
+                names[accepted]
+            );
+            if (sw > 0 && (size_t)sw < gshadow_cap - gshadow_pos) {
+                gshadow_pos += (size_t)sw;
+                gshadow_added++;
+            }
+        }
+        accepted++;
+    }
+
+    if (accepted > 0 && write_all_fd(group_fd, group_append, group_pos) == 0) {
+        if (gshadow_append && gshadow_added > 0) {
+            (void)append_regular_etc_file("/etc/gshadow", gshadow_append, gshadow_pos);
+        }
+    }
+
+    free(names);
+    free(group_append);
+    free(gshadow_append);
+    free(gshadow_buf);
+    free(missing);
+    free(group_buf);
+    if (locked) (void)flock(group_fd, LOCK_UN);
+    close(group_fd);
+}
+
 static void exec_root_chroot(const struct chroot_spec *spec) {
     if (unshare(CLONE_NEWNS) != 0) {
         fprintf(stderr, "phase-chroot: unshare(CLONE_NEWNS) failed: %s\n", strerror(errno));
@@ -378,6 +723,7 @@ static void exec_root_chroot(const struct chroot_spec *spec) {
     if (setgroups(2, net_groups) != 0) {
         /* Best-effort; UID 0 kernels without paranoid network do not require it. */
     }
+    ensure_chroot_etc_groups();
 
     execve(spec->executable, spec->argv, spec->envp);
     fprintf(stderr, "phase-chroot: execve(%s) failed: %s\n", spec->executable, strerror(errno));
