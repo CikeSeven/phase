@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -6,8 +9,15 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/native/phase_core.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/features/chat/chat_markdown.dart';
 import 'package:phase/features/chat/rendering/block_ir.dart';
+import 'package:phase/features/chat/rendering/mermaid_render_engine.dart';
+import 'package:phase/features/chat/rendering/renderers/mermaid_fullscreen_viewer.dart';
+
+final Uint8List _tinyPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+);
 
 Widget _wrap(
   Widget child, {
@@ -227,8 +237,187 @@ flowchart LR
       expect(find.byType(InteractiveViewer), findsOneWidget);
       await tester.tap(find.byIcon(LucideIcons.x));
       await tester.pumpAndSettle();
+
+      // Tapping directly on the SVG canvas also opens fullscreen zoom.
+      await tester.tap(find.byType(SvgPicture));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      await tester.tap(find.byIcon(LucideIcons.x));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'Mermaid fullscreen preview works cleanly in Light & Dark themes and hides button when unclosed/empty',
+      (tester) async {
+        const mermaidDoc = '''
+```mermaid
+flowchart LR
+  A[用户请求] --> B[Rust 核心] --> C[全屏缩放]
+```
+''';
+        for (final brightness in [Brightness.light, Brightness.dark]) {
+          await tester.pumpWidget(
+            _wrap(const ChatMarkdown(text: mermaidDoc), brightness: brightness),
+          );
+          await tester.pumpAndSettle();
+
+          final expandBtn = find.byIcon(LucideIcons.maximize2);
+          expect(expandBtn, findsOneWidget);
+          await tester.tap(expandBtn);
+          await tester.pumpAndSettle();
+
+          expect(find.byType(Dialog), findsOneWidget);
+          expect(find.byType(InteractiveViewer), findsOneWidget);
+          expect(find.byIcon(LucideIcons.zoomIn), findsOneWidget);
+          expect(find.byIcon(LucideIcons.zoomOut), findsOneWidget);
+          expect(find.byIcon(LucideIcons.rotateCcw), findsOneWidget);
+
+          await tester.tap(find.byIcon(LucideIcons.zoomIn));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byIcon(LucideIcons.rotateCcw));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byIcon(LucideIcons.x));
+          await tester.pumpAndSettle();
+          expect(find.byType(Dialog), findsNothing);
+          expect(tester.takeException(), isNull);
+        }
+
+        // Unclosed streaming Mermaid block or empty invalid Mermaid must not expose fullscreen.
+        const unclosed = '```mermaid\nflowchart TD\n  A --> B';
+        await tester.pumpWidget(
+          _wrap(const ChatMarkdown(text: unclosed, streaming: true)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byIcon(LucideIcons.maximize2), findsNothing);
+
+        const emptyInvalid = '```mermaid\n   \n```';
+        await tester.pumpWidget(_wrap(const ChatMarkdown(text: emptyInvalid)));
+        await tester.pumpAndSettle();
+        expect(find.byIcon(LucideIcons.maximize2), findsNothing);
+      },
+    );
+
+    test('Mermaid headless worker HTML is offline-isolated, VSync-free, CJK-safe, and expands tight viewBox', () {
+      final workerHtml = MermaidRenderEngine.buildMermaidWorkerHostHtml(
+        '/* stub */',
+      );
+      expect(workerHtml, contains("default-src 'none'"));
+      expect(workerHtml, contains('htmlLabels: false'));
+      expect(workerHtml, contains('new TextEncoder()'));
+      expect(workerHtml, contains('getBBox()'));
+      expect(workerHtml, contains('maxPixels = 3000000'));
+      expect(workerHtml, contains('setTimeout'));
+      expect(workerHtml, isNot(contains('requestAnimationFrame')));
+      expect(workerHtml, contains('PhaseMermaidWorker.postMessage'));
+
+      final fsCached = buildMermaidFullscreenHtml(
+        preRenderedSvg: '<svg viewBox="0 0 100 900"></svg>',
+        source: 'flowchart TD\n  A-->B',
+        qy: QiaoyueColors.dark,
+        dark: true,
+      );
+      expect(fsCached, contains('window.phaseZoom'));
+      expect(fsCached, contains('window.phaseResetView'));
+      expect(fsCached, contains('getBBox()'));
+      expect(fsCached, isNot(contains('<script>/* stub */</script>')));
+    });
+
+    testWidgets(
+      'Mermaid native bitmap cards never clip tall/wide diagrams, open fullscreen on tap, and never evict with 5+ diagrams',
+      (tester) async {
+        addTearDown(MermaidRenderEngine.clearCache);
+        const tallSrc = 'flowchart TD\n  A[Start] --> B[End]';
+        const wideSrc = 'flowchart LR\n  A --> B --> C --> D --> E';
+        MermaidRenderEngine.putCachedForTest(
+          tallSrc,
+          Brightness.light,
+          MermaidRenderResult(width: 300, height: 1400, pngBytes: _tinyPng),
+        );
+        MermaidRenderEngine.putCachedForTest(
+          wideSrc,
+          Brightness.light,
+          MermaidRenderResult(width: 1200, height: 240, pngBytes: _tinyPng),
+        );
+
+        final multiDoc = StringBuffer()
+          ..writeln('```mermaid\n$tallSrc\n```')
+          ..writeln()
+          ..writeln('```mermaid\n$wideSrc\n```');
+        for (var i = 0; i < 3; i++) {
+          final src = 'flowchart LR\n  N$i --> M$i';
+          MermaidRenderEngine.putCachedForTest(
+            src,
+            Brightness.light,
+            MermaidRenderResult(width: 280, height: 160, pngBytes: _tinyPng),
+          );
+          multiDoc
+            ..writeln()
+            ..writeln('```mermaid\n$src\n```');
+        }
+
+        await tester.pumpWidget(_wrap(ChatMarkdown(text: multiDoc.toString())));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Image), findsNWidgets(5));
+        expect(find.textContaining('离屏回收'), findsNothing);
+        expect(find.text('图幅较长已完整缩放 · 点按全屏放大查看细节'), findsOneWidget);
+        expect(find.text('图幅较宽已完整缩放 · 点按全屏放大查看细节'), findsOneWidget);
+
+        // Tapping the rendered Mermaid bitmap opens native InteractiveViewer fullscreen zoom.
+        await tester.tap(find.byType(Image).first);
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsOneWidget);
+        expect(find.byType(InteractiveViewer), findsOneWidget);
+        await tester.tap(find.byIcon(LucideIcons.zoomIn));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(LucideIcons.rotateCcw));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(LucideIcons.x));
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'GFM table tolerates accidental double-pipe separator typo from LLMs',
+      (tester) async {
+        const doublePipeTable = '''
+| 模块 | 状态 | 变化 |
+|:---|:---:||---:|
+| Dart 客户端 | 已验收 | -38.4% |
+| Swift 客户端 | 已验收 | -29.1% |
+| Rust 网关 | 灰度中 | -21.7% |
+| SQL 查询层 | 待评审 | -12.3% |
+''';
+        final blocks = PhaseCore.doc.parseFullSync(doublePipeTable);
+        expect(blocks, hasLength(1));
+        final payload = blocks.single.payload as TableBlockPayload;
+        expect(payload.colCount, 3);
+        expect(payload.alignments, [
+          TableAlignmentIR.left,
+          TableAlignmentIR.center,
+          TableAlignmentIR.right,
+        ]);
+        expect(payload.rows, hasLength(4));
+
+        for (final brightness in [Brightness.light, Brightness.dark]) {
+          await tester.pumpWidget(
+            _wrap(
+              const ChatMarkdown(text: doublePipeTable),
+              brightness: brightness,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.text('Dart 客户端'), findsOneWidget);
+          expect(find.text('Rust 网关'), findsOneWidget);
+          expect(find.text('-38.4%'), findsOneWidget);
+        }
+      },
+    );
   });
 
   group('All 7 Chart Types + YAML + View Modes + Invalid Fallback', () {

@@ -1,10 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -14,11 +12,16 @@ import '../../../../core/widgets/qiaoyue_primitives.dart';
 import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
-import '../mermaid_asset_loader.dart';
+import '../mermaid_render_engine.dart';
 import '../sandbox_webview_pool.dart';
+import 'mermaid_fullscreen_viewer.dart';
 
-/// 100% offline Mermaid diagram renderer using bundled `mermaid.min.js.gz`,
-/// Qiaoyue warm light/dark theme variables, and pooled [SandboxWebViewPool] (max 2 active).
+/// 100% offline Mermaid diagram renderer backed by the single shared headless
+/// [MermaidRenderEngine] + LRU bitmap cache.
+///
+/// Renders diagrams inside chat messages as pure native Flutter `Image.memory` with
+/// `BoxFit.contain` (zero `PlatformView` flickering, zero eviction ping-pong, zero
+/// clipping on tall diagrams, and 120Hz native fullscreen pinch-zoom matching SVG).
 class MermaidBlockRenderer implements BlockRenderer {
   const MermaidBlockRenderer();
 
@@ -39,14 +42,13 @@ class _MermaidCard extends StatefulWidget {
 }
 
 class _MermaidCardState extends State<_MermaidCard> {
-  final Object _poolToken = Object();
-  WebViewController? _controller;
+  static const double _maxInlinePreviewHeight = 420.0;
+
   bool _showSource = false;
-  bool _evicted = false;
   bool _copied = false;
   bool _loading = false;
   String? _renderError;
-  double _height = 240;
+  MermaidRenderResult? _rendered;
   Brightness? _loadedBrightness;
   String? _loadedSource;
   Timer? _timer;
@@ -54,135 +56,102 @@ class _MermaidCardState extends State<_MermaidCard> {
   @override
   void dispose() {
     _timer?.cancel();
-    SandboxWebViewPool.release(_poolToken);
     super.dispose();
   }
 
-  Future<void> _ensureRendered(QiaoyueColors qy, Brightness brightness) async {
-    if (!widget.payload.closed || !widget.payload.valid) return;
-    if (!SandboxWebViewPool.isSupportedPlatform) return;
-    if (_controller != null &&
-        _loadedBrightness == brightness &&
-        _loadedSource == widget.payload.source) {
+  void _syncFromCacheOrRequest(QiaoyueColors qy, Brightness brightness) {
+    final p = widget.payload;
+    if (!p.closed || !p.valid || _showSource) return;
+
+    // Frame-0 synchronous memory cache hit (works both on Android and in unit tests).
+    final cached = MermaidRenderEngine.getCached(p.source, brightness);
+    if (cached != null) {
+      if (!identical(_rendered, cached) ||
+          _loadedBrightness != brightness ||
+          _loadedSource != p.source) {
+        _rendered = cached;
+        _loadedBrightness = brightness;
+        _loadedSource = p.source;
+        _renderError = null;
+        _loading = false;
+      }
       return;
     }
-    if (_loading) return;
+
+    if (!SandboxWebViewPool.isSupportedPlatform) return;
+    if (_loading &&
+        _loadedBrightness == brightness &&
+        _loadedSource == p.source) {
+      return;
+    }
+    if (_renderError != null &&
+        _loadedBrightness == brightness &&
+        _loadedSource == p.source) {
+      return;
+    }
+
     _loading = true;
+    _loadedBrightness = brightness;
+    _loadedSource = p.source;
+    _renderError = null;
+    final targetSource = p.source;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_runRender(targetSource, qy, brightness));
+    });
+  }
+
+  Future<void> _runRender(
+    String targetSource,
+    QiaoyueColors qy,
+    Brightness brightness,
+  ) async {
     try {
-      final script = await MermaidAssetLoader.loadScript();
-      if (!mounted) return;
-      final ctrl = SandboxWebViewPool.acquire(
-        ownerToken: _poolToken,
-        onEvicted: () {
-          if (mounted) {
-            setState(() {
-              _controller = null;
-              _evicted = true;
-            });
-          }
-        },
-      );
-      ctrl.addJavaScriptChannel(
-        'PhaseMermaid',
-        onMessageReceived: (msg) {
-          if (!mounted) return;
-          final raw = msg.message;
-          if (raw.startsWith('height:')) {
-            final h = double.tryParse(raw.substring(7));
-            if (h != null && h.isFinite) {
-              setState(() => _height = h.clamp(120.0, 520.0));
-            }
-          } else if (raw.startsWith('error:')) {
-            setState(() => _renderError = raw.substring(6));
-          }
-        },
-      );
-      final html = _buildOfflineHtml(
-        mermaidScript: script,
-        source: widget.payload.source,
+      final result = await MermaidRenderEngine.render(
+        source: targetSource,
         qy: qy,
-        dark: brightness == Brightness.dark,
+        brightness: brightness,
       );
-      await ctrl.loadHtmlString(html);
-      if (!mounted) return;
+      if (!mounted ||
+          widget.payload.source != targetSource ||
+          _loadedBrightness != brightness) {
+        return;
+      }
       setState(() {
-        _controller = ctrl;
-        _evicted = false;
+        _rendered = result;
+        _loading = false;
         _renderError = null;
-        _loadedBrightness = brightness;
-        _loadedSource = widget.payload.source;
       });
     } catch (e) {
-      if (mounted) {
-        setState(() => _renderError = '离线 Mermaid 资源加载失败');
+      if (!mounted ||
+          widget.payload.source != targetSource ||
+          _loadedBrightness != brightness) {
+        return;
       }
-    } finally {
-      _loading = false;
+      final msg = e is FormatException ? e.message : '离线 Mermaid 渲染失败';
+      setState(() {
+        _loading = false;
+        _renderError = msg;
+      });
     }
   }
 
-  static String _hex(Color c) =>
-      '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-
-  static String _buildOfflineHtml({
-    required String mermaidScript,
-    required String source,
-    required QiaoyueColors qy,
-    required bool dark,
-  }) {
-    final encodedSource = jsonEncode(source);
-    return '''<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes"/>
-<style>
-  html, body {
-    margin: 0; padding: 10px;
-    background: ${_hex(qy.surface)};
-    color: ${_hex(qy.ink)};
-    font-family: sans-serif;
-    overflow: auto;
-  }
-  #out { display: flex; justify-content: center; align-items: center; min-height: 80px; }
-  #out svg { max-width: 100%; height: auto; }
-</style>
-</head>
-<body>
-<div id="out"></div>
-<script>$mermaidScript</script>
-<script>
-(async function() {
-  try {
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      theme: 'base',
-      themeVariables: {
-        darkMode: ${dark ? 'true' : 'false'},
-        background: '${_hex(qy.surface)}',
-        primaryColor: '${_hex(qy.code)}',
-        primaryTextColor: '${_hex(qy.ink)}',
-        primaryBorderColor: '${_hex(qy.line)}',
-        lineColor: '${_hex(qy.thread)}',
-        secondaryColor: '${_hex(qy.tag)}',
-        tertiaryColor: '${_hex(qy.bg)}',
-        fontFamily: 'sans-serif'
-      }
-    });
-    const src = $encodedSource;
-    const { svg } = await mermaid.render('phase_mmd', src);
-    const out = document.getElementById('out');
-    out.innerHTML = svg;
-    const h = Math.ceil(out.getBoundingClientRect().height + 24);
-    if (window.PhaseMermaid) PhaseMermaid.postMessage('height:' + h);
-  } catch (err) {
-    if (window.PhaseMermaid) PhaseMermaid.postMessage('error:' + (err && err.message ? err.message : String(err)));
-  }
-})();
-</script>
-</body>
-</html>''';
+  void _openFullscreen() {
+    final p = widget.payload;
+    if (!p.closed || !p.valid || _renderError != null) return;
+    final brightness = Theme.of(context).brightness;
+    final currentRendered =
+        _loadedBrightness == brightness && _loadedSource == p.source
+        ? _rendered
+        : MermaidRenderEngine.getCached(p.source, brightness);
+    unawaited(
+      showMermaidFullscreenViewer(
+        context,
+        payload: p,
+        rendered: currentRendered,
+      ),
+    );
   }
 
   Future<void> _copy() async {
@@ -209,18 +178,7 @@ class _MermaidCardState extends State<_MermaidCard> {
     final p = widget.payload;
     final lineCount = p.source.isEmpty ? 0 : p.source.split('\n').length;
 
-    if (p.closed &&
-        p.valid &&
-        !_showSource &&
-        !_evicted &&
-        SandboxWebViewPool.isSupportedPlatform &&
-        (_controller == null ||
-            _loadedBrightness != brightness ||
-            _loadedSource != p.source)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_ensureRendered(qy, brightness));
-      });
-    }
+    _syncFromCacheOrRequest(qy, brightness);
 
     final title = p.closed
         ? 'Mermaid · ${p.diagramType}'
@@ -278,6 +236,21 @@ class _MermaidCardState extends State<_MermaidCard> {
                             color: _showSource ? qy.accent : qy.ink2,
                           ),
                         ),
+                      if (p.closed && p.valid && _renderError == null)
+                        IconButton(
+                          tooltip: '全屏缩放',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(32),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: EdgeInsets.zero,
+                          ),
+                          onPressed: _openFullscreen,
+                          icon: Icon(
+                            LucideIcons.maximize2,
+                            size: 15,
+                            color: qy.ink2,
+                          ),
+                        ),
                       IconButton(
                         tooltip: _copied ? '已复制源码' : '复制 Mermaid 源码',
                         style: IconButton.styleFrom(
@@ -299,13 +272,12 @@ class _MermaidCardState extends State<_MermaidCard> {
               const QiaoyueDashedDivider(),
               if (!p.closed || _showSource || !p.valid || _renderError != null)
                 _buildSourceFallback(qy, p)
-              else if (_evicted)
-                _buildEvictedPlaceholder(qy, brightness)
-              else if (_controller != null)
-                SizedBox(
-                  height: _height,
-                  child: WebViewWidget(controller: _controller!),
-                )
+              else if (_rendered != null && _rendered!.hasImage)
+                _buildRenderedImage(qy, _rendered!)
+              else if (_rendered != null && _rendered!.rawSvg != null)
+                _buildFullscreenOnlyFallback(qy)
+              else if (_loading)
+                _buildLoadingPlaceholder(qy)
               else
                 _buildStaticPreview(qy, p),
             ],
@@ -315,22 +287,92 @@ class _MermaidCardState extends State<_MermaidCard> {
     );
   }
 
-  Widget _buildEvictedPlaceholder(QiaoyueColors qy, Brightness brightness) {
+  Widget _buildRenderedImage(QiaoyueColors qy, MermaidRenderResult rendered) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth.isFinite
+            ? (constraints.maxWidth - 24).clamp(120.0, 1200.0)
+            : 320.0;
+        final scaleByW = (maxW / rendered.width).clamp(0.05, 1.0);
+        final heightAtW = rendered.height * scaleByW;
+        final tallScaledDown = heightAtW > _maxInlinePreviewHeight;
+        final wideScaledDown = !tallScaledDown && scaleByW < 0.65;
+        final scaledDown = tallScaledDown || wideScaledDown;
+        final displayHeight = heightAtW.clamp(80.0, _maxInlinePreviewHeight);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _openFullscreen,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: SizedBox(
+                  height: displayHeight,
+                  child: Center(
+                    child: Image.memory(
+                      rendered.pngBytes!,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                      filterQuality: FilterQuality.medium,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (scaledDown) ...[
+              const QiaoyueDashedDivider(),
+              SelectionContainer.disabled(
+                child: InkWell(
+                  onTap: _openFullscreen,
+                  child: Container(
+                    color: qy.code,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(LucideIcons.maximize2, size: 13, color: qy.ink2),
+                        const SizedBox(width: 6),
+                        Text(
+                          tallScaledDown
+                              ? '图幅较长已完整缩放 · 点按全屏放大查看细节'
+                              : '图幅较宽已完整缩放 · 点按全屏放大查看细节',
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 18 / 12,
+                            color: qy.ink2,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildFullscreenOnlyFallback(QiaoyueColors qy) {
     return SelectionContainer.disabled(
       child: InkWell(
-        onTap: () {
-          setState(() => _evicted = false);
-          unawaited(_ensureRendered(qy, brightness));
-        },
+        onTap: _openFullscreen,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 22),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(LucideIcons.refreshCw, size: 15, color: qy.ink2),
+              Icon(LucideIcons.maximize2, size: 15, color: qy.ink2),
               const SizedBox(width: 8),
               Text(
-                '已回收离屏图表示例，点按恢复渲染',
+                '图表已就绪 · 点按全屏缩放查看',
                 style: TextStyle(fontSize: 13, color: qy.ink2),
               ),
             ],
@@ -340,36 +382,66 @@ class _MermaidCardState extends State<_MermaidCard> {
     );
   }
 
-  Widget _buildStaticPreview(QiaoyueColors qy, DiagramBlockPayload p) {
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Icon(LucideIcons.gitBranch, size: 14, color: qy.ink2),
-              const SizedBox(width: 6),
-              Text(
-                '离线 Mermaid 视图（${p.diagramType}）',
-                style: TextStyle(fontSize: 12, color: qy.ink2),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ChatMarkdownScrollView(
-            child: Text(
-              p.source,
-              style: QiaoyueTypography.mono(
-                fontSize: 12,
-                height: 18,
-                color: qy.ink3,
-                tabular: false,
+  Widget _buildLoadingPlaceholder(QiaoyueColors qy) {
+    return SizedBox(
+      height: 140,
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 15,
+              height: 15,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: qy.accent,
               ),
             ),
-          ),
-        ],
+            const SizedBox(width: 8),
+            Text(
+              '正在渲染 Mermaid 图表…',
+              style: TextStyle(fontSize: 12.5, color: qy.ink2),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStaticPreview(QiaoyueColors qy, DiagramBlockPayload p) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _openFullscreen,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(LucideIcons.gitBranch, size: 14, color: qy.ink2),
+                const SizedBox(width: 6),
+                Text(
+                  '离线 Mermaid 视图（${p.diagramType}）',
+                  style: TextStyle(fontSize: 12, color: qy.ink2),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ChatMarkdownScrollView(
+              child: Text(
+                p.source,
+                style: QiaoyueTypography.mono(
+                  fontSize: 12,
+                  height: 18,
+                  color: qy.ink3,
+                  tabular: false,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

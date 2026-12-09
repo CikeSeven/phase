@@ -62,6 +62,15 @@ final class SandboxWebViewPool {
     }
   }
 
+  /// Creates an isolated locked-down [WebViewController] for short-lived fullscreen
+  /// modal previews without evicting active inline diagram WebViews in the chat list.
+  /// Callers must pair this with [disposeModalController] in `dispose()`.
+  static WebViewController createModalController() => _createLockedController();
+
+  /// Releases a modal [WebViewController] created via [createModalController].
+  static void disposeModalController(WebViewController controller) =>
+      _disposeController(controller);
+
   @visibleForTesting
   static void releaseAll() {
     final entries = _active.values.toList(growable: false);

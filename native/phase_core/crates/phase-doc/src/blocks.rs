@@ -1343,13 +1343,21 @@ fn parse_table_separator(line: &str) -> Option<Vec<TableAlignment>> {
     if !trimmed.contains('-') || !trimmed.contains('|') {
         return None;
     }
+    // Only table separator tokens (`|`, `-`, `:`, whitespace) may appear on this line.
+    if !trimmed
+        .bytes()
+        .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'))
+    {
+        return None;
+    }
     let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
     let inner = inner.strip_suffix('|').unwrap_or(inner);
     let mut aligns = Vec::new();
     for cell in inner.split('|') {
         let c = cell.trim();
         if c.is_empty() {
-            return None;
+            // Tolerate accidental double-pipe `||` typos from LLMs (e.g. `|:---|:---:||---:|`).
+            continue;
         }
         let left = c.starts_with(':');
         let right = c.ends_with(':');
@@ -1642,5 +1650,16 @@ mod tests {
             parse_table_separator("| :--- | ---"),
             Some(vec![TableAlignment::Left, TableAlignment::None])
         );
+        // Accidental double pipe `||` typo emitted by LLMs must still parse cleanly.
+        assert_eq!(
+            parse_table_separator("|:---|:---:||---:|"),
+            Some(vec![
+                TableAlignment::Left,
+                TableAlignment::Center,
+                TableAlignment::Right,
+            ])
+        );
+        // Non-separator prose with pipes and hyphens must never be misclassified.
+        assert_eq!(parse_table_separator("| foo-bar | baz |"), None);
     }
 }

@@ -253,18 +253,22 @@ class _SvgDiagramCardState extends State<_SvgDiagramCard> {
                   ),
                 ),
               ] else
-                Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minHeight: 80,
-                      maxHeight: 320,
-                    ),
-                    child: Center(
-                      child: SvgPicture.string(
-                        p.source,
-                        fit: BoxFit.contain,
-                        placeholderBuilder: (_) => const SizedBox(height: 80),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _openFullscreen,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: 80,
+                        maxHeight: 320,
+                      ),
+                      child: Center(
+                        child: SvgPicture.string(
+                          p.source,
+                          fit: BoxFit.contain,
+                          placeholderBuilder: (_) => const SizedBox(height: 80),
+                        ),
                       ),
                     ),
                   ),
