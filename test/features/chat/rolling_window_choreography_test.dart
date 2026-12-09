@@ -1623,7 +1623,7 @@ void main() {
           expect(tester.getSize(find.byType(ToolCard)).height, lessThan(48.0));
 
           // 5) 异常/边界：browser snapshot 在 windowPreview 改由面板内部限高 96dp（不套外层 108dp 裁切，钉住时扩至 220dp），
-          // 无截图产物的非浏览器工具仍保留外层 108dp 窗口预览限高，失败截图正常展示错误横幅。
+          // 无截图产物的非浏览器工具同样由各自内层滚动正文区承接 108dp 窗口预览限高而不裁切卡片外框，失败截图正常展示错误横幅。
           final snapshotRecord = ToolCallRecord(
             id: 'tc-browser-snap-$dark',
             runId: 'run-img',
@@ -1730,13 +1730,16 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(
-            find.descendant(
-              of: find.byType(ToolCard),
-              matching: find.byType(AnimatedMaxHeightBox),
-            ),
-            findsOneWidget,
+          final gestureMaxBoxes = find.descendant(
+            of: find.byType(ToolCard),
+            matching: find.byType(AnimatedMaxHeightBox),
           );
+          expect(gestureMaxBoxes, findsAtLeastNWidgets(1));
+          for (final box in tester.widgetList<AnimatedMaxHeightBox>(
+            gestureMaxBoxes,
+          )) {
+            expect(box.maxHeight, 108.0);
+          }
 
           final failedShotRecord = ToolCallRecord(
             id: 'tc-browser-fail-$dark',

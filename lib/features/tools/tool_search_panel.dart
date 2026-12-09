@@ -4,10 +4,10 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/utils/text_span_lines.dart';
-import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../chat/chat_code_highlighter.dart';
 import 'tool_code_view.dart';
+import 'tool_panel_scroll_box.dart';
 
 /// 一条 grep 结果行：`path:12: text` 为命中行，`path-12- text` 为上下文行。
 class _GrepRow {
@@ -101,7 +101,7 @@ class ToolSearchPanel extends StatelessWidget {
 
     final itemCount = findFiles ? paths.length : files.length;
     final matcher = findFiles ? null : _matcher();
-    final useFixedHeightList = itemCount > 6;
+    final useFixedHeightList = itemCount > 16;
     final summary = findFiles ? '$matchCount 个文件' : '$matchCount 处匹配';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -141,17 +141,17 @@ class ToolSearchPanel extends StatelessWidget {
         if (files.isNotEmpty || paths.isNotEmpty) ...[
           const SizedBox(height: 8),
           Container(
-            height: useFixedHeightList ? 240 : null,
             decoration: BoxDecoration(
               color: qy.code,
               borderRadius: AppRadius.innerAll,
               border: Border.all(color: qy.line),
             ),
             clipBehavior: Clip.antiAlias,
-            constraints: useFixedHeightList
-                ? null
-                : const BoxConstraints(maxHeight: 240),
-            child: NestedScrollArea.builder(
+            child: ToolPanelScrollBox.builder(
+              defaultMaxHeight: 240,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              fixedHeight: useFixedHeightList,
               builder: (context, controller, physics) => ListView.separated(
                 controller: controller,
                 physics: physics,

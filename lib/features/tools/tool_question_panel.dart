@@ -14,6 +14,7 @@ import '../chat/choreography_primitives.dart';
 import '../chat/tool_confirmation_host.dart';
 import 'ask_question_models.dart';
 import 'ask_question_presentation.dart';
+import 'tool_panel_scroll_box.dart';
 
 /// `ask_question` 巧月专属面板：统一覆盖活跃作答、完成回看、待确认预览与失败诊断四态。
 ///
@@ -454,70 +455,70 @@ class _ToolQuestionPanelState extends State<ToolQuestionPanel> {
             ),
           ),
           const QiaoyueDashedDivider(),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 260),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(10),
-              child: response == null
-                  ? Text(
-                      copyText.isEmpty ? '已回答' : copyText,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 19 / 13,
-                        color: qy.ink,
-                      ),
-                    )
-                  : response.isDismissed
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          '已选择不回答',
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 19 / 13,
-                            color: qy.ink2,
-                          ),
+          ToolPanelScrollBox(
+            defaultMaxHeight: 260,
+            previewMaxHeight: 180,
+            pinnedMaxHeight: 420,
+            padding: const EdgeInsets.all(10),
+            child: response == null
+                ? Text(
+                    copyText.isEmpty ? '已回答' : copyText,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 19 / 13,
+                      color: qy.ink,
+                    ),
+                  )
+                : response.isDismissed
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '已选择不回答',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 19 / 13,
+                          color: qy.ink2,
                         ),
-                        if (_questions.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          for (var i = 0; i < _questions.length; i++) ...[
-                            if (i > 0)
-                              const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 6),
-                                child: QiaoyueDashedDivider(),
-                              ),
-                            Text(
-                              _questions.length > 1
-                                  ? '${i + 1}. ${_questions[i].question}'
-                                  : _questions[i].question,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                height: 18 / 12.5,
-                                color: qy.ink2,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var i = 0; i < response.answers.length; i++) ...[
+                      ),
+                      if (_questions.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        for (var i = 0; i < _questions.length; i++) ...[
                           if (i > 0)
                             const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 8),
+                              padding: EdgeInsets.symmetric(vertical: 6),
                               child: QiaoyueDashedDivider(),
                             ),
-                          _AnsweredQuestionRow(
-                            index: response.answers.length > 1 ? i + 1 : null,
-                            answer: response.answers[i],
+                          Text(
+                            _questions.length > 1
+                                ? '${i + 1}. ${_questions[i].question}'
+                                : _questions[i].question,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              height: 18 / 12.5,
+                              color: qy.ink2,
+                            ),
                           ),
                         ],
                       ],
-                    ),
-            ),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < response.answers.length; i++) ...[
+                        if (i > 0)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: QiaoyueDashedDivider(),
+                          ),
+                        _AnsweredQuestionRow(
+                          index: response.answers.length > 1 ? i + 1 : null,
+                          answer: response.answers[i],
+                        ),
+                      ],
+                    ],
+                  ),
           ),
         ],
       ),
@@ -585,26 +586,26 @@ class _ToolQuestionPanelState extends State<ToolQuestionPanel> {
             ),
           ),
           const QiaoyueDashedDivider(),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < _questions.length; i++) ...[
-                    if (i > 0)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: QiaoyueDashedDivider(),
-                      ),
-                    _ReadOnlyQuestionPreviewItem(
-                      index: _questions.length > 1 ? i + 1 : null,
-                      question: _questions[i],
+          ToolPanelScrollBox(
+            defaultMaxHeight: 240,
+            previewMaxHeight: 180,
+            pinnedMaxHeight: 420,
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < _questions.length; i++) ...[
+                  if (i > 0)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: QiaoyueDashedDivider(),
                     ),
-                  ],
+                  _ReadOnlyQuestionPreviewItem(
+                    index: _questions.length > 1 ? i + 1 : null,
+                    question: _questions[i],
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ],

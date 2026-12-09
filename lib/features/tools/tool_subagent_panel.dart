@@ -12,6 +12,7 @@ import '../execution/execution_controller.dart';
 import '../subagent/subagent_live_tracker.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool_executor.dart';
+import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 import 'tool_subagent_live_view.dart';
 
@@ -228,9 +229,11 @@ class SubagentScrollArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final scrollable = ToolPanelViewportScope.of(context).scrollable;
     final scrollView = NestedScrollArea(
       scrollKey: scrollKey,
       padding: padding,
+      scrollable: scrollable,
       showScrollbar: true,
       scrollbarThumbColor: qy.ink3.withValues(alpha: 0.35),
       autoFollowTail: autoFollowTail,

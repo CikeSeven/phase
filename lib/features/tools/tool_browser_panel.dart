@@ -10,6 +10,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../browser/workbench/workbench_panel.dart';
 import 'browser_tool_presentation.dart';
 import 'tool_browser_interaction_views.dart';
+import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
 
@@ -284,6 +285,7 @@ class _BrowserConfirmationPreview extends StatelessWidget {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 120),
                     child: NestedScrollArea(
+                      scrollable: ToolPanelViewportScope.of(context).scrollable,
                       child: Text(
                         data.evalScript,
                         style: QiaoyueTypography.mono(

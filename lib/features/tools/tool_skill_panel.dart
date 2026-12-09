@@ -3,12 +3,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../chat/chat_code_highlighter.dart';
 import 'extension_tool_presentation.dart';
 import 'tool_code_view.dart';
+import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 
 /// `read_skill` 巧月展开面板：顶栏 Skill 名与路径 + 语法着色正文 + 可选辅助文件清单。
@@ -119,26 +119,26 @@ class ToolReadSkillPanel extends StatelessWidget {
             ),
           ),
           const QiaoyueDashedDivider(),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: NestedScrollArea(
-              scrollKey: PageStorageKey('tool-output-${record.id}'),
-              child: SelectionArea(
-                child: data.content.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          '（空内容）',
-                          key: ValueKey('tool-result-${record.id}'),
-                          style: TextStyle(fontSize: 12, color: qy.ink2),
-                        ),
-                      )
-                    : ToolCodeView(
-                        code: data.content,
-                        language: lang,
-                        textKey: ValueKey('tool-result-${record.id}'),
+          ToolPanelScrollBox(
+            defaultMaxHeight: 240,
+            previewMaxHeight: 108,
+            pinnedMaxHeight: 420,
+            scrollKey: PageStorageKey('tool-output-${record.id}'),
+            child: SelectionArea(
+              child: data.content.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        '（空内容）',
+                        key: ValueKey('tool-result-${record.id}'),
+                        style: TextStyle(fontSize: 12, color: qy.ink2),
                       ),
-              ),
+                    )
+                  : ToolCodeView(
+                      code: data.content,
+                      language: lang,
+                      textKey: ValueKey('tool-result-${record.id}'),
+                    ),
             ),
           ),
           if (data.extraFiles.isNotEmpty) ...[
@@ -284,87 +284,88 @@ class _SkillListView extends StatelessWidget {
               ),
             )
           else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240),
-              child: NestedScrollArea.builder(
-                builder: (context, controller, physics) => ListView.separated(
-                  key: ValueKey('tool-result-$recordId'),
-                  controller: controller,
-                  shrinkWrap: true,
-                  primary: false,
-                  physics: physics,
-                  itemCount: data.items.length,
-                  separatorBuilder: (_, _) =>
-                      const QiaoyueDashedDivider(indent: 12, endIndent: 12),
-                  itemBuilder: (_, i) {
-                    final item = data.items[i];
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 9,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                LucideIcons.bookOpen,
-                                size: 14,
-                                color: qy.ink2,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  item.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    height: 18 / 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: qy.ink,
-                                  ),
+            ToolPanelScrollBox.builder(
+              defaultMaxHeight: 240,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              fixedHeight: data.items.length > 14,
+              builder: (context, controller, physics) => ListView.separated(
+                key: ValueKey('tool-result-$recordId'),
+                controller: controller,
+                shrinkWrap: data.items.length <= 14,
+                primary: false,
+                physics: physics,
+                itemCount: data.items.length,
+                separatorBuilder: (_, _) =>
+                    const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+                itemBuilder: (_, i) {
+                  final item = data.items[i];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              LucideIcons.bookOpen,
+                              size: 14,
+                              color: qy.ink2,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                item.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  height: 18 / 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: qy.ink,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              QiaoyueStatusPill(
-                                label: item.statusLabel,
-                                tone: item.enabled && item.boundToAssistant
-                                    ? QiaoyuePillTone.ready
-                                    : QiaoyuePillTone.neutral,
-                              ),
-                            ],
+                            ),
+                            const SizedBox(width: 8),
+                            QiaoyueStatusPill(
+                              label: item.statusLabel,
+                              tone: item.enabled && item.boundToAssistant
+                                  ? QiaoyuePillTone.ready
+                                  : QiaoyuePillTone.neutral,
+                            ),
+                          ],
+                        ),
+                        if (item.description.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            item.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 17 / 12,
+                              color: qy.ink2,
+                            ),
                           ),
-                          if (item.description.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              item.description,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 17 / 12,
-                                color: qy.ink2,
-                              ),
-                            ),
-                          ],
-                          if (item.auxiliaryFiles.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              '含 ${item.auxiliaryFiles.length} 个辅助文件',
-                              style: QiaoyueTypography.mono(
-                                fontSize: 11,
-                                height: 15,
-                                color: qy.ink2,
-                              ),
-                            ),
-                          ],
                         ],
-                      ),
-                    );
-                  },
-                ),
+                        if (item.auxiliaryFiles.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            '含 ${item.auxiliaryFiles.length} 个辅助文件',
+                            style: QiaoyueTypography.mono(
+                              fontSize: 11,
+                              height: 15,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
         ],
@@ -526,15 +527,15 @@ class _SkillMutationView extends StatelessWidget {
                     ),
                   ),
                   const QiaoyueDashedDivider(),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 180),
-                    child: NestedScrollArea(
-                      child: SelectionArea(
-                        child: ToolCodeView(
-                          code: data.previewMarkdown!,
-                          language: 'markdown',
-                          textKey: ValueKey('tool-result-${record.id}'),
-                        ),
+                  ToolPanelScrollBox(
+                    defaultMaxHeight: 180,
+                    previewMaxHeight: 108,
+                    pinnedMaxHeight: 360,
+                    child: SelectionArea(
+                      child: ToolCodeView(
+                        code: data.previewMarkdown!,
+                        language: 'markdown',
+                        textKey: ValueKey('tool-result-${record.id}'),
                       ),
                     ),
                   ),
@@ -544,7 +545,10 @@ class _SkillMutationView extends StatelessWidget {
           ],
           if (data.fileChanges.isNotEmpty) ...[
             const QiaoyueDashedDivider(),
-            Padding(
+            ToolPanelScrollBox(
+              defaultMaxHeight: 140,
+              previewMaxHeight: 84,
+              pinnedMaxHeight: 240,
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -969,36 +973,42 @@ class _SkillErrorBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final qy = context.qy;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: isError ? qy.errBg : qy.code,
         borderRadius: AppRadius.innerAll,
         border: Border.all(color: isError ? qy.errBorder : qy.line),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (isError) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
-            ),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: SelectionArea(
-              child: Text(
-                message,
-                key: ValueKey('tool-result-$recordId'),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 19 / 12.5,
-                  color: isError ? qy.err : qy.ink2,
+      clipBehavior: Clip.antiAlias,
+      child: ToolPanelScrollBox(
+        defaultMaxHeight: 200,
+        previewMaxHeight: 108,
+        pinnedMaxHeight: 320,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (isError) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: SelectionArea(
+                child: Text(
+                  message,
+                  key: ValueKey('tool-result-$recordId'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 19 / 12.5,
+                    color: isError ? qy.err : qy.ink2,
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

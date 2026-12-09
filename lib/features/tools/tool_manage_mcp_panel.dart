@@ -3,10 +3,10 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import 'mcp_tool_presentation.dart';
+import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 
 /// `manage_mcp` 巧月结构化面板：涵盖服务列表、增删改、配置导入、连通诊断与凭据收集。
@@ -125,20 +125,21 @@ class _McpListView extends StatelessWidget {
             ),
           )
         else
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: NestedScrollArea.builder(
-              builder: (context, controller, physics) => ListView.separated(
-                key: ValueKey('tool-result-$recordId'),
-                controller: controller,
-                shrinkWrap: true,
-                primary: false,
-                physics: physics,
-                itemCount: servers.length,
-                separatorBuilder: (_, _) =>
-                    const QiaoyueDashedDivider(indent: 12, endIndent: 12),
-                itemBuilder: (_, i) => _McpServerListRow(server: servers[i]),
-              ),
+          ToolPanelScrollBox.builder(
+            defaultMaxHeight: 240,
+            previewMaxHeight: 108,
+            pinnedMaxHeight: 420,
+            fixedHeight: servers.length > 14,
+            builder: (context, controller, physics) => ListView.separated(
+              key: ValueKey('tool-result-$recordId'),
+              controller: controller,
+              shrinkWrap: servers.length <= 14,
+              primary: false,
+              physics: physics,
+              itemCount: servers.length,
+              separatorBuilder: (_, _) =>
+                  const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+              itemBuilder: (_, i) => _McpServerListRow(server: servers[i]),
             ),
           ),
       ],
@@ -575,18 +576,18 @@ class _McpTestDetails extends StatelessWidget {
                     ),
                   ),
                   const QiaoyueDashedDivider(),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 120),
-                    child: NestedScrollArea(
-                      padding: const EdgeInsets.all(10),
-                      child: SelectionArea(
-                        child: Text(
-                          test.stderrTail!,
-                          style: QiaoyueTypography.mono(
-                            fontSize: 11.5,
-                            height: 16,
-                            color: qy.ink3,
-                          ),
+                  ToolPanelScrollBox(
+                    defaultMaxHeight: 120,
+                    previewMaxHeight: 96,
+                    pinnedMaxHeight: 240,
+                    padding: const EdgeInsets.all(10),
+                    child: SelectionArea(
+                      child: Text(
+                        test.stderrTail!,
+                        style: QiaoyueTypography.mono(
+                          fontSize: 11.5,
+                          height: 16,
+                          color: qy.ink3,
                         ),
                       ),
                     ),
@@ -648,78 +649,95 @@ class _McpImportView extends StatelessWidget {
             ),
           )
         else
-          for (final (i, item) in data.servers.indexed) ...[
-            if (i > 0) const QiaoyueDashedDivider(indent: 12, endIndent: 12),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      _TagBadge(label: item.transportLabel),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: qy.ink,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (item.test != null)
-                        QiaoyueStatusPill(
-                          label: item.test!.ok
-                              ? '${item.test!.toolCount} 个工具'
-                              : '连接失败',
-                          tone: item.test!.ok
-                              ? QiaoyuePillTone.ready
-                              : QiaoyuePillTone.warning,
-                        )
-                      else if (item.secretsCancelled)
-                        const QiaoyueStatusPill(
-                          label: '待填凭据',
-                          tone: QiaoyuePillTone.neutral,
-                        ),
-                    ],
-                  ),
-                  if (item.endpointOrCommand.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      item.endpointOrCommand,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: QiaoyueTypography.mono(
-                        fontSize: 11.5,
-                        height: 16,
-                        color: qy.ink2,
-                      ),
+          ToolPanelScrollBox(
+            defaultMaxHeight: 240,
+            previewMaxHeight: 108,
+            pinnedMaxHeight: 420,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, item) in data.servers.indexed) ...[
+                  if (i > 0)
+                    const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
                     ),
-                  ],
-                  if (item.configuredSecrets.isNotEmpty ||
-                      item.secretKeys.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        for (final key
-                            in item.configuredSecrets.isNotEmpty
-                                ? item.configuredSecrets
-                                : item.secretKeys)
-                          _KeyChip(icon: LucideIcons.keyRound, label: key),
+                        Row(
+                          children: [
+                            _TagBadge(label: item.transportLabel),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                item.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: qy.ink,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (item.test != null)
+                              QiaoyueStatusPill(
+                                label: item.test!.ok
+                                    ? '${item.test!.toolCount} 个工具'
+                                    : '连接失败',
+                                tone: item.test!.ok
+                                    ? QiaoyuePillTone.ready
+                                    : QiaoyuePillTone.warning,
+                              )
+                            else if (item.secretsCancelled)
+                              const QiaoyueStatusPill(
+                                label: '待填凭据',
+                                tone: QiaoyuePillTone.neutral,
+                              ),
+                          ],
+                        ),
+                        if (item.endpointOrCommand.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            item.endpointOrCommand,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: QiaoyueTypography.mono(
+                              fontSize: 11.5,
+                              height: 16,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ],
+                        if (item.configuredSecrets.isNotEmpty ||
+                            item.secretKeys.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final key
+                                  in item.configuredSecrets.isNotEmpty
+                                      ? item.configuredSecrets
+                                      : item.secretKeys)
+                                _KeyChip(
+                                  icon: LucideIcons.keyRound,
+                                  label: key,
+                                ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
-          ],
+          ),
       ],
     );
   }
@@ -1112,36 +1130,42 @@ class _McpErrorBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final qy = context.qy;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: isError ? qy.errBg : qy.code,
         borderRadius: AppRadius.innerAll,
         border: Border.all(color: isError ? qy.errBorder : qy.line),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (isError) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
-            ),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: SelectionArea(
-              child: Text(
-                message,
-                key: ValueKey('tool-result-$recordId'),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 19 / 12.5,
-                  color: isError ? qy.err : qy.ink2,
+      clipBehavior: Clip.antiAlias,
+      child: ToolPanelScrollBox(
+        defaultMaxHeight: 200,
+        previewMaxHeight: 108,
+        pinnedMaxHeight: 320,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (isError) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: SelectionArea(
+                child: Text(
+                  message,
+                  key: ValueKey('tool-result-$recordId'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 19 / 12.5,
+                    color: isError ? qy.err : qy.ink2,
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

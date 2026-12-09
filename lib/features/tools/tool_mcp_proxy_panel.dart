@@ -6,11 +6,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
-import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../chat/chat_code_highlighter.dart';
 import 'mcp_tool_presentation.dart';
+import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 
 /// `mcp_search` 巧月检索面板：茜晕检索词胶囊 + 命中统计 + 虚线分隔工具清单（不倾倒 inputSchema JSON）。
@@ -132,12 +132,15 @@ class ToolMcpSearchPanel extends StatelessWidget {
               border: Border.all(color: qy.line),
             ),
             clipBehavior: Clip.antiAlias,
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: NestedScrollArea.builder(
+            child: ToolPanelScrollBox.builder(
+              defaultMaxHeight: 240,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              fixedHeight: data.tools.length > 14,
               builder: (context, controller, physics) => ListView.separated(
                 key: ValueKey('tool-result-${record.id}'),
                 controller: controller,
-                shrinkWrap: true,
+                shrinkWrap: data.tools.length <= 14,
                 primary: false,
                 physics: physics,
                 itemCount: data.tools.length,
@@ -325,89 +328,104 @@ class ToolMcpCallPanel extends StatelessWidget {
             ),
           ),
           if (data.arguments.isNotEmpty)
-            for (final (i, entry) in data.arguments.entries.indexed) ...[
-              if (i > 0) const QiaoyueDashedDivider(),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
-                ),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 160,
+              previewMaxHeight: hasOutput || failed ? 72 : 108,
+              pinnedMaxHeight: 240,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, entry) in data.arguments.entries.indexed) ...[
+                    if (i > 0) const QiaoyueDashedDivider(),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 84,
+                            child: Text(
+                              entry.key,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: QiaoyueTypography.mono(
+                                fontSize: 11.5,
+                                height: 17,
+                                color: qy.ink2,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              entry.value is String
+                                  ? entry.value as String
+                                  : const JsonEncoder().convert(entry.value),
+                              style: QiaoyueTypography.mono(
+                                fontSize: 12,
+                                height: 17,
+                                color: qy.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          if (failed) ...[
+            const QiaoyueDashedDivider(),
+            Container(
+              color: qy.errBg,
+              child: ToolPanelScrollBox(
+                defaultMaxHeight: 180,
+                previewMaxHeight: 108,
+                pinnedMaxHeight: 320,
+                padding: const EdgeInsets.all(10),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: 84,
-                      child: Text(
-                        entry.key,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: QiaoyueTypography.mono(
-                          fontSize: 11.5,
-                          height: 17,
-                          color: qy.ink2,
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(
+                        LucideIcons.circleAlert,
+                        size: 14,
+                        color: qy.err,
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Expanded(
-                      child: Text(
-                        entry.value is String
-                            ? entry.value as String
-                            : const JsonEncoder().convert(entry.value),
-                        style: QiaoyueTypography.mono(
-                          fontSize: 12,
-                          height: 17,
-                          color: qy.ink,
+                      child: SelectionArea(
+                        child: Text(
+                          hasOutput ? data.output : 'MCP 工具调用失败',
+                          key: ValueKey('tool-result-${record.id}'),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 18 / 12.5,
+                            color: qy.err,
+                          ),
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-            ],
-          if (failed) ...[
-            const QiaoyueDashedDivider(),
-            Container(
-              color: qy.errBg,
-              padding: const EdgeInsets.all(10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: Icon(
-                      LucideIcons.circleAlert,
-                      size: 14,
-                      color: qy.err,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: SelectionArea(
-                      child: Text(
-                        hasOutput ? data.output : 'MCP 工具调用失败',
-                        key: ValueKey('tool-result-${record.id}'),
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 18 / 12.5,
-                          color: qy.err,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ] else if (hasOutput) ...[
             const QiaoyueDashedDivider(),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 220),
-              child: NestedScrollArea(
-                scrollKey: PageStorageKey('tool-output-${record.id}'),
-                padding: const EdgeInsets.all(10),
-                child: SelectionArea(
-                  child: _buildResultBody(context, data.output),
-                ),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 220,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              scrollKey: PageStorageKey('tool-output-${record.id}'),
+              padding: const EdgeInsets.all(10),
+              child: SelectionArea(
+                child: _buildResultBody(context, data.output),
               ),
             ),
           ] else if (running && runningPlaceholder != null) ...[
@@ -465,34 +483,40 @@ class _ProxyErrorBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final qy = context.qy;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: qy.errBg,
         borderRadius: AppRadius.innerAll,
         border: Border.all(color: qy.errBorder),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: SelectionArea(
-              child: Text(
-                message,
-                key: ValueKey('tool-result-$recordId'),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 19 / 12.5,
-                  color: qy.err,
+      clipBehavior: Clip.antiAlias,
+      child: ToolPanelScrollBox(
+        defaultMaxHeight: 200,
+        previewMaxHeight: 108,
+        pinnedMaxHeight: 320,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SelectionArea(
+                child: Text(
+                  message,
+                  key: ValueKey('tool-result-$recordId'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 19 / 12.5,
+                    color: qy.err,
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

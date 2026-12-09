@@ -6,11 +6,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_linear_progress_indicator.dart';
-import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../workspace/dependency_profiles.dart';
 import 'tool_call_display.dart';
+import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 
 /// 脱敏 HTTP URL：剥离用户信息、查询参数与片段，避免凭据参数暴露在卡片或确认底板。
@@ -73,28 +73,38 @@ Widget _builtinErrorBanner(
 }) {
   final qy = context.qy;
   return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
       color: qy.errBg,
       borderRadius: AppRadius.innerAll,
       border: Border.all(color: qy.errBorder),
     ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            message.isEmpty ? '执行失败' : message,
-            key: textKey,
-            style: TextStyle(fontSize: 12.5, height: 18 / 12.5, color: qy.err),
+    clipBehavior: Clip.antiAlias,
+    child: ToolPanelScrollBox(
+      defaultMaxHeight: 200,
+      previewMaxHeight: 108,
+      pinnedMaxHeight: 320,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
           ),
-        ),
-      ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message.isEmpty ? '执行失败' : message,
+              key: textKey,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 18 / 12.5,
+                color: qy.err,
+              ),
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -207,7 +217,10 @@ class ToolInstallPackagesPanel extends StatelessWidget {
                 ),
               ),
               const QiaoyueDashedDivider(),
-              Padding(
+              ToolPanelScrollBox(
+                defaultMaxHeight: 180,
+                previewMaxHeight: tail.isNotEmpty ? 84 : 108,
+                pinnedMaxHeight: 260,
                 padding: const EdgeInsets.all(10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -253,18 +266,18 @@ class ToolInstallPackagesPanel extends StatelessWidget {
               ),
               if (tail.isNotEmpty) ...[
                 const QiaoyueDashedDivider(),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 140),
-                  child: NestedScrollArea(
-                    padding: const EdgeInsets.all(10),
-                    child: Text(
-                      tail.join('\n'),
-                      key: failed ? null : ValueKey('tool-result-${record.id}'),
-                      style: QiaoyueTypography.mono(
-                        fontSize: 11.5,
-                        height: 17,
-                        color: qy.ink2,
-                      ),
+                ToolPanelScrollBox(
+                  defaultMaxHeight: 140,
+                  previewMaxHeight: 96,
+                  pinnedMaxHeight: 260,
+                  padding: const EdgeInsets.all(10),
+                  child: Text(
+                    tail.join('\n'),
+                    key: failed ? null : ValueKey('tool-result-${record.id}'),
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11.5,
+                      height: 17,
+                      color: qy.ink2,
                     ),
                   ),
                 ),
@@ -324,75 +337,89 @@ class ToolWebPreviewPanel extends StatelessWidget {
               borderRadius: AppRadius.innerAll,
               border: Border.all(color: qy.line),
             ),
-            padding: const EdgeInsets.all(10),
-            child: isSearch
-                ? Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final q in queries)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
+            clipBehavior: Clip.antiAlias,
+            child: ToolPanelScrollBox(
+              defaultMaxHeight: 180,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 320,
+              padding: const EdgeInsets.all(10),
+              child: isSearch
+                  ? Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final q in queries)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: qy.surface,
+                              borderRadius: AppRadius.tagAll,
+                              border: Border.all(color: qy.line),
+                            ),
+                            child: Text(
+                              q,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 17 / 12,
+                                color: qy.ink,
+                              ),
+                            ),
                           ),
-                          decoration: BoxDecoration(
-                            color: qy.surface,
-                            borderRadius: AppRadius.tagAll,
-                            border: Border.all(color: qy.line),
+                        if (queries.isEmpty)
+                          Text(
+                            '网页检索',
+                            style: TextStyle(fontSize: 12.5, color: qy.ink2),
                           ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Icon(LucideIcons.globe, size: 14, color: qy.ink2),
+                        const SizedBox(width: 8),
+                        Expanded(
                           child: Text(
-                            q,
-                            style: TextStyle(
+                            safeUrl.isEmpty ? '（未指定网页地址）' : safeUrl,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: QiaoyueTypography.mono(
                               fontSize: 12,
-                              height: 17 / 12,
+                              height: 17,
                               color: qy.ink,
                             ),
                           ),
                         ),
-                      if (queries.isEmpty)
-                        Text(
-                          '网页检索',
-                          style: TextStyle(fontSize: 12.5, color: qy.ink2),
-                        ),
-                    ],
-                  )
-                : Row(
-                    children: [
-                      Icon(LucideIcons.globe, size: 14, color: qy.ink2),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          safeUrl.isEmpty ? '（未指定网页地址）' : safeUrl,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: QiaoyueTypography.mono(
-                            fontSize: 12,
-                            height: 17,
-                            color: qy.ink,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+            ),
           )
         else if (inFlight && runningPlaceholder != null)
           runningPlaceholder!
         else if (output.isNotEmpty)
           Container(
-            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: qy.code,
               borderRadius: AppRadius.innerAll,
               border: Border.all(color: qy.line),
             ),
-            child: Text(
-              output,
-              key: ValueKey('tool-result-${record.id}'),
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 18 / 12.5,
-                color: qy.ink3,
+            clipBehavior: Clip.antiAlias,
+            child: ToolPanelScrollBox(
+              defaultMaxHeight: 200,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              padding: const EdgeInsets.all(10),
+              child: SelectionArea(
+                child: Text(
+                  output,
+                  key: ValueKey('tool-result-${record.id}'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 18 / 12.5,
+                    color: qy.ink3,
+                  ),
+                ),
               ),
             ),
           ),
@@ -476,19 +503,19 @@ class ToolReadHistoryPanel extends StatelessWidget {
             ),
           ),
           const QiaoyueDashedDivider(),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: NestedScrollArea(
-              padding: const EdgeInsets.all(10),
-              child: SelectionArea(
-                child: Text(
-                  content.isEmpty ? '（无内容）' : content,
-                  key: ValueKey('tool-result-${record.id}'),
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12,
-                    height: 18,
-                    color: qy.ink,
-                  ),
+          ToolPanelScrollBox(
+            defaultMaxHeight: 220,
+            previewMaxHeight: 108,
+            pinnedMaxHeight: 420,
+            padding: const EdgeInsets.all(10),
+            child: SelectionArea(
+              child: Text(
+                content.isEmpty ? '（无内容）' : content,
+                key: ValueKey('tool-result-${record.id}'),
+                style: QiaoyueTypography.mono(
+                  fontSize: 12,
+                  height: 18,
+                  color: qy.ink,
                 ),
               ),
             ),
@@ -597,52 +624,52 @@ class ToolTaskPanel extends StatelessWidget {
                 ),
               )
             else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 220),
-                child: NestedScrollArea(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < tasks.length; i++) ...[
-                        if (i > 0) const QiaoyueDashedDivider(),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  (tasks[i]['title'] as String?) ??
-                                      (tasks[i]['command'] as String?) ??
-                                      '后台任务',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    height: 18 / 12.5,
-                                    color: qy.ink,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              QiaoyueStatusPill(
-                                label: _taskStatusLabel(
-                                  tasks[i]['status'] as String?,
-                                ),
-                                tone: tasks[i]['status'] == 'running'
-                                    ? QiaoyuePillTone.progress
-                                    : tasks[i]['status'] == 'failed'
-                                    ? QiaoyuePillTone.warning
-                                    : QiaoyuePillTone.neutral,
-                              ),
-                            ],
-                          ),
+              ToolPanelScrollBox(
+                defaultMaxHeight: 220,
+                previewMaxHeight: 108,
+                pinnedMaxHeight: 420,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < tasks.length; i++) ...[
+                      if (i > 0) const QiaoyueDashedDivider(),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
                         ),
-                      ],
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                (tasks[i]['title'] as String?) ??
+                                    (tasks[i]['command'] as String?) ??
+                                    '后台任务',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 18 / 12.5,
+                                  color: qy.ink,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            QiaoyueStatusPill(
+                              label: _taskStatusLabel(
+                                tasks[i]['status'] as String?,
+                              ),
+                              tone: tasks[i]['status'] == 'running'
+                                  ? QiaoyuePillTone.progress
+                                  : tasks[i]['status'] == 'failed'
+                                  ? QiaoyuePillTone.warning
+                                  : QiaoyuePillTone.neutral,
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
-                  ),
+                  ],
                 ),
               ),
           ],
@@ -702,19 +729,19 @@ class ToolTaskPanel extends StatelessWidget {
             ),
           ),
           const QiaoyueDashedDivider(),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: NestedScrollArea(
-              padding: const EdgeInsets.all(10),
-              child: SelectionArea(
-                child: Text(
-                  output.isEmpty ? '（无日志输出）' : output,
-                  key: ValueKey('tool-result-${record.id}'),
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12,
-                    height: 18,
-                    color: qy.ink,
-                  ),
+          ToolPanelScrollBox(
+            defaultMaxHeight: 220,
+            previewMaxHeight: 108,
+            pinnedMaxHeight: 420,
+            padding: const EdgeInsets.all(10),
+            child: SelectionArea(
+              child: Text(
+                output.isEmpty ? '（无日志输出）' : output,
+                key: ValueKey('tool-result-${record.id}'),
+                style: QiaoyueTypography.mono(
+                  fontSize: 12,
+                  height: 18,
+                  color: qy.ink,
                 ),
               ),
             ),
@@ -835,18 +862,18 @@ class ToolStructuredInfoPanel extends StatelessWidget {
           ),
           if (call.isNotEmpty) ...[
             const QiaoyueDashedDivider(),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 160),
-              child: NestedScrollArea(
-                padding: const EdgeInsets.all(10),
-                child: Text(
-                  call,
-                  key: ValueKey('tool-arguments-${record.id}'),
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12.5,
-                    height: 19,
-                    color: qy.ink,
-                  ),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 160,
+              previewMaxHeight: output.isNotEmpty || failed ? 72 : 108,
+              pinnedMaxHeight: output.isNotEmpty || failed ? 200 : 420,
+              padding: const EdgeInsets.all(10),
+              child: Text(
+                call,
+                key: ValueKey('tool-arguments-${record.id}'),
+                style: QiaoyueTypography.mono(
+                  fontSize: 12.5,
+                  height: 19,
+                  color: qy.ink,
                 ),
               ),
             ),
@@ -863,19 +890,19 @@ class ToolStructuredInfoPanel extends StatelessWidget {
             ),
           ] else if (output.isNotEmpty) ...[
             const QiaoyueDashedDivider(),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 200),
-              child: NestedScrollArea(
-                padding: const EdgeInsets.all(10),
-                child: SelectionArea(
-                  child: Text(
-                    output,
-                    key: ValueKey('tool-result-${record.id}'),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 19 / 12.5,
-                      color: qy.ink3,
-                    ),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 200,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              padding: const EdgeInsets.all(10),
+              child: SelectionArea(
+                child: Text(
+                  output,
+                  key: ValueKey('tool-result-${record.id}'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 19 / 12.5,
+                    color: qy.ink3,
                   ),
                 ),
               ),

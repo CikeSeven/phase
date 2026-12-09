@@ -41,6 +41,7 @@ import 'tool_diff_view.dart';
 import 'tool_manage_mcp_panel.dart';
 import 'tool_mcp_proxy_panel.dart';
 import 'tool_mcp_resource_prompt_panel.dart';
+import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 import 'tool_question_panel.dart';
 import 'tool_screenshot_preview.dart';
@@ -161,6 +162,29 @@ class _ToolCardState extends State<ToolCard>
     ToolCardDisplayMode.windowCollapsed ||
     ToolCardDisplayMode.windowClosing => 108.0,
     ToolCardDisplayMode.windowPinned => 420.0,
+  };
+
+  ToolPanelViewportData get _panelViewport => switch (widget.displayMode) {
+    ToolCardDisplayMode.standalone => ToolPanelViewportData.standalone,
+    ToolCardDisplayMode.windowPreview => const ToolPanelViewportData(
+      maxHeightOverride: 108.0,
+      previewMode: true,
+      scrollable: true,
+      animateMaxHeight: true,
+    ),
+    ToolCardDisplayMode.windowPinned => const ToolPanelViewportData(
+      maxHeightOverride: 420.0,
+      previewMode: false,
+      scrollable: true,
+      animateMaxHeight: true,
+    ),
+    ToolCardDisplayMode.windowCollapsed ||
+    ToolCardDisplayMode.windowClosing => const ToolPanelViewportData(
+      maxHeightOverride: 108.0,
+      previewMode: true,
+      scrollable: false,
+      animateMaxHeight: true,
+    ),
   };
 
   bool get _isElevated =>
@@ -762,36 +786,39 @@ class _ToolCardState extends State<ToolCard>
         ? const EdgeInsets.fromLTRB(0, 2, 0, 6)
         : EdgeInsets.only(top: elevated ? 6 : 4, bottom: elevated ? 0 : 8);
 
-    final body = inWindow
-        ? QiaoyueCollapsible.rollingPanel(
-            key: ValueKey('tool-expansion-${record.id}'),
-            expanded: isOpen,
-            maintainState: false,
-            builder: (context) => Padding(
-              padding: bodyPadding,
-              child: _buildExpandedPanel(
-                context,
-                record,
-                mediaArtifacts,
-                activeQuestion: activeQuestion,
-                submitQuestion: submitQuestion,
+    final body = ToolPanelViewportScope(
+      data: _panelViewport,
+      child: inWindow
+          ? QiaoyueCollapsible.rollingPanel(
+              key: ValueKey('tool-expansion-${record.id}'),
+              expanded: isOpen,
+              maintainState: false,
+              builder: (context) => Padding(
+                padding: bodyPadding,
+                child: _buildExpandedPanel(
+                  context,
+                  record,
+                  mediaArtifacts,
+                  activeQuestion: activeQuestion,
+                  submitQuestion: submitQuestion,
+                ),
+              ),
+            )
+          : QiaoyueCollapsible.toolBody(
+              key: ValueKey('tool-expansion-${record.id}'),
+              expanded: isOpen,
+              builder: (context) => Padding(
+                padding: bodyPadding,
+                child: _buildExpandedPanel(
+                  context,
+                  record,
+                  mediaArtifacts,
+                  activeQuestion: activeQuestion,
+                  submitQuestion: submitQuestion,
+                ),
               ),
             ),
-          )
-        : QiaoyueCollapsible.toolBody(
-            key: ValueKey('tool-expansion-${record.id}'),
-            expanded: isOpen,
-            builder: (context) => Padding(
-              padding: bodyPadding,
-              child: _buildExpandedPanel(
-                context,
-                record,
-                mediaArtifacts,
-                activeQuestion: activeQuestion,
-                submitQuestion: submitQuestion,
-              ),
-            ),
-          );
+    );
 
     final allowForRun = awaiting
         ? matchesActiveConfirmation &&
@@ -998,19 +1025,13 @@ class _ToolCardState extends State<ToolCard>
         ? mediaArtifacts
         : _resolveArtifacts(record);
 
+    // 所有面板均在各自内部滚动正文区承接 ToolPanelViewportScope 限高，
+    // 外层不再套 108dp AnimatedMaxHeightBox + NestedScrollArea，避免截断面板底边与圆角。
     Widget wrapWithExtras(
       Widget panel, {
       List<({Attachment artifact, String label})> extraArtifacts = const [],
-      bool clampInWindow = true,
     }) {
-      Widget resolvedPanel = panel;
-      if (clampInWindow && _inRollingWindow) {
-        resolvedPanel = AnimatedMaxHeightBox(
-          maxHeight: _panelMaxHeight,
-          child: NestedScrollArea(scrollable: _allowInnerScroll, child: panel),
-        );
-      }
-      if (!isStorageError && extraArtifacts.isEmpty) return resolvedPanel;
+      if (!isStorageError && extraArtifacts.isEmpty) return panel;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -1019,7 +1040,7 @@ class _ToolCardState extends State<ToolCard>
             _buildStorageErrorBanner(context),
             const SizedBox(height: 8),
           ],
-          resolvedPanel,
+          panel,
           if (extraArtifacts.isNotEmpty) ...[
             const SizedBox(height: 8),
             _buildArtifactList(context, record, extraArtifacts, display),
@@ -1052,7 +1073,6 @@ class _ToolCardState extends State<ToolCard>
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: artifacts,
-        clampInWindow: false,
       );
     }
 
@@ -1072,7 +1092,6 @@ class _ToolCardState extends State<ToolCard>
       return wrapWithExtras(
         _buildFilePanel(context, record, display, artifacts),
         extraArtifacts: extra,
-        clampInWindow: false,
       );
     }
 
@@ -1107,6 +1126,9 @@ class _ToolCardState extends State<ToolCard>
             search: display.webSearch,
             fetch: display.webFetch,
             queries: queries,
+            maxBodyHeight: _inRollingWindow ? _panelMaxHeight : null,
+            scrollable: _allowInnerScroll,
+            animateMaxHeight: _inRollingWindow,
           ),
           extraArtifacts: artifacts,
         );
@@ -1145,9 +1167,6 @@ class _ToolCardState extends State<ToolCard>
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: extra,
-        // 浏览器面板内部已按 previewMode 自主限高长滚动区（快照/控制台/标签）与截图，
-        // 不在外层套 108dp 硬裁切，避免截断面板底边与底部「在工作台查看」按钮。
-        clampInWindow: false,
       );
     }
 
@@ -1172,9 +1191,6 @@ class _ToolCardState extends State<ToolCard>
         record.toolName == 'perform_gestures' ||
         record.toolName == 'shizuku_display' ||
         record.toolName == 'root_display') {
-      final isVirtualDisplay =
-          record.toolName == 'shizuku_display' ||
-          record.toolName == 'root_display';
       final shownImageId = !failed
           ? artifacts.where((e) => e.artifact.isImage).firstOrNull?.artifact.id
           : null;
@@ -1184,8 +1200,6 @@ class _ToolCardState extends State<ToolCard>
       return wrapWithExtras(
         _buildDeviceVisualPanel(context, record, display, artifacts),
         extraArtifacts: extra,
-        // 含截图产物或虚拟屏实时预览入口时完整展示，避免 108dp 限高裁切截图或底部操作栏。
-        clampInWindow: shownImageId == null && !isVirtualDisplay,
       );
     }
 
@@ -1245,8 +1259,6 @@ class _ToolCardState extends State<ToolCard>
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: artifacts,
-        // 提问卡片在滚动窗口内完整展示选项与提交操作栏，避免被 108dp 截断。
-        clampInWindow: false,
       );
     }
 
@@ -1352,9 +1364,6 @@ class _ToolCardState extends State<ToolCard>
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: artifacts,
-        // 子代理面板内部按 previewMode 自主收紧步骤与正文展示高度并处理外层滚动透传，
-        // 不在外层套 108dp 硬裁切，避免截断面板底边、实时尾流与嵌入子工具确认条。
-        clampInWindow: false,
       );
     }
 
@@ -1461,44 +1470,39 @@ class _ToolCardState extends State<ToolCard>
           border: Border.all(color: isStorageError ? qy.line : qy.errBorder),
         ),
         clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 240),
-          child: NestedScrollArea(
-            scrollKey: PageStorageKey('tool-output-${record.id}'),
-            controller: _outputController,
-            scrollable: _allowInnerScroll,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            onScrollNotification: (n) =>
-                _trackFollowScroll(n, (f) => _followOutput = f),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!isStorageError) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Icon(
-                      LucideIcons.circleAlert,
-                      size: 15,
-                      color: qy.err,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: SelectionArea(
-                    child: Text(
-                      output.isEmpty ? '文件操作失败' : output,
-                      key: ValueKey('tool-result-${record.id}'),
-                      style: QiaoyueTypography.mono(
-                        fontSize: 12,
-                        height: 19,
-                        color: isStorageError ? qy.ink : qy.err,
-                      ),
+        child: ToolPanelScrollBox(
+          defaultMaxHeight: 240,
+          previewMaxHeight: 108,
+          pinnedMaxHeight: 420,
+          scrollKey: PageStorageKey('tool-output-${record.id}'),
+          controller: _outputController,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          onScrollNotification: (n) =>
+              _trackFollowScroll(n, (f) => _followOutput = f),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!isStorageError) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: SelectionArea(
+                  child: Text(
+                    output.isEmpty ? '文件操作失败' : output,
+                    key: ValueKey('tool-result-${record.id}'),
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 19,
+                      color: isStorageError ? qy.ink : qy.err,
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       );
@@ -1845,51 +1849,51 @@ class _ToolCardState extends State<ToolCard>
               ],
             ),
           ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: NestedScrollArea.builder(
-              scrollable: _allowInnerScroll,
-              builder: (context, controller, physics) => ListView.separated(
-                controller: controller,
-                physics: physics,
-                shrinkWrap: true,
-                primary: false,
-                itemCount: lines.length,
-                separatorBuilder: (_, _) =>
-                    const QiaoyueDashedDivider(indent: 36, endIndent: 12),
-                itemBuilder: (_, i) {
-                  final line = lines[i];
-                  final isDir = line.endsWith('/') || line.startsWith('d ');
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          isDir ? LucideIcons.folder : LucideIcons.file,
-                          size: 15,
-                          color: qy.ink2,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            line,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: QiaoyueTypography.mono(
-                              fontSize: 12.5,
-                              height: 18,
-                              color: qy.ink,
-                            ),
+          ToolPanelScrollBox.builder(
+            defaultMaxHeight: 240,
+            previewMaxHeight: 108,
+            pinnedMaxHeight: 420,
+            fixedHeight: lines.length > 16,
+            builder: (context, controller, physics) => ListView.separated(
+              controller: controller,
+              physics: physics,
+              shrinkWrap: lines.length <= 16,
+              primary: false,
+              itemCount: lines.length,
+              separatorBuilder: (_, _) =>
+                  const QiaoyueDashedDivider(indent: 36, endIndent: 12),
+              itemBuilder: (_, i) {
+                final line = lines[i];
+                final isDir = line.endsWith('/') || line.startsWith('d ');
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isDir ? LucideIcons.folder : LucideIcons.file,
+                        size: 15,
+                        color: qy.ink2,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          line,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: QiaoyueTypography.mono(
+                            fontSize: 12.5,
+                            height: 18,
+                            color: qy.ink,
                           ),
                         ),
-                      ],
-                    ),
-                  );
-                },
-              ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -2000,38 +2004,37 @@ class _ToolCardState extends State<ToolCard>
           ),
           if (awaiting && (safeHeaders.isNotEmpty || rawBody.isNotEmpty)) ...[
             const QiaoyueDashedDivider(),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 160),
-              child: NestedScrollArea(
-                scrollable: _allowInnerScroll,
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final entry in safeHeaders.entries)
-                      Text(
-                        '${entry.key}: ${entry.value}',
-                        style: QiaoyueTypography.mono(
-                          fontSize: 11.5,
-                          height: 17,
-                          color: qy.ink2,
-                        ),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 160,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 360,
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final entry in safeHeaders.entries)
+                    Text(
+                      '${entry.key}: ${entry.value}',
+                      style: QiaoyueTypography.mono(
+                        fontSize: 11.5,
+                        height: 17,
+                        color: qy.ink2,
                       ),
-                    if (rawBody.isNotEmpty) ...[
-                      if (safeHeaders.isNotEmpty) const SizedBox(height: 6),
-                      Text(
-                        rawBody,
-                        maxLines: 6,
-                        overflow: TextOverflow.ellipsis,
-                        style: QiaoyueTypography.mono(
-                          fontSize: 11.5,
-                          height: 17,
-                          color: qy.ink,
-                        ),
+                    ),
+                  if (rawBody.isNotEmpty) ...[
+                    if (safeHeaders.isNotEmpty) const SizedBox(height: 6),
+                    Text(
+                      rawBody,
+                      maxLines: 6,
+                      overflow: TextOverflow.ellipsis,
+                      style: QiaoyueTypography.mono(
+                        fontSize: 11.5,
+                        height: 17,
+                        color: qy.ink,
                       ),
-                    ],
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
           ],
@@ -2064,16 +2067,15 @@ class _ToolCardState extends State<ToolCard>
           ],
           if (output.isNotEmpty) ...[
             const QiaoyueDashedDivider(),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 220),
-              child: NestedScrollArea(
-                scrollKey: PageStorageKey('tool-output-${record.id}'),
-                controller: _outputController,
-                scrollable: _allowInnerScroll,
-                padding: const EdgeInsets.all(10),
-                child: SelectionArea(
-                  child: _buildHttpBody(context, record, output, failed),
-                ),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 220,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              scrollKey: PageStorageKey('tool-output-${record.id}'),
+              controller: _outputController,
+              padding: const EdgeInsets.all(10),
+              child: SelectionArea(
+                child: _buildHttpBody(context, record, output, failed),
               ),
             ),
           ] else if (!awaiting && ToolPresentation.isInFlight(record.status))
@@ -2382,55 +2384,70 @@ class _ToolCardState extends State<ToolCard>
               onScroll: (n) => _trackFollowScroll(n, (f) => _followInput = f),
             )
           else
-            for (var i = 0; i < actions!.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 18,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        color: qy.halo,
-                        shape: BoxShape.circle,
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        '${i + 1}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: qy.accent,
-                          fontFeatures: QiaoyueTypography.tabularFeatures,
-                        ),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 220,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < actions!.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 18,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: qy.halo,
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '${i + 1}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: qy.accent,
+                                fontFeatures: QiaoyueTypography.tabularFeatures,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              actions[i] is Map
+                                  ? '手势步骤（${(actions[i] as Map)['type'] ?? '自定义'}）'
+                                  : '${actions[i]}',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                height: 18 / 12.5,
+                                color: qy.ink3,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        actions[i] is Map
-                            ? '手势步骤（${(actions[i] as Map)['type'] ?? '自定义'}）'
-                            : '${actions[i]}',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 18 / 12.5,
-                          color: qy.ink3,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                ],
               ),
+            ),
           if (hasOutput) ...[
             const SizedBox(height: 8),
-            Text(
-              display.output!,
-              key: ValueKey('tool-result-${record.id}'),
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 19 / 12.5,
-                color: qy.ink3,
+            ToolPanelScrollBox(
+              defaultMaxHeight: 200,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              child: Text(
+                display.output!,
+                key: ValueKey('tool-result-${record.id}'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 19 / 12.5,
+                  color: qy.ink3,
+                ),
               ),
             ),
           ],
@@ -2438,10 +2455,15 @@ class _ToolCardState extends State<ToolCard>
       );
     }
     if (hasOutput) {
-      return Text(
-        display.output!,
-        key: ValueKey('tool-result-${record.id}'),
-        style: TextStyle(fontSize: 12.5, height: 19 / 12.5, color: qy.ink3),
+      return ToolPanelScrollBox(
+        defaultMaxHeight: 220,
+        previewMaxHeight: 108,
+        pinnedMaxHeight: 420,
+        child: Text(
+          display.output!,
+          key: ValueKey('tool-result-${record.id}'),
+          style: TextStyle(fontSize: 12.5, height: 19 / 12.5, color: qy.ink3),
+        ),
       );
     }
     if (ToolPresentation.isInFlight(record.status)) {
@@ -2471,35 +2493,50 @@ class _ToolCardState extends State<ToolCard>
               ? display.output!
               : (record.arguments['query'] as String? ?? ''));
     return Container(
-      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: qy.code,
         borderRadius: AppRadius.innerAll,
         border: Border.all(color: qy.line),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: qy.tag,
-              borderRadius: AppRadius.tagAll,
-            ),
-            child: Text(
-              scope == 'project' ? '项目' : (scope == 'global' ? '全局' : scope),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: qy.ink3,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: qy.tag,
+                  borderRadius: AppRadius.tagAll,
+                ),
+                child: Text(
+                  scope == 'project'
+                      ? '项目'
+                      : (scope == 'global' ? '全局' : scope),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink3,
+                  ),
+                ),
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            content.isEmpty ? '（无内容）' : content,
-            key: ValueKey('tool-result-${record.id}'),
-            style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink),
+          ToolPanelScrollBox(
+            defaultMaxHeight: 220,
+            previewMaxHeight: 108,
+            pinnedMaxHeight: 420,
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: SelectionArea(
+              child: Text(
+                content.isEmpty ? '（无内容）' : content,
+                key: ValueKey('tool-result-${record.id}'),
+                style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink),
+              ),
+            ),
           ),
         ],
       ),
@@ -2584,51 +2621,62 @@ class _ToolCardState extends State<ToolCard>
             ),
           ),
           if (args.isNotEmpty)
-            for (final (i, entry) in args.entries.indexed) ...[
-              if (i > 0) const QiaoyueDashedDivider(),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 84,
-                      child: Text(
-                        entry.key,
-                        style: QiaoyueTypography.mono(
-                          fontSize: 11.5,
-                          height: 17,
-                          color: qy.ink2,
-                        ),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 160,
+              previewMaxHeight: output.isNotEmpty ? 72 : 108,
+              pinnedMaxHeight: 240,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, entry) in args.entries.indexed) ...[
+                    if (i > 0) const QiaoyueDashedDivider(),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        entry.value is String
-                            ? entry.value as String
-                            : const JsonEncoder().convert(entry.value),
-                        style: QiaoyueTypography.mono(
-                          fontSize: 12,
-                          height: 17,
-                          color: qy.ink,
-                        ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 84,
+                            child: Text(
+                              entry.key,
+                              style: QiaoyueTypography.mono(
+                                fontSize: 11.5,
+                                height: 17,
+                                color: qy.ink2,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              entry.value is String
+                                  ? entry.value as String
+                                  : const JsonEncoder().convert(entry.value),
+                              style: QiaoyueTypography.mono(
+                                fontSize: 12,
+                                height: 17,
+                                color: qy.ink,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
-                ),
+                ],
               ),
-            ],
+            ),
           if (output.isNotEmpty) ...[
             const QiaoyueDashedDivider(),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 200),
-              child: NestedScrollArea(
-                scrollable: _allowInnerScroll,
-                padding: const EdgeInsets.all(10),
+            ToolPanelScrollBox(
+              defaultMaxHeight: 200,
+              previewMaxHeight: 108,
+              pinnedMaxHeight: 420,
+              padding: const EdgeInsets.all(10),
+              child: SelectionArea(
                 child: Text(
                   output,
                   key: ValueKey('tool-result-${record.id}'),
@@ -2795,34 +2843,40 @@ class _ToolCardState extends State<ToolCard>
   Widget _buildErrorBanner(BuildContext context, String message) {
     final qy = context.qy;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: qy.errBg,
         borderRadius: AppRadius.innerAll,
         border: Border.all(color: qy.errBorder),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: SelectionArea(
-              child: Text(
-                message,
-                key: ValueKey('tool-result-${widget.record.id}'),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 19 / 12.5,
-                  color: qy.err,
+      clipBehavior: Clip.antiAlias,
+      child: ToolPanelScrollBox(
+        defaultMaxHeight: 200,
+        previewMaxHeight: 108,
+        pinnedMaxHeight: 320,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SelectionArea(
+                child: Text(
+                  message,
+                  key: ValueKey('tool-result-${widget.record.id}'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 19 / 12.5,
+                    color: qy.err,
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2885,23 +2939,22 @@ class _ToolCardState extends State<ToolCard>
             ),
           ),
           const QiaoyueDashedDivider(),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: NestedScrollArea(
-              controller: controller,
-              scrollable: _allowInnerScroll,
-              padding: const EdgeInsets.all(10),
-              onScrollNotification: onScroll,
-              child: SelectionArea(
-                child: span != null
-                    ? HighlightedCodeText(
-                        text,
-                        key: valueKey,
-                        highlightSpan: span,
-                        style: style,
-                      )
-                    : Text(text, key: valueKey, style: style),
-              ),
+          ToolPanelScrollBox(
+            defaultMaxHeight: 220,
+            previewMaxHeight: 108,
+            pinnedMaxHeight: 420,
+            controller: controller,
+            padding: const EdgeInsets.all(10),
+            onScrollNotification: onScroll,
+            child: SelectionArea(
+              child: span != null
+                  ? HighlightedCodeText(
+                      text,
+                      key: valueKey,
+                      highlightSpan: span,
+                      style: style,
+                    )
+                  : Text(text, key: valueKey, style: style),
             ),
           ),
         ],
