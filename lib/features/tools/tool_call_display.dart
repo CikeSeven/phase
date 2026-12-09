@@ -6,6 +6,9 @@ import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../../../data/models/web_search_result.dart';
 import 'application_tool_display.dart';
+import 'ask_question_models.dart';
+import 'ask_question_presentation.dart';
+import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
@@ -65,6 +68,7 @@ class ToolCallDisplay {
     return switch (record.toolName) {
       'wait_for_user' =>
         args['prompt'] is String ? args['prompt'] as String : null,
+      'ask_question' => askQuestionToolDetail(record),
       'shell' || 'android_shell' =>
         args['command'] is String ? '\$ ${args['command']}' : null,
       'task_output' || 'task_stop' => null,
@@ -172,6 +176,20 @@ class ToolCallDisplay {
                   : output,
             );
           }
+        case AskQuestionTool.toolName:
+          final questions = normalizeAskQuestions(args);
+          final promptText = formatAskQuestionPromptText(questions);
+          final answerText = record.status == ToolCallStatus.executing
+              ? '等待你回答'
+              : formatAskQuestionOutputText(record);
+          return ToolCallDisplay(
+            call: promptText.isEmpty ? null : promptText,
+            output: answerText.isEmpty ? null : answerText,
+            copyText: answerText.isNotEmpty ? answerText : promptText,
+            copyLabel: record.status == ToolCallStatus.succeeded
+                ? '复制回答'
+                : '复制问题',
+          );
         case 'shell' || 'android_shell':
           if (args['command'] case final String command) {
             return ToolCallDisplay(

@@ -196,6 +196,8 @@ class AgentRunRepository {
                     call.result ??
                     (call.toolName == 'wait_for_user'
                         ? '等待用户操作期间运行中断，未收到继续指令。请重新观察当前界面。'
+                        : call.toolName == 'ask_question'
+                        ? '等待用户回答期间运行中断，未收到回答。'
                         : '上次运行中断，工具未返回完整结果。需要时先读取当前状态。'),
                 errorCode: 'interrupted',
                 finishedAt: now,

@@ -41,6 +41,7 @@ class StreamingToolArgumentScanner {
   final StringBuffer _query = StringBuffer();
   final StringBuffer _relativePath = StringBuffer();
   final StringBuffer _firstQuery = StringBuffer();
+  final StringBuffer _firstQuestion = StringBuffer();
   final StringBuffer _profile = StringBuffer();
 
   int _contentLines = 0;
@@ -140,6 +141,7 @@ class StreamingToolArgumentScanner {
     final query = _normalizeSingleLine(_query);
     final relativePath = _normalizeSingleLine(_relativePath);
     final firstQuery = _normalizeSingleLine(_firstQuery);
+    final firstQuestion = _normalizeSingleLine(_firstQuestion);
     final profile = _normalizeSingleLine(_profile);
     final skillTarget = name ?? skillId;
     return switch (toolName) {
@@ -195,6 +197,7 @@ class StreamingToolArgumentScanner {
       ),
       'delegate_task' =>
         profile == null ? null : subagentProfileShortLabel(profile),
+      'ask_question' => firstQuestion,
       _ => null,
     };
   }
@@ -286,6 +289,14 @@ class StreamingToolArgumentScanner {
         _stack[1].parentKey == 'queries' &&
         _stack[1].arrayIndex == 0) {
       return _TrackedField.firstQuery;
+    }
+    if (_stack.length == 3 &&
+        !_stack[1].isObject &&
+        _stack[1].parentKey == 'questions' &&
+        _stack[1].arrayIndex == 0 &&
+        _stack[2].isObject &&
+        _stack[2].currentKey == 'question') {
+      return _TrackedField.firstQuestion;
     }
     if (_stack.length == 3 &&
         !_stack[1].isObject &&
@@ -423,6 +434,10 @@ class StreamingToolArgumentScanner {
         if (_firstQuery.length < _maxShortFieldChars) {
           _firstQuery.writeCharCode(codeUnit);
         }
+      case _TrackedField.firstQuestion:
+        if (_firstQuestion.length < _maxShortFieldChars) {
+          _firstQuestion.writeCharCode(codeUnit);
+        }
       case _TrackedField.profile:
         if (_profile.length < 32) {
           _profile.writeCharCode(codeUnit);
@@ -510,6 +525,7 @@ enum _TrackedField {
   query,
   relativePath,
   firstQuery,
+  firstQuestion,
   profile,
   content,
   prompt,

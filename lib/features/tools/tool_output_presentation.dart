@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
+import 'ask_question_presentation.dart';
+import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
@@ -166,6 +168,8 @@ String presentToolOutput(ToolCallRecord record, String result) {
       case 'delegate_task':
         final formatted = presentSubagentToolOutput(record, decoded);
         if (formatted != null) return formatted;
+      case AskQuestionTool.toolName:
+        return formatAskQuestionOutputText(record);
     }
   }
   // 第三方工具和其他结构化结果不猜测字段含义，不丢弃返回值。

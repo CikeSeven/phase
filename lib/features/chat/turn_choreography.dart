@@ -13,6 +13,7 @@ import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_source.dart';
+import '../tools/ask_question_tool.dart';
 import '../tools/tool_presentation.dart';
 import 'live_thinking_window.dart';
 import 'qiaoyue_thread_rail.dart';
@@ -335,7 +336,9 @@ class ToolChoreographyRow extends ChoreographyRow {
   final bool compactWhileRunning;
 
   bool get isAwaitingConfirmation =>
-      record?.status == ToolCallStatus.awaitingConfirmation;
+      record?.status == ToolCallStatus.awaitingConfirmation ||
+      (record?.toolName == AskQuestionTool.toolName &&
+          record?.status == ToolCallStatus.executing);
 
   bool get isFailed => record?.status == ToolCallStatus.failed;
 
@@ -1646,6 +1649,7 @@ String buildClusterSummary(List<InspectClusterItem> items) {
   var httpRequests = 0;
   var deviceActions = 0;
   var subagents = 0;
+  var questions = 0;
   var otherTools = 0;
   var failedCommands = 0;
   var failedOthers = 0;
@@ -1701,6 +1705,8 @@ String buildClusterSummary(List<InspectClusterItem> items) {
         httpRequests++;
       case 'delegate_task':
         subagents++;
+      case AskQuestionTool.toolName:
+        questions++;
       case 'open_app' ||
           'capture_screen' ||
           'perform_gestures' ||
@@ -1730,6 +1736,7 @@ String buildClusterSummary(List<InspectClusterItem> items) {
     if (browserOps > 0) '浏览网页 $browserOps 次',
     if (httpRequests > 0) '$httpRequests 次请求',
     if (subagents > 0) '委派 $subagents 个子任务',
+    if (questions > 0) '询问 $questions 次',
     if (deviceActions > 0) '$deviceActions 次设备操作',
     if (otherTools > 0) '$otherTools 次工具调用',
   ];

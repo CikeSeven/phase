@@ -10,6 +10,8 @@ import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
 import '../browser/browser_tool.dart';
+import 'ask_question_presentation.dart';
+import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
@@ -51,6 +53,7 @@ class ToolPresentation {
     'read_history' => LucideIcons.history,
     'write_memory' => LucideIcons.bookmarkPlus,
     'wait_for_user' => LucideIcons.hand,
+    'ask_question' => LucideIcons.messageCircleQuestionMark,
     'system_info' => LucideIcons.clock,
     'read_file' => LucideIcons.fileText,
     'grep' || 'find' => LucideIcons.search,
@@ -110,6 +113,9 @@ class ToolPresentation {
     if (record.toolName == 'delegate_task') {
       return subagentToolRecordLabel(record);
     }
+    if (record.toolName == AskQuestionTool.toolName) {
+      return askQuestionToolRecordLabel(record);
+    }
     if (extensionToolRecordLabel(record) case final String label) {
       return label;
     }
@@ -126,6 +132,7 @@ class ToolPresentation {
     'read_history' => '读取历史详情',
     'write_memory' => '保存记忆',
     'wait_for_user' => '等待用户操作',
+    'ask_question' => '询问用户',
     'system_info' => '时间与时区',
     'read_file' => '读取文件',
     'read_skill' => '读取 Skill',
@@ -490,6 +497,7 @@ class ToolPresentation {
       'generateAudio': '生成音频',
     },
     'wait_for_user': {'prompt': '提示说明'},
+    'ask_question': {'questions': '问题列表'},
     'system_info': {},
     'install_packages': {},
     'list_apps': {

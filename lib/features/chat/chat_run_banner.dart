@@ -26,21 +26,36 @@ class ChatRunBanner extends ConsumerWidget {
     final count = recovery.value?.length ?? 0;
     final execution = ref.watch(
       executionControllerProvider.select(
-        (state) =>
-            (confirmation: state.confirmation, userAction: state.userAction),
+        (state) => (
+          confirmation: state.confirmation,
+          userAction: state.userAction,
+          activeQuestion: state.activeQuestion,
+        ),
       ),
     );
     final pending = execution.confirmation;
     final userAction = execution.userAction;
+    final pendingQuestion = execution.activeQuestion;
     final confirmActions = ToolConfirmationHost.actionsOf(context);
     final inlineCardVisible =
         pending != null &&
         (confirmActions?.isCardVisible(pending.record.id) ?? false);
     final canConfirm =
         pending != null && confirmActions != null && !inlineCardVisible;
+    final inlineQuestionVisible =
+        pendingQuestion != null &&
+        (confirmActions?.isQuestionCardVisible?.call(
+              pendingQuestion.toolCallId,
+            ) ??
+            false);
+    final canAnswerQuestion =
+        pendingQuestion != null &&
+        confirmActions?.openQuestionSheet != null &&
+        !inlineQuestionVisible;
     if (count == 0 &&
         !recovery.hasError &&
         !canConfirm &&
+        !canAnswerQuestion &&
         userAction == null &&
         !summarizing) {
       return const SizedBox.shrink();
@@ -155,6 +170,18 @@ class ChatRunBanner extends ConsumerWidget {
                       ),
                       onPressed: confirmActions.openSheet,
                       child: const Text('查看待确认动作'),
+                    ),
+                  if (canAnswerQuestion)
+                    FilledButton(
+                      key: const ValueKey('reopen-ask-question'),
+                      style: AppControlStyle.madderConfirm(
+                        context,
+                        compact: true,
+                      ),
+                      onPressed: () => confirmActions!.openQuestionSheet!(
+                        pendingQuestion.toolCallId,
+                      ),
+                      child: const Text('查看待回答问题'),
                     ),
                   if (recovery.hasError)
                     OutlinedButton(

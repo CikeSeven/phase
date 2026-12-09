@@ -62,6 +62,7 @@ import '../../subagent/subagent_live_tracker.dart';
 import '../../subagent/subagent_runner.dart';
 import '../../tasks/command_task_controller.dart';
 import '../../tasks/task_tools.dart';
+import '../../tools/ask_question_tool.dart';
 import '../../tools/search_tools.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_executor.dart';
@@ -585,6 +586,7 @@ class ChatToolRuntimeFactory {
     required Future<ToolDecision> Function(ToolConfirmationRequest) confirm,
     required Future<void> Function(ToolContext, String, RunCancellation)
     waitForUser,
+    AskUserQuestion? askQuestion,
     ChatModelSelection? selection,
     RequestMcpSecrets? requestMcpSecrets,
     void Function(String runId, String toolCallId)? onConfirmationRelaxed,
@@ -740,6 +742,8 @@ class ChatToolRuntimeFactory {
         if (!_environmentTools.contains(tool.name))
           if (tool is WaitForUserTool)
             WaitForUserTool(waitForUser)
+          else if (tool is AskQuestionTool)
+            AskQuestionTool(askQuestion)
           else if (tool is TaskTool)
             TaskTool(tool.action, controller: tasks?.call())
           else if (tool is BrowserTool)
@@ -799,6 +803,8 @@ class ChatToolRuntimeFactory {
         final toolTitle = ToolPresentation.toolLabel(tool.name);
         final label = tool.name == 'task_output'
             ? ((arguments['waitMs'] as num? ?? 0) > 0 ? '正在等待后台任务' : '后台任务完成')
+            : tool.name == AskQuestionTool.toolName
+            ? '等待你回答'
             : (tool.name == 'shell' && (arguments['yieldMs'] as num? ?? 0) > 0
                   ? '正在等待后台任务'
                   : '正在$toolTitle');
