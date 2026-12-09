@@ -7,8 +7,10 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../../core/theme/qiaoyue_colors.dart';
+import '../../../../core/widgets/app_media_preview_panel.dart';
+import '../../../../core/widgets/app_media_preview_route.dart';
 import '../../../../core/widgets/app_snack_bar.dart';
-import '../../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../content/gallery_image_saver.dart';
 import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../mermaid_asset_loader.dart';
@@ -259,21 +261,18 @@ $scriptTag
 
 /// Opens a fullscreen Qiaoyue zoomable viewer for a Mermaid diagram.
 ///
-/// Uses [MaterialPageRoute] so entry/exit transitions and Android Predictive Back
-/// gesture previews match the rest of the app via `AppPageTransitionsBuilder`.
-/// Unfocuses any active text field before pushing so closing the viewer never
-/// re-opens the soft keyboard.
+/// Presents as a bottom-panel-styled upward-sliding [AppMediaPreviewRoute]
+/// (without BottomSheet), supporting pinch-zoom, save-to-gallery with permission
+/// handling, downward drag/exit, and Android Predictive Back.
 Future<void> showMermaidFullscreenViewer(
   BuildContext context, {
   required DiagramBlockPayload payload,
   MermaidRenderResult? rendered,
 }) {
-  FocusManager.instance.primaryFocus?.unfocus();
-  return Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
-      builder: (_) =>
-          _MermaidFullscreenPage(payload: payload, rendered: rendered),
-    ),
+  return showAppMediaPreview<void>(
+    context: context,
+    builder: (_) =>
+        _MermaidFullscreenPage(payload: payload, rendered: rendered),
   );
 }
 
@@ -389,22 +388,6 @@ class _MermaidFullscreenPageState extends State<_MermaidFullscreenPage> {
       ..setTranslationRaw(nextTx, nextTy, 0.0);
   }
 
-  void _zoomBy(double factor) {
-    final ctrl = _webFallbackController;
-    if (ctrl != null) {
-      unawaited(
-        ctrl.runJavaScript('window.phaseZoom && window.phaseZoom($factor);'),
-      );
-      return;
-    }
-    final current = _transform.value.getMaxScaleOnAxis();
-    final center = Offset(
-      _viewportSize.width * 0.5,
-      _viewportSize.height * 0.5,
-    );
-    _zoomAround(current * factor, center);
-  }
-
   void _resetView() {
     final ctrl = _webFallbackController;
     if (ctrl != null) {
@@ -428,7 +411,55 @@ class _MermaidFullscreenPageState extends State<_MermaidFullscreenPage> {
     }
   }
 
-  Future<void> _copy() async {
+  Future<bool> _saveToGallery(
+    BuildContext panelContext,
+    QiaoyueColors qy,
+    Brightness brightness,
+  ) {
+    final safeType = widget.payload.diagramType
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9_-]'), '_')
+        .replaceAll(RegExp(r'_+'), '_');
+    final fileName =
+        'mermaid_${safeType.isEmpty ? 'diagram' : safeType}_${DateTime.now().millisecondsSinceEpoch}.png';
+
+    return saveImageToGalleryWithFeedback(
+      panelContext,
+      save: () async {
+        Uint8List? bytes = widget.rendered?.pngBytes;
+        if (bytes == null || bytes.isEmpty) {
+          final rawSvg = widget.rendered?.rawSvg;
+          if (rawSvg != null && rawSvg.isNotEmpty) {
+            bytes = await rasterizeSvgToPng(rawSvg, backgroundColor: qy.bg);
+          } else if (MermaidRenderEngine.isAvailable) {
+            final freshlyRendered = await MermaidRenderEngine.render(
+              source: widget.payload.source,
+              qy: qy,
+              brightness: brightness,
+            );
+            bytes = freshlyRendered.pngBytes;
+            if ((bytes == null || bytes.isEmpty) &&
+                freshlyRendered.rawSvg != null &&
+                freshlyRendered.rawSvg!.isNotEmpty) {
+              bytes = await rasterizeSvgToPng(
+                freshlyRendered.rawSvg!,
+                backgroundColor: qy.bg,
+              );
+            }
+          }
+        }
+        if (bytes == null || bytes.isEmpty) {
+          return const GalleryImageSaveOutcome(
+            status: GalleryImageSaveStatus.failed,
+            message: '当前图表尚未生成可保存的图像',
+          );
+        }
+        return saveBytesToGallery(bytes: bytes, fileName: fileName);
+      },
+    );
+  }
+
+  Future<void> _copy(BuildContext panelContext) async {
     try {
       await Clipboard.setData(ClipboardData(text: widget.payload.source));
       if (!mounted) return;
@@ -438,8 +469,8 @@ class _MermaidFullscreenPageState extends State<_MermaidFullscreenPage> {
         if (mounted) setState(() => _copied = false);
       });
     } on PlatformException {
-      if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)
+      if (!panelContext.mounted) return;
+      ScaffoldMessenger.maybeOf(panelContext)
         ?..hideCurrentSnackBar()
         ..showSnackBar(buildAppSnackBar(content: const Text('复制失败，请重试')));
     }
@@ -460,142 +491,103 @@ class _MermaidFullscreenPageState extends State<_MermaidFullscreenPage> {
 
     final Uint8List? pngBytes = widget.rendered?.pngBytes;
 
-    return Scaffold(
-      backgroundColor: qy.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: '关闭',
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(LucideIcons.x, color: qy.ink),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      'Mermaid · ${p.diagramType}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: QiaoyueTypography.serif(
-                        fontSize: 17,
-                        height: 24,
-                        color: qy.ink,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '缩小',
-                    onPressed: () => _zoomBy(0.8),
-                    icon: Icon(LucideIcons.zoomOut, size: 18, color: qy.ink2),
-                  ),
-                  IconButton(
-                    tooltip: '放大',
-                    onPressed: () => _zoomBy(1.25),
-                    icon: Icon(LucideIcons.zoomIn, size: 18, color: qy.ink2),
-                  ),
-                  IconButton(
-                    tooltip: '重置视图',
-                    onPressed: _resetView,
-                    icon: Icon(LucideIcons.rotateCcw, size: 18, color: qy.ink2),
-                  ),
-                  IconButton(
-                    tooltip: _copied ? '已复制源码' : '复制源码',
-                    onPressed: _copy,
-                    icon: Icon(
-                      _copied ? LucideIcons.check : LucideIcons.copy,
-                      size: 18,
-                      color: _copied ? qy.ready : qy.ink2,
-                    ),
-                  ),
-                ],
-              ),
+    return AppMediaPreviewPanel(
+      title: 'Mermaid · ${p.diagramType}',
+      onSaveImage: (panelContext) =>
+          _saveToGallery(panelContext, qy, brightness),
+      actions: [
+        IconButton(
+          tooltip: '重置视图',
+          onPressed: _resetView,
+          icon: Icon(LucideIcons.rotateCcw, size: 18, color: qy.ink2),
+        ),
+        Builder(
+          builder: (panelContext) => IconButton(
+            tooltip: _copied ? '已复制源码' : '复制源码',
+            onPressed: () => _copy(panelContext),
+            icon: Icon(
+              _copied ? LucideIcons.check : LucideIcons.copy,
+              size: 18,
+              color: _copied ? qy.ready : qy.ink2,
             ),
-            const QiaoyueDashedDivider(),
-            Expanded(
-              child: _error != null
-                  ? _buildErrorBody(qy, _error!, p.source)
-                  : pngBytes != null && pngBytes.isNotEmpty
-                  ? LayoutBuilder(
-                      builder: (context, constraints) {
-                        _viewportSize = constraints.biggest;
-                        return GestureDetector(
-                          onDoubleTapDown: (d) =>
-                              _doubleTapLocal = d.localPosition,
-                          onDoubleTap: _onDoubleTapNative,
-                          child: InteractiveViewer(
-                            transformationController: _transform,
-                            minScale: 0.5,
-                            maxScale: 8.0,
-                            boundaryMargin: const EdgeInsets.all(120),
-                            child: Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(20),
-                                child: Image.memory(
-                                  pngBytes,
-                                  fit: BoxFit.contain,
-                                  filterQuality: FilterQuality.medium,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    )
-                  : _webFallbackController != null
-                  ? Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        WebViewWidget(controller: _webFallbackController!),
-                        if (!_webReady)
-                          Center(
-                            child: SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: qy.accent,
-                              ),
-                            ),
-                          ),
-                      ],
-                    )
-                  : InteractiveViewer(
-                      transformationController: _transform,
-                      minScale: 0.5,
-                      maxScale: 6.0,
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: qy.surface,
-                              border: Border.all(color: qy.line),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: ChatMarkdownScrollView(
-                              child: Text(
-                                p.source,
-                                style: QiaoyueTypography.mono(
-                                  fontSize: 13,
-                                  height: 20,
-                                  color: qy.ink,
-                                  tabular: false,
-                                ),
-                              ),
-                            ),
-                          ),
+          ),
+        ),
+      ],
+      body: _error != null
+          ? _buildErrorBody(qy, _error!, p.source)
+          : pngBytes != null && pngBytes.isNotEmpty
+          ? LayoutBuilder(
+              builder: (context, constraints) {
+                _viewportSize = constraints.biggest;
+                return GestureDetector(
+                  onDoubleTapDown: (d) => _doubleTapLocal = d.localPosition,
+                  onDoubleTap: _onDoubleTapNative,
+                  child: InteractiveViewer(
+                    transformationController: _transform,
+                    minScale: 0.5,
+                    maxScale: 8.0,
+                    boundaryMargin: const EdgeInsets.all(120),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Image.memory(
+                          pngBytes,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.medium,
                         ),
                       ),
                     ),
+                  ),
+                );
+              },
+            )
+          : _webFallbackController != null
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                WebViewWidget(controller: _webFallbackController!),
+                if (!_webReady)
+                  Center(
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: qy.accent,
+                      ),
+                    ),
+                  ),
+              ],
+            )
+          : InteractiveViewer(
+              transformationController: _transform,
+              minScale: 0.5,
+              maxScale: 6.0,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: qy.surface,
+                      border: Border.all(color: qy.line),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: ChatMarkdownScrollView(
+                      child: Text(
+                        p.source,
+                        style: QiaoyueTypography.mono(
+                          fontSize: 13,
+                          height: 20,
+                          color: qy.ink,
+                          tabular: false,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ],
-        ),
-      ),
     );
   }
 

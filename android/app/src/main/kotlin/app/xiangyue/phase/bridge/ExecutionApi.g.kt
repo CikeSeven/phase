@@ -278,10 +278,25 @@ enum class PermissionScreen(val raw: Int) {
   ALL_FILES_ACCESS(3),
   BATTERY_OPTIMIZATION(4),
   AUTO_START(5),
-  OVERLAY(6);
+  OVERLAY(6),
+  APP_SETTINGS(7);
 
   companion object {
     fun ofRaw(raw: Int): PermissionScreen? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
+enum class GallerySaveStatus(val raw: Int) {
+  SAVED(0),
+  PERMISSION_DENIED(1),
+  PERMISSION_PERMANENTLY_DENIED(2),
+  INVALID_IMAGE(3),
+  FAILED(4);
+
+  companion object {
+    fun ofRaw(raw: Int): GallerySaveStatus? {
       return values().firstOrNull { it.raw == raw }
     }
   }
@@ -805,6 +820,55 @@ data class InstalledApplication (
   }
   override fun toString(): String {
     return "InstalledApplication(packageName=$packageName, label=$label, isSystem=$isSystem, installedAtMs=$installedAtMs, launchable=$launchable, versionName=$versionName, sizeBytes=$sizeBytes)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class GallerySaveResult (
+  val status: GallerySaveStatus,
+  val uri: String? = null,
+  val displayName: String? = null,
+  val message: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): GallerySaveResult {
+      val status = pigeonVar_list[0] as GallerySaveStatus
+      val uri = pigeonVar_list[1] as String?
+      val displayName = pigeonVar_list[2] as String?
+      val message = pigeonVar_list[3] as String?
+      return GallerySaveResult(status, uri, displayName, message)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      status,
+      uri,
+      displayName,
+      message,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as GallerySaveResult
+    return ExecutionApiPigeonUtils.deepEquals(this.status, other.status) && ExecutionApiPigeonUtils.deepEquals(this.uri, other.uri) && ExecutionApiPigeonUtils.deepEquals(this.displayName, other.displayName) && ExecutionApiPigeonUtils.deepEquals(this.message, other.message)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.status)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.uri)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.displayName)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.message)
+    return result
+  }
+  override fun toString(): String {
+    return "GallerySaveResult(status=$status, uri=$uri, displayName=$displayName, message=$message)"
   }
 }
 
@@ -1342,105 +1406,115 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
       }
       135.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelPhase.ofRaw(it.toInt())
+          GallerySaveStatus.ofRaw(it.toInt())
         }
       }
       136.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelMessageKind.ofRaw(it.toInt())
+          TaskPanelPhase.ofRaw(it.toInt())
         }
       }
       137.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelStepKind.ofRaw(it.toInt())
+          TaskPanelMessageKind.ofRaw(it.toInt())
         }
       }
       138.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelStepStatus.ofRaw(it.toInt())
+          TaskPanelStepKind.ofRaw(it.toInt())
         }
       }
       139.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelTerminalState.ofRaw(it.toInt())
+          TaskPanelStepStatus.ofRaw(it.toInt())
         }
       }
       140.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionTarget.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          TaskPanelTerminalState.ofRaw(it.toInt())
         }
       }
       141.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionRequest.fromList(it)
+          ExecutionTarget.fromList(it)
         }
       }
       142.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionArtifact.fromList(it)
+          ExecutionRequest.fromList(it)
         }
       }
       143.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionResult.fromList(it)
+          ExecutionArtifact.fromList(it)
         }
       }
       144.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionProgress.fromList(it)
+          ExecutionResult.fromList(it)
         }
       }
       145.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionCapabilities.fromList(it)
+          ExecutionProgress.fromList(it)
         }
       }
       146.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionSession.fromList(it)
+          ExecutionCapabilities.fromList(it)
         }
       }
       147.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          InstalledApplication.fromList(it)
+          ExecutionSession.fromList(it)
         }
       }
       148.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionConfirmation.fromList(it)
+          InstalledApplication.fromList(it)
         }
       }
       149.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelMessage.fromList(it)
+          GallerySaveResult.fromList(it)
         }
       }
       150.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelStep.fromList(it)
+          ExecutionConfirmation.fromList(it)
         }
       }
       151.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelSnapshot.fromList(it)
+          TaskPanelMessage.fromList(it)
         }
       }
       152.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          HostReply.fromList(it)
+          TaskPanelStep.fromList(it)
         }
       }
       153.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryImport.fromList(it)
+          TaskPanelSnapshot.fromList(it)
         }
       }
       154.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryCopy.fromList(it)
+          HostReply.fromList(it)
         }
       }
       155.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          SkillDirectoryImport.fromList(it)
+        }
+      }
+      156.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          SkillDirectoryCopy.fromList(it)
+        }
+      }
+      157.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           PickedSharedFile.fromList(it)
         }
@@ -1474,88 +1548,96 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
         stream.write(134)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelPhase -> {
+      is GallerySaveStatus -> {
         stream.write(135)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelMessageKind -> {
+      is TaskPanelPhase -> {
         stream.write(136)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelStepKind -> {
+      is TaskPanelMessageKind -> {
         stream.write(137)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelStepStatus -> {
+      is TaskPanelStepKind -> {
         stream.write(138)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelTerminalState -> {
+      is TaskPanelStepStatus -> {
         stream.write(139)
         writeValue(stream, value.raw.toLong())
       }
-      is ExecutionTarget -> {
+      is TaskPanelTerminalState -> {
         stream.write(140)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is ExecutionRequest -> {
+      is ExecutionTarget -> {
         stream.write(141)
         writeValue(stream, value.toList())
       }
-      is ExecutionArtifact -> {
+      is ExecutionRequest -> {
         stream.write(142)
         writeValue(stream, value.toList())
       }
-      is ExecutionResult -> {
+      is ExecutionArtifact -> {
         stream.write(143)
         writeValue(stream, value.toList())
       }
-      is ExecutionProgress -> {
+      is ExecutionResult -> {
         stream.write(144)
         writeValue(stream, value.toList())
       }
-      is ExecutionCapabilities -> {
+      is ExecutionProgress -> {
         stream.write(145)
         writeValue(stream, value.toList())
       }
-      is ExecutionSession -> {
+      is ExecutionCapabilities -> {
         stream.write(146)
         writeValue(stream, value.toList())
       }
-      is InstalledApplication -> {
+      is ExecutionSession -> {
         stream.write(147)
         writeValue(stream, value.toList())
       }
-      is ExecutionConfirmation -> {
+      is InstalledApplication -> {
         stream.write(148)
         writeValue(stream, value.toList())
       }
-      is TaskPanelMessage -> {
+      is GallerySaveResult -> {
         stream.write(149)
         writeValue(stream, value.toList())
       }
-      is TaskPanelStep -> {
+      is ExecutionConfirmation -> {
         stream.write(150)
         writeValue(stream, value.toList())
       }
-      is TaskPanelSnapshot -> {
+      is TaskPanelMessage -> {
         stream.write(151)
         writeValue(stream, value.toList())
       }
-      is HostReply -> {
+      is TaskPanelStep -> {
         stream.write(152)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryImport -> {
+      is TaskPanelSnapshot -> {
         stream.write(153)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryCopy -> {
+      is HostReply -> {
         stream.write(154)
         writeValue(stream, value.toList())
       }
-      is PickedSharedFile -> {
+      is SkillDirectoryImport -> {
         stream.write(155)
+        writeValue(stream, value.toList())
+      }
+      is SkillDirectoryCopy -> {
+        stream.write(156)
+        writeValue(stream, value.toList())
+      }
+      is PickedSharedFile -> {
+        stream.write(157)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -1715,6 +1797,7 @@ interface ExecutionHostApi {
 interface ExecutionSetupApi {
   suspend fun exportWorkspaceFile(path: String, name: String, mimeType: String): Boolean
   suspend fun exportAttachment(path: String, name: String, mimeType: String): Boolean
+  suspend fun saveImageToGallery(path: String, name: String, mimeType: String): GallerySaveResult
   suspend fun importSkillDirectory(request: SkillDirectoryImport): SkillDirectoryCopy?
   fun cancelSkillImport(id: String)
   suspend fun installedApplications(): List<InstalledApplication>
@@ -1763,6 +1846,27 @@ interface ExecutionSetupApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.exportAttachment(pathArg, nameArg, mimeTypeArg))
+              } catch (exception: Throwable) {
+                ExecutionApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionSetupApi.saveImageToGallery$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val pathArg = args[0] as String
+            val nameArg = args[1] as String
+            val mimeTypeArg = args[2] as String
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.saveImageToGallery(pathArg, nameArg, mimeTypeArg))
               } catch (exception: Throwable) {
                 ExecutionApiPigeonUtils.wrapError(exception)
               }

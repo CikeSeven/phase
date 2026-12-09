@@ -2,10 +2,14 @@ package app.xiangyue.phase.execution
 
 import app.xiangyue.phase.workspace.UbuntuFilesystemLayout
 
+import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -34,6 +38,8 @@ class ExecutionSetup(private val context: Context,
     private var pending: CompletableDeferred<Uri?>? = null
     private var pendingMultiple: CompletableDeferred<List<Uri>>? = null
     private var pendingCode = PICK_FILE
+    private var pendingStoragePermission: CompletableDeferred<Boolean>? = null
+    private var pendingStoragePermissionCode = REQUEST_GALLERY_WRITE_PERMISSION
     private var importId: String? = null
     private val skillImporter = SkillDirectoryImporter(context)
 
@@ -107,6 +113,21 @@ class ExecutionSetup(private val context: Context,
         request.complete(data.data)
     }
 
+    fun permissionResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (requestCode != pendingStoragePermissionCode) return
+        val pendingPerm = pendingStoragePermission ?: return
+        if (pendingPerm.isCompleted) return
+        val index = permissions.indexOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        val granted = index >= 0 &&
+            index < grantResults.size &&
+            grantResults[index] == PackageManager.PERMISSION_GRANTED
+        pendingPerm.complete(granted)
+    }
+
     override suspend fun exportWorkspaceFile(path: String, name: String, mimeType: String): Boolean {
         val source = try {
             UbuntuFilesystemLayout.managedFile(File(context.noBackupFilesDir, "linux").canonicalFile, path)
@@ -133,6 +154,284 @@ class ExecutionSetup(private val context: Context,
             throw FlutterError("invalidArguments", "附件路径无效", null)
         }
         return exportFile(path, source, name, mimeType, 256L * 1024 * 1024)
+    }
+
+    override suspend fun saveImageToGallery(
+        path: String,
+        name: String,
+        mimeType: String,
+    ): GallerySaveResult {
+        val source = resolveAllowedGallerySource(path)
+            ?: return GallerySaveResult(
+                status = GallerySaveStatus.INVALID_IMAGE,
+                message = "图片文件暂不可用或超过 64 MiB 上限",
+            )
+        val safeMime = normalizeGalleryMimeType(mimeType, name, source.name)
+        val safeName = normalizeGalleryFileName(name, safeMime)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return saveImageViaMediaStore(source, safeName, safeMime)
+        }
+
+        // Android 9 及以下写入公共 Pictures 目录前需动态检查并申请 WRITE_EXTERNAL_STORAGE。
+        val permCheck = ensureLegacyWriteStoragePermission()
+        if (permCheck != null) return permCheck
+        return saveImageToLegacyPicturesDir(source, safeName, safeMime)
+    }
+
+    private fun resolveAllowedGallerySource(path: String): File? {
+        return try {
+            val cacheRoot = context.cacheDir.canonicalFile
+            val privateRoot = File(context.getDir("flutter", Context.MODE_PRIVATE), "attachments").canonicalFile
+            val sharedRoot = File(
+                context.getExternalFilesDir(null) ?: File(context.noBackupFilesDir, "shared"),
+                "shared",
+            ).canonicalFile
+            val candidate = File(path).canonicalFile
+            val allowed = candidate.path.startsWith(cacheRoot.path + File.separator) ||
+                candidate.path.startsWith(privateRoot.path + File.separator) ||
+                candidate.path.startsWith(sharedRoot.path + File.separator) ||
+                (candidate.path.startsWith("/storage/") && candidate.isFile && candidate.canRead())
+            if (!allowed || !candidate.isFile) return null
+            val size = candidate.length()
+            if (size <= 0L || size > MAX_GALLERY_IMAGE_BYTES) return null
+            candidate
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun normalizeGalleryMimeType(rawMime: String, name: String, fallbackName: String): String {
+        val lower = rawMime.trim().lowercase()
+        val mapped = when (lower) {
+            "image/jpg" -> "image/jpeg"
+            "image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp", "image/heic", "image/heif", "image/avif" -> lower
+            else -> null
+        }
+        if (mapped != null) return mapped
+        val ext = File(name).extension.ifEmpty { File(fallbackName).extension }.lowercase()
+        return when (ext) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "bmp" -> "image/bmp"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
+            "avif" -> "image/avif"
+            else -> "image/png"
+        }
+    }
+
+    private fun extensionForGalleryMime(mimeType: String): String = when (mimeType) {
+        "image/jpeg" -> "jpg"
+        "image/webp" -> "webp"
+        "image/gif" -> "gif"
+        "image/bmp" -> "bmp"
+        "image/heic" -> "heic"
+        "image/heif" -> "heif"
+        "image/avif" -> "avif"
+        else -> "png"
+    }
+
+    private fun normalizeGalleryFileName(rawName: String, mimeType: String): String {
+        val baseOnly = File(rawName).name
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .trim()
+            .trimStart('.')
+        val ext = extensionForGalleryMime(mimeType)
+        val stem = if (baseOnly.isEmpty()) "phase_image_${System.currentTimeMillis()}" else {
+            val dot = baseOnly.lastIndexOf('.')
+            if (dot > 0) baseOnly.substring(0, dot) else baseOnly
+        }
+        val cleanStem = stem.take(80).ifEmpty { "phase_image_${System.currentTimeMillis()}" }
+        return "$cleanStem.$ext"
+    }
+
+    private suspend fun saveImageViaMediaStore(
+        source: File,
+        displayName: String,
+        mimeType: String,
+    ): GallerySaveResult = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Phase")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        var insertedUri: Uri? = null
+        try {
+            insertedUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@withContext GallerySaveResult(
+                    status = GallerySaveStatus.FAILED,
+                    message = "无法在系统相册中创建图片记录",
+                )
+            source.inputStream().use { input ->
+                (resolver.openOutputStream(insertedUri, "w") ?: error("outputUnavailable")).use { output ->
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        check(total <= MAX_GALLERY_IMAGE_BYTES)
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val ready = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                resolver.update(insertedUri, ready, null, null)
+            }
+            GallerySaveResult(
+                status = GallerySaveStatus.SAVED,
+                uri = insertedUri.toString(),
+                displayName = displayName,
+            )
+        } catch (error: CancellationException) {
+            insertedUri?.let { runCatching { resolver.delete(it, null, null) } }
+            throw error
+        } catch (_: SecurityException) {
+            insertedUri?.let { runCatching { resolver.delete(it, null, null) } }
+            GallerySaveResult(
+                status = GallerySaveStatus.PERMISSION_PERMANENTLY_DENIED,
+                message = "系统拒绝写入相册，请在应用权限设置中开启存储/相册权限",
+            )
+        } catch (_: Exception) {
+            insertedUri?.let { runCatching { resolver.delete(it, null, null) } }
+            GallerySaveResult(
+                status = GallerySaveStatus.FAILED,
+                message = "保存到相册失败，请检查存储空间后重试",
+            )
+        }
+    }
+
+    private suspend fun ensureLegacyWriteStoragePermission(): GallerySaveResult? {
+        if (context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
+        if (pendingStoragePermission != null) {
+            return GallerySaveResult(
+                status = GallerySaveStatus.FAILED,
+                message = "正在等待权限确认，请稍候",
+            )
+        }
+        val host = activity.get()
+            ?: return GallerySaveResult(
+                status = GallerySaveStatus.FAILED,
+                message = "请返回相月后重试保存图片",
+            )
+        val deferred = CompletableDeferred<Boolean>()
+        pendingStoragePermission = deferred
+        pendingStoragePermissionCode =
+            if (pendingStoragePermissionCode == 65530) REQUEST_GALLERY_WRITE_PERMISSION
+            else pendingStoragePermissionCode + 1
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                host.requestPermissions(
+                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                    pendingStoragePermissionCode,
+                )
+            }
+            val granted = withTimeout(120000) { deferred.await() }
+            if (granted) return null
+            val canAskAgain = withContext(Dispatchers.Main.immediate) {
+                host.shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            return if (canAskAgain) {
+                GallerySaveResult(
+                    status = GallerySaveStatus.PERMISSION_DENIED,
+                    message = "需要存储权限才能将图片保存到系统相册",
+                )
+            } else {
+                GallerySaveResult(
+                    status = GallerySaveStatus.PERMISSION_PERMANENTLY_DENIED,
+                    message = "存储权限已被设为不再询问，请前往系统设置开启",
+                )
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return GallerySaveResult(
+                status = GallerySaveStatus.PERMISSION_DENIED,
+                message = "权限申请未完成，请重试",
+            )
+        } finally {
+            if (pendingStoragePermission === deferred) {
+                pendingStoragePermission = null
+            }
+        }
+    }
+
+    private suspend fun saveImageToLegacyPicturesDir(
+        source: File,
+        displayName: String,
+        mimeType: String,
+    ): GallerySaveResult = withContext(Dispatchers.IO) {
+        try {
+            @Suppress("DEPRECATION")
+            val picturesRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+            val dir = File(picturesRoot, "Phase")
+            if (!dir.exists() && !dir.mkdirs()) {
+                return@withContext GallerySaveResult(
+                    status = GallerySaveStatus.FAILED,
+                    message = "无法创建相册目录 Pictures/Phase",
+                )
+            }
+            var target = File(dir, displayName)
+            if (target.exists()) {
+                val dot = displayName.lastIndexOf('.')
+                val stem = if (dot > 0) displayName.substring(0, dot) else displayName
+                val ext = if (dot > 0) displayName.substring(dot) else ""
+                var seq = 1
+                while (target.exists() && seq < 1000) {
+                    target = File(dir, "${stem}_$seq$ext")
+                    seq += 1
+                }
+            }
+            source.inputStream().use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        check(total <= MAX_GALLERY_IMAGE_BYTES)
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(target.absolutePath),
+                arrayOf(mimeType),
+                null,
+            )
+            GallerySaveResult(
+                status = GallerySaveStatus.SAVED,
+                uri = Uri.fromFile(target).toString(),
+                displayName = target.name,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: SecurityException) {
+            GallerySaveResult(
+                status = GallerySaveStatus.PERMISSION_PERMANENTLY_DENIED,
+                message = "存储权限不足，请前往系统设置开启",
+            )
+        } catch (_: Exception) {
+            GallerySaveResult(
+                status = GallerySaveStatus.FAILED,
+                message = "保存到相册失败，请检查存储空间后重试",
+            )
+        }
     }
 
     private suspend fun exportFile(path: String, source: File, name: String, mimeType: String, limit: Long): Boolean {
@@ -189,6 +488,19 @@ class ExecutionSetup(private val context: Context,
         catch (_: Exception) { throw FlutterError("unavailable", "读取应用列表失败", null) }
     override fun openPermissionSettings(screen: PermissionScreen) {
         val host = activity.get() ?: throw FlutterError("unavailable", "请返回相月", null)
+        if (screen == PermissionScreen.APP_SETTINGS) {
+            try {
+                host.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}"),
+                    ),
+                )
+            } catch (_: Exception) {
+                throw FlutterError("unavailable", "无法打开应用权限设置", null)
+            }
+            return
+        }
         if (screen == PermissionScreen.APPLICATIONS) {
             try { ApplicationListPermission(context).openSettings(host) }
             catch (_: Exception) { throw FlutterError("unavailable", "无法打开应用权限设置", null) }
@@ -456,5 +768,9 @@ class ExecutionSetup(private val context: Context,
         }.getOrNull()
     }
 
-    companion object { const val PICK_FILE = 7410 }
+    companion object {
+        const val PICK_FILE = 7410
+        const val REQUEST_GALLERY_WRITE_PERMISSION = 7420
+        const val MAX_GALLERY_IMAGE_BYTES = 64L * 1024 * 1024
+    }
 }

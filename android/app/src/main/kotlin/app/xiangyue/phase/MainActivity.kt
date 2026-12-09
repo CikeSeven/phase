@@ -54,4 +54,13 @@ class MainActivity : FlutterActivity() {
         runtime.coordinator.setup.pickerResult(requestCode, resultCode, data)
         runtime.browser.onActivityResult(requestCode, resultCode, data)
     }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        runtime.coordinator.setup.permissionResult(requestCode, permissions, grantResults)
+    }
 }

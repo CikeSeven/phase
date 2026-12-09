@@ -130,7 +130,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tool-artifact-image')));
       await tester.pumpAndSettle();
       expect(find.byType(InteractiveViewer), findsOneWidget);
-      await tester.pageBack();
+      await tester.tap(find.byKey(const ValueKey('media-preview-close')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('tool-toggle-capture')));
       await tester.pumpAndSettle();

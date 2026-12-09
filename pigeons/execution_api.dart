@@ -177,6 +177,28 @@ enum PermissionScreen {
   batteryOptimization,
   autoStart,
   overlay,
+  appSettings,
+}
+
+enum GallerySaveStatus {
+  saved,
+  permissionDenied,
+  permissionPermanentlyDenied,
+  invalidImage,
+  failed,
+}
+
+class GallerySaveResult {
+  GallerySaveResult({
+    required this.status,
+    this.uri,
+    this.displayName,
+    this.message,
+  });
+  GallerySaveStatus status;
+  String? uri;
+  String? displayName;
+  String? message;
 }
 
 class ExecutionConfirmation {
@@ -374,6 +396,12 @@ abstract class ExecutionSetupApi {
   bool exportWorkspaceFile(String path, String name, String mimeType);
   @async
   bool exportAttachment(String path, String name, String mimeType);
+  @async
+  GallerySaveResult saveImageToGallery(
+    String path,
+    String name,
+    String mimeType,
+  );
   @async
   SkillDirectoryCopy? importSkillDirectory(SkillDirectoryImport request);
   void cancelSkillImport(String id);

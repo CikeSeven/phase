@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage"/>
+    <!-- Android 9 及以下向系统相册写入图片所需的传统外部存储写权限；Android 10+ 走 MediaStore 无需申请。 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- 仅在未开启无障碍服务（使用 Root / Shizuku 执行主屏任务）时用于展示悬浮任务线卡。 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>

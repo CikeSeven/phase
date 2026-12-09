@@ -8,8 +8,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/qiaoyue_colors.dart';
+import '../../../../core/widgets/app_media_preview_panel.dart';
+import '../../../../core/widgets/app_media_preview_route.dart';
 import '../../../../core/widgets/app_snack_bar.dart';
 import '../../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../content/gallery_image_saver.dart';
 import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
@@ -68,12 +71,10 @@ class _SvgDiagramCardState extends State<_SvgDiagramCard> {
   void _openFullscreen() {
     final p = widget.payload;
     if (!p.valid || !p.closed) return;
-    FocusManager.instance.primaryFocus?.unfocus();
     unawaited(
-      Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => _SvgFullscreenPage(source: p.source),
-        ),
+      showAppMediaPreview<void>(
+        context: context,
+        builder: (_) => _SvgFullscreenPage(source: p.source),
       ),
     );
   }
@@ -274,14 +275,6 @@ class _SvgFullscreenPageState extends State<_SvgFullscreenPage> {
       ..setTranslationRaw(nextTx, nextTy, 0.0);
   }
 
-  void _zoomBy(double factor) {
-    final current = _transform.value.getMaxScaleOnAxis();
-    _zoomAround(
-      current * factor,
-      Offset(_viewportSize.width * 0.5, _viewportSize.height * 0.5),
-    );
-  }
-
   void _resetView() {
     _transform.value = Matrix4.identity();
   }
@@ -298,7 +291,21 @@ class _SvgFullscreenPageState extends State<_SvgFullscreenPage> {
     }
   }
 
-  Future<void> _copy() async {
+  Future<bool> _saveToGallery(BuildContext panelContext, QiaoyueColors qy) {
+    final fileName = 'svg_${DateTime.now().millisecondsSinceEpoch}.png';
+    return saveImageToGalleryWithFeedback(
+      panelContext,
+      save: () async {
+        final bytes = await rasterizeSvgToPng(
+          widget.source,
+          backgroundColor: qy.bg,
+        );
+        return saveBytesToGallery(bytes: bytes, fileName: fileName);
+      },
+    );
+  }
+
+  Future<void> _copy(BuildContext panelContext) async {
     try {
       await Clipboard.setData(ClipboardData(text: widget.source));
       if (!mounted) return;
@@ -308,8 +315,8 @@ class _SvgFullscreenPageState extends State<_SvgFullscreenPage> {
         if (mounted) setState(() => _copied = false);
       });
     } on PlatformException {
-      if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)
+      if (!panelContext.mounted) return;
+      ScaffoldMessenger.maybeOf(panelContext)
         ?..hideCurrentSnackBar()
         ..showSnackBar(buildAppSnackBar(content: const Text('复制失败，请重试')));
     }
@@ -318,89 +325,47 @@ class _SvgFullscreenPageState extends State<_SvgFullscreenPage> {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return Scaffold(
-      backgroundColor: qy.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: '关闭',
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(LucideIcons.x, color: qy.ink),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      'SVG 矢量图',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: QiaoyueTypography.serif(
-                        fontSize: 17,
-                        height: 24,
-                        color: qy.ink,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '缩小',
-                    onPressed: () => _zoomBy(0.8),
-                    icon: Icon(LucideIcons.zoomOut, size: 18, color: qy.ink2),
-                  ),
-                  IconButton(
-                    tooltip: '放大',
-                    onPressed: () => _zoomBy(1.25),
-                    icon: Icon(LucideIcons.zoomIn, size: 18, color: qy.ink2),
-                  ),
-                  IconButton(
-                    tooltip: '重置视图',
-                    onPressed: _resetView,
-                    icon: Icon(LucideIcons.rotateCcw, size: 18, color: qy.ink2),
-                  ),
-                  IconButton(
-                    tooltip: _copied ? '已复制 SVG' : '复制 SVG 源码',
-                    onPressed: _copy,
-                    icon: Icon(
-                      _copied ? LucideIcons.check : LucideIcons.copy,
-                      size: 18,
-                      color: _copied ? qy.ready : qy.ink2,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const QiaoyueDashedDivider(),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  _viewportSize = constraints.biggest;
-                  return GestureDetector(
-                    onDoubleTapDown: (d) => _doubleTapLocal = d.localPosition,
-                    onDoubleTap: _onDoubleTap,
-                    child: InteractiveViewer(
-                      transformationController: _transform,
-                      minScale: 0.5,
-                      maxScale: 8.0,
-                      boundaryMargin: const EdgeInsets.all(120),
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: SvgPicture.string(
-                            widget.source,
-                            fit: BoxFit.contain,
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
+    return AppMediaPreviewPanel(
+      title: 'SVG 矢量图',
+      onSaveImage: (panelContext) => _saveToGallery(panelContext, qy),
+      actions: [
+        IconButton(
+          tooltip: '重置视图',
+          onPressed: _resetView,
+          icon: Icon(LucideIcons.rotateCcw, size: 18, color: qy.ink2),
         ),
+        Builder(
+          builder: (panelContext) => IconButton(
+            tooltip: _copied ? '已复制 SVG' : '复制 SVG 源码',
+            onPressed: () => _copy(panelContext),
+            icon: Icon(
+              _copied ? LucideIcons.check : LucideIcons.copy,
+              size: 18,
+              color: _copied ? qy.ready : qy.ink2,
+            ),
+          ),
+        ),
+      ],
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          _viewportSize = constraints.biggest;
+          return GestureDetector(
+            onDoubleTapDown: (d) => _doubleTapLocal = d.localPosition,
+            onDoubleTap: _onDoubleTap,
+            child: InteractiveViewer(
+              transformationController: _transform,
+              minScale: 0.5,
+              maxScale: 8.0,
+              boundaryMargin: const EdgeInsets.all(120),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: SvgPicture.string(widget.source, fit: BoxFit.contain),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

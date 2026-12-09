@@ -503,14 +503,14 @@ BAD_SYNTAX
           expect(find.textContaining('离屏回收'), findsNothing);
         }
 
-        // Tap the tall diagram's footer bar -> opens fullscreen PageRoute with InteractiveViewer.
+        // Tap the tall diagram's footer bar -> opens fullscreen bottom-panel PageRoute with InteractiveViewer.
         await tester.tap(find.text('图幅较长已完整缩放 · 点按全屏放大查看细节'));
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsOneWidget);
-        await tester.tap(find.byIcon(LucideIcons.zoomIn));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byIcon(LucideIcons.zoomOut));
-        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
+        expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
+        expect(find.byIcon(LucideIcons.imageDown), findsOneWidget);
         await tester.tap(find.byIcon(LucideIcons.rotateCcw));
         await tester.pumpAndSettle();
         await tester.tap(find.byIcon(LucideIcons.x));
@@ -631,7 +631,7 @@ $mermaidSrc
             ModalRoute.of(tester.element(mermaidScaffold))! as PageRoute<void>;
         expect(route.popGestureEnabled, isTrue);
 
-        // Trigger Android Predictive Back gesture preview -> scales & shifts right with locked Y.
+        // Trigger Android Predictive Back gesture preview -> scales around bottomCenter & shifts downward.
         const codec = StandardMethodCodec();
         Future<void> sendBack(
           String method, [
@@ -657,22 +657,24 @@ $mermaidSrc
         await tester.pump();
         final draggedRect = tester.getRect(mermaidScaffold);
         expect(draggedRect.width, lessThan(screenSize.width * 0.96));
-        expect(draggedRect.center.dy, closeTo(screenSize.height / 2, 1.0));
+        expect(draggedRect.center.dx, closeTo(screenSize.width / 2, 1.0));
+        expect(draggedRect.center.dy, greaterThan(screenSize.height / 2));
 
         // Cancel gesture -> restores fullscreen without popping.
         await sendBack('cancelBackGesture');
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsOneWidget);
 
-        // Close via close button -> verify docs/rules/motion.md exit starts immediately (>=40% shift at 20% duration).
+        // Close via close button -> verify docs/rules/motion.md downward exit starts immediately (>=40% shift at 20% duration).
+        final openRect = tester.getRect(mermaidScaffold);
         await tester.tap(find.byIcon(LucideIcons.x));
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 52)); // ~20% of 260ms
+        await tester.pump(const Duration(milliseconds: 56)); // 20% of 280ms
         final earlyExitRect = tester.getRect(mermaidScaffold);
         expect(
-          earlyExitRect.left / screenSize.width,
+          (earlyExitRect.top - openRect.top) / screenSize.height,
           greaterThanOrEqualTo(0.40),
-          reason: '退场动效必须起手即动：前 20% 时长内位移推进 >= 40%',
+          reason: '退场动效必须起手即动：前 20% 时长内向下位移推进 >= 40%',
         );
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsNothing);

@@ -268,16 +268,16 @@ flowchart LR
           await tester.pumpAndSettle();
 
           expect(find.byType(InteractiveViewer), findsOneWidget);
-          expect(find.byIcon(LucideIcons.zoomIn), findsOneWidget);
-          expect(find.byIcon(LucideIcons.zoomOut), findsOneWidget);
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
+          expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
+          expect(find.byIcon(LucideIcons.imageDown), findsOneWidget);
           expect(find.byIcon(LucideIcons.rotateCcw), findsOneWidget);
           final viewerRoute =
               ModalRoute.of(tester.element(find.byType(InteractiveViewer)))!
                   as PageRoute<void>;
           expect(viewerRoute.popGestureEnabled, isTrue);
 
-          await tester.tap(find.byIcon(LucideIcons.zoomIn));
-          await tester.pumpAndSettle();
           await tester.tap(find.byIcon(LucideIcons.rotateCcw));
           await tester.pumpAndSettle();
           await tester.tap(find.byIcon(LucideIcons.x));
@@ -378,12 +378,14 @@ flowchart LR
         expect(find.text('图幅较长已完整缩放 · 点按全屏放大查看细节'), findsOneWidget);
         expect(find.text('图幅较宽已完整缩放 · 点按全屏放大查看细节'), findsOneWidget);
 
-        // Tapping the rendered Mermaid bitmap opens native InteractiveViewer fullscreen PageRoute.
+        // Tapping the rendered Mermaid bitmap opens bottom-panel-styled fullscreen PageRoute.
         await tester.tap(find.byType(Image).first);
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsOneWidget);
-        await tester.tap(find.byIcon(LucideIcons.zoomIn));
-        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
+        expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
+        expect(find.byIcon(LucideIcons.imageDown), findsOneWidget);
         await tester.tap(find.byIcon(LucideIcons.rotateCcw));
         await tester.pumpAndSettle();
         await tester.tap(find.byIcon(LucideIcons.x));
