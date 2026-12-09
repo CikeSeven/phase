@@ -280,15 +280,24 @@ void main() {
             },
           ]);
           expect(messages.last, results);
-          // Anthropic 将运行时上下文作为 user 消息编码；排除后应仅含原始提问与工具结果两条。
+          // 运行时上下文与原始提问合并为首条 user 消息；图片已内联到 tool_result，
+          // 因此全链路仅包含首条提问与末尾工具结果两条 user 消息。
+          final userMessages = messages
+              .where((item) => item['role'] == 'user')
+              .toList();
+          expect(userMessages, hasLength(2));
           expect(
-            messages.where(
-              (item) =>
-                  item['role'] == 'user' &&
-                  !jsonEncode(item['content'])
-                      .contains('<phase_runtime_context'),
+            (userMessages.first['content'] as List).any(
+              (part) => part['type'] == 'text' && part['text'] == '观察当前页面',
             ),
-            hasLength(2),
+            isTrue,
+          );
+          expect(userMessages.last, results);
+          expect(
+            (results['content'] as List).every(
+              (part) => part['type'] == 'tool_result',
+            ),
+            isTrue,
           );
         case ApiProtocol.googleGenerativeAi:
           final contents = payloads.last['contents'] as List;
