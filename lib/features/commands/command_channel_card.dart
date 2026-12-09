@@ -188,6 +188,12 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
                       ),
                     ),
                     const SizedBox(width: 8),
+                    AppDelayedLoadingIndicator(
+                      loading: widget.loading,
+                      semanticsLabel: '正在配置 $_name',
+                      collapseWhenIdle: true,
+                      padding: const EdgeInsets.only(right: 8),
+                    ),
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       excludeFromSemantics: true,
@@ -202,20 +208,6 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
                               : widget.onEnabled,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    AppDelayedLoadingIndicator(
-                      loading: widget.loading,
-                      semanticsLabel: '正在配置 $_name',
-                      placeholder: actions.isNotEmpty
-                          ? ExcludeSemantics(
-                              child: Icon(
-                                LucideIcons.chevronRight,
-                                size: 18,
-                                color: qy.ink2,
-                              ),
-                            )
-                          : null,
                     ),
                   ],
                 ),

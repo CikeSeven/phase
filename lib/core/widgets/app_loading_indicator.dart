@@ -57,11 +57,15 @@ class AppDelayedLoadingIndicator extends StatefulWidget {
     required this.semanticsLabel,
     super.key,
     this.placeholder,
+    this.collapseWhenIdle = false,
+    this.padding,
   });
 
   final bool loading;
   final String semanticsLabel;
   final Widget? placeholder;
+  final bool collapseWhenIdle;
+  final EdgeInsetsGeometry? padding;
 
   @override
   State<AppDelayedLoadingIndicator> createState() =>
@@ -102,10 +106,18 @@ class _AppDelayedLoadingIndicatorState
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 20,
-    child: _visible
-        ? AppLoadingIndicator.small(semanticsLabel: widget.semanticsLabel)
-        : widget.placeholder,
-  );
+  Widget build(BuildContext context) {
+    if (widget.collapseWhenIdle && !_visible && widget.placeholder == null) {
+      return const SizedBox.shrink();
+    }
+    final child = SizedBox.square(
+      dimension: 20,
+      child: _visible
+          ? AppLoadingIndicator.small(semanticsLabel: widget.semanticsLabel)
+          : widget.placeholder,
+    );
+    return widget.padding == null
+        ? child
+        : Padding(padding: widget.padding!, child: child);
+  }
 }

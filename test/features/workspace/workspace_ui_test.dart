@@ -5,17 +5,21 @@ import 'dart:ui' as ui;
 
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_linear_progress_indicator.dart';
 import 'package:phase/core/widgets/app_loading_indicator.dart';
 import 'package:phase/data/models/workspace.dart';
+import 'package:phase/features/commands/command_api.g.dart';
+import 'package:phase/features/commands/command_channel_card.dart';
 import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/workspace/process_api.g.dart';
 import 'package:phase/features/workspace/workspace_controller.dart';
@@ -299,6 +303,93 @@ void main() {
       },
     );
   }
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      '环境设置页不显示 Android 文件互通描述，且 Shizuku 虚拟屏卡片不显示右侧箭头 ${dark ? 'dark' : 'light'}',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        SharedPreferences.setMockInitialValues({});
+        final preferences = await SharedPreferences.getInstance();
+        final operation = _ControlledEnvironment();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(preferences),
+              commandChannelDriverProvider.overrideWith((ref) {
+                final driver = _ReadyShizukuCommandChannelDriver();
+                ref.onDispose(() => unawaited(driver.dispose()));
+                return driver;
+              }),
+              environmentControllerProvider.overrideWith(() => operation),
+              runtimeEnvironmentProvider.overrideWith(
+                (_) => Stream.value(const RuntimeEnvironment()),
+              ),
+              linuxPlatformInfoProvider.overrideWith(
+                (_) async => LinuxPlatformInfo(
+                  rootDirectory: '/test',
+                  abi: 'arm64-v8a',
+                  available: true,
+                  freeBytes: 1024 * 1024 * 1024,
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              home: const WorkspacesPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Android 文件互通（SAF）'),
+          150,
+          scrollable: find.byType(Scrollable),
+        );
+        await tester.pump();
+        expect(find.text('Android 文件互通（SAF）'), findsOneWidget);
+        expect(find.textContaining('系统文件管理器'), findsNothing);
+        expect(find.textContaining('MT 管理器'), findsNothing);
+
+        await tester.scrollUntilVisible(
+          find.byType(CommandChannelCard),
+          150,
+          scrollable: find.byType(Scrollable),
+        );
+        await tester.pump();
+        final shizukuCard = find.byType(CommandChannelCard);
+        expect(shizukuCard, findsOneWidget);
+        expect(
+          find.descendant(
+            of: shizukuCard,
+            matching: find.byIcon(LucideIcons.chevronRight),
+          ),
+          findsNothing,
+        );
+
+        // 点击卡片仍能打开 Shizuku 操作菜单。
+        await tester.tap(find.text('Shizuku 虚拟屏'));
+        await tester.pumpAndSettle();
+        expect(find.text('打开应用'), findsOneWidget);
+        expect(find.text('连接'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+}
+
+class _ReadyShizukuCommandChannelDriver extends FakeCommandChannelDriver {
+  @override
+  Future<List<CommandChannelStatus>> status() async => [
+    CommandChannelStatus(
+      channel: 'shizuku',
+      state: 'ready',
+      message: 'Shizuku 服务已就绪',
+      uid: 2000,
+    ),
+  ];
 }
 
 class _ControlledEnvironment extends EnvironmentController {

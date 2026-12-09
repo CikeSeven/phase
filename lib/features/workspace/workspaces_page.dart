@@ -653,7 +653,6 @@ class _RemoteAndSafCard extends ConsumerWidget {
           const QiaoyueSettingsRow(
             icon: LucideIcons.folderSync,
             title: 'Android 文件互通（SAF）',
-            subtitle: '已在系统文件管理器、MT 管理器与外部编辑器中开放「相月」项目、会话与共享目录',
             showChevron: false,
             trailing: QiaoyueStatusPill(
               label: '已启用',
