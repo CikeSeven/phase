@@ -48,6 +48,22 @@ void main() {
         environmentRevision: 'fixture',
       );
       final attachments = <Attachment>[];
+      if (scenario == 'beforeStart') {
+        final note = File('${fixture.directory.path}/input.txt');
+        await note.writeAsString('input');
+        attachments.add(
+          Attachment(
+            id: 'att-before-start',
+            conversationId: 'c',
+            kind: AttachmentKind.text,
+            name: 'input.txt',
+            mimeType: 'text/plain',
+            size: await note.length(),
+            localPath: note.path,
+            createdAt: DateTime(2026),
+          ),
+        );
+      }
       final storage = ArtifactStorage(
         root: Directory('${fixture.directory.path}/artifacts'),
         loadAttachments: (_) async => attachments,
@@ -211,18 +227,134 @@ void main() {
       expect(utf8.decode(bytes.takeBytes()), '相月');
     },
   );
+
+  test('workspace files created by shell stay in workspace without auto-artifact copies', () async {
+    final fixture = createTestDatabase();
+    final driver = LocalProcessDriver();
+    addTearDown(() async {
+      await driver.dispose();
+      await fixture.database.close();
+      await fixture.directory.delete(recursive: true);
+    });
+    final repository = WorkspaceRepository(fixture.database, fixture.directory);
+    final workspace = await repository.create('test');
+    final binding = WorkspaceSnapshot(
+      id: workspace.id,
+      name: workspace.name,
+      rootPath: workspace.rootPath,
+      environmentRoot: repository.filesystem.layout.rootfs,
+      environmentRevision: 'fixture',
+    );
+    final attachments = <Attachment>[];
+    final storage = ArtifactStorage(
+      root: Directory('${fixture.directory.path}/artifacts'),
+      loadAttachments: (_) async => attachments,
+      saveAttachment: (a) async => attachments.add(a),
+    );
+    final tool = ShellTool(
+      workspace: binding,
+      driver: driver,
+      files: WorkspaceFiles(repository),
+    );
+    final context = ToolContext(
+      conversationId: 'c',
+      runId: 'r',
+      toolCallId: 'create-files',
+      storage: storage,
+      attachments: attachments,
+    );
+    await driver.beginTask('r', 'test');
+    final result = await tool.execute(
+      {
+        'command':
+            'mkdir -p output; printf "hello" > output/note.txt; printf ok',
+      },
+      context,
+      RunCancellation(),
+    );
+    final body = jsonDecode(result.content) as Map<String, dynamic>;
+    expect(result.ok, isTrue);
+    expect(body['stdout'], 'ok');
+    expect(body['warning'], isNull);
+    expect(result.artifacts, isEmpty);
+    expect(attachments, isEmpty);
+    expect(
+      await File('${workspace.rootPath}/output/note.txt').readAsString(),
+      'hello',
+    );
+    final artifactDir = Directory(context.artifactsDirectory);
+    expect(
+      await artifactDir.exists() ? await artifactDir.list().toList() : [],
+      isEmpty,
+    );
+  });
+
+  test('large workspace with over 100 files runs shell without limit warning or copies', () async {
+    final fixture = createTestDatabase();
+    final driver = LocalProcessDriver();
+    addTearDown(() async {
+      await driver.dispose();
+      await fixture.database.close();
+      await fixture.directory.delete(recursive: true);
+    });
+    final repository = WorkspaceRepository(fixture.database, fixture.directory);
+    final workspace = await repository.create('large');
+    for (var i = 0; i < 105; i++) {
+      await File('${workspace.rootPath}/file-$i.txt').writeAsString('v$i');
+    }
+    final binding = WorkspaceSnapshot(
+      id: workspace.id,
+      name: workspace.name,
+      rootPath: workspace.rootPath,
+      environmentRoot: repository.filesystem.layout.rootfs,
+      environmentRevision: 'fixture',
+    );
+    final attachments = <Attachment>[];
+    final storage = ArtifactStorage(
+      root: Directory('${fixture.directory.path}/artifacts'),
+      loadAttachments: (_) async => attachments,
+      saveAttachment: (a) async => attachments.add(a),
+    );
+    final tool = ShellTool(
+      workspace: binding,
+      driver: driver,
+      files: WorkspaceFiles(repository),
+    );
+    await driver.beginTask('r', 'test');
+    final result = await tool.execute(
+      {'command': 'printf created > after.txt'},
+      ToolContext(
+        conversationId: 'c',
+        runId: 'r',
+        toolCallId: 'large-workspace',
+        storage: storage,
+        attachments: attachments,
+      ),
+      RunCancellation(),
+    );
+    final body = jsonDecode(result.content) as Map<String, dynamic>;
+    expect(result.ok, isTrue);
+    expect(body['warning'], isNull);
+    expect(result.artifacts, isEmpty);
+    expect(attachments, isEmpty);
+    expect(
+      await File('${workspace.rootPath}/after.txt').readAsString(),
+      'created',
+    );
+  });
 }
 
 class _CancelDuringPreparation extends WorkspaceFiles {
   _CancelDuringPreparation(super.repository, this.cancellation);
   final RunCancellation cancellation;
   @override
-  Future<Map<String, String>> outputs(
-    WorkspaceSnapshot workspace, {
-    String? ownerId,
-    RunCancellation? cancellation,
+  Future<String> importAttachment(
+    Workspace workspace,
+    Attachment attachment,
+    RunCancellation cancellation, {
+    WorkspaceSnapshot? binding,
   }) async {
     this.cancellation.cancel();
-    return {};
+    return '';
   }
 }

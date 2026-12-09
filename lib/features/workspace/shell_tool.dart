@@ -44,8 +44,8 @@ class ShellTool extends Tool {
   String get policyKey => commandExecutionPolicyKey;
   @override
   String get description =>
-      '在当前环境中执行 shell 命令；前台命令返回 stdout、stderr、退出码和产物。'
-      '默认在当前会话工作区执行。前台输出超限时完整日志保存为附件。'
+      '在当前环境中执行 shell 命令；前台命令返回 stdout、stderr 和退出码。'
+      '默认在当前会话工作区执行；文件变化保留在工作区，前台输出超限时完整日志保存为附件。'
       '持续运行的服务设置 background=true。';
   @override
   String get promptSnippet => '在当前环境执行 shell 命令';
@@ -225,27 +225,14 @@ class ShellTool extends Tool {
       );
     }
     final output = CommandOutputCollector(context);
-    final artifacts = <String>[];
     LinuxProcessEvent? exit;
     LinuxProcess? process;
     final imported = <String>[];
     String? fileError;
-    String? artifactWarning;
-    Future<Map<String, String>?> collectOutputs() async {
-      try {
-        return await files!.outputs(binding);
-      } on WorkspaceFailure catch (error) {
-        if (error.code != 'artifactLimit') rethrow;
-        artifactWarning = error.userMessage;
-        return null;
-      }
-    }
 
     try {
       cancellation.throwIfCancelled();
       imported.addAll(await _importAttachments(binding, context, cancellation));
-      // 工作区文件过多只影响自动附加产物，不能阻止命令继续处理这些文件。
-      final before = await collectOutputs();
       cancellation.throwIfCancelled();
       process = await driver!.start(
         LinuxProcessSpec(
@@ -278,22 +265,6 @@ class ShellTool extends Tool {
       }
       exit = await waitForProcess(process, cancellation);
       await output.finish();
-      artifacts.addAll(output.artifacts);
-      if (before != null) {
-        final after = await collectOutputs();
-        if (after != null) {
-          for (final entry in after.entries) {
-            if (before[entry.key] == entry.value) continue;
-            final attachment = await files!.artifact(
-              binding,
-              entry.key,
-              context,
-              RunCancellation(),
-            );
-            artifacts.add(attachment.id);
-          }
-        }
-      }
     } on StorageFailure {
       rethrow;
     } on ToolCancelled {
@@ -301,7 +272,7 @@ class ShellTool extends Tool {
     } on Failure catch (error) {
       fileError = error.userMessage;
     } on FileSystemException {
-      fileError = '命令输出或产物文件保存失败，请检查可用空间';
+      fileError = '命令输出文件保存失败，请检查可用空间';
     } finally {
       if (process != null && exit == null) {
         try {
@@ -335,17 +306,16 @@ class ShellTool extends Tool {
       'timedOut': exit?.timedOut ?? false,
       'outputLimitExceeded': exit?.outputLimitExceeded ?? false,
       ...output.result,
-      'artifactIds': artifacts,
+      'artifactIds': output.artifacts,
       'importedFiles': imported,
-      'warning': ?artifactWarning,
       if (fileError != null || exit?.error != null)
         'error': fileError ?? '命令进程未返回完整结果',
-      'knownEffects': '已收集当前会话产物，文件变化已保留',
+      'knownEffects': '已收集命令输出，文件变化保留在工作区',
     });
     return ToolOutcome(
       ok: ok,
       content: result,
-      artifacts: artifacts,
+      artifacts: output.artifacts,
       cancelled: stopped,
       errorCode: ok
           ? null

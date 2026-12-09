@@ -22,7 +22,7 @@ void main() {
   });
   for (final protocol in ApiProtocol.values) {
     test(
-      '${protocol.name}: real process stdout/stderr, nonzero exit, artifact, saved result and next model turn',
+      '${protocol.name}: real process stdout/stderr, nonzero exit, workspace file persistence, saved result and next model turn',
       () async {
         final gateway = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => gateway.close(force: true));
@@ -95,7 +95,7 @@ void main() {
         expect(records.single.result, contains('公开输出'));
         expect(records.single.result, contains('诊断输出'));
         expect(records.single.result, contains('"exitCode":7'));
-        expect(records.single.artifacts, hasLength(1));
+        expect(records.single.artifacts, isEmpty);
         expect(jsonEncode(requests.last), contains('公开输出'));
         expect(confirmations.single, contains('会话工作区'));
         expect(confirmations.single, contains('exit 7'));
@@ -105,7 +105,7 @@ void main() {
           '月相记录',
         );
         final attachments = await chats.attachmentsFor(chat.id);
-        expect(attachments.any((a) => a.name == 'report.txt'), isTrue);
+        expect(attachments, isEmpty);
       },
     );
   }

@@ -14,7 +14,7 @@ import '../tools/tool_loop_harness.dart';
 import 'local_process_driver.dart';
 
 void main() {
-  test('stop a real idle process after output: no replay, output and file references persist', () async {
+  test('stop a real idle process after output: no replay, output and workspace files persist', () async {
     final processes = LocalProcessDriver();
     addTearDown(processes.dispose);
     final h = await ToolLoopHarness.create(processes: processes);
@@ -65,12 +65,16 @@ void main() {
     final records = await (await h.toolCalls()).getByRun(run.id);
     expect(records.single.status, ToolCallStatus.cancelled);
     expect(records.single.result, contains('partial'));
-    expect(records.single.artifacts, hasLength(2));
+    expect(records.single.artifacts, isEmpty);
     expect(processes.calls, hasLength(1));
     expect(processes.active, isEmpty);
     expect(repository.busy, isFalse);
+    expect(
+      await File('${workspace.rootPath}/output/saved.txt').readAsString(),
+      'saved',
+    );
+    expect(await File('${workspace.rootPath}/started').exists(), isTrue);
     final attachments = await chats.attachmentsFor(chat.id);
-    expect(attachments.any((a) => a.name == 'saved.txt'), isTrue);
-    expect(attachments.any((a) => a.name == 'started'), isTrue);
+    expect(attachments, isEmpty);
   });
 }

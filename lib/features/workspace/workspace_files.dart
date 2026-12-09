@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
-import '../../../core/utils/id.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/workspace.dart';
 import '../../../data/repositories/workspace_repository.dart';
@@ -276,78 +275,6 @@ class WorkspaceFiles {
       },
     );
     return controller.stream;
-  }
-
-  Future<Attachment> artifact(
-    WorkspaceSnapshot workspace,
-    String relative,
-    ToolContext context,
-    RunCancellation cancellation,
-  ) async {
-    final access = repository.files(workspace);
-    final temp = await access.temporary();
-    final destination = File(
-      p.join(
-        context.artifactsDirectory,
-        '${generateId()}-${p.basename(relative)}',
-      ),
-    );
-    try {
-      final staged = p.join(temp.path, 'artifact');
-      await access.exportPath(relative, staged, cancellation);
-      await destination.parent.create(recursive: true);
-      await File(staged).copy(destination.path);
-      return await context.storage.registerArtifact(
-        conversationId: context.conversationId,
-        path: destination.path,
-        name: p.basename(relative),
-      );
-    } on FileSystemException {
-      throw WorkspaceFailure('artifactFailed', '无法保存工作区产物「$relative」');
-    } finally {
-      await temp.delete(recursive: true);
-    }
-  }
-
-  Future<Map<String, String>> outputs(
-    WorkspaceSnapshot workspace, {
-    RunCancellation? cancellation,
-  }) async {
-    final access = repository.files(workspace);
-    final cancel = cancellation ?? RunCancellation();
-    final result = <String, String>{};
-    var total = 0;
-    Future<void> visit(String path) async {
-      for (final entry in await access.list(path, cancel)) {
-        if (path == '.' &&
-            {'imports', '.skills'}.contains(p.basename(entry.path))) {
-          continue;
-        }
-        if (entry.type == 'directory') {
-          await visit(entry.path);
-        } else if (entry.type == 'file') {
-          total += entry.size;
-          if (result.length >= 100 || total > maxCopyBytes) {
-            throw const WorkspaceFailure(
-              'artifactLimit',
-              '工作区文件超过自动收集上限（100 个文件 / 64 MiB），原文件保留在工作区',
-            );
-          }
-          final digest = (await access.stat(
-            entry.path,
-            cancel,
-            withDigest: true,
-          )).digest;
-          if (digest == null || digest.isEmpty) {
-            throw const WorkspaceFailure('fileChanged', '产物在收集期间已改变');
-          }
-          result[entry.path] = digest;
-        }
-      }
-    }
-
-    await visit('.');
-    return result;
   }
 }
 

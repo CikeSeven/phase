@@ -14,7 +14,7 @@ import '../../support/test_database.dart';
 import 'local_process_driver.dart';
 
 void main() {
-  test('shared rootfs, session defaults, explicit cwd, independent calls and artifact ownership', () async {
+  test('shared rootfs, session defaults, explicit cwd, independent calls and workspace file persistence', () async {
     final fixture = createTestDatabase();
     final driver = LocalProcessDriver();
     addTearDown(() async {
@@ -78,8 +78,9 @@ void main() {
     expect(body(created)['cwd'], '/sessions/a');
     expect(driver.calls.last.cwd, '/sessions/a');
     expect(driver.calls.last.rootfs, rootfs);
-    expect(created.artifacts, hasLength(1));
-    expect(artifacts.single.name, 'shared.txt');
+    expect(created.artifacts, isEmpty);
+    expect(artifacts, isEmpty);
+    expect(await File('${a.rootPath}/shared.txt').readAsString(), 'alpha');
     final shared = await execute(
       'b',
       'cat /sessions/a/shared.txt /root/shared.txt',
@@ -115,8 +116,13 @@ void main() {
     );
     expect(await File('${b.rootPath}/forbidden').exists(), isFalse);
     final copied = await execute('b', 'cp /root/shared.txt global-copy.txt');
-    expect(copied.artifacts, hasLength(1));
-    expect(artifacts.last.name, 'global-copy.txt');
+    expect(copied.ok, isTrue);
+    expect(copied.artifacts, isEmpty);
+    expect(artifacts, isEmpty);
+    expect(
+      await File('${b.rootPath}/global-copy.txt').readAsString(),
+      'global',
+    );
     expect(await File('$rootfs/root/shared.txt').readAsString(), 'global');
     expect(
       tools['a']!.describeAction({'command': 'pwd'}),
