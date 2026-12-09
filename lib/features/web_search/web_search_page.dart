@@ -173,14 +173,6 @@ class _WebSearchSettingsViewState
                   ),
               ],
             ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text(
-              '点左侧圆圈设为默认，点右侧箭头编辑服务。',
-              style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
-            ),
-          ),
           const SizedBox(height: 20),
           const QiaoyueSectionHeader(title: '搜索参数'),
           const SizedBox(height: 8),
@@ -210,7 +202,7 @@ class _WebSearchSettingsViewState
                             ),
                             const SizedBox(height: 1),
                             Text(
-                              '每次搜索交给助手的网页数，1–20',
+                              '每次 1–20 条',
                               style: TextStyle(
                                 fontSize: 13,
                                 height: 18 / 13,

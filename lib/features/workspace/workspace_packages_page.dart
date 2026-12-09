@@ -138,18 +138,6 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
                     ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  '扩展包装在 Ubuntu 里，不安装桌面环境；卸载 Ubuntu 时一并删除。',
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 18 / 12,
-                    color: qy.ink2,
-                  ),
-                ),
-              ),
             ],
           );
         },

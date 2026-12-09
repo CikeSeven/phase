@@ -106,6 +106,15 @@ class _CommandChannelsSectionState
       },
     );
     final state = value.value;
+    final activeChannel = state?.activeShellChannel ?? ExecutionChannel.app;
+    final activeChannelLabel = switch (activeChannel) {
+      ExecutionChannel.root => 'Root · UID 0',
+      ExecutionChannel.shizuku =>
+        state?.shizukuUid == null
+            ? 'Shizuku'
+            : 'Shizuku · UID ${state!.shizukuUid}',
+      _ => '应用权限',
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -119,7 +128,7 @@ class _CommandChannelsSectionState
               QiaoyueSettingsRow(
                 icon: LucideIcons.terminal,
                 title: 'Root 模式',
-                subtitle: '通过 Root 运行 Android 命令和虚拟屏',
+                subtitle: 'Android 命令与虚拟屏',
                 showChevron: false,
                 trailing: AppElasticSwitch(
                   value: state?.settings.root ?? false,
@@ -135,7 +144,7 @@ class _CommandChannelsSectionState
               QiaoyueSettingsRow(
                 icon: LucideIcons.squareTerminal,
                 title: '手动命令',
-                subtitle: '通过当前通道执行一条 Android Shell 命令',
+                subtitle: '当前通道：$activeChannelLabel',
                 onTap: _busy || state?.busy == true
                     ? null
                     : () => showAppDialog<void>(
@@ -143,8 +152,7 @@ class _CommandChannelsSectionState
                         barrierDismissible: false,
                         builder: (context) => RootCommandDialog(
                           driver: ref.read(commandChannelDriverProvider),
-                          channel:
-                              state?.activeShellChannel ?? ExecutionChannel.app,
+                          channel: activeChannel,
                           uid: state?.shizukuUid,
                         ),
                       ),

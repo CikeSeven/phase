@@ -17,7 +17,9 @@ import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_linear_progress_indicator.dart';
 import 'package:phase/core/widgets/app_loading_indicator.dart';
+import 'package:phase/data/models/ssh_profile.dart';
 import 'package:phase/data/models/workspace.dart';
+import 'package:phase/data/repositories/ssh_profile_repository.dart';
 import 'package:phase/features/commands/command_api.g.dart';
 import 'package:phase/features/commands/command_channel_card.dart';
 import 'package:phase/features/commands/command_channel_driver.dart';
@@ -326,6 +328,18 @@ void main() {
               runtimeEnvironmentProvider.overrideWith(
                 (_) => Stream.value(const RuntimeEnvironment()),
               ),
+              sshProfilesStreamProvider.overrideWith(
+                (_) => Stream.value([
+                  SshProfile(
+                    id: 'ssh-1',
+                    name: 'DevBox',
+                    host: '10.0.0.2',
+                    username: 'dev',
+                    createdAt: DateTime(2026),
+                    updatedAt: DateTime(2026),
+                  ),
+                ]),
+              ),
               linuxPlatformInfoProvider.overrideWith(
                 (_) async => LinuxPlatformInfo(
                   rootDirectory: '/test',
@@ -349,6 +363,9 @@ void main() {
           scrollable: find.byType(Scrollable),
         );
         await tester.pump();
+        expect(find.text('SSH 远程主机'), findsOneWidget);
+        expect(find.text('已配置 1 台主机'), findsOneWidget);
+        expect(find.textContaining('可在项目中绑定'), findsNothing);
         expect(find.text('Android 文件互通（SAF）'), findsOneWidget);
         expect(find.textContaining('系统文件管理器'), findsNothing);
         expect(find.textContaining('MT 管理器'), findsNothing);

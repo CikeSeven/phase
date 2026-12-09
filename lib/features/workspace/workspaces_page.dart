@@ -406,10 +406,10 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                     icon: LucideIcons.cpu,
                     title: '使用 Root 原生模式（su + chroot）',
                     subtitle: !rootEnabled
-                        ? '需先在「执行与权限」开启 Root 模式；未开启时自动使用 PRoot'
+                        ? '需先开启 Root 模式'
                         : rootChrootEnabled
-                        ? '已启用 · 私有 mount namespace 原生 chroot，支持 android-sh 互调'
-                        : '当前使用 PRoot；开启后直接切换为 su 原生 chroot',
+                        ? '当前：su + chroot'
+                        : '当前：PRoot',
                     showChevron: !rootEnabled,
                     trailing: rootEnabled
                         ? AppElasticSwitch(
@@ -480,7 +480,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                 QiaoyueSettingsRow(
                   icon: LucideIcons.trash2,
                   title: '卸载 Ubuntu',
-                  subtitle: '保留会话和 MCP 服务文件，删除已安装的软件和 /root 内容',
+                  subtitle: '保留会话和服务文件',
                   danger: true,
                   showChevron: false,
                   onTap: _confirmEnvironmentUninstall,
@@ -644,9 +644,7 @@ class _RemoteAndSafCard extends ConsumerWidget {
         QiaoyueSettingsRow(
           icon: LucideIcons.server,
           title: 'SSH 远程主机',
-          subtitle: sshCount > 0
-              ? '已配置 $sshCount 台主机 · 可在项目中绑定远程工作区与终端'
-              : '连接远程 Linux 主机，提供 SFTP 文件访问、命令执行与交互终端',
+          subtitle: sshCount > 0 ? '已配置 $sshCount 台主机' : '未配置',
           onTap: () => context.push('/settings/workspaces/ssh'),
         ),
         if (isAndroid)

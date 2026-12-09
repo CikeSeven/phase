@@ -48,17 +48,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               QiaoyueSettingsRow(
                 icon: LucideIcons.image,
                 title: MediaGenerationKind.image.label,
-                subtitle: imageModel == null
-                    ? '未设置，为聊天指定图像模型'
-                    : '当前：$imageModel',
+                subtitle: imageModel == null ? '未设置' : '当前：$imageModel',
                 onTap: () => _openMedia(imageRepo),
               ),
               QiaoyueSettingsRow(
                 icon: LucideIcons.video,
                 title: MediaGenerationKind.video.label,
-                subtitle: videoModel == null
-                    ? '未设置，配置视频模型和接口参数'
-                    : '当前：$videoModel',
+                subtitle: videoModel == null ? '未设置' : '当前：$videoModel',
                 onTap: () => _openMedia(videoRepo),
               ),
             ],
@@ -71,13 +67,11 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               QiaoyueSettingsRow(
                 icon: LucideIcons.plug,
                 title: 'MCP 服务',
-                subtitle: '连接远程工具，为助手选择使用范围',
                 onTap: () => context.push('/settings/extensions/mcp'),
               ),
               QiaoyueSettingsRow(
                 icon: LucideIcons.bookOpen,
                 title: 'Skills',
-                subtitle: '导入任务指导与资源，按需读取',
                 onTap: () => context.push('/settings/extensions/skills'),
               ),
             ],

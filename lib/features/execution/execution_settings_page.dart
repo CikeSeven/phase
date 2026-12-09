@@ -419,12 +419,12 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
 
             final shizukuSubtitle =
                 rootEnabled && shizukuStatus?.state == 'ready'
-                ? '已授权 Shizuku，当前优先使用 Root 通道'
+                ? '已授权，当前优先 Root'
                 : shizukuReady
-                ? '已授权 · 用于主屏操作、独立虚拟屏与 Android 命令'
+                ? null
                 : shizukuStatus?.state == 'ready'
-                ? 'Shizuku 已授权，点击开启通道后生效'
-                : shizukuStatus?.message ?? '用于主屏操作、独立虚拟屏与 Android 命令';
+                ? '已授权，点击开启'
+                : shizukuStatus?.message;
 
             final (a11yLabel, a11yTone) = value.capabilities.when(
               loading: () => ('读取中…', QiaoyuePillTone.neutral),
@@ -450,12 +450,12 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
             );
 
             final overlaySubtitle = accessibilityGranted == true
-                ? '已通过无障碍服务免权限展示主屏悬浮线卡'
+                ? '通过无障碍免权限展示'
                 : overlayAllowed == true
-                ? '已授权 · Root / Shizuku 主屏任务无需无障碍即可展示悬浮线卡'
+                ? null
                 : hasPrivileged
-                ? 'Root / Shizuku 默认会自动授权；若被系统拦截，点此手动开启「显示在其他应用的上层」'
-                : '开启无障碍服务时免权限展示；仅用 Root / Shizuku 时需此权限（支持自动授权）';
+                ? '点此开启「显示在其他应用的上层」'
+                : '主屏任务悬浮窗权限';
 
             final storageGranted = capabilities?.storageAccessGranted;
             final (storageLabel, storageTone) = value.capabilities.when(
@@ -563,8 +563,10 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       icon: LucideIcons.accessibility,
                       title: '无障碍服务',
                       subtitle: hasPrivileged && accessibilityGranted != true
-                          ? '当前由 ${hasRoot ? 'Root' : 'Shizuku'} 接管主屏操作；悬浮线卡已支持免无障碍展示'
-                          : '读取界面控件、点击和输入文字，并免权限展示悬浮线卡',
+                          ? '当前由 ${hasRoot ? 'Root' : 'Shizuku'} 接管'
+                          : accessibilityGranted == true
+                          ? null
+                          : '主屏控件识别与操作',
                       showChevron: false,
                       trailing: Semantics(
                         key: const ValueKey('accessibility-permission-status'),
@@ -619,9 +621,9 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       title: 'Root 模式',
                       subtitle: isAndroid
                           ? (rootEnabled
-                                ? '以 UID 0 接管主屏操作、独立虚拟屏与 Android 命令，并支持 Ubuntu 切换为 su 原生 chroot'
-                                : '开启后优先使用 Root（Root > Shizuku > 无障碍）；关闭时自动回退 Shizuku 或无障碍')
-                          : '仅在已 Root 的 Android 设备可用',
+                                ? 'UID 0 接管操作、命令与 chroot'
+                                : '优先于 Shizuku 与无障碍')
+                          : '仅 Android Root 设备可用',
                       showChevron: false,
                       trailing: isAndroid
                           ? AppElasticSwitch(
@@ -663,8 +665,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         icon: LucideIcons.hardDrive,
                         title: '所有文件访问权限',
                         subtitle: storageGranted == true
-                            ? '已授权 · ${capabilities?.sharedStorageRoot ?? defaultSharedStorageRoot}（及 /sdcard）已自动同路径挂载到文件工具、Ubuntu 与 Android Shell'
-                            : '授权后自动同路径挂载整个手机共享存储，也可在会话中手动选手机目录作工作区',
+                            ? '${capabilities?.sharedStorageRoot ?? defaultSharedStorageRoot}（/sdcard）'
+                            : '挂载手机共享存储',
                         showChevron: false,
                         trailing: QiaoyueStatusPill(
                           label: storageLabel,
@@ -684,7 +686,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         QiaoyueSettingsRow(
                           icon: LucideIcons.arrowLeftRight,
                           title: '跨端公共交换目录（\$PHASE_SHARED）',
-                          subtitle: '$exchangeDir · 免权限四端互通',
+                          subtitle: exchangeDir,
                           showChevron: false,
                           trailing: const QiaoyueStatusPill(
                             label: '自动挂载',
@@ -696,9 +698,6 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         QiaoyueSettingsRow(
                           icon: LucideIcons.folder,
                           title: mount.path,
-                          subtitle: mount.writable
-                              ? '可读写 · 文件工具与 shell 同路径访问'
-                              : '只读 · 禁止文件工具写入',
                           trailing: QiaoyueStatusPill(
                             label: mount.writable ? '可读写' : '只读',
                             tone: mount.writable
@@ -714,7 +713,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         icon: LucideIcons.folderPlus,
                         title: '添加手机目录',
                         subtitle: value.storageMounts.isEmpty
-                            ? '尚未挂载手机存储目录'
+                            ? null
                             : '已挂载 ${value.storageMounts.length} 个目录',
                         onTap: _busy
                             ? null
@@ -733,8 +732,8 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         icon: LucideIcons.batteryCharging,
                         title: '电池优化白名单（无限制）',
                         subtitle: batteryIgnored == true
-                            ? '已放行 · 切到后台操作其他应用时持续联网运行，不被系统冻结'
-                            : '点击进入系统省电策略选择「无限制」，避免切后台后 AI 请求超时',
+                            ? null
+                            : '选择「无限制」避免后台断网',
                         showChevron: false,
                         trailing: Semantics(
                           key: const ValueKey('battery-optimization-status'),
@@ -756,8 +755,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       QiaoyueSettingsRow(
                         icon: LucideIcons.zap,
                         title: '后台自启动与保活设置',
-                        subtitle:
-                            '在小米 / 华为 / OPPO / vivo 等系统建议开启自启动，并在多任务界面锁定相月',
+                        subtitle: '开启自启动并锁定后台',
                         onTap: _busy
                             ? null
                             : () => _action(
@@ -777,7 +775,6 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     QiaoyueSettingsRow(
                       icon: LucideIcons.shield,
                       title: '工具规则',
-                      subtitle: '逐个设置工具是否需要确认',
                       trailingText: rules.isEmpty
                           ? '默认'
                           : '${rules.length} 条自定义',
@@ -789,7 +786,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     QiaoyueSettingsRow(
                       icon: LucideIcons.bell,
                       title: '任务通知',
-                      subtitle: '后台任务完成或需要确认时在通知栏提醒（可选，不影响任务执行）',
+                      subtitle: '后台完成或需确认时提醒',
                       showChevron: false,
                       trailing: value.capabilities.when(
                         loading: () => Semantics(

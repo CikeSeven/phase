@@ -82,7 +82,6 @@ class _AssistantList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final qy = context.qy;
     if (assistants.isEmpty) {
       return const AppEmptyState(
         title: '还没有助手',
@@ -93,14 +92,6 @@ class _AssistantList extends StatelessWidget {
       key: const ValueKey('assistants-list'),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text(
-            '助手决定系统提示词、默认模型，以及能用哪些工具和记忆。',
-            style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink2),
-          ),
-        ),
-        const SizedBox(height: 10),
         QiaoyueGroupedCard(
           children: [
             for (final assistant in assistants)
@@ -109,14 +100,6 @@ class _AssistantList extends StatelessWidget {
                 current: assistant.id == currentId,
               ),
           ],
-        ),
-        const SizedBox(height: 8),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text(
-            '在对话顶栏点助手名，可以随时切换。',
-            style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
-          ),
         ),
       ],
     );

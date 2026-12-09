@@ -59,7 +59,6 @@ class _McpServerList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final qy = context.qy;
     final assistants = ref.watch(assistantsProvider).value ?? const [];
 
     return ref
@@ -108,18 +107,6 @@ class _McpServerList extends ConsumerWidget {
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(
-                        '连接远程或本地的工具服务，发现工具后在助手里选择使用范围。',
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 20 / 13,
-                          color: qy.ink2,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
                     QiaoyueGroupedCard(
                       children: [
                         for (final entry in entries)
@@ -139,22 +126,9 @@ class _McpServerList extends ConsumerWidget {
                           key: const ValueKey('mcp-row-import-json'),
                           icon: LucideIcons.braces,
                           title: '粘贴 mcpServers JSON',
-                          subtitle: '批量导入标准 MCP 配置，敏感字段自动加密保存',
                           onTap: () => unawaited(onImportJson()),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(
-                        '本地 stdio 服务在 Ubuntu 工作区里运行，支持 npx、node、python3 等命令。',
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 18 / 12,
-                          color: qy.ink2,
-                        ),
-                      ),
                     ),
                   ],
                 ),
@@ -256,11 +230,9 @@ class _McpExposureModeSectionState
   }
 
   String _description(McpToolExposureMode mode) => switch (mode) {
-    McpToolExposureMode.auto =>
-      '自动：已启用工具不超过 $mcpAutoProxyThreshold 个时直连暴露，超过时自动切为 mcp_search / mcp_call 按需代理。',
-    McpToolExposureMode.direct => '直连：将当前助手绑定的所有 MCP 工具直接注册给模型。',
-    McpToolExposureMode.proxy =>
-      '按需代理：始终通过 mcp_search 与 mcp_call 检索和调用工具，显著节省上下文。',
+    McpToolExposureMode.auto => '≤ $mcpAutoProxyThreshold 个工具直连，超出后自动按需代理',
+    McpToolExposureMode.direct => '全部绑定工具直接注册给模型',
+    McpToolExposureMode.proxy => '通过 mcp_search 与 mcp_call 按需检索调用',
   };
 
   @override

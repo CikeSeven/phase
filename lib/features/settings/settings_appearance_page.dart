@@ -49,7 +49,6 @@ class _SettingsAppearancePageState
 
   @override
   Widget build(BuildContext context) {
-    final qy = context.qy;
     final current = ref.watch(themeModeControllerProvider);
     const orderedModes = [ThemeMode.light, ThemeMode.dark, ThemeMode.system];
 
@@ -73,14 +72,6 @@ class _SettingsAppearancePageState
                 ),
               ],
             ],
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text(
-              '跟随系统时，深浅色随手机设置切换，正在进行的对话不受影响。',
-              style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
-            ),
           ),
           const SizedBox(height: 20),
           const QiaoyueSectionHeader(title: '关于'),

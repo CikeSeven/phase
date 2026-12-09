@@ -112,18 +112,6 @@ class _SkillsList extends ConsumerWidget {
                   key: const PageStorageKey('skills-list'),
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(
-                        'Skill 是一组任务指导和资源文件，助手按需读取，也可由 AI 直接创建与维护。',
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 20 / 13,
-                          color: qy.ink2,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
                     QiaoyueGroupedCard(
                       children: [
                         for (final entry in entries)
@@ -175,7 +163,6 @@ class _SkillsList extends ConsumerWidget {
                         QiaoyueSettingsRow(
                           icon: LucideIcons.filePenLine,
                           title: '新建 / 粘贴 Markdown',
-                          subtitle: '直接编写或粘贴 SKILL.md',
                           onTap: () => context.push(
                             '/settings/extensions/skills/import?mode=paste',
                           ),
@@ -183,7 +170,6 @@ class _SkillsList extends ConsumerWidget {
                         QiaoyueSettingsRow(
                           icon: LucideIcons.globe,
                           title: '从 GitHub 导入',
-                          subtitle: '输入仓库或子目录链接下载',
                           onTap: () => context.push(
                             '/settings/extensions/skills/import?mode=github',
                           ),
@@ -191,7 +177,6 @@ class _SkillsList extends ConsumerWidget {
                         QiaoyueSettingsRow(
                           icon: LucideIcons.folder,
                           title: '从文件夹导入',
-                          subtitle: '选择包含 SKILL.md 的本地文件夹',
                           onTap: () => context.push(
                             '/settings/extensions/skills/import?mode=local',
                           ),
@@ -199,7 +184,6 @@ class _SkillsList extends ConsumerWidget {
                         QiaoyueSettingsRow(
                           icon: LucideIcons.fileArchive,
                           title: '从 ZIP 导入',
-                          subtitle: '选择打包好的 .zip 文件',
                           onTap: () => context.push(
                             '/settings/extensions/skills/import?mode=local',
                           ),
@@ -210,7 +194,7 @@ class _SkillsList extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
                       child: Text(
-                        '所有 Skill 保存在 /skills/<名称>/，修改后下一次对话立即生效。',
+                        '目录：/skills/<名称>/',
                         style: TextStyle(
                           fontSize: 12,
                           height: 18 / 12,

@@ -252,16 +252,16 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         : '摘要：${roleLabel(summaryRoute)} · 子代理：${roleLabel(subagentRoute)}';
 
     final assistantSubtitle = assistants.isEmpty
-        ? '管理助手提示词与默认模型'
+        ? '尚未创建'
         : '${assistants.length} 个 · 当前：${assistants.first.name}';
 
     final mediaSubtitle =
         '图像：${imageModel ?? '未设置'} · 视频：${videoModel ?? '未设置'}';
 
-    final rulesSubtitle = rules.isEmpty ? '使用默认执行规则' : '${rules.length} 条自定义规则';
+    final rulesSubtitle = rules.isEmpty ? '默认' : '${rules.length} 条自定义规则';
 
     final mcpSubtitle = mcpEntries.isEmpty
-        ? '未配置远程或本地服务'
+        ? '未配置'
         : '$mcpEnabled 个已启用 · $mcpTools 个工具';
 
     final skillsSubtitle = skills.isEmpty
@@ -356,7 +356,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
             QiaoyueSettingsRow(
               icon: LucideIcons.bell,
               title: '任务通知',
-              subtitle: '后台任务完成或需要确认时提醒（可选）',
+              subtitle: '后台完成或需确认时提醒',
               showChevron: false,
               trailing: AppElasticSwitch(
                 value: notificationsOk,
@@ -463,9 +463,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               key: const ValueKey('settings-input-text-animation'),
               icon: LucideIcons.textCursorInput,
               title: '输入框文字动画',
-              subtitle: systemReducedMotion
-                  ? '系统已开启减少动态效果，当前不播放'
-                  : '输入与删除文字时的字形动效',
+              subtitle: systemReducedMotion ? '系统已开启减少动态效果' : null,
               showChevron: false,
               trailing: AppElasticSwitch(
                 key: const ValueKey('settings-input-text-animation-switch'),
@@ -484,7 +482,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               key: const ValueKey('settings-browser-clear-data'),
               icon: LucideIcons.compass,
               title: '浏览数据',
-              subtitle: '清理内置浏览器 Cookie、站点存储与缓存',
+              subtitle: 'Cookie、站点存储与缓存',
               onTap: () => unawaited(showBrowserClearDataSheet(context, ref)),
             ),
             QiaoyueSettingsRow(

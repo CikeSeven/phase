@@ -180,18 +180,6 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          '在助手里设置读写范围；写入时按会话的权限模式处理。',
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 20 / 13,
-                            color: qy.ink2,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
                       QiaoyueSearchBar(
                         controller: _search,
                         hintText: '搜索记忆',

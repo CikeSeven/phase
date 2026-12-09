@@ -213,7 +213,7 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
-              '用于上下文压缩摘要与首轮会话自动标题，可指定更快或更轻量的模型以降低开销。',
+              '用于上下文压缩与首轮自动标题。',
               style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
             ),
           ),
@@ -237,7 +237,6 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
                 key: const ValueKey('routing-subagent-max-turns'),
                 icon: LucideIcons.repeat,
                 title: '轮次安全阀',
-                subtitle: '默认不限，与主对话一致',
                 trailingText: routing.subagentDefaultMaxTurns == 0
                     ? '不限'
                     : '${routing.subagentDefaultMaxTurns} 轮',
@@ -253,7 +252,7 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
-              '委派子任务默认使用此模型并自动启用只读调研、联网调研与通用执行档案。指定模型失效时将明确提示，不静默切换。',
+              '委派子任务默认使用此模型，失效时不静默切换。',
               style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
             ),
           ),
@@ -294,11 +293,11 @@ class _RoleRoutingCard extends StatelessWidget {
         .firstOrNull;
     final modelDisplayName = matchedModel?.label ?? selection?.model ?? '';
 
-    final String subtitle;
+    final String? subtitle;
     final QiaoyueStatusPill pill;
     switch (resolved.status) {
       case ModelRoleResolutionStatus.followingMain:
-        subtitle = '跟随当前主对话模型';
+        subtitle = null;
         pill = const QiaoyueStatusPill(
           label: '跟随主模型',
           tone: QiaoyuePillTone.neutral,

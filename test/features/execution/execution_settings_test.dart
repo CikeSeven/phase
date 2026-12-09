@@ -287,7 +287,7 @@ void main() {
       scope: scope,
       settle: false,
     );
-    expect(find.text('读取中…'), findsNWidgets(4));
+    expect(find.text('读取中…'), findsNWidgets(5));
     expect(find.text('未授权'), findsNothing);
     expect(h.api.appLoads, 0);
     await reveal(tester, find.text('任务通知'));
