@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
@@ -8,18 +9,78 @@ import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/workspace/dependency_installer.dart';
 import 'package:phase/features/workspace/dependency_profiles.dart';
+import 'package:phase/features/workspace/runtime_mirror_config.dart';
+import 'package:phase/features/workspace/runtime_release_resolver.dart';
 
 import '../../support/async_test_helpers.dart';
 import '../../support/test_database.dart';
 import 'local_process_driver.dart';
 
-/// 覆写 commandFor 注入本地可运行的假命令，不触碰真实 apt。
+/// 覆写 commandFor 与托管二进制钩子，不触碰真实 apt 或外网。
 class ScriptedDependencyInstaller extends DependencyInstaller {
-  ScriptedDependencyInstaller(super.repository, super.driver, this.scripts);
+  ScriptedDependencyInstaller(
+    super.repository,
+    super.driver,
+    this.scripts, {
+    super.mirrorRegion = RuntimeMirrorRegion.global,
+    this.onManagedInstall,
+  });
+
   final Map<DependencyStep, String> scripts;
+  final List<String> resolvedIds = [];
+  final List<String> installedManagedIds = [];
+  final Future<void> Function(
+    DependencyProfile profile,
+    ManagedBinaryRelease release,
+  )?
+  onManagedInstall;
+
   @override
   String commandFor(DependencyStep step, List<DependencyProfile> profiles) =>
       scripts[step] ?? 'true';
+
+  @override
+  Future<Map<String, ManagedBinaryRelease>> resolveManagedReleases(
+    List<DependencyProfile> profiles,
+    RuntimeMirrorRegion region,
+    RunCancellation cancellation,
+    void Function(String line) onOutput, {
+    required Dio dio,
+  }) async {
+    cancellation.throwIfCancelled();
+    final releases = <String, ManagedBinaryRelease>{};
+    for (final profile in profiles) {
+      resolvedIds.add(profile.id);
+      onOutput('已选定 ${profile.label}');
+      releases[profile.id] = ManagedBinaryRelease(
+        id: profile.id,
+        version: profile.id == 'node' ? 'v26.14.0' : '0.13.13',
+        url: 'http://127.0.0.1/fixture/${profile.id}',
+        sha256: 'a' * 64,
+      );
+    }
+    return releases;
+  }
+
+  @override
+  Future<void> installManagedProfile({
+    required DependencyProfile profile,
+    required ManagedBinaryRelease release,
+    required String owner,
+    required String rootfs,
+    required String guestCwd,
+    required Directory hostScratch,
+    required RunCancellation cancellation,
+    required void Function(String line) onOutput,
+    required Dio dio,
+  }) async {
+    cancellation.throwIfCancelled();
+    installedManagedIds.add(profile.id);
+    onOutput('已安装 ${profile.label} ${release.version}');
+    if (onManagedInstall != null) {
+      await onManagedInstall!(profile, release);
+    }
+  }
 }
 
 void main() {
@@ -45,29 +106,41 @@ void main() {
       ),
     );
   });
-  DependencyInstaller installer({
+
+  ScriptedDependencyInstaller installer({
     Map<DependencyStep, String> scripts = const {},
-  }) => ScriptedDependencyInstaller(repository, driver, scripts);
+    RuntimeMirrorRegion? mirrorRegion = RuntimeMirrorRegion.global,
+    Future<void> Function(DependencyProfile, ManagedBinaryRelease)?
+    onManagedInstall,
+  }) => ScriptedDependencyInstaller(
+    repository,
+    driver,
+    scripts,
+    mirrorRegion: mirrorRegion,
+    onManagedInstall: onManagedInstall,
+  );
 
   test(
     'successful run records all groups and cleans only guest scratch',
     () async {
       final steps = <DependencyStep>[];
-      final records =
-          await installer(
-            scripts: {
-              DependencyStep.repairing: 'printf repairing',
-              DependencyStep.updating: 'printf updating',
-              DependencyStep.installing: 'printf installing',
-              DependencyStep.verifying: 'printf "tool 1.2.3\\nextra"',
-            },
-          ).install(RunCancellation(), (step, line) {
-            steps.add(step);
-          });
+      final run = installer(
+        scripts: {
+          DependencyStep.repairing: 'printf repairing',
+          DependencyStep.updating: 'printf updating',
+          DependencyStep.installing: 'printf installing',
+          DependencyStep.verifying: 'printf "tool 1.2.3\\nextra"',
+        },
+      );
+      final records = await run.install(RunCancellation(), (step, line) {
+        steps.add(step);
+      });
       final env = await repository.environment();
       expect(env.installedDependencies.keys, [
         for (final profile in DependencyProfile.all) profile.id,
       ]);
+      expect(run.resolvedIds, ['uv', 'node']);
+      expect(run.installedManagedIds, ['uv', 'node']);
       for (final profile in DependencyProfile.all) {
         expect(records[profile.id]?.version, 'tool 1.2.3');
         expect(env.installedDependencies[profile.id]?.version, 'tool 1.2.3');
@@ -98,39 +171,88 @@ void main() {
     },
   );
 
-  test(
-    'merged install issues one apt command and one verify process per group',
-    () async {
-      final real = DependencyInstaller(repository, driver);
-      final command = real.commandFor(
-        DependencyStep.installing,
-        DependencyProfile.all,
-      );
-      expect(command, contains('install -y'));
-      expect(command, contains('-q=0'));
-      expect(command, contains('Acquire::http::Timeout=30'));
-      expect(command, contains('Acquire::https::Timeout=30'));
-      expect(command, contains('Dpkg::Use-Pty=0'));
-      for (final package in DependencyProfile.all.expand(
-        (profile) => profile.packages,
-      )) {
-        expect(command, contains(package));
-      }
-      expect(
-        real.commandFor(DependencyStep.verifying, [DependencyProfile.python]),
-        DependencyProfile.python.verifyCommand,
-      );
-      // 脚本把每步替换为一个进程：修复、更新、安装各一次，验证按组三次。
-      await installer().install(RunCancellation(), (_, _) {});
-      expect(driver.calls, hasLength(6));
-      expect(
-        driver.calls.every(
-          (spec) => spec.environment['DEBIAN_FRONTEND'] == 'noninteractive',
-        ),
-        isTrue,
-      );
-    },
-  );
+  test('merged install only passes APT packages to apt-get and verifies every base group', () async {
+    final real = DependencyInstaller(repository, driver);
+    final command = real.commandFor(
+      DependencyStep.installing,
+      DependencyProfile.all,
+    );
+    expect(command, contains('install -y'));
+    expect(command, contains('-q=0'));
+    expect(command, contains('Acquire::http::Timeout=30'));
+    expect(command, contains('Acquire::https::Timeout=30'));
+    expect(command, contains('Dpkg::Use-Pty=0'));
+    for (final package in [
+      'python3',
+      'python3-pip',
+      'python3-venv',
+      'git',
+      'ripgrep',
+    ]) {
+      expect(command, contains(package));
+    }
+    // Node.js 与 uv 改由托管预编译安装器处理，不再从 Ubuntu 旧源安装 nodejs/npm。
+    expect(command, isNot(contains('nodejs')));
+    expect(command, isNot(contains(' npm')));
+    expect(
+      real.commandFor(DependencyStep.verifying, [DependencyProfile.python]),
+      DependencyProfile.python.verifyCommand,
+    );
+    expect(
+      real.commandFor(DependencyStep.verifying, [DependencyProfile.uv]),
+      DependencyProfile.uv.verifyCommand,
+    );
+    // 修复、更新、APT 安装各一次，逐组验证四次（python、uv、node、git-tools）。
+    await installer().install(RunCancellation(), (_, _) {});
+    expect(driver.calls, hasLength(7));
+    expect(
+      driver.calls.every(
+        (spec) => spec.environment['DEBIAN_FRONTEND'] == 'noninteractive',
+      ),
+      isTrue,
+    );
+  });
+
+  test('managed-only upgrade skips dpkg and apt and syncs china package mirrors from ubuntu.sources', () async {
+    final sources = File(
+      '${repository.filesystem.layout.rootfs}/etc/apt/sources.list.d/ubuntu.sources',
+    );
+    await sources.parent.create(recursive: true);
+    await sources.writeAsString(
+      'URIs: ${RuntimeMirrorConfig.chinaAptMirror}\n',
+    );
+
+    final run = installer(
+      mirrorRegion: null,
+      scripts: {DependencyStep.verifying: 'printf "v26.14.0"'},
+    );
+    final records = await run.install(
+      RunCancellation(),
+      (_, _) {},
+      profiles: [DependencyProfile.node, DependencyProfile.uv],
+    );
+    expect(run.resolvedIds, ['node', 'uv']);
+    expect(run.installedManagedIds, ['node', 'uv']);
+    // 跳过修复/apt update/apt install，只执行 2 次验证进程。
+    expect(driver.calls, hasLength(2));
+    expect(records['node']?.version, 'v26.14.0');
+    expect(records['uv']?.version, 'v26.14.0');
+    expect(
+      await File('${repository.filesystem.layout.rootfs}/etc/npmrc')
+          .readAsString(),
+      contains(RuntimeMirrorConfig.chinaNpmRegistry),
+    );
+    expect(
+      await File('${repository.filesystem.layout.rootfs}/etc/pip.conf')
+          .readAsString(),
+      contains(RuntimeMirrorConfig.chinaPypiSimpleMirror),
+    );
+    expect(
+      await File('${repository.filesystem.layout.rootfs}/etc/uv/uv.toml')
+          .readAsString(),
+      contains(RuntimeMirrorConfig.chinaUvPythonMirror),
+    );
+  });
 
   test('repeated install keeps latest records for every group', () async {
     final first = await installer().install(RunCancellation(), (_, _) {});
@@ -169,6 +291,7 @@ void main() {
     await expectLater(pending, throwsA(isA<ToolCancelled>()));
     final env = await repository.environment();
     expect(env.installedDependencies['python'], isNull);
+    expect(env.installedDependencies['uv'], isNull);
     expect(env.installedDependencies['node'], isNull);
     expect(
       env.installedDependencies['git-tools']?.version,
@@ -206,6 +329,34 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('managed binary install failure preserves existing records', () async {
+    await repository.saveEnvironment(
+      (await repository.environment()).withDependencies(
+        DependencyProfile.node.id,
+        InstalledDependency(
+          installedAt: DateTime.fromMillisecondsSinceEpoch(0),
+          version: 'v18.19.1',
+        ),
+      ),
+    );
+    final run = installer(
+      onManagedInstall: (profile, _) async {
+        if (profile.id == 'node') {
+          throw const WorkspaceFailure('digestMismatch', 'Node 校验失败');
+        }
+      },
+    );
+    await expectLater(
+      run.install(RunCancellation(), (_, _) {}),
+      throwsA(
+        isA<WorkspaceFailure>().having((e) => e.code, 'code', 'digestMismatch'),
+      ),
+    );
+    final env = await repository.environment();
+    expect(env.installedDependencies['node']?.version, 'v18.19.1');
+    expect(env.installedDependencies['uv'], isNull);
   });
 
   test('verify failure reports without recording version', () async {

@@ -19,11 +19,13 @@ enum DependencyStep {
 
   String get description => switch (this) {
     repairing => '检查并配置上次未完成的软件包',
-    updating => '下载 Ubuntu 软件包索引',
-    installing => '下载、解包并配置所选软件包',
+    updating => '更新软件源索引并解析最新运行时版本',
+    installing => '下载、校验并安装所选软件包与运行时',
     verifying => '逐组配置运行兼容、检查命令可用性并记录版本',
   };
 }
+
+enum DependencyInstallSource { apt, managedNodeLts, managedUv }
 
 class DependencyProfile {
   const DependencyProfile({
@@ -32,6 +34,8 @@ class DependencyProfile {
     required this.description,
     required this.packages,
     required this.verifyCommand,
+    this.installSource = DependencyInstallSource.apt,
+    this.displayPackages,
     this.configureCommand,
   });
   final String id;
@@ -39,22 +43,40 @@ class DependencyProfile {
   final String description;
   final List<String> packages;
   final String verifyCommand;
+  final DependencyInstallSource installSource;
+  final List<String>? displayPackages;
 
   /// 安装后、版本校验前执行的固定运行兼容配置。
   final String? configureCommand;
 
+  bool get isManagedBinary => installSource != DependencyInstallSource.apt;
+
+  /// 用于确认文案和界面展示的组件清单。
+  List<String> get summaryItems => displayPackages ?? packages;
+
   static const python = DependencyProfile(
     id: 'python',
     label: 'Python',
-    description: 'python3、pip 与 venv，用于运行脚本；不包含 uv/uvx',
+    description: '系统 python3（3.12）、pip 与 venv，用于运行脚本与办公库',
     packages: ['python3', 'python3-pip', 'python3-venv'],
     verifyCommand: 'python3 --version && pip3 --version',
+  );
+  static const uv = DependencyProfile(
+    id: 'uv',
+    label: 'uv / uvx',
+    description: '最新稳定版 uv 与 uvx，用于 Python MCP 与按需安装新版 Python',
+    packages: [],
+    displayPackages: ['uv', 'uvx'],
+    installSource: DependencyInstallSource.managedUv,
+    verifyCommand: 'uv --version && uvx --version',
   );
   static const node = DependencyProfile(
     id: 'node',
     label: 'Node.js',
-    description: 'Ubuntu 源内的 nodejs 与 npm，用于 MCP stdio 服务',
-    packages: ['nodejs', 'npm'],
+    description: '最新 Active LTS 版 Node.js、npm 与 npx，用于前端与 MCP stdio 服务',
+    packages: [],
+    displayPackages: ['Node.js（最新 LTS）', 'npm', 'npx'],
+    installSource: DependencyInstallSource.managedNodeLts,
     verifyCommand: 'node --version && npm --version',
   );
   static const gitTools = DependencyProfile(
@@ -64,7 +86,7 @@ class DependencyProfile {
     packages: ['git', 'ripgrep'],
     verifyCommand: 'git --version && rg --version',
   );
-  static const base = [python, node, gitTools];
+  static const base = [python, uv, node, gitTools];
 
   static const officeDocuments = DependencyProfile(
     id: 'office-documents',
@@ -160,9 +182,9 @@ class DependencyProfile {
 
   /// Complete package lists used in install confirmations and dependency details.
   static String get completePackages =>
-      base.expand((profile) => profile.packages).join('、');
+      base.expand((profile) => profile.summaryItems).join('、');
   static String get officeCompletePackages =>
-      office.expand((profile) => profile.packages).join('、');
+      office.expand((profile) => profile.summaryItems).join('、');
 
   static DependencyProfile? byId(String id) {
     for (final profile in managed) {

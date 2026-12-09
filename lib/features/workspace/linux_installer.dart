@@ -14,6 +14,7 @@ import '../tools/tool.dart';
 import 'process_api.g.dart';
 import 'process_driver.dart';
 import 'rootfs_archive.dart';
+import 'runtime_mirror_config.dart';
 
 class LinuxImage {
   const LinuxImage({
@@ -36,10 +37,9 @@ abstract final class UbuntuImage {
       'a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2';
   static const downloadBytes = 29936675;
   static const codename = 'noble';
-  static const traceUrl = 'https://www.cloudflare.com/cdn-cgi/trace';
-  static const upstreamAptMirror = 'http://ports.ubuntu.com/ubuntu-ports';
-  static const chinaAptMirror =
-      'http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports';
+  static const traceUrl = RuntimeMirrorConfig.traceUrl;
+  static const upstreamAptMirror = RuntimeMirrorConfig.upstreamAptMirror;
+  static const chinaAptMirror = RuntimeMirrorConfig.chinaAptMirror;
   static const manifest = LinuxImage(
     revision: revision,
     url: url,
@@ -180,9 +180,14 @@ class LinuxInstaller {
         await Link(resolv.path).delete();
       }
       await resolv.writeAsString('nameserver 1.1.1.1\nnameserver 8.8.8.8\n');
-      // One best-effort probe picks the apt mirror for this install; failures
-      // keep the upstream default. Plain HTTP avoids needing a guest CA bundle.
-      final aptMirror = await _aptMirror(token);
+      // One best-effort probe picks regional mirrors for APT/pip/uv/npm;
+      // failures keep upstream defaults. Plain HTTP APT avoids needing a guest CA bundle.
+      final region = await RuntimeMirrorConfig.detectRegion(
+        dio,
+        traceUrl: traceUrl,
+        cancelToken: token,
+      );
+      final aptMirror = RuntimeMirrorConfig.aptMirrorFor(region);
       cancellation.throwIfCancelled();
       final legacySources = File(
         p.join(rootfs.path, 'etc', 'apt', 'sources.list'),
@@ -201,6 +206,7 @@ class LinuxInstaller {
         'Components: main restricted universe multiverse\n'
         'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n',
       );
+      await RuntimeMirrorConfig.ensurePackageManagerMirrors(rootfs, region);
       await stage(EnvironmentPhase.checking);
       await _checkRootfs(rootfs, owner, cancellation);
       await repository.filesystem.commitSystem(
@@ -313,29 +319,6 @@ class LinuxInstaller {
       if (process != null && !exited) await process.cancel();
       if (await probe.exists()) await probe.delete();
     }
-  }
-
-  Future<String> _aptMirror(CancelToken token) async {
-    try {
-      final response = await dio.get<String>(
-        traceUrl,
-        cancelToken: token,
-        options: Options(
-          responseType: ResponseType.plain,
-          connectTimeout: const Duration(seconds: 5),
-          receiveTimeout: const Duration(seconds: 5),
-        ),
-      );
-      final location = RegExp(
-        r'^loc=(\S+)',
-        multiLine: true,
-      ).firstMatch(response.data ?? '')?.group(1);
-      if (location == 'CN') return UbuntuImage.chinaAptMirror;
-    } on DioException catch (error) {
-      if (CancelToken.isCancel(error)) rethrow;
-      // Probing is best-effort; keep the upstream default on failure.
-    }
-    return UbuntuImage.upstreamAptMirror;
   }
 
   Future<void> uninstall() async {

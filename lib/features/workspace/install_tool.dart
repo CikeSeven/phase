@@ -28,9 +28,9 @@ class InstallTool extends Tool {
   String get policyKey => commandExecutionPolicyKey;
   @override
   String get description =>
-      '在 Ubuntu 环境一次安装完整开发依赖并记录版本：python3、pip、venv、'
-      'nodejs、npm、git、ripgrep。安装经 apt 更新与自愈流程，可能耗时数分钟；'
-      '已安装内容跨会话持久保留，重复安装是安全的。';
+      '在 Ubuntu 环境安装或升级完整开发依赖并记录版本：python3、pip、venv、uv/uvx、'
+      'Node.js（最新 Active LTS）、npm、npx、git 与 ripgrep，并同步写入地区软件源镜像配置。'
+      '已安装内容跨会话持久保留，重复调用可安全刷新版本。';
   @override
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',

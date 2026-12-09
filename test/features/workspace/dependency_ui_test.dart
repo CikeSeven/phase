@@ -95,6 +95,8 @@ void main() {
       expect(find.text('核心工具'), findsOneWidget);
       await _dragUntilTappable(tester, find.text('Python'));
       expect(find.text('Python'), findsOneWidget);
+      await _dragUntilTappable(tester, find.text('uv / uvx'));
+      expect(find.text('uv / uvx'), findsOneWidget);
       await _dragUntilTappable(tester, find.text('Node.js'));
       expect(find.text('Node.js'), findsOneWidget);
       await _dragUntilTappable(tester, find.text('Git 与搜索工具'));
@@ -220,10 +222,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 全部安装时展示已就绪、3 项核心工具均已安装、不显示修复入口。
+    // 全部安装时展示已就绪、4 项核心工具均已安装、不显示修复入口。
     expect(find.text('已就绪'), findsOneWidget);
     await _dragUntilTappable(tester, find.text('核心工具'));
     expect(find.text('Python 1.0'), findsOneWidget);
+    expect(find.text('uv / uvx 1.0'), findsOneWidget);
     expect(find.text('Node.js 1.0'), findsOneWidget);
     expect(find.text('Git 与搜索工具 1.0'), findsOneWidget);
     expect(
@@ -373,6 +376,144 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final (size, scale, dark) in [
+    (const Size(360, 800), 1.0, false),
+    (const Size(320, 700), 2.0, true),
+  ]) {
+    testWidgets('软件包页展示旧版 Node 可更新、检查更新、错误提示与确认升级 $size/$scale/$dark', (
+      tester,
+    ) async {
+      final preferences = await initPreferences();
+      final operation = _ControlledDependency();
+      final updates = _ControlledUpdates();
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final legacyRecords = {
+        'python': InstalledDependency(
+          installedAt: DateTime.utc(2026, 1, 1),
+          version: 'Python 3.12.3',
+        ),
+        'uv': InstalledDependency(
+          installedAt: DateTime.utc(2026, 1, 1),
+          version: 'uv 0.12.0',
+        ),
+        'node': InstalledDependency(
+          installedAt: DateTime.utc(2026, 1, 1),
+          version: 'v18.19.1',
+        ),
+        'git-tools': InstalledDependency(
+          installedAt: DateTime.utc(2026, 1, 1),
+          version: 'git version 2.43.0',
+        ),
+      };
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(preferences),
+            commandChannelDriverProvider.overrideWith((ref) {
+              final driver = FakeCommandChannelDriver();
+              ref.onDispose(() => unawaited(driver.dispose()));
+              return driver;
+            }),
+            dependencyControllerProvider.overrideWith(() => operation),
+            runtimeUpdatesControllerProvider.overrideWith(() => updates),
+            runtimeEnvironmentProvider.overrideWith(
+              (_) => Stream.value(
+                RuntimeEnvironment(
+                  phase: EnvironmentPhase.ready,
+                  rootPath: '/fixture/root',
+                  revision: '24.04.5-arm64',
+                  installedDependencies: legacyRecords,
+                ),
+              ),
+            ),
+            linuxPlatformInfoProvider.overrideWith(
+              (_) async => LinuxPlatformInfo(
+                rootDirectory: '/test',
+                abi: 'arm64-v8a',
+                available: true,
+                freeBytes: 1024 * 1024 * 1024,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: dark ? AppTheme.dark() : AppTheme.light(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: const WorkspacePackagesPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 无需联网即识别旧版 Node 18 为可更新。
+      await _dragUntilTappable(tester, find.text('v18.19.1 · 建议升级至最新 LTS'));
+      expect(find.text('v18.19.1 · 建议升级至最新 LTS'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is QiaoyueStatusPill && w.label == '可更新',
+        ),
+        findsOneWidget,
+      );
+
+      // 点击检查更新后展示最新版本号。
+      await _dragUntilTappable(tester, find.text('检查更新'));
+      await tester.tap(find.text('检查更新'));
+      await tester.pump();
+      expect(updates.checkCalls, 1);
+
+      updates.update(
+        RuntimeUpdatesState(
+          checkedAt: DateTime.utc(2026, 12, 9),
+          availableVersions: const {'node': 'v26.14.0', 'uv': '0.13.13'},
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _dragUntilTappable(tester, find.text('v18.19.1 → 可更新至 v26.14.0'));
+      expect(find.text('v18.19.1 → 可更新至 v26.14.0'), findsOneWidget);
+      expect(find.text('uv 0.12.0 → 可更新至 0.13.13'), findsOneWidget);
+      await _dragUntilTappable(tester, find.text('更新核心环境'));
+      expect(find.textContaining('发现新版本'), findsOneWidget);
+
+      // 确认弹窗：先取消不触发，再确认触发核心环境更新。
+      await tester.tap(find.text('更新核心环境'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppDialog), findsOneWidget);
+      expect(find.text('更新核心环境？'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(operation.selectedCalls, 0);
+
+      await _dragUntilTappable(tester, find.text('更新核心环境'));
+      await tester.tap(find.text('更新核心环境'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppDialog),
+          matching: find.widgetWithText(FilledButton, '更新'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(operation.selectedCalls, 1);
+      expect(operation.lastTitle, '核心环境更新');
+
+      // 检查失败时清晰呈现错误行。
+      updates.update(
+        const RuntimeUpdatesState(error: '无法获取最新版本信息，现有环境不受影响，请检查网络后重试'),
+      );
+      await tester.pumpAndSettle();
+      await _dragUntilTappable(tester, find.textContaining('无法获取最新版本信息'));
+      expect(find.textContaining('无法获取最新版本信息'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
 
 Future<void> _scrollToTop(WidgetTester tester) async {
@@ -444,4 +585,20 @@ class _ControlledEnvironment extends EnvironmentController {
   @override
   EnvironmentOperation build() => const EnvironmentOperation();
   void update(EnvironmentOperation value) => state = value;
+}
+
+class _ControlledUpdates extends RuntimeUpdatesController {
+  @override
+  RuntimeUpdatesState build() => const RuntimeUpdatesState();
+  void update(RuntimeUpdatesState value) => state = value;
+  int checkCalls = 0;
+
+  @override
+  Future<void> checkForUpdates({
+    Object? dio,
+    Object? resolver,
+    Object? mirrorRegion,
+  }) async {
+    checkCalls++;
+  }
 }

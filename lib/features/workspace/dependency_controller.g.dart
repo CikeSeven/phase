@@ -61,3 +61,57 @@ abstract class _$DependencyController extends $Notifier<DependencyOperation> {
     return element.handleCreate(ref, build);
   }
 }
+
+@ProviderFor(RuntimeUpdatesController)
+final runtimeUpdatesControllerProvider = RuntimeUpdatesControllerProvider._();
+
+final class RuntimeUpdatesControllerProvider
+    extends $NotifierProvider<RuntimeUpdatesController, RuntimeUpdatesState> {
+  RuntimeUpdatesControllerProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'runtimeUpdatesControllerProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$runtimeUpdatesControllerHash();
+
+  @$internal
+  @override
+  RuntimeUpdatesController create() => RuntimeUpdatesController();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(RuntimeUpdatesState value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<RuntimeUpdatesState>(value),
+    );
+  }
+}
+
+String _$runtimeUpdatesControllerHash() =>
+    r'a4a8a10f0a7df3d9af23b34521a5ea694f1b6233';
+
+abstract class _$RuntimeUpdatesController
+    extends $Notifier<RuntimeUpdatesState> {
+  RuntimeUpdatesState build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<RuntimeUpdatesState, RuntimeUpdatesState>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<RuntimeUpdatesState, RuntimeUpdatesState>,
+              RuntimeUpdatesState,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}

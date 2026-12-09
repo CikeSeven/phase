@@ -14,6 +14,7 @@ import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/workspace/linux_installer.dart';
 import 'package:phase/features/workspace/process_api.g.dart';
 import 'package:phase/features/workspace/process_driver.dart';
+import 'package:phase/features/workspace/runtime_mirror_config.dart';
 
 import '../../support/test_database.dart';
 import 'local_process_driver.dart';
@@ -133,6 +134,18 @@ void main() {
       contains(UbuntuImage.chinaAptMirror),
     );
     expect(
+      await File('${installed.rootPath}/etc/pip.conf').readAsString(),
+      contains(RuntimeMirrorConfig.chinaPypiSimpleMirror),
+    );
+    expect(
+      await File('${installed.rootPath}/etc/uv/uv.toml').readAsString(),
+      contains(RuntimeMirrorConfig.chinaUvPythonMirror),
+    );
+    expect(
+      await File('${installed.rootPath}/etc/npmrc').readAsString(),
+      contains(RuntimeMirrorConfig.chinaNpmRegistry),
+    );
+    expect(
       phases,
       containsAllInOrder([
         EnvironmentPhase.downloading,
@@ -247,6 +260,20 @@ void main() {
         '${repository.filesystem.layout.rootfs}/etc/apt/sources.list.d/ubuntu.sources',
       ).readAsString(),
       contains(UbuntuImage.upstreamAptMirror),
+    );
+    expect(
+      await File('${repository.filesystem.layout.rootfs}/etc/pip.conf')
+          .exists(),
+      isFalse,
+    );
+    expect(
+      await File('${repository.filesystem.layout.rootfs}/etc/uv/uv.toml')
+          .exists(),
+      isFalse,
+    );
+    expect(
+      await File('${repository.filesystem.layout.rootfs}/etc/npmrc').exists(),
+      isFalse,
     );
     await expectPersistentFiles();
   });
