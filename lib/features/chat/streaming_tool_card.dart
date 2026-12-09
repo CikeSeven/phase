@@ -8,6 +8,7 @@ import '../../core/theme/app_radius.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_expansion.dart';
 import '../../core/widgets/highlighted_code_text.dart';
+import '../../core/widgets/nested_scroll_handoff.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/message_part.dart';
 import '../tools/tool_code_view.dart';
@@ -47,7 +48,8 @@ class StreamingToolCard extends StatefulWidget {
 class _StreamingToolCardState extends State<StreamingToolCard> {
   static const double _previewMaxHeight = 160;
 
-  final ScrollController _previewController = ScrollController();
+  final NestedScrollHandoffController _previewController =
+      NestedScrollHandoffController();
   Timer? _elevationTimer;
   bool _delayElapsed = false;
   bool _followTail = true;
@@ -140,14 +142,6 @@ class _StreamingToolCardState extends State<StreamingToolCard> {
     } else if (notification is ScrollEndNotification) {
       _followTail = notification.metrics.extentAfter <= 1;
     }
-    if (notification is! OverscrollNotification) return false;
-    final outer = Scrollable.maybeOf(context)?.position;
-    if (outer == null || !outer.hasContentDimensions) return false;
-    final target = (outer.pixels + notification.overscroll).clamp(
-      outer.minScrollExtent,
-      outer.maxScrollExtent,
-    );
-    if ((target - outer.pixels).abs() > 0.5) outer.jumpTo(target);
     return false;
   }
 
@@ -342,16 +336,11 @@ class _StreamingToolCardState extends State<StreamingToolCard> {
           ],
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: _previewMaxHeight),
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _handlePreviewScroll,
-              child: SingleChildScrollView(
-                controller: _previewController,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                child: _buildPreviewText(context, call),
-              ),
+            child: NestedScrollArea(
+              controller: _previewController,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              onScrollNotification: _handlePreviewScroll,
+              child: _buildPreviewText(context, call),
             ),
           ),
         ],

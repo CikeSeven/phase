@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/content_expansion_notification.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../chat/tool_confirmation_host.dart';
@@ -43,7 +44,15 @@ class SubagentLiveView extends StatefulWidget {
 class _SubagentLiveViewState extends State<SubagentLiveView> {
   static const int _previewStepLimit = 4;
 
+  final GlobalKey _stepsToggleKey = GlobalKey();
   bool _showAllSteps = false;
+
+  void _setShowAllSteps(bool expanded) {
+    ContentExpansionNotification(
+      anchor: _stepsToggleKey.currentContext ?? context,
+    ).dispatch(context);
+    setState(() => _showAllSteps = expanded);
+  }
 
   @override
   void didUpdateWidget(covariant SubagentLiveView oldWidget) {
@@ -203,11 +212,12 @@ class _SubagentLiveViewState extends State<SubagentLiveView> {
                 children: [
                   if (hasOverflowSteps) ...[
                     _LiveStepsOverflowBar(
+                      key: _stepsToggleKey,
                       recordId: widget.recordId,
                       expanded: false,
                       hiddenCount: snapshot.steps.length - _previewStepLimit,
                       totalCount: snapshot.steps.length,
-                      onToggle: () => setState(() => _showAllSteps = true),
+                      onToggle: () => _setShowAllSteps(true),
                     ),
                     const SizedBox(height: 4),
                   ],
@@ -224,11 +234,12 @@ class _SubagentLiveViewState extends State<SubagentLiveView> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                     child: _LiveStepsOverflowBar(
+                      key: _stepsToggleKey,
                       recordId: widget.recordId,
                       expanded: true,
                       hiddenCount: snapshot.steps.length - _previewStepLimit,
                       totalCount: snapshot.steps.length,
-                      onToggle: () => setState(() => _showAllSteps = false),
+                      onToggle: () => _setShowAllSteps(false),
                     ),
                   ),
                 SubagentScrollArea(
@@ -269,6 +280,7 @@ class _LiveStepsOverflowBar extends StatelessWidget {
     required this.hiddenCount,
     required this.totalCount,
     required this.onToggle,
+    super.key,
   });
 
   final String recordId;

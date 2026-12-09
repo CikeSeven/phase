@@ -582,6 +582,10 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
 class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     with AutomaticKeepAliveClientMixin {
   final GlobalKey _turnHeaderKey = GlobalKey(debugLabel: 'turn-header');
+  final GlobalKey _stitchRowKey = GlobalKey(debugLabel: 'turn-stitch-row');
+  final GlobalKey _finalAnswerAnchorKey = GlobalKey(
+    debugLabel: 'turn-final-answer-anchor',
+  );
   final GlobalKey _stitchStripKey = GlobalKey(debugLabel: 'turn-stitch-strip');
   final GlobalKey _stitchCursorKey = GlobalKey(
     debugLabel: 'turn-stitch-cursor',
@@ -777,6 +781,9 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   }
 
   void _toggleProcessExpanded() {
+    // 展开/收起针脚历史过程前通知阅读区暂停自动跟底并锚定针脚行位置，避免列表自行滚到底部。
+    ContentExpansionNotification(anchor: _stitchRowKey.currentContext)
+        .dispatch(context);
     setState(() {
       final nextExpanded = !_processExpanded;
       _processExpanded = nextExpanded;
@@ -788,6 +795,17 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
 
   void _collapseProcess() {
     if (!_processExpanded) return;
+    BuildContext? anchor = _stitchRowKey.currentContext;
+    final stitchBox = anchor?.findRenderObject();
+    if (stitchBox is RenderBox && stitchBox.attached && stitchBox.hasSize) {
+      if (stitchBox.localToGlobal(Offset.zero).dy < 0) {
+        // 针脚行已滚出视口顶部，用户点底部「收起过程」时优先锚定下方正文，让针脚行平滑回到可视区。
+        anchor = _finalAnswerAnchorKey.currentContext;
+      }
+    } else {
+      anchor = _finalAnswerAnchorKey.currentContext;
+    }
+    ContentExpansionNotification(anchor: anchor).dispatch(context);
     setState(() {
       _processExpanded = false;
       _collapsingManualProcess = _hasMountedHistoryPanel;
@@ -810,6 +828,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     TurnChoreography choreography,
   ) {
     final wasPinned = _pinnedSteps.contains(stepIndex);
+    final stepAnchor = _stepKeys[stableId]?.currentContext;
     setState(() {
       if (wasPinned) {
         _pinnedSteps.remove(stepIndex);
@@ -821,7 +840,9 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     updateKeepAlive();
 
     if (_pinnedSteps.isEmpty) {
-      _scope?.onPinCleared(widget.message.id, resumeFollow: true);
+      // 用户主动点按收起工具/思考行时仅解除钉住，不强制拉回消息列表底部；保持该行锚点稳定。
+      _scope?.onPinCleared(widget.message.id, resumeFollow: false);
+      ContentExpansionNotification(anchor: stepAnchor).dispatch(context);
       return;
     }
 
@@ -1297,6 +1318,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
             expanded: choreography.hasStitchRow,
             maintainState: false,
             builder: (context) => TurnStitchRow(
+              key: _stitchRowKey,
               choreography: choreography,
               running: activeTurn,
               stopped: isStopped,
@@ -1412,33 +1434,37 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 children: [
                   processSection,
                   if (choreography.hasFinalAnswer)
-                    QiaoyueThreadRow(
-                      key: const ValueKey('turn-final-answer-row'),
-                      topLine: choreography.finalAnswerTopLine,
-                      bottomLine:
-                          (hasBelowFinalAnswer ||
-                              (activeTurn && choreography.finalAnswerStreaming))
-                          ? (isError
-                                ? QiaoyueLineTone.dashed
-                                : activeTurn &&
-                                      choreography.finalAnswerStreaming
-                                ? QiaoyueLineTone.accent
-                                : choreography.finalAnswerBottomLine)
-                          : QiaoyueLineTone.none,
-                      knot: QiaoyueKnotKind.none,
-                      animateEntrance: activeTurn,
-                      growHeightOnEntrance: false,
-                      slideContentOnEntrance: false,
-                      child: ChatSelectionArea(
-                        child: KeyedSubtree(
-                          key: const ValueKey('message-body'),
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 6, bottom: 4),
-                            child: ChatMarkdown(
-                              key: const ValueKey('message-markdown'),
-                              text: choreography.finalAnswer!,
-                              textColor: qy.ink,
-                              streaming: choreography.finalAnswerStreaming,
+                    KeyedSubtree(
+                      key: _finalAnswerAnchorKey,
+                      child: QiaoyueThreadRow(
+                        key: const ValueKey('turn-final-answer-row'),
+                        topLine: choreography.finalAnswerTopLine,
+                        bottomLine:
+                            (hasBelowFinalAnswer ||
+                                (activeTurn &&
+                                    choreography.finalAnswerStreaming))
+                            ? (isError
+                                  ? QiaoyueLineTone.dashed
+                                  : activeTurn &&
+                                        choreography.finalAnswerStreaming
+                                  ? QiaoyueLineTone.accent
+                                  : choreography.finalAnswerBottomLine)
+                            : QiaoyueLineTone.none,
+                        knot: QiaoyueKnotKind.none,
+                        animateEntrance: activeTurn,
+                        growHeightOnEntrance: false,
+                        slideContentOnEntrance: false,
+                        child: ChatSelectionArea(
+                          child: KeyedSubtree(
+                            key: const ValueKey('message-body'),
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 6, bottom: 4),
+                              child: ChatMarkdown(
+                                key: const ValueKey('message-markdown'),
+                                text: choreography.finalAnswer!,
+                                textColor: qy.ink,
+                                streaming: choreography.finalAnswerStreaming,
+                              ),
                             ),
                           ),
                         ),

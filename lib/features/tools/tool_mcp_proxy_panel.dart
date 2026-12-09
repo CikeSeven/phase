@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../chat/chat_code_highlighter.dart';
@@ -132,14 +133,18 @@ class ToolMcpSearchPanel extends StatelessWidget {
             ),
             clipBehavior: Clip.antiAlias,
             constraints: const BoxConstraints(maxHeight: 240),
-            child: ListView.separated(
-              key: ValueKey('tool-result-${record.id}'),
-              shrinkWrap: true,
-              primary: false,
-              itemCount: data.tools.length,
-              separatorBuilder: (_, _) =>
-                  const QiaoyueDashedDivider(indent: 12, endIndent: 12),
-              itemBuilder: (_, i) => _McpSearchToolRow(item: data.tools[i]),
+            child: NestedScrollArea.builder(
+              builder: (context, controller, physics) => ListView.separated(
+                key: ValueKey('tool-result-${record.id}'),
+                controller: controller,
+                shrinkWrap: true,
+                primary: false,
+                physics: physics,
+                itemCount: data.tools.length,
+                separatorBuilder: (_, _) =>
+                    const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+                itemBuilder: (_, i) => _McpSearchToolRow(item: data.tools[i]),
+              ),
             ),
           ),
       ],
@@ -397,9 +402,8 @@ class ToolMcpCallPanel extends StatelessWidget {
             const QiaoyueDashedDivider(),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 220),
-              child: SingleChildScrollView(
-                key: PageStorageKey('tool-output-${record.id}'),
-                primary: false,
+              child: NestedScrollArea(
+                scrollKey: PageStorageKey('tool-output-${record.id}'),
                 padding: const EdgeInsets.all(10),
                 child: SelectionArea(
                   child: _buildResultBody(context, data.output),

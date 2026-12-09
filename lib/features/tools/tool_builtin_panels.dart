@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_linear_progress_indicator.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../workspace/dependency_profiles.dart';
@@ -254,8 +255,7 @@ class ToolInstallPackagesPanel extends StatelessWidget {
                 const QiaoyueDashedDivider(),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 140),
-                  child: SingleChildScrollView(
-                    primary: false,
+                  child: NestedScrollArea(
                     padding: const EdgeInsets.all(10),
                     child: Text(
                       tail.join('\n'),
@@ -478,8 +478,7 @@ class ToolReadHistoryPanel extends StatelessWidget {
           const QiaoyueDashedDivider(),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 220),
-            child: SingleChildScrollView(
-              primary: false,
+            child: NestedScrollArea(
               padding: const EdgeInsets.all(10),
               child: SelectionArea(
                 child: Text(
@@ -600,8 +599,7 @@ class ToolTaskPanel extends StatelessWidget {
             else
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 220),
-                child: SingleChildScrollView(
-                  primary: false,
+                child: NestedScrollArea(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -706,8 +704,7 @@ class ToolTaskPanel extends StatelessWidget {
           const QiaoyueDashedDivider(),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 220),
-            child: SingleChildScrollView(
-              primary: false,
+            child: NestedScrollArea(
               padding: const EdgeInsets.all(10),
               child: SelectionArea(
                 child: Text(
@@ -840,8 +837,7 @@ class ToolStructuredInfoPanel extends StatelessWidget {
             const QiaoyueDashedDivider(),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 160),
-              child: SingleChildScrollView(
-                primary: false,
+              child: NestedScrollArea(
                 padding: const EdgeInsets.all(10),
                 child: Text(
                   call,
@@ -869,8 +865,7 @@ class ToolStructuredInfoPanel extends StatelessWidget {
             const QiaoyueDashedDivider(),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 200),
-              child: SingleChildScrollView(
-                primary: false,
+              child: NestedScrollArea(
                 padding: const EdgeInsets.all(10),
                 child: SelectionArea(
                   child: Text(

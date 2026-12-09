@@ -275,10 +275,14 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   /// 本次用户手势的起点距底距离与拖动方向，用于松手后判断是否应恢复跟随；
   /// 相比比较绝对 `pixels`，能避免内容高度收缩（卡片收起）时把正常贴底误判为向上拖离。
+  /// 手动展开 / 收起动画期间的阅读锚点有效期（覆盖 360–440ms 折展动画）。
+  static const _readingAnchorDuration = Duration(milliseconds: 550);
+
   double? _dragStartExtentAfter;
   bool _draggedTowardHistory = false;
   bool _touchedBottomDuringScroll = false;
   ({BuildContext context, double y})? _readingAnchor;
+  Timer? _readingAnchorTimer;
 
   /// 当前展开左侧编辑/复制按钮的用户消息 ID（同一时间最多展开一条）。
   String? _selectedUserMessageId;
@@ -518,7 +522,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _selectedUserMessageId = null;
       _initPinnedTurnForInitialState();
       _pendingPinNewTurn = false;
-      _readingAnchor = null;
+      _clearReadingAnchor();
       _lastUserInputAt = null;
       _followTail = true;
       _userScrolling = false;
@@ -609,7 +613,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _processAnchorTracker.clear();
       _releasePinsEpoch.value++;
       _cancelReturnToBottom();
-      _readingAnchor = null;
+      _clearReadingAnchor();
       _userScrolling = false;
       _scrollingTowardLatest = false;
       _showReturnToBottom = false;
@@ -662,9 +666,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
         inputsChanged ||
         oldWidget.topPadding != widget.topPadding ||
         oldWidget.bottomPadding != widget.bottomPadding) {
-      if (_pinAnchor != null && !_followTail) {
+      if (_readingAnchor != null) {
+        _scheduleReconcile();
+      } else if (_pinAnchor != null && !_followTail) {
         _schedulePinCompensation();
-      } else if (_followTail || _readingAnchor != null) {
+      } else if (_followTail) {
         _scheduleReconcile();
       }
     }
@@ -724,9 +730,18 @@ class _ChatTranscriptState extends State<ChatTranscript>
         _returningToBottom ||
         _pendingPinNewTurn ||
         _pendingJumpAlignKey != null ||
-        _pinAnchor != null ||
-        _readingAnchor != null) {
+        _pinAnchor != null) {
       _processAnchorTracker.discardPendingDelta();
+      return null;
+    }
+
+    // 手动展开/收起锚定期跳过跟底与过程区自动补偿，但仍保留越界钳位防止收起时回弹抖动。
+    if (_readingAnchor != null) {
+      _processAnchorTracker.discardPendingDelta();
+      if (currentPixels > maxScrollExtent + 0.01 ||
+          currentPixels < minScrollExtent - 0.01) {
+        return currentPixels.clamp(minScrollExtent, maxScrollExtent);
+      }
       return null;
     }
 
@@ -790,7 +805,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     if (!mounted) return;
     _pendingPinNewTurn = false;
     _cancelReturnToBottom(stopScroll: true);
-    _readingAnchor = null;
+    _clearReadingAnchor();
     _followTail = false;
     _userScrolling = false;
     _lastUserInputAt = null;
@@ -1024,6 +1039,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
   void dispose() {
     _highlightTimer?.cancel();
     _highlightTimer = null;
+    _clearReadingAnchor();
     _pendingJumpAlignKey = null;
     _disposeDocSessions();
     _entryBoxes.clear();
@@ -1133,7 +1149,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _clearPinState();
     _cancelReturnToBottom();
     _pendingPinNewTurn = false;
-    _readingAnchor = null;
+    _clearReadingAnchor();
     _followTail = false;
     _userScrolling = false;
     _scrollingTowardLatest = false;
@@ -1256,9 +1272,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
   void _onDynamicPaddingChanged() {
     if (!mounted) return;
     if (_returningToBottom || _pendingPinNewTurn) return;
-    if (_pinAnchor != null && !_followTail) {
+    if (_readingAnchor != null) {
+      _scheduleReconcile();
+    } else if (_pinAnchor != null && !_followTail) {
       _schedulePinCompensation();
-    } else if (_followTail || _readingAnchor != null) {
+    } else if (_followTail) {
       _triggerFollow();
     }
   }
@@ -1827,6 +1845,12 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
   }
 
+  void _clearReadingAnchor() {
+    _readingAnchorTimer?.cancel();
+    _readingAnchorTimer = null;
+    _readingAnchor = null;
+  }
+
   void _scheduleReconcile() {
     if (_reconcileScheduled) return;
     _reconcileScheduled = true;
@@ -1866,12 +1890,20 @@ class _ChatTranscriptState extends State<ChatTranscript>
       if (!_userScrolling && !_returningToBottom) {
         var target = _followTail ? position.maxScrollExtent : position.pixels;
         final anchor = _readingAnchor;
-        _readingAnchor = null;
-        if (anchor != null && anchor.context.mounted) {
-          final box = anchor.context.findRenderObject();
-          if (box is RenderBox && box.attached && box.hasSize) {
-            target =
-                position.pixels + box.localToGlobal(Offset.zero).dy - anchor.y;
+        if (anchor != null) {
+          if (!anchor.context.mounted) {
+            _clearReadingAnchor();
+          } else {
+            final box = anchor.context.findRenderObject();
+            if (box is RenderBox && box.attached && box.hasSize) {
+              target =
+                  position.pixels +
+                  box.localToGlobal(Offset.zero).dy -
+                  anchor.y;
+            }
+            if (AppMotion.reduce(context)) {
+              _clearReadingAnchor();
+            }
           }
         }
         target = target.clamp(
@@ -1882,6 +1914,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
           _programmaticScroll = true;
           _scrollController.jumpTo(target);
           _programmaticScroll = false;
+          if (_pinAnchor != null) {
+            _pinAnchor!.lastViewportTop = _rowTopInViewport(
+              _pinAnchor!.anchorRowKey,
+            );
+          }
           // 惰性列表的末端估算会在新行布局后修正，下一帧再对齐实际边界。
           _scheduleReconcile();
         }
@@ -1897,10 +1934,23 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _userScrolling = false;
     _scrollingTowardLatest = false;
     _resetDragTracking();
-    final box = notification.anchor.findRenderObject();
-    _readingAnchor = box is RenderBox && box.attached && box.hasSize
-        ? (context: notification.anchor, y: box.localToGlobal(Offset.zero).dy)
+    _clearReadingAnchor();
+    final anchorContext = notification.anchor;
+    final box = anchorContext?.mounted == true
+        ? anchorContext!.findRenderObject()
         : null;
+    if (box is RenderBox && box.attached && box.hasSize) {
+      _readingAnchor = (
+        context: anchorContext!,
+        y: box.localToGlobal(Offset.zero).dy,
+      );
+      if (!AppMotion.reduce(context)) {
+        _readingAnchorTimer = Timer(
+          _readingAnchorDuration,
+          _clearReadingAnchor,
+        );
+      }
+    }
     _scheduleReconcile();
     return true;
   }
@@ -1909,7 +1959,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _lastUserInputAt = DateTime.now();
     _pendingPinNewTurn = false;
     _cancelPendingJump();
-    _readingAnchor = null;
+    _clearReadingAnchor();
     _followTail = false;
     if (_userScrolling) return;
     _userScrolling = true;
@@ -1920,7 +1970,24 @@ class _ChatTranscriptState extends State<ChatTranscript>
   }
 
   bool _onScroll(ScrollNotification notification) {
-    if (notification.depth != 0 || _programmaticScroll) return false;
+    if (_programmaticScroll) return false;
+    if (notification.depth != 0) {
+      // 用户在内层工具卡片或思考全文区域主动拖动时，暂停外层自动跟底，避免流式输出顶走正在查阅的卡片。
+      final isInnerUserDrag =
+          (notification is ScrollStartNotification &&
+              notification.dragDetails != null) ||
+          (notification is ScrollUpdateNotification &&
+              notification.dragDetails != null);
+      if (isInnerUserDrag) {
+        _lastUserInputAt = DateTime.now();
+        _pendingPinNewTurn = false;
+        _cancelPendingJump();
+        _cancelReturnToBottom();
+        _clearReadingAnchor();
+        _followTail = false;
+      }
+      return false;
+    }
     if (_returningToBottom) {
       final userInput =
           notification is ScrollStartNotification &&
@@ -2073,7 +2140,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     final position = _scrollController.position;
     if (!position.hasContentDimensions) return;
     _pendingPinNewTurn = false;
-    _readingAnchor = null;
+    _clearReadingAnchor();
     _userScrolling = false;
     _scrollingTowardLatest = false;
     _resetDragTracking();
@@ -2283,13 +2350,14 @@ class _ChatTranscriptState extends State<ChatTranscript>
               children: [
                 NotificationListener<SizeChangedLayoutNotification>(
                   onNotification: (_) {
-                    if (_pinAnchor != null && !_followTail) {
+                    if (_readingAnchor != null) {
+                      _scheduleReconcile();
+                    } else if (_pinAnchor != null && !_followTail) {
                       _schedulePinCompensation();
-                    } else if (_readingAnchor != null ||
-                        (_followTail &&
-                            _scrollController.hasClients &&
-                            _scrollController.position.hasContentDimensions &&
-                            _scrollController.position.extentAfter > 0.5)) {
+                    } else if (_followTail &&
+                        _scrollController.hasClients &&
+                        _scrollController.position.hasContentDimensions &&
+                        _scrollController.position.extentAfter > 0.5) {
                       _scheduleReconcile();
                     }
                     return false;
@@ -2297,10 +2365,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
                   child: NotificationListener<ScrollMetricsNotification>(
                     onNotification: (notification) {
                       if (notification.depth == 0 && !_programmaticScroll) {
-                        if (_pinAnchor != null && !_followTail) {
+                        if (_readingAnchor != null) {
+                          _scheduleReconcile();
+                        } else if (_pinAnchor != null && !_followTail) {
                           _schedulePinCompensation();
-                        } else if (_readingAnchor != null ||
-                            (_followTail &&
+                        } else if ((_followTail &&
                                 notification.metrics.extentAfter > 0.5) ||
                             (_tailAnchored &&
                                 notification.metrics.minScrollExtent >= -0.5) ||
@@ -2319,12 +2388,14 @@ class _ChatTranscriptState extends State<ChatTranscript>
                           // 手指按下或滚轮向上回滚即刻交出滚动控制权，绝不和用户抢滚动。
                           onPointerDown: (_) {
                             _lastUserInputAt = DateTime.now();
+                            _clearReadingAnchor();
                             _cancelPendingJump();
                             _cancelReturnToBottom();
                           },
                           onPointerSignal: (event) {
                             if (event is PointerScrollEvent) {
                               _lastUserInputAt = DateTime.now();
+                              _clearReadingAnchor();
                               if (event.scrollDelta.dy < 0) {
                                 _pendingPinNewTurn = false;
                                 _cancelPendingJump();

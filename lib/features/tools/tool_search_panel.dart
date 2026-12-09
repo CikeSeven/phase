@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/utils/text_span_lines.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../chat/chat_code_highlighter.dart';
 import 'tool_code_view.dart';
@@ -150,15 +151,19 @@ class ToolSearchPanel extends StatelessWidget {
             constraints: useFixedHeightList
                 ? null
                 : const BoxConstraints(maxHeight: 240),
-            child: ListView.separated(
-              shrinkWrap: !useFixedHeightList,
-              primary: false,
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              itemCount: itemCount,
-              separatorBuilder: (_, _) => const QiaoyueDashedDivider(),
-              itemBuilder: (context, i) => findFiles
-                  ? _PathRow(path: paths[i])
-                  : _GrepFileBlock(file: files[i], matcher: matcher!),
+            child: NestedScrollArea.builder(
+              builder: (context, controller, physics) => ListView.separated(
+                controller: controller,
+                physics: physics,
+                shrinkWrap: !useFixedHeightList,
+                primary: false,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: itemCount,
+                separatorBuilder: (_, _) => const QiaoyueDashedDivider(),
+                itemBuilder: (context, i) => findFiles
+                    ? _PathRow(path: paths[i])
+                    : _GrepFileBlock(file: files[i], matcher: matcher!),
+              ),
             ),
           ),
         ],

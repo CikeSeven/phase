@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'browser_tool_presentation.dart';
 
@@ -350,6 +351,7 @@ class BrowserConsoleView extends StatelessWidget {
     required this.recordId,
     required this.data,
     this.previewMode = false,
+    this.scrollable = true,
     this.onCopy,
     super.key,
   });
@@ -357,6 +359,7 @@ class BrowserConsoleView extends StatelessWidget {
   final String recordId;
   final BrowserToolViewData data;
   final bool previewMode;
+  final bool scrollable;
   final void Function(String text, String label)? onCopy;
 
   @override
@@ -413,64 +416,68 @@ class BrowserConsoleView extends StatelessWidget {
         else
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: previewMode ? 96 : 220),
-            child: ListView.separated(
-              key: ValueKey('tool-result-$recordId'),
-              shrinkWrap: true,
-              primary: false,
-              physics: previewMode
-                  ? const NeverScrollableScrollPhysics()
-                  : null,
-              itemCount: data.consoleEntries.length,
-              separatorBuilder: (_, _) =>
-                  const QiaoyueDashedDivider(indent: 12, endIndent: 12),
-              itemBuilder: (_, index) {
-                final entry = data.consoleEntries[index];
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _ConsoleLevelPill(
-                            level: entry.level,
-                            label: entry.levelLabel,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              entry.message,
-                              style: QiaoyueTypography.mono(
-                                fontSize: 11.5,
-                                height: 17,
-                                color: entry.level == 'error' ? qy.err : qy.ink,
+            child: NestedScrollArea.builder(
+              scrollable: scrollable,
+              builder: (context, controller, physics) => ListView.separated(
+                key: ValueKey('tool-result-$recordId'),
+                controller: controller,
+                shrinkWrap: true,
+                primary: false,
+                physics: physics,
+                itemCount: data.consoleEntries.length,
+                separatorBuilder: (_, _) =>
+                    const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+                itemBuilder: (_, index) {
+                  final entry = data.consoleEntries[index];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _ConsoleLevelPill(
+                              level: entry.level,
+                              label: entry.levelLabel,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                entry.message,
+                                style: QiaoyueTypography.mono(
+                                  fontSize: 11.5,
+                                  height: 17,
+                                  color: entry.level == 'error'
+                                      ? qy.err
+                                      : qy.ink,
+                                ),
                               ),
+                            ),
+                          ],
+                        ),
+                        if (entry.sourceLocation != null) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            entry.sourceLocation!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: QiaoyueTypography.mono(
+                              fontSize: 11,
+                              height: 15,
+                              color: qy.ink3,
                             ),
                           ),
                         ],
-                      ),
-                      if (entry.sourceLocation != null) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          entry.sourceLocation!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: QiaoyueTypography.mono(
-                            fontSize: 11,
-                            height: 15,
-                            color: qy.ink3,
-                          ),
-                        ),
                       ],
-                    ],
-                  ),
-                );
-              },
+                    ),
+                  );
+                },
+              ),
             ),
           ),
       ],
@@ -484,6 +491,7 @@ class BrowserEvalView extends StatelessWidget {
     required this.recordId,
     required this.data,
     this.previewMode = false,
+    this.scrollable = true,
     this.onCopy,
     super.key,
   });
@@ -491,6 +499,7 @@ class BrowserEvalView extends StatelessWidget {
   final String recordId;
   final BrowserToolViewData data;
   final bool previewMode;
+  final bool scrollable;
   final void Function(String text, String label)? onCopy;
 
   @override
@@ -537,10 +546,9 @@ class BrowserEvalView extends StatelessWidget {
       children: [
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: previewMode ? 96 : 220),
-          child: SingleChildScrollView(
-            key: ValueKey('tool-result-$recordId'),
-            primary: false,
-            physics: previewMode ? const NeverScrollableScrollPhysics() : null,
+          child: NestedScrollArea(
+            scrollKey: ValueKey('tool-result-$recordId'),
+            scrollable: scrollable,
             padding: const EdgeInsets.all(12),
             child: SelectionArea(
               child: Text(

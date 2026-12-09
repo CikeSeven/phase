@@ -1670,8 +1670,20 @@ void main() {
           );
           expect(
             tester.widget<SingleChildScrollView>(snapshotScrollFinder).physics,
-            isA<NeverScrollableScrollPhysics>(),
+            isA<ClampingScrollPhysics>(),
           );
+          final previewPos = tester
+              .state<ScrollableState>(
+                find.descendant(
+                  of: snapshotScrollFinder,
+                  matching: find.byType(Scrollable),
+                ),
+              )
+              .position;
+          expect(previewPos.maxScrollExtent, greaterThan(0));
+          await tester.drag(snapshotScrollFinder, const Offset(0, -120));
+          await tester.pumpAndSettle();
+          expect(previewPos.pixels, greaterThan(0));
 
           await tester.pumpWidget(
             wrap(
@@ -1692,7 +1704,7 @@ void main() {
           );
           expect(
             tester.widget<SingleChildScrollView>(snapshotScrollFinder).physics,
-            isNull,
+            isA<ClampingScrollPhysics>(),
           );
 
           final nonImageGestureRecord = ToolCallRecord(
@@ -1756,5 +1768,409 @@ void main() {
         }
       },
     );
+
+    testWidgets('展示队列前5条工具卡片在 windowPreview 下可直接上下滚动且拖动卡片暂停外层自动跟底', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final records = <String, ToolCallRecord>{
+        'tc-q-shell': ToolCallRecord(
+          id: 'tc-q-shell',
+          runId: 'run-q',
+          assistantMessageId: 'a-q',
+          toolName: 'shell',
+          arguments: const {'command': 'seq 1 60'},
+          channel: ExecutionChannel.app,
+          defaultPolicy: ToolPolicy.allow,
+          status: ToolCallStatus.succeeded,
+          result: List.generate(60, (i) => 'shell-line-$i').join('\n'),
+          createdAt: baseTime,
+          startedAt: baseTime,
+          finishedAt: baseTime.add(const Duration(seconds: 1)),
+        ),
+        'tc-q-read': ToolCallRecord(
+          id: 'tc-q-read',
+          runId: 'run-q',
+          assistantMessageId: 'a-q',
+          toolName: 'read_file',
+          arguments: const {'path': 'lib/demo.dart'},
+          channel: ExecutionChannel.app,
+          defaultPolicy: ToolPolicy.allow,
+          status: ToolCallStatus.succeeded,
+          result: List.generate(40, (i) => 'final v$i = $i;').join('\n'),
+          createdAt: baseTime.add(const Duration(seconds: 2)),
+          startedAt: baseTime.add(const Duration(seconds: 2)),
+          finishedAt: baseTime.add(const Duration(seconds: 3)),
+        ),
+        'tc-q-edit': ToolCallRecord(
+          id: 'tc-q-edit',
+          runId: 'run-q',
+          assistantMessageId: 'a-q',
+          toolName: 'write_file',
+          arguments: {
+            'path': 'lib/out.dart',
+            'content': List.generate(35, (i) => 'final out$i = $i;').join('\n'),
+          },
+          channel: ExecutionChannel.app,
+          defaultPolicy: ToolPolicy.allow,
+          status: ToolCallStatus.succeeded,
+          result: '已写入',
+          createdAt: baseTime.add(const Duration(seconds: 4)),
+          startedAt: baseTime.add(const Duration(seconds: 4)),
+          finishedAt: baseTime.add(const Duration(seconds: 5)),
+        ),
+        'tc-q-http': ToolCallRecord(
+          id: 'tc-q-http',
+          runId: 'run-q',
+          assistantMessageId: 'a-q',
+          toolName: 'http_request',
+          arguments: const {'method': 'GET', 'url': 'https://example.com/api'},
+          channel: ExecutionChannel.app,
+          defaultPolicy: ToolPolicy.allow,
+          status: ToolCallStatus.succeeded,
+          result: List.generate(30, (i) => 'resp-row-$i: ok').join('\n'),
+          createdAt: baseTime.add(const Duration(seconds: 6)),
+          startedAt: baseTime.add(const Duration(seconds: 6)),
+          finishedAt: baseTime.add(const Duration(seconds: 7)),
+        ),
+        'tc-q-shell-big': ToolCallRecord(
+          id: 'tc-q-shell-big',
+          runId: 'run-q',
+          assistantMessageId: 'a-q',
+          toolName: 'shell',
+          arguments: const {'command': 'seq 1 160'},
+          channel: ExecutionChannel.app,
+          defaultPolicy: ToolPolicy.allow,
+          status: ToolCallStatus.succeeded,
+          result: List.generate(160, (i) => 'big-shell-line-$i').join('\n'),
+          createdAt: baseTime.add(const Duration(seconds: 8)),
+          startedAt: baseTime.add(const Duration(seconds: 8)),
+          finishedAt: baseTime.add(const Duration(seconds: 9)),
+        ),
+      };
+
+      ChatMessage buildMsg(List<String> ids) => ChatMessage(
+        id: 'a-q',
+        conversationId: 'c-q',
+        role: ChatRole.assistant,
+        status: MessageStatus.streaming,
+        parts: [for (final id in ids) ToolCallPart(toolCallId: id)],
+        createdAt: baseTime,
+      );
+
+      final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+        ChatMessage(
+          id: 'u-q',
+          conversationId: 'c-q',
+          role: ChatRole.user,
+          status: MessageStatus.completed,
+          parts: const [TextPart(text: '检查并执行命令')],
+          createdAt: baseTime.subtract(const Duration(seconds: 10)),
+        ),
+        buildMsg(const ['tc-q-shell', 'tc-q-read', 'tc-q-edit', 'tc-q-http']),
+      ]);
+      addTearDown(messagesNotifier.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _MemoryToolCalls(records),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: ValueListenableBuilder<List<ChatMessage>>(
+                valueListenable: messagesNotifier,
+                builder: (_, msgs, _) => ChatTranscript(
+                  conversationId: 'c-q',
+                  messages: msgs,
+                  isGenerating: true,
+                  topPadding: 56,
+                  bottomPadding: 88,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 4 张卡片均处于默认 5 条展示队列的 windowPreview 态，全部可垂直滚动。
+      final readScrollFinder = find.descendant(
+        of: find.byKey(const ValueKey('tool-card-tc-q-read')),
+        matching: find.byType(Scrollable),
+      );
+      ScrollPosition verticalPos(Finder scrollableFinder) => tester
+          .stateList<ScrollableState>(scrollableFinder)
+          .firstWhere((s) => s.widget.axis == Axis.vertical)
+          .position;
+
+      final readPos = verticalPos(readScrollFinder);
+      expect(readPos.maxScrollExtent, greaterThan(0));
+      await tester.drag(
+        find.byKey(const ValueKey('tool-card-tc-q-read')),
+        const Offset(0, -80),
+      );
+      await tester.pumpAndSettle();
+      expect(readPos.pixels, greaterThan(0));
+
+      final editScrollFinder = find.descendant(
+        of: find.byKey(const ValueKey('tool-card-tc-q-edit')),
+        matching: find.byType(Scrollable),
+      );
+      final editPos = verticalPos(editScrollFinder);
+      expect(editPos.maxScrollExtent, greaterThan(0));
+      await tester.drag(
+        find.byKey(const ValueKey('tool-card-tc-q-edit')),
+        const Offset(0, -80),
+      );
+      await tester.pumpAndSettle();
+      expect(editPos.pixels, greaterThan(0));
+
+      // shell（reverse: true）在 windowPreview 下同样可向下拖动回看更早输出。
+      final shellCardFinder = find.byKey(
+        const ValueKey('tool-card-tc-q-shell'),
+      );
+      await tester.ensureVisible(shellCardFinder);
+      await tester.pumpAndSettle();
+      final shellPos = verticalPos(
+        find.descendant(of: shellCardFinder, matching: find.byType(Scrollable)),
+      );
+      expect(shellPos.maxScrollExtent, greaterThan(0));
+      await tester.drag(shellCardFinder, const Offset(0, 80));
+      await tester.pumpAndSettle();
+      expect(shellPos.pixels, greaterThan(0));
+
+      // 追加第 5 条超长（>120 行虚拟化）shell：验证拖动内层卡片后自动跟底已暂停，
+      // 不会自动拉到底部（extentAfter 显著大于 0），且新卡在 windowPreview 下也可直接回看。
+      final transcriptPos = tester
+          .widget<CustomScrollView>(
+            find.byKey(const ValueKey('transcript-c-q')),
+          )
+          .controller!
+          .position;
+      messagesNotifier.value = [
+        messagesNotifier.value.first,
+        buildMsg(const [
+          'tc-q-shell',
+          'tc-q-read',
+          'tc-q-edit',
+          'tc-q-http',
+          'tc-q-shell-big',
+        ]),
+      ];
+      await tester.pumpAndSettle();
+      // 刚在内层工具卡片拖动过，外层自动跟底应保持暂停而不强行跳到底部。
+      expect(transcriptPos.extentAfter, greaterThan(40.0));
+
+      // 手动滚到新卡并验证 >120 行虚拟化 shell 在 windowPreview 下也可滚动。
+      transcriptPos.jumpTo(transcriptPos.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final bigShellFinder = find.byKey(
+        const ValueKey('tool-card-tc-q-shell-big'),
+      );
+      final bigShellPos = verticalPos(
+        find.descendant(of: bigShellFinder, matching: find.byType(Scrollable)),
+      );
+      expect(bigShellPos.maxScrollExtent, greaterThan(0));
+      await tester.drag(bigShellFinder, const Offset(0, 80));
+      await tester.pumpAndSettle();
+      expect(bigShellPos.pixels, greaterThan(0));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('展开/收起针脚行与手动取消钉住工具卡片时，消息列表停留在当前阅读位置，不会自动滚到底部（含反向 sliver 动画期）', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 760);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      // 超过 16 条历史以覆盖反向 sliver（_tailAnchored == true）+ 真实展开/收起动画。
+      final history = List.generate(
+        20,
+        (i) => ChatMessage(
+          id: 'hist-$i',
+          conversationId: 'c-anchor',
+          role: i.isEven ? ChatRole.user : ChatRole.assistant,
+          status: MessageStatus.completed,
+          parts: [TextPart(text: '历史消息 #$i\n${'正文内容 ' * 8}')],
+          createdAt: baseTime.subtract(Duration(minutes: 40 - i)),
+        ),
+      );
+
+      final seq = buildStepSequence(
+        stepCount: 6,
+        streaming: true,
+        messageId: 'a-anchor',
+      );
+      final allRecords = Map<String, ToolCallRecord>.of(seq.records);
+      final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+        ...history,
+        seq.message,
+      ]);
+      addTearDown(messagesNotifier.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _MemoryToolCalls(allRecords),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ValueListenableBuilder<List<ChatMessage>>(
+                valueListenable: messagesNotifier,
+                builder: (_, msgs, _) => ChatTranscript(
+                  conversationId: 'c-anchor',
+                  messages: msgs,
+                  isGenerating: true,
+                  topPadding: 56,
+                  bottomPadding: 88,
+                  windowSize: 4,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> pumpAnim([int frames = 40]) async {
+        for (var i = 0; i < frames; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      await pumpAnim(35);
+
+      final scrollFinder = find.byKey(const ValueKey('transcript-c-anchor'));
+      ScrollPosition pos() =>
+          tester.widget<CustomScrollView>(scrollFinder).controller!.position;
+
+      // 1) 在反向 sliver + 真实动画下点开 tc-3 钉住，追加步骤产生下方内容后，再点按 tc-3 取消钉住：
+      // 即使 tc-3 随之被收进针脚行，消息列表也绝不能自动滚到底部！
+      final tc3Toggle = find.byKey(const ValueKey('tool-toggle-tc-3'));
+      // 把 tc-3 移到屏幕中部可视区域（y ∈ [120, 560]）再点击，避免落入 cacheExtent 屏外。
+      for (var guard = 0; guard < 6; guard++) {
+        final dy = tester.getCenter(tc3Toggle).dy;
+        if (dy >= 120 && dy <= 560) break;
+        await tester.drag(scrollFinder, Offset(0, dy > 560 ? -180 : 180));
+        await pumpAnim(12);
+      }
+      await tester.tap(tc3Toggle);
+      await pumpAnim(35);
+
+      final seq10 = buildStepSequence(
+        stepCount: 10,
+        streaming: true,
+        messageId: 'a-anchor',
+      );
+      allRecords.addAll(seq10.records);
+      messagesNotifier.value = [...history, seq10.message];
+      await pumpAnim(35);
+      expect(find.text('已收起 3 条'), findsOneWidget);
+      expect(pos().extentAfter, greaterThan(150));
+
+      // 同样确保 tc-3 在可视区内，然后手动点按取消钉住。
+      for (var guard = 0; guard < 6; guard++) {
+        final dy = tester.getCenter(tc3Toggle).dy;
+        if (dy >= 120 && dy <= 560) break;
+        await tester.drag(scrollFinder, Offset(0, dy > 560 ? -180 : 180));
+        await pumpAnim(12);
+      }
+      await tester.tap(tc3Toggle);
+      // 逐帧跑完展开/收起动画（>550ms），验证绝不会自动滚到底部！
+      await pumpAnim(45);
+      expect(pos().extentAfter, greaterThan(80));
+
+      // 2) 点开仍在窗口内的 tc-7（展开钉住）再手动点按收起：tc-7 留在原位且列表不跳底。
+      final tc7Toggle = find.byKey(const ValueKey('tool-toggle-tc-7'));
+      for (var guard = 0; guard < 8; guard++) {
+        if (tc7Toggle.evaluate().isNotEmpty) {
+          final dy = tester.getCenter(tc7Toggle).dy;
+          if (dy >= 120 && dy <= 560) break;
+          await tester.drag(scrollFinder, Offset(0, dy > 560 ? -180 : 180));
+        } else {
+          await tester.drag(scrollFinder, const Offset(0, -180));
+        }
+        await pumpAnim(12);
+      }
+      final tc7TopBeforePin = tester.getTopLeft(tc7Toggle).dy;
+      await tester.tap(tc7Toggle);
+      await pumpAnim(45);
+      expect(
+        (tester.getTopLeft(tc7Toggle).dy - tc7TopBeforePin).abs(),
+        lessThan(32.0),
+      );
+      final tc7TopBeforeUnpin = tester.getTopLeft(tc7Toggle).dy;
+      await tester.tap(tc7Toggle);
+      await pumpAnim(45);
+      expect(
+        (tester.getTopLeft(tc7Toggle).dy - tc7TopBeforeUnpin).abs(),
+        lessThan(32.0),
+      );
+
+      // 3) 结束后生成完整正文，展开/收起针脚行不应把列表拉到底部，且针脚行保持在原视口位置。
+      final finishedMsg = ChatMessage(
+        id: 'a-anchor',
+        conversationId: 'c-anchor',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        parts: [
+          ...seq10.message.parts,
+          TextPart(
+            text: List.generate(
+              18,
+              (i) => '这是最终汇总回答的第 $i 段内容，用来撑开底部高度。',
+            ).join('\n\n'),
+          ),
+        ],
+        createdAt: baseTime,
+      );
+      messagesNotifier.value = [...history, finishedMsg];
+      await pumpAnim(25);
+      // 回到针脚行可见区域。
+      final stitchFinder = find.byKey(const ValueKey('turn-stitch-toggle'));
+      for (var guard = 0; guard < 10; guard++) {
+        if (stitchFinder.evaluate().isNotEmpty) {
+          final dy = tester.getCenter(stitchFinder).dy;
+          if (dy >= 100 && dy <= 500) break;
+          await tester.drag(scrollFinder, Offset(0, dy > 500 ? -200 : 200));
+        } else {
+          await tester.drag(scrollFinder, const Offset(0, 220));
+        }
+        await pumpAnim(12);
+      }
+      final stitchTopBefore = tester.getTopLeft(stitchFinder).dy;
+      final extentAfterBefore = pos().extentAfter;
+
+      await tester.tap(stitchFinder);
+      await pumpAnim(45);
+      // 展开针脚行后，列表不会滚到底部，且针脚行锚点留在原处附近。
+      expect(pos().extentAfter, greaterThan(extentAfterBefore + 50));
+      expect(
+        (tester.getTopLeft(stitchFinder).dy - stitchTopBefore).abs(),
+        lessThan(24.0),
+      );
+
+      // 再次点击针脚行收起，同样不自动跳到底部。
+      await tester.tap(stitchFinder);
+      await pumpAnim(45);
+      expect(
+        (tester.getTopLeft(stitchFinder).dy - stitchTopBefore).abs(),
+        lessThan(24.0),
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }

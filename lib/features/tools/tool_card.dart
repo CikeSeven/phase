@@ -15,6 +15,7 @@ import '../../../core/widgets/app_expansion.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/content_expansion_notification.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
@@ -106,8 +107,8 @@ class ToolCard extends StatefulWidget {
 class _ToolCardState extends State<ToolCard>
     with AutomaticKeepAliveClientMixin {
   final _headerKey = GlobalKey();
-  final _inputController = ScrollController();
-  final _outputController = ScrollController();
+  final _inputController = NestedScrollHandoffController();
+  final _outputController = NestedScrollHandoffController();
   final _clock = ValueNotifier<DateTime>(DateTime.now());
   Timer? _ticker;
 
@@ -138,6 +139,12 @@ class _ToolCardState extends State<ToolCard>
       widget.displayMode == ToolCardDisplayMode.windowPreview ||
       widget.displayMode == ToolCardDisplayMode.windowCollapsed ||
       widget.displayMode == ToolCardDisplayMode.windowClosing;
+
+  /// 滚动窗口展示预览（展示队列）、钉住展开与独立展开均允许卡片内部上下滚动；
+  /// 仅在单行收起位与退场折叠动画期间关闭内部滚动。
+  bool get _allowInnerScroll =>
+      widget.displayMode != ToolCardDisplayMode.windowCollapsed &&
+      widget.displayMode != ToolCardDisplayMode.windowClosing;
 
   bool get _isWindowPinned =>
       widget.displayMode == ToolCardDisplayMode.windowPinned;
@@ -348,7 +355,7 @@ class _ToolCardState extends State<ToolCard>
     super.dispose();
   }
 
-  bool _handleOverscroll(
+  bool _trackFollowScroll(
     ScrollNotification notification,
     void Function(bool) setFollow,
   ) {
@@ -359,14 +366,6 @@ class _ToolCardState extends State<ToolCard>
     } else if (notification is ScrollEndNotification) {
       setFollow(notification.metrics.extentAfter <= 1);
     }
-    if (notification is! OverscrollNotification) return false;
-    final outer = Scrollable.maybeOf(context)?.position;
-    if (outer == null || !outer.hasContentDimensions) return false;
-    final target = (outer.pixels + notification.overscroll).clamp(
-      outer.minScrollExtent,
-      outer.maxScrollExtent,
-    );
-    if ((target - outer.pixels).abs() > 0.5) outer.jumpTo(target);
     return false;
   }
 
@@ -951,13 +950,7 @@ class _ToolCardState extends State<ToolCard>
       if (clampInWindow && _inRollingWindow) {
         resolvedPanel = AnimatedMaxHeightBox(
           maxHeight: _panelMaxHeight,
-          child: SingleChildScrollView(
-            primary: false,
-            physics: _isWindowPreview
-                ? const NeverScrollableScrollPhysics()
-                : null,
-            child: panel,
-          ),
+          child: NestedScrollArea(scrollable: _allowInnerScroll, child: panel),
         );
       }
       if (!isStorageError && extraArtifacts.isEmpty) return resolvedPanel;
@@ -997,6 +990,7 @@ class _ToolCardState extends State<ToolCard>
           open: _isBodyOpen,
           maxOutputHeight: _panelMaxHeight,
           previewMode: _isWindowPreview,
+          scrollable: _allowInnerScroll,
           animateMaxHeight: _inRollingWindow,
           onCopy: (text, label) => _copy(context, text, label),
         ),
@@ -1088,6 +1082,7 @@ class _ToolCardState extends State<ToolCard>
           artifacts: artifacts,
           runningPlaceholder: _buildRunningPlaceholder(record),
           previewMode: _isWindowPreview,
+          scrollable: _allowInnerScroll,
           onOpenArtifact: widget.onOpenArtifact,
           onOpenImage: widget.onOpenImage,
           onCopy: (text, label) => _copy(context, text, label),
@@ -1319,7 +1314,7 @@ class _ToolCardState extends State<ToolCard>
             isCall: true,
             valueKey: ValueKey('tool-arguments-${record.id}'),
             controller: _inputController,
-            onScroll: (n) => _handleOverscroll(n, (f) => _followInput = f),
+            onScroll: (n) => _trackFollowScroll(n, (f) => _followInput = f),
           ),
           if (hasOutput && (!failed || isStorageError))
             const SizedBox(height: 8),
@@ -1334,7 +1329,7 @@ class _ToolCardState extends State<ToolCard>
             isCall: false,
             valueKey: ValueKey('tool-result-${record.id}'),
             controller: _outputController,
-            onScroll: (n) => _handleOverscroll(n, (f) => _followOutput = f),
+            onScroll: (n) => _trackFollowScroll(n, (f) => _followOutput = f),
           )
         else if (inFlight)
           Padding(
@@ -1391,43 +1386,41 @@ class _ToolCardState extends State<ToolCard>
         clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 240),
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (n) =>
-                _handleOverscroll(n, (f) => _followOutput = f),
-            child: SingleChildScrollView(
-              key: PageStorageKey('tool-output-${record.id}'),
-              controller: _outputController,
-              primary: false,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!isStorageError) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Icon(
-                        LucideIcons.circleAlert,
-                        size: 15,
-                        color: qy.err,
-                      ),
+          child: NestedScrollArea(
+            scrollKey: PageStorageKey('tool-output-${record.id}'),
+            controller: _outputController,
+            scrollable: _allowInnerScroll,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            onScrollNotification: (n) =>
+                _trackFollowScroll(n, (f) => _followOutput = f),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!isStorageError) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(
+                      LucideIcons.circleAlert,
+                      size: 15,
+                      color: qy.err,
                     ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: SelectionArea(
-                      child: Text(
-                        output.isEmpty ? '文件操作失败' : output,
-                        key: ValueKey('tool-result-${record.id}'),
-                        style: QiaoyueTypography.mono(
-                          fontSize: 12,
-                          height: 19,
-                          color: isStorageError ? qy.ink : qy.err,
-                        ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: SelectionArea(
+                    child: Text(
+                      output.isEmpty ? '文件操作失败' : output,
+                      key: ValueKey('tool-result-${record.id}'),
+                      style: QiaoyueTypography.mono(
+                        fontSize: 12,
+                        height: 19,
+                        color: isStorageError ? qy.ink : qy.err,
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -1554,44 +1547,28 @@ class _ToolCardState extends State<ToolCard>
                         style: TextStyle(fontSize: 12, color: qy.ink2),
                       ),
                     )
-                  : _isWindowPreview
-                  ? SingleChildScrollView(
-                      key: PageStorageKey('tool-input-${record.id}'),
-                      reverse: true,
-                      primary: false,
-                      physics: const NeverScrollableScrollPhysics(),
-                      child: ToolDiffView(
-                        lines: display.diff!,
-                        language: lang,
-                        showLineNumbers: record.toolName == 'write_file',
-                        previewMode: true,
-                      ),
-                    )
                   : display.diff!.length > 400
-                  ? NotificationListener<ScrollNotification>(
-                      onNotification: (n) =>
-                          _handleOverscroll(n, (f) => _followInput = f),
+                  ? ToolDiffView(
+                      lines: display.diff!,
+                      language: lang,
+                      showLineNumbers: record.toolName == 'write_file',
+                      virtualizedHeight: _panelMaxHeight,
+                      verticalController: _inputController,
+                      scrollKey: PageStorageKey('tool-input-${record.id}'),
+                      scrollable: _allowInnerScroll,
+                      onScrollNotification: (n) =>
+                          _trackFollowScroll(n, (f) => _followInput = f),
+                    )
+                  : NestedScrollArea(
+                      scrollKey: PageStorageKey('tool-input-${record.id}'),
+                      controller: _inputController,
+                      scrollable: _allowInnerScroll,
+                      onScrollNotification: (n) =>
+                          _trackFollowScroll(n, (f) => _followInput = f),
                       child: ToolDiffView(
                         lines: display.diff!,
                         language: lang,
                         showLineNumbers: record.toolName == 'write_file',
-                        virtualizedHeight: _panelMaxHeight,
-                        verticalController: _inputController,
-                        scrollKey: PageStorageKey('tool-input-${record.id}'),
-                      ),
-                    )
-                  : NotificationListener<ScrollNotification>(
-                      onNotification: (n) =>
-                          _handleOverscroll(n, (f) => _followInput = f),
-                      child: SingleChildScrollView(
-                        key: PageStorageKey('tool-input-${record.id}'),
-                        controller: _inputController,
-                        primary: false,
-                        child: ToolDiffView(
-                          lines: display.diff!,
-                          language: lang,
-                          showLineNumbers: record.toolName == 'write_file',
-                        ),
                       ),
                     ),
             )
@@ -1692,21 +1669,6 @@ class _ToolCardState extends State<ToolCard>
         ),
       );
     }
-    if (_isWindowPreview) {
-      return SingleChildScrollView(
-        key: PageStorageKey('tool-output-${record.id}'),
-        reverse: true,
-        primary: false,
-        physics: const NeverScrollableScrollPhysics(),
-        child: ToolCodeView(
-          code: code,
-          language: language,
-          startLine: startLine,
-          textKey: ValueKey('tool-result-${record.id}'),
-          previewMode: true,
-        ),
-      );
-    }
     var lineCount = 1;
     for (var i = 0; i < code.length; i++) {
       if (code.codeUnitAt(i) == 0x0A) {
@@ -1715,32 +1677,31 @@ class _ToolCardState extends State<ToolCard>
       }
     }
     if (lineCount > 120) {
-      return NotificationListener<ScrollNotification>(
-        onNotification: (n) => _handleOverscroll(n, (f) => _followOutput = f),
+      return ToolCodeView(
+        code: code,
+        language: language,
+        startLine: startLine,
+        textKey: ValueKey('tool-result-${record.id}'),
+        virtualizedHeight: _panelMaxHeight,
+        verticalController: _outputController,
+        scrollKey: PageStorageKey('tool-output-${record.id}'),
+        scrollable: _allowInnerScroll,
+        onScrollNotification: (n) =>
+            _trackFollowScroll(n, (f) => _followOutput = f),
+      );
+    }
+    return NestedScrollArea(
+      scrollKey: PageStorageKey('tool-output-${record.id}'),
+      controller: _outputController,
+      scrollable: _allowInnerScroll,
+      onScrollNotification: (n) =>
+          _trackFollowScroll(n, (f) => _followOutput = f),
+      child: SelectionArea(
         child: ToolCodeView(
           code: code,
           language: language,
           startLine: startLine,
           textKey: ValueKey('tool-result-${record.id}'),
-          virtualizedHeight: _panelMaxHeight,
-          verticalController: _outputController,
-          scrollKey: PageStorageKey('tool-output-${record.id}'),
-        ),
-      );
-    }
-    return NotificationListener<ScrollNotification>(
-      onNotification: (n) => _handleOverscroll(n, (f) => _followOutput = f),
-      child: SingleChildScrollView(
-        key: PageStorageKey('tool-output-${record.id}'),
-        controller: _outputController,
-        primary: false,
-        child: SelectionArea(
-          child: ToolCodeView(
-            code: code,
-            language: language,
-            startLine: startLine,
-            textKey: ValueKey('tool-result-${record.id}'),
-          ),
         ),
       ),
     );
@@ -1809,44 +1770,49 @@ class _ToolCardState extends State<ToolCard>
           ),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 240),
-            child: ListView.separated(
-              shrinkWrap: true,
-              primary: false,
-              itemCount: lines.length,
-              separatorBuilder: (_, _) =>
-                  const QiaoyueDashedDivider(indent: 36, endIndent: 12),
-              itemBuilder: (_, i) {
-                final line = lines[i];
-                final isDir = line.endsWith('/') || line.startsWith('d ');
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        isDir ? LucideIcons.folder : LucideIcons.file,
-                        size: 15,
-                        color: qy.ink2,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          line,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: QiaoyueTypography.mono(
-                            fontSize: 12.5,
-                            height: 18,
-                            color: qy.ink,
+            child: NestedScrollArea.builder(
+              scrollable: _allowInnerScroll,
+              builder: (context, controller, physics) => ListView.separated(
+                controller: controller,
+                physics: physics,
+                shrinkWrap: true,
+                primary: false,
+                itemCount: lines.length,
+                separatorBuilder: (_, _) =>
+                    const QiaoyueDashedDivider(indent: 36, endIndent: 12),
+                itemBuilder: (_, i) {
+                  final line = lines[i];
+                  final isDir = line.endsWith('/') || line.startsWith('d ');
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isDir ? LucideIcons.folder : LucideIcons.file,
+                          size: 15,
+                          color: qy.ink2,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            line,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: QiaoyueTypography.mono(
+                              fontSize: 12.5,
+                              height: 18,
+                              color: qy.ink,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                );
-              },
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
           ),
         ],
@@ -1959,8 +1925,8 @@ class _ToolCardState extends State<ToolCard>
             const QiaoyueDashedDivider(),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 160),
-              child: SingleChildScrollView(
-                primary: false,
+              child: NestedScrollArea(
+                scrollable: _allowInnerScroll,
                 padding: const EdgeInsets.all(10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2023,10 +1989,10 @@ class _ToolCardState extends State<ToolCard>
             const QiaoyueDashedDivider(),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 220),
-              child: SingleChildScrollView(
-                key: PageStorageKey('tool-output-${record.id}'),
+              child: NestedScrollArea(
+                scrollKey: PageStorageKey('tool-output-${record.id}'),
                 controller: _outputController,
-                primary: false,
+                scrollable: _allowInnerScroll,
                 padding: const EdgeInsets.all(10),
                 child: SelectionArea(
                   child: _buildHttpBody(context, record, output, failed),
@@ -2267,7 +2233,7 @@ class _ToolCardState extends State<ToolCard>
               isCall: true,
               valueKey: ValueKey('tool-arguments-${record.id}'),
               controller: _inputController,
-              onScroll: (n) => _handleOverscroll(n, (f) => _followInput = f),
+              onScroll: (n) => _trackFollowScroll(n, (f) => _followInput = f),
             )
           else
             for (var i = 0; i < actions!.length; i++)
@@ -2514,9 +2480,9 @@ class _ToolCardState extends State<ToolCard>
             const QiaoyueDashedDivider(),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 200),
-              child: SingleChildScrollView(
+              child: NestedScrollArea(
+                scrollable: _allowInnerScroll,
                 padding: const EdgeInsets.all(10),
-                primary: false,
                 child: Text(
                   output,
                   key: ValueKey('tool-result-${record.id}'),
@@ -2775,22 +2741,20 @@ class _ToolCardState extends State<ToolCard>
           const QiaoyueDashedDivider(),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 220),
-            child: NotificationListener<ScrollNotification>(
-              onNotification: onScroll,
-              child: SingleChildScrollView(
-                controller: controller,
-                primary: false,
-                padding: const EdgeInsets.all(10),
-                child: SelectionArea(
-                  child: span != null
-                      ? HighlightedCodeText(
-                          text,
-                          key: valueKey,
-                          highlightSpan: span,
-                          style: style,
-                        )
-                      : Text(text, key: valueKey, style: style),
-                ),
+            child: NestedScrollArea(
+              controller: controller,
+              scrollable: _allowInnerScroll,
+              padding: const EdgeInsets.all(10),
+              onScrollNotification: onScroll,
+              child: SelectionArea(
+                child: span != null
+                    ? HighlightedCodeText(
+                        text,
+                        key: valueKey,
+                        highlightSpan: span,
+                        style: style,
+                      )
+                    : Text(text, key: valueKey, style: style),
               ),
             ),
           ),

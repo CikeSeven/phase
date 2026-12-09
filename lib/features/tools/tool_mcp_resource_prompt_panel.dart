@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import 'tool_builtin_panels.dart';
@@ -170,34 +171,38 @@ class ToolMcpResourcePromptPanel extends StatelessWidget {
               const QiaoyueDashedDivider(),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 220),
-                child: ListView(
-                  primary: false,
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  children: [
-                    for (var i = 0; i < resources.length; i++) ...[
-                      if (i > 0) const QiaoyueDashedDivider(),
-                      _ResourceRow(
-                        server: resources[i]['server'] as String?,
-                        name: resources[i]['name'] as String? ?? '',
-                        uri: resources[i]['uri'] as String? ?? '',
-                        mimeType: resources[i]['mimeType'] as String?,
-                        description: resources[i]['description'] as String?,
-                      ),
+                child: NestedScrollArea.builder(
+                  builder: (context, controller, physics) => ListView(
+                    controller: controller,
+                    primary: false,
+                    shrinkWrap: true,
+                    physics: physics,
+                    padding: EdgeInsets.zero,
+                    children: [
+                      for (var i = 0; i < resources.length; i++) ...[
+                        if (i > 0) const QiaoyueDashedDivider(),
+                        _ResourceRow(
+                          server: resources[i]['server'] as String?,
+                          name: resources[i]['name'] as String? ?? '',
+                          uri: resources[i]['uri'] as String? ?? '',
+                          mimeType: resources[i]['mimeType'] as String?,
+                          description: resources[i]['description'] as String?,
+                        ),
+                      ],
+                      for (var i = 0; i < templates.length; i++) ...[
+                        if (resources.isNotEmpty || i > 0)
+                          const QiaoyueDashedDivider(),
+                        _ResourceRow(
+                          server: templates[i]['server'] as String?,
+                          name: templates[i]['name'] as String? ?? '',
+                          uri: templates[i]['uriTemplate'] as String? ?? '',
+                          mimeType: templates[i]['mimeType'] as String?,
+                          description: templates[i]['description'] as String?,
+                          isTemplate: true,
+                        ),
+                      ],
                     ],
-                    for (var i = 0; i < templates.length; i++) ...[
-                      if (resources.isNotEmpty || i > 0)
-                        const QiaoyueDashedDivider(),
-                      _ResourceRow(
-                        server: templates[i]['server'] as String?,
-                        name: templates[i]['name'] as String? ?? '',
-                        uri: templates[i]['uriTemplate'] as String? ?? '',
-                        mimeType: templates[i]['mimeType'] as String?,
-                        description: templates[i]['description'] as String?,
-                        isTemplate: true,
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -241,8 +246,7 @@ class ToolMcpResourcePromptPanel extends StatelessWidget {
           const QiaoyueDashedDivider(),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 240),
-            child: SingleChildScrollView(
-              primary: false,
+            child: NestedScrollArea(
               padding: const EdgeInsets.all(10),
               child: SelectableText(
                 combinedText.isEmpty ? '（资源内容为空）' : combinedText,
@@ -293,94 +297,100 @@ class ToolMcpResourcePromptPanel extends StatelessWidget {
               const QiaoyueDashedDivider(),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 220),
-                child: ListView.separated(
-                  primary: false,
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  itemCount: prompts.length,
-                  separatorBuilder: (_, _) => const QiaoyueDashedDivider(),
-                  itemBuilder: (context, index) {
-                    final item = prompts[index];
-                    final name = item['name'] as String? ?? '';
-                    final desc = item['description'] as String?;
-                    final itemServer = item['server'] as String?;
-                    final argList = (item['arguments'] as List? ?? const [])
-                        .whereType<Map<String, dynamic>>()
-                        .map((a) {
-                          final argName = a['name'] as String? ?? '';
-                          return a['required'] == true ? '$argName*' : argName;
-                        })
-                        .where((s) => s.isNotEmpty)
-                        .toList();
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (itemServer != null && itemServer.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: qy.tag,
-                                    borderRadius: AppRadius.tagAll,
-                                  ),
-                                  child: Text(
-                                    itemServer,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: qy.ink3,
+                child: NestedScrollArea.builder(
+                  builder: (context, controller, physics) => ListView.separated(
+                    controller: controller,
+                    primary: false,
+                    shrinkWrap: true,
+                    physics: physics,
+                    padding: EdgeInsets.zero,
+                    itemCount: prompts.length,
+                    separatorBuilder: (_, _) => const QiaoyueDashedDivider(),
+                    itemBuilder: (context, index) {
+                      final item = prompts[index];
+                      final name = item['name'] as String? ?? '';
+                      final desc = item['description'] as String?;
+                      final itemServer = item['server'] as String?;
+                      final argList = (item['arguments'] as List? ?? const [])
+                          .whereType<Map<String, dynamic>>()
+                          .map((a) {
+                            final argName = a['name'] as String? ?? '';
+                            return a['required'] == true
+                                ? '$argName*'
+                                : argName;
+                          })
+                          .where((s) => s.isNotEmpty)
+                          .toList();
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (itemServer != null && itemServer.isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: qy.tag,
+                                      borderRadius: AppRadius.tagAll,
+                                    ),
+                                    child: Text(
+                                      itemServer,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: qy.ink3,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              Text(
-                                name,
-                                style: QiaoyueTypography.mono(
-                                  fontSize: 12.5,
-                                  height: 17,
-                                  fontWeight: FontWeight.w600,
-                                  color: qy.ink,
-                                ),
-                              ),
-                              if (argList.isNotEmpty)
                                 Text(
-                                  '(${argList.join(', ')})',
+                                  name,
                                   style: QiaoyueTypography.mono(
-                                    fontSize: 11.5,
-                                    height: 16,
-                                    color: qy.ink2,
+                                    fontSize: 12.5,
+                                    height: 17,
+                                    fontWeight: FontWeight.w600,
+                                    color: qy.ink,
                                   ),
                                 ),
-                            ],
-                          ),
-                          if (desc != null && desc.trim().isNotEmpty) ...[
-                            const SizedBox(height: 3),
-                            Text(
-                              desc.trim(),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 17 / 12,
-                                color: qy.ink2,
-                              ),
+                                if (argList.isNotEmpty)
+                                  Text(
+                                    '(${argList.join(', ')})',
+                                    style: QiaoyueTypography.mono(
+                                      fontSize: 11.5,
+                                      height: 16,
+                                      color: qy.ink2,
+                                    ),
+                                  ),
+                              ],
                             ),
+                            if (desc != null && desc.trim().isNotEmpty) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                desc.trim(),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 17 / 12,
+                                  color: qy.ink2,
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
-                      ),
-                    );
-                  },
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ],
@@ -422,8 +432,7 @@ class ToolMcpResourcePromptPanel extends StatelessWidget {
           const QiaoyueDashedDivider(),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 240),
-            child: SingleChildScrollView(
-              primary: false,
+            child: NestedScrollArea(
               padding: const EdgeInsets.all(10),
               child: SelectableText(
                 renderedText.isEmpty ? '（提示词无返回正文）' : renderedText,

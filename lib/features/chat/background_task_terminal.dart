@@ -12,6 +12,7 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/theme/qiaoyue_syntax.dart';
 import '../../../core/widgets/app_snack_bar.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../data/models/command_task.dart';
 import '../tasks/command_task_controller.dart';
 import '../tasks/task_presentation.dart';
@@ -46,7 +47,7 @@ class _BackgroundTaskTerminalState
   static const _pollInterval = Duration(seconds: 1);
   static const _copyFeedbackDuration = Duration(milliseconds: 1500);
 
-  final _outputController = ScrollController();
+  final _outputController = NestedScrollHandoffController();
 
   Timer? _pollTimer;
   Timer? _commandCopyTimer;
@@ -221,16 +222,6 @@ class _BackgroundTaskTerminalState
       _followOutput = false;
     } else if (notification is ScrollEndNotification) {
       _followOutput = notification.metrics.extentAfter <= 1;
-    }
-    if (notification is! OverscrollNotification) return false;
-    final outer = Scrollable.maybeOf(context)?.position;
-    if (outer == null || !outer.hasContentDimensions) return false;
-    final target = (outer.pixels + notification.overscroll).clamp(
-      outer.minScrollExtent,
-      outer.maxScrollExtent,
-    );
-    if ((target - outer.pixels).abs() > 0.5) {
-      outer.jumpTo(target);
     }
     return false;
   }
@@ -424,29 +415,21 @@ class _BackgroundTaskTerminalState
               ),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: _outputMaxHeight),
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _handleOutputScroll,
-                  child: RawScrollbar(
-                    controller: _outputController,
-                    thumbColor: qy.termDim.withValues(alpha: 0.45),
-                    radius: const Radius.circular(3),
-                    thickness: 3,
-                    crossAxisMargin: 2,
-                    child: SingleChildScrollView(
-                      controller: _outputController,
-                      primary: false,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Align(
-                        alignment: AlignmentDirectional.topStart,
-                        child: _buildOutputContent(
-                          qy,
-                          stdoutText: stdoutText,
-                          stderrText: stderrText,
-                        ),
-                      ),
+                child: NestedScrollArea(
+                  controller: _outputController,
+                  showScrollbar: true,
+                  scrollbarThumbColor: qy.termDim.withValues(alpha: 0.45),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  onScrollNotification: _handleOutputScroll,
+                  child: Align(
+                    alignment: AlignmentDirectional.topStart,
+                    child: _buildOutputContent(
+                      qy,
+                      stdoutText: stdoutText,
+                      stderrText: stderrText,
                     ),
                   ),
                 ),

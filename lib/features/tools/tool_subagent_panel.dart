@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../chat/choreography_primitives.dart';
@@ -202,15 +202,8 @@ class SubagentPanelFrame extends StatelessWidget {
   }
 }
 
-/// 子代理面板专用的受限高垂直滚动区，防止内层卡片劫持外层聊天消息列表滚动。
-///
-/// 策略：
-/// - 持有独立 [ScrollController] 并显式设 `primary: false`，避免多区块争抢 `PrimaryScrollController`；
-/// - 使用 [ClampingScrollPhysics]（非 `AlwaysScrollableScrollPhysics`）：内容未超限高时不接管手势，
-///   由外层消息列表原生响应拖动与惯性；
-/// - 内容可滚且到达顶部/底部边界继续拖动时，将 [OverscrollNotification] 实时移交给外层垂直
-///   [Scrollable]，并关闭内层拉伸光晕避免文字变形。
-class SubagentScrollArea extends StatefulWidget {
+/// 子代理面板专用的受限高垂直滚动区，复用 [NestedScrollArea] 实现触顶 / 触底原生拖动移交。
+class SubagentScrollArea extends StatelessWidget {
   const SubagentScrollArea({
     required this.maxHeight,
     required this.child,
@@ -233,127 +226,22 @@ class SubagentScrollArea extends StatefulWidget {
   final Key? scrollKey;
 
   @override
-  State<SubagentScrollArea> createState() => _SubagentScrollAreaState();
-}
-
-class _SubagentScrollAreaState extends State<SubagentScrollArea> {
-  final ScrollController _controller = ScrollController();
-  bool _followTail = true;
-  bool _scrollToEndScheduled = false;
-  double _pendingOverscroll = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.autoFollowTail) {
-      _scheduleScrollToEnd();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant SubagentScrollArea oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.autoFollowTail && !oldWidget.autoFollowTail) {
-      _followTail = true;
-      _scheduleScrollToEnd();
-    } else if (widget.autoFollowTail &&
-        _followTail &&
-        widget.scrollTriggerKey != oldWidget.scrollTriggerKey) {
-      _scheduleScrollToEnd();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _scheduleScrollToEnd() {
-    if (!mounted || !widget.autoFollowTail || _scrollToEndScheduled) return;
-    _scrollToEndScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToEndScheduled = false;
-      if (!mounted || !widget.autoFollowTail || !_followTail) return;
-      if (!_controller.hasClients) return;
-      final pos = _controller.position;
-      if (!pos.hasContentDimensions) return;
-      if ((pos.maxScrollExtent - pos.pixels).abs() > 0.5) {
-        pos.jumpTo(pos.maxScrollExtent);
-      }
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-
-  bool _handleScroll(ScrollNotification notification) {
-    if (notification.depth != 0) return false;
-    if (notification is ScrollStartNotification ||
-        notification is ScrollEndNotification) {
-      _pendingOverscroll = 0;
-    }
-    if (widget.autoFollowTail) {
-      if (notification is UserScrollNotification &&
-          notification.direction != ScrollDirection.idle) {
-        _followTail = false;
-      } else if (notification is ScrollEndNotification) {
-        _followTail = notification.metrics.extentAfter <= 1;
-      }
-    }
-    if (notification is! OverscrollNotification) return false;
-    // 高刷屏慢速拖动时单帧 overscroll 可能低于外层 ChatTranscript 的 0.5dp 方向判定阈值，
-    // 累计满 1dp 再整段移交，既不丢失子像素位移，也确保外层可靠识别回滚手势并解除跟底。
-    _pendingOverscroll += notification.overscroll;
-    if (_pendingOverscroll.abs() < 1.0) return false;
-    // State.context 位于内层 SingleChildScrollView 外部，查找结果即为外层聊天垂直列表。
-    final outer = Scrollable.maybeOf(context, axis: Axis.vertical)?.position;
-    if (outer == null || !outer.hasContentDimensions) {
-      _pendingOverscroll = 0;
-      return false;
-    }
-    final delta = _pendingOverscroll;
-    _pendingOverscroll = 0;
-    final target = (outer.pixels + delta).clamp(
-      outer.minScrollExtent,
-      outer.maxScrollExtent,
-    );
-    if ((target - outer.pixels).abs() > 0.5) {
-      outer.jumpTo(target);
-    }
-    return false;
-  }
-
-  @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final scrollView = NotificationListener<ScrollNotification>(
-      onNotification: _handleScroll,
-      child: ScrollConfiguration(
-        behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
-        child: RawScrollbar(
-          controller: _controller,
-          thumbColor: qy.ink3.withValues(alpha: 0.35),
-          radius: const Radius.circular(3),
-          thickness: 3,
-          crossAxisMargin: 2,
-          child: SingleChildScrollView(
-            key: widget.scrollKey,
-            controller: _controller,
-            primary: false,
-            physics: const ClampingScrollPhysics(),
-            padding: widget.padding,
-            child: SizedBox(width: double.infinity, child: widget.child),
-          ),
-        ),
-      ),
+    final scrollView = NestedScrollArea(
+      scrollKey: scrollKey,
+      padding: padding,
+      showScrollbar: true,
+      scrollbarThumbColor: qy.ink3.withValues(alpha: 0.35),
+      autoFollowTail: autoFollowTail,
+      scrollTriggerKey: scrollTriggerKey,
+      child: SizedBox(width: double.infinity, child: child),
     );
-    if (widget.animateMaxHeight) {
-      return AnimatedMaxHeightBox(
-        maxHeight: widget.maxHeight,
-        child: scrollView,
-      );
+    if (animateMaxHeight) {
+      return AnimatedMaxHeightBox(maxHeight: maxHeight, child: scrollView);
     }
     return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: widget.maxHeight),
+      constraints: BoxConstraints(maxHeight: maxHeight),
       child: scrollView,
     );
   }

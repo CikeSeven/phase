@@ -8,6 +8,7 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/theme/qiaoyue_syntax.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../chat/chat_code_highlighter.dart';
 import '../chat/choreography_primitives.dart';
@@ -20,11 +21,11 @@ import 'tool_presentation.dart';
 /// 输入：单条 [ToolCallRecord]、展示投影 [ToolCallDisplay]、展开可见态 [open]、
 /// 输出区限高 [maxOutputHeight]、窗口预览模式 [previewMode] 与复制回调。
 /// 输出：顶栏（目录 + 描边状态胶囊）、完整命令区（Shell 词法着色）、输出区与底部行数/复制栏；
-/// - 窗口预览模式（`previewMode == true`）：仅从尾部 O(1) 截取最后 20 行底对齐展示，
+/// - 窗口预览模式（`previewMode == true`）：命令单行省略、输出限高 `108dp` 且底对齐可上下滚动，
 ///   支持 `108dp ↔ 420dp` 平滑高度过渡；
-/// - 展开/钉住大输出（`> 120` 行）：按 40 行分块以固定高度 `ListView.builder` 虚拟化渲染，
+/// - 大输出（`> 120` 行）：按 40 行分块以固定高度 `ListView.builder` 虚拟化渲染，
 ///   5,000 行日志零卡顿；小输出保持完整选区与启发式高亮。
-/// 副作用：维护独立的输出滚动控制器与底部跟随态，并将越界滚动透传给外层列表。
+/// 副作用：维护独立的嵌套移交滚动控制器与底部跟随态，触顶 / 触底无缝交棒给外层列表。
 class ToolTerminalPanel extends StatefulWidget {
   const ToolTerminalPanel({
     required this.record,
@@ -33,6 +34,7 @@ class ToolTerminalPanel extends StatefulWidget {
     required this.onCopy,
     this.maxOutputHeight = 240,
     this.previewMode = false,
+    this.scrollable = true,
     this.animateMaxHeight = false,
     super.key,
   });
@@ -46,8 +48,11 @@ class ToolTerminalPanel extends StatefulWidget {
   /// 输出区最大高度（独立卡片默认 `240dp`，滚动窗口预览 `108dp`，钉住展开 `420dp`）。
   final double maxOutputHeight;
 
-  /// 滚动窗口紧凑预览模式：仅渲染最后 20 行并底对齐，避免超长输出拖慢流式帧率。
+  /// 滚动窗口紧凑预览模式：命令单行省略且输出底对齐展示。
   final bool previewMode;
+
+  /// 是否允许在输出区内上下滚动；窗口收起 / 退场动画期间传 false。
+  final bool scrollable;
 
   /// 是否在 [maxOutputHeight] 变更时播放 `320ms` 平滑限高过渡（`108dp ↔ 420dp`）。
   final bool animateMaxHeight;
@@ -59,11 +64,10 @@ class ToolTerminalPanel extends StatefulWidget {
 }
 
 class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
-  static const int _previewTailLines = 20;
   static const int _virtualLineThreshold = 120;
   static const int _virtualChunkLines = 40;
 
-  final _outputController = ScrollController();
+  final _outputController = NestedScrollHandoffController();
   bool _followOutput = true;
   bool _scrollScheduled = false;
 
@@ -71,8 +75,6 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
   int _cachedLineCount = 0;
   String? _cachedChunkSource;
   List<String>? _cachedChunks;
-  String? _cachedTailSource;
-  String _cachedTailText = '';
   String? _cachedExitSource;
   int? _cachedExitCode;
 
@@ -94,7 +96,17 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
       }
       return;
     }
-    if (widget.previewMode) return;
+    if (widget.previewMode) {
+      if (widget.open && !oldWidget.open) {
+        _followOutput = true;
+        _scheduleScrollToBottom();
+      } else if (widget.open &&
+          _followOutput &&
+          oldWidget.display.output != widget.display.output) {
+        _scheduleScrollToBottom();
+      }
+      return;
+    }
     // 每次展开或从预览模式切换为钉住全文时，默认滚到输出最底部。
     if ((widget.open && !oldWidget.open) ||
         (oldWidget.previewMode && !widget.previewMode)) {
@@ -117,14 +129,16 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
 
   bool _isVirtualizedOutput = false;
 
+  bool get _usesReverseScroll => _isVirtualizedOutput || widget.previewMode;
+
   void _scheduleScrollToBottom({int remainingRetries = 1}) {
-    if (!mounted || !widget.open || widget.previewMode || _scrollScheduled) {
+    if (!mounted || !widget.open || _scrollScheduled) {
       return;
     }
     _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollScheduled = false;
-      if (!mounted || !widget.open || widget.previewMode || !_followOutput) {
+      if (!mounted || !widget.open || !_followOutput) {
         return;
       }
       if (!_outputController.hasClients) {
@@ -140,7 +154,7 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
         }
         return;
       }
-      final bottom = _isVirtualizedOutput
+      final bottom = _usesReverseScroll
           ? position.minScrollExtent
           : position.maxScrollExtent;
       if ((bottom - position.pixels).abs() > 0.5) {
@@ -156,21 +170,10 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
         notification.direction != ScrollDirection.idle) {
       _followOutput = false;
     } else if (notification is ScrollEndNotification) {
-      _followOutput = _isVirtualizedOutput
+      _followOutput = _usesReverseScroll
           ? notification.metrics.extentBefore <= 1
           : notification.metrics.extentAfter <= 1;
     }
-    if (notification is! OverscrollNotification) return false;
-    final outer = Scrollable.maybeOf(context)?.position;
-    if (outer == null || !outer.hasContentDimensions) return false;
-    final delta = _isVirtualizedOutput
-        ? -notification.overscroll
-        : notification.overscroll;
-    final target = (outer.pixels + delta).clamp(
-      outer.minScrollExtent,
-      outer.maxScrollExtent,
-    );
-    if ((target - outer.pixels).abs() > 0.5) outer.jumpTo(target);
     return false;
   }
 
@@ -183,26 +186,6 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
     _cachedLineSource = text;
     _cachedLineCount = count;
     return count;
-  }
-
-  /// 从字符串末尾逆向扫描至多 [_previewTailLines] 行，避免在超长日志上做全量 split。
-  String _tailLinesFor(String text) {
-    if (identical(_cachedTailSource, text)) return _cachedTailText;
-    var seen = 0;
-    var cut = 0;
-    for (var i = text.length - 1; i >= 0; i--) {
-      if (text.codeUnitAt(i) == 0x0A) {
-        seen++;
-        if (seen >= _previewTailLines) {
-          cut = i + 1;
-          break;
-        }
-      }
-    }
-    final sliced = cut > 0 ? text.substring(cut) : text;
-    _cachedTailSource = text;
-    _cachedTailText = sliced;
-    return sliced;
   }
 
   List<String> _chunksFor(String text) {
@@ -325,7 +308,7 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
         rawOutput == '（无输出）' ||
         rawOutput == '正在执行';
     final lines = isPlaceholderOutput ? 0 : _lineCountFor(rawOutput);
-    _isVirtualizedOutput = !widget.previewMode && lines > _virtualLineThreshold;
+    _isVirtualizedOutput = lines > _virtualLineThreshold;
 
     final outputStyle = QiaoyueTypography.mono(
       fontSize: 12,
@@ -340,19 +323,66 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
 
     Widget buildOutputBody() {
       final padding = EdgeInsets.fromLTRB(12, 10, 12, lines > 0 ? 10 : 12);
-      if (widget.previewMode) {
-        final tail = _tailLinesFor(outputText);
+      final thumbColor = qy.termDim.withValues(alpha: 0.45);
+
+      if (_isVirtualizedOutput) {
+        final chunks = _chunksFor(outputText);
+        // 超长输出采用 reverse: true 按 40 行分块从底部 O(1) 起排，不包外层 SelectionArea，
+        // 避免 _SelectionKeepAlive 锁死全部 125+ 分块导致内存膨胀与无关重建（整段复制走右下复制按钮）。
         return _wrapHeightBox(
-          SingleChildScrollView(
-            key: PageStorageKey('tool-output-${record.id}'),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final height = constraints.hasBoundedHeight
+                  ? constraints.maxHeight
+                  : widget.maxOutputHeight;
+              return SizedBox(
+                height: height,
+                child: NestedScrollArea.builder(
+                  controller: _outputController,
+                  reverse: true,
+                  scrollable: widget.scrollable,
+                  showScrollbar: widget.scrollable,
+                  scrollbarThumbColor: thumbColor,
+                  onScrollNotification: _handleOutputScroll,
+                  builder: (context, controller, physics) => ListView.builder(
+                    key: PageStorageKey('tool-output-${record.id}'),
+                    controller: controller,
+                    reverse: true,
+                    primary: false,
+                    physics: physics,
+                    addAutomaticKeepAlives: false,
+                    padding: padding,
+                    itemCount: chunks.length,
+                    itemBuilder: (context, index) => Text(
+                      chunks[chunks.length - 1 - index],
+                      key: index == 0
+                          ? ValueKey('tool-result-${record.id}')
+                          : null,
+                      style: outputStyle,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      }
+
+      if (widget.previewMode) {
+        return _wrapHeightBox(
+          NestedScrollArea(
+            scrollKey: PageStorageKey('tool-output-${record.id}'),
+            controller: _outputController,
             reverse: true,
-            primary: false,
-            physics: const NeverScrollableScrollPhysics(),
+            scrollable: widget.scrollable,
+            showScrollbar: widget.scrollable,
+            scrollbarThumbColor: thumbColor,
             padding: padding,
+            onScrollNotification: _handleOutputScroll,
             child: SizedBox(
               width: double.infinity,
               child: Text(
-                tail,
+                outputText,
                 key: ValueKey('tool-result-${record.id}'),
                 style: outputStyle,
               ),
@@ -361,67 +391,23 @@ class _ToolTerminalPanelState extends State<ToolTerminalPanel> {
         );
       }
 
-      if (_isVirtualizedOutput) {
-        final chunks = _chunksFor(outputText);
-        // 超长输出采用 reverse: true 按 40 行分块从底部 O(1) 起排，不包外层 SelectionArea，
-        // 避免 _SelectionKeepAlive 锁死全部 125+ 分块导致内存膨胀与无关重建（整段复制走右下复制按钮）。
-        return _wrapHeightBox(
-          SizedBox(
-            height: widget.maxOutputHeight,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _handleOutputScroll,
-              child: RawScrollbar(
-                controller: _outputController,
-                thumbColor: qy.termDim.withValues(alpha: 0.45),
-                radius: const Radius.circular(3),
-                thickness: 3,
-                crossAxisMargin: 2,
-                child: ListView.builder(
-                  key: PageStorageKey('tool-output-${record.id}'),
-                  controller: _outputController,
-                  reverse: true,
-                  primary: false,
-                  addAutomaticKeepAlives: false,
-                  padding: padding,
-                  itemCount: chunks.length,
-                  itemBuilder: (context, index) => Text(
-                    chunks[chunks.length - 1 - index],
-                    key: index == 0
-                        ? ValueKey('tool-result-${record.id}')
-                        : null,
-                    style: outputStyle,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-
       return _wrapHeightBox(
-        NotificationListener<ScrollNotification>(
-          onNotification: _handleOutputScroll,
-          child: RawScrollbar(
-            controller: _outputController,
-            thumbColor: qy.termDim.withValues(alpha: 0.45),
-            radius: const Radius.circular(3),
-            thickness: 3,
-            crossAxisMargin: 2,
-            child: SingleChildScrollView(
-              key: PageStorageKey('tool-output-${record.id}'),
-              controller: _outputController,
-              primary: false,
-              padding: padding,
-              child: SelectionArea(
-                child: _buildOutputText(
-                  context,
-                  text: outputText,
-                  key: ValueKey('tool-result-${record.id}'),
-                  style: outputStyle,
-                  // 流式输出逐帧变化，失败输出需保持赭色警示，二者都不着色。
-                  highlight: !inFlight && !failed && !isPlaceholderOutput,
-                ),
-              ),
+        NestedScrollArea(
+          scrollKey: PageStorageKey('tool-output-${record.id}'),
+          controller: _outputController,
+          scrollable: widget.scrollable,
+          showScrollbar: widget.scrollable,
+          scrollbarThumbColor: thumbColor,
+          padding: padding,
+          onScrollNotification: _handleOutputScroll,
+          child: SelectionArea(
+            child: _buildOutputText(
+              context,
+              text: outputText,
+              key: ValueKey('tool-result-${record.id}'),
+              style: outputStyle,
+              // 流式输出逐帧变化，失败输出需保持赭色警示，二者都不着色。
+              highlight: !inFlight && !failed && !isPlaceholderOutput,
             ),
           ),
         ),

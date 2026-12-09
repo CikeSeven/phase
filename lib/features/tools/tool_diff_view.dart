@@ -4,6 +4,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/theme/qiaoyue_syntax.dart';
 import '../../../core/utils/text_span_lines.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../chat/chat_code_highlighter.dart';
 import '../chat/chat_markdown_scroll_view.dart';
 import 'tool_code_view.dart';
@@ -50,6 +51,8 @@ class ToolDiffView extends StatefulWidget {
     this.virtualizedHeight,
     this.verticalController,
     this.scrollKey,
+    this.scrollable = true,
+    this.onScrollNotification,
     super.key,
   });
 
@@ -64,6 +67,8 @@ class ToolDiffView extends StatefulWidget {
   final double? virtualizedHeight;
   final ScrollController? verticalController;
   final Key? scrollKey;
+  final bool scrollable;
+  final bool Function(ScrollNotification notification)? onScrollNotification;
 
   @override
   State<ToolDiffView> createState() => _ToolDiffViewState();
@@ -283,35 +288,48 @@ class _ToolDiffViewState extends State<ToolDiffView> {
     );
 
     if (_isVirtualized) {
-      return SizedBox(
-        height: widget.virtualizedHeight,
-        child: ListView.builder(
-          key: widget.scrollKey,
-          controller: widget.verticalController,
-          primary: false,
-          addAutomaticKeepAlives: false,
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          itemCount: _groups.length,
-          itemBuilder: (context, g) {
-            final group = _groups[g];
-            final emptySpans = List<List<TextSpan>?>.filled(
-              group.rows.length,
-              null,
-            );
-            return ChatMarkdownScrollView(
-              padding: EdgeInsets.zero,
-              child: _buildGroup(
-                qy,
-                g,
-                emptySpans,
-                codeStyle: codeStyle,
-                gutterStyle: gutterStyle,
-                noteStyle: noteStyle,
-                strut: strut,
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final height = constraints.hasBoundedHeight
+              ? constraints.maxHeight
+              : widget.virtualizedHeight!;
+          return SizedBox(
+            height: height,
+            child: NestedScrollArea.builder(
+              controller: widget.verticalController,
+              scrollable: widget.scrollable,
+              onScrollNotification: widget.onScrollNotification,
+              builder: (context, controller, physics) => ListView.builder(
+                key: widget.scrollKey,
+                controller: controller,
+                primary: false,
+                physics: physics,
+                addAutomaticKeepAlives: false,
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                itemCount: _groups.length,
+                itemBuilder: (context, g) {
+                  final group = _groups[g];
+                  final emptySpans = List<List<TextSpan>?>.filled(
+                    group.rows.length,
+                    null,
+                  );
+                  return ChatMarkdownScrollView(
+                    padding: EdgeInsets.zero,
+                    child: _buildGroup(
+                      qy,
+                      g,
+                      emptySpans,
+                      codeStyle: codeStyle,
+                      gutterStyle: gutterStyle,
+                      noteStyle: noteStyle,
+                      strut: strut,
+                    ),
+                  );
+                },
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       );
     }
 

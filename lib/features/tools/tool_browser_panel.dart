@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
@@ -22,6 +23,7 @@ class ToolBrowserPanel extends StatelessWidget {
     this.artifacts = const [],
     this.runningPlaceholder,
     this.previewMode = false,
+    this.scrollable = true,
     this.onOpenArtifact,
     this.onOpenImage,
     this.onCopy,
@@ -35,6 +37,7 @@ class ToolBrowserPanel extends StatelessWidget {
 
   /// 是否处于消息生成中的滚动窗口预览态；仅收紧内部长滚动内容区，不截断外层边框与底部操作按钮。
   final bool previewMode;
+  final bool scrollable;
   final ValueChanged<Attachment>? onOpenArtifact;
   final void Function(Attachment artifact, Object heroTag)? onOpenImage;
   final void Function(String text, String label)? onCopy;
@@ -92,6 +95,7 @@ class ToolBrowserPanel extends StatelessWidget {
         recordId: record.id,
         data: data,
         previewMode: previewMode,
+        scrollable: scrollable,
         onCopy: onCopy,
       ),
       'screenshot' => _BrowserScreenshotView(
@@ -113,12 +117,14 @@ class ToolBrowserPanel extends StatelessWidget {
         recordId: record.id,
         data: data,
         previewMode: previewMode,
+        scrollable: scrollable,
         onCopy: onCopy,
       ),
       'eval' => BrowserEvalView(
         recordId: record.id,
         data: data,
         previewMode: previewMode,
+        scrollable: scrollable,
         onCopy: onCopy,
       ),
       'download' || 'upload' => BrowserFileTransferView(
@@ -130,6 +136,7 @@ class ToolBrowserPanel extends StatelessWidget {
         recordId: record.id,
         data: data,
         previewMode: previewMode,
+        scrollable: scrollable,
       ),
       'close' => _BrowserCloseView(recordId: record.id, data: data),
       _ => _BrowserConfirmationPreview(recordId: record.id, data: data),
@@ -276,8 +283,7 @@ class _BrowserConfirmationPreview extends StatelessWidget {
                   ),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 120),
-                    child: SingleChildScrollView(
-                      primary: false,
+                    child: NestedScrollArea(
                       child: Text(
                         data.evalScript,
                         style: QiaoyueTypography.mono(
@@ -496,12 +502,14 @@ class _BrowserSnapshotView extends StatelessWidget {
     required this.recordId,
     required this.data,
     this.previewMode = false,
+    this.scrollable = true,
     this.onCopy,
   });
 
   final String recordId;
   final BrowserToolViewData data;
   final bool previewMode;
+  final bool scrollable;
   final void Function(String text, String label)? onCopy;
 
   @override
@@ -577,10 +585,9 @@ class _BrowserSnapshotView extends StatelessWidget {
         const QiaoyueDashedDivider(indent: 12, endIndent: 12),
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: previewMode ? 96 : 220),
-          child: SingleChildScrollView(
-            key: ValueKey('tool-result-$recordId'),
-            primary: false,
-            physics: previewMode ? const NeverScrollableScrollPhysics() : null,
+          child: NestedScrollArea(
+            scrollKey: ValueKey('tool-result-$recordId'),
+            scrollable: scrollable,
             padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -774,11 +781,13 @@ class _BrowserTabsView extends StatelessWidget {
     required this.recordId,
     required this.data,
     this.previewMode = false,
+    this.scrollable = true,
   });
 
   final String recordId;
   final BrowserToolViewData data;
   final bool previewMode;
+  final bool scrollable;
 
   @override
   Widget build(BuildContext context) {
@@ -821,70 +830,72 @@ class _BrowserTabsView extends StatelessWidget {
         else
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: previewMode ? 96 : 220),
-            child: ListView.separated(
-              key: ValueKey('tool-result-$recordId'),
-              shrinkWrap: true,
-              primary: false,
-              physics: previewMode
-                  ? const NeverScrollableScrollPhysics()
-                  : null,
-              itemCount: data.tabs.length,
-              separatorBuilder: (_, _) =>
-                  const QiaoyueDashedDivider(indent: 12, endIndent: 12),
-              itemBuilder: (_, index) {
-                final tab = data.tabs[index];
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              tab.title.isNotEmpty
-                                  ? tab.title
-                                  : (tab.compactUrl.isNotEmpty
-                                        ? tab.compactUrl
-                                        : '未命名标签'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: qy.ink,
+            child: NestedScrollArea.builder(
+              scrollable: scrollable,
+              builder: (context, controller, physics) => ListView.separated(
+                key: ValueKey('tool-result-$recordId'),
+                controller: controller,
+                shrinkWrap: true,
+                primary: false,
+                physics: physics,
+                itemCount: data.tabs.length,
+                separatorBuilder: (_, _) =>
+                    const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+                itemBuilder: (_, index) {
+                  final tab = data.tabs[index];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                tab.title.isNotEmpty
+                                    ? tab.title
+                                    : (tab.compactUrl.isNotEmpty
+                                          ? tab.compactUrl
+                                          : '未命名标签'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: qy.ink,
+                                ),
                               ),
                             ),
-                          ),
-                          if (tab.active) ...[
-                            const SizedBox(width: 6),
-                            const QiaoyueStatusPill(
-                              label: '当前',
-                              tone: QiaoyuePillTone.ready,
-                            ),
+                            if (tab.active) ...[
+                              const SizedBox(width: 6),
+                              const QiaoyueStatusPill(
+                                label: '当前',
+                                tone: QiaoyuePillTone.ready,
+                              ),
+                            ],
                           ],
-                        ],
-                      ),
-                      if (tab.sanitizedUrl.isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          tab.sanitizedUrl,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: QiaoyueTypography.mono(
-                            fontSize: 11.5,
-                            height: 16,
-                            color: qy.ink2,
-                          ),
                         ),
+                        if (tab.sanitizedUrl.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            tab.sanitizedUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: QiaoyueTypography.mono(
+                              fontSize: 11.5,
+                              height: 16,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                );
-              },
+                    ),
+                  );
+                },
+              ),
             ),
           ),
       ],

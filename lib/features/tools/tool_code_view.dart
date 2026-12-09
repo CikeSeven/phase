@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../chat/chat_code_highlighter.dart';
 import '../chat/chat_markdown_scroll_view.dart';
 
@@ -25,6 +26,8 @@ class ToolCodeView extends StatelessWidget {
     this.virtualizedHeight,
     this.verticalController,
     this.scrollKey,
+    this.scrollable = true,
+    this.onScrollNotification,
     super.key,
   });
 
@@ -50,6 +53,8 @@ class ToolCodeView extends StatelessWidget {
   final double? virtualizedHeight;
   final ScrollController? verticalController;
   final Key? scrollKey;
+  final bool scrollable;
+  final bool Function(ScrollNotification notification)? onScrollNotification;
 
   static TextStyle codeStyle(QiaoyueColors qy) => TextStyle(
     fontFamily: 'monospace',
@@ -93,33 +98,46 @@ class ToolCodeView extends StatelessWidget {
         virtualizedHeight != null &&
         totalLines > _virtualLineThreshold) {
       final chunks = _splitLineChunks(code, _virtualChunkLines);
-      return SizedBox(
-        height: virtualizedHeight,
-        child: ListView.builder(
-          key: scrollKey,
-          controller: verticalController,
-          primary: false,
-          addAutomaticKeepAlives: false,
-          padding: padding,
-          itemCount: chunks.length,
-          itemBuilder: (context, index) {
-            final chunk = chunks[index];
-            final first = startLine == null
-                ? null
-                : startLine! + chunk.startLineOffset;
-            return _buildSingleBlock(
-              context,
-              qy: qy,
-              style: style,
-              blockCode: chunk.text,
-              firstLine: first,
-              lineCount: chunk.lineCount,
-              highlight: false,
-              blockKey: index == 0 ? textKey : null,
-              blockPadding: EdgeInsets.zero,
-            );
-          },
-        ),
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final height = constraints.hasBoundedHeight
+              ? constraints.maxHeight
+              : virtualizedHeight!;
+          return SizedBox(
+            height: height,
+            child: NestedScrollArea.builder(
+              controller: verticalController,
+              scrollable: scrollable,
+              onScrollNotification: onScrollNotification,
+              builder: (context, controller, physics) => ListView.builder(
+                key: scrollKey,
+                controller: controller,
+                primary: false,
+                physics: physics,
+                addAutomaticKeepAlives: false,
+                padding: padding,
+                itemCount: chunks.length,
+                itemBuilder: (context, index) {
+                  final chunk = chunks[index];
+                  final first = startLine == null
+                      ? null
+                      : startLine! + chunk.startLineOffset;
+                  return _buildSingleBlock(
+                    context,
+                    qy: qy,
+                    style: style,
+                    blockCode: chunk.text,
+                    firstLine: first,
+                    lineCount: chunk.lineCount,
+                    highlight: false,
+                    blockKey: index == 0 ? textKey : null,
+                    blockPadding: EdgeInsets.zero,
+                  );
+                },
+              ),
+            ),
+          );
+        },
       );
     }
 

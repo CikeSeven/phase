@@ -9,6 +9,7 @@ import '../../core/theme/app_radius.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_expansion.dart';
 import '../../core/widgets/content_expansion_notification.dart';
+import '../../core/widgets/nested_scroll_handoff.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import 'choreography_primitives.dart';
 
@@ -302,7 +303,7 @@ class _ExpandedThinkingBodyState extends State<ExpandedThinkingBody> {
   static const _chunkThreshold = 4000;
   static const _targetChunkSize = 1000;
 
-  final _innerController = ScrollController();
+  final _innerController = NestedScrollHandoffController();
   bool _followInner = true;
   String? _cachedChunkSource;
   List<String>? _cachedChunks;
@@ -376,9 +377,7 @@ class _ExpandedThinkingBodyState extends State<ExpandedThinkingBody> {
 
   bool _onInnerScroll(ScrollNotification notification) {
     if (notification.depth != 0) return false;
-    if (notification is OverscrollNotification) {
-      _handOffOverscroll(notification);
-    } else if (notification is UserScrollNotification) {
+    if (notification is UserScrollNotification) {
       if (notification.direction != ScrollDirection.idle) {
         _followInner = false;
       }
@@ -386,19 +385,6 @@ class _ExpandedThinkingBodyState extends State<ExpandedThinkingBody> {
       _followInner = notification.metrics.extentAfter <= 1;
     }
     return false;
-  }
-
-  void _handOffOverscroll(OverscrollNotification notification) {
-    final outer = Scrollable.maybeOf(context)?.position;
-    if (outer == null || !outer.hasContentDimensions) return;
-    final offset = notification.overscroll;
-    if (offset == 0) return;
-    final target = (outer.pixels + offset).clamp(
-      outer.minScrollExtent,
-      outer.maxScrollExtent,
-    );
-    if ((target - outer.pixels).abs() < 0.5) return;
-    outer.jumpTo(target);
   }
 
   @override
@@ -421,20 +407,25 @@ class _ExpandedThinkingBodyState extends State<ExpandedThinkingBody> {
       final chunks = _chunksFor(text);
       scrollChild = SizedBox(
         height: widget.maxHeight,
-        child: ListView.builder(
+        child: NestedScrollArea.builder(
           controller: _innerController,
-          primary: false,
-          addAutomaticKeepAlives: false,
-          itemCount: chunks.length,
-          itemBuilder: (context, index) => Text(chunks[index], style: style),
+          onScrollNotification: _onInnerScroll,
+          builder: (context, controller, physics) => ListView.builder(
+            controller: controller,
+            primary: false,
+            physics: physics,
+            addAutomaticKeepAlives: false,
+            itemCount: chunks.length,
+            itemBuilder: (context, index) => Text(chunks[index], style: style),
+          ),
         ),
       );
     } else {
       scrollChild = ConstrainedBox(
         constraints: BoxConstraints(maxHeight: widget.maxHeight),
-        child: SingleChildScrollView(
+        child: NestedScrollArea(
           controller: _innerController,
-          primary: false,
+          onScrollNotification: _onInnerScroll,
           child: SizedBox(
             width: double.infinity,
             child: Text(text, style: style),
@@ -443,12 +434,6 @@ class _ExpandedThinkingBodyState extends State<ExpandedThinkingBody> {
       );
     }
 
-    return Padding(
-      padding: widget.padding,
-      child: NotificationListener<ScrollNotification>(
-        onNotification: _onInnerScroll,
-        child: scrollChild,
-      ),
-    );
+    return Padding(padding: widget.padding, child: scrollChild);
   }
 }

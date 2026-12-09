@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/tool_call_record.dart';
 import 'mcp_tool_presentation.dart';
@@ -126,14 +127,18 @@ class _McpListView extends StatelessWidget {
         else
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 240),
-            child: ListView.separated(
-              key: ValueKey('tool-result-$recordId'),
-              shrinkWrap: true,
-              primary: false,
-              itemCount: servers.length,
-              separatorBuilder: (_, _) =>
-                  const QiaoyueDashedDivider(indent: 12, endIndent: 12),
-              itemBuilder: (_, i) => _McpServerListRow(server: servers[i]),
+            child: NestedScrollArea.builder(
+              builder: (context, controller, physics) => ListView.separated(
+                key: ValueKey('tool-result-$recordId'),
+                controller: controller,
+                shrinkWrap: true,
+                primary: false,
+                physics: physics,
+                itemCount: servers.length,
+                separatorBuilder: (_, _) =>
+                    const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+                itemBuilder: (_, i) => _McpServerListRow(server: servers[i]),
+              ),
             ),
           ),
       ],
@@ -572,8 +577,7 @@ class _McpTestDetails extends StatelessWidget {
                   const QiaoyueDashedDivider(),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 120),
-                    child: SingleChildScrollView(
-                      primary: false,
+                    child: NestedScrollArea(
                       padding: const EdgeInsets.all(10),
                       child: SelectionArea(
                         child: Text(
