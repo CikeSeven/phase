@@ -316,8 +316,8 @@ class ChatController extends _$ChatController {
           .clearCompleted(conversationId)
           .selectConversation(conversationId)
           .copyWith(attachments: attachments);
-      // 会话绑定的助手可能不同：刷新派生选择。
-      ref.invalidate(modelSelectionProvider);
+      // ModelSelection 已通过 ref.watch(activeConversationProvider) 响应会话切换，
+      // 无需额外 invalidate 触发二次加载态闪烁与整页重绘。
     } finally {
       history.close();
     }
@@ -1036,12 +1036,17 @@ class ChatController extends _$ChatController {
   }
 
   /// 空闲规划只读取目录与历史，不创建会话或运行。
-  Future<PreparedContext?> prepareContext(String conversationId) async {
+  Future<PreparedContext?> prepareContext(
+    String conversationId, {
+    ConversationThread? prefetchedThread,
+  }) async {
     if (ref.read(activeConversationProvider).conversationId != conversationId) {
       return null;
     }
-    final repository = await ref.read(conversationRepositoryProvider.future);
-    final thread = await repository.getThread(conversationId);
+    final thread =
+        prefetchedThread ??
+        await (await ref.read(conversationRepositoryProvider.future))
+            .getThread(conversationId);
     final selection = await ref.read(modelSelectionProvider.future);
     if (thread?.currentMessageId == null || selection == null) return null;
     final assistant = await awaitAssistantContext(ref);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -67,9 +69,21 @@ Future<ContextBuild?> contextPreview(Ref ref, String conversationId) async {
   if (assistant?.mcpServerIds.isNotEmpty ?? false) {
     ref.watch(mcpServersProvider);
   }
+  // 延迟 350ms 再执行全量上下文预算与 tiktoken 估算，且销毁时立即取消计时器：
+  // 让抽屉关闭动画与新会话首帧渲染零竞争，快速连续切换会话时自动丢弃过期的预览计算。
+  final defer = Completer<void>();
+  final deferTimer = Timer(const Duration(milliseconds: 350), () {
+    if (!defer.isCompleted) defer.complete();
+  });
+  ref.onDispose(() {
+    deferTimer.cancel();
+    if (!defer.isCompleted) defer.complete();
+  });
+  await defer.future;
+  if (!ref.mounted) return null;
   final prepared = await ref
       .read(chatControllerProvider.notifier)
-      .prepareContext(conversationId);
+      .prepareContext(conversationId, prefetchedThread: thread);
   if (!ref.mounted || prepared == null) return null;
   final cancellation = RunCancellation();
   ref.onDispose(cancellation.cancel);

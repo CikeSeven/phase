@@ -349,4 +349,37 @@ void main() {
     expect(controller.debugHasActiveSnapshot, isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('点击侧栏切会话（伴随 pointer wake 与快照失效）后收起全程复用单张新纹理、零逐帧重绘', (
+    tester,
+  ) async {
+    final host = await _pumpHost(tester);
+    final controller = host.controller;
+
+    _scaffold(tester).openDrawer();
+    await tester.pumpAndSettle();
+    expect(controller.debugHasActiveSnapshot, isTrue);
+
+    // 模拟点击侧栏会话项：Listener.onPointerUp 会先调用 wake() 将停稳态置为 false，
+    // 紧接着 activeConversationProvider 变更触发 invalidateSnapshots()。
+    controller.wake();
+    controller.invalidateSnapshots();
+    // 模拟 ConversationDrawer._openConversation 等待 endOfFrame：首帧先实绘一次新会话。
+    await tester.pump();
+    expect(controller.debugHasActiveSnapshot, isFalse);
+
+    // 开始收起侧栏：此后必须立即捕获单张新纹理，收起全过程 0 次逐帧实绘矢量字形。
+    controller.debugResetMetrics();
+    _scaffold(tester).closeDrawer();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(controller.debugSnapshotCaptureCount, greaterThanOrEqualTo(1));
+    expect(controller.debugLivePaintCountDuringPushBack, 0);
+
+    await tester.pumpAndSettle();
+    expect(controller.progress, 0);
+    expect(controller.debugHasActiveSnapshot, isFalse);
+    expect(controller.debugLivePaintCountDuringPushBack, 0);
+    expect(tester.takeException(), isNull);
+  });
 }

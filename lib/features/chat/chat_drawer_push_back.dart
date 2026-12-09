@@ -621,12 +621,19 @@ class _RenderPushBackSurface extends RenderProxyBox {
 
   void _invalidateForContentReplacement() {
     _clearSnapshot();
-    // 侧栏正在收起/滑动中切会话时禁止中途同步重抓全屏 toImageSync 纹理，直接走轻量变换至收起结束。
-    _deferSnapshotAtProgress = _controller._isSettled ? null : -1;
-    // 强制先走一帧实时绘制更新子图层内容，避免在子树完成新内容绘制前抓回旧画面。
+    // 点击侧栏会话项本身会触发 Listener.onPointerUp -> wake() 将 _isSettled 临时置 false；
+    // 不可因此锁死 _deferSnapshotAtProgress = -1，否则收起全程都会回退 _paintLive()
+    // 逐帧重光栅化中文字形。改为清空延缓标记 + 标记 dirtyWhileDetached，先在侧栏静息首帧
+    // 实时绘制一次新会话，随后收起时立即冻结单张新纹理零重绘滑回。
+    _deferSnapshotAtProgress = null;
+    // 强制先走一帧实时绘制更新子图层内容，避免在子树完成新内容绘制前抓回旧画面；
+    // 必须同步标脏该重绘边界：若内部子树自带 RepaintBoundary（如滚动视口），
+    // 未标脏时 paintChild 会跳过 currentChild.paint()，导致 dirtyWhileDetached 永不清零、
+    // 收起全程跳过纹理快照并回退到逐帧缩放矢量字形。
     final currentChild = child;
     if (currentChild is _RenderPushBackSnapshotChild) {
       currentChild.dirtyWhileDetached = true;
+      currentChild.markNeedsPaint();
     }
     if (attached && _painted > 0) {
       markNeedsPaint();

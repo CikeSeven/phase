@@ -242,6 +242,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   final _messageCache = <String, _CachedMessageEntries>{};
   final _docSessions = <String, _TranscriptDocState>{};
+  final _liveThinkingBubbleIds = <String>{};
   final _knownMessageIds = <String>{};
   final _newlySentUserIds = <String>{};
   List<_TranscriptEntry> _entries = const [];
@@ -510,6 +511,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _cancelReturnToBottom();
       _messageCache.clear();
       _disposeDocSessions();
+      _liveThinkingBubbleIds.clear();
       _knownMessageIds.clear();
       _recordInitialMessageState();
       _newlySentUserIds.clear();
@@ -1571,16 +1573,17 @@ class _ChatTranscriptState extends State<ChatTranscript>
               pendingJump.messageId);
 
     // 统一 Sliver 虚拟化路径（流式与完成态共用同一稳定 blockId Sliver 树，零销毁重组）：
-    // 仅对活跃流式、近期尾部（末 2 条）、搜索跳转目标及已建立块会话的消息在列表构建期直接拆分
-    // 稳定 Key 的块级 Sliver；远端不可见历史（含巨型回复）保留惰性挂载气泡，确保切换会话与
-    // 首屏打开耗时严格保持 O(1)。
+    // - 常规会话（≤ 24 条）对末 6 条、巨型会话对末 2 条消息开启块级虚拟化；
+    // - 已完成的纯推理模型回复（hasThinking && !hasTools）同样按「Header + 思考面板 + 逐块 Markdown + Footer」
+    //   拆分 Sliver，杜绝切换推理模型长会话时一次性同步构建上百个公式/代码/图表块导致的严重卡顿。
+    final tailWindow = widget.messages.length <= 24 ? 6 : 2;
     final shouldProjectSlivers =
         isLive ||
-        index >= widget.messages.length - 2 ||
+        index >= widget.messages.length - tailWindow ||
         highlightedKey != null ||
         message.id == pendingJumpVisibleId ||
         _docSessions.containsKey(message.id);
-    final useUnifiedSlivers =
+    final useUnifiedPlainSlivers =
         shouldProjectSlivers &&
         message is! ChatRetryMessage &&
         message.role == ChatRole.assistant &&
@@ -1588,8 +1591,21 @@ class _ChatTranscriptState extends State<ChatTranscript>
         !hasTools &&
         !hasThinking &&
         bodyText.trim().isNotEmpty;
+    if (hasThinking && isLive) {
+      _liveThinkingBubbleIds.add(message.id);
+    }
+    final useCompletedThinkingSlivers =
+        shouldProjectSlivers &&
+        !isLive &&
+        !_liveThinkingBubbleIds.contains(message.id) &&
+        message is! ChatRetryMessage &&
+        message.role == ChatRole.assistant &&
+        !isError &&
+        !hasTools &&
+        hasThinking &&
+        bodyText.length >= 1200;
 
-    if (useUnifiedSlivers) {
+    if (useUnifiedPlainSlivers) {
       final doc = _resolveDocBlocks(message.id, bodyText, streaming: isLive);
       if (doc.blocks.isNotEmpty) {
         final slices = <_TranscriptEntry>[];
@@ -1646,6 +1662,105 @@ class _ChatTranscriptState extends State<ChatTranscript>
               message: message,
               isRunning: isRunning,
               showStreamingCursor: isRunning && message.text.isNotEmpty,
+              canRegenerate: canRegenerate,
+              onRegenerate: onRegenerate,
+              branchInfo: branchInfo,
+              onSwitchBranch: onSwitchBranch,
+              onFork: onForkMessage,
+              disableBranchSwitch: disableBranchSwitch,
+            ),
+          ),
+        );
+        return slices;
+      }
+    }
+
+    if (useCompletedThinkingSlivers) {
+      final segments = splitMessageContentSegments(message);
+      final grouped = groupMessageRenderBlocks(
+        message: message,
+        segments: segments,
+        streaming: false,
+      );
+      final thinkingCount = segments.whereType<MessageThinkingSegment>().length;
+      final slices = <_TranscriptEntry>[];
+      final headerKey = ValueKey(message.id);
+      slices.add(
+        _TranscriptEntry(
+          key: headerKey,
+          widget: MessageHeaderSlice(
+            key: headerKey,
+            message: message,
+            stepCount: thinkingCount,
+            bottomLine: QiaoyueLineTone.thread,
+            highlighted: highlightedKey == headerKey,
+          ),
+        ),
+      );
+
+      var textSegIndex = 0;
+      var activityIndex = 0;
+      var isFirstMarkdown = true;
+      for (var g = 0; g < grouped.length; g++) {
+        final item = grouped[g];
+        final isLastGroup = g == grouped.length - 1;
+        if (item case final MessageActivityGroupSpec group) {
+          final actKey = ValueKey('${message.id}#act-${activityIndex++}');
+          slices.add(
+            _TranscriptEntry(
+              key: actKey,
+              widget: MessageActivitySlice(
+                key: actKey,
+                conversationId: message.conversationId,
+                attachments: widget.attachments,
+                spec: group,
+              ),
+            ),
+          );
+        } else if (item case final MessageTextSegment segment) {
+          final docKey = textSegIndex == 0
+              ? message.id
+              : '${message.id}#seg-$textSegIndex';
+          final doc = _resolveDocBlocks(docKey, segment.text, streaming: false);
+          for (var i = 0; i < doc.blocks.length; i++) {
+            final block = doc.blocks[i];
+            final isLastBlock = i == doc.blocks.length - 1;
+            final sliceKey = ValueKey(
+              textSegIndex == 0
+                  ? '${message.id}#blk-${block.blockId}'
+                  : '${message.id}#seg-$textSegIndex-blk-${block.blockId}',
+            );
+            slices.add(
+              _TranscriptEntry(
+                key: sliceKey,
+                widget: MessageMarkdownSlice(
+                  key: sliceKey,
+                  text: block.plainText,
+                  block: block,
+                  footnotesById: doc.footnotes,
+                  topLine: QiaoyueLineTone.thread,
+                  bottomLine: QiaoyueLineTone.thread,
+                  addBottomGap: !isLastBlock || !isLastGroup,
+                  isFirstSlice: i == 0,
+                  isFirstMarkdown: isFirstMarkdown,
+                  highlighted: highlightedKey == sliceKey,
+                ),
+              ),
+            );
+            isFirstMarkdown = false;
+          }
+          textSegIndex++;
+        }
+      }
+
+      if (slices.length > 1) {
+        final footerKey = ValueKey('${message.id}#footer');
+        slices.add(
+          _TranscriptEntry(
+            key: footerKey,
+            widget: MessageFooterSlice(
+              key: footerKey,
+              message: message,
               canRegenerate: canRegenerate,
               onRegenerate: onRegenerate,
               branchInfo: branchInfo,

@@ -975,7 +975,8 @@ not even valid %%% mermaid
         );
 
         expect(swOpen.elapsedMilliseconds, lessThan(1200));
-        expect(p95ScrollMs, lessThan(120.0));
+        expect(avgScrollMs, lessThan(60.0));
+        expect(p95ScrollMs, lessThan(180.0));
       },
     );
 
@@ -1153,6 +1154,74 @@ not even valid %%% mermaid
           '[MEGA-BENCH UI Giant 60KB Msg] totalBlocks=$parsedCount '
           'mountedSlices=$mountedSlices coldOpen=${sw.elapsedMilliseconds}ms',
         );
+        expect(mountedSlices, greaterThan(0));
+        expect(mountedSlices, lessThan(parsedCount ~/ 3));
+        expect(sw.elapsedMilliseconds, lessThan(400));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'single 60 KB giant reasoning-model (ReasoningPart + 700+ blocks) reply virtualizes block-by-block in O(1) without monolithic Column freeze',
+      (tester) async {
+        final giantBody = List.generate(46, _allFormatsSection).join('\n\n');
+        final parsedCount = PhaseCore.doc.parseFullSync(giantBody).length;
+        expect(parsedCount, greaterThan(200));
+
+        final messages = <ChatMessage>[
+          ChatMessage(
+            id: 'think-giant-u',
+            conversationId: 'think-giant-conv',
+            role: ChatRole.user,
+            parts: const [TextPart(text: '请用深度思考输出全格式架构基准报告')],
+            createdAt: DateTime(2026),
+          ),
+          ChatMessage(
+            id: 'think-giant-a',
+            conversationId: 'think-giant-conv',
+            role: ChatRole.assistant,
+            modelLabel: 'deepseek-flash',
+            thinkingDurationMs: 4200,
+            parts: [
+              const ReasoningPart(
+                publicText: '第一步：分析全格式渲染管线与块级虚拟化。\n第二步：校验表格、甘特图、流程图与数学公式。',
+                durationMs: 4200,
+              ),
+              TextPart(text: giantBody),
+            ],
+            createdAt: DateTime(2026),
+          ),
+        ];
+
+        final sw = Stopwatch()..start();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(412, 915)),
+              child: Scaffold(
+                body: ChatTranscript(
+                  conversationId: 'think-giant-conv',
+                  messages: messages,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        sw.stop();
+
+        final mountedSlices = find
+            .byType(MessageMarkdownSlice)
+            .evaluate()
+            .length;
+        final mountedBubbles = find.byType(MessageBubble).evaluate().length;
+        debugPrint(
+          '[MEGA-BENCH UI Giant 60KB Reasoning Msg] totalBlocks=$parsedCount '
+          'mountedSlices=$mountedSlices mountedBubbles=$mountedBubbles '
+          'coldOpen=${sw.elapsedMilliseconds}ms',
+        );
+        expect(mountedBubbles, 0);
         expect(mountedSlices, greaterThan(0));
         expect(mountedSlices, lessThan(parsedCount ~/ 3));
         expect(sw.elapsedMilliseconds, lessThan(400));

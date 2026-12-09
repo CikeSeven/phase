@@ -718,7 +718,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                                 bottom: _composerExtent,
                                               )
                                             : _ConversationMessages(
-                                                key: ValueKey(conversationId),
+                                                // 稳定槽位键：空态 ↔ 会话仍保留巧月淡入/退场，
+                                                // 会话 A ↔ B 直接原地替换内部 ChatTranscript，
+                                                // 避免 AnimatedSwitcher 同时挂载两套整页消息树并叠画 Opacity 离屏层。
+                                                key: const ValueKey(
+                                                  'conversation-messages',
+                                                ),
                                                 conversationId: conversationId,
                                                 projectName:
                                                     project?.value?.name,
@@ -1057,6 +1062,18 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
   ConversationBranchProjection _branchProjection =
       ConversationBranchProjection.empty;
   bool _forking = false;
+
+  @override
+  void didUpdateWidget(covariant _ConversationMessages oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conversationId != widget.conversationId) {
+      _branchSourceThread = null;
+      _branchSourceMessages = null;
+      _branchSourceGenerating = false;
+      _branchProjection = ConversationBranchProjection.empty;
+      _forking = false;
+    }
+  }
 
   ConversationBranchProjection _resolveBranchProjection({
     required ConversationThread? thread,

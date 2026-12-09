@@ -405,28 +405,45 @@ final class MermaidRenderEngine {
   }
 
   function expandViewBoxAndSize(svgEl) {
-    let minX = 0, minY = 0, w = 0, h = 0;
+    let vbX = 0, vbY = 0, vbW = 0, vbH = 0;
+    const vb = svgEl.getAttribute('viewBox');
+    if (vb) {
+      const parts = vb.trim().split(/[\\s,]+/).map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        vbX = parts[0]; vbY = parts[1]; vbW = parts[2]; vbH = parts[3];
+      }
+    }
+    // Strip off-chart Gantt `<g class="today">` lines (e.g. a 2024 schedule rendered in
+    // 2026 places the today line at x = +25,000px, which would otherwise explode getBBox()).
+    if (vbW > 0) {
+      try {
+        const todayGroups = svgEl.querySelectorAll('g.today');
+        for (let i = 0; i < todayGroups.length; i++) {
+          const line = todayGroups[i].querySelector('line');
+          if (!line) continue;
+          const x1 = parseFloat(line.getAttribute('x1'));
+          if (isFinite(x1) && (x1 < vbX - 20 || x1 > vbX + vbW + 20)) {
+            todayGroups[i].remove();
+          }
+        }
+      } catch (_) {}
+    }
+    let minX = vbX, minY = vbY, w = vbW, h = vbH;
     const pad = 16;
     try {
       const bb = svgEl.getBBox();
       if (bb && isFinite(bb.x) && isFinite(bb.y) && bb.width > 1 && bb.height > 1) {
-        // Fit tightly to actual rendered SVG ink so oversized default viewBoxes
-        // (e.g. Gantt / Sequence / Flowchart outer padding) never leave blank margins.
-        minX = bb.x - pad;
-        minY = bb.y - pad;
-        w = bb.width + pad * 2;
-        h = bb.height + pad * 2;
-      }
-    } catch (_) {}
-    if (w <= 0 || h <= 0) {
-      const vb = svgEl.getAttribute('viewBox');
-      if (vb) {
-        const parts = vb.trim().split(/[\\s,]+/).map(Number);
-        if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
-          minX = parts[0]; minY = parts[1]; w = parts[2]; h = parts[3];
+        // Guard against any other off-canvas outlier element exploding getBBox() far beyond
+        // Mermaid's declared viewBox.
+        const isOutlier = vbW > 0 && vbH > 0 && (bb.width > vbW * 1.6 || bb.height > vbH * 1.6);
+        if (!isOutlier) {
+          minX = bb.x - pad;
+          minY = bb.y - pad;
+          w = bb.width + pad * 2;
+          h = bb.height + pad * 2;
         }
       }
-    }
+    } catch (_) {}
     if (w <= 0 || h <= 0) {
       const rect = svgEl.getBoundingClientRect();
       w = Math.max(120, rect.width || 360);

@@ -309,6 +309,8 @@ flowchart LR
       expect(workerHtml, contains('width: 960px'));
       expect(workerHtml, contains('htmlLabels: false'));
       expect(workerHtml, contains('useWidth: 760'));
+      expect(workerHtml, contains('g.today'));
+      expect(workerHtml, contains('isOutlier'));
       expect(workerHtml, contains('subGraphTitleMargin'));
       expect(workerHtml, contains('.cluster rect'));
       expect(

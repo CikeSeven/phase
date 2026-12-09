@@ -2013,6 +2013,7 @@ class MessageHeaderSlice extends StatelessWidget {
   const MessageHeaderSlice({
     required this.message,
     this.activeTurn = false,
+    this.stepCount = 0,
     this.bottomLine = QiaoyueLineTone.thread,
     this.highlighted = false,
     super.key,
@@ -2020,6 +2021,7 @@ class MessageHeaderSlice extends StatelessWidget {
 
   final ChatMessage message;
   final bool activeTurn;
+  final int stepCount;
   final QiaoyueLineTone bottomLine;
   final bool highlighted;
 
@@ -2034,7 +2036,7 @@ class MessageHeaderSlice extends StatelessWidget {
           activeTurn: activeTurn,
           isError: false,
           isStopped: message.status == MessageStatus.cancelled,
-          stepCount: 0,
+          stepCount: stepCount,
           startedAt: message.createdAt,
           totalDuration: message.thinkingDurationMs == null
               ? null
