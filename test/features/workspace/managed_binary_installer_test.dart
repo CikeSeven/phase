@@ -17,7 +17,20 @@ import 'package:phase/features/workspace/runtime_release_resolver.dart';
 import 'local_process_driver.dart';
 
 /// 宿主机进程驱动：把 guest `/tmp` 映射到 `rootfs/tmp`，同时避免对已展开的宿主机前缀二次拼接。
+/// 同步模拟 Android `LinuxProcessHost.setModes` 仅放行 `<linux_root>/staging/` 的约束，
+/// 防止对 `rootfs` 内路径误调用 `setModes` 而在真机抛出 `IllegalArgumentException`。
 class _HostPrefixDriver extends LocalProcessDriver {
+  final setModesCalls = <List<String>>[];
+
+  @override
+  Future<void> setModes(List<String> paths, List<int> modes) async {
+    setModesCalls.add(List<String>.from(paths));
+    throw const WorkspaceFailure(
+      'processUnavailable',
+      'Linux 进程操作失败，请检查工作区运行环境后重试',
+    );
+  }
+
   @override
   Future<LinuxProcess> start(
     LinuxProcessSpec spec,
@@ -267,6 +280,19 @@ void main() {
 
     final uvBin = p.join(prefix, 'bin', 'uv');
     final uvxBin = p.join(prefix, 'bin', 'uvx');
+    final uvBase = Directory(p.join(prefix, 'lib', 'uv'));
+    final uvVersionDir = Directory(p.join(uvBase.path, '0.12.0'));
+    expect(driver.setModesCalls, isEmpty);
+    expect(uvBase.statSync().mode & 0x1ff, 0x1ed);
+    expect(uvVersionDir.statSync().mode & 0x1ff, 0x1ed);
+    expect(
+      File(p.join(uvVersionDir.path, 'uv')).statSync().mode & 0x1ff,
+      0x1ed,
+    );
+    expect(
+      File(p.join(uvVersionDir.path, 'uvx')).statSync().mode & 0x1ff,
+      0x1ed,
+    );
     expect(
       (await Process.run(uvBin, ['--version'])).stdout.toString().trim(),
       'uv 0.12.0',

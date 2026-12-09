@@ -144,12 +144,8 @@ class ManagedBinaryInstaller {
       cancellation.throwIfCancelled();
       onOutput('正在提取 uv / uvx ${release.version}');
       await hostStaging.create(recursive: true);
-      final extracted = await _extractUvBinaries(
-        hostWheel,
-        hostStaging,
-        cancellation,
-      );
-      await driver.setModes(extracted, [for (final _ in extracted) 0x1ed]);
+      // 宿主侧 setModes 仅放行 staging/ 路径；权限设置统一交由下方 guest 脚本完成。
+      await _extractUvBinaries(hostWheel, hostStaging, cancellation);
       cancellation.throwIfCancelled();
       onOutput('正在验证并切换 uv ${release.version}');
       final script = _uvSwitchScript(
@@ -284,13 +280,13 @@ class ManagedBinaryInstaller {
   }
 
   /// 从 PyPI wheel ZIP 中仅提取 `*.data/scripts/uv` 与 `*.data/scripts/uvx`。
-  Future<List<String>> _extractUvBinaries(
+  Future<void> _extractUvBinaries(
     File wheel,
     Directory staging,
     RunCancellation cancellation,
   ) async {
     final input = InputFileStream(wheel.path);
-    final extracted = <String, String>{};
+    final extracted = <String>{};
     try {
       final archive = ZipDecoder().decodeStream(input);
       for (final file in archive) {
@@ -319,7 +315,7 @@ class ManagedBinaryInstaller {
         } finally {
           await out.close();
         }
-        extracted[targetName] = destination.path;
+        extracted.add(targetName);
         if (extracted.length == 2) break;
       }
     } on WorkspaceFailure {
@@ -332,10 +328,9 @@ class ManagedBinaryInstaller {
       await input.close();
     }
 
-    if (!extracted.containsKey('uv') || !extracted.containsKey('uvx')) {
+    if (!extracted.contains('uv') || !extracted.contains('uvx')) {
       throw const WorkspaceFailure('archiveInvalid', 'uv 安装包缺少可执行文件');
     }
-    return [extracted['uv']!, extracted['uvx']!];
   }
 
   Future<void> _runGuestScript({
@@ -495,7 +490,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "\$BASE" "\$BIN"
-chmod 755 "\$STAGING/uv" "\$STAGING/uvx"
+chmod 755 "\$BASE" "\$STAGING" "\$STAGING/uv" "\$STAGING/uvx"
 "\$STAGING/uv" --version >/dev/null
 "\$STAGING/uvx" --version >/dev/null
 if [ -e "\$TARGET" ]; then
