@@ -13,7 +13,6 @@ import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
 import '../mermaid_render_engine.dart';
-import '../sandbox_webview_pool.dart';
 import 'mermaid_fullscreen_viewer.dart';
 
 /// 100% offline Mermaid diagram renderer backed by the single shared headless
@@ -78,7 +77,7 @@ class _MermaidCardState extends State<_MermaidCard> {
       return;
     }
 
-    if (!SandboxWebViewPool.isSupportedPlatform) return;
+    if (!MermaidRenderEngine.isAvailable) return;
     if (_loading &&
         _loadedBrightness == brightness &&
         _loadedSource == p.source) {

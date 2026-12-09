@@ -32,10 +32,14 @@ import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/model_request_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/chat_markdown.dart';
+import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/context/compaction_coordinator.dart';
 import 'package:phase/features/chat/context/context_meter.dart';
 import 'package:phase/features/chat/context/history_resolver.dart';
+import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/chat/rendering/block_ir.dart';
+import 'package:phase/features/chat/rendering/mermaid_render_engine.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_diff.dart';
 import 'package:phase/providers/request_plan.dart';
@@ -859,5 +863,301 @@ not even valid %%% mermaid
       expect(failures, 0);
       expect(maxHealMs, lessThan(2000));
     });
+  });
+
+  group('Real ChatTranscript Mega-Context UI Smoothness & Virtualization Gates', () {
+    testWidgets(
+      '1,000-message (~1.5 MB) rich multi-format ChatTranscript opens O(1) tail-anchored and scrolls 30 steps smoothly with zero PlatformView flicker',
+      (tester) async {
+        addTearDown(MermaidRenderEngine.clearCache);
+        final tinyPng = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        );
+
+        final messages = <ChatMessage>[];
+        for (var i = 0; i < 500; i++) {
+          messages.add(
+            ChatMessage(
+              id: 'mega-u-$i',
+              conversationId: 'mega-ui-1000',
+              role: ChatRole.user,
+              parts: [TextPart(text: '请分析第 $i 轮超长上下文模块的性能与稳定性指标。')],
+              createdAt: DateTime(2026),
+            ),
+          );
+          final body = _allFormatsSection(i);
+          if (i >= 490) {
+            MermaidRenderEngine.putCachedForTest(
+              'flowchart LR\n  A[输入 #$i] --> B[Rust 核心] --> C[巧月渲染]',
+              Brightness.light,
+              MermaidRenderResult(width: 480, height: 220, pngBytes: tinyPng),
+            );
+          }
+          messages.add(
+            ChatMessage(
+              id: 'mega-a-$i',
+              conversationId: 'mega-ui-1000',
+              role: ChatRole.assistant,
+              parts: [
+                if (i % 7 == 0)
+                  ReasoningPart(publicText: '第 $i 轮思考链路：校验 O(1) 虚拟化与内存占用。'),
+                TextPart(text: body),
+              ],
+              createdAt: DateTime(2026),
+            ),
+          );
+        }
+        expect(messages, hasLength(1000));
+
+        final swOpen = Stopwatch()..start();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(412, 915)),
+              child: Scaffold(
+                body: ChatTranscript(
+                  conversationId: 'mega-ui-1000',
+                  messages: messages,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        swOpen.stop();
+
+        // Tail-anchored bidirectional viewport must mount only O(viewport) widgets,
+        // NOT all 1,000 messages!
+        final mountedBubbles = find.byType(MessageBubble).evaluate().length;
+        final mountedSlices = find
+            .byType(MessageMarkdownSlice)
+            .evaluate()
+            .length;
+        expect(mountedBubbles, lessThan(40));
+        expect(mountedBubbles + mountedSlices, lessThan(120));
+        expect(find.byType(WebViewWidget), findsNothing);
+        expect(find.textContaining('离屏回收'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        // Scroll 30 rapid steps upward into deep history and back down, measuring per-step frame time.
+        final scrollState = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        final pos = scrollState.position;
+        final stepMs = <double>[];
+        for (var step = 0; step < 30; step++) {
+          final delta = step < 20 ? -520.0 : 520.0;
+          final target = (pos.pixels + delta).clamp(
+            pos.minScrollExtent,
+            pos.maxScrollExtent,
+          );
+          final swStep = Stopwatch()..start();
+          pos.jumpTo(target);
+          await tester.pump(const Duration(milliseconds: 16));
+          swStep.stop();
+          stepMs.add(swStep.elapsedMicroseconds / 1000.0);
+          expect(find.byType(WebViewWidget), findsNothing);
+          expect(find.textContaining('离屏回收'), findsNothing);
+          expect(tester.takeException(), isNull);
+        }
+
+        stepMs.sort();
+        final p95ScrollMs =
+            stepMs[(stepMs.length * 0.95).floor().clamp(0, stepMs.length - 1)];
+        final avgScrollMs = stepMs.reduce((a, b) => a + b) / stepMs.length;
+
+        debugPrint(
+          '[MEGA-BENCH UI 1000 Msgs] coldOpen=${swOpen.elapsedMilliseconds}ms '
+          'mountedBubbles=$mountedBubbles mountedSlices=$mountedSlices | '
+          'scroll30 avg=${avgScrollMs.toStringAsFixed(2)}ms '
+          'p95=${p95ScrollMs.toStringAsFixed(2)}ms',
+        );
+
+        expect(swOpen.elapsedMilliseconds, lessThan(1200));
+        expect(p95ScrollMs, lessThan(120.0));
+      },
+    );
+
+    testWidgets(
+      '60-chunk live streaming at the tail of a 1,000-message ChatTranscript stays O(tail) per frame with locked bottom-follow',
+      (tester) async {
+        final baseMessages = <ChatMessage>[
+          for (var i = 0; i < 999; i++)
+            ChatMessage(
+              id: 'stream-hist-$i',
+              conversationId: 'mega-ui-stream',
+              role: i.isEven ? ChatRole.user : ChatRole.assistant,
+              parts: [TextPart(text: '历史轮次 #$i：${'上下文背景与结构化记录内容。' * 6}')],
+              createdAt: DateTime(2026),
+            ),
+        ];
+
+        final chunks = <String>[
+          '## 实时长会话流式回复\n\n',
+          '正在以 **O(tail)** 路径流式输出，',
+          '包含 `inline_code()` 与公式 \$E=mc^2\$。\n\n',
+          '| 指标 | 数值 |\n|:---|---:|\n',
+          '| P50 | 0.8ms |\n',
+          '| P99 | 2.1ms |\n\n',
+          '```rust\n',
+          for (var i = 0; i < 48; i++) 'let step_$i = compute($i); // 中文 🚀\n',
+          '`',
+          '`',
+          '`\n\n',
+          '流式输出收尾完成。',
+        ];
+        expect(chunks.length, greaterThanOrEqualTo(55));
+
+        Widget buildApp(List<ChatMessage> msgs, {required bool generating}) {
+          return MaterialApp(
+            theme: AppTheme.light(),
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(412, 915)),
+              child: Scaffold(
+                body: ChatTranscript(
+                  conversationId: 'mega-ui-stream',
+                  messages: msgs,
+                  isGenerating: generating,
+                ),
+              ),
+            ),
+          );
+        }
+
+        final acc = StringBuffer(chunks.first);
+        var current = <ChatMessage>[
+          ...baseMessages,
+          ChatMessage(
+            id: 'stream-tail',
+            conversationId: 'mega-ui-stream',
+            role: ChatRole.assistant,
+            status: MessageStatus.streaming,
+            parts: [TextPart(text: acc.toString())],
+            createdAt: DateTime(2026),
+          ),
+        ];
+        await tester.pumpWidget(buildApp(current, generating: true));
+        await tester.pump();
+
+        final frameMs = <double>[];
+        for (var i = 1; i < chunks.length; i++) {
+          acc.write(chunks[i]);
+          // Reuse identical historical ChatMessage instances (just like ChatController does).
+          current = <ChatMessage>[
+            ...baseMessages,
+            ChatMessage(
+              id: 'stream-tail',
+              conversationId: 'mega-ui-stream',
+              role: ChatRole.assistant,
+              status: MessageStatus.streaming,
+              parts: [TextPart(text: acc.toString())],
+              createdAt: DateTime(2026),
+            ),
+          ];
+          final sw = Stopwatch()..start();
+          await tester.pumpWidget(buildApp(current, generating: true));
+          await tester.pump(const Duration(milliseconds: 16));
+          sw.stop();
+          frameMs.add(sw.elapsedMicroseconds / 1000.0);
+          expect(tester.takeException(), isNull);
+        }
+
+        // Complete the stream and verify zero remount crash and pinned bottom position.
+        final completed = <ChatMessage>[
+          ...baseMessages,
+          ChatMessage(
+            id: 'stream-tail',
+            conversationId: 'mega-ui-stream',
+            role: ChatRole.assistant,
+            status: MessageStatus.completed,
+            parts: [TextPart(text: acc.toString())],
+            createdAt: DateTime(2026),
+          ),
+        ];
+        await tester.pumpWidget(buildApp(completed, generating: false));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final pos = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        expect(pos.extentAfter, lessThan(24.0));
+
+        frameMs.sort();
+        final p95 =
+            frameMs[(frameMs.length * 0.95).floor().clamp(
+              0,
+              frameMs.length - 1,
+            )];
+        final avg = frameMs.reduce((a, b) => a + b) / frameMs.length;
+        debugPrint(
+          '[MEGA-BENCH UI Stream @1000 Msgs] chunks=${frameMs.length} '
+          'avg=${avg.toStringAsFixed(2)}ms p95=${p95.toStringAsFixed(2)}ms '
+          'max=${frameMs.last.toStringAsFixed(2)}ms',
+        );
+        expect(p95, lessThan(45.0));
+      },
+    );
+
+    testWidgets(
+      'single 60 KB giant assistant reply (200+ mixed blocks) virtualizes block-by-block in ChatTranscript without mounting full document',
+      (tester) async {
+        final giantBody = List.generate(46, _allFormatsSection).join('\n\n');
+        expect(giantBody.length, greaterThan(60000));
+        final parsedCount = PhaseCore.doc.parseFullSync(giantBody).length;
+        expect(parsedCount, greaterThan(200));
+
+        final messages = <ChatMessage>[
+          ChatMessage(
+            id: 'giant-u',
+            conversationId: 'giant-single',
+            role: ChatRole.user,
+            parts: const [TextPart(text: '输出完整架构与基准报告')],
+            createdAt: DateTime(2026),
+          ),
+          ChatMessage(
+            id: 'giant-a',
+            conversationId: 'giant-single',
+            role: ChatRole.assistant,
+            parts: [TextPart(text: giantBody)],
+            createdAt: DateTime(2026),
+          ),
+        ];
+
+        final sw = Stopwatch()..start();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(412, 915)),
+              child: Scaffold(
+                body: ChatTranscript(
+                  conversationId: 'giant-single',
+                  messages: messages,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        sw.stop();
+
+        // Unified Sliver virtualization must mount only visible viewport blocks,
+        // far fewer than the 200+ total blocks in the 60 KB message!
+        final mountedSlices = find
+            .byType(MessageMarkdownSlice)
+            .evaluate()
+            .length;
+        debugPrint(
+          '[MEGA-BENCH UI Giant 60KB Msg] totalBlocks=$parsedCount '
+          'mountedSlices=$mountedSlices coldOpen=${sw.elapsedMilliseconds}ms',
+        );
+        expect(mountedSlices, greaterThan(0));
+        expect(mountedSlices, lessThan(parsedCount ~/ 3));
+        expect(sw.elapsedMilliseconds, lessThan(400));
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

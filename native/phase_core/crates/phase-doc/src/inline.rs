@@ -20,6 +20,7 @@ use crate::utf16::Utf16Index;
 struct DeadDelims {
     backtick: bool,
     dollar: bool,
+    double_dollar: bool,
     tilde: bool,
     equal: bool,
     star1: bool,
@@ -30,6 +31,7 @@ struct DeadDelims {
     under3: bool,
     bracket: bool,
     backslash_paren: bool,
+    backslash_bracket: bool,
 }
 
 /// Parses `text` into flat `InlineSpanIR` elements with exact UTF-16 offsets.
@@ -70,7 +72,7 @@ fn parse_range(
     while i < end {
         let b = bytes[i];
         match b {
-            // Backslash escape: `\$`, `\*`, `\\`, `\(` inline math
+            // Backslash escape: `\$`, `\*`, `\\`, `\(` or `\[` inline math
             b'\\' => {
                 // Check `\(...\)` inline math
                 if !dead.backslash_paren && i + 1 < end && bytes[i + 1] == b'(' {
@@ -89,6 +91,25 @@ fn parse_range(
                         }
                     } else {
                         dead.backslash_paren = true;
+                    }
+                }
+                // Check `\[...\]` math embedded inside a paragraph / list / table cell
+                if !dead.backslash_bracket && i + 1 < end && bytes[i + 1] == b'[' {
+                    if let Some(close) = find_backslash_close(src, i + 2, end, b']') {
+                        let inner = src[i + 2..close].trim();
+                        if !inner.is_empty() {
+                            flush_text(src, plain_start, i, style_flags, idx, out);
+                            out.push(InlineSpanIR::InlineMath {
+                                latex: inner.to_string(),
+                                u16_start: idx.byte_to_u16(i),
+                                u16_end: idx.byte_to_u16(close + 2),
+                            });
+                            i = close + 2;
+                            plain_start = i;
+                            continue;
+                        }
+                    } else {
+                        dead.backslash_bracket = true;
                     }
                 }
                 if i + 1 < end && is_escapable(bytes[i + 1]) {
@@ -136,25 +157,48 @@ fn parse_range(
             }
 
             // Inline math: `$...$` (strict boundary checks so `$100 and $200` is NEVER math)
+            // and inline-embedded `$$...$$` inside paragraphs / list items / table cells.
             b'$' => {
                 let is_double = i + 1 < end && bytes[i + 1] == b'$';
-                if !is_double && !dead.dollar {
-                    if let Some((math_end, close_end)) = find_inline_dollar_math(src, i, end) {
-                        let inner = &src[i + 1..math_end];
-                        flush_text(src, plain_start, i, style_flags, idx, out);
-                        out.push(InlineSpanIR::InlineMath {
-                            latex: inner.to_string(),
-                            u16_start: idx.byte_to_u16(i),
-                            u16_end: idx.byte_to_u16(close_end),
-                        });
-                        i = close_end;
-                        plain_start = i;
-                        continue;
-                    } else if !bytes[i + 1..end].contains(&b'$') {
-                        dead.dollar = true;
+                if is_double {
+                    if !dead.double_dollar {
+                        if let Some((math_end, close_end)) =
+                            find_inline_double_dollar_math(src, i, end)
+                        {
+                            let inner = src[i + 2..math_end].trim();
+                            flush_text(src, plain_start, i, style_flags, idx, out);
+                            out.push(InlineSpanIR::InlineMath {
+                                latex: inner.to_string(),
+                                u16_start: idx.byte_to_u16(i),
+                                u16_end: idx.byte_to_u16(close_end),
+                            });
+                            i = close_end;
+                            plain_start = i;
+                            continue;
+                        } else {
+                            dead.double_dollar = true;
+                        }
                     }
+                    i += 2;
+                } else {
+                    if !dead.dollar {
+                        if let Some((math_end, close_end)) = find_inline_dollar_math(src, i, end) {
+                            let inner = &src[i + 1..math_end];
+                            flush_text(src, plain_start, i, style_flags, idx, out);
+                            out.push(InlineSpanIR::InlineMath {
+                                latex: inner.to_string(),
+                                u16_start: idx.byte_to_u16(i),
+                                u16_end: idx.byte_to_u16(close_end),
+                            });
+                            i = close_end;
+                            plain_start = i;
+                            continue;
+                        } else if !bytes[i + 1..end].contains(&b'$') {
+                            dead.dollar = true;
+                        }
+                    }
+                    i += 1;
                 }
-                i += if is_double { 2 } else { 1 };
             }
 
             // Inline image: `![alt](url "title")`
@@ -319,12 +363,13 @@ fn parse_range(
             // Strikethrough `~~...~~`
             b'~' if i + 1 < end && bytes[i + 1] == b'~' => {
                 if !dead.tilde {
-                    if let Some(close) = find_double_delim(src, i + 2, end, b'~') {
+                    let body_start = i + 2;
+                    if let Some(close) = find_double_delim(src, body_start, end, b'~') {
                         flush_text(src, plain_start, i, style_flags, idx, out);
                         let mut inner_dead = DeadDelims::default();
                         parse_range(
                             src,
-                            i + 2,
+                            body_start,
                             close,
                             style_flags | STYLE_STRIKE,
                             idx,
@@ -335,7 +380,8 @@ fn parse_range(
                         i = close + 2;
                         plain_start = i;
                         continue;
-                    } else {
+                    } else if body_start < end && !bytes[body_start].is_ascii_whitespace() {
+                        // Only poison when the scanner actually searched to `end` without early whitespace reject.
                         dead.tilde = true;
                     }
                 }
@@ -345,12 +391,13 @@ fn parse_range(
             // Mark highlight `==...==`
             b'=' if i + 1 < end && bytes[i + 1] == b'=' => {
                 if !dead.equal {
-                    if let Some(close) = find_double_delim(src, i + 2, end, b'=') {
+                    let body_start = i + 2;
+                    if let Some(close) = find_double_delim(src, body_start, end, b'=') {
                         flush_text(src, plain_start, i, style_flags, idx, out);
                         let mut inner_dead = DeadDelims::default();
                         parse_range(
                             src,
-                            i + 2,
+                            body_start,
                             close,
                             style_flags | STYLE_MARK,
                             idx,
@@ -361,7 +408,7 @@ fn parse_range(
                         i = close + 2;
                         plain_start = i;
                         continue;
-                    } else {
+                    } else if body_start < end && !bytes[body_start].is_ascii_whitespace() {
                         dead.equal = true;
                     }
                 }
@@ -399,10 +446,12 @@ fn parse_range(
                             i = close + 3;
                             plain_start = i;
                             continue;
-                        } else if delim == b'*' {
-                            dead.star3 = true;
-                        } else {
-                            dead.under3 = true;
+                        } else if i < end && !bytes[i].is_ascii_whitespace() {
+                            if delim == b'*' {
+                                dead.star3 = true;
+                            } else {
+                                dead.under3 = true;
+                            }
                         }
                     }
                 }
@@ -426,10 +475,12 @@ fn parse_range(
                             i = close + 2;
                             plain_start = i;
                             continue;
-                        } else if delim == b'*' {
-                            dead.star2 = true;
-                        } else {
-                            dead.under2 = true;
+                        } else if body_start < end && !bytes[body_start].is_ascii_whitespace() {
+                            if delim == b'*' {
+                                dead.star2 = true;
+                            } else {
+                                dead.under2 = true;
+                            }
                         }
                     }
                 }
@@ -452,10 +503,12 @@ fn parse_range(
                             i = close + 1;
                             plain_start = i;
                             continue;
-                        } else if delim == b'*' {
-                            dead.star1 = true;
-                        } else {
-                            dead.under1 = true;
+                        } else if i < end && !bytes[i].is_ascii_whitespace() {
+                            if delim == b'*' {
+                                dead.star1 = true;
+                            } else {
+                                dead.under1 = true;
+                            }
                         }
                     }
                 }
@@ -613,7 +666,7 @@ fn find_backslash_close(src: &str, from: usize, end: usize, close_ch: u8) -> Opt
 /// - Opening `$` cannot be followed by whitespace or `$`.
 /// - Closing `$` cannot be preceded by whitespace, cannot be escaped, and cannot be followed by ASCII digit.
 /// - Single-line (no `\n\n`), prevents `$100 and $200` false positives.
-fn find_inline_dollar_math(src: &str, open_idx: usize, end: usize) -> Option<(usize, usize)> {
+pub(crate) fn find_inline_dollar_math(src: &str, open_idx: usize, end: usize) -> Option<(usize, usize)> {
     let bytes = src.as_bytes();
     if open_idx + 2 >= end {
         return None;
@@ -651,6 +704,38 @@ fn find_inline_dollar_math(src: &str, open_idx: usize, end: usize) -> Option<(us
             let inner = &src[open_idx + 1..i];
             if !inner.is_empty() {
                 return Some((i, i + 1));
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Matches inline-embedded `$$...$$` inside a paragraph, list item, or table cell.
+pub(crate) fn find_inline_double_dollar_math(
+    src: &str,
+    open_idx: usize,
+    end: usize,
+) -> Option<(usize, usize)> {
+    let bytes = src.as_bytes();
+    if open_idx + 4 > end || bytes[open_idx] != b'$' || bytes[open_idx + 1] != b'$' {
+        return None;
+    }
+    let mut i = open_idx + 2;
+    while i + 1 < end {
+        let b = bytes[i];
+        if b == b'\\' {
+            i += 2;
+            continue;
+        }
+        if b == b'`' {
+            return None;
+        }
+        if b == b'$' && bytes[i + 1] == b'$' {
+            let inner = src[open_idx + 2..i].trim();
+            if !inner.is_empty() {
+                return Some((i, i + 2));
             }
             return None;
         }
@@ -1021,9 +1106,48 @@ mod tests {
 
     #[test]
     fn adversarial_repeated_markers_stay_linear() {
-        let bad = "*".repeat(50_000) + &"[".repeat(50_000);
+        let bad = "*".repeat(50_000)
+            + &"[".repeat(50_000)
+            + &"$$ ".repeat(10_000)
+            + &"\\[ ".repeat(10_000)
+            + &"== ".repeat(10_000);
         let t0 = std::time::Instant::now();
         let _ = parse_inlines(&bad);
-        assert!(t0.elapsed().as_millis() < 200, "inline parser took {:?}", t0.elapsed());
+        assert!(t0.elapsed().as_millis() < 250, "inline parser took {:?}", t0.elapsed());
+    }
+
+    #[test]
+    fn operators_with_spaces_never_poison_subsequent_emphasis_or_mark() {
+        let spans = parse_inlines(
+            "2 * 3 = 6，后面 *斜体* 生效；x == y 时，==高亮== 生效；** 空格不加粗，但 **真正加粗** 生效。",
+        );
+        assert!(spans.iter().any(|s| matches!(
+            s,
+            InlineSpanIR::Styled { text, style_flags, .. }
+            if text == "斜体" && (*style_flags & STYLE_ITALIC) != 0
+        )));
+        assert!(spans.iter().any(|s| matches!(
+            s,
+            InlineSpanIR::Styled { text, style_flags, .. }
+            if text == "高亮" && (*style_flags & STYLE_MARK) != 0
+        )));
+        assert!(spans.iter().any(|s| matches!(
+            s,
+            InlineSpanIR::Styled { text, style_flags, .. }
+            if text == "真正加粗" && (*style_flags & STYLE_BOLD) != 0
+        )));
+    }
+
+    #[test]
+    fn parses_inline_double_dollar_and_backslash_bracket_math() {
+        let spans = parse_inlines(r"根据 $$E = mc^2$$ 以及 \[a^2 + b^2 = c^2\] 推导。");
+        let maths: Vec<&str> = spans
+            .iter()
+            .filter_map(|s| match s {
+                InlineSpanIR::InlineMath { latex, .. } => Some(latex.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(maths, vec!["E = mc^2", "a^2 + b^2 = c^2"]);
     }
 }

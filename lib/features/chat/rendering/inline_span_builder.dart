@@ -155,17 +155,21 @@ class _InlineMathChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: Math.tex(
-        latex,
-        mathStyle: MathStyle.text,
-        textStyle: baseStyle.copyWith(color: baseStyle.color ?? qy.ink),
-        onErrorFallback: (_) => Text(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Math.tex(
           latex,
-          style: QiaoyueTypography.mono(
-            fontSize: (baseStyle.fontSize ?? 15) * 0.9,
-            height: 20,
-            color: qy.ink2,
-            tabular: false,
+          mathStyle: MathStyle.text,
+          textStyle: baseStyle.copyWith(color: baseStyle.color ?? qy.ink),
+          onErrorFallback: (_) => Text(
+            latex,
+            style: QiaoyueTypography.mono(
+              fontSize: (baseStyle.fontSize ?? 15) * 0.9,
+              height: 20,
+              color: qy.ink2,
+              tabular: false,
+            ),
           ),
         ),
       ),

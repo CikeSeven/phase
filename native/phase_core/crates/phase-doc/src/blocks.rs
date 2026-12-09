@@ -6,7 +6,7 @@
 use crate::chart::{parse_chart_spec, parse_simple_yaml};
 use crate::diff_parser::parse_diff_block;
 use crate::highlight::{IncrementalHighlighter, highlight_code, resolve_ts_language};
-use crate::inline::parse_inlines;
+use crate::inline::{find_inline_dollar_math, find_inline_double_dollar_math, parse_inlines};
 use crate::ir::{
     BlockPayload, CalloutVariant, ChartType, DiagramEngine, FootnoteEntryIR, ListItemIR, MediaKind,
     RenderBlock, TableAlignment, TableCellIR,
@@ -328,16 +328,29 @@ pub fn parse_blocks(
 
         // 10. GFM Pipe Table (header + separator row)
         if i + 1 < lines.len() {
-            if let Some(alignments) = parse_table_separator(lines[i + 1].text) {
+            if let Some(mut alignments) = parse_table_separator(lines[i + 1].text) {
                 if looks_like_table_row(line.text) {
                     let block_start = line.start;
-                    let col_count = alignments.len();
-                    let header_cells = split_table_cells(line.text, col_count);
+                    let raw_headers = split_table_raw_cells(line.text);
+                    let col_count = alignments.len().max(raw_headers.len());
+                    if alignments.len() < col_count {
+                        alignments.resize(col_count, TableAlignment::None);
+                    }
+                    let header_cells = build_table_cells(raw_headers, col_count);
                     i += 2;
                     let mut rows = Vec::new();
                     while i < lines.len() {
                         let row_line = lines[i];
-                        if row_line.text.trim().is_empty() || !looks_like_table_row(row_line.text) {
+                        let row_trimmed = row_line.text.trim();
+                        if row_trimmed.is_empty()
+                            || !looks_like_table_row(row_line.text)
+                            || parse_fence_open(row_line.text).is_some()
+                            || parse_directive_open(row_line.text).is_some()
+                            || parse_atx_heading(row_line.text).is_some()
+                            || is_thematic_break(row_line.text)
+                            || is_blockquote_line(row_line.text)
+                            || is_math_open_line(row_trimmed)
+                        {
                             break;
                         }
                         // Streaming anti-jitter: hold back an incomplete trailing data row that lacks
@@ -345,8 +358,7 @@ pub fn parse_blocks(
                         // Complete rows ending with `|` render immediately so stream close has 0dp delta.
                         let is_last_line = i + 1 == lines.len();
                         if streaming && is_last_line && !row_line.has_newline {
-                            let trimmed_row = row_line.text.trim();
-                            if !trimmed_row.ends_with('|') {
+                            if !row_trimmed.ends_with('|') {
                                 i += 1;
                                 break;
                             }
@@ -1034,8 +1046,11 @@ fn try_parse_math_block(
     let trimmed = lines[start_i].text.trim();
     if trimmed.starts_with("$$") {
         let rest = &trimmed[2..];
-        // Single-line `$$ E = mc^2 $$`
+        // Single-line `$$ E = mc^2 $$` (only a standalone display block if no trailing prose follows!)
         if let Some(close_pos) = rest.find("$$") {
+            if !rest[close_pos + 2..].trim().is_empty() {
+                return None;
+            }
             let latex = rest[..close_pos].trim().to_string();
             return Some((
                 BlockPayload::MathBlock {
@@ -1086,6 +1101,9 @@ fn try_parse_math_block(
     if trimmed.starts_with("\\[") {
         let rest = &trimmed[2..];
         if let Some(close_pos) = rest.find("\\]") {
+            if !rest[close_pos + 2..].trim().is_empty() {
+                return None;
+            }
             let latex = rest[..close_pos].trim().to_string();
             return Some((
                 BlockPayload::MathBlock {
@@ -1381,7 +1399,7 @@ fn parse_table_separator(line: &str) -> Option<Vec<TableAlignment>> {
     }
 }
 
-fn split_table_cells(line: &str, col_count: usize) -> Vec<TableCellIR> {
+fn split_table_raw_cells(line: &str) -> Vec<String> {
     let trimmed = line.trim();
     let stripped = trimmed.strip_prefix('|').unwrap_or(trimmed);
     let stripped = if stripped.ends_with('|') && !stripped.ends_with("\\|") {
@@ -1390,32 +1408,67 @@ fn split_table_cells(line: &str, col_count: usize) -> Vec<TableCellIR> {
         stripped
     };
 
-    let mut raw_cells = Vec::with_capacity(col_count);
+    let bytes = stripped.as_bytes();
+    let len = bytes.len();
+    let mut raw_cells = Vec::new();
     let mut cur = String::new();
-    let mut chars = stripped.chars().peekable();
-    let mut in_code = false;
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(&next) = chars.peek() {
-                if next == '|' {
-                    cur.push('|');
-                    chars.next();
-                    continue;
-                }
+    let mut i = 0usize;
+    let mut code_ticks = 0usize;
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'\\' && code_ticks == 0 && i + 1 < len {
+            if bytes[i + 1] == b'|' {
+                cur.push('|');
+                i += 2;
+                continue;
             }
-            cur.push(ch);
-        } else if ch == '`' {
-            in_code = !in_code;
-            cur.push(ch);
-        } else if ch == '|' && !in_code {
+            cur.push('\\');
+            i += 1;
+            continue;
+        }
+        if b == b'`' {
+            let run_start = i;
+            while i < len && bytes[i] == b'`' {
+                cur.push('`');
+                i += 1;
+            }
+            let run_len = i - run_start;
+            if code_ticks == 0 {
+                code_ticks = run_len;
+            } else if run_len == code_ticks {
+                code_ticks = 0;
+            }
+            continue;
+        }
+        // Keep pipes inside inline math (`$|x|$` or `$$|x|$$`) intact without breaking `$100 | $200` prices.
+        if b == b'$' && code_ticks == 0 {
+            let math_end = if i + 1 < len && bytes[i + 1] == b'$' {
+                find_inline_double_dollar_math(stripped, i, len).map(|(_, close_end)| close_end)
+            } else {
+                find_inline_dollar_math(stripped, i, len).map(|(_, close_end)| close_end)
+            };
+            if let Some(close_end) = math_end {
+                cur.push_str(&stripped[i..close_end]);
+                i = close_end;
+                continue;
+            }
+        }
+        if b == b'|' && code_ticks == 0 {
             raw_cells.push(cur.trim().to_string());
             cur.clear();
-        } else {
-            cur.push(ch);
+            i += 1;
+            continue;
         }
+        let ch = stripped[i..].chars().next().unwrap();
+        cur.push(ch);
+        i += ch.len_utf8();
     }
     raw_cells.push(cur.trim().to_string());
+    raw_cells
+}
 
+fn build_table_cells(raw_cells: Vec<String>, col_count: usize) -> Vec<TableCellIR> {
     let mut cells = Vec::with_capacity(col_count);
     for idx in 0..col_count {
         let text = raw_cells.get(idx).cloned().unwrap_or_default();
@@ -1423,6 +1476,10 @@ fn split_table_cells(line: &str, col_count: usize) -> Vec<TableCellIR> {
         cells.push(TableCellIR { text, inlines });
     }
     cells
+}
+
+fn split_table_cells(line: &str, col_count: usize) -> Vec<TableCellIR> {
+    build_table_cells(split_table_raw_cells(line), col_count)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1661,5 +1718,54 @@ mod tests {
         );
         // Non-separator prose with pipes and hyphens must never be misclassified.
         assert_eq!(parse_table_separator("| foo-bar | baz |"), None);
+    }
+
+    #[test]
+    fn table_cells_preserve_pipes_in_multibacktick_code_and_math_without_breaking_prices() {
+        let mut hl = None;
+        let doc = "\
+| 项 | 表达式 | 价格 |
+|:---|:---:||---:|
+| 代码 | ``a | b`` | $100 |
+| 数学 | $|x| + |y|$ | $200 |
+| 转义 | a \\| b | $300 |
+## 紧接标题 | 含竖线";
+        let blocks = parse_blocks(doc, false, 0, &mut hl);
+        assert_eq!(blocks.len(), 2);
+        match &blocks[0].payload {
+            BlockPayload::TableBlock { col_count, rows, .. } => {
+                assert_eq!(*col_count, 3);
+                assert_eq!(rows.len(), 3);
+                assert_eq!(rows[0][1].text, "``a | b``");
+                assert_eq!(rows[0][2].text, "$100");
+                assert_eq!(rows[1][1].text, "$|x| + |y|$");
+                assert_eq!(rows[1][2].text, "$200");
+                assert_eq!(rows[2][1].text, "a | b");
+                assert_eq!(rows[2][2].text, "$300");
+            }
+            other => panic!("expected TableBlock, got {other:?}"),
+        }
+        assert!(matches!(blocks[1].payload, BlockPayload::Heading { level: 2, .. }));
+    }
+
+    #[test]
+    fn single_line_math_with_trailing_prose_is_never_truncated() {
+        let mut hl = None;
+        let blocks = parse_blocks("$$E=mc^2$$ 是爱因斯坦质能方程。\n\n\\[a+b\\] 同理。", false, 0, &mut hl);
+        assert_eq!(blocks.len(), 2);
+        match &blocks[0].payload {
+            BlockPayload::Paragraph { text, inlines } => {
+                assert!(text.contains("是爱因斯坦质能方程"));
+                assert!(inlines.iter().any(|s| matches!(s, crate::ir::InlineSpanIR::InlineMath { latex, .. } if latex == "E=mc^2")));
+            }
+            other => panic!("expected Paragraph, got {other:?}"),
+        }
+        match &blocks[1].payload {
+            BlockPayload::Paragraph { text, inlines } => {
+                assert!(text.contains("同理"));
+                assert!(inlines.iter().any(|s| matches!(s, crate::ir::InlineSpanIR::InlineMath { latex, .. } if latex == "a+b")));
+            }
+            other => panic!("expected Paragraph, got {other:?}"),
+        }
     }
 }

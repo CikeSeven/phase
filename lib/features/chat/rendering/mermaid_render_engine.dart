@@ -37,6 +37,31 @@ final class MermaidRenderResult {
   bool get hasImage => pngBytes != null && pngBytes!.isNotEmpty;
 }
 
+/// Minimal bridge interface representing the single persistent headless Mermaid worker.
+/// Production uses an isolated Android [WebViewController]; tests may inject a fake
+/// bridge to exercise the full serial queue, LRU cache, timeout reset, and widget tree.
+abstract interface class MermaidWorkerBridge {
+  Future<void> dispatchJob(String payloadJson);
+  void dispose();
+}
+
+typedef MermaidWorkerBridgeFactory = Future<MermaidWorkerBridge> Function(
+  void Function(String message) onMessage,
+);
+
+final class _AndroidWebViewWorkerBridge implements MermaidWorkerBridge {
+  _AndroidWebViewWorkerBridge(this._controller);
+
+  final WebViewController _controller;
+
+  @override
+  Future<void> dispatchJob(String payloadJson) =>
+      _controller.runJavaScript('window.__phaseRenderMermaid($payloadJson);');
+
+  @override
+  void dispose() => SandboxWebViewPool.disposeModalController(_controller);
+}
+
 /// Process-wide single headless WebView Mermaid render worker with serial queueing
 /// and a bounded 48-entry LRU bitmap cache.
 ///
@@ -50,17 +75,27 @@ final class MermaidRenderEngine {
   MermaidRenderEngine._();
 
   static const int _maxCacheEntries = 48;
-  static const Duration _renderTimeout = Duration(seconds: 12);
+  static const Duration _defaultRenderTimeout = Duration(seconds: 12);
 
   static final LinkedHashMap<(String, bool), MermaidRenderResult> _cache =
       LinkedHashMap<(String, bool), MermaidRenderResult>();
   static final Map<(String, bool), Future<MermaidRenderResult>> _inflight = {};
 
-  static WebViewController? _worker;
+  static MermaidWorkerBridge? _worker;
   static Completer<void>? _workerReady;
   static int _nextJobId = 1;
   static final Map<int, Completer<MermaidRenderResult>> _pendingJobs = {};
   static Future<void> _serialChain = Future<void>.value();
+
+  static MermaidWorkerBridgeFactory? _testBridgeFactory;
+  static Duration? _testTimeoutOverride;
+
+  /// True when either Android WebView runtime is available or a test bridge is installed.
+  static bool get isAvailable =>
+      _testBridgeFactory != null || SandboxWebViewPool.isSupportedPlatform;
+
+  static Duration get _effectiveTimeout =>
+      _testTimeoutOverride ?? _defaultRenderTimeout;
 
   /// Synchronous cache lookup so previously rendered diagrams display on Frame 0
   /// without any loading placeholder or height jump when scrolling back.
@@ -90,11 +125,18 @@ final class MermaidRenderEngine {
 
     final future = _enqueueRender(source: source, qy: qy, dark: dark);
     _inflight[key] = future;
-    future.whenComplete(() {
-      if (identical(_inflight[key], future)) {
-        _inflight.remove(key);
-      }
-    });
+    // Use then(onError:) instead of unawaited whenComplete() so render errors
+    // never leak as unhandled async zone exceptions when callers catch `future`.
+    unawaited(
+      future.then<void>(
+        (_) {
+          if (identical(_inflight[key], future)) _inflight.remove(key);
+        },
+        onError: (Object _, StackTrace _) {
+          if (identical(_inflight[key], future)) _inflight.remove(key);
+        },
+      ),
+    );
     return future;
   }
 
@@ -103,6 +145,22 @@ final class MermaidRenderEngine {
     _cache.clear();
     _inflight.clear();
   }
+
+  @visibleForTesting
+  static void setWorkerBridgeFactoryForTest(
+    MermaidWorkerBridgeFactory? factory, {
+    Duration? timeoutOverride,
+  }) {
+    _resetWorker();
+    _cache.clear();
+    _inflight.clear();
+    _serialChain = Future<void>.value();
+    _testBridgeFactory = factory;
+    _testTimeoutOverride = timeoutOverride;
+  }
+
+  @visibleForTesting
+  static int get cacheLengthForTest => _cache.length;
 
   @visibleForTesting
   static void putCachedForTest(
@@ -148,18 +206,24 @@ final class MermaidRenderEngine {
     final ready = Completer<void>();
     _workerReady = ready;
     try {
-      final script = await MermaidAssetLoader.loadScript();
-      final ctrl = SandboxWebViewPool.createModalController();
-      await ctrl.addJavaScriptChannel(
-        'PhaseMermaidWorker',
-        onMessageReceived: (msg) => _handleWorkerMessage(msg.message),
-      );
-      _worker = ctrl;
-      await ctrl.loadHtmlString(
-        buildMermaidWorkerHostHtml(script),
-        baseUrl: 'https://phase.local/',
-      );
-      await ready.future.timeout(const Duration(seconds: 12));
+      final testFactory = _testBridgeFactory;
+      if (testFactory != null) {
+        final bridge = await testFactory(_handleWorkerMessage);
+        _worker = bridge;
+      } else {
+        final script = await MermaidAssetLoader.loadScript();
+        final ctrl = SandboxWebViewPool.createModalController();
+        await ctrl.addJavaScriptChannel(
+          'PhaseMermaidWorker',
+          onMessageReceived: (msg) => _handleWorkerMessage(msg.message),
+        );
+        _worker = _AndroidWebViewWorkerBridge(ctrl);
+        await ctrl.loadHtmlString(
+          buildMermaidWorkerHostHtml(script),
+          baseUrl: 'https://phase.local/',
+        );
+      }
+      await ready.future.timeout(_effectiveTimeout);
     } catch (e) {
       AppLogger.warning(
         'MermaidRenderEngine worker init failed: ${e.runtimeType}',
@@ -173,9 +237,7 @@ final class MermaidRenderEngine {
     final old = _worker;
     _worker = null;
     _workerReady = null;
-    if (old != null) {
-      SandboxWebViewPool.disposeModalController(old);
-    }
+    old?.dispose();
     for (final c in _pendingJobs.values) {
       if (!c.isCompleted) {
         c.completeError(StateError('Mermaid 渲染引擎已重置'));
@@ -223,9 +285,16 @@ final class MermaidRenderEngine {
       },
     });
 
+    final jobFuture = completer.future.timeout(_effectiveTimeout);
+    // Attach an error-absorbing observer before awaiting dispatchJob so synchronous
+    // error replies from the JS channel never surface as unhandled zone errors.
+    unawaited(
+      jobFuture.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+    );
+
     try {
-      await ctrl.runJavaScript('window.__phaseRenderMermaid($payload);');
-      return await completer.future.timeout(_renderTimeout);
+      await ctrl.dispatchJob(payload);
+      return await jobFuture;
     } on TimeoutException {
       _pendingJobs.remove(jobId);
       _resetWorker();

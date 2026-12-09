@@ -533,10 +533,24 @@ class _ChatTranscriptState extends State<ChatTranscript>
         final oldMsgs = oldWidget.messages;
         final newMsgs = widget.messages;
         final sharedLen = math.min(oldMsgs.length, newMsgs.length);
+        // 流式热路径：仅末尾单条消息内容原地增量更新时，跳过全量 knownMessageIds 哈希扫描。
+        var isInPlaceTailUpdate =
+            oldMsgs.length == newMsgs.length &&
+            oldMsgs.isNotEmpty &&
+            oldMsgs.last.id == newMsgs.last.id;
+        if (isInPlaceTailUpdate) {
+          for (var i = 0; i < oldMsgs.length - 1; i++) {
+            if (!identical(oldMsgs[i], newMsgs[i])) {
+              isInPlaceTailUpdate = false;
+              break;
+            }
+          }
+        }
         var oldIsPrefix = oldMsgs.length <= newMsgs.length;
-        if (oldIsPrefix) {
+        if (oldIsPrefix && !isInPlaceTailUpdate) {
           for (var i = 0; i < sharedLen; i++) {
-            if (oldMsgs[i].id != newMsgs[i].id) {
+            if (!identical(oldMsgs[i], newMsgs[i]) &&
+                oldMsgs[i].id != newMsgs[i].id) {
               oldIsPrefix = false;
               break;
             }
@@ -548,28 +562,32 @@ class _ChatTranscriptState extends State<ChatTranscript>
         final isHistoricalBranchSwitch =
             !oldIsPrefix && !widget.isGenerating && !tailStreaming;
 
-        // 同会话新发出的用户消息启用 420ms 标准弹簧抬升入场，历史消息不重播。
-        ChatMessage? latestNewUser;
-        var newUserCount = 0;
-        for (final m in newMsgs) {
-          if (_knownMessageIds.add(m.id) &&
-              m.role == ChatRole.user &&
-              !isHistoricalBranchSwitch) {
-            _newlySentUserIds.add(m.id);
-            latestNewUser = m;
-            newUserCount++;
+        if (!isInPlaceTailUpdate) {
+          // 同会话新发出的用户消息启用 420ms 标准弹簧抬升入场，历史消息不重播。
+          ChatMessage? latestNewUser;
+          var newUserCount = 0;
+          for (var i = 0; i < newMsgs.length; i++) {
+            final m = newMsgs[i];
+            if (i < oldMsgs.length && identical(oldMsgs[i], m)) continue;
+            if (_knownMessageIds.add(m.id) &&
+                m.role == ChatRole.user &&
+                !isHistoricalBranchSwitch) {
+              _newlySentUserIds.add(m.id);
+              latestNewUser = m;
+              newUserCount++;
+            }
           }
-        }
-        final isSingleFreshTurn =
-            !isHistoricalBranchSwitch &&
-            newUserCount == 1 &&
-            latestNewUser != null &&
-            (identical(latestNewUser, newMsgs.last) ||
-                (newMsgs.length >= 2 &&
-                    identical(latestNewUser, newMsgs[newMsgs.length - 2]) &&
-                    newMsgs.last.role == ChatRole.assistant));
-        if (isSingleFreshTurn) {
-          newPinnedUserId = latestNewUser.id;
+          final isSingleFreshTurn =
+              !isHistoricalBranchSwitch &&
+              newUserCount == 1 &&
+              latestNewUser != null &&
+              (identical(latestNewUser, newMsgs.last) ||
+                  (newMsgs.length >= 2 &&
+                      identical(latestNewUser, newMsgs[newMsgs.length - 2]) &&
+                      newMsgs.last.role == ChatRole.assistant));
+          if (isSingleFreshTurn) {
+            newPinnedUserId = latestNewUser.id;
+          }
         }
       }
       // 在当前会话点击「重新生成」时，分支末尾回到原用户消息并开始生成，同样置顶留白。
@@ -1246,12 +1264,18 @@ class _ChatTranscriptState extends State<ChatTranscript>
   void _initAnchorForConversation() {
     if (_entries.length > _tailAnchorThreshold) {
       _tailAnchored = true;
-      // 将最后一条消息的全部切片（Header + Blocks + Footer）完整放在正向 sliver 中，
-      // 确保流式增长、块扩展与尾部 O(K_tail) 快路径均向下扩展，不扰动上方历史坐标。
+      // 历史完成态长回复只把最末 1 片（Footer）放在正向 sliver，其余数百块由反向 sliver
+      // 从底部逆向按需挂载，确保打开 60KB/700+ 块巨型单条回复也严格保持 O(1)（避免正向线性布局全量块）。
+      // 活跃流式回复保留尾端最多 16 片在正向 sliver，兼顾 O(1) 打开与尾部增量快路径。
       final lastMsgSlices = widget.messages.isEmpty
           ? 1
           : (_messageCache[widget.messages.last.id]?.entries.length ?? 1);
-      final candidate = _entries.length - lastMsgSlices;
+      final isLastLive =
+          widget.isGenerating ||
+          (widget.messages.isNotEmpty &&
+              widget.messages.last.status == MessageStatus.streaming);
+      final forwardTail = isLastLive ? math.min(lastMsgSlices, 16) : 1;
+      final candidate = _entries.length - forwardTail;
       _anchorIndex = candidate > 0
           ? candidate
           : (_entries.length - 1).clamp(0, _entries.length);
@@ -1294,10 +1318,15 @@ class _ChatTranscriptState extends State<ChatTranscript>
         _entries.isEmpty) {
       return false;
     }
+    final sameBranches = identical(
+      oldWidget.branchProjection,
+      widget.branchProjection,
+    );
     for (var i = 0; i < count - 1; i++) {
       if (!identical(oldMsgs[i], newMsgs[i])) return false;
-      if (oldWidget.branchProjection.byVisibleId[oldMsgs[i].id] !=
-          widget.branchProjection.byVisibleId[newMsgs[i].id]) {
+      if (!sameBranches &&
+          oldWidget.branchProjection.byVisibleId[oldMsgs[i].id] !=
+              widget.branchProjection.byVisibleId[newMsgs[i].id]) {
         return false;
       }
     }
