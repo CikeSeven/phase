@@ -49,7 +49,8 @@ class WorkspaceRepository {
     this.readStorageMounts,
     this.readRuntimeContext,
     this.sshManager,
-  }) : filesystem = UbuntuFilesystem(root);
+    UbuntuFilesystem? filesystem,
+  }) : filesystem = filesystem ?? UbuntuFilesystem(root);
 
   final List<StorageMount> Function()? readStorageMounts;
   final Future<WorkspaceRuntimeContext> Function()? readRuntimeContext;

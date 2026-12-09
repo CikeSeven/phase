@@ -4,13 +4,19 @@ import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
 import '../../models/ubuntu_filesystem_layout.dart';
+import 'posix_directory_permissions.dart';
 
 /// 固定 rootfs 的文件生命周期。调用者须持有仓储租约或环境独占权限。
 class UbuntuFilesystem {
-  UbuntuFilesystem(Directory linuxRoot)
-    : layout = UbuntuFilesystemLayout(p.normalize(p.absolute(linuxRoot.path)));
+  UbuntuFilesystem(
+    Directory linuxRoot, {
+    bool Function(String path)? grantOwnerDirectoryRwx,
+  }) : layout = UbuntuFilesystemLayout(p.normalize(p.absolute(linuxRoot.path))),
+       _grantOwnerDirectoryRwx =
+           grantOwnerDirectoryRwx ?? PosixDirectoryPermissions.grantOwnerRwx;
 
   final UbuntuFilesystemLayout layout;
+  final bool Function(String path) _grantOwnerDirectoryRwx;
 
   Future<T> _files<T>(Future<T> Function() action) async {
     try {
@@ -84,11 +90,77 @@ class UbuntuFilesystem {
   Future<void> deleteSkill(String slug) =>
       _files(() => _deleteOwnedDirectory(layout.skillDirectory(slug)));
 
+  Future<void> _deleteDirectoryTree(
+    Directory directory,
+    void Function() check,
+  ) async {
+    check();
+    final type = await FileSystemEntity.type(
+      directory.path,
+      followLinks: false,
+    );
+    if (type == FileSystemEntityType.notFound) return;
+    if (type == FileSystemEntityType.link) {
+      await Link(directory.path).delete();
+      return;
+    }
+    if (type != FileSystemEntityType.directory) {
+      await File(directory.path).delete();
+      return;
+    }
+    try {
+      await directory.delete(recursive: true);
+    } on FileSystemException {
+      await _deleteDirectoryTreeRecoveringPermissions(directory, check);
+    }
+  }
+
+  Future<void> _deleteDirectoryTreeRecoveringPermissions(
+    Directory directory,
+    void Function() check,
+  ) async {
+    check();
+    final type = await FileSystemEntity.type(
+      directory.path,
+      followLinks: false,
+    );
+    if (type == FileSystemEntityType.notFound) return;
+    if (type == FileSystemEntityType.link) {
+      await Link(directory.path).delete();
+      return;
+    }
+    if (type != FileSystemEntityType.directory) {
+      await File(directory.path).delete();
+      return;
+    }
+    // PRoot 异常退出会遗留 0000 占位目录，Ubuntu 内也可能存在只读子树；
+    // 先确认非符号链接再恢复属主 rwx，再逐层清理。
+    _grantOwnerDirectoryRwx(directory.path);
+    await for (final entry in directory.list(followLinks: false)) {
+      check();
+      final entryType = await FileSystemEntity.type(
+        entry.path,
+        followLinks: false,
+      );
+      if (entryType == FileSystemEntityType.notFound) {
+        continue;
+      } else if (entryType == FileSystemEntityType.link) {
+        await Link(entry.path).delete();
+      } else if (entryType == FileSystemEntityType.directory) {
+        await _deleteDirectoryTree(Directory(entry.path), check);
+      } else {
+        await File(entry.path).delete();
+      }
+    }
+    check();
+    await directory.delete();
+  }
+
   Future<void> _deleteOwnedDirectory(String path) async {
     if (await _directory(p.dirname(path)) == null) return;
     final type = await FileSystemEntity.type(path, followLinks: false);
     if (type == FileSystemEntityType.directory) {
-      await Directory(path).delete(recursive: true);
+      await _deleteDirectoryTree(Directory(path), () {});
     } else if (type == FileSystemEntityType.link) {
       // 只移除所属路径的链接，绝不递归清理链接指向的其他会话或全局目录。
       await Link(path).delete();
@@ -104,15 +176,43 @@ class UbuntuFilesystem {
   Future<void> deleteMcpService(String id) =>
       _files(() => _deleteOwnedDirectory(layout.mcpDirectory(id)));
 
+  Future<void> removeStagingDirectory(
+    Directory staging, {
+    void Function()? check,
+  }) => _files(() async {
+    final normalized = p.normalize(p.absolute(staging.path));
+    if (!p.isWithin(layout.staging, normalized)) {
+      throw const WorkspaceFailure('invalidPath', '安装暂存目录不可用');
+    }
+    if (await _directory(p.dirname(normalized)) == null) return;
+    await _deleteDirectoryTree(Directory(normalized), check ?? () {});
+  });
+
   Future<void> _clearSystem(Directory rootfs, void Function() check) async {
-    await for (final entry in rootfs.list(followLinks: false)) {
-      check();
-      if (UbuntuFilesystemLayout.persistentRootNames.contains(
-        p.basename(entry.path),
-      )) {
-        continue;
+    Future<void> clearOnce() async {
+      await for (final entry in rootfs.list(followLinks: false)) {
+        check();
+        if (UbuntuFilesystemLayout.persistentRootNames.contains(
+          p.basename(entry.path),
+        )) {
+          continue;
+        }
+        if (entry is Link) {
+          await entry.delete();
+        } else if (entry is Directory) {
+          await _deleteDirectoryTree(entry, check);
+        } else {
+          await entry.delete();
+        }
       }
-      await entry.delete(recursive: entry is Directory);
+    }
+
+    try {
+      await clearOnce();
+    } on FileSystemException {
+      // rootfs 自身若缺少属主读写/遍历权限（_directory 已确保非符号链接），恢复后重试一次。
+      if (!_grantOwnerDirectoryRwx(rootfs.path)) rethrow;
+      await clearOnce();
     }
     check();
   }

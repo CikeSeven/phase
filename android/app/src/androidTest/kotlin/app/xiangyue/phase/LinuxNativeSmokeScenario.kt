@@ -63,9 +63,8 @@ class LinuxNativeSmokeScenario(private val instrumentation: Instrumentation, pri
                 check(args.none { it.contains(":/workspace") || it.contains(":/sessions") })
                 val builder = ProcessBuilder(args).directory(rootfs)
                 builder.environment().apply {
-                    clear(); put("PROOT_LOADER", File(libs, "libphase_loader.so").path)
-                    put("LD_LIBRARY_PATH", libs.path); put("PROOT_NO_SECCOMP", "1")
-                    put("TMPDIR", nativeTemporary.path); put("PROOT_TMP_DIR", nativeTemporary.path)
+                    clear()
+                    putAll(LinuxProcessHost.prootEnvironment(libs, nativeTemporary))
                 }
                 val process = builder.start()
                 val header = ByteArray(8)

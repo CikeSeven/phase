@@ -127,6 +127,16 @@ class EnvironmentController extends _$EnvironmentController {
           }
           await installer.uninstall();
         } else {
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+            final current = await repository.environment();
+            if (!current.ready) {
+              try {
+                await LinuxProcessHostApi().fixRootfsOwnership();
+              } on Object {
+                // 未启用 Root 时忽略。
+              }
+            }
+          }
           var last = DateTime.fromMillisecondsSinceEpoch(0);
           await installer.install(cancellation, (phase, bytes, total) {
             // Keep the final check visible until commit and cleanup both finish.

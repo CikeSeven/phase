@@ -247,6 +247,19 @@ class LinuxProcessHost(
             ) + mergedEnv.map { (key, value) -> "$key=$value" } + listOf(spec.executable) + spec.argv
         }
 
+        /**
+         * PRoot 宿主环境变量。启用 `PROOT_DONT_POLLUTE_ROOTFS=1` 让缺失挂载点的 glue 目录建在
+         * 临时目录内，避免 PRoot 被强杀时在 rootfs 中残留 `0000` 权限占位目录阻塞卸载或重装。
+         */
+        fun prootEnvironment(nativeDir: File, temporary: File): Map<String, String> = mapOf(
+            "PROOT_LOADER" to File(nativeDir, "libphase_loader.so").path,
+            "PROOT_NO_SECCOMP" to "1",
+            "PROOT_DONT_POLLUTE_ROOTFS" to "1",
+            "LD_LIBRARY_PATH" to nativeDir.path,
+            "TMPDIR" to temporary.path,
+            "PROOT_TMP_DIR" to temporary.path,
+        )
+
         private fun shellQuote(value: String): String =
             "'" + value.replace("'", "'\"'\"'") + "'"
     }
@@ -980,13 +993,7 @@ class LinuxProcessHost(
                             "-C",
                             spec.cwd,
                         ) + mergedEnv.map { (k, v) -> "$k=$v" } + listOf(spec.executable) + spec.argv
-                        hostEnv = mapOf(
-                            "PROOT_LOADER" to File(nativeDir, "libphase_loader.so").path,
-                            "PROOT_NO_SECCOMP" to "1",
-                            "LD_LIBRARY_PATH" to nativeDir.path,
-                            "TMPDIR" to temporary.path,
-                            "PROOT_TMP_DIR" to temporary.path,
-                        )
+                        hostEnv = prootEnvironment(nativeDir, temporary)
                     }
                 }
 
@@ -1120,11 +1127,7 @@ class LinuxProcessHost(
                     val builder = ProcessBuilder(args).directory(managedRootfs)
                     builder.environment().apply {
                         clear()
-                        put("PROOT_LOADER", File(nativeDir, "libphase_loader.so").path)
-                        put("PROOT_NO_SECCOMP", "1")
-                        put("LD_LIBRARY_PATH", nativeDir.path)
-                        put("TMPDIR", temporary.path)
-                        put("PROOT_TMP_DIR", temporary.path)
+                        putAll(prootEnvironment(nativeDir, temporary))
                     }
                     builder.start()
                 }

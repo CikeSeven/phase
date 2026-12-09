@@ -68,4 +68,14 @@ class UbuntuFilesystemLayoutTest {
             assertFalse(args.any { it.contains("/workspace") || it.contains(":/sessions") })
         }
     }
+
+    @Test fun prootEnvironmentPreventsRootfsGluePollution() {
+        val env = LinuxProcessHost.prootEnvironment(File("/libs"), File("/tmp/proc"))
+        assertEquals("1", env["PROOT_DONT_POLLUTE_ROOTFS"])
+        assertEquals("1", env["PROOT_NO_SECCOMP"])
+        assertEquals("/libs/libphase_loader.so", env["PROOT_LOADER"])
+        assertEquals("/libs", env["LD_LIBRARY_PATH"])
+        assertEquals("/tmp/proc", env["TMPDIR"])
+        assertEquals("/tmp/proc", env["PROOT_TMP_DIR"])
+    }
 }

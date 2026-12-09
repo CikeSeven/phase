@@ -8,6 +8,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
+import 'package:phase/data/datasources/local/posix_directory_permissions.dart';
+import 'package:phase/data/datasources/local/ubuntu_filesystem.dart';
 import 'package:phase/data/models/workspace.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/tools/tool.dart';
@@ -363,6 +365,89 @@ void main() {
       expect((await repository.environment()).ready, isTrue);
       await expectPersistentFiles();
     },
+  );
+
+  test('uninstall and reinstall recover when rootfs contains 0000 PRoot mount placeholders', () async {
+    await installer().install(RunCancellation(), (_, _, _) {});
+    final rootfs = repository.filesystem.layout.rootfs;
+    final sdcard = await Directory('$rootfs/sdcard').create();
+    final storageLeaf = await Directory('$rootfs/storage/emulated/0')
+        .create(recursive: true);
+    expect(PosixDirectoryPermissions.setMode(sdcard.path, 0), isTrue);
+    expect(PosixDirectoryPermissions.setMode(storageLeaf.path, 0), isTrue);
+    addTearDown(() {
+      PosixDirectoryPermissions.grantOwnerRwx(sdcard.path);
+      PosixDirectoryPermissions.grantOwnerRwx(storageLeaf.path);
+    });
+
+    await installer().uninstall();
+    expect(
+      (await repository.environment()).phase,
+      EnvironmentPhase.notInstalled,
+    );
+    expect(await sdcard.exists(), isFalse);
+    expect(await Directory('$rootfs/storage').exists(), isFalse);
+    await expectPersistentFiles();
+
+    // 再次遗留 0000 占位目录，验证直接重装同样能清理并安装成功。
+    final sdcardAgain = await Directory('$rootfs/sdcard').create();
+    expect(PosixDirectoryPermissions.setMode(sdcardAgain.path, 0), isTrue);
+    addTearDown(
+      () => PosixDirectoryPermissions.grantOwnerRwx(sdcardAgain.path),
+    );
+
+    await installer().install(RunCancellation(), (_, _, _) {});
+    expect((await repository.environment()).ready, isTrue);
+    expect(await sdcardAgain.exists(), isFalse);
+    await expectPersistentFiles();
+  }, skip: !Platform.isLinux && !Platform.isMacOS && !Platform.isAndroid);
+
+  test(
+    'uninstall maps filesystem failure to uninstallFailed with user guidance',
+    () async {
+      await installer().install(RunCancellation(), (_, _, _) {});
+      final rootfs = repository.filesystem.layout.rootfs;
+      final blocked = await Directory('$rootfs/blocked').create();
+      expect(PosixDirectoryPermissions.setMode(blocked.path, 0), isTrue);
+      addTearDown(() => PosixDirectoryPermissions.grantOwnerRwx(blocked.path));
+
+      final failingRepo = WorkspaceRepository(
+        fixture.database,
+        fixture.directory,
+        filesystem: UbuntuFilesystem(
+          fixture.directory,
+          grantOwnerDirectoryRwx: (_) => false,
+        ),
+      );
+      final failingInstaller = LinuxInstaller(
+        failingRepo,
+        driver,
+        dio,
+        image: LinuxImage(
+          revision: 'fixture',
+          url: 'http://127.0.0.1:${server.port}/rootfs',
+          digest: sha256.convert(bytes).toString(),
+          downloadBytes: bytes.length,
+        ),
+        traceUrl: 'http://127.0.0.1:${server.port}/trace',
+      );
+
+      await expectLater(
+        failingInstaller.uninstall(),
+        throwsA(
+          isA<WorkspaceFailure>()
+              .having((e) => e.code, 'code', 'uninstallFailed')
+              .having(
+                (e) => e.userMessage,
+                'userMessage',
+                contains('环境文件删除失败'),
+              ),
+        ),
+      );
+      expect((await repository.environment()).phase, EnvironmentPhase.failed);
+      await expectPersistentFiles();
+    },
+    skip: !Platform.isLinux && !Platform.isMacOS && !Platform.isAndroid,
   );
 }
 

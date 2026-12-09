@@ -258,7 +258,10 @@ class LinuxInstaller {
     } finally {
       try {
         if (taskOwner == null || !committed) await driver.endTask(owner);
-        if (await staging.exists()) await staging.delete(recursive: true);
+        if (await FileSystemEntity.type(staging.path, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          await repository.filesystem.removeStagingDirectory(staging);
+        }
       } finally {
         await stops.cancel();
         repository.endEnvironmentChange();
@@ -341,6 +344,14 @@ class LinuxInstaller {
       await repository.saveEnvironment(const RuntimeEnvironment());
     } on FileSystemException {
       throw const WorkspaceFailure('uninstallFailed', '环境文件删除失败，请重试；会话和服务文件保留');
+    } on WorkspaceFailure catch (error) {
+      if (error.code == 'filesystem') {
+        throw const WorkspaceFailure(
+          'uninstallFailed',
+          '环境文件删除失败，请重试；会话和服务文件保留',
+        );
+      }
+      rethrow;
     } finally {
       repository.endEnvironmentChange();
     }
