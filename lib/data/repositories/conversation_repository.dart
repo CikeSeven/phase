@@ -1064,6 +1064,48 @@ class ConversationRepository {
     });
   }
 
+  /// 软打断发生在尚未产出任何可见内容前时，删除空流式占位消息并回退分支指针，
+  /// 避免对话列表与分支树留下空壳助手气泡。
+  Future<void> discardEmptyStreamingMessage({
+    required String messageId,
+    required String conversationId,
+    required String? previousMessageId,
+    String? runId,
+  }) {
+    return _guard('清理空流式消息失败', () async {
+      await _db.transaction(() async {
+        final existing = await (_db.select(
+          _db.messages,
+        )..where((t) => t.id.equals(messageId))).getSingleOrNull();
+        if (existing == null || existing.status != MessageStatus.streaming) {
+          return;
+        }
+        await (_db.delete(
+          _db.messages,
+        )..where((t) => t.id.equals(messageId))).go();
+        await (_db.update(_db.conversations)..where(
+              (t) =>
+                  t.id.equals(conversationId) &
+                  t.currentMessageId.equals(messageId),
+            ))
+            .write(
+              ConversationsCompanion(
+                currentMessageId: Value(previousMessageId),
+              ),
+            );
+        if (runId != null) {
+          await (_db.update(_db.agentRuns)..where(
+                (t) =>
+                    t.id.equals(runId) & t.currentMessageId.equals(messageId),
+              ))
+              .write(
+                AgentRunsCompanion(currentMessageId: Value(previousMessageId)),
+              );
+        }
+      });
+    });
+  }
+
   /// 响应收口与整轮调用原子保存；重启不依赖尚未派发调用的内存缓冲。
   Future<void> completeToolTurn({
     required String messageId,

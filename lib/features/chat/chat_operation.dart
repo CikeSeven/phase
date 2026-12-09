@@ -12,6 +12,7 @@ final class ChatOperation {
   String? _runId;
   String? _conversationId;
   RunStatus? _finishedRunStatus;
+  bool _operationCompleted = false;
   bool _cancelRequested = false;
   bool? _wasCancelledBeforeClose;
   Failure? _cleanupFailure;
@@ -21,6 +22,7 @@ final class ChatOperation {
   RunCancellation? get cancellation => _cancellation;
   bool get runFinished => _finishedRunStatus != null;
   bool get runCompleted => _finishedRunStatus == RunStatus.completed;
+  bool get operationCompleted => runCompleted || _operationCompleted;
   bool get isCancelled =>
       _cancelRequested || _cancellation?.isCancelled == true;
   bool get wasCancelled => _wasCancelledBeforeClose ?? isCancelled;
@@ -47,6 +49,9 @@ final class ChatOperation {
   }
 
   void markRunFinished(RunStatus status) => _finishedRunStatus = status;
+
+  /// 无 AgentRun 的操作（如手动整理上下文）正常结束时调用，便于收尾阶段区分成功与异常中断。
+  void markOperationCompleted() => _operationCompleted = true;
 
   void cancel() {
     _cancelRequested = true;

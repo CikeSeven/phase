@@ -10,7 +10,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../../data/models/chat_message.dart';
-import '../../data/models/command_task.dart';
 import '../../data/models/message_part.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_source.dart';
@@ -20,41 +19,7 @@ import 'live_thinking_window.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
 
-/// 判断指定（末条）助手消息是否仍有归属本轮、且完成后将自动续答的后台任务在等待中。
-///
-/// 满足任一即视为尚未完全结束：
-/// - 本消息内启动的后台任务仍在活跃执行（starting / running / stopping）且 `notifyOnCompletion == true`；
-/// - 本消息内启动的后台任务刚结束，处于 `TaskCompletionDelivery.pending` 正在排队调度续答。
-/// 若消息已失败/停止、会话已暂停自动续答或续答出错阻塞，则不再视为等待中。
-bool hasAwaitingBackgroundTasks({
-  required ChatMessage message,
-  required List<CommandTask> tasks,
-  bool completionsPaused = false,
-  bool hasCompletionError = false,
-}) {
-  if (completionsPaused || hasCompletionError) return false;
-  if (message.role != ChatRole.assistant) return false;
-  if (message.status == MessageStatus.failed ||
-      message.status == MessageStatus.cancelled) {
-    return false;
-  }
-  if (tasks.isEmpty) return false;
-  final toolIds = <String>{
-    for (final part in message.parts)
-      if (part is ToolCallPart) part.toolCallId,
-  };
-  if (toolIds.isEmpty) return false;
-  for (final task in tasks) {
-    if (task.conversationId != message.conversationId) continue;
-    final tcId = task.toolCallId;
-    if (tcId == null || !toolIds.contains(tcId)) continue;
-    if (task.notifyOnCompletion && task.status.active) return true;
-    if (task.completionDelivery == TaskCompletionDelivery.pending) {
-      return true;
-    }
-  }
-  return false;
-}
+export 'conversation_status.dart' show hasAwaitingBackgroundTasks;
 
 /// 滚动窗口默认保留的最近消息条数（规范允许 3–6，默认 5：最新 4 条展开预览，最旧第 5 条先收起为单行）。
 const int kDefaultChoreographyWindowSize = 5;

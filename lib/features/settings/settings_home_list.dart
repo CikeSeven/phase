@@ -13,6 +13,7 @@ import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/models/generating_send_mode.dart';
 import '../../data/models/media_generation.dart';
 import '../../data/models/model_routing.dart';
 import '../../data/models/permission_mode.dart';
@@ -35,6 +36,8 @@ import '../web_search/web_search_controller.dart';
 import '../workspace/workspace_controller.dart';
 import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
+import 'generating_send_mode_controller.dart';
+import 'generating_send_mode_sheet.dart';
 import 'input_text_animation_controller.dart';
 import 'model_routing_controller.dart';
 import 'theme_mode_controller.dart';
@@ -149,6 +152,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     final inputTextAnimationEnabled = ref.watch(
       inputTextAnimationControllerProvider,
     );
+    final generatingSendMode = ref.watch(generatingSendModeControllerProvider);
     final systemReducedMotion = AppMotion.reduce(context);
     final defaultPermissionMode = ref.watch(
       defaultPermissionModeControllerProvider,
@@ -447,6 +451,13 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               title: '外观',
               trailingText: themeModeLabel(themeMode),
               onTap: () => context.push('/settings/appearance'),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-generating-send-mode'),
+              icon: generatingSendModeIcon(generatingSendMode),
+              title: '生成中发送方式',
+              subtitle: generatingSendMode.shortLabel,
+              onTap: () => unawaited(showGeneratingSendModeSheet(context, ref)),
             ),
             QiaoyueSettingsRow(
               key: const ValueKey('settings-input-text-animation'),

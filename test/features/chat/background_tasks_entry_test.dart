@@ -9,6 +9,7 @@ import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/command_task.dart';
+import 'package:phase/data/models/generating_send_mode.dart';
 import 'package:phase/data/models/permission_mode.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/provider_profile.dart';
@@ -21,6 +22,7 @@ import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/chat_input_bar.dart';
 import 'package:phase/features/chat/context/context_preview.dart';
 import 'package:phase/features/chat/model_selection.dart';
+import 'package:phase/features/settings/generating_send_mode_controller.dart';
 import 'package:phase/features/settings/input_text_animation_controller.dart';
 import 'package:phase/features/tasks/command_task_controller.dart';
 import 'package:phase/features/tasks/task_output_buffer.dart';
@@ -28,6 +30,11 @@ import 'package:phase/features/tasks/task_output_buffer.dart';
 class _FixedInputTextAnimation extends InputTextAnimationController {
   @override
   bool build() => true;
+}
+
+class _FixedGeneratingSendMode extends GeneratingSendModeController {
+  @override
+  GeneratingSendMode build() => GeneratingSendMode.tapQueueLongPressSteer;
 }
 
 class _FixedModelSelection extends ModelSelection {
@@ -685,6 +692,9 @@ void main() {
           inputTextAnimationControllerProvider.overrideWith(
             _FixedInputTextAnimation.new,
           ),
+          generatingSendModeControllerProvider.overrideWith(
+            _FixedGeneratingSendMode.new,
+          ),
           modelSelectionProvider.overrideWith(
             () => _FixedModelSelection(selection),
           ),
@@ -829,6 +839,9 @@ void main() {
           contextPreviewProvider.overrideWith((_, _) async => null),
           inputTextAnimationControllerProvider.overrideWith(
             _FixedInputTextAnimation.new,
+          ),
+          generatingSendModeControllerProvider.overrideWith(
+            _FixedGeneratingSendMode.new,
           ),
           modelSelectionProvider.overrideWith(
             () => _FixedModelSelection(selection),

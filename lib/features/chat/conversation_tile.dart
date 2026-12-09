@@ -51,9 +51,9 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
         (active) => active.conversationId == conversation.id,
       ),
     );
-    final isRunning = ref.watch(
+    final phase = ref.watch(
       chatControllerProvider.select(
-        (state) => state.isConversationRunning(conversation.id),
+        (state) => state.conversationPhase(conversation.id),
       ),
     );
     final isCompleted = ref.watch(
@@ -61,11 +61,12 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
         (state) => state.isConversationCompleted(conversation.id),
       ),
     );
-    final semanticStatus = isRunning
-        ? '运行中'
-        : isCompleted
-        ? '已完成'
-        : null;
+    final isActive = phase.isActive;
+    final semanticStatus = switch (phase) {
+      ConversationActivityPhase.generating => '运行中',
+      ConversationActivityPhase.awaitingBackgroundTasks => '等待后台任务',
+      ConversationActivityPhase.idle => isCompleted ? '已完成' : null,
+    };
 
     final reduced = AppMotion.reduce(context);
     final compact = widget.compact;
@@ -79,7 +80,7 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
           switchOutCurve: AppMotion.criticalFastReverseCurve,
           transitionBuilder: (child, anim) =>
               ScaleTransition(scale: anim, child: child),
-          child: isRunning
+          child: isActive
               ? const QiaoyueLiveDiamondBadge(key: ValueKey('running'))
               : selected
               ? Container(
@@ -152,10 +153,10 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                           child: titleText,
                         ),
                       ),
-                      if (isRunning) ...[
+                      if (isActive) ...[
                         const SizedBox(width: 6),
                         Text(
-                          '运行中',
+                          phase.isGenerating ? '运行中' : '等待任务',
                           style: TextStyle(
                             fontSize: 11.5,
                             height: 16 / 11.5,
@@ -196,9 +197,9 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                             const SizedBox(height: 1),
                             Row(
                               children: [
-                                if (isRunning)
+                                if (isActive)
                                   Text(
-                                    '运行中',
+                                    phase.isGenerating ? '运行中' : '等待后台任务',
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       height: 16 / 11.5,
@@ -235,7 +236,7 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                       ),
                     ConversationActionMenu(
                       conversation: conversation,
-                      isRunning: isRunning,
+                      isRunning: phase.isGenerating,
                       compact: compact,
                       trigger: _menuTrigger,
                       onDeleted: widget.onDeleted,

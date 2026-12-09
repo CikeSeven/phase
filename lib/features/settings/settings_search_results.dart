@@ -12,6 +12,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../browser/browser_clear_data_sheet.dart';
 import '../chat/chat_providers.dart';
+import '../../../data/models/generating_send_mode.dart';
 import '../../../data/models/permission_mode.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
@@ -20,6 +21,8 @@ import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
 import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
+import 'generating_send_mode_controller.dart';
+import 'generating_send_mode_sheet.dart';
 import 'input_text_animation_controller.dart';
 
 /// 设置搜索态的结果区：跨全部设置项与动态配置项检索，支持同义词与茜色高亮。
@@ -71,6 +74,7 @@ class SettingsSearchResults extends ConsumerWidget {
     ['记忆', '长期记忆', '偏好', 'memory'],
     ['图像', '图片', '视频', '生图', '媒体', 'image', 'video'],
     ['动画', '动效', '文字动画', '输入框', '输入', '删除', '穿针', '剪线', 'animation', 'motion'],
+    ['发送', '生成中发送方式', '排队', '引导', '队列', '插队', '长按', '单击', 'queue', 'steer'],
     ['浏览器', '浏览数据', 'cookie', '缓存', '清理', '登录态', 'cache', 'browser'],
     ['关于', '版本', '许可', '开源'],
   ];
@@ -124,6 +128,7 @@ class SettingsSearchResults extends ConsumerWidget {
     final inputTextAnimationEnabled = ref.watch(
       inputTextAnimationControllerProvider,
     );
+    final generatingSendMode = ref.watch(generatingSendModeControllerProvider);
 
     final entries = <_SearchEntry>[
       for (final p in providers) ...[
@@ -335,6 +340,26 @@ class SettingsSearchResults extends ConsumerWidget {
         breadcrumb: '设置 › 通用',
         keywords: ['外观', '主题', '浅色', '深色', '跟随系统'],
         route: '/settings/appearance',
+      ),
+      _SearchEntry(
+        icon: generatingSendModeIcon(generatingSendMode),
+        title: '生成中发送方式',
+        breadcrumb: '设置 › 通用 · ${generatingSendMode.shortLabel}',
+        keywords: const [
+          '生成中发送方式',
+          '发送方式',
+          '发送按钮',
+          '排队',
+          '引导',
+          '队列',
+          '插队',
+          '长按',
+          '单击',
+          'queue',
+          'steer',
+          '通用',
+        ],
+        onTap: () => unawaited(showGeneratingSendModeSheet(context, ref)),
       ),
       _SearchEntry(
         icon: LucideIcons.textCursorInput,

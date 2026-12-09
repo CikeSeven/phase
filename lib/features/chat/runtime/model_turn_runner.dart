@@ -80,6 +80,7 @@ class ModelTurnRunnerFactory {
     required RunCancellation cancellation,
     required ChatRunObserver observe,
     required ExecutionController execution,
+    bool Function()? hasPendingSteering,
   }) => ModelTurnRunner(
     run: run,
     selection: selection,
@@ -87,6 +88,7 @@ class ModelTurnRunnerFactory {
     cancellation: cancellation,
     observe: observe,
     execution: execution,
+    hasPendingSteering: hasPendingSteering,
     conversations: conversations,
     runs: runs,
     requests: requests,
@@ -107,6 +109,7 @@ class ModelTurnRunner {
     required this._cancellation,
     required this._observe,
     required this._execution,
+    this._hasPendingSteering,
     required ConversationRepository conversations,
     required this._runs,
     required this._requests,
@@ -116,7 +119,11 @@ class ModelTurnRunner {
     required this._retryPolicy,
     required this._contexts,
   }) : _repository = conversations,
-       _credentials = credentials ?? ProviderCredentialResolver(keys);
+       _credentials = credentials ?? ProviderCredentialResolver(keys) {
+    unawaited(
+      _cancellation.whenCancelled.then((_) => _turnCancellation?.cancel()),
+    );
+  }
 
   AgentRun _run;
   final ChatModelSelection _selection;
@@ -130,6 +137,7 @@ class ModelTurnRunner {
   final RunCancellation _cancellation;
   final ChatRunObserver _observe;
   final ExecutionController _execution;
+  final bool Function()? _hasPendingSteering;
   final ConversationRepository _repository;
   final AgentRunRepository _runs;
   final ModelRequestRepository _requests;
@@ -157,6 +165,8 @@ class ModelTurnRunner {
   int _displayPartsRevision = 0;
   int _publishedPartsRevision = -1;
   bool _stoppedManually = false;
+  bool _steerInterrupted = false;
+  RunCancellation? _turnCancellation;
   List<MessagePart> _turnParts = const [];
   TokenUsage? _turnUsage;
   String? _requestId;
@@ -171,6 +181,9 @@ class ModelTurnRunner {
   int _logicalTurn = 0;
   Map<String, Attachment> _attachments = const {};
   bool get isCancelled => _cancellation.isCancelled;
+  bool get _isTurnStopped =>
+      isCancelled || _stoppedManually || _steerInterrupted;
+  RunCancellation get _activeCancellation => _turnCancellation ?? _cancellation;
   String? get tailId => _turnTailId;
 
   Future<ModelTurnResult> runTurn({
@@ -183,6 +196,15 @@ class ModelTurnRunner {
     _attachments = attachments;
     _turnFailure = null;
     _turnTailId = null;
+    _steerInterrupted = false;
+    final turnCancellation = RunCancellation();
+    _turnCancellation = turnCancellation;
+    if (isCancelled) {
+      turnCancellation.cancel();
+    } else if (_hasPendingSteering?.call() == true) {
+      _steerInterrupted = true;
+      turnCancellation.cancel();
+    }
     try {
       final turn = await _requestWithRetry(
         _selection,
@@ -191,14 +213,29 @@ class ModelTurnRunner {
       );
       return ModelTurnResult(turn, _turnFailure, _turnTailId);
     } finally {
+      if (identical(_turnCancellation, turnCancellation)) {
+        _turnCancellation = null;
+      }
+      _steerInterrupted = false;
       _observe(ChatRetryChanged(_run.id, _run.conversationId, null));
     }
+  }
+
+  /// 收到用户引导消息时软打断当前模型流或重试退避，保留整轮运行继续。
+  void interruptForSteer() {
+    if (isCancelled || _steerInterrupted) return;
+    _finishThinking();
+    _steerInterrupted = true;
+    _acceptingChunks = false;
+    _turnCancellation?.cancel();
+    _completeRequest();
   }
 
   void stop() {
     _finishThinking();
     _stoppedManually = true;
     _cancellation.cancel();
+    _turnCancellation?.cancel();
     _acceptingChunks = false;
     _completeRequest();
   }
@@ -221,7 +258,7 @@ class ModelTurnRunner {
     provider: provider,
     messages: messages,
     attachments: _attachments,
-    cancellation: _cancellation,
+    cancellation: _activeCancellation,
     force: force,
     onSummarizing: (value) =>
         _observe(ChatSummarizingChanged(_run.id, _run.conversationId, value)),
@@ -315,12 +352,11 @@ class ModelTurnRunner {
 
     try {
       try {
-        if (!isCancelled) {
+        if (!_isTurnStopped) {
           await _consume(provider, request);
           // 0 字节建连/首包前失败（网络切换/瞬时丢包）先静默 500ms 快速重连一次，
           // 复用当前助手消息不刷屏报错、不消耗常规重试配额。
-          if (!isCancelled &&
-              !_stoppedManually &&
+          if (!_isTurnStopped &&
               _liveParts.isEmpty &&
               _streamError != null &&
               _streamError!.cause is ZeroByteConnectCause &&
@@ -339,10 +375,10 @@ class ModelTurnRunner {
             );
             await waitForModelRetry(
               _silentFastRetryDelay,
-              _cancellation,
+              _activeCancellation,
               wakeSignal: _execution.resumeWakeStream(),
             );
-            if (!isCancelled && !_stoppedManually) {
+            if (!_isTurnStopped) {
               await _consume(provider, request, countAttempt: false);
             }
           }
@@ -367,7 +403,7 @@ class ModelTurnRunner {
       final failure =
           _streamError ??
           (!_responseComplete &&
-                  !isCancelled &&
+                  !_isTurnStopped &&
                   (parts.isNotEmpty || toolCalls.isNotEmpty)
               ? const ProviderError(
                   ProviderErrorCategory.incompleteResponse,
@@ -397,6 +433,60 @@ class ModelTurnRunner {
           parts: _turnParts,
           toolCalls: const [],
           cancelled: true,
+        );
+      }
+
+      if (_steerInterrupted) {
+        // 软打断引导：已有可见输出保留为 cancelled；尚未吐出任何内容则移除空占位并回退分支指针。
+        final cancelledParts = _incompletePartsFromLive(
+          _liveParts,
+          IncompleteToolCallReason.cancelled,
+        );
+        final hasVisible = cancelledParts.any(
+          (part) => switch (part) {
+            TextPart(:final text) => text.isNotEmpty,
+            ReasoningPart(:final publicText) => publicText.isNotEmpty,
+            ImagePart() ||
+            DocumentPart() ||
+            ToolCallPart() ||
+            ToolResultPart() ||
+            IncompleteToolCallPart() => true,
+            ProviderPart() || RuntimeContextPart() => false,
+          },
+        );
+        _turnFailure = null;
+        if (hasVisible) {
+          _turnParts = cancelledParts;
+          await _settleAttempt(ModelRequestStatus.cancelled, () async {
+            await repository.updateMessage(
+              messageId: assistantMessage.id,
+              parts: cancelledParts,
+              status: MessageStatus.cancelled,
+              thinkingDurationMs: _turnThinkingDurationMs,
+            );
+          });
+          return StreamedTurn(
+            messageId: assistantMessage.id,
+            parts: _turnParts,
+            toolCalls: const [],
+            steered: true,
+          );
+        }
+        _turnParts = const [];
+        await _settleAttempt(ModelRequestStatus.cancelled, () async {
+          await repository.discardEmptyStreamingMessage(
+            messageId: assistantMessage.id,
+            conversationId: run.conversationId,
+            previousMessageId: parentId,
+            runId: run.id,
+          );
+        }, tailId: parentId);
+        _turnTailId = parentId;
+        return StreamedTurn(
+          messageId: parentId ?? '',
+          parts: const [],
+          toolCalls: const [],
+          steered: true,
         );
       }
 
@@ -593,6 +683,15 @@ class ModelTurnRunner {
             cancelled: true,
           );
         }
+        if (_steerInterrupted) {
+          _turnTailId = parentId;
+          return StreamedTurn(
+            messageId: parentId ?? '',
+            parts: const [],
+            toolCalls: const [],
+            steered: true,
+          );
+        }
         final message = ChatMessage(
           id: generateId(),
           conversationId: _run.conversationId,
@@ -619,6 +718,15 @@ class ModelTurnRunner {
           parts: const [],
           toolCalls: const [],
           cancelled: true,
+        );
+      }
+      if (_steerInterrupted) {
+        _turnTailId = parentId;
+        return StreamedTurn(
+          messageId: parentId ?? '',
+          parts: const [],
+          toolCalls: const [],
+          steered: true,
         );
       }
       var request =
@@ -655,7 +763,7 @@ class ModelTurnRunner {
           inputMeasurement: context.measurement,
           credentials: credentials,
         );
-        if (isCancelled || turn.cancelled) return turn;
+        if (isCancelled || turn.cancelled || turn.steered) return turn;
         final error = _streamError;
         if (error == null) return turn;
         attemptParentId = _turnTailId ?? turn.messageId;
@@ -678,7 +786,17 @@ class ModelTurnRunner {
             return turn;
           }
           if (isCancelled ||
+              _steerInterrupted ||
               context.measurement?.generation == previousGeneration) {
+            if (_steerInterrupted && !isCancelled) {
+              _turnFailure = null;
+              return StreamedTurn(
+                messageId: attemptParentId,
+                parts: const [],
+                toolCalls: const [],
+                steered: true,
+              );
+            }
             return turn;
           }
           request = context.preparedRequest!;
@@ -782,8 +900,21 @@ class ModelTurnRunner {
                 error.category == ProviderErrorCategory.incompleteResponse
             ? _execution.resumeWakeStream()
             : null;
-        await waitForModelRetry(delay, _cancellation, wakeSignal: wakeSignal);
+        await waitForModelRetry(
+          delay,
+          _activeCancellation,
+          wakeSignal: wakeSignal,
+        );
         if (isCancelled) return turn;
+        if (_steerInterrupted) {
+          _turnFailure = null;
+          return StreamedTurn(
+            messageId: attemptParentId,
+            parts: const [],
+            toolCalls: const [],
+            steered: true,
+          );
+        }
         _observe(
           ChatRetryChanged(
             _run.id,
@@ -818,7 +949,7 @@ class ModelTurnRunner {
     ChatRequest request, {
     bool countAttempt = true,
   }) async {
-    if (isCancelled) return;
+    if (_isTurnStopped) return;
     if (countAttempt) {
       await _requests.start(
         _requestId!,
@@ -826,7 +957,7 @@ class ModelTurnRunner {
           await _runs.countModelAttempt(_run.id);
         },
       );
-      if (isCancelled) {
+      if (_isTurnStopped) {
         await _requests.cancelBeforeStart(_requestId!, undoAttempt: true);
         return;
       }
@@ -871,7 +1002,7 @@ class ModelTurnRunner {
       try {
         await subscription?.cancel();
       } catch (error) {
-        if (!isCancelled && !_responseComplete) {
+        if (!_isTurnStopped && !_responseComplete) {
           _streamError ??= mapProviderException(error);
         }
         AppLogger.warning('模型流清理失败');

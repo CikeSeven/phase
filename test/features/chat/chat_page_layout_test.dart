@@ -222,6 +222,35 @@ class _MemoryConversations implements ConversationRepository {
   @override
   WorkspaceRepository get workspaces => throw UnimplementedError('布局测试不涉及工作区');
   @override
+  Future<void> discardEmptyStreamingMessage({
+    required String messageId,
+    required String conversationId,
+    required String? previousMessageId,
+    String? runId,
+  }) async {
+    messages[conversationId]?.removeWhere((item) => item.id == messageId);
+    final idx = items.indexWhere((c) => c.id == conversationId);
+    if (idx >= 0 && items[idx].currentMessageId == messageId) {
+      final old = items[idx];
+      items[idx] = Conversation(
+        id: old.id,
+        title: old.title,
+        assistantId: old.assistantId,
+        workspaceId: old.workspaceId,
+        workingDirectory: old.workingDirectory,
+        projectId: old.projectId,
+        currentMessageId: previousMessageId,
+        modelSelectionOverride: old.modelSelectionOverride,
+        pinned: old.pinned,
+        permissions: old.permissions,
+        createdAt: old.createdAt,
+        updatedAt: old.updatedAt,
+      );
+    }
+    _changes.add(null);
+  }
+
+  @override
   Future<void> completeToolTurn({
     required String messageId,
     required String runId,
@@ -1707,8 +1736,10 @@ void main() {
     expect(find.text('答案', findRichText: true), findsOneWidget);
     expect(find.textContaining('已思考'), findsOneWidget);
     expect(find.text('推演过程'), findsNothing);
+    // 生成中输入草稿时，单按钮切换为排队/引导模式；停止运行后仍保留草稿与已收双通道内容。
+    expect(find.byTooltip('加入队列（长按引导发送）'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('停止生成'));
+    harness.container.read(chatControllerProvider.notifier).stop();
     await tester.pumpAndSettle();
     // 取消现在先等待订阅释放，再保存终态；动画结束不等于异步 IO 已收尾。
     await tester.runAsync(() async {

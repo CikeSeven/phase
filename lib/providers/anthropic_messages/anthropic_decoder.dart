@@ -74,10 +74,17 @@ Future<Map<String, dynamic>> buildAnthropicPayload(
 
     final blocks = await _anthropicBlocks(message, attachments);
     if (blocks.isNotEmpty) {
-      messages.add({
-        'role': message.role == ChatRole.assistant ? 'assistant' : 'user',
-        'content': blocks,
-      });
+      final role = message.role == ChatRole.assistant ? 'assistant' : 'user';
+      // 工具结果后紧跟引导用户消息，或连续多条 user/runtimeContext 消息时，
+      // 合并进同一条 role='user' 消息（保持 tool_result 在前、正文/图片在后），
+      // 满足严格端点的交替角色约束。
+      if (role == 'user' &&
+          messages.isNotEmpty &&
+          messages.last['role'] == 'user') {
+        (messages.last['content'] as List).addAll(blocks);
+      } else {
+        messages.add({'role': role, 'content': blocks});
+      }
     }
     index++;
   }

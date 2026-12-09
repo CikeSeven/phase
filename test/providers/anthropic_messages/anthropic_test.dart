@@ -272,6 +272,71 @@ void main() {
       });
     });
 
+    test('工具结果后紧跟引导用户消息时合并进同一条 user 消息，保持 tool_result 在前', () async {
+      final payload = await buildAnthropicPayload(
+        request(
+          messages: const [
+            ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('先查天气')]),
+            ResolvedMessage(
+              role: ChatRole.assistant,
+              parts: [
+                ResolvedToolCall(
+                  callId: 'toolu_1',
+                  toolName: 'get_weather',
+                  arguments: {'city': '北京'},
+                ),
+              ],
+            ),
+            ResolvedMessage(
+              role: ChatRole.tool,
+              parts: [ResolvedToolResult(callId: 'toolu_1', content: '晴')],
+            ),
+            ResolvedMessage(
+              role: ChatRole.user,
+              parts: [ResolvedText('改查上海吧')],
+            ),
+          ],
+        ),
+      );
+      final messages = (payload['messages'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(messages, hasLength(3));
+      expect(messages[2], {
+        'role': 'user',
+        'content': [
+          {'type': 'tool_result', 'tool_use_id': 'toolu_1', 'content': '晴'},
+          {
+            'type': 'text',
+            'text': '改查上海吧',
+            'cache_control': {'type': 'ephemeral'},
+          },
+        ],
+      });
+    });
+
+    test('连续两条用户消息合并为单条 role=user 消息', () async {
+      final payload = await buildAnthropicPayload(
+        request(
+          messages: const [
+            ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('第一条')]),
+            ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('补充引导')]),
+          ],
+        ),
+      );
+      final messages = (payload['messages'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(messages, hasLength(1));
+      expect(messages.single['role'], 'user');
+      expect(messages.single['content'], [
+        {'type': 'text', 'text': '第一条'},
+        {
+          'type': 'text',
+          'text': '补充引导',
+          'cache_control': {'type': 'ephemeral'},
+        },
+      ]);
+    });
+
     test('缺签名的思考块降级成正文，加密内容按 redacted_thinking 回传', () async {
       final payload = await buildAnthropicPayload(
         request(

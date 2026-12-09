@@ -208,7 +208,7 @@ final class WorkspaceActionsProvider
   }
 }
 
-String _$workspaceActionsHash() => r'269ec355c5c0e6e7580a2adaacf605aa5f8a4ad1';
+String _$workspaceActionsHash() => r'45c91f886e268e3cf0be7f9c83192cf31fd0062d';
 
 abstract class _$WorkspaceActions extends $Notifier<AsyncValue<void>> {
   AsyncValue<void> build();

@@ -46,7 +46,7 @@ final class SkillRepositoryProvider
   }
 }
 
-String _$skillRepositoryHash() => r'49f2baf00805a9216b9dc9e5702fcabb443fc5f9';
+String _$skillRepositoryHash() => r'33eb75ff69cc582d2a9bf49e9547e281de5bc217';
 
 @ProviderFor(skillInstallations)
 final skillInstallationsProvider = SkillInstallationsProvider._();

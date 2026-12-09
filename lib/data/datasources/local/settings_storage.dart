@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
 import '../../models/execution_scope.dart';
+import '../../models/generating_send_mode.dart';
 import '../../models/command_channel.dart';
 import '../../models/mcp_server_profile.dart';
 import '../../models/permission_mode.dart';
@@ -315,6 +316,24 @@ class SettingsStorage {
       rethrow;
     } on Object {
       throw const StorageFailure('输入框文字动画设置保存失败');
+    }
+  }
+
+  static const _generatingSendModeKey = 'generating_send_mode_v1';
+
+  /// 消息生成期间单击/长按发送按钮的模式；默认单击排队、长按引导。
+  GeneratingSendMode readGeneratingSendMode() =>
+      generatingSendModeFromName(_prefs.getString(_generatingSendModeKey));
+
+  Future<void> writeGeneratingSendMode(GeneratingSendMode mode) async {
+    try {
+      if (!await _prefs.setString(_generatingSendModeKey, mode.name)) {
+        throw const StorageFailure('生成中发送方式保存失败');
+      }
+    } on Failure {
+      rethrow;
+    } on Object {
+      throw const StorageFailure('生成中发送方式保存失败');
     }
   }
 

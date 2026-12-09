@@ -473,6 +473,46 @@ class ExecutionController extends _$ExecutionController {
     return true;
   }
 
+  /// 收到用户引导消息时，仅解除该运行正在等待的用户确认、提问、人工接管或凭据输入，
+  /// 不把运行标记为停止，使循环得以跳过阻塞并立即响应新引导。
+  bool interruptPendingUserInteraction(String runId) {
+    if (!state.activeRunIds.contains(runId) || _stoppedRuns.contains(runId)) {
+      return false;
+    }
+    var interrupted = false;
+    if (state.userAction?.runId == runId) {
+      _completeContinue(false);
+      interrupted = true;
+    }
+    if (state.secretInput?.runId == runId) {
+      _resolveSecretInput(const McpSecretInputResult.cancelled());
+      interrupted = true;
+    }
+    if (_questionCompleters.values.any((item) => item.request.runId == runId)) {
+      _cancelQuestionsForRun(runId);
+      interrupted = true;
+    }
+    if (state.confirmation?.record.runId == runId) {
+      _resolveActiveConfirmation(ToolDecision.rejected);
+      interrupted = true;
+    }
+    final matchingQueued = _confirmationQueue
+        .where((entry) => entry.request.record.runId == runId)
+        .toList();
+    if (matchingQueued.isNotEmpty) {
+      for (final queued in matchingQueued) {
+        if (!queued.result.isCompleted) {
+          queued.result.complete(ToolDecision.rejected);
+        }
+      }
+      _confirmationQueue.removeWhere(
+        (entry) => entry.request.record.runId == runId,
+      );
+      interrupted = true;
+    }
+    return interrupted;
+  }
+
   void stopRun(String runId) {
     if (!state.activeRunIds.contains(runId) || !_stoppedRuns.add(runId)) {
       return;

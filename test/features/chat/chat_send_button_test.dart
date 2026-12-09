@@ -8,6 +8,7 @@ import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
+import 'package:phase/data/models/generating_send_mode.dart';
 import 'package:phase/features/chat/chat_send_button.dart';
 
 void main() {
@@ -245,6 +246,108 @@ void main() {
     await tester.tap(find.byType(ChatSendButton));
     await tester.pumpAndSettle();
     expect(calls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('生成中保持单按钮：空输入显示停止，非空按单击/长按分别触发排队与引导模式', (tester) async {
+    var tapCount = 0;
+    var longPressCount = 0;
+    var hasContent = false;
+    var tapAction = GeneratingSendAction.queue;
+    late StateSetter update;
+
+    await _pump(
+      tester,
+      child: StatefulBuilder(
+        builder: (context, setState) {
+          update = setState;
+          return ChatSendButton(
+            isGenerating: true,
+            hasContent: hasContent,
+            generatingTapAction: tapAction,
+            onPressed: () => tapCount++,
+            onLongPress: hasContent ? () => longPressCount++ : null,
+          );
+        },
+      ),
+    );
+
+    // 生成中且空输入：显示停止方块，长按不触发发送。
+    expect(find.byTooltip('停止生成'), findsOneWidget);
+    expect(find.byKey(const ValueKey(true)), findsOneWidget);
+    await tester.longPress(find.byType(ChatSendButton));
+    await tester.pumpAndSettle();
+    expect(longPressCount, 0);
+
+    // 生成中且输入非空（默认单击排队、长按引导）：切回排队图标并分别触发。
+    update(() => hasContent = true);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('加入队列（长按引导发送）'), findsOneWidget);
+    expect(find.byIcon(LucideIcons.listPlus), findsOneWidget);
+
+    await tester.tap(find.byType(ChatSendButton));
+    await tester.pumpAndSettle();
+    expect(tapCount, 1);
+    expect(longPressCount, 0);
+
+    await tester.longPress(find.byType(ChatSendButton));
+    await tester.pumpAndSettle();
+    expect(tapCount, 1);
+    expect(longPressCount, 1);
+
+    // 切换为「单击引导、长按排队」后图标与提示同步切换。
+    update(() => tapAction = GeneratingSendAction.steer);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('引导发送（长按加入队列）'), findsOneWidget);
+    expect(find.byIcon(LucideIcons.cornerUpRight), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('等待后台任务态延续排队模式：空输入不显示停止方块，非空单击/长按分别触发排队与立即发送', (tester) async {
+    var tapCount = 0;
+    var longPressCount = 0;
+    var hasContent = false;
+    var tapAction = GeneratingSendAction.queue;
+    late StateSetter update;
+
+    await _pump(
+      tester,
+      child: StatefulBuilder(
+        builder: (context, setState) {
+          update = setState;
+          return ChatSendButton(
+            isGenerating: false,
+            awaitingBackgroundTasks: true,
+            hasContent: hasContent,
+            generatingTapAction: tapAction,
+            onPressed: hasContent ? () => tapCount++ : null,
+            onLongPress: hasContent ? () => longPressCount++ : null,
+          );
+        },
+      ),
+    );
+
+    // 空输入时不误显停止方块，展示禁用态排队图标。
+    expect(find.byTooltip('停止生成'), findsNothing);
+    expect(find.byTooltip('加入队列（长按立即发送）'), findsOneWidget);
+    expect(find.byIcon(LucideIcons.listPlus), findsOneWidget);
+
+    update(() => hasContent = true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ChatSendButton));
+    await tester.pumpAndSettle();
+    expect(tapCount, 1);
+    expect(longPressCount, 0);
+
+    await tester.longPress(find.byType(ChatSendButton));
+    await tester.pumpAndSettle();
+    expect(tapCount, 1);
+    expect(longPressCount, 1);
+
+    update(() => tapAction = GeneratingSendAction.steer);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('立即发送（长按加入队列）'), findsOneWidget);
+    expect(find.byIcon(LucideIcons.cornerUpRight), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

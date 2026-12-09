@@ -30,6 +30,7 @@ class StreamedTurn {
     required this.parts,
     required this.toolCalls,
     this.cancelled = false,
+    this.steered = false,
     this.failed = false,
     this.finishReason,
   });
@@ -46,6 +47,9 @@ class StreamedTurn {
 
   /// 本轮被用户停止。
   final bool cancelled;
+
+  /// 本轮因用户发送引导消息而软打断，循环继续进入下一轮注入引导。
+  final bool steered;
 
   /// 本轮以错误结束（模型或存储），不再进入工具调度。
   final bool failed;
@@ -108,13 +112,27 @@ enum AgentFinishReason { completed, cancelled, turnLimit }
 ///
 /// 聊天（无工具）与工具任务走同一条循环，每次运行有独立状态。
 class AgentLoop {
-  AgentLoop(this._host, {this.maxTurns, this.continueAfterAnswer});
+  AgentLoop(
+    this._host, {
+    this.maxTurns,
+    this.continueAfterAnswer,
+    this.hasPendingSteering,
+    this.skipTool,
+  });
 
   final AgentLoopHost _host;
 
   /// 本次驱动剩余的轮次；null 不限轮次，非正数表示已耗尽。
   final int? maxTurns;
   final Future<bool> Function()? continueAfterAnswer;
+
+  /// 非消费式嗅探：是否有待注入的用户引导消息。
+  final bool Function()? hasPendingSteering;
+
+  /// 收到引导消息后，跳过当前批次尚未执行的工具并补齐闭合结果记录。
+  final Future<void> Function(ToolCall call, StreamedTurn turn)? skipTool;
+
+  bool get _hasSteering => hasPendingSteering?.call() ?? false;
 
   Future<void> run() async {
     var turns = 0;
@@ -124,10 +142,21 @@ class AgentLoop {
       if (_host.isCancelled || turn.cancelled) {
         return _host.finish(AgentFinishReason.cancelled);
       }
+      if (turn.steered) {
+        // 软打断后立即进入下一轮消费引导消息，不消耗本次轮次上限。
+        turns = 0;
+        await _host.finishTurn(turn);
+        continue;
+      }
       if (turn.failed) {
         return _host.finish(turn.finishReason ?? AgentFinishReason.completed);
       }
       if (turn.toolCalls.isEmpty) {
+        if (_hasSteering) {
+          turns = 0;
+          await _host.finishTurn(turn);
+          continue;
+        }
         if (await continueAfterAnswer?.call() ?? false) {
           await _host.finishTurn(turn);
           continue;
@@ -136,12 +165,25 @@ class AgentLoop {
       }
 
       var finishAfterTools = false;
-      // 一轮多个调用按顺序串行执行，结果按原调用配对回填。
-      for (final call in turn.toolCalls) {
+      var steeredMidBatch = false;
+      // 一轮多个调用按顺序串行执行，结果按原调用配对回填；
+      // 收到引导消息时等当前工具完成后跳过剩余工具并补齐取消回执。
+      for (var index = 0; index < turn.toolCalls.length; index++) {
         if (_host.isCancelled) {
           return _host.finish(AgentFinishReason.cancelled);
         }
-        final result = await _host.executeTool(call, turn);
+        if (_hasSteering && skipTool != null) {
+          steeredMidBatch = true;
+          for (var rest = index; rest < turn.toolCalls.length; rest++) {
+            if (_host.isCancelled) {
+              return _host.finish(AgentFinishReason.cancelled);
+            }
+            await skipTool!(turn.toolCalls[rest], turn);
+          }
+          finishAfterTools = false;
+          break;
+        }
+        final result = await _host.executeTool(turn.toolCalls[index], turn);
         finishAfterTools |= result.finishRun && !result.isError;
       }
 
@@ -149,6 +191,10 @@ class AgentLoop {
         return _host.finish(AgentFinishReason.cancelled);
       }
       await _host.finishTurn(turn);
+      if (steeredMidBatch || _hasSteering) {
+        turns = 0;
+        continue;
+      }
       if (finishAfterTools) {
         return _host.finish(
           _host.isCancelled

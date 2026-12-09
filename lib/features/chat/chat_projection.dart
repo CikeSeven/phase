@@ -1,10 +1,9 @@
-import 'dart:convert';
-
 import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
 import '../../data/repositories/conversation_repository.dart';
 import 'chat_retry_message.dart';
 import 'chat_state.dart';
+import 'conversation_status.dart';
 
 /// 当前分支的展示投影；同一次运行及没有新用户输入的后台续答共用回答区。
 ///
@@ -24,28 +23,7 @@ List<ChatMessage> visibleMessages(ConversationThread thread, ChatState state) {
   // 助手消息会把它的工具卡片抹掉。
   final streaming = state.isGenerating && state.streamingParts.isNotEmpty;
   final tail = thread.branch.length - 1;
-  final hiddenRetryMessages = <String>{};
-  for (var index = 0; index < tail; index++) {
-    final notice = thread.branch[index];
-    final next = thread.branch[index + 1];
-    if (notice.role != ChatRole.system ||
-        notice.status != MessageStatus.failed ||
-        notice.runId == null ||
-        next.role != ChatRole.assistant ||
-        next.parentId != notice.id ||
-        next.runId != notice.runId) {
-      continue;
-    }
-    hiddenRetryMessages.add(notice.id);
-    if (index > 0) {
-      final failed = thread.branch[index - 1];
-      if (failed.id == notice.parentId &&
-          failed.role == ChatRole.assistant &&
-          failed.status == MessageStatus.failed) {
-        hiddenRetryMessages.add(failed.id);
-      }
-    }
-  }
+  final hiddenRetryMessages = resolveHiddenRetryMessageIds(thread.branch);
   final visible = <ChatMessage>[];
   for (var index = 0; index <= tail; index++) {
     final message = thread.branch[index];
@@ -89,7 +67,10 @@ List<ChatMessage> visibleMessages(ConversationThread thread, ChatState state) {
           : message,
     );
   }
-  final messages = _mergeAnswerRuns(visible, _answerGroups(thread.branch));
+  final messages = _mergeAnswerRuns(
+    visible,
+    resolveAnswerGroups(thread.branch),
+  );
   final retry = state.retry;
   if (retry != null &&
       state.isGenerating &&
@@ -106,136 +87,6 @@ List<ChatMessage> visibleMessages(ConversationThread thread, ChatState state) {
     );
   }
   return messages;
-}
-
-/// 完成通知只延续其任务来源的回答区，新用户输入或其他回答区会截断归组。
-Map<String, String> _answerGroups(List<ChatMessage> messages) {
-  final groups = <String, String>{};
-  final runGroups = <String, String>{};
-  final taskOrigins = <String, ({String group, String? userMessageId})>{};
-  String? userMessageId;
-  String? previousGroup;
-  for (final message in messages) {
-    if (message.role == ChatRole.user) {
-      userMessageId = message.id;
-      previousGroup = null;
-    }
-    final runId = message.runId;
-    if (runId != null && message.role == ChatRole.system) {
-      final continuationGroup = previousGroup;
-      final taskIds = _completedTaskIds(message);
-      if (taskIds != null) {
-        final continuesAnswer =
-            continuationGroup != null &&
-            (runGroups[runId] == null ||
-                runGroups[runId] == continuationGroup) &&
-            taskIds.isNotEmpty &&
-            taskIds.every((id) {
-              final origin = taskOrigins[id];
-              return origin != null &&
-                  origin.group == continuationGroup &&
-                  origin.userMessageId == userMessageId;
-            });
-        runGroups[runId] = continuesAnswer ? continuationGroup : message.id;
-      }
-    }
-    if (message.role == ChatRole.tool) {
-      if (runId != null) {
-        final taskId = _startedTaskId(message);
-        if (taskId != null) {
-          taskOrigins.putIfAbsent(
-            taskId,
-            () => (
-              group: runGroups[runId] ?? runId,
-              userMessageId: userMessageId,
-            ),
-          );
-        }
-      }
-      continue;
-    }
-    if (message.role == ChatRole.system && !message.hasVisibleContent) {
-      continue;
-    }
-    previousGroup = message.role == ChatRole.assistant
-        ? runGroups[runId] ?? runId
-        : null;
-    if (message.role == ChatRole.assistant && previousGroup != null) {
-      groups[message.id] = previousGroup;
-    }
-  }
-  return groups;
-}
-
-String? _startedTaskId(ChatMessage message) {
-  var hasToolResult = false;
-  for (final part in message.parts) {
-    if (part is ToolResultPart) {
-      hasToolResult = true;
-      break;
-    }
-  }
-  if (!hasToolResult) return null;
-  String? singleText;
-  StringBuffer? buffer;
-  var hasBackground = false;
-  for (final part in message.parts) {
-    if (part is! TextPart || part.text.isEmpty) continue;
-    if (part.text.contains('"background"')) hasBackground = true;
-    if (singleText == null && buffer == null) {
-      singleText = part.text;
-    } else {
-      buffer ??= StringBuffer(singleText!);
-      buffer.write(part.text);
-    }
-  }
-  final text = buffer?.toString() ?? singleText;
-  if (text == null || (!hasBackground && !text.contains('"background"'))) {
-    return null;
-  }
-  try {
-    if (jsonDecode(text) case {
-      'taskId': final String taskId,
-      'background': bool(),
-    }) {
-      return taskId;
-    }
-  } on FormatException {
-    // 非结构化或不完整的结果不提供任务归组依据。
-  }
-  return null;
-}
-
-List<String>? _completedTaskIds(ChatMessage message) {
-  final part = message.parts
-      .whereType<RuntimeContextPart>()
-      .where((part) => part.section == 'task_completion')
-      .firstOrNull;
-  if (part == null) return null;
-  const prefix = '<phase_runtime_context section="task_completion">\n';
-  const suffix = '\n</phase_runtime_context>';
-  if (!part.text.startsWith(prefix) || !part.text.endsWith(suffix)) {
-    return const [];
-  }
-  try {
-    final decoded = jsonDecode(
-      part.text.substring(prefix.length, part.text.length - suffix.length),
-    );
-    if (decoded case {'tasks': final List tasks}) {
-      final ids = <String>[];
-      for (final task in tasks) {
-        if (task case {'taskId': final String id}) {
-          ids.add(id);
-        } else {
-          return const [];
-        }
-      }
-      return ids;
-    }
-  } on FormatException {
-    // 无法识别的历史通知保持独立展示。
-  }
-  return const [];
 }
 
 /// 合并工具轮之前，把仅含一个公开思考块的消息总耗时归还给该块。
@@ -449,28 +300,7 @@ class ChatProjectionCache {
 
     final branch = thread.branch;
     final tail = branch.length - 1;
-    final hiddenRetryMessages = <String>{};
-    for (var index = 0; index < tail; index++) {
-      final notice = branch[index];
-      final next = branch[index + 1];
-      if (notice.role != ChatRole.system ||
-          notice.status != MessageStatus.failed ||
-          notice.runId == null ||
-          next.role != ChatRole.assistant ||
-          next.parentId != notice.id ||
-          next.runId != notice.runId) {
-        continue;
-      }
-      hiddenRetryMessages.add(notice.id);
-      if (index > 0) {
-        final failed = branch[index - 1];
-        if (failed.id == notice.parentId &&
-            failed.role == ChatRole.assistant &&
-            failed.status == MessageStatus.failed) {
-          hiddenRetryMessages.add(failed.id);
-        }
-      }
-    }
+    final hiddenRetryMessages = resolveHiddenRetryMessageIds(branch);
 
     final visible = <ChatMessage>[];
     for (var index = 0; index <= tail; index++) {
@@ -503,7 +333,7 @@ class ChatProjectionCache {
       }
     }
 
-    final groups = _answerGroups(branch);
+    final groups = resolveAnswerGroups(branch);
     final merged = <ChatMessage>[];
     final nextCache = <String, _CachedMergedRun>{};
 

@@ -37,11 +37,13 @@ import '../tools/tool.dart';
 import '../tasks/command_task_controller.dart';
 import 'active_conversation.dart';
 import 'chat_jump_target.dart';
+import 'chat_message_queue.dart';
 import 'chat_operation.dart';
 import 'chat_providers.dart';
 import 'chat_state.dart';
 import 'context/context_configuration.dart';
 import 'conversation_providers.dart';
+import 'conversation_status.dart';
 import 'message_branch_tree.dart';
 import 'model_selection.dart';
 import 'runtime/chat_run_driver.dart';
@@ -50,10 +52,12 @@ import 'runtime/chat_run_update.dart';
 
 export 'active_conversation.dart';
 export 'chat_jump_target.dart';
+export 'chat_message_queue.dart';
 export 'chat_state.dart';
 export 'chat_projection.dart';
 export 'chat_providers.dart';
 export 'conversation_providers.dart';
+export 'conversation_status.dart';
 export 'message_branch_tree.dart';
 
 part 'chat_controller.g.dart';
@@ -87,17 +91,25 @@ class ChatController extends _$ChatController {
   int _viewRevision = 0;
   bool _taskContinuationsInitialized = false;
   final _completionTimers = <String, Timer>{};
+  final _queueDrainTimers = <String, Timer>{};
+  final _messageQueues = ChatMessageQueueStore();
   final _blockedCompletions = <String>{};
   final _pausedCompletions = <String>{};
   final _preferredBranchLeaves = <String, String>{};
+  final _tailAnswerToolCallIds = <String, Set<String>>{};
+  final _tailRefreshInFlight = <String>{};
   bool _busyFor(String? conversationId) =>
       conversationId != null &&
       _conversationOperations.containsKey(conversationId);
 
   @override
   ChatState build() {
+    ref.listen(commandTaskControllerProvider, _onCommandTasksChanged);
     ref.onDispose(() {
       for (final timer in _completionTimers.values) {
+        timer.cancel();
+      }
+      for (final timer in _queueDrainTimers.values) {
         timer.cancel();
       }
       for (final cancellation in _titleCancellations) {
@@ -312,10 +324,18 @@ class ChatController extends _$ChatController {
       } else {
         active.open(conversationId, projectId: thread.conversation.projectId);
       }
+      _setTailAnswerToolCallIds(
+        conversationId,
+        resolveAwaitingTailToolCallIds(thread.branch),
+      );
+      final awaitingIds = _computeAwaitingBackgroundTaskConversationIds();
       state = state
           .clearCompleted(conversationId)
           .selectConversation(conversationId)
-          .copyWith(attachments: attachments);
+          .copyWith(
+            attachments: attachments,
+            awaitingBackgroundTaskConversationIds: awaitingIds,
+          );
       // ModelSelection 已通过 ref.watch(activeConversationProvider) 响应会话切换，
       // 无需额外 invalidate 触发二次加载态闪烁与整页重绘。
     } finally {
@@ -501,10 +521,11 @@ class ChatController extends _$ChatController {
 
   void _releaseOperation(ChatOperation operation) {
     final wasCancelled = operation.wasCancelled;
+    final completed = operation.operationCompleted;
+    final conversationId = operation.conversationId;
     try {
       _operations.remove(operation);
       _drivers.remove(operation);
-      final conversationId = operation.conversationId;
       if (conversationId != null &&
           identical(_conversationOperations[conversationId], operation)) {
         _conversationOperations.remove(conversationId);
@@ -512,20 +533,45 @@ class ChatController extends _$ChatController {
           ref
               .read(workbenchControllerProvider.notifier)
               .endAgentSession(conversationId);
+          if (wasCancelled) {
+            _pausedCompletions.add(conversationId);
+          }
+          final pausedCombined = Set<String>.unmodifiable({
+            ..._pausedCompletions,
+            ..._blockedCompletions,
+          });
+          final awaitingIds = _computeAwaitingBackgroundTaskConversationIds();
+          final isAwaiting = awaitingIds.contains(conversationId);
+          final hasPendingTask = _hasPendingTaskContinuation(conversationId);
+          final interrupted = wasCancelled || !completed;
+          final willAutoDrain =
+              !interrupted &&
+              (_messageQueues.hasPendingSteers(conversationId) ||
+                  (!isAwaiting &&
+                      !hasPendingTask &&
+                      _messageQueues.hasAutoDequeueableMessage(
+                        conversationId,
+                      )));
           state = state.updateConversation(
             conversationId,
             (session) => session.copyWith(
               isGenerating: false,
               clearStreaming: true,
               clearRun: true,
+              pausedCompletionConversationIds: pausedCombined,
+              awaitingBackgroundTaskConversationIds: awaitingIds,
             ),
           );
           if (ref.read(activeConversationProvider).conversationId !=
-              conversationId) {
+                  conversationId &&
+              _messageQueues.stateFor(conversationId).isEmpty) {
             state = state.removeConversation(conversationId);
           }
           if (!wasCancelled &&
               operation.runCompleted &&
+              !isAwaiting &&
+              !hasPendingTask &&
+              !willAutoDrain &&
               ref.read(activeConversationProvider).conversationId !=
                   conversationId) {
             state = state.markConversationCompleted(conversationId);
@@ -534,12 +580,29 @@ class ChatController extends _$ChatController {
       }
     } finally {
       operation.settle();
-      if (ref.mounted && operation.conversationId != null) {
+      if (ref.mounted && conversationId != null) {
+        final interrupted = wasCancelled || !completed;
         if (wasCancelled) {
-          _pausedCompletions.add(operation.conversationId!);
+          _pausedCompletions.add(conversationId);
           _syncPausedCompletionsState();
+          _syncAwaitingBackgroundTasks();
         }
-        _scheduleTaskReply(operation.conversationId!);
+        if (interrupted) {
+          if (_messageQueues.stateFor(conversationId).isNotEmpty) {
+            _messageQueues.pauseAfterInterruption(conversationId);
+            _syncMessageQueue(conversationId);
+          }
+          _scheduleTaskReply(conversationId);
+        } else if (_messageQueues.hasPendingSteers(conversationId)) {
+          _scheduleQueueDrain(conversationId);
+        } else if (_isAwaitingOrHasPendingTask(conversationId)) {
+          // 存在归属本轮的待续答后台任务或待领取通知：等待续答彻底完成后再出队。
+          _scheduleTaskReply(conversationId);
+        } else if (_messageQueues.hasAutoDequeueableMessage(conversationId)) {
+          _scheduleQueueDrain(conversationId);
+        } else {
+          _scheduleTaskReply(conversationId);
+        }
       }
     }
   }
@@ -1010,6 +1073,8 @@ class ChatController extends _$ChatController {
       targetLeaf,
       touchUpdatedAt: false,
     );
+    await _refreshTailAnswerToolCallIdsIfNeeded(conversationId, repository);
+    _syncAwaitingBackgroundTasks();
   }
 
   /// 从指定 AI 消息（[targetMessageId]，即该视觉轮次的尾消息 ID）分叉出新会话；
@@ -1104,6 +1169,9 @@ class ChatController extends _$ChatController {
           ),
         );
       }
+      if (!cancellation.isCancelled) {
+        operation.markOperationCompleted();
+      }
       return cancellation.isCancelled
           ? '已停止整理'
           : result.compactionNotice ?? '上下文整理完成';
@@ -1189,6 +1257,7 @@ class ChatController extends _$ChatController {
       }
     } finally {
       await prepared.close(operation);
+      await _refreshTailAnswerToolCallIdsIfNeeded(conversationId, repository);
     }
     operation.throwIfCleanupFailed();
   }
@@ -1233,6 +1302,16 @@ class ChatController extends _$ChatController {
         ThemeMode.light => false,
         ThemeMode.dark => true,
         ThemeMode.system => null,
+      },
+      hasPendingSteering: () =>
+          ref.mounted && _messageQueues.hasPendingSteers(run.conversationId),
+      takePendingSteers: () {
+        if (!ref.mounted) return const [];
+        final drained = _messageQueues.drainPendingSteers(run.conversationId);
+        if (drained.isNotEmpty) {
+          _syncMessageQueue(run.conversationId);
+        }
+        return drained;
       },
     );
     _drivers[operation] = driver;
@@ -1359,13 +1438,20 @@ class ChatController extends _$ChatController {
       await openConversation(run.conversationId);
       _claimOperation(operation, run.conversationId);
       final repository = await ref.read(conversationRepositoryProvider.future);
-      await _driveRun(
-        operation: operation,
-        run: run,
-        repository: repository,
-        selection: selection,
-        resuming: true,
-      );
+      try {
+        await _driveRun(
+          operation: operation,
+          run: run,
+          repository: repository,
+          selection: selection,
+          resuming: true,
+        );
+      } finally {
+        await _refreshTailAnswerToolCallIdsIfNeeded(
+          run.conversationId,
+          repository,
+        );
+      }
       _scheduleConversationTitle(
         run: run,
         selection: selection,
@@ -1377,6 +1463,349 @@ class ChatController extends _$ChatController {
     }
   }
 
+  /// 将消息加入指定会话的待发送队列；若此时会话刚好空闲且未暂停，立即出队发送。
+  QueuedChatMessage? enqueueMessage({
+    required String conversationId,
+    required String text,
+    List<Attachment> attachments = const [],
+  }) {
+    if (text.trim().isEmpty && attachments.isEmpty) return null;
+    if (_deletingConversations.contains(conversationId)) {
+      throw const OperationFailure('会话正在删除，请稍候');
+    }
+    final item = QueuedChatMessage(
+      id: generateId(),
+      conversationId: conversationId,
+      text: text,
+      attachments: attachments,
+      createdAt: DateTime.now(),
+    );
+    _messageQueues.enqueue(item);
+    _syncMessageQueue(conversationId);
+    if (_canAutoDrainQueue(conversationId)) {
+      _scheduleQueueDrain(conversationId);
+    }
+    return item;
+  }
+
+  /// 生成中立即引导发送：运行中软打断流/跳过后续工具并注入；若此时刚好空闲则直接发送。
+  Future<void> steerMessage({
+    required String conversationId,
+    required String text,
+    List<Attachment> attachments = const [],
+  }) async {
+    if (text.trim().isEmpty && attachments.isEmpty) return;
+    if (_deletingConversations.contains(conversationId)) {
+      throw const OperationFailure('会话正在删除，请稍候');
+    }
+    if (_busyFor(conversationId)) {
+      final item = QueuedChatMessage(
+        id: generateId(),
+        conversationId: conversationId,
+        text: text,
+        attachments: attachments,
+        createdAt: DateTime.now(),
+        kind: QueuedMessageKind.steering,
+      );
+      _messageQueues.enqueueSteer(item);
+      _syncMessageQueue(conversationId);
+      _notifyDriverSteer(conversationId);
+      return;
+    }
+    _messageQueues.resume(conversationId);
+    _syncMessageQueue(conversationId);
+    await _sendForConversation(
+      conversationId: conversationId,
+      text: text,
+      attachments: attachments,
+    );
+  }
+
+  /// 将排队中的指定消息直接引导发送出去（运行中插队引导；空闲/暂停态立即发送）。
+  Future<void> steerQueuedMessage(
+    String conversationId,
+    String messageId,
+  ) async {
+    if (_deletingConversations.contains(conversationId)) {
+      throw const OperationFailure('会话正在删除，请稍候');
+    }
+    if (_busyFor(conversationId)) {
+      final promoted = _messageQueues.promoteQueuedToSteer(
+        conversationId,
+        messageId,
+      );
+      if (promoted == null) return;
+      _syncMessageQueue(conversationId);
+      _notifyDriverSteer(conversationId);
+      return;
+    }
+    final removed = _messageQueues.remove(conversationId, messageId);
+    if (removed == null) return;
+    _messageQueues.resume(conversationId);
+    _syncMessageQueue(conversationId);
+    var accepted = false;
+    try {
+      await _sendForConversation(
+        conversationId: conversationId,
+        text: removed.message.text,
+        attachments: removed.message.attachments,
+        onAccepted: () => accepted = true,
+      );
+    } catch (_) {
+      if (!accepted && ref.mounted) {
+        _messageQueues.restore(removed.message, index: removed.index);
+        _syncMessageQueue(conversationId);
+      }
+      rethrow;
+    }
+  }
+
+  /// 删除或撤回指定排队/待引导消息，返回被移除条目与原位置供撤回编辑或撤销删除使用。
+  ({QueuedChatMessage message, int index})? removeQueuedMessage(
+    String conversationId,
+    String messageId,
+  ) {
+    final removed = _messageQueues.remove(conversationId, messageId);
+    if (removed != null) {
+      _syncMessageQueue(conversationId);
+    }
+    return removed;
+  }
+
+  /// 按原位恢复刚移除的排队消息（如取消删除的撤销操作）。
+  void restoreQueuedMessage(QueuedChatMessage message, {int? index}) {
+    _messageQueues.restore(message, index: index);
+    _syncMessageQueue(message.conversationId);
+    if (message.isSteering && _busyFor(message.conversationId)) {
+      _notifyDriverSteer(message.conversationId);
+    } else if (_canAutoDrainQueue(message.conversationId)) {
+      _scheduleQueueDrain(message.conversationId);
+    }
+  }
+
+  /// 解除暂停状态并继续逐条发送待发队列中的消息。
+  void resumeMessageQueue(String conversationId) {
+    _messageQueues.resume(conversationId);
+    _syncMessageQueue(conversationId);
+    if (_canAutoDrainQueue(conversationId)) {
+      _scheduleQueueDrain(conversationId);
+    }
+  }
+
+  void _syncMessageQueue(String conversationId) {
+    if (!ref.mounted) return;
+    final queue = _messageQueues.stateFor(conversationId);
+    state = state.updateConversation(
+      conversationId,
+      (session) => session.copyWith(messageQueue: queue),
+    );
+    if (ref.read(activeConversationProvider).conversationId != conversationId &&
+        !_busyFor(conversationId) &&
+        queue.isEmpty) {
+      state = state.removeConversation(conversationId);
+    }
+  }
+
+  void _notifyDriverSteer(String conversationId) {
+    final operation = _conversationOperations[conversationId];
+    if (operation == null) return;
+    _drivers[operation]?.notifySteer();
+  }
+
+  void _scheduleQueueDrain(String conversationId) {
+    if (!ref.mounted ||
+        _busyFor(conversationId) ||
+        _deletingConversations.contains(conversationId)) {
+      return;
+    }
+    _queueDrainTimers.putIfAbsent(
+      conversationId,
+      () => Timer(Duration.zero, () {
+        _queueDrainTimers.remove(conversationId);
+        unawaited(_drainQueuedMessage(conversationId));
+      }),
+    );
+  }
+
+  Future<void> _drainQueuedMessage(String conversationId) async {
+    if (!ref.mounted ||
+        _busyFor(conversationId) ||
+        _deletingConversations.contains(conversationId) ||
+        state.savingPermissionMode) {
+      return;
+    }
+    QueuedChatMessage? next;
+    final steers = _messageQueues.stateFor(conversationId).pendingSteers;
+    if (steers.isNotEmpty) {
+      next = _messageQueues.remove(conversationId, steers.first.id)?.message;
+    } else if (_isAwaitingOrHasPendingTask(conversationId)) {
+      _scheduleTaskReply(conversationId);
+      return;
+    } else {
+      next = _messageQueues.takeNextQueued(conversationId);
+    }
+    if (next == null) {
+      _scheduleTaskReply(conversationId);
+      return;
+    }
+    _syncMessageQueue(conversationId);
+    var accepted = false;
+    try {
+      await _sendForConversation(
+        conversationId: conversationId,
+        text: next.text,
+        attachments: next.attachments,
+        onAccepted: () => accepted = true,
+      );
+    } on Object {
+      if (!accepted && ref.mounted) {
+        _messageQueues.restore(next, index: 0);
+        _messageQueues.pauseAfterInterruption(conversationId);
+        _syncMessageQueue(conversationId);
+      }
+      AppLogger.warning('待发送队列出队发送失败，已暂停自动出队');
+    }
+  }
+
+  /// 按指定会话 ID 发送消息（供队列自动出队、暂停队列手动发送与空闲引导共用，不依赖当前聚焦会话）。
+  Future<void> _sendForConversation({
+    required String conversationId,
+    required String text,
+    List<Attachment> attachments = const [],
+    void Function()? onAccepted,
+  }) async {
+    _checkPermissionSave();
+    final trimmed = text.trim();
+    if ((trimmed.isEmpty && attachments.isEmpty) || _busyFor(conversationId)) {
+      return;
+    }
+    final operation = _beginOperation(conversationId);
+    try {
+      await initializeTaskContinuations();
+      _resumeTaskReplies(conversationId);
+      await ref.read(runRecoveryControllerProvider.notifier).initialize();
+      _checkRecoveredConversation(conversationId);
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      final thread = await repository.getThread(conversationId);
+      if (thread == null) {
+        throw const OperationFailure('会话已不存在');
+      }
+      final assistants = await ref.read(assistantsProvider.future);
+      final assistant = resolveAssistant(
+        assistants,
+        boundAssistantId: thread.conversation.assistantId,
+      );
+      final ChatModelSelection? selection;
+      if (ref.read(activeConversationProvider).conversationId ==
+          conversationId) {
+        selection = await ref.refresh(modelSelectionProvider.future);
+      } else {
+        selection = await _selectionForConversation(
+          thread.conversation,
+          assistant,
+        );
+      }
+      if (selection == null) {
+        throw const UnknownFailure('尚未选择服务商与模型');
+      }
+      final claimed = [
+        for (final attachment in attachments)
+          attachment.withConversation(conversationId),
+      ];
+      for (final attachment in claimed) {
+        await repository.saveAttachment(attachment);
+        if (attachment.isDocument) {
+          await repository.updateAttachmentExtraction(
+            attachment.id,
+            extractedTextPath: attachment.extractedTextPath,
+            error: attachment.extractionError,
+          );
+        }
+      }
+      final attachmentIndex = await _attachmentIndex(conversationId, claimed);
+      state = state.updateConversation(
+        conversationId,
+        (session) => session.copyWith(attachments: attachmentIndex),
+      );
+      final parentId = thread.currentMessageId;
+      final userMessage = ChatMessage(
+        id: generateId(),
+        conversationId: conversationId,
+        parentId: parentId,
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: [
+          for (final attachment in claimed)
+            if (attachment.isImage)
+              ImagePart(attachmentId: attachment.id)
+            else
+              DocumentPart(attachmentId: attachment.id),
+          if (trimmed.isNotEmpty) TextPart(text: trimmed),
+        ],
+        createdAt: DateTime.now(),
+      );
+      await repository.appendMessage(
+        userMessage,
+        updateTitle: parentId == null,
+      );
+      _claimOperation(operation, conversationId);
+      onAccepted?.call();
+      await _startRun(
+        operation: operation,
+        repository: repository,
+        conversationId: conversationId,
+        inputMessageId: userMessage.id,
+        selection: selection,
+        assistant: assistant,
+        mode: thread.conversation.permissions.mode,
+      );
+    } finally {
+      _releaseOperation(operation);
+    }
+  }
+
+  Future<ChatModelSelection?> _selectionForConversation(
+    Conversation conversation,
+    Assistant? assistant,
+  ) async {
+    final profiles = await (await ref.read(
+      providerProfileRepositoryProvider.future,
+    )).listProfiles();
+    for (final selected in [
+      conversation.modelSelectionOverride,
+      assistant?.defaultModelSelection,
+    ]) {
+      if (selected == null) continue;
+      final profile = profiles
+          .where((entry) => entry.id == selected.profileId)
+          .firstOrNull;
+      if (profile == null) continue;
+      return describeChatModelSelection(
+        profile: profile,
+        model: selected.modelId,
+        effort: selected.reasoningEffort,
+      );
+    }
+    if (profiles.isEmpty) return null;
+    final settings = ref.read(settingsStorageProvider);
+    final profile =
+        profiles
+            .where((entry) => entry.id == settings.readLastProfileId())
+            .firstOrNull ??
+        profiles.first;
+    final modelId = profile.id == settings.readLastProfileId()
+        ? settings.readLastModel() ??
+              profile.defaultModel ??
+              profile.enabledModels.firstOrNull?.id
+        : profile.defaultModel ?? profile.enabledModels.firstOrNull?.id;
+    if (modelId == null) return null;
+    return describeChatModelSelection(
+      profile: profile,
+      model: modelId,
+      effort: ReasoningEffort.fromName(settings.readLastReasoningEffort()),
+    );
+  }
+
   void stop() {
     final conversationId = ref.read(activeConversationProvider).conversationId;
     if (conversationId != null) stopConversation(conversationId);
@@ -1385,7 +1814,13 @@ class ChatController extends _$ChatController {
   void stopConversation(String conversationId) {
     _pausedCompletions.add(conversationId);
     _syncPausedCompletionsState();
+    _syncAwaitingBackgroundTasks();
     _completionTimers.remove(conversationId)?.cancel();
+    _queueDrainTimers.remove(conversationId)?.cancel();
+    if (_messageQueues.stateFor(conversationId).isNotEmpty) {
+      _messageQueues.pauseAfterInterruption(conversationId);
+      _syncMessageQueue(conversationId);
+    }
     if (ref.mounted) {
       ref
           .read(workbenchControllerProvider.notifier)
@@ -1426,6 +1861,12 @@ class ChatController extends _$ChatController {
             .stopConversation(conversationId);
       }
       await repository.deleteConversation(conversationId);
+      _queueDrainTimers.remove(conversationId)?.cancel();
+      _messageQueues.clearConversation(conversationId);
+      _tailAnswerToolCallIds.remove(conversationId);
+      _tailRefreshInFlight.remove(conversationId);
+      _pausedCompletions.remove(conversationId);
+      _blockedCompletions.remove(conversationId);
       final branchPrefix = '$conversationId::';
       _preferredBranchLeaves.removeWhere(
         (key, _) => key.startsWith(branchPrefix),
@@ -1437,6 +1878,8 @@ class ChatController extends _$ChatController {
             .releaseOwner(conversationId);
       }
       if (!ref.mounted) return;
+      _syncPausedCompletionsState();
+      _syncAwaitingBackgroundTasks();
       state = state.clearCompleted(conversationId);
       if (ref.read(activeConversationProvider).conversationId ==
           conversationId) {
@@ -1450,25 +1893,207 @@ class ChatController extends _$ChatController {
   }
 
   Future<void> initializeTaskContinuations() async {
-    if (!_taskContinuationsInitialized) {
-      _taskContinuationsInitialized = true;
-      ref.listen(commandTaskControllerProvider, (previous, next) {
-        if (previous?.completionRetryRevision != next.completionRetryRevision) {
-          _blockedCompletions.clear();
-          _pausedCompletions.clear();
-          _syncPausedCompletionsState();
-        }
-        for (final task in next.pendingCompletions) {
-          _scheduleTaskReply(task.conversationId);
-        }
-      });
-    }
+    _taskContinuationsInitialized = true;
     await ref.read(commandTaskControllerProvider.notifier).initialize();
     if (!ref.mounted) return;
-    for (final task
-        in ref.read(commandTaskControllerProvider).pendingCompletions) {
+    final taskState = ref.read(commandTaskControllerProvider);
+    final candidateConversationIds = <String>{
+      for (final task in taskState.tasks)
+        if (task.toolCallId != null && isTaskAwaitingContinuation(task))
+          task.conversationId,
+    };
+    if (candidateConversationIds.isNotEmpty) {
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      for (final conversationId in candidateConversationIds) {
+        if (!ref.mounted) return;
+        await _refreshTailAnswerToolCallIdsIfNeeded(conversationId, repository);
+      }
+      _syncAwaitingBackgroundTasks();
+    }
+    for (final task in taskState.pendingCompletions) {
       _scheduleTaskReply(task.conversationId);
     }
+  }
+
+  void _onCommandTasksChanged(
+    CommandTaskState? previous,
+    CommandTaskState next,
+  ) {
+    if (!ref.mounted) return;
+    if (_taskContinuationsInitialized) {
+      if (previous?.completionRetryRevision != next.completionRetryRevision) {
+        _blockedCompletions.clear();
+        _pausedCompletions.clear();
+        _syncPausedCompletionsState();
+      }
+      for (final task in next.pendingCompletions) {
+        _scheduleTaskReply(task.conversationId);
+      }
+    }
+    for (final task in next.tasks) {
+      if (task.toolCallId != null &&
+          isTaskAwaitingContinuation(task) &&
+          !_tailAnswerToolCallIds.containsKey(task.conversationId) &&
+          !_busyFor(task.conversationId)) {
+        unawaited(_refreshTailAnswerFromRepository(task.conversationId));
+      }
+    }
+    final exited = _syncAwaitingBackgroundTasks(taskState: next);
+    for (final conversationId in exited) {
+      if (_canAutoDrainQueue(conversationId)) {
+        _scheduleQueueDrain(conversationId);
+      }
+    }
+  }
+
+  void _setTailAnswerToolCallIds(String conversationId, Set<String> toolIds) {
+    if (toolIds.isEmpty) {
+      _tailAnswerToolCallIds.remove(conversationId);
+    } else {
+      _tailAnswerToolCallIds[conversationId] = toolIds;
+    }
+  }
+
+  Future<void> _refreshTailAnswerToolCallIdsIfNeeded(
+    String conversationId,
+    ConversationRepository repository,
+  ) async {
+    if (!ref.mounted) return;
+    final taskState = ref.read(commandTaskControllerProvider);
+    final hasCandidateTask = taskState.tasks.any(
+      (task) =>
+          task.conversationId == conversationId &&
+          task.toolCallId != null &&
+          isTaskAwaitingContinuation(task),
+    );
+    if (!hasCandidateTask &&
+        !_tailAnswerToolCallIds.containsKey(conversationId)) {
+      return;
+    }
+    try {
+      final thread = await repository.getThread(conversationId);
+      if (!ref.mounted) return;
+      _setTailAnswerToolCallIds(
+        conversationId,
+        resolveAwaitingTailToolCallIds(thread?.branch ?? const []),
+      );
+    } on Object {
+      // 尾部回答快照读取失败时不阻断运行收尾，保留现有状态等待下次刷新。
+    }
+  }
+
+  Future<void> _refreshTailAnswerFromRepository(String conversationId) async {
+    if (!_tailRefreshInFlight.add(conversationId)) return;
+    try {
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      await _refreshTailAnswerToolCallIdsIfNeeded(conversationId, repository);
+      if (!ref.mounted) return;
+      final exited = _syncAwaitingBackgroundTasks();
+      for (final id in exited) {
+        if (_canAutoDrainQueue(id)) {
+          _scheduleQueueDrain(id);
+        }
+      }
+    } on Object {
+      // 后台刷新失败不向外抛错。
+    } finally {
+      _tailRefreshInFlight.remove(conversationId);
+    }
+  }
+
+  Set<String> _computeAwaitingBackgroundTaskConversationIds({
+    CommandTaskState? taskState,
+  }) {
+    final CommandTaskState tasksState =
+        taskState ?? ref.read(commandTaskControllerProvider);
+    if (tasksState.tasks.isEmpty || _tailAnswerToolCallIds.isEmpty) {
+      return const {};
+    }
+    final awaiting = <String>{};
+    for (final entry in _tailAnswerToolCallIds.entries) {
+      final conversationId = entry.key;
+      final paused =
+          _pausedCompletions.contains(conversationId) ||
+          _blockedCompletions.contains(conversationId);
+      final hasError = tasksState.completionErrors.containsKey(conversationId);
+      if (hasAwaitingBackgroundTasksForToolCallIds(
+        conversationId: conversationId,
+        toolCallIds: entry.value,
+        tasks: tasksState.tasks,
+        completionsPaused: paused,
+        hasCompletionError: hasError,
+      )) {
+        awaiting.add(conversationId);
+      }
+    }
+    return awaiting.isEmpty ? const {} : Set.unmodifiable(awaiting);
+  }
+
+  Set<String> _syncAwaitingBackgroundTasks({CommandTaskState? taskState}) {
+    if (!ref.mounted) return const {};
+    final previous = state.awaitingBackgroundTaskConversationIds;
+    final next = _computeAwaitingBackgroundTaskConversationIds(
+      taskState: taskState,
+    );
+    if (previous.length == next.length && previous.containsAll(next)) {
+      return const {};
+    }
+    state = state.copyWith(awaitingBackgroundTaskConversationIds: next);
+    return previous.difference(next);
+  }
+
+  bool _hasPendingTaskContinuation(
+    String conversationId, {
+    CommandTaskState? taskState,
+  }) {
+    final CommandTaskState tasksState =
+        taskState ?? ref.read(commandTaskControllerProvider);
+    final paused =
+        _pausedCompletions.contains(conversationId) ||
+        _blockedCompletions.contains(conversationId);
+    final hasError = tasksState.completionErrors.containsKey(conversationId);
+    return hasPendingTaskContinuation(
+      conversationId: conversationId,
+      tasks: tasksState.tasks,
+      completionsPaused: paused,
+      hasCompletionError: hasError,
+    );
+  }
+
+  bool _isAwaitingOrHasPendingTask(
+    String conversationId, {
+    CommandTaskState? taskState,
+  }) {
+    final CommandTaskState tasksState =
+        taskState ?? ref.read(commandTaskControllerProvider);
+    if (_hasPendingTaskContinuation(conversationId, taskState: tasksState)) {
+      return true;
+    }
+    final toolIds = _tailAnswerToolCallIds[conversationId];
+    if (toolIds == null || toolIds.isEmpty) return false;
+    final paused =
+        _pausedCompletions.contains(conversationId) ||
+        _blockedCompletions.contains(conversationId);
+    final hasError = tasksState.completionErrors.containsKey(conversationId);
+    return hasAwaitingBackgroundTasksForToolCallIds(
+      conversationId: conversationId,
+      toolCallIds: toolIds,
+      tasks: tasksState.tasks,
+      completionsPaused: paused,
+      hasCompletionError: hasError,
+    );
+  }
+
+  bool _canAutoDrainQueue(String conversationId) {
+    if (!ref.mounted ||
+        _busyFor(conversationId) ||
+        _deletingConversations.contains(conversationId) ||
+        state.savingPermissionMode) {
+      return false;
+    }
+    if (_messageQueues.hasPendingSteers(conversationId)) return true;
+    if (_isAwaitingOrHasPendingTask(conversationId)) return false;
+    return _messageQueues.hasAutoDequeueableMessage(conversationId);
   }
 
   void _syncPausedCompletionsState() {
@@ -1487,6 +2112,7 @@ class ChatController extends _$ChatController {
     _blockedCompletions.remove(conversationId);
     _pausedCompletions.remove(conversationId);
     _syncPausedCompletionsState();
+    _syncAwaitingBackgroundTasks();
     ref
         .read(commandTaskControllerProvider.notifier)
         .reportCompletionError(conversationId, null);

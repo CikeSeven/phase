@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -16,8 +17,10 @@ import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
+import '../../../data/models/generating_send_mode.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../mcp/mcp_prompt_picker_sheet.dart';
+import '../settings/generating_send_mode_controller.dart';
 import '../settings/input_text_animation_controller.dart';
 import '../tasks/command_task_controller.dart';
 import 'attachment_chips.dart';
@@ -28,6 +31,7 @@ import 'chat_controller.dart';
 import 'chat_editing_banner.dart';
 import 'chat_input_motion_engine.dart';
 import 'chat_input_surface.dart';
+import 'chat_queue_drawer.dart';
 import 'chat_send_button.dart';
 import 'context/context_usage_indicator.dart';
 import 'extensions_picker_sheet.dart';
@@ -272,14 +276,28 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     final customWorkingDir = ref
         .watch(conversationWorkingDirectoryProvider)
         .value;
-    final isGenerating = ref.watch(
+    final activityPhase = ref.watch(
+      chatControllerProvider.select(
+        (state) => state.conversationPhase(conversationId),
+      ),
+    );
+    final isGenerating = activityPhase.isGenerating;
+    final awaitingBackgroundTasks = activityPhase.isAwaitingBackgroundTasks;
+    final editingTarget = widget.editingTargetListenable?.value;
+    final isEditingHistory =
+        editingTarget != null &&
+        editingTarget.message.conversationId == conversationId;
+    final inQueueComposerMode =
+        (isGenerating || awaitingBackgroundTasks) && !isEditingHistory;
+    final messageQueue = ref.watch(
       chatControllerProvider.select((state) {
         if (conversationId == null) {
-          return state.activeConversationId == null && state.isGenerating;
+          return const ConversationMessageQueueState();
         }
-        return state.isConversationRunning(conversationId);
+        return state.forConversation(conversationId).messageQueue;
       }),
     );
+    final generatingSendMode = ref.watch(generatingSendModeControllerProvider);
     final savingMode = ref.watch(
       chatControllerProvider.select((s) => s.savingPermissionMode),
     );
@@ -303,7 +321,11 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       textInputAction: TextInputAction.newline,
       animateText: inputTextAnimationEnabled,
       style: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink),
-      hintText: '输入消息…',
+      hintText: isGenerating
+          ? generatingSendMode.generatingHintText
+          : (awaitingBackgroundTasks && !isEditingHistory)
+          ? generatingSendMode.awaitingBackgroundTasksHintText
+          : '输入消息…',
       hintStyle: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink2),
       contentPadding: _textPadding,
     );
@@ -315,7 +337,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         foregroundColor: _panelOpen ? qy.ink : qy.ink2,
         backgroundColor: _panelOpen ? qy.user : Colors.transparent,
       ),
-      onPressed: _submitting ? null : _toggleActionPanel,
+      onPressed: _accepting ? null : _toggleActionPanel,
       icon: AnimatedRotation(
         turns: _panelOpen ? 0.125 : 0,
         duration: reducedMotion ? Duration.zero : AppMotion.chevronBounce,
@@ -374,14 +396,38 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     final usage = ContextUsageIndicator(
       key: _contextUsageKey,
       conversationId: conversationId,
-      submitting: _submitting,
+      submitting: _accepting,
     );
+    final showStop = isGenerating && !_canSend;
+    final canActInQueueMode =
+        inQueueComposerMode &&
+        _canSend &&
+        !_accepting &&
+        conversationId != null &&
+        modeReady;
+    final canSendIdle =
+        !inQueueComposerMode &&
+        _canSend &&
+        !_accepting &&
+        !_submitting &&
+        modeReady;
     final send = ChatSendButton(
       isGenerating: isGenerating,
-      onPressed: isGenerating
+      awaitingBackgroundTasks: awaitingBackgroundTasks && !isEditingHistory,
+      hasContent: _canSend,
+      generatingTapAction: generatingSendMode.tapAction,
+      onPressed: showStop
           ? () => ref.read(chatControllerProvider.notifier).stop()
-          : _canSend && !_submitting && modeReady
+          : canActInQueueMode
+          ? () =>
+                unawaited(_submitWhileGenerating(generatingSendMode.tapAction))
+          : canSendIdle
           ? _send
+          : null,
+      onLongPress: canActInQueueMode
+          ? () => unawaited(
+              _submitWhileGenerating(generatingSendMode.longPressAction),
+            )
           : null,
     );
 
@@ -466,7 +512,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                 if (customWorkingDir != null)
                   _ActiveWorkspaceBar(
                     path: customWorkingDir,
-                    disabled: _submitting || isGenerating,
+                    disabled: _accepting || isGenerating,
                     onTap: _openWorkspacePicker,
                     onReset: _resetWorkspace,
                   ),
@@ -511,6 +557,24 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       ),
     );
 
+    Widget buildQueueDrawer({bool hidden = false}) => ChatQueueDrawer(
+      queue: messageQueue,
+      isGenerating: isGenerating,
+      awaitingBackgroundTasks: awaitingBackgroundTasks,
+      hidden: hidden,
+      disabled: _accepting,
+      onSteer: (item) => unawaited(_steerQueuedMessage(item)),
+      onRecall: _recallQueuedMessage,
+      onDelete: _deleteQueuedMessage,
+      onResume: () {
+        if (conversationId != null) {
+          ref
+              .read(chatControllerProvider.notifier)
+              .resumeMessageQueue(conversationId);
+        }
+      },
+    );
+
     return SafeArea(
       top: false,
       child: Padding(
@@ -522,17 +586,31 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         ),
         // 让输入表面接收外层最大高度约束，短视口或大字号键盘下由内部滚动承接不溢出。
         child: editingListenable == null
-            ? inputSurface
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  buildQueueDrawer(),
+                  Flexible(child: inputSurface),
+                ],
+              )
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   ValueListenableBuilder<ChatEditingTarget?>(
                     valueListenable: editingListenable,
-                    builder: (context, target, _) => ChatEditingBanner(
-                      target: target,
-                      disabled: _submitting,
-                      onCancel: _cancelEditing,
+                    builder: (context, target, _) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        buildQueueDrawer(hidden: target != null),
+                        ChatEditingBanner(
+                          target: target,
+                          disabled: _accepting,
+                          onCancel: _cancelEditing,
+                        ),
+                      ],
                     ),
                   ),
                   Flexible(child: inputSurface),
@@ -542,16 +620,135 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     );
   }
 
+  Future<void> _submitWhileGenerating(GeneratingSendAction action) async {
+    if (_panelOpen) _setPanelOpen(false);
+    final text = _controller.text;
+    final attachments = List<Attachment>.unmodifiable(_attachments);
+    final activeId = ref.read(activeConversationProvider).conversationId;
+    if (_accepting ||
+        activeId == null ||
+        (!hasNonWhitespaceText(text) && attachments.isEmpty)) {
+      return;
+    }
+    _controller.clearInstant();
+    setState(() {
+      _attachments = const [];
+      _canSend = false;
+    });
+    try {
+      final notifier = ref.read(chatControllerProvider.notifier);
+      switch (action) {
+        case GeneratingSendAction.queue:
+          notifier.enqueueMessage(
+            conversationId: activeId,
+            text: text,
+            attachments: attachments,
+          );
+        case GeneratingSendAction.steer:
+          await notifier.steerMessage(
+            conversationId: activeId,
+            text: text,
+            attachments: attachments,
+          );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      if (_controller.text.isEmpty && _attachments.isEmpty) {
+        _controller.setValueInstant(
+          TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          ),
+        );
+        setState(() {
+          _attachments = List<Attachment>.of(attachments);
+          _canSend = hasNonWhitespaceText(text) || attachments.isNotEmpty;
+        });
+      }
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(error is Failure ? error.userMessage : '发送失败，稍后重试'),
+          ),
+        );
+    }
+  }
+
+  void _recallQueuedMessage(QueuedChatMessage item) {
+    final removed = ref
+        .read(chatControllerProvider.notifier)
+        .removeQueuedMessage(item.conversationId, item.id);
+    if (removed == null || !mounted) return;
+    if (widget.editingTargetListenable?.value != null) {
+      _cancelEditing();
+    }
+    if (_panelOpen) _setPanelOpen(false);
+    final text = removed.message.text;
+    _controller.setValueInstant(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      ),
+    );
+    setState(() {
+      _attachments = List<Attachment>.of(removed.message.attachments);
+      _canSend = hasNonWhitespaceText(text) || _attachments.isNotEmpty;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  void _deleteQueuedMessage(QueuedChatMessage item) {
+    final removed = ref
+        .read(chatControllerProvider.notifier)
+        .removeQueuedMessage(item.conversationId, item.id);
+    if (removed == null || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        buildAppSnackBar(
+          content: const Text('已取消排队消息'),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () {
+              ref
+                  .read(chatControllerProvider.notifier)
+                  .restoreQueuedMessage(removed.message, index: removed.index);
+            },
+          ),
+        ),
+      );
+  }
+
+  Future<void> _steerQueuedMessage(QueuedChatMessage item) async {
+    try {
+      await ref
+          .read(chatControllerProvider.notifier)
+          .steerQueuedMessage(item.conversationId, item.id);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(error is Failure ? error.userMessage : '发送失败，稍后重试'),
+          ),
+        );
+    }
+  }
+
   Future<void> _send() async {
     if (_panelOpen) _setPanelOpen(false);
     final text = _controller.text;
     final attachments = List<Attachment>.unmodifiable(_attachments);
     final editingTarget = widget.editingTargetListenable?.value;
     final activeId = ref.read(activeConversationProvider).conversationId;
-    final isCurrentGenerating = activeId == null
-        ? (ref.read(chatControllerProvider).activeConversationId == null &&
-              ref.read(chatControllerProvider).isGenerating)
-        : ref.read(chatControllerProvider).isConversationRunning(activeId);
+    final isCurrentGenerating = ref
+        .read(chatControllerProvider)
+        .conversationPhase(activeId)
+        .isGenerating;
     if (_submitting ||
         (!hasNonWhitespaceText(text) && _attachments.isEmpty) ||
         isCurrentGenerating) {
@@ -578,10 +775,10 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           );
         return;
       }
-      final isStillGenerating = activeId == null
-          ? (ref.read(chatControllerProvider).activeConversationId == null &&
-                ref.read(chatControllerProvider).isGenerating)
-          : ref.read(chatControllerProvider).isConversationRunning(activeId);
+      final isStillGenerating = ref
+          .read(chatControllerProvider)
+          .conversationPhase(activeId)
+          .isGenerating;
       if (isStillGenerating) return;
       void handleAccepted({required bool clearEdit}) {
         if (!mounted) return;

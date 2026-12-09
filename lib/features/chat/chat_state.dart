@@ -1,6 +1,8 @@
 import '../../data/models/attachment.dart';
 import '../../data/models/message_part.dart';
+import 'chat_message_queue.dart';
 import 'context/context_builder.dart';
+import 'conversation_status.dart';
 import 'model_retry.dart';
 import 'streaming_tool_call.dart';
 
@@ -18,10 +20,12 @@ class ChatState {
     this.contextBuild,
     this.contextConversationId,
     this.summarizing = false,
+    this.messageQueue = const ConversationMessageQueueState(),
     this.activeConversationId,
     this.sessions = const {},
     this.completedConversationIds = const {},
     this.pausedCompletionConversationIds = const {},
+    this.awaitingBackgroundTaskConversationIds = const {},
   });
 
   final List<MessagePart> streamingParts;
@@ -35,12 +39,16 @@ class ChatState {
   final ContextBuild? contextBuild;
   final String? contextConversationId;
   final bool summarizing;
+  final ConversationMessageQueueState messageQueue;
   final String? activeConversationId;
   final Map<String, ChatSessionState> sessions;
   final Set<String> completedConversationIds;
 
   /// 已暂停或阻塞后台任务自动续答的会话 ID 集合（供编排层判定是否仍在等待续答）。
   final Set<String> pausedCompletionConversationIds;
+
+  /// 当前处于「等待归属本轮的后台任务完成续答」状态的会话 ID 集合。
+  final Set<String> awaitingBackgroundTaskConversationIds;
 
   List<String> get runningConversationIds {
     final activeRunning = isGenerating && activeConversationId != null;
@@ -54,7 +62,7 @@ class ChatState {
     return ids;
   }
 
-  /// 某会话是否正在运行（包含当前正在生成或后台会话正在生成）。
+  /// 某会话是否正在运行模型/工具/重试（包含当前正在生成或后台会话正在生成）。
   bool isConversationRunning(String conversationId) {
     if (activeConversationId == conversationId &&
         (isGenerating || retry != null)) {
@@ -64,13 +72,60 @@ class ChatState {
     return session?.isGenerating == true || session?.retry != null;
   }
 
-  /// 某会话是否刚刚完成任务且尚未被用户点开查看。
+  /// 某会话是否正在等待归属本轮的后台任务完成并自动续答。
+  bool isConversationAwaitingBackgroundTasks(String conversationId) =>
+      awaitingBackgroundTaskConversationIds.contains(conversationId);
+
+  /// 某会话是否处于活跃推进中（正在生成或等待后台任务续答）。
+  bool isConversationActive(String conversationId) =>
+      isConversationRunning(conversationId) ||
+      isConversationAwaitingBackgroundTasks(conversationId);
+
+  /// 查询指定会话的统一宏观活动阶段；`null` 对应尚未落库的新会话草稿。
+  ConversationActivityPhase conversationPhase(String? conversationId) {
+    if (conversationId == null) {
+      return activeConversationId == null && (isGenerating || retry != null)
+          ? ConversationActivityPhase.generating
+          : ConversationActivityPhase.idle;
+    }
+    if (isConversationRunning(conversationId)) {
+      return ConversationActivityPhase.generating;
+    }
+    if (isConversationAwaitingBackgroundTasks(conversationId)) {
+      return ConversationActivityPhase.awaitingBackgroundTasks;
+    }
+    return ConversationActivityPhase.idle;
+  }
+
+  /// 某会话是否刚刚彻底完成任务且尚未被用户点开查看。
   bool isConversationCompleted(String conversationId) {
     if (activeConversationId == conversationId ||
-        isConversationRunning(conversationId)) {
+        isConversationActive(conversationId)) {
       return false;
     }
     return completedConversationIds.contains(conversationId);
+  }
+
+  /// 返回指定会话的统一运行与队列状态快照。
+  ConversationStatus statusForConversation(String? conversationId) {
+    if (conversationId == null) {
+      return ConversationStatus(
+        conversationId: null,
+        isGenerating:
+            activeConversationId == null && (isGenerating || retry != null),
+      );
+    }
+    final generating = isConversationRunning(conversationId);
+    final awaiting = isConversationAwaitingBackgroundTasks(conversationId);
+    final paused = pausedCompletionConversationIds.contains(conversationId);
+    return ConversationStatus(
+      conversationId: conversationId,
+      isGenerating: generating,
+      awaitingBackgroundTasks: awaiting,
+      isCompletedUnread: isConversationCompleted(conversationId),
+      completionsPaused: paused,
+      messageQueue: forConversation(conversationId).messageQueue,
+    );
   }
 
   ChatState markConversationCompleted(String conversationId) {
@@ -108,6 +163,8 @@ class ChatState {
         sessions: sessions,
         completedConversationIds: completedConversationIds,
         pausedCompletionConversationIds: pausedCompletionConversationIds,
+        awaitingBackgroundTaskConversationIds:
+            awaitingBackgroundTaskConversationIds,
       );
     }
     final session = sessions[conversationId];
@@ -123,17 +180,23 @@ class ChatState {
       contextBuild: session?.contextBuild,
       contextConversationId: session?.contextConversationId,
       summarizing: session?.summarizing ?? false,
+      messageQueue:
+          session?.messageQueue ?? const ConversationMessageQueueState(),
       activeConversationId: conversationId,
       sessions: sessions,
       completedConversationIds: completedConversationIds,
       pausedCompletionConversationIds: pausedCompletionConversationIds,
+      awaitingBackgroundTaskConversationIds:
+          awaitingBackgroundTaskConversationIds,
     );
   }
 
   ChatState selectConversation(String? conversationId) {
     final retained = {
       for (final entry in sessions.entries)
-        if (entry.key == conversationId || entry.value.isGenerating)
+        if (entry.key == conversationId ||
+            entry.value.isGenerating ||
+            entry.value.messageQueue.isNotEmpty)
           entry.key: entry.value,
     };
     return forConversation(conversationId)._copyRaw(sessions: retained);
@@ -160,12 +223,16 @@ class ChatState {
         completedConversationIds: changed.completedConversationIds,
         pausedCompletionConversationIds:
             changed.pausedCompletionConversationIds,
+        awaitingBackgroundTaskConversationIds:
+            changed.awaitingBackgroundTaskConversationIds,
       );
     }
     return _copyRaw(
       sessions: mergedSessions,
       completedConversationIds: changed.completedConversationIds,
       pausedCompletionConversationIds: changed.pausedCompletionConversationIds,
+      awaitingBackgroundTaskConversationIds:
+          changed.awaitingBackgroundTaskConversationIds,
     );
   }
 
@@ -185,10 +252,12 @@ class ChatState {
     ContextBuild? contextBuild,
     String? contextConversationId,
     bool? summarizing,
+    ConversationMessageQueueState? messageQueue,
     bool clearContext = false,
     Map<String, ChatSessionState>? sessions,
     Set<String>? completedConversationIds,
     Set<String>? pausedCompletionConversationIds,
+    Set<String>? awaitingBackgroundTaskConversationIds,
   }) {
     final updated = _copyRaw(
       streamingParts: clearStreaming
@@ -208,12 +277,16 @@ class ChatState {
       contextConversationId:
           contextConversationId ?? this.contextConversationId,
       summarizing: clearRun ? false : summarizing ?? this.summarizing,
+      messageQueue: messageQueue ?? this.messageQueue,
       sessions: sessions ?? this.sessions,
       completedConversationIds:
           completedConversationIds ?? this.completedConversationIds,
       pausedCompletionConversationIds:
           pausedCompletionConversationIds ??
           this.pausedCompletionConversationIds,
+      awaitingBackgroundTaskConversationIds:
+          awaitingBackgroundTaskConversationIds ??
+          this.awaitingBackgroundTaskConversationIds,
       clearRun: clearRun,
       clearStreaming: clearStreaming,
       clearRetry: clearRetry || clearRun,
@@ -241,6 +314,7 @@ class ChatState {
     ContextBuild? contextBuild,
     String? contextConversationId,
     bool? summarizing,
+    ConversationMessageQueueState? messageQueue,
     bool clearRun = false,
     bool clearStreaming = false,
     bool clearRetry = false,
@@ -249,6 +323,7 @@ class ChatState {
     Map<String, ChatSessionState>? sessions,
     Set<String>? completedConversationIds,
     Set<String>? pausedCompletionConversationIds,
+    Set<String>? awaitingBackgroundTaskConversationIds,
   }) => ChatState(
     streamingParts: streamingParts ?? this.streamingParts,
     streamingToolCalls: streamingToolCalls ?? this.streamingToolCalls,
@@ -267,12 +342,16 @@ class ChatState {
         ? null
         : contextConversationId ?? this.contextConversationId,
     summarizing: summarizing ?? this.summarizing,
+    messageQueue: messageQueue ?? this.messageQueue,
     activeConversationId: activeConversationId ?? this.activeConversationId,
     sessions: sessions ?? this.sessions,
     completedConversationIds:
         completedConversationIds ?? this.completedConversationIds,
     pausedCompletionConversationIds:
         pausedCompletionConversationIds ?? this.pausedCompletionConversationIds,
+    awaitingBackgroundTaskConversationIds:
+        awaitingBackgroundTaskConversationIds ??
+        this.awaitingBackgroundTaskConversationIds,
   );
 }
 
@@ -291,6 +370,7 @@ class ChatSessionState {
     required this.contextBuild,
     required this.contextConversationId,
     required this.summarizing,
+    this.messageQueue = const ConversationMessageQueueState(),
   });
 
   final List<MessagePart> streamingParts;
@@ -304,6 +384,7 @@ class ChatSessionState {
   final ContextBuild? contextBuild;
   final String? contextConversationId;
   final bool summarizing;
+  final ConversationMessageQueueState messageQueue;
 
   factory ChatSessionState.fromState(ChatState state) => ChatSessionState(
     streamingParts: state.streamingParts,
@@ -317,5 +398,6 @@ class ChatSessionState {
     contextBuild: state.contextBuild,
     contextConversationId: state.contextConversationId,
     summarizing: state.summarizing,
+    messageQueue: state.messageQueue,
   );
 }

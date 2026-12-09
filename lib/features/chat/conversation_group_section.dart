@@ -41,7 +41,7 @@ class ConversationGroupHeader extends ConsumerWidget {
         ref.watch(
           chatControllerProvider.select(
             (state) =>
-                group.items.any((item) => state.isConversationRunning(item.id)),
+                group.items.any((item) => state.isConversationActive(item.id)),
           ),
         );
     final hasSelected =

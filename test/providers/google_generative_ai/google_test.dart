@@ -284,6 +284,25 @@ void main() {
         },
       ]);
     });
+
+    test('连续两条非工具 user 消息合并为单轮 user，不破坏 functionResponse 轮边界', () async {
+      final payload = await buildGooglePayload(
+        request(
+          messages: const [
+            ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('第一条')]),
+            ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('补充引导')]),
+          ],
+        ),
+      );
+      final contents = (payload['contents'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(contents, hasLength(1));
+      expect(contents.single['role'], 'user');
+      expect(contents.single['parts'], [
+        {'text': '第一条'},
+        {'text': '补充引导'},
+      ]);
+    });
   });
 
   group('GoogleSseDecoder', () {

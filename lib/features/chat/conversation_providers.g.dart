@@ -96,12 +96,12 @@ final class StandaloneConversationsProvider
 String _$standaloneConversationsHash() =>
     r'5db89aeadb63d1157a73ee488a64412f3a9626c2';
 
-/// 某会话的当前分支视图。
+/// 某会话的当前分支视图（保留最近访问的 8 个会话常热以消除切换重查与全量 JSON 重解码）。
 
 @ProviderFor(conversationThread)
 final conversationThreadProvider = ConversationThreadFamily._();
 
-/// 某会话的当前分支视图。
+/// 某会话的当前分支视图（保留最近访问的 8 个会话常热以消除切换重查与全量 JSON 重解码）。
 
 final class ConversationThreadProvider
     extends
@@ -113,7 +113,7 @@ final class ConversationThreadProvider
     with
         $FutureModifier<ConversationThread?>,
         $StreamProvider<ConversationThread?> {
-  /// 某会话的当前分支视图。
+  /// 某会话的当前分支视图（保留最近访问的 8 个会话常热以消除切换重查与全量 JSON 重解码）。
   ConversationThreadProvider._({
     required ConversationThreadFamily super.from,
     required String super.argument,
@@ -159,9 +159,9 @@ final class ConversationThreadProvider
 }
 
 String _$conversationThreadHash() =>
-    r'5aac3bb5841d39801bf7aceb65d941b8c05a1dc1';
+    r'e9759a15efd60ad6d0a0908277a50fb184103fcd';
 
-/// 某会话的当前分支视图。
+/// 某会话的当前分支视图（保留最近访问的 8 个会话常热以消除切换重查与全量 JSON 重解码）。
 
 final class ConversationThreadFamily extends $Family
     with $FunctionalFamilyOverride<Stream<ConversationThread?>, String> {
@@ -174,7 +174,7 @@ final class ConversationThreadFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// 某会话的当前分支视图。
+  /// 某会话的当前分支视图（保留最近访问的 8 个会话常热以消除切换重查与全量 JSON 重解码）。
 
   ConversationThreadProvider call(String conversationId) =>
       ConversationThreadProvider._(argument: conversationId, from: this);

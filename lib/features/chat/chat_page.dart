@@ -51,7 +51,6 @@ import 'model_picker_sheet.dart';
 import 'model_selection.dart';
 import 'sidebar_mode.dart';
 import 'tool_confirmation_host.dart';
-import 'turn_choreography.dart';
 
 /// 聊天页顶栏、阅读区、输入栏与会话侧栏。
 /// 会话切换使用巧月轻量垂直浮现；空状态退场对齐原型 `.empty.gone`（上移 -14dp + 240ms 淡出）。

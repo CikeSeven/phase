@@ -55,7 +55,7 @@ final class TerminalBackendResolverProvider
 }
 
 String _$terminalBackendResolverHash() =>
-    r'2726e3f6e041536dfa07ae11618979c3640f5fc1';
+    r'fda3cf89ec33c97cd9ba4121b46258628d1f6753';
 
 /// 全局终端会话注册表（`keepAlive`）。
 ///
@@ -108,7 +108,7 @@ final class TerminalSessionControllerProvider
 }
 
 String _$terminalSessionControllerHash() =>
-    r'2c34743217a138e54460c95b7e673065d35de843';
+    r'03d3832078605eb05f2fdc66b4b520695c7ebd8c';
 
 /// 全局终端会话注册表（`keepAlive`）。
 ///

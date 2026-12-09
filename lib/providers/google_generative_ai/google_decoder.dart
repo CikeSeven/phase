@@ -53,9 +53,28 @@ Future<Map<String, dynamic>> buildGooglePayload(
       (contents.last['parts'] as List).addAll(parts);
       continue;
     }
+    final role = message.role == ChatRole.assistant ? 'model' : 'user';
+    // 连续的非工具 user 消息（如空占位撤回后的引导消息、图片观察后紧跟引导）合并为同一 user 轮次，
+    // 同时保留 functionResponse 轮次与普通 user 轮次的边界，避免污染 Gemini 2.x 的结果轮。
+    if (role == 'user' &&
+        message.role != ChatRole.tool &&
+        !previousWasTool &&
+        contents.isNotEmpty &&
+        contents.last['role'] == 'user') {
+      if (parts.isNotEmpty) {
+        final existing = contents.last['parts'] as List<Map<String, dynamic>>;
+        if (existing.length == 1 &&
+            existing.single.length == 1 &&
+            existing.single['text'] == '') {
+          existing.clear();
+        }
+        existing.addAll(parts);
+      }
+      continue;
+    }
     previousWasTool = message.role == ChatRole.tool;
     contents.add({
-      'role': message.role == ChatRole.assistant ? 'model' : 'user',
+      'role': role,
       // Gemini 拒绝空 parts；没有内容时保留一个可变空文本占位，允许后续 tool 结果追加。
       'parts': parts.isEmpty
           ? <Map<String, dynamic>>[

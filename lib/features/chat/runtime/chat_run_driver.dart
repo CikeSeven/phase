@@ -27,6 +27,7 @@ import '../../tools/tool_executor.dart';
 import '../../tools/tool_permission_policy.dart';
 import '../../tools/tool_presentation.dart';
 import '../../tools/tool_result_projection.dart';
+import '../chat_message_queue.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
 import '../context/chat_context_coordinator.dart';
@@ -55,6 +56,8 @@ class ChatRunDriver implements AgentLoopHost {
     required this._refreshRecovery,
     required this._sendFromPanel,
     this.darkTheme,
+    this._hasPendingSteering,
+    this._takePendingSteers,
   }) : _permissionMode = _run.configuration.mode,
        _repository = conversations,
        _toolFactory = tools,
@@ -79,6 +82,8 @@ class ChatRunDriver implements AgentLoopHost {
   final Future<void> Function(String, String, String, RunCancellation)
   _sendFromPanel;
   final bool? darkTheme;
+  final bool Function()? _hasPendingSteering;
+  final List<QueuedChatMessage> Function()? _takePendingSteers;
   ChatToolRuntime? _tools;
   ModelTurnRunner? _models;
   String? _turnTailId;
@@ -154,6 +159,13 @@ class ChatRunDriver implements AgentLoopHost {
     return task;
   }
 
+  /// 收到用户引导消息：软打断正在进行的模型流/重试退避，并解除待确认、提问或人工接管阻塞。
+  void notifySteer() {
+    if (_closed || isCancelled) return;
+    _models?.interruptForSteer();
+    _execution.interruptPendingUserInteraction(_run.id);
+  }
+
   void stop() {
     if (_closed) return;
     _operation.cancel();
@@ -198,6 +210,7 @@ class ChatRunDriver implements AgentLoopHost {
         cancellation: _cancellation,
         observe: _observe,
         execution: _execution,
+        hasPendingSteering: _hasPendingSteering,
       );
       _runStarted(run.id);
       _tools!.listenStops(stop);
@@ -292,8 +305,11 @@ class ChatRunDriver implements AgentLoopHost {
         this,
         maxTurns: run.maxTurns == 0 ? null : run.maxTurns - run.turnCount,
         continueAfterAnswer: () async =>
-            _tools?.tasks?.pendingCompletions(run.conversationId).isNotEmpty ??
-            false,
+            (_hasPendingSteering?.call() ?? false) ||
+            (_tools?.tasks?.pendingCompletions(run.conversationId).isNotEmpty ??
+                false),
+        hasPendingSteering: _hasPendingSteering,
+        skipTool: _skipToolForSteer,
       ).run();
     } on StorageFailure {
       await _operation.cleanup(
@@ -397,6 +413,10 @@ class ChatRunDriver implements AgentLoopHost {
     await _tools?.tasks?.releaseCompletionHosts(
       conversationId: _run.conversationId,
     );
+    if (await _deliverPendingSteers(thread.currentMessageId)) {
+      thread = await _repository.getThread(_run.conversationId);
+      if (thread == null) throw const OperationFailure('会话已不存在');
+    }
     final tasks = await _tools!.taskContext();
     if (tasks != null) {
       final changed = RuntimeContextPart.changes(
@@ -486,9 +506,114 @@ class ChatRunDriver implements AgentLoopHost {
       _turnFailure = result.failure;
       return result.turn;
     } finally {
-      // 请求或写入异常也保留已创建的响应位置，不回退到上一轮工具结果。
+      // 请求或写入异常也保留已创建的响应位置；空占位撤回时回退到前驱节点。
       _turnTailId = _models!.tailId ?? _turnTailId;
     }
+  }
+
+  /// 将等待中的用户引导消息落库到当前分支末尾，使其立刻进入下一轮模型上下文。
+  Future<bool> _deliverPendingSteers(String? currentTailId) async {
+    if (isCancelled) return false;
+    final steers = _takePendingSteers?.call() ?? const [];
+    if (steers.isEmpty) return false;
+    var parentId = currentTailId;
+    var attachmentsChanged = false;
+    var delivered = false;
+    for (final steer in steers) {
+      final trimmed = steer.text.trim();
+      if (trimmed.isEmpty && steer.attachments.isEmpty) continue;
+      final claimed = [
+        for (final attachment in steer.attachments)
+          attachment.withConversation(_run.conversationId),
+      ];
+      for (final attachment in claimed) {
+        await _repository.saveAttachment(attachment);
+        if (attachment.isDocument) {
+          await _repository.updateAttachmentExtraction(
+            attachment.id,
+            extractedTextPath: attachment.extractedTextPath,
+            error: attachment.extractionError,
+          );
+        }
+        attachmentsChanged = true;
+      }
+      final userMessage = ChatMessage(
+        id: generateId(),
+        conversationId: _run.conversationId,
+        parentId: parentId,
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: [
+          for (final attachment in claimed)
+            if (attachment.isImage)
+              ImagePart(attachmentId: attachment.id)
+            else
+              DocumentPart(attachmentId: attachment.id),
+          if (trimmed.isNotEmpty) TextPart(text: trimmed),
+        ],
+        createdAt: DateTime.now(),
+      );
+      await _repository.appendMessage(userMessage);
+      parentId = userMessage.id;
+      _turnTailId = userMessage.id;
+      delivered = true;
+    }
+    if (attachmentsChanged) {
+      _attachments = await _contexts.attachments(_run.conversationId);
+      _observe(
+        ChatAttachmentsChanged(_run.id, _run.conversationId, _attachments),
+      );
+    }
+    return delivered;
+  }
+
+  /// 收到引导消息后跳过同批次剩余未执行工具，写入取消记录与闭合结果消息。
+  Future<void> _skipToolForSteer(ToolCall call, StreamedTurn turn) async {
+    final recordId = call.recordId;
+    if (recordId == null) return;
+    final cancelled = await _tools!.executor.toolCalls.markCancelled(
+      recordId,
+      result: '因用户发送了新的引导消息，本次调用已跳过。',
+    );
+    final label = ToolPresentation.recordLabel(cancelled);
+    final previousActivity = _execution.activityFor(_run.id);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _execution.updateActivity(
+      _run.id,
+      previousActivity.upsertStep(
+        TaskStep(
+          id: 'tool/${cancelled.id}',
+          kind: TaskPanelStepKind.tool,
+          label: ToolPresentation.toolLabel(cancelled.toolName),
+          toolName: cancelled.toolName,
+          detail: cancelled.target ?? label,
+          status: TaskPanelStepStatus.cancelled,
+          startedAtMs: nowMs,
+          durationMs: 0,
+        ),
+        countAsStep: true,
+      ),
+    );
+    final content = toolResultText(cancelled);
+    final message = ChatMessage(
+      id: generateId(),
+      conversationId: _run.conversationId,
+      parentId: _turnTailId ?? turn.messageId,
+      runId: _run.id,
+      role: ChatRole.tool,
+      status: MessageStatus.completed,
+      parts: [
+        ToolResultPart(toolCallId: cancelled.id),
+        TextPart(text: content),
+      ],
+      createdAt: DateTime.now(),
+    );
+    await _repository.saveToolResult(
+      toolCallId: cancelled.id,
+      message: message,
+    );
+    _turnTailId = message.id;
+    await _refreshRunningContext();
   }
 
   Future<Map<String, ToolCallRecord>> _recordsFor(List<ChatMessage> messages) =>
@@ -757,10 +882,12 @@ class ChatRunDriver implements AgentLoopHost {
   @override
   Future<void> finishTurn(StreamedTurn turn) async {
     final run = _run;
-    _run = await _runs.finishTurn(
-      run.id,
-      currentMessageId: _turnTailId ?? turn.messageId,
-    );
+    final currentId =
+        _turnTailId ??
+        (turn.messageId.isNotEmpty
+            ? turn.messageId
+            : run.currentMessageId ?? run.inputMessageId);
+    _run = await _runs.finishTurn(run.id, currentMessageId: currentId);
     _tools?.subagentRunner?.syncParentRun(_run);
   }
 
@@ -859,17 +986,22 @@ class ChatRunDriver implements AgentLoopHost {
     RunCancellation cancellation,
   ) async {
     _run = await _runs.awaitUser(context.runId, context.toolCallId);
-    await _execution.waitForUser(
-      UserActionRequest(
-        runId: context.runId,
-        toolCallId: context.toolCallId,
-        prompt: prompt,
-        conversationId: context.conversationId,
-      ),
-      cancellation,
-    );
-    cancellation.throwIfCancelled();
-    _run = await _runs.resume(context.runId);
+    try {
+      await _execution.waitForUser(
+        UserActionRequest(
+          runId: context.runId,
+          toolCallId: context.toolCallId,
+          prompt: prompt,
+          conversationId: context.conversationId,
+        ),
+        cancellation,
+      );
+      cancellation.throwIfCancelled();
+    } finally {
+      if (!cancellation.isCancelled && !_closed) {
+        _run = await _runs.resume(context.runId);
+      }
+    }
   }
 
   Future<AskQuestionResponse> _askQuestion(
