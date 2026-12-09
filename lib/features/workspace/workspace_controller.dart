@@ -117,6 +117,7 @@ class EnvironmentController extends _$EnvironmentController {
           taskOwner: owner,
         );
         if (uninstall) {
+          ref.read(runtimeUpdatesControllerProvider.notifier).clear();
           if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
             try {
               await LinuxProcessHostApi().fixRootfsOwnership();

@@ -42,6 +42,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     final replacesEnvironment = environment.value?.rootPath != null;
     final operation = ref.watch(environmentControllerProvider);
     final dependencies = ref.watch(dependencyControllerProvider);
+    final updates = ref.watch(runtimeUpdatesControllerProvider);
     final installingDependencies =
         operation.busy && operation.phase == EnvironmentPhase.ready;
     final dependencyRecords =
@@ -50,6 +51,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     final baseDependenciesInstalled = DependencyProfile.base.every(
       (profile) => dependencyRecords.containsKey(profile.id),
     );
+    final upgradableBase = updates.upgradableBaseProfiles(dependencyRecords);
     final installedBundles = DependencyBundle.optionalBundles
         .where((b) => b.isInstalled(dependencyRecords))
         .length;
@@ -57,6 +59,8 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     final String packagesSubtitle;
     if (!baseDependenciesInstalled) {
       packagesSubtitle = '核心环境需要修复';
+    } else if (upgradableBase.isNotEmpty) {
+      packagesSubtitle = '有 ${upgradableBase.length} 项核心工具可更新';
     } else if (installedBundles == totalBundles) {
       packagesSubtitle = '已安装全部 $totalBundles 组可选扩展包';
     } else {
@@ -443,20 +447,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
             QiaoyueGroupedCard(
               children: [
                 for (final profile in DependencyProfile.base)
-                  QiaoyueSettingsRow(
-                    icon: LucideIcons.box,
-                    title: profile.label,
-                    subtitle: dependencyRecords[profile.id]?.version ?? '未安装',
-                    showChevron: false,
-                    trailing: QiaoyueStatusPill(
-                      label: dependencyRecords.containsKey(profile.id)
-                          ? '已安装'
-                          : '未安装',
-                      tone: dependencyRecords.containsKey(profile.id)
-                          ? QiaoyuePillTone.ready
-                          : QiaoyuePillTone.warning,
-                    ),
-                  ),
+                  _coreToolRow(profile, dependencyRecords, updates),
               ],
             ),
             const SizedBox(height: 20),
@@ -518,7 +509,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
         icon: replacesEnvironment ? LucideIcons.triangleAlert : null,
         tone: replacesEnvironment ? AppTone.error : AppTone.primary,
         content: Text(
-          '安装 Ubuntu ${UbuntuImage.revision}，并自动安装 Python、Node.js、Git 与 ripgrep。'
+          '安装 Ubuntu ${UbuntuImage.revision}，并自动安装 Python、uv / uvx、Node.js（最新 LTS）、Git 与 ripgrep，并按地区配置软件源镜像。'
           '基础环境需至少 605 MiB 可用空间，依赖安装另需空间。'
           '保留会话和服务文件；程序以相月应用身份运行。',
         ),
@@ -583,6 +574,36 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
       return;
     }
     await ref.read(dependencyControllerProvider.notifier).install();
+  }
+
+  Widget _coreToolRow(
+    DependencyProfile profile,
+    Map<String, InstalledDependency> records,
+    RuntimeUpdatesState updates,
+  ) {
+    final installed = records.containsKey(profile.id);
+    final installedVersion = records[profile.id]?.version;
+    final upgradable = updates.isProfileUpgradable(profile, records);
+    final latest = updates.latestVersionFor(profile.id);
+    final subtitle = !installed
+        ? '未安装'
+        : upgradable
+        ? (latest != null
+              ? '${installedVersion ?? '已安装'} → 可更新至 $latest'
+              : '${installedVersion ?? '已安装'} · 建议升级至最新 LTS')
+        : (installedVersion ?? '已安装');
+    final (label, tone) = !installed
+        ? ('未安装', QiaoyuePillTone.warning)
+        : upgradable
+        ? ('可更新', QiaoyuePillTone.warning)
+        : ('已安装', QiaoyuePillTone.ready);
+    return QiaoyueSettingsRow(
+      icon: LucideIcons.box,
+      title: profile.label,
+      subtitle: subtitle,
+      showChevron: false,
+      trailing: QiaoyueStatusPill(label: label, tone: tone),
+    );
   }
 }
 

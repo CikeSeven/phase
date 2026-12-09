@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/models/attachment.dart';
@@ -10,17 +11,52 @@ import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/workspace/dependency_installer.dart';
 import 'package:phase/features/workspace/dependency_profiles.dart';
 import 'package:phase/features/workspace/install_tool.dart';
+import 'package:phase/features/workspace/runtime_mirror_config.dart';
+import 'package:phase/features/workspace/runtime_release_resolver.dart';
 
 import '../../support/async_test_helpers.dart';
 import '../../support/test_database.dart';
 import 'local_process_driver.dart';
 
 class _ScriptedInstaller extends DependencyInstaller {
-  _ScriptedInstaller(super.repository, super.driver, this.scripts);
+  _ScriptedInstaller(super.repository, super.driver, this.scripts)
+    : super(mirrorRegion: RuntimeMirrorRegion.global);
   final Map<DependencyStep, String> scripts;
   @override
   String commandFor(DependencyStep step, List<DependencyProfile> profiles) =>
       scripts[step] ?? 'true';
+
+  @override
+  Future<Map<String, ManagedBinaryRelease>> resolveManagedReleases(
+    List<DependencyProfile> profiles,
+    RuntimeMirrorRegion region,
+    RunCancellation cancellation,
+    void Function(String line) onOutput, {
+    required Dio dio,
+  }) async => {
+    for (final profile in profiles)
+      profile.id: ManagedBinaryRelease(
+        id: profile.id,
+        version: profile.id == 'node' ? 'v26.14.0' : '0.13.13',
+        url: 'http://127.0.0.1/fixture/${profile.id}',
+        sha256: 'a' * 64,
+      ),
+  };
+
+  @override
+  Future<void> installManagedProfile({
+    required DependencyProfile profile,
+    required ManagedBinaryRelease release,
+    required String owner,
+    required String rootfs,
+    required String guestCwd,
+    required Directory hostScratch,
+    required RunCancellation cancellation,
+    required void Function(String line) onOutput,
+    required Dio dio,
+  }) async {
+    cancellation.throwIfCancelled();
+  }
 }
 
 void main() {
@@ -125,6 +161,8 @@ void main() {
     expect(action, contains('Ubuntu fixture'));
     expect(action, contains('git、ripgrep'));
     expect(action, contains('python3、python3-pip、python3-venv'));
+    expect(action, contains('uv、uvx'));
+    expect(action, contains('Node.js（最新 LTS）'));
   });
 }
 

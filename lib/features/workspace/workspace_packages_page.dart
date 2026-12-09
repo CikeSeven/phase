@@ -28,11 +28,14 @@ class WorkspacePackagesPage extends ConsumerStatefulWidget {
 }
 
 class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
+  static const _baseOperationTitles = {'基础环境', '开发依赖', '核心环境更新'};
+
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
     final environment = ref.watch(runtimeEnvironmentProvider);
     final dependencies = ref.watch(dependencyControllerProvider);
+    final updates = ref.watch(runtimeUpdatesControllerProvider);
     final platform = ref.watch(linuxPlatformInfoProvider);
 
     return AppScaffold(
@@ -57,10 +60,12 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
           final baseInstalled = DependencyProfile.base.every(
             (p) => records.containsKey(p.id),
           );
-          final isBaseOp =
-              dependencies.title == '基础环境' || dependencies.title == '开发依赖';
+          final upgradable = updates.upgradableBaseProfiles(records);
+          final isBaseOp = _baseOperationTitles.contains(dependencies.title);
           final isInstallingBase = dependencies.busy && isBaseOp;
           final failedBase = dependencies.failed && isBaseOp;
+          final canOperate =
+              !dependencies.busy && platform.value?.available == true;
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
@@ -70,84 +75,48 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
               QiaoyueGroupedCard(
                 children: [
                   for (final profile in DependencyProfile.base)
-                    QiaoyueSettingsRow(
-                      icon: LucideIcons.box,
-                      title: profile.label,
-                      subtitle: records[profile.id]?.version ?? '未安装',
-                      showChevron: false,
-                      trailing: QiaoyueStatusPill(
-                        label: records.containsKey(profile.id) ? '已安装' : '未安装',
-                        tone: records.containsKey(profile.id)
-                            ? QiaoyuePillTone.ready
-                            : QiaoyuePillTone.warning,
-                      ),
-                    ),
+                    _buildCoreProfileRow(profile, records, updates),
                 ],
               ),
               if (isInstallingBase ||
                   (failedBase && dependencies.step != null)) ...[
                 const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: qy.surface,
-                    borderRadius: AppRadius.panelAll,
-                    border: Border.all(color: qy.line),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      InstallationProgress(
-                        title: '基础环境',
-                        steps: [
-                          for (final step in DependencyStep.values) step.label,
-                        ],
-                        current: (dependencies.step ?? DependencyStep.repairing)
-                            .index,
-                        description:
-                            (dependencies.step ?? DependencyStep.repairing)
-                                .description,
-                        lines: dependencies.logTail,
-                        startedAt: dependencies.stepStartedAt,
-                        updatedAt: dependencies.lastOutputAt,
-                        running: isInstallingBase,
-                      ),
-                      if (failedBase && dependencies.error != null) ...[
-                        const SizedBox(height: 8),
-                        QiaoyueFieldError(dependencies.error!),
-                      ],
-                      if (isInstallingBase) ...[
-                        const SizedBox(height: 10),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: OutlinedButton(
-                            style: AppControlStyle.secondaryOutlined(
-                              context,
-                              compact: true,
-                            ),
-                            onPressed: ref
-                                .read(dependencyControllerProvider.notifier)
-                                .cancel,
-                            child: const Text('取消安装'),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                _buildBaseProgressCard(
+                  context,
+                  dependencies: dependencies,
+                  isInstallingBase: isInstallingBase,
+                  failedBase: failedBase,
                 ),
-              ] else if (!baseInstalled) ...[
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.icon(
-                    style: AppControlStyle.inkPrimary(context, compact: true),
-                    onPressed:
-                        dependencies.busy || platform.value?.available != true
-                        ? null
-                        : _repairBaseEnvironment,
-                    icon: const Icon(LucideIcons.wrench, size: 16),
-                    label: const Text('修复基础环境'),
+              ],
+              if (!isInstallingBase) ...[
+                if (updates.error != null) ...[
+                  const SizedBox(height: 10),
+                  QiaoyueFieldError(updates.error!),
+                ] else if (baseInstalled && updates.checkedAt != null) ...[
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      upgradable.isEmpty
+                          ? '已是最新 · 已检查 Node.js LTS 与 uv'
+                          : '发现新版本：'
+                                '${upgradable.map((p) => '${p.label} ${updates.latestVersionFor(p.id) ?? '最新 LTS'}').join('、')}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 18 / 12,
+                        color: qy.ink2,
+                      ),
+                    ),
                   ),
+                ],
+                const SizedBox(height: 10),
+                _buildCoreActionsBar(
+                  context,
+                  baseInstalled: baseInstalled,
+                  canOperate: canOperate,
+                  updates: updates,
+                  upgradable: upgradable,
+                  records: records,
                 ),
               ],
               const SizedBox(height: 20),
@@ -188,11 +157,215 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
     );
   }
 
+  Widget _buildCoreProfileRow(
+    DependencyProfile profile,
+    Map<String, InstalledDependency> records,
+    RuntimeUpdatesState updates,
+  ) {
+    final installed = records.containsKey(profile.id);
+    final installedVersion = records[profile.id]?.version;
+    final upgradable = updates.isProfileUpgradable(profile, records);
+    final latest = updates.latestVersionFor(profile.id);
+    final subtitle = !installed
+        ? '未安装'
+        : upgradable
+        ? (latest != null
+              ? '${installedVersion ?? '已安装'} → 可更新至 $latest'
+              : '${installedVersion ?? '已安装'} · 建议升级至最新 LTS')
+        : (installedVersion ?? '已安装');
+    final (label, tone) = !installed
+        ? ('未安装', QiaoyuePillTone.warning)
+        : upgradable
+        ? ('可更新', QiaoyuePillTone.warning)
+        : ('已安装', QiaoyuePillTone.ready);
+
+    return QiaoyueSettingsRow(
+      icon: LucideIcons.box,
+      title: profile.label,
+      subtitle: subtitle,
+      showChevron: false,
+      trailing: QiaoyueStatusPill(label: label, tone: tone),
+    );
+  }
+
+  Widget _buildBaseProgressCard(
+    BuildContext context, {
+    required DependencyOperation dependencies,
+    required bool isInstallingBase,
+    required bool failedBase,
+  }) {
+    final qy = context.qy;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: qy.surface,
+        borderRadius: AppRadius.panelAll,
+        border: Border.all(color: qy.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InstallationProgress(
+            title: dependencies.title,
+            steps: [for (final step in DependencyStep.values) step.label],
+            current: (dependencies.step ?? DependencyStep.repairing).index,
+            description:
+                (dependencies.step ?? DependencyStep.repairing).description,
+            lines: dependencies.logTail,
+            startedAt: dependencies.stepStartedAt,
+            updatedAt: dependencies.lastOutputAt,
+            running: isInstallingBase,
+          ),
+          if (failedBase && dependencies.error != null) ...[
+            const SizedBox(height: 8),
+            QiaoyueFieldError(dependencies.error!),
+          ],
+          if (isInstallingBase) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OutlinedButton(
+                style: AppControlStyle.secondaryOutlined(
+                  context,
+                  compact: true,
+                ),
+                onPressed: ref
+                    .read(dependencyControllerProvider.notifier)
+                    .cancel,
+                child: const Text('取消安装'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCoreActionsBar(
+    BuildContext context, {
+    required bool baseInstalled,
+    required bool canOperate,
+    required RuntimeUpdatesState updates,
+    required List<DependencyProfile> upgradable,
+    required Map<String, InstalledDependency> records,
+  }) {
+    if (!baseInstalled) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: FilledButton.icon(
+          style: AppControlStyle.inkPrimary(context, compact: true),
+          onPressed: canOperate ? _repairBaseEnvironment : null,
+          icon: const Icon(LucideIcons.wrench, size: 16),
+          label: const Text('修复基础环境'),
+        ),
+      );
+    }
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            style: AppControlStyle.secondaryOutlined(context, compact: true),
+            onPressed: canOperate && !updates.checking
+                ? () => ref
+                      .read(runtimeUpdatesControllerProvider.notifier)
+                      .checkForUpdates()
+                : null,
+            icon: const Icon(LucideIcons.refreshCw, size: 15),
+            label: Text(updates.checking ? '检查中…' : '检查更新'),
+          ),
+          if (upgradable.isNotEmpty)
+            FilledButton.icon(
+              style: AppControlStyle.inkPrimary(context, compact: true),
+              onPressed: canOperate
+                  ? () => _confirmCoreUpdate(upgradable, records, updates)
+                  : null,
+              icon: const Icon(LucideIcons.circleArrowUp, size: 16),
+              label: const Text('更新核心环境'),
+            )
+          else
+            OutlinedButton.icon(
+              style: AppControlStyle.secondaryOutlined(context, compact: true),
+              onPressed: canOperate
+                  ? () => _confirmCoreUpdate(const [], records, updates)
+                  : null,
+              icon: const Icon(LucideIcons.circleArrowUp, size: 15),
+              label: const Text('更新软件包'),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _repairBaseEnvironment() async {
     if (ref.read(dependencyControllerProvider).busy) return;
     await ref
         .read(dependencyControllerProvider.notifier)
         .installSelected(profiles: DependencyProfile.base, title: '基础环境');
+  }
+
+  Future<void> _confirmCoreUpdate(
+    List<DependencyProfile> upgradable,
+    Map<String, InstalledDependency> records,
+    RuntimeUpdatesState updates,
+  ) async {
+    if (ref.read(dependencyControllerProvider).busy) return;
+    final hasTargeted = upgradable.isNotEmpty;
+    final allowed = await showAppDialog<bool>(
+      context: context,
+      builder: (context) => AppDialog(
+        title: hasTargeted ? '更新核心环境？' : '更新核心软件包？',
+        icon: LucideIcons.circleArrowUp,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              hasTargeted ? '将升级以下运行时并刷新系统核心软件包与镜像配置：' : '将把 Node.js（最新 Active LTS）、uv / uvx 与系统核心 APT 软件包刷新至当前最新版本。',
+            ),
+            if (hasTargeted)
+              for (final profile in upgradable) ...[
+                const SizedBox(height: AppSpacing.s),
+                Text(
+                  '${profile.label}：${records[profile.id]?.version ?? '已安装'} → '
+                  '${updates.latestVersionFor(profile.id) ?? '最新 LTS'}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 18 / 12.5,
+                    color: context.qy.ink2,
+                  ),
+                ),
+              ],
+            const SizedBox(height: AppSpacing.m),
+            Text(
+              '下载完成后校验 SHA-256 再原子切换；更新失败或取消会保留现有版本，不影响会话文件。',
+              style: TextStyle(fontSize: 13, color: context.qy.ink2),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: AppControlStyle.inkPrimary(context, compact: true),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('更新'),
+          ),
+        ],
+      ),
+    );
+
+    if (allowed == true && mounted) {
+      await ref
+          .read(dependencyControllerProvider.notifier)
+          .installSelected(profiles: DependencyProfile.base, title: '核心环境更新');
+    }
   }
 
   Future<void> _confirmInstall(DependencyBundle bundle) async {
