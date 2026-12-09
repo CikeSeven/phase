@@ -1,439 +1,195 @@
 # 相月 Agent 与扩展设计
 
-更新：2026-10-02｜状态：E1–E5 已接入；自动化、真机和真实服务验证范围以实施计划为准
+更新：2026-12-09｜数据基线：Drift `schemaVersion = 22`
 
-本文件细化扩展目标；E1 远程 MCP、E2 Skills、E3 工作区与命令、E4 本地 MCP 与依赖、E5 上下文/计划/记忆已接入，实际支持范围与验证缺口以实施计划第 3–7 节为准，其余章节仍是待实现设计。现状与基础契约见 [产品设计](./product_and_technical_design.md)，实施顺序与交付清单见 [实施计划](./implementation_plan.md)。数据结构名称是设计名称，实现时与当前模型统一，不预建空表、空页面或第二套运行框架。
+本文记录相月扩展体系的现行契约与待建能力设计：MCP、Skills、Linux 运行环境与依赖、进程桥与单子代理均已接入主链路；声明式扩展包/钩子、加密备份恢复与协议原生文档上传为待建设计。总架构与发行验收清单见 [产品与技术设计](./product_and_technical_design.md)。
 
-## 1. 目标与选型
-
-目标是让同一会话可靠使用远程工具、任务指导、Linux 程序和 Android 能力，同时保留现有四协议、公开思考、停止、确认和记录机制。
+## 1. 选型与信任边界
 
 | 层次 | 选型 | 边界 |
 |---|---|---|
 | 主循环 | Dart `AgentLoop` + `ChatRunDriver` / Repository | 循环顺序、工具授权和运行终态各有唯一入口 |
-| 工具接入 | `ToolRegistry` / `ToolExecutor` | 内置、MCP、进程与插件工具走相同策略和结果保存 |
-| 通用生态 | MCP Streamable HTTP + stdio；Skills | 通信标准和指导格式不绑定某个 Agent 框架 |
-| 本地环境 | 按需下载 Ubuntu 24.04 ARM64 rootfs + PRoot | 程序运行环境，不承载另一套 Agent 内核 |
-| 依赖运行时 | Ubuntu 安装后自动安装 Python/pip/venv、Node.js/npm、Git/ripgrep | 用于 MCP 服务或脚本，不成为普通聊天的前置条件；不包含 uv/uvx |
-| 系统能力 | 无障碍、Shizuku 显式通道 | 独立身份、目录和授权；不在失败后自动换通道 |
-| 应用扩展 | 数据声明包先行，Node 宿主钩子后续 | 不承诺直接加载 Pi 扩展或 Operit ToolPkg |
+| 工具接入 | `ToolRegistry` / `ToolExecutor` | 内置、文件/搜索、MCP、命令、浏览器与子代理共用权限与落库链路 |
+| 通用生态 | MCP（Streamable HTTP / Legacy SSE / stdio + OAuth 2.1）；扁平目录 Skills | 标准通信与目录格式，不绑定特定外部 Agent 框架 |
+| 本地环境 | 按需下载 Ubuntu 24.04 ARM64 rootfs（PRoot / 可选 Root 原生 chroot） | 程序运行环境，不承载另一套 Agent 内核 |
+| 依赖运行时 | APT 系统包（Python/pip/venv、Git/ripgrep）+ 托管预编译 Node.js LTS 与 `uv`/`uvx` + 可选办公包 | 按需服务于脚本与本地 MCP，不成为普通聊天前置条件 |
+| 远端环境 | SSH / SFTP 远程工作区（TOFU 指纹校验） | 与本机 Ubuntu 共用文件/搜索/命令/终端抽象 |
+| 系统能力 | 无障碍、虚拟屏（`shizuku_display` / `root_display`）、`android_shell` | 独立授权、通道与目标校验，不在失败后静默切换 |
+| 应用扩展（待建） | 声明式扩展包先行，受限程序化钩子后续 | 不承诺直接兼容第三方专有扩展运行时 |
 
-参考项目的可复用思路：Kelivo 的 Dart 工具循环与原始管道 stdio，RikkaHub 的统一工具工厂与 nativeLibraryDir 启动 PRoot，Operit 的工具包生命周期，Aether 的运行环境/模型工具分离。它们都是设计参照，不证明相月的兼容性或设备验收已经完成。
+### 1.1 信任边界
 
-### 1.1 环境与体积
+PRoot 进程运行在应用 UID 内，Root chroot / Root 通道运行在显式授权的 Root 权限下，仅用于用户明确启用与信任的程序；路径校验不构成对任意 Shell 脚本的操作系统级沙箱。宿主不把业务库、安全存储或设备凭据自动挂载进工作区，也不向模型或脚本提供通用读密钥接口。
 
-默认选择 Ubuntu 24.04 的 glibc 用户空间，提高常见 ARM64 Node/Python 原生依赖的适配机会；不承诺任意桌面二进制可运行。Alpine 作为以后有明确体积需求时的独立环境选项，不在第一次实现中同时维护多发行版。
+## 2. 扩展契约与运行快照
 
-Aether 基础 Alpine 的本地资源测算约为 4.11 MiB 打包前、8.54 MiB 解压文件内容，仅供认识最小环境成本；这不是 Ubuntu、Node/Python 或相月成品 APK 的体积预算。相月环境清单记录镜像下载大小；不持久化或展示基础环境安装大小，安装期间保留实测字节进度。
+### 2.1 模块位置
 
-PRoot 和 loader 随 APK 按 ABI 放入 `jniLibs`，从 `nativeLibraryDir` 启动，rootfs 与用户工作区独立存放。保留当前 compileSdk 37，不以降低 targetSdk 实现执行能力；当前 targetSdk/ABI/设备上的 exec、loader 和取消行为必须通过 E3 验收。
-
-### 1.2 运行与信任边界
-
-初次实现把 PRoot 进程放在应用 UID 内，只运行用户明确安装和信任的程序；不能把路径映射或只读 UI 开关称为强隔离。任意 Shell 程序可能访问该 UID 可访问的数据，不能声称 ToolExecutor 能约束脚本内部的每次文件访问。宿主不主动把业务库、密钥存储、手机公共目录或设备控制凭据挂入环境，也不提供通用读密钥 API。
-
-支持不可信程序需另立独立 UID/宿主隔离设计。MCP/Skill 的文本内容始终作为有来源的数据，不提升为应用规则。
-
-## 2. 同一循环中的扩展契约
-
-### 2.1 职责与代码位置
-
-```mermaid
-flowchart TD
-    S[Skills 按需读取] --> C[上下文装配]
-    C --> L[Dart AgentLoop]
-    L --> P[四协议 AiProvider]
-    P --> L
-    L --> T[ToolRegistry / ToolExecutor]
-    T --> A[Android 原生工具]
-    T --> M[MCP 客户端]
-    T --> R[命令 / 插件宿主]
-    M --> H[远程 HTTP 服务]
-    M --> I[本地 stdio 进程]
-    A --> O[结果与产物保存]
-    H --> O
-    I --> O
-    R --> O
-    O --> L
-```
-
-| 职责 | 目标位置 | 说明 |
+| 职责 | 代码位置 | 说明 |
 |---|---|---|
-| 循环顺序与工具授权 | `lib/features/tools/` | 延续现有 AgentLoop/ToolExecutor |
-| 运行编排、模型流与工具资源 | `lib/features/chat/runtime/` | Driver、ModelTurnRunner、ToolRuntime 独立持有状态，不依赖页面或 Ref |
-| 上下文装配、摘要 | `lib/features/chat/context/` | Coordinator 接线既有计量、分组和摘要模块，不移动 Provider 业务边界 |
-| MCP 连接、目录与配置界面 | `lib/features/mcp/` | MCP 协议是工具接入，不放进模型 `lib/providers/` |
-| Skill 安装、索引与按需读取 | `lib/features/skills/` | 文件和指导管理，执行仍调用注册工具 |
-| 环境、工作区、命令和终端 | `lib/features/workspace/` | 调用原生进程契约，不直接从页面发命令 |
-| 通用插件包与宿主钩子 | `lib/features/extensions/` | 在实际插件需求出现时加入 |
-| 配置/状态/记录 | `lib/data/models/`、`repositories/`、`datasources/` | 不为每个功能机械增加 entity/service/manager 三层 |
-| Android 进程和通道 | `pigeons/`、Android `execution/` 及新增 `runtime/` | 类型化生成桥接，Kotlin 不维护独立业务库 |
+| 循环顺序与工具授权 | `lib/features/tools/` | `AgentLoop`、`ToolExecutor`、权限策略与工具卡片 |
+| 运行编排与取消收尾 | `lib/features/chat/runtime/`、`chat_operation.dart` | `ChatRunDriver`、`ModelTurnRunner`、`ChatToolRuntime`、`ChatRunFactory` |
+| 上下文装配与滚动压缩 | `lib/features/chat/context/` | 计量、分组、摘要与 `read_history` |
+| MCP 协议与配置 | `lib/features/mcp/` | HTTP / Legacy SSE / stdio、OAuth 2.1、Resources/Prompts、代理模式、`manage_mcp` |
+| Skills 存储与工具 | `lib/features/skills/` | `/skills/<slug>/` 扫描导入、`read_skill`、`manage_skill` |
+| 环境、工作区、SSH 与终端 | `lib/features/workspace/` | Ubuntu 安装/依赖、PTY 终端、SSH/SFTP、文件页与搜索 |
+| 后台命令任务 | `lib/features/tasks/` | 任务生命周期、有界日志与完成续答 |
+| 子代理委派 | `lib/features/subagent/` | `delegate_task`、子运行归因与流式卡片 |
+| Android 原生桥与宿主 | `pigeons/`、`android/app/src/main/kotlin/app/xiangyue/phase/` | 类型化 Pigeon 桥接，Kotlin 不维护独立业务库 |
 
-### 2.2 工具身份与运行快照
+### 2.2 工具身份与快照
 
-现有 `Tool.name`、`inputSchema`、`execute` 保持统一入口。动态工具增加稳定来源：`sourceKind`、`sourceId`、`originalName`、`definitionRevision`、`effectClass`，与记录中的执行通道分别表达，MCP 不等同于 Android 通道。
+动态工具携带稳定来源字段：`sourceKind`、`sourceId`、`originalName`、`definitionRevision`、`effectClass`。
 
-- MCP 的模型侧名称使用 `mcp_<serverId片段>_<工具名规范化片段>_<短摘要>`，遵守四协议共有的长度/字符限制；持久化映射回 serverId 和原名，不按显示名称反解。碰撞检测必须在注册时完成。
-- 来源 ID 不随显示名称变更，定义修订覆盖 schema、权限范围和执行目标；完整连接配置仍不含密钥。
-- 开始运行时固定工具定义、连接版本、Skill 版本、环境/工作区与允许范围。配置更新用于新运行；正在运行时禁用或撤销立即阻止后续派发，新增许可不扩大快照。
-- 服务端工具清单变更不能无声替换已确认的定义；旧定义不可用时返回工具定义变化错误，由新运行重新选择。
-- 动态工具默认不进入助手；MCP 按服务 ID 整体启用全部工具，不拆成逐工具启用名单。用户启用后定义在三档中保持可见：基础默认逐次确认，全权限默认直接执行，计划禁止 MCP 派发；显式工具规则优先于模式默认值，并可按已发现工具设置审批策略。MCP 允许规则绑定定义修订，第三方 effectClass/readOnlyHint 不授予只读执行权限。新目录只用于新运行，运行中撤销整个服务阻止后续派发。
+- MCP 直连工具的模型侧名称遵循四协议长度与字符约束，持久化映射回 `serverId` 与原名，不按显示名反解。
+- 运行开始时固定工具定义、连接配置、环境/工作区与权限规则快照。后续配置更新用于新运行；运行中禁用或撤权即时阻止后续派发，新增许可不扩大已有快照。
+- MCP 工具目录变更后，旧定义修订不再自动放行；MCP 显式允许规则绑定定义修订，变更后需重新确认或调整规则。
 
-### 2.3 状态、结果和取消
+### 2.3 状态、结果与取消
 
-保持产品设计中的 ToolCallRecord 状态机。安装、连接、进程事件是各自生命周期，不增设“执行结果待用户核验”。工具结果包含文本/结构化内容、isError、产物和必要的截断信息；Provider 仅做协议编码。
+所有扩展工具复用 `ToolCallRecord` 状态机。`ChatOperation` 集中管理运行互斥、取消域、终态提交与资源收尾 future；各项清理独立执行，单个清理失败不跳过其余资源释放。模型重试与工具执行分离，通道断连或超时绝不自动重发已派发调用。
 
-运行互斥、取消域、终态提交标记与完整收尾信号归属 `lib/features/chat/chat_operation.dart`；`ChatController` 是操作入口和展示投影，`runtime/chat_run_driver.dart` 实现 `AgentLoopHost`。`model_turn_runner.dart` 持有模型流、请求记录与待完成写入，`chat_tool_runtime.dart` 持有执行器、MCP、命令通道与停止监听，`chat_run_factory.dart` 取得的新运行租约覆盖驱动和完整收尾。各项清理独立执行，一个异常不跳过其他资源；展示更新携带运行/会话身份，不通过异步监听提交业务记录。操作完成信号在全部收尾之后发布，悬浮面板交接仍等待旧操作结束后创建新运行。工具准备、最新策略复检和实际派发边界核对取消；进度回调只在当前调用执行期间有效，停止或收口后丢弃迟到更新。
-
-模型重试与工具执行分开。任何通道断连都不能自动重发已派发调用。无未决业务调用时可以重建连接；有未决调用时先按连接失败保存已有信息，不能以重连掩盖失败或重放历史操作。
-
-## 3. 远程与本地 MCP
+## 3. MCP（远程与本地）
 
 <a id="extensions-mcp"></a>
 
-### 3.1 用户流程与配置
+### 3.1 传输、协议与鉴权
 
-“扩展 → MCP 服务”提供新增、编辑、连接检查、工具列表和删除。首批实现并开放 Streamable HTTP；本地 stdio 随进程能力接通后开放。旧 SSE 传输只有存在实际服务器需求时再独立实现，不自动探测切换。
+入口位于「设置 → 扩展 → MCP 服务」，同时提供模型自管理工具 `manage_mcp`（涉及 API Key / Token 时通过 `request_secrets` 弹出应用安全输入卡，密钥不经对话明文落库）。
 
-`McpServerProfile` 目标字段：id、name、transport、endpoint 或 localLaunch、credentialRef、非敏感 headers、enabled、连接/调用超时、definitionRevision、createdAt/updatedAt。localLaunch 包含 environmentId、workspaceId、executable、argv、cwd、普通环境变量及密钥引用。transport 用有区分的类型建模，不能同时保存两套冲突的运行地址。
+- **传输协议**：
+  - Streamable HTTP（协商支持 `2025-11-25`、`2025-06-18`、`2025-03-26`）：支持 JSON / SSE 响应、会话 ID、分页列表、`tools/list_changed`、`notifications/cancelled` 与 `DELETE` 会话关闭；
+  - Legacy HTTP+SSE（`2024-11-05`）：用户显式选择，建立 GET SSE 接收 endpoint 后通过 POST 交换消息；
+  - 本地 stdio：直接连接 Ubuntu 原始进程管道，不经 shell 拼接命令。
+- **鉴权**：支持无凭据、Bearer、自定义敏感请求头与 **OAuth 2.1**（PKCE + RFC 9728 资源发现 / RFC 8414 授权元数据 / RFC 7591 动态客户端注册 / RFC 8707 resource 指示器，经系统浏览器授权并安全存储令牌）。更换凭据创建新安全引用，旧运行保持原引用；请求不跟随 HTTP 重定向，禁止 URL 携带 userinfo/敏感查询参数。
 
-- 首批远程鉴权支持无凭据和 Bearer 引用；敏感头统一进入安全存储。OAuth 单列后续任务，未实现时明确提示，不以普通表单声称支持。
-- 连接检查执行 initialize、能力协商、tools/list，显示实际协商结果；成功仅代表连接/发现，不执行工具验证“可用”。
-- 服务详情按整个服务显示助手开放情况，工具列表仅显示原名、说明和输入 schema；助手编辑按服务整体启用或停用。添加服务器不等于向所有助手开放全部工具。
-- 修改端点、传输、启动程序和工具定义后，下一运行重新建立快照；删除前停止相应连接并处理凭据删除失败的重试，不自动删除共享工作区。
+### 3.2 暴露模式、Resources 与 Prompts
 
-### 3.2 协议与会话
+- **助手范围**：助手按服务 ID 整体启用或停用 MCP 服务；显式工具规则仍可按已发现工具单独配置审批策略。
+- **直连与按需代理（`McpToolExposureMode`）**：
+  - `auto`（默认）：已启用工具总数 ≤ 12（`mcpAutoProxyThreshold`）时直连暴露，超过 12 个时自动切换为 `mcp_search` + `mcp_call` 按需代理；
+  - `proxy`：始终通过 `mcp_search` 检索定义、`mcp_call` 懒连接调用，节省上下文窗口；
+  - `direct`：全部直连暴露。
+- **Resources 与 Prompts**：支持按服务器声明能力列出与读取资源（`mcp_resource`）及获取/选择提示词模板（`mcp_prompt` 与界面选择器）。
+- **结果与预算**：文本、`structuredContent`、图片与资源链接按类型投影；响应与目录总量上限 8 MiB，目录最多 100 页 / 1000 个工具；模型侧大结果保留结构化预览并落盘产物引用。关闭模型图片能力时不解码或回传图片。
 
-实现所声明版本的 MCP 初始化、请求 ID、错误和通知；按规范处理 HTTP JSON/SSE 响应、会话 ID、分页工具列表及 tools/list_changed。协议版本由客户端支持集合与服务端协商，不猜私有字段。
+### 3.3 本地 stdio 契约
 
-连接具有 disconnected/connecting/ready/failed/closing 状态。session ID、请求路由与订阅属于运行期对象，不从旧数据库“恢复一个仍有效的网络会话”。同一服务会话可复用连接，工具调用仍服从根任务的顺序。关闭取消挂起请求、读流与底层连接，不能只改 UI 状态。
-
-首批客户端只声明已实现能力；服务端发起的 sampling、elicitation 等请求不自动调用模型或索取用户输入，未实现时按协议返回不支持。连接允许跨模型轮复用，但按服务器配置修订和实际数据范围隔离，不能把另一会话的工作区通过全局连接共享。
-
-调用超时、网络错误和 MCP isError 如实成为工具结果；HTTP 已发送但响应丢失也不自动重试工具。取消发送协议支持的取消通知并终止本地等待，不声称远端已经撤销效果。服务端未声明的资源/提示词能力不生成假入口。
-
-### 3.3 结果与上下文
-
-- 文本、structuredContent、图片和 resource link 按实际类型转换。图片经现有附件/模型能力链路，关闭图片能力不读取或发送图片字节。
-- 不支持的内容类型返回明确说明；远程资源链接不自动下载，读取需明确的后续工具调用与权限。
-- 保存业务结果，模型侧按上下文预算限长，过大的内容保存产物引用。不得将任意远程 URI 当成本机路径访问。
-- 本批先完成 tools；MCP resources/prompts 独立排期，协议支持列表不得预报已实现。
-
-### 3.4 本地 stdio
-
-依赖 §6 原始进程管道。Dart MCP 客户端直接读写本地服务的 stdin/stdout，stderr 独立作为有界业务详情保存，禁止原样写 AppLogger；不额外常驻 Node“通用 MCP 桥”。Node 或 Python 只是具体服务自己的运行时。
-
-- 启动程序使用 executable + argv，明确环境、cwd 和环境变量，不拼接用户提供的 shell 命令。
-- stdout 专用于 MCP 帧，按规范逐行解析 JSON；覆盖 UTF-8 分片、多条消息合并、乱序响应和上限。PTY 的回显、颜色和 stderr 混流不能进入协议。
-- 服务进程随连接创建，连接关闭/失效取消请求后终止进程并回收管道。模型轮之间保持连接；应用进入后台且无活动任务时关闭空闲本地会话，不为闲置服务器永久保活。
-- 运行时缺失显示具体依赖与安装入口。安装依赖是用户操作或独立工具调用，不在 tools/call 内暗中下载执行；npx/uvx 等启动器先解析并安装固定版本，运行时禁止隐式安装或拉取 latest。
-
-### 3.5 验收
-
-可控远程服务器覆盖鉴权、分页、定义变化、JSON/SSE、超时、断连后不重发；本地测试服务覆盖双向字节、stderr 污染隔离、进程退出、取消、关闭与僵尸进程回收。四协议各跑一次“模型调用 MCP → 保存 → 结果回填 → 最终回答”，使用假凭据，不以假 Tool 流替代真实适配器链路。
+- 启动参数为 `executable` + `argv` + 可选 guest `cwd`（默认 `/services/mcp/<serverId>`）；明文环境变量存配置，敏感变量存 `SecureKeyStorage` 引用，同名变量禁止明文与密文并存。
+- stdout 专用于逐行 JSON-RPC 帧（8 MiB 帧/缓冲上限），stderr 独立保留 4 KiB 尾部用于失败诊断，不写应用日志；stdin 支持分块持续写入。
+- 进程仅存活于活动运行或连接检查期间，结束后立即终止进程组并释放环境租约，不为闲置服务常驻保活。
 
 ## 4. Skills
 
 <a id="extensions-skills"></a>
 
-### 4.1 导入与格式
+### 4.1 扁平目录与唯一真源
 
-首批支持用户选择本地 Skill 目录或 ZIP，单个 Skill 包含 `SKILL.md` 及 resources/scripts 等相对资源。必需 frontmatter 为 name、description；版本与安装来源由应用管理。只解析明确支持的可选字段，未知字段给出说明，不当成权限声明。
+- 已安装 Skill 统一存放于固定 Ubuntu rootfs 内的扁平目录 `/skills/<slug>/`（宿主即 `<rootfs>/skills/<slug>/`），磁盘目录为唯一真源；应用启动或进入管理页时扫描同步数据库，清理孤儿记录。内置默认打包 `skill-creator`。
+- 支持本地目录（Android SAF 复制）或未加密 ZIP 导入（ZIP ≤ 16 MiB、解压 ≤ 32 MiB、单文件 ≤ 4 MiB、最多 512 条目 / 16 层目录），校验 `SKILL.md` frontmatter（`name`、`description`）、路径穿越与符号链接逃逸，导入不执行脚本。
 
-安装在 staging 目录，检查包大小/解压总量、路径穿越、符号链接逃逸、重名和入口，再原子切换版本。导入只检查与复制文件，不执行安装脚本。网络仓库安装/更新后续接入同一安装器，不运行下载内容中的自安装命令。
+### 4.2 发现、读取与管理
 
-`SkillInstallation`：id、name、description、版本/内容摘要、source、installedPath、安装时间；助手保存启用 ID。删除或禁用即时阻止后续读取；活跃运行引用的旧版本延迟清理。
+- 上下文 `<available_skills>` 分区仅常驻当前助手已启用 Skill 的名称、slug、guest 路径与简述。
+- `read_skill(name, relativePath?, offset?)`：实时读取当前助手已启用 Skill 的 `SKILL.md` 或目录内文本资源，按 `nextOffset` 分段续读（不做旧式哈希锁定，也不再需要复制工作区副本）。当 Ubuntu 就绪时，包内脚本可直接经 `shell` 在 `/skills/<slug>` 执行。
+- `manage_skill`：提供列出、创建、更新、删除、启停与导入能力；只读或停用动作默认放行，变更类动作在审批模式需确认。
 
-### 4.2 发现与按需读取
-
-上下文只常驻已启用 Skill 的 ID、简述；提供 `read_skill(skillId, relativePath?, offset?)`，默认读取 SKILL.md，返回版本、来源与实际内容。资源路径限定在该 Skill 目录，超长内容可分段读取。
-
-E3 工作区接入后，需要脚本时将本次启用 Skill 的固定版本资源复制到工作区专用目录并返回 guest 路径；记录安装 ID/版本与副本关系，不把 Android 私有 host 路径交给 guest 执行。安装原件不随脚本修改，工作副本作为工作区文件管理。
-
-Skill 指导不覆盖应用规则、当前用户要求或权限。读取脚本不执行脚本；脚本调用经明确的 `shell`/注册工具。纯文本 Skill 无需 Linux；脚本环境未安装时返回缺失能力，不触发静默安装或换环境。
-
-### 4.3 界面与验收
-
-“扩展 → Skills”显示名称、来源、安装版本、资源和删除；助手编辑选择启用范围。导入失败保留原版本和选择，取消不落半成品。验证同名包、损坏 ZIP、越界引用、按需加载、停用和卸载；完整跑通“读取 Skill → 读取文档 → 通过现有文件工具生成产物”。
-
-E2 当前实现：上述本地导入、助手范围、版本固定、管理界面和按需文本读取已接通。读取在三档模式均直接允许，助手仅选择 Skill；结果包含内容摘要版本和来源，按 `nextOffset` 继续读取。ZIP/目录的实际边界、四协议闭环与未验收项见实施计划第 4 节；脚本查看不执行脚本；E3 的 `prepare_skill` 复制固定版本，实际执行通过 `shell`。
-
-## 5. Linux 环境与工作区
+## 5. Linux 运行环境、依赖与工作区
 
 <a id="extensions-runtime"></a>
 
-2026-10-04 已实现共享 rootfs 内真实 `/sessions/<session_id>`，不再绑定会话目录到 `/workspace`，不隐藏其他会话，不新增沙箱，不做旧数据迁移。实现与安装结果、未验收范围见 [Ubuntu 共享文件系统与会话目录方案](./ubuntu_session_filesystem_design.md)。
+Ubuntu 固定 rootfs 目录结构、会话/项目/服务布局、PRoot / Root chroot、PTY 终端与 SAF 暴露详见 [Ubuntu 工作区、文件系统与进程桥](./ubuntu_session_filesystem_design.md)。
 
-### 5.1 环境生命周期
+### 5.1 核心依赖与托管运行时
 
-`RuntimeEnvironment`：id、发行版/版本、ABI、镜像来源与摘要、状态、安装目录、已安装依赖版本和镜像下载大小。首批一个 Ubuntu 环境供多个独立工作区使用。
+Ubuntu 基础环境校验并提交后，自动接续安装核心依赖：
 
-状态：notInstalled → downloading → verifying → extracting → configuring → checking → ready；配置阶段选择软件源并写入 DNS/来源配置。失败进入 failed，取消进入 cancelled，清理本次暂存并保留会话／服务子树；提交不完整时不开放执行，不隐式替换 ready 环境。只有 shell、文件读写、进程退出码检查都通过才能 ready。
+- **APT 系统包**：`python3` / `python3-pip` / `python3-venv`、`git` / `ripgrep`。
+- **托管预编译运行时**：最新 Active LTS `Node.js`（含 `npm` / `npx`）与最新稳定版 `uv` / `uvx`，按地区镜像配置解析发布清单、校验 SHA-256 后解压至 `/usr/local/lib/` 并原子切换 `/usr/local/bin/` 软链；升级失败或取消保留原版本。
+- **镜像配置**：按地区写入带托管标记的 APT / pip / uv / npm 镜像配置，不覆盖用户自定义配置。
 
-- 镜像清单固定发行版修订、ABI、可信发布摘要和来源，校验下载内容；断点续传需校验资源一致性，不能把截断包标为安装完成。
-- 解压到 staging，防路径穿越、链接逃逸与解压超额；空间检查覆盖压缩包、解压和替换时峰值占用。
-- 首批仅声明通过验收的 ARM64；其他 ABI 明确不可用，不静默下载错误架构。
-- 更新环境时要求无活跃命令/MCP 会话，先准备新目录并检查，再切换。初次不做在线发行版升级和进程热迁移。
-- 重置/卸载是独立用户动作，显示影响；保留会话工作区，工作区随所属会话删除。环境和工作区数据操作不借安装失败自动触发。
+基础环境 `ready` 仅表示 shell 与文件读写可用；全部核心依赖验证并记录版本后才视为完整安装。环境设置与软件包管理页提供“修复环境”、检查更新与一键更新核心环境入口，不重新下载 rootfs。模型侧 `install_packages` 为独立受权限控制工具，不在 MCP 调用内隐式执行。
 
-### 5.2 工作区与文件
+### 5.2 可选办公与文档依赖包
 
-`Workspace`：id、name、environmentId、rootPath、createdAt/updatedAt。发送第一条消息时自动创建并绑定独立工作区，空白聊天页不创建会话或工作区；一次运行固定工作区及可用环境。环境就绪且模型支持工具时首轮自动注入 shell（计划禁止、基础询问、全权限直接执行）；未安装环境仍可使用工作区文件工具。环境变化作用于新运行。
-
-- 会话与工作区使用同一持久 ID，文件真实位于固定 rootfs 的 `/sessions/<session_id>`；命令默认在该目录执行，显式 cwd 可使用其他会话或全局 guest 目录。模型文件工具支持会话相对路径、当前环境绝对路径和 `~`，Ubuntu 链接按 guest 路径解释；文件页与会话生命周期仍保持工作区边界。shell 从会话根目录及子目录收集变化文件，排除附件与 Skill 专用副本目录。
-- 导入附件生成工作区副本并记录来源，产物按现有 Attachment 机制登记。SAF 外部文件采用明确导入/导出，不假设 content URI 是可 bind 的文件路径。
-- 不提供手动创建、选择、解绑或共享工作区。删除会话前结束活动任务，随后清理全部工作区文件、来源记录、附件、产物和消息；清理失败保留会话与删除标记供重试。复制会话复制独立工作区文件和来源记录，不复制共享 Ubuntu 环境。
-- 不提供任意宿主目录挂载或工作区强隔离承诺；共享 shell 访问不增加全局文件锁。
-
-### 5.3 依赖与终端
-
-Ubuntu 基础环境检查并提交后，自动安装系统 `python3`/`pip`/`venv`、`git`/`ripgrep` 以及托管预编译运行时 `Node.js`（最新 Active LTS，含 `npm`/`npx`）与 `uv`/`uvx`，并按地区写入系统级 `APT` / `pip` / `uv` / `npm` 镜像配置（仅管理带托管标记的文件，不覆盖用户自定义配置）。托管运行时按官方或国内镜像元数据解析最新版本、校验 SHA-256 后解压至 `/usr/local/lib/` 并原子切换 `/usr/local/bin/` 软链；升级失败或取消时保留原版本。基础环境的 ready 只表示 shell 与文件读写可用，开发依赖全部验证并保存版本记录后才视为完整安装。依赖失败、取消或进程中断不回滚 Ubuntu 与已装软件包；环境设置与软件包管理页按持久化依赖记录显示“修复环境”、检查更新与一键更新核心环境入口，不重新下载 rootfs。Ubuntu 安装的阶段切换共用取消信号，依赖修复与升级不替换 rootfs；模型侧 `install_packages` 仍是独立、受权限控制的工具，不在 MCP 调用内隐式执行。
-
-办公依赖是环境设置中的独立可选包，不参与 Ubuntu 首装，也不影响基础环境就绪状态；用户确认后一次安装并按组校验，可重复修复。仅提供无界面的命令行能力，不安装桌面环境、浏览器、云服务客户端、用户凭据或大型模型文件。软件包固定在 Ubuntu Noble ARM64 的 APT 仓库白名单内：
+办公依赖为环境设置中的独立可选包，不参与 Ubuntu 首装，用户确认后按 Ubuntu Noble ARM64 APT 白名单安装并逐组校验：
 
 | 分组 | apt 软件包 | 能力范围 |
 |---|---|---|
-| 文档与格式转换 | `libreoffice-writer`、`libreoffice-calc`、`libreoffice-impress`、`libreoffice-draw`、`pandoc`、`fonts-noto-cjk`、`fontconfig`、`fonts-liberation`、`fonts-crosextra-carlito`、`fonts-crosextra-caladea` | 无界面处理和转换 DOCX/XLSX/PPTX/ODF、Markdown/HTML 等常见文档；提供中英文字体及常见 Office 字体替代 |
-| 表格与 Office 脚本 | `python3-docx`、`python3-openpyxl`、`python3-xlsxwriter`、`python3-xlrd`、`python3-xlwt`、`python3-odf`、`python3-pandas`、`python3-pypdf`、`python3-matplotlib`、`python3-pil`、`csvkit` | DOCX、XLS/XLSX、ODF、PDF、CSV 的脚本读写、数据清理、分析和绘图 |
-| PDF 与文件元数据 | `poppler-utils`、`qpdf`、`ghostscript`、`libimage-exiftool-perl` | PDF 文本/页面提取、合并拆分、检查修复、渲染和文件元数据读取 |
-| 扫描件与图像 | `ocrmypdf`、`tesseract-ocr`、`tesseract-ocr-eng`、`tesseract-ocr-chi-sim`、`tesseract-ocr-chi-tra`、`tesseract-ocr-osd`、`imagemagick` | 英文及简体/繁體中文 OCR、扫描 PDF 加文字层、图像转换和处理 |
-| 旧版格式与归档 | `antiword`、`catdoc`、`unrtf`、`odt2txt`、`zip`、`unzip`、`7zip` | 旧版 Word/RTF/ODF 文本提取及 ZIP/7z 文件处理 |
+| 文档与格式转换 | `libreoffice-writer`、`libreoffice-calc`、`libreoffice-impress`、`libreoffice-draw`、`pandoc`、`fonts-noto-cjk`、`fontconfig`、`fonts-liberation`、`fonts-crosextra-carlito`、`fonts-crosextra-caladea` | 无界面转换 DOCX/XLSX/PPTX/ODF/Markdown/HTML，提供中英文字体 |
+| 表格与 Office 脚本 | `python3-docx`、`python3-openpyxl`、`python3-xlsxwriter`、`python3-xlrd`、`python3-xlwt`、`python3-odf`、`python3-pandas`、`python3-pypdf`、`python3-matplotlib`、`python3-pil`、`csvkit` | Office / PDF / CSV 脚本读写、分析与绘图 |
+| PDF 与文件元数据 | `poppler-utils`、`qpdf`、`ghostscript`、`libimage-exiftool-perl` | PDF 提取、合并拆分、渲染与元数据读取 |
+| 扫描件与图像 | `ocrmypdf`、`tesseract-ocr`、`tesseract-ocr-eng`、`tesseract-ocr-chi-sim`、`tesseract-ocr-chi-tra`、`tesseract-ocr-osd`、`imagemagick` | 中英文 OCR、扫描 PDF 文字层与图像处理 |
+| 旧版格式与归档 | `antiword`、`catdoc`、`unrtf`、`odt2txt`、`zip`、`unzip`、`7zip` | 旧版 Word/RTF/ODF 提取及 ZIP/7z 处理（按 `7z` 校验） |
 
-该清单只承诺 Ubuntu 仓库中可用的命令行与 Python 工具；不声称安装原生图形办公界面或覆盖专有云端格式。办公包体积由当前仓库依赖解析决定，确认界面不显示未经实测的空间估算。
+文档分组在校验前原子写入 `/usr/local/bin/libreoffice` 与 `/usr/local/bin/soffice` 兼容入口，直接调用 `/usr/lib/libreoffice/program/soffice.bin --headless`，绕开 Android 禁止访问 `/proc/version` 导致的 `oosplash` 中止。
 
-文档分组在校验前配置 `/usr/local/bin/libreoffice` 与 `/usr/local/bin/soffice` 无界面入口，直接启动 `/usr/lib/libreoffice/program/soffice.bin --headless`。Ubuntu 的 `oosplash` 启动器会因 Android 禁止访问 `/proc/version` 而中止；兼容入口绕开该探针，不改动发行版文件、不伪造 `/proc`、不要求 Android Root。入口使用临时文件原子替换，重复修复不会留下半写入的可执行文件。归档分组按 Noble `7zip` 包的实际命令 `7z` 校验，不要求不存在的 `7zz`。
+### 5.3 交互式 PTY 终端与远端 SSH
 
-安装失败或取消后，软件包管理页保留停止阶段、时间与最近输出，不再在结束时隐藏诊断。验证失败明确显示分组与退出码／信号等安全原因，原始输出不写入应用日志；所有分组通过后才保存版本记录。重试继续复用已安装的 APT 软件包，不执行 `--reinstall` 或替换 rootfs。
+- 本地 Ubuntu 终端通过原生 `libphase_pty.so`（PRoot 或 `--root-chroot-pty`）与前端 `xterm2` 提供完整交互会话，支持防抖 `SIGWINCH`、移动端 `Ctrl`/`Alt`/`^C` 快捷栏、退出重连与右侧工作台切标签保活。交互终端不作为 MCP 传输通道。
+- 远端 SSH/SFTP 工作区通过 `SshConnectionManager`、`SshWorkspaceFileAccess` 与 `SshPtyBackend` 接入，采用首次连接 TOFU 主机指纹校验，密钥/口令仅存安全存储。
 
-基础命令与 stdio 先完成，再提供 PTY 终端：输入、窗口尺寸、Ctrl-C、退出与会话切换。关闭终端页面不等于结束有明确宿主的任务；终端退出操作必须终止自己的进程。交互终端不暴露给模型充当 MCP 传输。
-
-### 5.4 服务与性能
-
-环境安装、长命令和活动本地 MCP 按用户可见任务管理 Android 生命周期；扩展现有执行宿主的任务类型与通知归属，避免为每个工具创建新 FlutterEngine。前台服务启动、类型、权限和后台限制依实际系统验证，不能把现有设备服务声明直接视为命令宿主已合规可用。
-
-记录初始化耗时、安装峰值空间、命令延迟、流式输出时的 UI/raster 帧和后台停止行为。普通聊天不启动 Linux 进程。rootfs、下载缓存和可重建依赖排除在默认备份之外。
-
-## 6. 命令进程与桥接
+## 6. 进程桥与命令工具
 
 <a id="extensions-process"></a>
 
-### 6.1 对上接口
+原始进程与 PTY 桥定义于 [pigeons/process_api.dart](../pigeons/process_api.dart)，由 `LinuxProcessHost.kt` 与原生监督进程执行：
 
-下列为进程契约；E3 已通过独立 `pigeons/process_api.dart` 与 `LinuxProcessHostApi` 接入原始管道，复用单 FlutterEngine/执行服务。`ExecutionHostApi.execute` 继续负责单次设备动作。PTY、MCP 会话及其独立输出预算随后续阶段接入。
+- 按 `ownerId` / `processId` 隔离模型运行、后台任务、MCP 连接与用户终端；字节块携带 `sequence` 与背压确认，接收端执行流式 UTF-8 解码，退出事件在两路尾部输出消费完毕后交付一次。
+- 取消或超时向受管理进程组发送终止信号并回收后代进程与 FD；应用重启不恢复旧 OS PID，未结束任务记为 `interrupted`。
+- 同步 `shell` 保留尾部 2000 行 / 50 KiB 模型预览与 8 MiB 单次输出停止上限（超预览时落盘完整日志附件）；后台模式（`background: true` / `yieldMs`）交由 [后台命令任务](./background_tasks.md) 管理，保留每路最新 256 KiB 有界日志。
+- `grep` / `find` 在本地工作区直接由 Rust `phase-tools` 执行，在远端 SSH 工作区经远端命令执行。
 
-```text
-ProcessSpec
-  ownerId / runId? / toolCallId? / environmentId / workspaceId
-  executable / argv / cwd / environmentValues / secretRefs
-  ioMode: pipes | pty
-  timeoutMs / outputLimitBytes
-
-ProcessHandle
-  processId                         # 应用生成的 ID，不复用 OS PID
-  events: started | stdout | stderr | exited
-  writeStdin(bytes) / closeStdin()
-  resize(rows, columns)              # 仅 PTY
-  cancel() / close()
-
-ProcessExit
-  exitCode? / signal? / cancelled / timedOut / outputLimitExceeded
-  startedAt / finishedAt / knownEffects / artifactIds
-```
-
-通过独立 Pigeon 进程 API 实现，复用运行宿主、错误和取消规则，不复制 AgentRun 数据库。ownerId 区分模型运行、MCP 连接和用户终端；启动/写入/取消验证归属，禁止其他会话控制旧句柄。字节块含 processId、流类型和 sequence；在接收方做 UTF-8 增量解码，不逐块强行转字符串。
-
-Dart 在派发时通过安全存储解析允许的 secretRefs，仅以运行期环境变量交给对应进程，不写入运行快照、启动日志或明文配置文件。每个连接/进程独立限制环境变量范围，不继承宿主全部环境。knownEffects 只记录已观察到的事实，不能根据退出码推断任意脚本完成了哪些业务动作。
-
-### 6.2 命令工具
-
-`shell(command, cwd?, timeout?)` 使用 Ubuntu，默认 cwd 为所属会话目录；`install_packages` 在 Ubuntu 就绪时注入。二者共用命令权限类别：计划禁止、基础询问、全权限直接执行。命令确认展示工作区、完整命令与可选超时；timeout 为正数秒，默认不设总时限。Shizuku 提供独立虚拟屏工具与全局许可。MCP stdio 使用 Ubuntu 服务专属目录。
-
-每次 shell 是独立非交互进程，变量、cd、alias 不跨调用持久；文件变化保留。未指定 timeout 时依赖停止、输出上限和宿主收尾；连接/控制期限与外部宿主租约不是命令总时限。MCP 工具调用仍有独立期限。
-
-命令记录保留 stdout/stderr 的有界尾部，截断日志保存为附件；最终模型预览合计最多 2000 行 / 50 KiB，保留完整状态、错误、已知效果和产物引用，不截断整个 JSON。普通结果默认 50 KiB 并保留头部；超限投影附 `sourceId`，可用 `read_history` 分页读取原始工具记录。必要事实自身超过预算时不裁剪事实，交由上下文准入处理。结果消息、历史回放及预算测量共用 `lib/features/tools/tool_result_projection.dart`，原始记录和界面详情不改写。grep/find 使用已有 rg，默认分别为 100 处匹配 / 1000 项文件及 50 KiB，缺少依赖不自动安装；搜索按宿主只读白名单授权。
-
-默认总输出上限 8 MiB，达到总上限停止进程，记录截断与此前效果。数值集中配置，不能在 Dart/Kotlin 各写一套。大输出不全塞入数据库、平台消息或内存；用户生成的文件仍作为产物收集。
-
-上述 8 MiB 是单次 shell 保存上限，不作为长期 MCP/PTY 会话的累计输出上限。MCP 另限单帧/单次工具结果和 stderr 缓冲，超限返回协议错误并结束对应请求或连接；PTY 限制滚动历史，不把屏幕缓冲满当作命令失败。
-
-### 6.3 资源与取消
-
-- stdout/stderr 同时消费，stdin 串行写入且可显式关闭；使用有界队列和背压，防止管道互相等待。退出事件要等尾部输出消费完后交付一次。
-- 取消/超时先停止新输入与子任务派发，向受管理进程组发送终止，短宽限后强制结束，等待回收并关闭所有 FD。不要只销毁 Java Process 外壳而遗留子进程。
-- 待启动即停止、无输出长进程、子进程、持续输出、stdin 等待和 Activity 重建分别验证。旧 processId 的回调不能污染新任务。
-- 进程死亡保存实际退出/信号和已收输出；应用进程重启不恢复旧 PID 句柄、不自动重跑命令。中断记录按现有工具规则回填，AI 可以另行查询文件现场。
-- 命令产物写入失败是工具错误，运行记录保存失败是 StorageFailure；输出包含敏感内容时同样只作为业务数据保存，不进入 AppLogger。
-
-### 6.4 验收
-
-先用固定脚本跑通“创建文件 → stdout/stderr → 非零退出 → 产物回填”，再用固定本地 MCP 进程跑双向管道。真机验证 nativeLibraryDir 执行、ABI、目录映射、长输出、服务停止、父子进程清理和文件描述符回收。JVM 假进程测试不能替代这些结果。
-
-## 7. Shizuku
+## 7. 系统命令通道与虚拟屏
 
 <a id="extensions-channels"></a>
 
-命令、文件页、文件工具及 Skill 工作副本共同使用所属会话的 Ubuntu 目录。Shizuku 通道许可、会话文件生命周期及未验收边界见 [系统命令专项设计](./system_command_channels_design.md)。构建和安装启动不等于功能验收。
+Android 原生宿主机命令（`android_shell`：App / Shizuku / Root）与独立虚拟屏（`shizuku_display` / `root_display`）契约统一见 [Android 系统命令通道与虚拟屏](./system_command_channels_design.md)。
 
-### 7.1 Shizuku
-
-2026-09-26 按用户要求收缩为独立虚拟屏设备后端，不再提供普通 shell 或通用文件传输。`shizuku_display` 使用实际授权 UID（包括 shell/root），复用应用操作权限、名单交集、运行快照和设备队列；无需用户启用应用无障碍服务。仅操作宿主持有的运行专属屏幕，支持启动应用、截图和视觉输入，停止或运行结束释放资源，不自动回退主屏。
-
-图片经 ImageReader/PFD 与现有 PNG 附件链回填，不创建另一套 Agent。2026-09-27 增加 Shizuku 临时节点连接的 Unicode 输入，仅编辑虚拟屏目标应用的焦点输入框，无需启用应用无障碍服务或切换输入法。局部输入框检查不等同完整敏感页面识别，中文/Emoji 输入、系统覆盖窗口及真实 ROM 支持仍需分别验收。完整契约、实现入口与验收边界见 [系统能力专项方案](./system_command_channels_design.md)。
-
-### 7.2 验收
-
-各通道独立验收安装/授权/撤销/失败和停止。Ubuntu 验证命令、输出、真实退出及进程回收；Shizuku 验证创建虚拟屏、允许应用、真实截图、定向输入和释放。构建不能替代系统权限、ROM 和 UID 差异验收。仅在用户明确要求时编写或运行测试。
-
-## 8. Plan Mode、上下文与记忆
+## 8. 上下文、滚动压缩与长期记忆
 
 <a id="extensions-planning"></a>
 
-### 8.1 Plan Mode
+- **上下文预算与滚动压缩**：完整计量、四协议归一化、models.dev 目录、`ContextMeter`、滚动检查点与 `read_history` 契约见 [上下文管理、Token 用量与缓存统计](./context_management_and_usage_design.md)。
+- **长期记忆（`MemoryEntry`）**：助手可配置记忆范围（关闭 / 仅当前助手 / 助手与全局）。`read_memory` 按关键字检索（最多 20 条，来源与正文合计不超过 4000 字），审批/放行均默认允许；`write_memory` 审批档默认询问、放行档默认允许，执行时复检当前范围。设置页支持新增、编辑、停用与删除；普通工具结果、摘要与复制会话均不自动写入记忆。
 
-同一 AgentLoop 使用会话级 plan/basic/fullAccess 三档。plan 只开放宿主确定的只读工具（应用能力中仅列出应用）；通用 shell 和未确认能力的第三方 MCP 不因描述包含“read”而放行。范围受限的宿主文件读取可以开放。
-
-通过专用 `submit_plan` 工具提交版本化计划，只有宿主收到有效结构才生成计划卡；该工具只保存计划，不执行外部动作。用户可编辑、批准或取消。保存计划正文、来源运行、修订和批准状态；批准针对当前版本，修改后需重新批准。计划来源运行固定进入规划前的基础或全权限档，初始返回档为基础。批准在同一事务恢复该档、记录批准并创建关联的新 AgentRun，以批准计划为输入，重新读取配置和可用范围；执行确认遵循恢复后的档位，不依赖批准时另行选择的模式。UI 提供明确的模式和计划卡，不从正文关键词猜计划已被批准。
-
-### 8.2 上下文预算与摘要
-
-请求编码器与 ContextMeter 共用实际发送负载，预算使用模型窗口、协议有效输出上限及余量；API usage 与本地估算分开。原始工具组永不删除；宿主确认只读的闭合旧组可以被累计摘要整体覆盖，保留状态/参数/产物引用与受范围限制的 `read_history`。当前任务、最近完整交互、图片、未收口组、拒绝/失败及外部动作组仍原样回放，放不下则明确失败。
-
-`ContextSummary` 记录 conversationId、分支末端/覆盖消息 ID 与摘要版本、来源模型、正文和时间。摘要是派生材料，不删除历史、不替代消息树；切分支或编辑覆盖范围后失效重建。不能把未完成调用、用户拒绝、外部动作结果和任务约束概括丢失。
-
-摘要请求单独记录用量，可停止；失败使用仍在预算内的上下文，放不下则提示新会话/减少输入，不无限重试或静默改模型。第三方内容与摘要保留来源，不成为最高优先级指令。
-
-### 8.3 长期记忆
-
-`MemoryEntry` 包含内容、来源消息/运行、所属助手或全局范围、创建/更新时间、启用状态；用户能查看、修改和删除。显式记忆写入在计划档禁止、基础/全权限直接执行，读取在启用的范围内使用；普通工具结果和摘要不会自动升级为长期事实。
-
-起步用文本与关键字检索，返回有来源和长度预算的条目。已删除条目不因自动摘要再次写回。向量索引在规模与检索质量需要时再引入，不作为首次记忆功能依赖。
-
-### 8.4 E5 / E5.1 当前实现边界
-
-- **预算与摘要**：`ContextMeter` 使用协议负载的 UTF-8 保守估算、图片预留和有效 usage 基准。窗口缺省按 models.dev 目录、本地默认 128000 依次解析；输出采用适配器最终参数，未知时按目录输出上限、本地 4096 依次预留，均标来源。80% 阈值自动整理，60% 为目标，按预算保留最近完整组；同模型/推理参数的摘要请求最多三阶段，候选必须有收益且满足预算才激活。单用户长任务可滚动续跑，但不承诺任意文档或外部动作历史都能容纳。
-- **摘要来源与计量**：`ContextSummary` 保存新增覆盖、父链、内容指纹、生成状态、采用结果和前后估算；后代共享未修改覆盖可复用，编辑或切离来源则失效。`model_requests` 是 API 用量唯一统计来源，主聊天重试、自动/手动摘要分别归属；复制记录标继承，摘要和锚点不复制。摘要注入历史材料而非系统规则，不写记忆；停止取消底层连接，重启把悬空请求记为 interrupted，包含无 runId 的手动整理。
-- **计划**：工具定义与其他模式保持一致，宿主执行白名单只允许时间、文件读取/列出、历史、Skill 读取、已启用记忆读取与应用列表，另有仅保存结构的 `submit_plan`；通用 shell、HTTP、设备动作和 MCP 均在派发前拒绝，不信任只读描述。`submit_plan` 在其他模式拒绝。提交成功后结束计划运行。批准校验最新修订、来源分支与空闲状态，在同一事务写入用户批准消息、关联新运行及批准状态；执行读取最新配置，按规划前执行档确认或直接执行。会话副本重映射计划/运行/消息归属，不复制摘要缓存。
-- **记忆**：助手默认关闭，可选择仅助手或助手与全局；`read_memory` 做关键字/文本检索，最多返回 20 条且来源与内容合计不超过 4000 字。`write_memory` 按会话模式授权，助手不设置写入策略；执行时再次检查当前范围。设置中的长期记忆页可添加、编辑、停用、删除；删除后的迟到编辑不会重新创建条目。普通工具结果、摘要及复制会话均不自动生成记忆。
-
-实现与验证入口见实施计划。当前 schema 12 保留会话权限档、Ubuntu 会话工作区与文件来源，助手 MCP 启用集合使用服务 ID。覆盖安装支持 schema 10 / 11 升级至 12；MCP 旧工具选择使用保存的来源映射为服务整体启用，其他业务记录保留，来源缺失或校验失败时回滚。旧用量档案不伪造请求。
-
-### 8.5 E5.1：上下文用量与滚动压缩
-
-详细契约统一见 [上下文管理、Token 用量与缓存统计开发方案](./context_management_and_usage_design.md)。建设内容为四协议用量归一化、请求级记录、usage 基准与预算、运行/会话缓存统计，以及 Pi 式滚动摘要和任务内切分。当前占用、累计消耗与缓存命中率分别计算；估算不冒充 API 用量，缓存命中不抵减窗口占用。
-
-计量、统计、滚动检查点和历史读取已接入同一 AgentLoop；未知效果动作采用完整原文保护的保守策略，不只留下模型生成的事实。已完成和未验证检查分开记录于专项方案与实施计划，不授权数据库或设备升级。
-
-## 9. 插件包与应用扩展钩子
-
-<a id="extensions-plugins"></a>
-
-### 9.1 声明式包
-
-在 MCP 和 Skills 稳定后实现相月扩展包：manifest.json、skills/、MCP 启动声明和可选 resources/。清单只包含 id、name、version、apiVersion、组件、运行时依赖和能力请求，不打包用户凭据。
-
-安装 → 校验 → 显示来源/能力/依赖 → 用户启用 → 加入助手范围。安装不自动运行代码、连接服务器或放开工具。记录文件摘要，升级先暂存并展示能力差异；使用中的版本保持到运行结束，新增权限不自动继承。
-
-卸载停止所属进程并移除注册；共享依赖、工作区与用户产物不随包删除。普通 ZIP 结构、程序名或 Markdown 声明都不是授权。
-
-声明包的工具能力通过 MCP 接入；manifest 中的组件只能指向包内已校验的相对文件，apiVersion 不受支持则拒绝安装并解释原因。首批安装、更新都由用户操作触发，没有后台自动更新。
-
-声明包清单示意（用于确定字段职责，具体 schema 在 E7 随实现固定）：
-
-```json
-{
-  "id": "document-helper",
-  "name": "文档整理",
-  "version": "1.0.0",
-  "apiVersion": 1,
-  "skills": [{"path": "skills/summarize"}],
-  "mcpServers": [{
-    "id": "documents",
-    "transport": "stdio",
-    "runtime": "node",
-    "entry": "resources/server.mjs",
-    "args": []
-  }],
-  "requestedCapabilities": ["workspace.read", "workspace.write"]
-}
-```
-
-runtime 和 entry 由宿主映射到已安装解释器及包内文件；工作区、凭据与助手范围在安装后由用户绑定，不写入分发包。能力声明用于展示和配置宿主接口，不是对任意 Node 代码的隔离保证。
-
-### 9.2 程序化钩子
-
-仅在出现实际扩展用例时加入 Node 插件宿主，复用 §6 进程和消息通道，不内嵌第二个 Agent。首批支持工具注册/调用、受限请求上下文补充和运行结束通知；返回的数据由 Dart 校验并写入同一记录。
-
-- 宿主决定钩子顺序、输入字段、时间/输出预算和是否采纳结果。运行配置、工具权限、取消、已派发动作与密钥不可由钩子改写。
-- 工具注册固定在运行开始；提示词补充带来源，不能覆盖用户要求/应用规则；结束通知不得偷偷发起新任务。
-- 插件崩溃、超时或非法返回定位到该插件，按实际影响结束当前工具/运行；不吞异常后假装插件成功。迟到返回丢弃。
-- 插件对 UI 的输出先限定为文本、图片、文件等已有 Part/产物，不加载任意 Flutter/Dart 动态代码，不开放任意页面或原生对象。
-- Node 宿主与其他同 UID 本地程序遵守 §1.2 的信任边界；RPC 能力检查不是恶意本地代码的安全沙箱。
-
-纯 JS 表达式求值如果以后需要，可以单独评估 QuickJS；它不等于 Node/npm 运行时。首次插件建设不同时维护两套脚本宿主，也不做跨 Pi/ToolPkg API 兼容层。
-
-本地 Node 宿主使用带请求 ID 的消息协议，至少定义 initialize、tools/list、tools/call、hook/invoke、cancel 和 shutdown；协议 stdout 与业务 stderr 分离。先协商宿主 API 版本再注册，未知方法返回明确错误。输入按扩展许可投影，不能默认传入整段聊天或所有文件。首个实际钩子用例确定后，再固定其 schema 和默认资源限额。
-
-### 9.3 验收
-
-用一个声明包提供 Skill + MCP 文档工具，验证安装/取消/升级/撤权/卸载以及活跃运行版本固定。钩子阶段另用故意超时、崩溃、越权请求和超大输出的本地样本，验证错误归属、停止和已有结果完整保存。
-
-## 10. 单子代理与模型分派
+## 9. 单子代理委派（已实现）
 
 <a id="extensions-subagent"></a>
 
-`SubAgentDefinition` 描述名称、任务用途、提示词、模型选择、工具范围与轮次预算。父运行通过 `delegate_task` 创建独立子 AgentRun，增加 parentRunId/agentId 关联；不复制整段可变父会话，显式传任务和相关输入。
+`delegate_task` 在同一 `AgentLoop` 引擎上派生独立 `AgentRun`（记录 `parentRunId`、`agentId`、`parentToolCallId`）：
 
-首批最多一个活跃子运行，子代理不能继续委派。父运行等待子结果期间不抢设备队列；子代理使用与父任务许可取交集的工具范围。计划模式父任务不能通过子代理执行写操作。
+- 显式传入子任务目标与上下文，不复制父会话可变消息流；子运行模型按用户模型路由配置在创建时固定，失败不静默切模型或自动重委派。
+- 父子权限模式与工具范围取交集，子代理不可继续委派；父运行等待期间让出设备队列，父运行停止时级联取消子模型请求、确认、命令与连接。
+- 界面通过巧月结构化子代理工具卡片流式展示进度、子工具调用与请求统计，子结果（结论、产物与失败/取消状态）回填父运行。
 
-子结果含结论、产物、失败/取消及已有动作信息，完整子记录可展开查看。停止父任务取消子模型、确认、命令和连接；子进程退出不等于外部动作撤销，也不自动重新委派。父子都受任务总轮次/请求预算约束，避免靠委派绕过限额。
+## 10. 声明式扩展包与程序化钩子（待建：E7）
 
-模型在子运行创建时按用户配置选择；失败不静默切协议或改模型。测试父子归因、取消、权限交集、工具部分成功和设备队列让渡，多子代理并发/fork 留后续。
+<a id="extensions-plugins"></a>
 
-## 11. 其他扩展功能
+### 10.1 声明式扩展包
+
+在现有 MCP 与 Skills 基础上，后续以 `manifest.json` + `skills/` + MCP 启动声明 + 可选 `resources/` 形成声明式扩展包：
+
+- 清单仅声明 `id`、`name`、`version`、`apiVersion`、组件路径、运行时依赖与请求能力，不含用户凭据；组件只能指向包内已校验相对路径。
+- 流程为「安装 → 校验 → 展示来源/能力/依赖 → 用户启用 → 加入助手范围」；安装不自动执行代码或放开工具，升级采用 staging 并展示能力差异，卸载停止所属进程且不删共享依赖或工作区。
+
+### 10.2 可选受限钩子
+
+仅在实际扩展场景明确后引入本地 Node 宿主钩子（复用进程管道，不内嵌第二套 Agent），首批限定于工具注册/调用、受限上下文补充与运行结束通知：
+
+- 宿主固定顺序、输入投影、时限与输出预算；运行配置、权限、取消与密钥不可被钩子改写。
+- 崩溃、超时或非法返回归属到对应扩展，不吞异常；UI 输出仅限既有 Part / 产物，不加载动态 Dart/Flutter 代码。
+
+## 11. 其他待建扩展与远期立项
 
 <a id="extensions-product"></a>
-
-| 功能 | 实现细项 | 完成条件 |
-|---|---|---|
-| 完整分支导航 | 在已有 parentId 树上展示同级回答、分支选择和来源；切换 currentMessageId，不覆盖旧内容；活动运行禁止切换其执行分支，可继续查看其他历史 | 切分支/重开后上下文一致；附件/工具归属、复制与删除正确；切换不触发新请求或重做动作 |
-| 加密备份恢复 | 独立口令、成熟 KDF + AEAD；版本化清单覆盖选定配置、助手、全部分支、运行/工具记录、附件及已选扩展设置；排除 API/MCP 密钥、环境机密、rootfs、下载缓存与运行中句柄 | 认证/清单/哈希全通过后再导入；先预览范围；恢复生成新 ID 并重映射关系，在 staging 与事务中提交，失败清理本次文件并保留原库；错误口令/损坏统一提示，验证停止任务后的一致快照 |
-| 原生文档上传 | 按模型/协议显式能力选择；Provider 维护远程文件 ID、来源附件哈希、配置归属、过期与删除；用户可见上传/取消/失败 | 同文件复用有范围，跨端点不复用 ID；无能力时用户明确选择本地抽取，不静默换上传方式；失败不会丢附件草稿 |
-| 多 Key | 配置关联 credentialId 列表，凭据仅安全存储；显式启用、顺序与适用规则；一次实际模型请求固定一个 Key | 临时重试仅按用户启用规则选择下一凭据；额度/鉴权状态明确；不改模型/协议，不重做工具；删除部分失败可重试 |
-| 按任务选模型 | 助手/子代理用途到 ModelSelection 的显式规则，运行创建前解析并展示实际模型 | 新配置只作用新运行，无隐式错误降级，模型能力重新计算 |
-| 用量与成本 | 按真实 usage 记录输入/输出/思考/缓存；价格表含币种、生效版本与来源 | 缺失 usage/价格显示未知或估算；失败尝试有独立记录，父子汇总不重复；不假造真实账单 |
-| 通知感知与回复 | NotificationListenerService 按所选 App 监听，最小化保留；回复使用通知实际 RemoteInput，确认收件对象与内容 | 未授权/撤权/通知过期/无回复动作均明确；停止不自动重发，通知原文不进入诊断；已有前台 App 识别不重复建设 |
-| 前台感知补充 | 沿用无障碍窗口信息，仅按任务需要观察；页面变化与工具结果关联 | 不建立长期应用画像；不因观察能力允许而自动开放写操作 |
-
-备份恢复后凭据引用标为需重新配置，不创建假 Key；工作区文件由用户另选，默认不备份可重建的软件依赖。备份不自动导入密钥，不恢复正在执行的命令或有效远程会话；恢复历史运行按结束/中断记录展示，绝不回放。安装型扩展只恢复配置与版本需求，重新启用前检查当前程序与能力。
-
-## 12. 后续独立立项
-
 <a id="extensions-later"></a>
 
-| 能力 | 进入条件与首个闭环 |
-|---|---|
-| 独立 su Root 通道 | 已有普通/无障碍/Shizuku 仍不能完成的明确任务；显式 Root 授权、实际身份、一次动作及取消，禁止自动提权切换；不含已授权 Shizuku 自身的 root 身份 |
-| 更多子代理并发与 fork | 单子代理已验证；定义消息快照、总预算、工作区写入冲突和设备独占；先验证两个独立只读任务 |
-| Code Mode | 工具 API 与脚本宿主稳定；模型生成程序通过固定宿主工具 API 组合调用，每个动作继续记录/确认；不以任意 eval 替代权限 |
-| 定时与事件触发 | 有实际自动化场景；持久触发定义、去重键、时区、错过任务策略与 Android 后台限制；只创建新运行，不重放旧动作 |
-| 模板市场与角色卡 | 本地安装/升级/卸载闭环稳定；区分提示词配置和可执行代码，预览导入差异，安装不自动执行 |
-| 远程访问 | 本地任务控制成熟；明确身份认证、网络可见范围、设备授权与停止归属；不因开启服务默认暴露整个工作区或命令执行 |
-
-### 12.1 兼容性增量
-
-- **MCP OAuth**：以实际需要授权的服务器为样本，实现资源/授权发现、系统浏览器授权、PKCE/state、回调校验、刷新与撤销；令牌仍在安全存储，取消授权保留原配置，重定向不携带旧服务器凭据。
-- **MCP resources/prompts**：按服务器声明能力提供列表、分页和显式读取/选择；资源读取受数据范围约束，prompt 作为带来源的模板插入，不覆盖用户指令。不启用尚未实现的订阅或服务端 sampling。
-- **旧 SSE 传输**：仅在有实际服务器样本时实现独立 transport；用户显式选择，验证初始化、会话地址、取消和断连，不用失败后的自动探测选择协议。
-- **网络 Skill 来源**：本地安装器稳定后接入固定仓库版本/提交或下载地址，展示来源和更新差异，复用摘要校验及 staging；没有联网自动执行安装钩子。
-
-## 13. 数据增量与验证原则
-
-| 数据 | 持久化位置与时机 |
-|---|---|
-| MCP 服务、Skill/扩展安装记录、环境/工作区、计划/摘要/记忆 | 随对应功能加入 Drift 模型和仓储；界面偏好仍用 SettingsStorage |
-| 运行的来源/定义版本/工作区快照、父子关系 | 扩展 AgentRun/ToolCallRecord，不新建重复会话事实来源 |
-| 凭据、敏感头与环境机密 | SecureKeyStorage 按类型与 ID 分名空间，业务表只保存引用 |
-| rootfs、包文件、命令输出与产物 | 独立目录；业务记录保存关联与清理状态，不把二进制塞进消息 JSON |
-| 进程句柄、管道、MCP 活跃请求、会话连接 | 运行期对象，重启后不可通过旧 ID 假装仍然有效 |
-
-第一条验收链尽量窄：输入 → 实际工具适配 → 明确外部结果 → 结果保存 → 下一模型轮。每批分别记录单元/组件测试、真实回环协议、Android 真机和真实模型网关验证，不把其中一种作为另外几种的替代。
+| 能力 | 定位 | 关键契约与完成门槛 |
+|---|---|---|
+| **B2 加密备份与恢复** | 待建 | 独立口令 + KDF + AEAD；版本化清单覆盖配置、助手、分支、运行/工具记录、附件与扩展配置；排除所有凭据、rootfs 与运行句柄；先认证预览，恢复时重映射 ID 并在 staging 事务提交，凭据标为需重新配置 |
+| **B3 协议原生文档上传** | 待建 | 按模型/协议显式选择上传，缓存远程文件 ID、附件哈希与端点归属，支持进度/取消/过期清理；跨端点不复用 ID，无能力时不静默降级 |
+| **网络 Skill 来源** | 远期 | 接入固定仓库版本/提交或校验地址，展示更新差异并复用 staging 校验，无自动执行安装脚本 |
+| **多子代理并发与 Fork** | 远期 | 定义并发预算、工作区写冲突与设备队列仲裁，先从只读并发任务起步 |
+| **Code Mode / 远程访问** | 远期 | 分别以工具宿主稳定与明确鉴权/可见范围为前置，默认不暴露命令或整个工作区 |
