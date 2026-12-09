@@ -51,10 +51,12 @@ class DependencyInstaller {
   /// 每个步骤在 guest 内执行的完整 shell 命令；测试覆写此方法注入假命令。
   /// 验证步按组单独执行，此时传入单元素列表。
   String commandFor(DependencyStep step, List<DependencyProfile> profiles) {
-    final aptPackages = profiles
-        .where((profile) => !profile.isManagedBinary)
-        .expand((profile) => profile.packages)
-        .toList();
+    final aptPackages = <String>{
+      for (final profile in profiles) ...[
+        if (!profile.isManagedBinary) ...profile.packages,
+        ...profile.runtimeAptPackages,
+      ],
+    }.toList();
     return switch (step) {
       // 自愈步：失败只降级为警告，后续 apt 仍是权威判定。
       DependencyStep.repairing => 'dpkg --configure -a',
@@ -163,10 +165,6 @@ class DependencyInstaller {
     if (selectedProfiles.isEmpty) {
       throw const WorkspaceFailure('emptyProfile', '没有选择要安装的依赖');
     }
-    final aptProfiles = [
-      for (final profile in selectedProfiles)
-        if (!profile.isManagedBinary && profile.packages.isNotEmpty) profile,
-    ];
     final managedProfiles = [
       for (final profile in selectedProfiles)
         if (profile.isManagedBinary) profile,
@@ -194,6 +192,12 @@ class DependencyInstaller {
       if (!repository.environmentReady(env)) {
         throw const WorkspaceFailure('environmentMissing', '请先安装 Ubuntu 环境');
       }
+      final aptProfiles = <DependencyProfile>[
+        for (final profile in selectedProfiles)
+          if ((!profile.isManagedBinary && profile.packages.isNotEmpty) ||
+              await _needsRuntimeApt(profile, env.rootPath!))
+            profile,
+      ];
       final rootfsDir = Directory(env.rootPath!);
       final temporaryRoot = Directory(p.join(env.rootPath!, 'tmp'));
       if (!await temporaryRoot.exists() ||
@@ -339,6 +343,19 @@ class DependencyInstaller {
         repository.endDependencyChange();
       }
     }
+  }
+
+  Future<bool> _needsRuntimeApt(
+    DependencyProfile profile,
+    String rootfs,
+  ) async {
+    if (profile.runtimeAptPackages.isEmpty) return false;
+    if (profile.requiredRootfsPaths.isEmpty) return true;
+    for (final relativePath in profile.requiredRootfsPaths) {
+      final target = File(p.join(rootfs, relativePath));
+      if (!await target.exists()) return true;
+    }
+    return false;
   }
 
   Future<RuntimeMirrorRegion> _resolveRegion(

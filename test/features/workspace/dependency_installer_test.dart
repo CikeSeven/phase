@@ -186,6 +186,7 @@ void main() {
       'python3',
       'python3-pip',
       'python3-venv',
+      'libatomic1',
       'git',
       'ripgrep',
     ]) {
@@ -214,6 +215,11 @@ void main() {
   });
 
   test('managed-only upgrade skips dpkg and apt and syncs china package mirrors from ubuntu.sources', () async {
+    final libatomic = File(
+      '${repository.filesystem.layout.rootfs}/usr/lib/aarch64-linux-gnu/libatomic.so.1',
+    );
+    await libatomic.parent.create(recursive: true);
+    await libatomic.writeAsString('fixture');
     final sources = File(
       '${repository.filesystem.layout.rootfs}/etc/apt/sources.list.d/ubuntu.sources',
     );
@@ -252,6 +258,43 @@ void main() {
           .readAsString(),
       contains(RuntimeMirrorConfig.chinaUvPythonMirror),
     );
+  });
+
+  test('managed Node install runs apt to install missing libatomic1 before switching binary', () async {
+    final real = DependencyInstaller(repository, driver);
+    final nodeAptCommand = real.commandFor(DependencyStep.installing, [
+      DependencyProfile.node,
+    ]);
+    expect(nodeAptCommand, contains('libatomic1'));
+    expect(nodeAptCommand, isNot(contains('nodejs')));
+
+    final steps = <DependencyStep>[];
+    final run = installer(
+      scripts: {
+        DependencyStep.repairing: 'printf repairing',
+        DependencyStep.updating: 'printf updating',
+        DependencyStep.installing: 'printf installing',
+        DependencyStep.verifying: 'printf "v26.15.0"',
+      },
+    );
+    final records = await run.install(
+      RunCancellation(),
+      (step, _) => steps.add(step),
+      profiles: [DependencyProfile.node],
+    );
+    expect(run.installedManagedIds, ['node']);
+    // 缺失 libatomic.so.1 时须补跑 repairing/updating/installing 再验证 node。
+    expect(driver.calls, hasLength(4));
+    expect(
+      steps,
+      containsAllInOrder([
+        DependencyStep.repairing,
+        DependencyStep.updating,
+        DependencyStep.installing,
+        DependencyStep.verifying,
+      ]),
+    );
+    expect(records['node']?.version, 'v26.15.0');
   });
 
   test('repeated install keeps latest records for every group', () async {

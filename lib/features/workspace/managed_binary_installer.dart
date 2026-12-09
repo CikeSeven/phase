@@ -344,6 +344,7 @@ class ManagedBinaryInstaller {
     required String failureMessage,
   }) async {
     cancellation.throwIfCancelled();
+    final recentOutput = <String>[];
     final process = await driver.start(
       LinuxProcessSpec(
         ownerId: owner,
@@ -359,7 +360,13 @@ class ManagedBinaryInstaller {
         final text = utf8.decode(bytes, allowMalformed: true);
         for (final rawLine in text.split(RegExp(r'[\r\n]+'))) {
           final trimmed = rawLine.trim();
-          if (trimmed.isNotEmpty) onOutput(trimmed);
+          if (trimmed.isNotEmpty) {
+            onOutput(trimmed);
+            recentOutput.add(
+              trimmed.length > 200 ? trimmed.substring(0, 200) : trimmed,
+            );
+            if (recentOutput.length > 3) recentOutput.removeAt(0);
+          }
         }
       },
     );
@@ -382,9 +389,12 @@ class ManagedBinaryInstaller {
         event.timedOut ||
         event.outputLimitExceeded;
     if (failed) {
+      final tail = recentOutput.isEmpty
+          ? ''
+          : ' tail=${recentOutput.join(' | ')}';
       AppLogger.error(
         '托管运行时切换失败 code=$failureCode exit=${event.exitCode} '
-        'signal=${event.signal} timedOut=${event.timedOut}',
+        'signal=${event.signal} timedOut=${event.timedOut}$tail',
       );
       throw WorkspaceFailure(failureCode, failureMessage);
     }
@@ -421,6 +431,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "\$BASE" "\$BIN" "\$STAGING"
+chmod 755 "\$BASE" "\$STAGING"
 tar --no-same-owner -xzf "\$ARCHIVE" -C "\$STAGING" --strip-components=1
 if [ ! -x "\$STAGING/bin/node" ]; then
   printf 'Node binary missing after extract\\n' >&2
@@ -428,6 +439,7 @@ if [ ! -x "\$STAGING/bin/node" ]; then
 fi
 "\$STAGING/bin/node" --version >/dev/null
 mkdir -p "\$STAGING/etc"
+chmod 755 "\$STAGING/etc"
 ln -sfn /etc/npmrc "\$STAGING/etc/npmrc"
 if [ -e "\$TARGET" ]; then
   mv -T "\$TARGET" "\$BACKUP"

@@ -188,6 +188,10 @@ void main() {
 
     final nodeBin = p.join(prefix, 'bin', 'node');
     final corepackBin = p.join(prefix, 'bin', 'corepack');
+    final nodeBase = Directory(p.join(prefix, 'lib', 'nodejs'));
+    final nodeVersionDir = Directory(p.join(nodeBase.path, 'v24.10.0'));
+    expect(nodeBase.statSync().mode & 0x1ff, 0x1ed);
+    expect(nodeVersionDir.statSync().mode & 0x1ff, 0x1ed);
     expect(
       (await Process.run(nodeBin, ['--version'])).stdout.toString().trim(),
       'v24.10.0',

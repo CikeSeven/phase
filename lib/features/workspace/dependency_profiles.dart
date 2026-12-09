@@ -35,6 +35,8 @@ class DependencyProfile {
     required this.packages,
     required this.verifyCommand,
     this.installSource = DependencyInstallSource.apt,
+    this.runtimeAptPackages = const [],
+    this.requiredRootfsPaths = const [],
     this.displayPackages,
     this.configureCommand,
   });
@@ -44,6 +46,12 @@ class DependencyProfile {
   final List<String> packages;
   final String verifyCommand;
   final DependencyInstallSource installSource;
+
+  /// 托管预编译二进制在最小 Ubuntu 基础镜像中所需的系统 APT 运行时依赖（如 `libatomic1`）。
+  final List<String> runtimeAptPackages;
+
+  /// 对应 [runtimeAptPackages] 在 rootfs 中的关键文件相对路径；全部存在时托管升级可跳过 APT。
+  final List<String> requiredRootfsPaths;
   final List<String>? displayPackages;
 
   /// 安装后、版本校验前执行的固定运行兼容配置。
@@ -75,6 +83,8 @@ class DependencyProfile {
     label: 'Node.js',
     description: '最新 Active LTS 版 Node.js、npm 与 npx，用于前端与 MCP stdio 服务',
     packages: [],
+    runtimeAptPackages: ['libatomic1'],
+    requiredRootfsPaths: ['usr/lib/aarch64-linux-gnu/libatomic.so.1'],
     displayPackages: ['Node.js（最新 LTS）', 'npm', 'npx'],
     installSource: DependencyInstallSource.managedNodeLts,
     verifyCommand: 'node --version && npm --version',
