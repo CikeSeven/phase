@@ -649,7 +649,7 @@ void main() {
       );
       expect(find.text('尚未开启应用操作权限'), findsOneWidget);
       expect(find.text('未启用'), findsOneWidget);
-      expect(find.text('Shizuku 已授权，点击开启通道后生效'), findsOneWidget);
+      expect(find.text('已授权，点击开启'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
