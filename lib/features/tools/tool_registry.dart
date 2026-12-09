@@ -5,6 +5,7 @@ import '../execution/wait_for_user_tool.dart';
 import '../workspace/install_tool.dart';
 import '../workspace/shell_tool.dart';
 import '../tasks/task_tools.dart';
+import 'ask_question_tool.dart';
 import 'file_tools.dart';
 import 'http_tool.dart';
 import 'search_tools.dart';
@@ -27,6 +28,7 @@ ToolRegistry buildBuiltInRegistry({
   return ToolRegistry([
     const SystemInfoTool(),
     const WaitForUserTool(),
+    const AskQuestionTool(),
     const ShellTool(),
     for (final action in TaskToolAction.values) TaskTool(action),
     const InstallTool(),

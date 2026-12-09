@@ -21,6 +21,7 @@ import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/task_activity.dart';
 import '../../tools/agent_loop.dart';
+import '../../tools/ask_question_models.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_executor.dart';
 import '../../tools/tool_permission_policy.dart';
@@ -183,6 +184,7 @@ class ChatRunDriver implements AgentLoopHost {
         cancellation: _cancellation,
         confirm: _confirmToolCall,
         waitForUser: _waitForUser,
+        askQuestion: _askQuestion,
         requestMcpSecrets: _execution.requestSecretInput,
         onConfirmationRelaxed: _execution.approvePending,
       );
@@ -868,6 +870,26 @@ class ChatRunDriver implements AgentLoopHost {
     );
     cancellation.throwIfCancelled();
     _run = await _runs.resume(context.runId);
+  }
+
+  Future<AskQuestionResponse> _askQuestion(
+    ToolContext context,
+    List<AskQuestionItem> questions,
+    RunCancellation cancellation,
+  ) async {
+    _run = await _runs.awaitUser(context.runId, context.toolCallId);
+    final response = await _execution.askQuestion(
+      AskQuestionRequest(
+        runId: context.runId,
+        toolCallId: context.toolCallId,
+        questions: questions,
+        conversationId: context.conversationId,
+      ),
+      cancellation,
+    );
+    cancellation.throwIfCancelled();
+    _run = await _runs.resume(context.runId);
+    return response;
   }
 
   /// 产物登记与附件索引刷新：写文件产生的产物要出现在会话附件里。

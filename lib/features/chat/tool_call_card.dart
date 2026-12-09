@@ -5,6 +5,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/repositories/tool_call_repository.dart';
+import '../tools/ask_question_tool.dart';
 import '../tools/resolved_tool_card.dart';
 import '../tools/tool_card.dart';
 import '../tools/tool_presentation.dart';
@@ -157,22 +158,31 @@ class ToolCallCard extends ConsumerWidget {
 
     if (!showThreadRail) return card;
 
+    final awaitingQuestion =
+        record.toolName == AskQuestionTool.toolName &&
+        record.status == ToolCallStatus.executing;
     final isLive =
         record.status == ToolCallStatus.executing ||
         record.status == ToolCallStatus.prepared ||
         record.status == ToolCallStatus.awaitingConfirmation;
     final effectiveTop = isLive ? QiaoyueLineTone.accent : topLine;
-    final effectiveBottom = switch (record.status) {
-      ToolCallStatus.awaitingConfirmation => QiaoyueLineTone.none,
-      ToolCallStatus.failed =>
-        bottomLine == QiaoyueLineTone.none ? QiaoyueLineTone.none : bottomLine,
-      _ => bottomLine,
-    };
+    final effectiveBottom = awaitingQuestion
+        ? QiaoyueLineTone.none
+        : switch (record.status) {
+            ToolCallStatus.awaitingConfirmation => QiaoyueLineTone.none,
+            ToolCallStatus.failed =>
+              bottomLine == QiaoyueLineTone.none
+                  ? QiaoyueLineTone.none
+                  : bottomLine,
+            _ => bottomLine,
+          };
 
     return QiaoyueThreadRow(
       topLine: effectiveTop,
       bottomLine: effectiveBottom,
-      knot: _knotFor(record.status, pinned: pinned),
+      knot: awaitingQuestion
+          ? QiaoyueKnotKind.toolConfirming
+          : _knotFor(record.status, pinned: pinned),
       knotY: knotYFor(
         status: record.status,
         displayMode: displayMode,

@@ -25,6 +25,9 @@ import '../chat/choreography_primitives.dart';
 import '../chat/tool_confirmation_host.dart';
 import '../content/content_toolbox.dart';
 import '../web_search/web_tool_result_view.dart';
+import 'ask_question_models.dart';
+import 'ask_question_presentation.dart';
+import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
@@ -38,6 +41,7 @@ import 'tool_manage_mcp_panel.dart';
 import 'tool_mcp_proxy_panel.dart';
 import 'tool_mcp_resource_prompt_panel.dart';
 import 'tool_presentation.dart';
+import 'tool_question_panel.dart';
 import 'tool_screenshot_preview.dart';
 import 'tool_search_panel.dart';
 import 'tool_skill_panel.dart';
@@ -123,6 +127,7 @@ class _ToolCardState extends State<ToolCard>
   int _diffRemoved = 0;
   void Function(String? toolCallId)? _reportVisibleCard;
   String? _submittedConfirmationId;
+  bool _lastConfirmAllowForRun = false;
 
   (String, String?, Brightness, int)? _callSpanKey;
   TextSpan? _callSpan;
@@ -193,9 +198,12 @@ class _ToolCardState extends State<ToolCard>
 
   void _syncTicker() {
     final status = widget.record.status;
+    final awaitingQuestion =
+        widget.record.toolName == AskQuestionTool.toolName &&
+        status == ToolCallStatus.executing;
     final needsClock =
         status == ToolCallStatus.prepared ||
-        status == ToolCallStatus.executing ||
+        (status == ToolCallStatus.executing && !awaitingQuestion) ||
         (status == ToolCallStatus.awaitingConfirmation &&
             widget.record.confirmationExpiresAt != null);
     final running = needsClock && TickerMode.valuesOf(context).enabled;
@@ -290,6 +298,7 @@ class _ToolCardState extends State<ToolCard>
       _outputSpan = null;
       _outputSpanKey = null;
       _submittedConfirmationId = null;
+      _lastConfirmAllowForRun = false;
       updateKeepAlive();
     } else if (_isBodyOpen &&
         !_isWindowPreview &&
@@ -405,6 +414,10 @@ class _ToolCardState extends State<ToolCard>
         return '等你确认';
       case ToolCallStatus.prepared:
       case ToolCallStatus.executing:
+        if (record.toolName == AskQuestionTool.toolName &&
+            record.status == ToolCallStatus.executing) {
+          return '等你回答';
+        }
         final start = record.startedAt ?? record.createdAt;
         final elapsed = now.difference(start);
         final sec = elapsed.isNegative
@@ -434,6 +447,9 @@ class _ToolCardState extends State<ToolCard>
           if (extensionToolRightSummary(record) case final String summary) {
             return summary;
           }
+          if (askQuestionToolRightSummary(record) case final String summary) {
+            return summary;
+          }
         }
         if (record.finishedAt case final end?) {
           final start = record.startedAt ?? record.createdAt;
@@ -459,6 +475,9 @@ class _ToolCardState extends State<ToolCard>
     final isPinned = _isWindowPinned;
     final failed = record.status == ToolCallStatus.failed;
     final awaiting = record.status == ToolCallStatus.awaitingConfirmation;
+    final awaitingQuestion =
+        record.toolName == AskQuestionTool.toolName &&
+        record.status == ToolCallStatus.executing;
     final inFlight = ToolPresentation.isInFlight(record.status);
     final generatedImage = record.toolName == 'generate_image';
     final generatedVideo = record.toolName == 'generate_video';
@@ -495,12 +514,19 @@ class _ToolCardState extends State<ToolCard>
     };
 
     final reduced = AppMotion.reduce(context);
-    final confirmActions = awaiting
+    final hostActions = (awaiting || awaitingQuestion)
         ? ToolConfirmationHost.actionsOf(context)
         : null;
+    final confirmActions = awaiting ? hostActions : null;
     final activeConfirmation = confirmActions?.activeConfirmation;
     final matchesActiveConfirmation =
         activeConfirmation != null && activeConfirmation.record.id == record.id;
+    final activeQuestion = awaitingQuestion
+        ? hostActions?.questionFor(record.id)
+        : null;
+    final submitQuestion = awaitingQuestion
+        ? hostActions?.submitQuestion
+        : null;
 
     // 箭头朝向严格对齐设计稿：执行中隐藏，窗口预览态朝下（+90°），窗口单行收起态朝右（0°），钉住全文朝上（-90°），独立卡朝右↔朝下。
     final double? chevronTurns = inWindow
@@ -687,7 +713,9 @@ class _ToolCardState extends State<ToolCard>
                                         QiaoyueTypography.tabularFeatures,
                                   ),
                                 );
-                                if (!awaiting) return statusText;
+                                if (!awaiting && !awaitingQuestion) {
+                                  return statusText;
+                                }
                                 // 对齐原型 .mt.pill：最小高 22dp、圆角 8、茜晕底 + 茜色粗体状态胶囊（大字体下可自然增高不裁剪）。
                                 return Container(
                                   constraints: const BoxConstraints(
@@ -740,7 +768,13 @@ class _ToolCardState extends State<ToolCard>
             maintainState: false,
             builder: (context) => Padding(
               padding: bodyPadding,
-              child: _buildExpandedPanel(context, record, mediaArtifacts),
+              child: _buildExpandedPanel(
+                context,
+                record,
+                mediaArtifacts,
+                activeQuestion: activeQuestion,
+                submitQuestion: submitQuestion,
+              ),
             ),
           )
         : QiaoyueCollapsible.toolBody(
@@ -748,10 +782,26 @@ class _ToolCardState extends State<ToolCard>
             expanded: isOpen,
             builder: (context) => Padding(
               padding: bodyPadding,
-              child: _buildExpandedPanel(context, record, mediaArtifacts),
+              child: _buildExpandedPanel(
+                context,
+                record,
+                mediaArtifacts,
+                activeQuestion: activeQuestion,
+                submitQuestion: submitQuestion,
+              ),
             ),
           );
 
+    final allowForRun = awaiting
+        ? matchesActiveConfirmation &&
+              activeConfirmation.applicationOperationsForRun
+        : _lastConfirmAllowForRun;
+    if (awaiting && confirmActions != null) {
+      _lastConfirmAllowForRun = allowForRun;
+    }
+
+    // 收起动画期间 awaiting 已转为 false、confirmActions 为 null，不能在此强解包，
+    // 否则 QiaoyueCollapsible 退场帧会抛空值异常并在 release/profile 闪出全屏灰白 ErrorWidget。
     final confirmFooter = QiaoyueCollapsible(
       key: ValueKey('tool-confirm-footer-${record.id}'),
       expanded: awaiting && confirmActions != null,
@@ -759,11 +809,9 @@ class _ToolCardState extends State<ToolCard>
       builder: (context) => _buildInlineConfirmFooter(
         context,
         record: record,
-        actions: confirmActions!,
+        actions: confirmActions,
         isActive: activeConfirmation == null || matchesActiveConfirmation,
-        allowForRun:
-            matchesActiveConfirmation &&
-            activeConfirmation.applicationOperationsForRun,
+        allowForRun: allowForRun,
       ),
     );
 
@@ -838,12 +886,13 @@ class _ToolCardState extends State<ToolCard>
   Widget _buildInlineConfirmFooter(
     BuildContext context, {
     required ToolCallRecord record,
-    required ToolConfirmationActions actions,
+    required ToolConfirmationActions? actions,
     required bool isActive,
     required bool allowForRun,
   }) {
     final qy = context.qy;
-    final busy = _submittedConfirmationId == record.id || !isActive;
+    final busy =
+        actions == null || _submittedConfirmationId == record.id || !isActive;
 
     void submit(bool Function() action) {
       if (busy) return;
@@ -925,8 +974,15 @@ class _ToolCardState extends State<ToolCard>
   Widget _buildExpandedPanel(
     BuildContext context,
     ToolCallRecord record,
-    List<({Attachment artifact, String label})> mediaArtifacts,
-  ) {
+    List<({Attachment artifact, String label})> mediaArtifacts, {
+    AskQuestionRequest? activeQuestion,
+    bool Function(
+      String runId,
+      String toolCallId,
+      AskQuestionResponse response,
+    )?
+    submitQuestion,
+  }) {
     final qy = context.qy;
     final display = _ensureDisplay(record);
     if (display == null) return const SizedBox.shrink();
@@ -1170,6 +1226,23 @@ class _ToolCardState extends State<ToolCard>
           onCopy: (text, label) => _copy(context, text, label),
         ),
         extraArtifacts: artifacts,
+      );
+    }
+
+    // 11d-q. 向用户提问（ask_question）：活跃态在消息列表内直接作答，完成态结构化回看。
+    if (record.toolName == AskQuestionTool.toolName) {
+      return wrapWithExtras(
+        ToolQuestionPanel(
+          record: record,
+          activeRequest: activeQuestion,
+          onSubmit: submitQuestion == null
+              ? null
+              : (response) => submitQuestion(record.runId, record.id, response),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+        // 提问卡片在滚动窗口内完整展示选项与提交操作栏，避免被 108dp 截断。
+        clampInWindow: false,
       );
     }
 

@@ -29,7 +29,11 @@ enum SubAgentProfile {
 }
 
 /// 子代理始终不可调用的工具集合（防递归委派、防子代理越级直接挂起主会话等待用户）。
-const subagentForbiddenTools = <String>{'delegate_task', 'wait_for_user'};
+const subagentForbiddenTools = <String>{
+  'delegate_task',
+  'wait_for_user',
+  'ask_question',
+};
 
 /// `explore` 档案允许的严格只读工具白名单（不含 shell、文件写改与浏览器写操作）。
 const subagentExploreAllowedTools = <String>{

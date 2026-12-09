@@ -19,6 +19,7 @@ import '../../data/models/message_part.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/repositories/tool_call_repository.dart';
 import '../content/content_toolbox.dart';
+import '../tools/ask_question_tool.dart';
 import '../tools/tool_card.dart';
 import 'activity_card_group.dart';
 import 'branch_switcher.dart';
@@ -2562,16 +2563,24 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     required bool hideKnot,
     required VoidCallback? onTogglePinned,
   }) {
-    final knot = switch (record.status) {
-      ToolCallStatus.awaitingConfirmation => QiaoyueKnotKind.toolConfirming,
-      ToolCallStatus.executing ||
-      ToolCallStatus.prepared => QiaoyueKnotKind.toolRunning,
-      ToolCallStatus.failed => QiaoyueKnotKind.toolFailed,
-      ToolCallStatus.rejected ||
-      ToolCallStatus.cancelled => QiaoyueKnotKind.toolMuted,
-      ToolCallStatus.succeeded =>
-        pinned ? QiaoyueKnotKind.toolDoneActive : QiaoyueKnotKind.toolDone,
-    };
+    final awaitingQuestion =
+        record.toolName == AskQuestionTool.toolName &&
+        record.status == ToolCallStatus.executing;
+    final knot = awaitingQuestion
+        ? QiaoyueKnotKind.toolConfirming
+        : switch (record.status) {
+            ToolCallStatus.awaitingConfirmation =>
+              QiaoyueKnotKind.toolConfirming,
+            ToolCallStatus.executing ||
+            ToolCallStatus.prepared => QiaoyueKnotKind.toolRunning,
+            ToolCallStatus.failed => QiaoyueKnotKind.toolFailed,
+            ToolCallStatus.rejected ||
+            ToolCallStatus.cancelled => QiaoyueKnotKind.toolMuted,
+            ToolCallStatus.succeeded =>
+              pinned
+                  ? QiaoyueKnotKind.toolDoneActive
+                  : QiaoyueKnotKind.toolDone,
+          };
     return QiaoyueThreadRow(
       key: ValueKey(row.stableId),
       topLine: row.topLine,

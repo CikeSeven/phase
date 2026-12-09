@@ -82,6 +82,7 @@ const _otherTools = [
   'generate_image',
   'generate_video',
   'wait_for_user',
+  'ask_question',
 ];
 
 class _RuleTarget {

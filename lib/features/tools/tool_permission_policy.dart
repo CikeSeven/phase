@@ -21,6 +21,7 @@ import '../video_generation/video_generation_tool.dart';
 import '../web_search/web_tools.dart';
 import '../workspace/install_tool.dart';
 import '../workspace/shell_tool.dart';
+import 'ask_question_tool.dart';
 import 'file_tools.dart';
 import 'http_tool.dart';
 import 'search_tools.dart';
@@ -107,7 +108,7 @@ ToolPermissionRequest permissionRequestFor(
     DelegateTaskTool() => ToolEffect.informationRead,
     MemoryTool(:final write) =>
       write ? ToolEffect.stateWrite : ToolEffect.informationRead,
-    WaitForUserTool() => ToolEffect.userHandoff,
+    WaitForUserTool() || AskQuestionTool() => ToolEffect.userHandoff,
     ApplicationTool() =>
       tool.name == 'list_apps'
           ? ToolEffect.informationRead

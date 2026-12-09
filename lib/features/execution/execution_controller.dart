@@ -10,6 +10,7 @@ import '../../../core/utils/logger.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/execution_scope.dart';
 import '../mcp/mcp_secret_request.dart';
+import '../tools/ask_question_models.dart';
 import '../tools/tool.dart';
 import '../tools/tool_executor.dart';
 import '../tools/tool_presentation.dart';
@@ -30,6 +31,7 @@ class ExecutionState {
     this.activities = const {},
     this.activeRunIds = const {},
     this.userAction,
+    this.userQuestions = const {},
   });
   final String? runId;
   final ToolConfirmationRequest? confirmation;
@@ -40,6 +42,20 @@ class ExecutionState {
   final Map<String, TaskActivity> activities;
   final Set<String> activeRunIds;
   final UserActionRequest? userAction;
+  final Map<String, AskQuestionRequest> userQuestions;
+
+  AskQuestionRequest? questionForToolCall(String toolCallId) =>
+      userQuestions[toolCallId];
+
+  AskQuestionRequest? questionForRun(String targetRunId) {
+    for (final request in userQuestions.values) {
+      if (request.runId == targetRunId) return request;
+    }
+    return null;
+  }
+
+  AskQuestionRequest? get activeQuestion =>
+      userQuestions.isEmpty ? null : userQuestions.values.first;
 
   ExecutionState copyWith({
     ToolConfirmationRequest? confirmation,
@@ -55,6 +71,7 @@ class ExecutionState {
     bool clearRunId = false,
     UserActionRequest? userAction,
     bool clearUserAction = false,
+    Map<String, AskQuestionRequest>? userQuestions,
   }) => ExecutionState(
     runId: clearRunId ? null : runId ?? this.runId,
     confirmation: clearConfirmation ? null : confirmation ?? this.confirmation,
@@ -65,6 +82,7 @@ class ExecutionState {
     activities: activities ?? this.activities,
     activeRunIds: activeRunIds ?? this.activeRunIds,
     userAction: clearUserAction ? null : userAction ?? this.userAction,
+    userQuestions: userQuestions ?? this.userQuestions,
   );
 }
 
@@ -99,6 +117,7 @@ class ExecutionController extends _$ExecutionController {
   final _confirmationQueue = <_QueuedConfirmation>[];
   _QueuedConfirmation? _activeConfirmation;
   Completer<McpSecretInputResult>? _secretCompleter;
+  final _questionCompleters = <String, _PendingQuestion>{};
   final _resumeWake = StreamController<void>.broadcast();
 
   /// 前台恢复或网络重新可用时发出唤醒信号，便于正在退避的传输重试立即恢复。
@@ -139,6 +158,12 @@ class ExecutionController extends _$ExecutionController {
       }
       _resolveActiveConfirmation(ToolDecision.expired);
       _resolveSecretInput(const McpSecretInputResult.cancelled());
+      for (final entry in _questionCompleters.values) {
+        if (!entry.result.isCompleted) {
+          entry.result.complete(const AskQuestionResponse.cancelled());
+        }
+      }
+      _questionCompleters.clear();
       _pendingPanelMessage?.cancellation.cancel();
       _pendingPanelMessage?.complete('任务已结束，请返回相月重试');
       unawaited(_nativeSubscription?.cancel());
@@ -323,6 +348,7 @@ class ExecutionController extends _$ExecutionController {
     if (_continue?.isCompleted == false && state.userAction?.runId == runId) {
       _continue!.complete(false);
     }
+    _cancelQuestionsForRun(runId);
     _stops.remove(runId);
     _parentRuns.remove(runId);
     _childTaskTitles.remove(runId);
@@ -349,6 +375,10 @@ class ExecutionController extends _$ExecutionController {
       if (ref.mounted) {
         final confirmations = state.confirmation?.record.runId == runId;
         final userAction = state.userAction?.runId == runId;
+        final nextQuestions = {
+          for (final entry in state.userQuestions.entries)
+            if (entry.value.runId != runId) entry.key: entry.value,
+        };
         state = state.copyWith(
           activeRunIds: {...state.activeRunIds}..remove(runId),
           activities: {...state.activities}..remove(runId),
@@ -356,6 +386,7 @@ class ExecutionController extends _$ExecutionController {
           activity: isDeviceRun ? const TaskActivity() : null,
           clearConfirmation: confirmations,
           clearUserAction: userAction,
+          userQuestions: nextQuestions,
         );
       }
       _stoppedRuns.remove(runId);
@@ -450,6 +481,7 @@ class ExecutionController extends _$ExecutionController {
     if (state.secretInput?.runId == runId) {
       _resolveSecretInput(const McpSecretInputResult.cancelled());
     }
+    _cancelQuestionsForRun(runId);
     if (state.confirmation?.record.runId == runId) {
       _resolveActiveConfirmation(ToolDecision.expired);
     }
@@ -615,6 +647,138 @@ class ExecutionController extends _$ExecutionController {
     }
     if (ref.mounted && state.secretInput != null) {
       state = state.copyWith(clearSecretInput: true);
+    }
+  }
+
+  /// 挂起当前工具调用，在消息列表卡片内等待用户回答结构化问题。
+  Future<AskQuestionResponse> askQuestion(
+    AskQuestionRequest request,
+    RunCancellation cancellation,
+  ) async {
+    cancellation.throwIfCancelled();
+    if (!state.activeRunIds.contains(request.runId) ||
+        _stoppedRuns.contains(request.runId)) {
+      throw const ToolCancelled();
+    }
+    final previous = _questionCompleters.remove(request.toolCallId);
+    if (previous != null && !previous.result.isCompleted) {
+      previous.result.complete(const AskQuestionResponse.cancelled());
+    }
+    final pending = _PendingQuestion(request);
+    _questionCompleters[request.toolCallId] = pending;
+    final isDeviceRun = state.runId == request.runId;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final currentActivity = activityFor(request.runId);
+    final updatedActivity = currentActivity.upsertStep(
+      TaskStep(
+        id: 'ask/${request.toolCallId}',
+        kind: TaskPanelStepKind.waitingUser,
+        label: '等你回答',
+        status: TaskPanelStepStatus.running,
+        startedAtMs: nowMs,
+      ),
+      countAsStep: true,
+    );
+    state = state.copyWith(
+      userQuestions: {...state.userQuestions, request.toolCallId: request},
+      activities: {...state.activities, request.runId: updatedActivity},
+      activity: isDeviceRun ? updatedActivity : null,
+    );
+    if (isDeviceRun) _syncPanel(force: true);
+    try {
+      final response = await Future.any([
+        pending.result.future,
+        cancellation.whenCancelled.then(
+          (_) => const AskQuestionResponse.cancelled(),
+        ),
+      ]);
+      cancellation.throwIfCancelled();
+      return response;
+    } finally {
+      final isStillOwner = identical(
+        _questionCompleters[request.toolCallId],
+        pending,
+      );
+      if (isStillOwner) {
+        _questionCompleters.remove(request.toolCallId);
+      }
+      if (ref.mounted) {
+        final shouldRemoveQuestion =
+            isStillOwner && state.userQuestions.containsKey(request.toolCallId);
+        final nextQuestions = shouldRemoveQuestion
+            ? ({...state.userQuestions}..remove(request.toolCallId))
+            : null;
+        final activeRun = state.activeRunIds.contains(request.runId);
+        final durationMs = (DateTime.now().millisecondsSinceEpoch - nowMs)
+            .clamp(0, 3600000);
+        final resumedActivity = activeRun
+            ? activityFor(request.runId).upsertStep(
+                TaskStep(
+                  id: 'ask/${request.toolCallId}',
+                  kind: TaskPanelStepKind.waitingUser,
+                  label: '等你回答',
+                  status: TaskPanelStepStatus.succeeded,
+                  startedAtMs: nowMs,
+                  durationMs: durationMs,
+                ),
+              )
+            : null;
+        if (nextQuestions != null || resumedActivity != null) {
+          state = state.copyWith(
+            userQuestions: nextQuestions,
+            activities: resumedActivity == null
+                ? null
+                : {...state.activities, request.runId: resumedActivity},
+            activity: state.runId == request.runId ? resumedActivity : null,
+          );
+          if (state.runId == request.runId) _syncPanel(force: true);
+        }
+      }
+    }
+  }
+
+  /// 提交指定运行与调用 ID 的问答结果；过期、重复或归属不匹配的提交直接忽略。
+  bool submitQuestionAnswer(
+    String runId,
+    String toolCallId,
+    AskQuestionResponse response,
+  ) {
+    final pending = _questionCompleters[toolCallId];
+    if (_stoppedRuns.contains(runId) ||
+        !state.activeRunIds.contains(runId) ||
+        pending == null ||
+        pending.request.runId != runId ||
+        pending.result.isCompleted) {
+      return false;
+    }
+    _questionCompleters.remove(toolCallId);
+    pending.result.complete(response);
+    if (ref.mounted && state.userQuestions.containsKey(toolCallId)) {
+      final nextQuestions = {...state.userQuestions}..remove(toolCallId);
+      state = state.copyWith(userQuestions: nextQuestions);
+    }
+    return true;
+  }
+
+  void _cancelQuestionsForRun(String runId) {
+    final ids = [
+      for (final entry in _questionCompleters.entries)
+        if (entry.value.request.runId == runId) entry.key,
+    ];
+    if (ids.isEmpty) return;
+    for (final id in ids) {
+      final entry = _questionCompleters.remove(id);
+      if (entry != null && !entry.result.isCompleted) {
+        entry.result.complete(const AskQuestionResponse.cancelled());
+      }
+    }
+    if (ref.mounted &&
+        state.userQuestions.values.any((request) => request.runId == runId)) {
+      final nextQuestions = {
+        for (final entry in state.userQuestions.entries)
+          if (entry.value.runId != runId) entry.key: entry.value,
+      };
+      state = state.copyWith(userQuestions: nextQuestions);
     }
   }
 
@@ -1025,4 +1189,11 @@ class _QueuedConfirmation {
   final ToolConfirmationRequest request;
   final RunCancellation cancellation;
   final result = Completer<ToolDecision>();
+}
+
+class _PendingQuestion {
+  _PendingQuestion(this.request);
+
+  final AskQuestionRequest request;
+  final result = Completer<AskQuestionResponse>();
 }

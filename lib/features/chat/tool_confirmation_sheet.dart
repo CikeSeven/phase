@@ -29,6 +29,7 @@ import '../tools/tool_manage_mcp_panel.dart';
 import '../tools/tool_mcp_proxy_panel.dart';
 import '../tools/tool_mcp_resource_prompt_panel.dart';
 import '../tools/tool_presentation.dart';
+import '../tools/tool_question_panel.dart';
 import '../tools/tool_skill_panel.dart';
 import '../tools/tool_subagent_panel.dart';
 import 'chat_code_highlighter.dart';
@@ -295,6 +296,12 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
       ),
       'delegate_task' => ToolSubagentPanel(
         record: record,
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'ask_question' => ToolQuestionPanel(
+        record: record,
+        readOnlyPreview: true,
+        reportVisibility: false,
         onCopy: (text, label) => _copyText(context, text, label),
       ),
       _ => _GenericParameterList(record: record),

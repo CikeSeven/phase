@@ -9,11 +9,13 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../execution/execution_controller.dart';
 import '../mcp/mcp_secret_request.dart';
+import '../tools/ask_question_models.dart';
 import '../tools/tool_executor.dart';
+import '../tools/tool_question_panel.dart';
 import 'mcp_secret_input_sheet.dart';
 import 'tool_confirmation_sheet.dart';
 
-/// 供消息列表内工具卡片与运行状态条直接执行授权决定或打开完整详情底板。
+/// 供消息列表内工具卡片与运行状态条直接执行授权决定、提交问题回答或打开完整底板。
 class ToolConfirmationActions {
   const ToolConfirmationActions({
     required this.openSheet,
@@ -24,6 +26,11 @@ class ToolConfirmationActions {
     required this.activeConfirmation,
     required this.visibleCardIds,
     required this.isCardVisible,
+    this.activeQuestions = const {},
+    this.submitQuestion,
+    this.openQuestionSheet,
+    this.visibleQuestionIds = const {},
+    this.isQuestionCardVisible,
   });
 
   final VoidCallback openSheet;
@@ -34,6 +41,19 @@ class ToolConfirmationActions {
   final ToolConfirmationRequest? activeConfirmation;
   final Set<String> visibleCardIds;
   final bool Function(String toolCallId) isCardVisible;
+  final Map<String, AskQuestionRequest> activeQuestions;
+  final bool Function(
+    String runId,
+    String toolCallId,
+    AskQuestionResponse response,
+  )?
+  submitQuestion;
+  final void Function(String toolCallId)? openQuestionSheet;
+  final Set<String> visibleQuestionIds;
+  final bool Function(String toolCallId)? isQuestionCardVisible;
+
+  AskQuestionRequest? questionFor(String toolCallId) =>
+      activeQuestions[toolCallId];
 }
 
 /// 标记当前页面已承载行内工具确认卡片（如聊天页）：处于前台时不自动弹出全屏确认底板，
@@ -106,6 +126,16 @@ class ToolConfirmationHost extends ConsumerStatefulWidget {
     return (toolCallId) => host.setInlineCardVisible(token, toolCallId);
   }
 
+  /// 由正在视口中渲染的活跃提问卡片登记，避免顶部状态条重复提示。
+  static void Function(String? toolCallId)? inlineQuestionReporterOf(
+    BuildContext context,
+    Object token,
+  ) {
+    final host = _hostOf(context);
+    if (host == null) return null;
+    return (toolCallId) => host.setInlineQuestionVisible(token, toolCallId);
+  }
+
   static _ToolConfirmationHostState? _hostOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<_ConfirmationPresentation>()?.host;
 
@@ -120,11 +150,17 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
   ToolConfirmationRequest? _shown;
   ModalBottomSheetRoute<McpSecretInputResult>? _secretRoute;
   McpSecretInputRequest? _shownSecret;
+  ModalBottomSheetRoute<AskQuestionResponse>? _questionRoute;
+  AskQuestionRequest? _shownQuestion;
   String? _dismissedId;
+  String? _dismissedQuestionId;
   bool _manualOpen = false;
+  String? _manualOpenQuestionId;
   final Set<Object> _inlineSurfaces = {};
   final Map<Object, String> _visibleCards = {};
   Set<String> _visibleCardIds = const {};
+  final Map<Object, String> _visibleQuestions = {};
+  Set<String> _visibleQuestionIds = const {};
   bool _visibleCardNotifyScheduled = false;
 
   @override
@@ -143,7 +179,10 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final foreground = state == AppLifecycleState.resumed;
-    if (foreground) _dismissedId = null;
+    if (foreground) {
+      _dismissedId = null;
+      _dismissedQuestionId = null;
+    }
     ref.read(executionControllerProvider.notifier).setForeground(foreground);
     _scheduleSync();
   }
@@ -155,6 +194,8 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     _route = null;
     final secretRoute = _secretRoute;
     _secretRoute = null;
+    final questionRoute = _questionRoute;
+    _questionRoute = null;
     // 不在祖先销毁过程中修改 Navigator；仍挂接时在下一帧移除这一条路由。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (route?.navigator != null && route!.isActive) {
@@ -162,6 +203,9 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
       }
       if (secretRoute?.navigator != null && secretRoute!.isActive) {
         secretRoute.navigator!.removeRoute(secretRoute);
+      }
+      if (questionRoute?.navigator != null && questionRoute!.isActive) {
+        questionRoute.navigator!.removeRoute(questionRoute);
       }
     });
     super.dispose();
@@ -182,14 +226,36 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     } else {
       _visibleCards[token] = toolCallId;
     }
+    _scheduleVisibilityNotify();
+  }
+
+  void setInlineQuestionVisible(Object token, String? toolCallId) {
+    final prev = _visibleQuestions[token];
+    if (prev == toolCallId) return;
+    if (toolCallId == null) {
+      _visibleQuestions.remove(token);
+    } else {
+      _visibleQuestions[token] = toolCallId;
+    }
+    _scheduleVisibilityNotify();
+  }
+
+  void _scheduleVisibilityNotify() {
     if (_visibleCardNotifyScheduled) return;
     _visibleCardNotifyScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _visibleCardNotifyScheduled = false;
       if (!mounted) return;
-      final next = Set<String>.unmodifiable(_visibleCards.values);
-      if (_sameSet(next, _visibleCardIds)) return;
-      setState(() => _visibleCardIds = next);
+      final nextCards = Set<String>.unmodifiable(_visibleCards.values);
+      final nextQuestions = Set<String>.unmodifiable(_visibleQuestions.values);
+      if (_sameSet(nextCards, _visibleCardIds) &&
+          _sameSet(nextQuestions, _visibleQuestionIds)) {
+        return;
+      }
+      setState(() {
+        _visibleCardIds = nextCards;
+        _visibleQuestionIds = nextQuestions;
+      });
     });
   }
 
@@ -209,10 +275,17 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     _scheduleSync();
   }
 
+  void _openQuestionSheet(String toolCallId) {
+    _dismissedQuestionId = null;
+    _manualOpenQuestionId = toolCallId;
+    _scheduleSync();
+  }
+
   void _sync() {
     final state = ref.read(executionControllerProvider);
     _syncConfirmation(state);
     _syncSecretInput(state);
+    _syncQuestion(state);
   }
 
   void _syncConfirmation(ExecutionState state) {
@@ -346,16 +419,84 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     );
   }
 
+  void _syncQuestion(ExecutionState state) {
+    final targetId = _manualOpenQuestionId;
+    final request = !state.foreground
+        ? null
+        : (targetId != null
+              ? state.userQuestions[targetId]
+              : state.activeQuestion);
+    if (_questionRoute != null &&
+        (!identical(_shownQuestion, request) || request == null)) {
+      final old = _questionRoute!;
+      _questionRoute = null;
+      _shownQuestion = null;
+      _manualOpenQuestionId = null;
+      if (old.isCurrent) {
+        old.navigator?.pop();
+      } else if (old.isActive) {
+        old.navigator?.removeRoute(old);
+      }
+    }
+    if (request == null || _questionRoute != null) {
+      return;
+    }
+    // 聊天页处于前台时由消息列表卡片直接作答，仅在主动点顶部提示条或离开聊天页时弹底板。
+    final inChatInline = _inlineSurfaces.isNotEmpty;
+    final manual = _manualOpenQuestionId == request.toolCallId;
+    if (!manual &&
+        (inChatInline || request.toolCallId == _dismissedQuestionId)) {
+      return;
+    }
+    final navigator = widget.navigatorKey.currentState;
+    if (navigator == null) return;
+    _manualOpenQuestionId = null;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final controller = ref.read(executionControllerProvider.notifier);
+    final route = AppOptionSheetRoute<AskQuestionResponse>(
+      backgroundColor: Colors.transparent,
+      builder: (_) => ToolQuestionSheet(
+        request: request,
+        onSubmit: (response) => controller.submitQuestionAnswer(
+          request.runId,
+          request.toolCallId,
+          response,
+        ),
+      ),
+      sheetAnimationStyle: AppMotion.sheetStyle(navigator.context),
+      barrierLabel: MaterialLocalizations.of(navigator.context)
+          .modalBarrierDismissLabel,
+    );
+    _questionRoute = route;
+    _shownQuestion = request;
+    unawaited(
+      navigator.push(route).then((result) {
+        if (!mounted || !identical(_questionRoute, route)) return;
+        _questionRoute = null;
+        _shownQuestion = null;
+        if (result == null) {
+          // 仅关闭底板不等于不回答，问题继续挂在消息列表中等待用户作答。
+          _dismissedQuestionId = request.toolCallId;
+        }
+        _scheduleSync();
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeConfirmation = ref.watch(
       executionControllerProvider.select((state) => state.confirmation),
+    );
+    final activeQuestions = ref.watch(
+      executionControllerProvider.select((state) => state.userQuestions),
     );
     ref.listen(
       executionControllerProvider.select(
         (state) => (
           confirmation: state.confirmation,
           secretInput: state.secretInput,
+          userQuestions: state.userQuestions,
           foreground: state.foreground,
           failure: state.failure,
         ),
@@ -363,6 +504,10 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
       (previous, next) {
         if (previous?.confirmation?.record.id != next.confirmation?.record.id) {
           _manualOpen = false;
+        }
+        if (_manualOpenQuestionId != null &&
+            !next.userQuestions.containsKey(_manualOpenQuestionId)) {
+          _manualOpenQuestionId = null;
         }
         _scheduleSync();
         if (next.failure != null &&
@@ -394,6 +539,12 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
         activeConfirmation: activeConfirmation,
         visibleCardIds: _visibleCardIds,
         isCardVisible: (toolCallId) => _visibleCards.containsValue(toolCallId),
+        activeQuestions: activeQuestions,
+        submitQuestion: controller.submitQuestionAnswer,
+        openQuestionSheet: _openQuestionSheet,
+        visibleQuestionIds: _visibleQuestionIds,
+        isQuestionCardVisible: (toolCallId) =>
+            _visibleQuestions.containsValue(toolCallId),
       ),
       child: widget.child,
     );
@@ -414,5 +565,10 @@ class _ConfirmationPresentation extends InheritedWidget {
   bool updateShouldNotify(_ConfirmationPresentation oldWidget) =>
       oldWidget.actions.activeConfirmation?.record.id !=
           actions.activeConfirmation?.record.id ||
-      !identical(oldWidget.actions.visibleCardIds, actions.visibleCardIds);
+      !identical(oldWidget.actions.visibleCardIds, actions.visibleCardIds) ||
+      !identical(oldWidget.actions.activeQuestions, actions.activeQuestions) ||
+      !identical(
+        oldWidget.actions.visibleQuestionIds,
+        actions.visibleQuestionIds,
+      );
 }
