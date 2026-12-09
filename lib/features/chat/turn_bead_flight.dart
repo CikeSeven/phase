@@ -26,6 +26,9 @@ enum BeadStartKind {
 
   /// 同一条内跟随冒出的后续珠（2×2 圆点，到起飞时刻才显现）。
   follower,
+
+  /// 从下方分段针脚条中直接脱出的已落定针脚（尺寸沿用对应 [StitchKind]）。
+  stitch,
 }
 
 /// 单颗飞行珠子的生成请求。
@@ -42,6 +45,8 @@ class BeadSpawnRequest {
     required this.fallbackStripKey,
     this.fallbackCursorKey,
     this.headerKey,
+    this.viaGlobalRailX,
+    this.startDelayMs,
     this.onLand,
   });
 
@@ -66,6 +71,13 @@ class BeadSpawnRequest {
 
   /// 所属回合抬头与针脚行区域的 [GlobalKey]，用于计算下沿起飞底线。
   final GlobalKey? headerKey;
+
+  /// 可选丝线轨道全局横坐标：当起飞点来自下方分段针脚条（偏右于丝线）时，
+  /// 先左滑圆角归入丝线，再沿丝线上行转入顶部总针脚行，避免斜穿正在收起的正文。
+  final double? viaGlobalRailX;
+
+  /// 可选自定义起飞错峰延迟（毫秒）；未指定时按 `order * 70ms` 排程。
+  final int? startDelayMs;
 
   /// 珠子飞行进度到达 `0.66`（着陆交接）时触发一次。
   final VoidCallback? onLand;
@@ -128,6 +140,7 @@ class _FlyingBead {
     required this.turnId,
     required this.stitchId,
     required this.lead,
+    required this.isMigratingStitch,
     required this.startTimeMs,
     required this.sx,
     required this.dy,
@@ -140,6 +153,7 @@ class _FlyingBead {
     required this.targetStitchKey,
     required this.fallbackStripKey,
     required this.fallbackCursorKey,
+    this.viaRailX,
     this.stitchBox,
     this.stripBox,
     this.cursorBox,
@@ -149,8 +163,12 @@ class _FlyingBead {
   final String turnId;
   final String stitchId;
   final bool lead;
+
+  /// 是否从下方分段针脚条脱出迁移；下方针脚行起手即收起，未到起飞时刻不悬停占位。
+  final bool isMigratingStitch;
   final double startTimeMs;
   final double sx;
+  final double? viaRailX;
 
   /// 起点相对目标针脚纵坐标的偏移：飞行途中列表滚动时整条路径随针脚行一起移动，不斜穿正文。
   final double dy;
@@ -223,6 +241,7 @@ class TurnBeadFlightController extends ChangeNotifier {
             bead.lastTx,
             bead.lastTy,
             e,
+            viaRailX: bead.viaRailX,
           );
           return BeadFlightSnapshot(
             stitchId: bead.stitchId,
@@ -303,19 +322,31 @@ class TurnBeadFlightController extends ChangeNotifier {
       // 防止起飞点越过针脚行上沿，从针脚行下沿的丝线上起飞。
       final sy = math.max(floorY, localStart.dy);
 
+      double? localRailX;
+      if (req.viaGlobalRailX != null) {
+        final mappedRail = overlayBox.globalToLocal(
+          Offset(req.viaGlobalRailX!, req.globalStart.dy),
+        );
+        if (mappedRail.dx.isFinite) {
+          localRailX = mappedRail.dx;
+        }
+      }
+
       _beads.add(
         _FlyingBead(
           turnId: req.turnId,
           stitchId: req.stitchId,
           lead: req.lead,
-          startTimeMs: now + req.order * _staggerMs,
+          isMigratingStitch: req.startKind == BeadStartKind.stitch,
+          startTimeMs: now + (req.startDelayMs ?? req.order * _staggerMs),
           sx: localStart.dx,
+          viaRailX: localRailX,
           dy: sy - ty,
           lastTx: tx,
           lastTy: ty,
           hasResolvedStitch: target?.fromStitch ?? false,
           lastStripTop: stripTop,
-          startShape: _startShapeFor(req.startKind),
+          startShape: _startShapeFor(req.startKind, req.targetKind),
           targetKind: req.targetKind,
           targetStitchKey: req.targetStitchKey,
           fallbackStripKey: req.fallbackStripKey,
@@ -530,7 +561,10 @@ class TurnBeadFlightController extends ChangeNotifier {
     return (point: fallback, fromStitch: false);
   }
 
-  static _StartShape _startShapeFor(BeadStartKind kind) => switch (kind) {
+  static _StartShape _startShapeFor(
+    BeadStartKind kind,
+    StitchKind targetKind,
+  ) => switch (kind) {
     BeadStartKind.think => const _StartShape(
       width: 8,
       height: 8,
@@ -549,6 +583,21 @@ class TurnBeadFlightController extends ChangeNotifier {
       radius: 1,
       rotation: 0,
     ),
+    BeadStartKind.stitch => switch (targetKind) {
+      StitchKind.think => const _StartShape(
+        width: 6,
+        height: 6,
+        radius: 3,
+        rotation: 0,
+      ),
+      StitchKind.read => const _StartShape(
+        width: 6,
+        height: 3,
+        radius: 2,
+        rotation: 0,
+      ),
+      _ => const _StartShape(width: 12, height: 3, radius: 2, rotation: 0),
+    },
   };
 
   @override
@@ -611,7 +660,9 @@ class _TurnBeadFlightPainter extends CustomPainter {
     final strokePaint = Paint()..style = PaintingStyle.stroke;
 
     for (final bead in beads) {
-      if (now < bead.startTimeMs && !bead.lead) continue;
+      if (now < bead.startTimeMs && (!bead.lead || bead.isMigratingStitch)) {
+        continue;
+      }
 
       final p = ((now - bead.startTimeMs) / TurnBeadFlightController._flightMs)
           .clamp(0.0, 1.0);
@@ -620,20 +671,27 @@ class _TurnBeadFlightPainter extends CustomPainter {
       final ty = bead.lastTy;
       final sy = ty + bead.dy;
 
-      final pos = _pathAt(bead.sx, sy, tx, ty, e);
+      final pos = _pathAt(bead.sx, sy, tx, ty, e, viaRailX: bead.viaRailX);
       final grow = (p / 0.12).clamp(0.0, 1.0);
       final morph = ((p - 0.45) / 0.25).clamp(0.0, 1.0);
       final endShape = _endShapeFor(bead.targetKind);
 
       // 领头珠拖尾：沿同一路径落后 9/18/27px 的 3 颗渐隐茜色小珠（6 / 4.7 / 3.4px）。
       if (bead.lead && morph < 0.99 && p > 0) {
-        final len = _pathLen(bead.sx, sy, tx, ty);
+        final len = _pathLen(bead.sx, sy, tx, ty, viaRailX: bead.viaRailX);
         if (len > 1.0) {
           for (var n = _trailOffsets.length - 1; n >= 0; n--) {
             final sd = e * len - _trailOffsets[n];
             final op = sd > 0 ? (0.45 - n * 0.12) * (1.0 - morph) : 0.0;
             if (op <= 0.01) continue;
-            final trailPos = _pathAt(bead.sx, sy, tx, ty, sd / len);
+            final trailPos = _pathAt(
+              bead.sx,
+              sy,
+              tx,
+              ty,
+              sd / len,
+              viaRailX: bead.viaRailX,
+            );
             final diameter = 6.0 - n * 1.3;
             fillPaint.color = qy.accent.withValues(alpha: qy.accent.a * op);
             canvas.drawCircle(trailPos, diameter / 2, fillPaint);
@@ -769,11 +827,54 @@ class _TurnBeadFlightPainter extends CustomPainter {
     ),
   };
 
-  /// 先沿丝线竖直上行，再以 14dp 圆角转入针脚行横移；起点高于终点时直线过去。
-  static Offset _pathAt(double sx, double sy, double tx, double ty, double s) {
+  /// 两段（沿丝线上行 + 14dp 圆角转入针脚）或三段归槽（下方针脚左滑归入丝线 → 上行 → 右拐入位）。
+  static Offset _pathAt(
+    double sx,
+    double sy,
+    double tx,
+    double ty,
+    double s, {
+    double? viaRailX,
+  }) {
     final t = s.clamp(0.0, 1.0);
     if (sy <= ty) {
       return Offset(_lerp(sx, tx, t), _lerp(sy, ty, t));
+    }
+    if (viaRailX != null && sx > viaRailX + 4.0 && sy > ty + 4.0) {
+      final rx = viaRailX;
+      final lh1 = sx - rx;
+      final lv = sy - ty;
+      final dx2 = tx - rx;
+      final lh2 = dx2.abs();
+      final dir2 = dx2 >= 0 ? 1.0 : -1.0;
+      final r1 = math.min(10.0, math.min(lh1, lv / 2.0));
+      final r2 = math.min(14.0, math.min(lh2, lv / 2.0));
+      final seg1 = lh1 - r1;
+      final arc1 = (math.pi * r1) / 2.0;
+      final seg2 = math.max(0.0, lv - r1 - r2);
+      final arc2 = (math.pi * r2) / 2.0;
+      final seg3 = lh2 - r2;
+      final total = seg1 + arc1 + seg2 + arc2 + seg3;
+      if (total <= 0.001) return Offset(tx, ty);
+      var d = t * total;
+      if (d <= seg1) return Offset(sx - d, sy);
+      d -= seg1;
+      if (d <= arc1 && r1 > 0) {
+        final a = d / r1;
+        return Offset(rx + r1 - r1 * math.sin(a), sy - r1 + r1 * math.cos(a));
+      }
+      d -= arc1;
+      if (d <= seg2) return Offset(rx, sy - r1 - d);
+      d -= seg2;
+      if (d <= arc2 && r2 > 0) {
+        final a = d / r2;
+        return Offset(
+          rx + dir2 * (r2 - r2 * math.cos(a)),
+          ty + r2 - r2 * math.sin(a),
+        );
+      }
+      d -= arc2;
+      return Offset(rx + dir2 * (r2 + d), ty);
     }
     final lv = sy - ty;
     final dx = tx - sx;
@@ -794,11 +895,29 @@ class _TurnBeadFlightPainter extends CustomPainter {
     return Offset(sx + dir * (r + d), ty);
   }
 
-  static double _pathLen(double sx, double sy, double tx, double ty) {
+  static double _pathLen(
+    double sx,
+    double sy,
+    double tx,
+    double ty, {
+    double? viaRailX,
+  }) {
     if (sy <= ty) {
       final dx = tx - sx;
       final dy = ty - sy;
       return math.sqrt(dx * dx + dy * dy);
+    }
+    if (viaRailX != null && sx > viaRailX + 4.0 && sy > ty + 4.0) {
+      final lh1 = sx - viaRailX;
+      final lv = sy - ty;
+      final lh2 = (tx - viaRailX).abs();
+      final r1 = math.min(10.0, math.min(lh1, lv / 2.0));
+      final r2 = math.min(14.0, math.min(lh2, lv / 2.0));
+      return (lh1 - r1) +
+          (math.pi * r1) / 2.0 +
+          math.max(0.0, lv - r1 - r2) +
+          (math.pi * r2) / 2.0 +
+          (lh2 - r2);
     }
     final lv = sy - ty;
     final lh = (tx - sx).abs();

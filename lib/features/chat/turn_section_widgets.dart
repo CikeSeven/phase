@@ -21,6 +21,8 @@ import '../../core/widgets/app_option_sheet.dart';
 import '../../core/widgets/content_expansion_notification.dart';
 import '../../data/models/attachment.dart';
 import '../tools/resolved_tool_card.dart';
+import 'chat_markdown.dart';
+import 'chat_selection_area.dart';
 import 'choreography_primitives.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'thinking_panel.dart';
@@ -40,12 +42,14 @@ class TurnHeaderRow extends StatefulWidget {
     required this.startedAt,
     required this.totalDuration,
     required this.bottomLine,
+    this.awaitingBackgroundTasks = false,
     this.animateEntrance = false,
     super.key,
   });
 
   final String label;
   final bool activeTurn;
+  final bool awaitingBackgroundTasks;
   final bool isError;
   final bool isStopped;
   final int stepCount;
@@ -77,7 +81,9 @@ class _TurnHeaderRowState extends State<TurnHeaderRow> {
 
   void _syncTicker() {
     final running =
-        widget.activeTurn &&
+        (widget.activeTurn || widget.awaitingBackgroundTasks) &&
+        !widget.isError &&
+        !widget.isStopped &&
         !AppMotion.reduce(context) &&
         TickerMode.valuesOf(context).enabled;
     if (!running) {
@@ -101,13 +107,16 @@ class _TurnHeaderRowState extends State<TurnHeaderRow> {
   String? _metaText(DateTime now, {required bool reduced}) {
     if (widget.isError) return '已中断';
     if (widget.isStopped) return '已停止';
-    if (widget.activeTurn) {
+    if (widget.activeTurn || widget.awaitingBackgroundTasks) {
       final rawElapsed = now.difference(widget.startedAt);
       // 跳过明显陈旧或跨日时钟偏移，防止静态样本或跨时区时间展示异常大分钟数。
       final safeElapsed =
           rawElapsed.isNegative || rawElapsed >= const Duration(hours: 6)
           ? (reduced ? Duration.zero : now.difference(_mountTime))
           : rawElapsed;
+      if (!widget.activeTurn && widget.awaitingBackgroundTasks) {
+        return '等待后台任务 · ${formatTurnClock(safeElapsed)}';
+      }
       if (widget.stepCount > 0) {
         return '第 ${widget.stepCount} 步 · ${formatTurnClock(safeElapsed)}';
       }
@@ -454,7 +463,7 @@ class _ProcessThinkingRowState extends State<ProcessThinkingRow> {
   }
 }
 
-/// 过程流中的过渡旁白行（若有中段说明文本时挂载到丝线轨道）。
+/// 过程流中的历史正文行（展开总针脚历史过程后，以完整 Markdown 挂载到丝线轨道）。
 class ProcessNarrationRow extends StatelessWidget {
   const ProcessNarrationRow({
     required this.row,
@@ -470,6 +479,17 @@ class ProcessNarrationRow extends StatelessWidget {
   final bool inWindow;
   final bool pinned;
   final VoidCallback? onTogglePin;
+
+  Widget _buildMarkdownBody(BuildContext context, Color color) {
+    final body = ChatMarkdown(
+      key: ValueKey('process-narration-markdown-${row.stableId}'),
+      text: row.text,
+      textColor: color,
+      streaming: row.streaming,
+    );
+    final hasSelectionAncestor = SelectionContainer.maybeOf(context) != null;
+    return hasSelectionAncestor ? body : ChatSelectionArea(child: body);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -540,17 +560,7 @@ class ProcessNarrationRow extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: StreamingFadeText(
-                      text: row.text,
-                      streaming: row.streaming,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 22 / 14,
-                        color: qy.ink3,
-                      ),
-                    ),
-                  ),
+                  Expanded(child: _buildMarkdownBody(context, qy.ink)),
                   if (onTogglePin != null) ...[
                     const SizedBox(width: 4),
                     Padding(
@@ -571,11 +581,7 @@ class ProcessNarrationRow extends StatelessWidget {
     } else {
       content = Padding(
         padding: const EdgeInsets.only(top: 6, bottom: 4),
-        child: StreamingFadeText(
-          text: row.text,
-          streaming: row.streaming,
-          style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink3),
-        ),
+        child: _buildMarkdownBody(context, qy.ink),
       );
     }
 
@@ -584,6 +590,8 @@ class ProcessNarrationRow extends StatelessWidget {
       bottomLine: row.bottomLine,
       knot: QiaoyueKnotKind.none,
       animateEntrance: animateEntrance,
+      growHeightOnEntrance: false,
+      slideContentOnEntrance: false,
       child: content,
     );
   }
@@ -920,6 +928,50 @@ class CollapseProcessRow extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 后台挂起任务等待完成并自动续答时的丝线尾行，表明本大轮尚未完全结束。
+class AwaitingBackgroundTasksRow extends StatelessWidget {
+  const AwaitingBackgroundTasksRow({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return QiaoyueThreadRow(
+      key: const ValueKey('turn-awaiting-background-row'),
+      topLine: QiaoyueLineTone.accent,
+      bottomLine: QiaoyueLineTone.none,
+      knot: QiaoyueKnotKind.thinkingLive,
+      knotY: 16,
+      animateEntrance: false,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 32),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(LucideIcons.terminal, size: 14, color: qy.accent),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '等待后台任务完成后继续',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 20 / 13,
+                    fontWeight: FontWeight.w500,
+                    color: qy.ink2,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

@@ -628,16 +628,19 @@ void main() {
           .message;
       expect(answer.status, MessageStatus.streaming);
       expect(joinedText(answer), '先读取文件正在总结：\n- 文件有三行内容');
-      // 滚动窗口编排：步骤数未超过窗口容量 W 时，终答流式期间工具卡留在原位不提前折进针脚行，流式正文只有一个光标。
+      // 分段编排：首段正文与工具卡后流式正文均以 ChatMarkdown 渲染，步骤未超窗不提前折进针脚行，流式正文只有一个光标。
       expect(find.byKey(const ValueKey('turn-stitch-toggle')), findsNothing);
       expect(find.byKey(const ValueKey('generation-cursor')), findsOneWidget);
       expect(find.byType(ToolCard), findsOneWidget);
+      expect(find.byType(ChatMarkdown), findsNWidgets(2));
       expect(
         tester.getRect(find.byType(ToolCard)).top,
-        greaterThanOrEqualTo(tester.getRect(find.text('先读取文件')).bottom - 1),
+        greaterThanOrEqualTo(
+          tester.getRect(find.text('先读取文件', findRichText: true)).bottom - 1,
+        ),
       );
       expect(
-        tester.getRect(find.byType(ChatMarkdown)).top,
+        tester.getRect(find.byKey(const ValueKey('message-markdown'))).top,
         greaterThanOrEqualTo(tester.getRect(find.byType(ToolCard)).bottom - 1),
       );
     });
@@ -723,8 +726,11 @@ void main() {
       final answerRect = tester.getRect(find.byType(MessageBubble).last);
       final card = tester.getRect(find.byType(ToolCard));
       expect(answerRect.contains(card.center), isTrue);
-      final firstText = tester.getRect(find.text('先调用工具'));
-      final lastText = tester.getRect(find.byType(ChatMarkdown));
+      final firstText = tester.getRect(find.text('先调用工具', findRichText: true));
+      final lastText = tester.getRect(
+        find.byKey(const ValueKey('message-markdown')),
+      );
+      expect(find.byType(ChatMarkdown), findsNWidgets(2));
       expect(card.top, greaterThanOrEqualTo(firstText.bottom - 1));
       expect(card.bottom, lessThanOrEqualTo(lastText.top + 1));
 

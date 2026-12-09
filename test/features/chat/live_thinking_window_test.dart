@@ -587,7 +587,6 @@ void main() {
                             publicText: multiLineReasoning,
                             durationMs: 2400,
                           ),
-                          const TextPart(text: '先检查环境配置。'),
                           const ToolCallPart(toolCallId: 'call-1'),
                         ],
                       ),

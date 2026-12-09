@@ -35,6 +35,7 @@ import '../browser/workbench/workbench_panel.dart';
 import '../execution/execution_controller.dart';
 import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
+import '../tasks/command_task_controller.dart';
 import 'chat_controller.dart';
 import 'chat_drawer_push_back.dart';
 import 'chat_editing_banner.dart';
@@ -50,6 +51,7 @@ import 'model_picker_sheet.dart';
 import 'model_selection.dart';
 import 'sidebar_mode.dart';
 import 'tool_confirmation_host.dart';
+import 'turn_choreography.dart';
 
 /// 聊天页顶栏、阅读区、输入栏与会话侧栏。
 /// 会话切换使用巧月轻量垂直浮现；空状态退场对齐原型 `.empty.gone`（上移 -14dp + 240ms 淡出）。
@@ -1201,25 +1203,43 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           state.savingPermissionMode,
           state.streamingMessageId,
           state.retry,
+          state.pausedCompletionConversationIds.contains(widget.conversationId),
         ),
+      ),
+    );
+    final threadValue = thread.value;
+    final resolvedMessages = threadValue == null
+        ? const <ChatMessage>[]
+        : _projection.resolve(
+            threadValue,
+            ChatState(
+              streamingParts: state.$1,
+              attachments: state.$2,
+              isGenerating: state.$3,
+              runningConversationId: state.$4,
+              savingPermissionMode: state.$5,
+              streamingMessageId: state.$6,
+              retry: state.$7,
+            ),
+          );
+    final tailMessage = resolvedMessages.isEmpty ? null : resolvedMessages.last;
+    final awaitingBackgroundTasks = ref.watch(
+      commandTaskControllerProvider.select(
+        (taskState) =>
+            tailMessage != null &&
+            hasAwaitingBackgroundTasks(
+              message: tailMessage,
+              tasks: taskState.tasks,
+              completionsPaused: state.$8,
+              hasCompletionError: taskState.completionErrors.containsKey(
+                widget.conversationId,
+              ),
+            ),
       ),
     );
     return thread.when(
       data: (value) {
-        final messages = value == null
-            ? const <ChatMessage>[]
-            : _projection.resolve(
-                value,
-                ChatState(
-                  streamingParts: state.$1,
-                  attachments: state.$2,
-                  isGenerating: state.$3,
-                  runningConversationId: state.$4,
-                  savingPermissionMode: state.$5,
-                  streamingMessageId: state.$6,
-                  retry: state.$7,
-                ),
-              );
+        final messages = resolvedMessages;
         if (messages.isEmpty) {
           return _DynamicEmptyState(
             projectName: widget.projectName,
@@ -1245,6 +1265,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             workingDirectory: value?.conversation.workingDirectory,
             allowedLocalRoots: allowedLocalRoots,
             isGenerating: isRunningThisConv,
+            awaitingBackgroundTasks: awaitingBackgroundTasks,
             onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
             editingMessageId:
                 editingTarget?.message.conversationId == widget.conversationId

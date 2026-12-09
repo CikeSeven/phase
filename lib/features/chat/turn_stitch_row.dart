@@ -20,14 +20,15 @@ import 'turn_choreography.dart';
 /// 副作用：活跃回合单针在着陆前 `170ms` 用 `300ms` 撑开占位、着陆瞬间 `420ms` 缩放 `2 → 1` 弹出；
 /// 指示针脚响应着陆挤压 `380ms` 并在回复完成最后落位 `200ms` 后 `300ms` 淡出。
 class TurnStitchRow extends StatelessWidget {
-  const TurnStitchRow({
-    required this.choreography,
+  TurnStitchRow({
+    required TurnChoreography choreography,
     required this.running,
     required this.stopped,
     required this.failed,
     required this.expanded,
     required this.onToggle,
     required this.animateEntrance,
+    this.toggleKey = const ValueKey('turn-stitch-toggle'),
     this.stitchLandDelaysMs = const {},
     this.stitchKeyFor,
     this.stripKey,
@@ -38,16 +39,70 @@ class TurnStitchRow extends StatelessWidget {
     this.cursorFadeDelayMs = 0,
     this.onCursorFadeComplete,
     this.onStitchSettled,
+    this.hideStitches = false,
     super.key,
-  });
+  }) : foldedStitches = choreography.foldedStitches,
+       foldedItemCount = choreography.foldedItemCount,
+       foldedStepCount = choreography.foldedStepCount,
+       totalStepCount = choreography.totalStepCount,
+       totalDuration = choreography.totalDuration,
+       summaryText = choreography.summaryText,
+       failureNote = choreography.failureNote,
+       stitchTopLine = choreography.stitchTopLine,
+       stitchBottomLine = choreography.stitchBottomLine;
 
-  final TurnChoreography choreography;
+  /// 为按正文切分的单个阶段构建针脚汇总行。
+  TurnStitchRow.stage({
+    required TurnStage stage,
+    required this.running,
+    required this.stopped,
+    required this.failed,
+    required this.expanded,
+    required this.onToggle,
+    required this.animateEntrance,
+    this.toggleKey = const ValueKey('turn-stitch-toggle'),
+    this.stitchLandDelaysMs = const {},
+    this.stitchKeyFor,
+    this.stripKey,
+    this.cursorKey,
+    this.cursorNudge,
+    this.showCursor = false,
+    this.cursorFadingOut = false,
+    this.cursorFadeDelayMs = 0,
+    this.onCursorFadeComplete,
+    this.onStitchSettled,
+    this.hideStitches = false,
+    super.key,
+  }) : foldedStitches = stage.foldedStitches,
+       foldedItemCount = stage.foldedItemCount,
+       foldedStepCount = stage.foldedStepCount,
+       totalStepCount = stage.totalStepCount,
+       totalDuration = stage.duration,
+       summaryText = stage.summaryText,
+       failureNote = stage.failureNote,
+       stitchTopLine = stage.stitchTopLine,
+       stitchBottomLine = stage.stitchBottomLine;
+
+  final List<TurnStitch> foldedStitches;
+  final int foldedItemCount;
+  final int foldedStepCount;
+  final int totalStepCount;
+  final Duration? totalDuration;
+  final String summaryText;
+  final String? failureNote;
+  final QiaoyueLineTone stitchTopLine;
+  final QiaoyueLineTone stitchBottomLine;
+
   final bool running;
   final bool stopped;
   final bool failed;
   final bool expanded;
   final VoidCallback onToggle;
   final bool animateEntrance;
+  final Key toggleKey;
+
+  /// 针脚整体起飞迁移到顶部总针脚行时，在原分段退场收起期间透明占位避免双重残影。
+  final bool hideStitches;
 
   /// 各针脚 ID 对应的着陆时刻（相对入场排程，毫秒）；未命中表示已落定无需动画。
   final Map<String, int> stitchLandDelaysMs;
@@ -80,21 +135,24 @@ class TurnStitchRow extends StatelessWidget {
   final ValueChanged<String>? onStitchSettled;
 
   String get _title {
-    if (running) return '已收起 ${choreography.foldedItemCount} 条';
+    if (running) return '已收起 $foldedItemCount 条';
     if (stopped) return '已停止';
     if (failed) return '已中断';
-    final dur = choreography.totalDuration;
+    final dur = totalDuration;
+    if (totalStepCount == 0) {
+      if (dur != null) return '已思考 ${formatChoreographyDuration(dur)}';
+      return '已思考';
+    }
     if (dur != null) return '工作了 ${formatChoreographyDuration(dur)}';
-    return '已完成 ${choreography.totalStepCount} 步';
+    return '已完成 $totalStepCount 步';
   }
 
   String get _meta {
     if (running) {
-      return choreography.foldedStepCount > 0
-          ? '· ${choreography.foldedStepCount} 步'
-          : '';
+      return foldedStepCount > 0 ? '· $foldedStepCount 步' : '';
     }
-    return '· ${choreography.totalStepCount} 步';
+    if (totalStepCount <= 0) return '';
+    return '· $totalStepCount 步';
   }
 
   String get _semanticsLabel {
@@ -108,12 +166,9 @@ class TurnStitchRow extends StatelessWidget {
     final qy = context.qy;
     final reduced = AppMotion.reduce(context);
     final showSummary =
-        !running &&
-        !stopped &&
-        (choreography.summaryText.isNotEmpty ||
-            choreography.failureNote != null);
+        !running && !stopped && (summaryText.isNotEmpty || failureNote != null);
     final effectiveShowCursor =
-        choreography.foldedStitches.isNotEmpty &&
+        foldedStitches.isNotEmpty &&
         (showCursor || running) &&
         !(reduced && !running);
     // 历史已完成且无需珠子追踪/指示针脚淡出时，整条针脚走单 CustomPaint 零开销快速绘制。
@@ -124,10 +179,8 @@ class TurnStitchRow extends StatelessWidget {
         stitchLandDelaysMs.isEmpty;
 
     return QiaoyueThreadRow(
-      topLine: choreography.stitchTopLine,
-      bottomLine: expanded
-          ? QiaoyueLineTone.thread
-          : choreography.stitchBottomLine,
+      topLine: stitchTopLine,
+      bottomLine: expanded ? QiaoyueLineTone.thread : stitchBottomLine,
       knot: QiaoyueKnotKind.toolDone,
       knotY: 18,
       stacked: true,
@@ -139,7 +192,7 @@ class TurnStitchRow extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            key: const ValueKey('turn-stitch-toggle'),
+            key: toggleKey,
             borderRadius: AppRadius.innerAll,
             onTap: onToggle,
             child: Padding(
@@ -207,56 +260,61 @@ class TurnStitchRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   ExcludeSemantics(
-                    child: ConstrainedBox(
-                      key: stripKey,
-                      constraints: const BoxConstraints(minHeight: 10),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: useStaticStrip
-                            ? _StaticStitchStrip(
-                                stitches: choreography.foldedStitches,
-                                qy: qy,
-                              )
-                            : Wrap(
-                                spacing: 0,
-                                runSpacing: 7,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  for (final stitch
-                                      in choreography.foldedStitches)
-                                    if (animateEntrance &&
-                                        !reduced &&
-                                        stitchLandDelaysMs.containsKey(
-                                          stitch.id,
-                                        ))
-                                      _AnimatedStitchMark(
-                                        key: ValueKey('stitch-${stitch.id}'),
-                                        slotKey: stitchKeyFor?.call(stitch.id),
-                                        stitch: stitch,
-                                        landDelayMs:
-                                            stitchLandDelaysMs[stitch.id],
-                                        animate: true,
-                                        onSettled: onStitchSettled == null
-                                            ? null
-                                            : () => onStitchSettled!(stitch.id),
-                                      )
-                                    else
-                                      _StaticStitchMark(
-                                        key: ValueKey('stitch-${stitch.id}'),
-                                        stitch: stitch,
-                                        qy: qy,
+                    child: Opacity(
+                      opacity: hideStitches ? 0.0 : 1.0,
+                      child: ConstrainedBox(
+                        key: stripKey,
+                        constraints: const BoxConstraints(minHeight: 10),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: useStaticStrip
+                              ? _StaticStitchStrip(
+                                  stitches: foldedStitches,
+                                  qy: qy,
+                                )
+                              : Wrap(
+                                  spacing: 0,
+                                  runSpacing: 7,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    for (final stitch in foldedStitches)
+                                      if (animateEntrance &&
+                                          !reduced &&
+                                          stitchLandDelaysMs.containsKey(
+                                            stitch.id,
+                                          ))
+                                        _AnimatedStitchMark(
+                                          key: ValueKey('stitch-${stitch.id}'),
+                                          slotKey: stitchKeyFor?.call(
+                                            stitch.id,
+                                          ),
+                                          stitch: stitch,
+                                          landDelayMs:
+                                              stitchLandDelaysMs[stitch.id],
+                                          animate: true,
+                                          onSettled: onStitchSettled == null
+                                              ? null
+                                              : () =>
+                                                    onStitchSettled!(stitch.id),
+                                        )
+                                      else
+                                        _StaticStitchMark(
+                                          key: ValueKey('stitch-${stitch.id}'),
+                                          stitch: stitch,
+                                          qy: qy,
+                                        ),
+                                    if (effectiveShowCursor)
+                                      _StitchLiveCursor(
+                                        key: const ValueKey('stitch-cur'),
+                                        anchorKey: cursorKey,
+                                        nudge: cursorNudge,
+                                        fadingOut: cursorFadingOut,
+                                        fadeDelayMs: cursorFadeDelayMs,
+                                        onFadeComplete: onCursorFadeComplete,
                                       ),
-                                  if (effectiveShowCursor)
-                                    _StitchLiveCursor(
-                                      key: const ValueKey('stitch-cur'),
-                                      anchorKey: cursorKey,
-                                      nudge: cursorNudge,
-                                      fadingOut: cursorFadingOut,
-                                      fadeDelayMs: cursorFadeDelayMs,
-                                      onFadeComplete: onCursorFadeComplete,
-                                    ),
-                                ],
-                              ),
+                                  ],
+                                ),
+                        ),
                       ),
                     ),
                   ),
@@ -269,18 +327,18 @@ class TurnStitchRow extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (choreography.summaryText.isNotEmpty)
+                          if (summaryText.isNotEmpty)
                             Text(
-                              choreography.summaryText,
+                              summaryText,
                               style: TextStyle(
                                 fontSize: 12,
                                 height: 18 / 12,
                                 color: qy.ink2,
                               ),
                             ),
-                          if (choreography.failureNote != null)
+                          if (failureNote != null)
                             Text(
-                              choreography.failureNote!,
+                              failureNote!,
                               style: TextStyle(
                                 fontSize: 12,
                                 height: 18 / 12,
@@ -299,6 +357,39 @@ class TurnStitchRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 按与静态/动态针脚条一致的折行排版规则，计算每颗非间隔针脚在针脚条容器内的局部中心坐标。
+///
+/// 供大轮完全结束触发针脚迁移时，零 GlobalKey 精确读取各历史分段针脚条中每一针的屏幕起点。
+Map<String, Offset> computeStitchLocalCenters(
+  List<TurnStitch> stitches,
+  double maxWidth,
+) {
+  final centers = <String, Offset>{};
+  if (stitches.isEmpty) return centers;
+  final effectiveMaxW = maxWidth.isFinite && maxWidth > 0
+      ? maxWidth
+      : double.infinity;
+  const marginRight = 3.0;
+  const runSpacing = 7.0;
+  const rowHeight = 6.0;
+
+  var x = 0.0;
+  var y = 0.0;
+  for (final s in stitches) {
+    final w = _stitchWidth(s.kind);
+    final itemW = w + marginRight;
+    if (x > 0 && x + itemW > effectiveMaxW + 0.5) {
+      x = 0;
+      y += rowHeight + runSpacing;
+    }
+    if (!s.isGap) {
+      centers[s.id] = Offset(x + w / 2, y + rowHeight / 2);
+    }
+    x += itemW;
+  }
+  return centers;
 }
 
 double _stitchWidth(StitchKind kind) => switch (kind) {

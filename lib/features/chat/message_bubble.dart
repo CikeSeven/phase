@@ -41,6 +41,7 @@ import 'turn_choreography.dart';
 import 'turn_choreography_providers.dart';
 import 'turn_choreography_scope.dart';
 import 'turn_section_widgets.dart';
+import 'turn_stage_state.dart';
 import 'turn_stitch_row.dart';
 import 'user_message_bubble.dart';
 
@@ -418,6 +419,7 @@ class MessageBubble extends StatelessWidget {
     this.attachments = const {},
     this.onRegenerate,
     this.isRunning = false,
+    this.awaitingBackgroundTasks = false,
     this.showFailure = true,
     this.animateUserEntrance = false,
     this.userActionsExpanded,
@@ -442,6 +444,9 @@ class MessageBubble extends StatelessWidget {
   final Map<String, Attachment> attachments;
   final Future<void> Function()? onRegenerate;
   final bool isRunning;
+
+  /// 该条助手消息是否挂起了将自动续答的后台任务（此时大轮尚未完全结束）。
+  final bool awaitingBackgroundTasks;
   final bool showFailure;
 
   /// 新发送的用户消息启用 420ms 标准弹簧上移淡入（`.um` `msgIn`）。
@@ -481,6 +486,7 @@ class MessageBubble extends StatelessWidget {
   bool get canRegenerate =>
       onRegenerate != null &&
       !isRunning &&
+      !awaitingBackgroundTasks &&
       message.role == ChatRole.assistant &&
       message.status != MessageStatus.streaming;
 
@@ -519,6 +525,7 @@ class MessageBubble extends StatelessWidget {
       message: message,
       attachments: attachments,
       isRunning: isRunning,
+      awaitingBackgroundTasks: awaitingBackgroundTasks,
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: onRegenerate,
@@ -541,6 +548,7 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
     required this.message,
     required this.attachments,
     required this.isRunning,
+    required this.awaitingBackgroundTasks,
     required this.showFailure,
     required this.canRegenerate,
     required this.onRegenerate,
@@ -559,6 +567,7 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
   final ChatMessage message;
   final Map<String, Attachment> attachments;
   final bool isRunning;
+  final bool awaitingBackgroundTasks;
   final bool showFailure;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
@@ -599,6 +608,14 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   final Map<String, int> _stitchLandDelaysMs = <String, int>{};
   final Map<String, GlobalKey> _stepKeys = <String, GlobalKey>{};
   final Map<String, GlobalKey> _stitchKeys = <String, GlobalKey>{};
+  final Set<String> _topLandedStitchIds = <String>{};
+  final Map<String, TurnStageLocalState> _stageStates =
+      <String, TurnStageLocalState>{};
+  final Set<String> _expandedStageIds = <String>{};
+  final List<TurnEvictingItem> _evictingItems = <TurnEvictingItem>[];
+  List<TurnStage> _prevStages = const <TurnStage>[];
+  bool _wasStagedMode = false;
+  bool _wasTopStageSettled = false;
 
   ChatTranscriptChoreographyScope? _scope;
   final _heightMeasure = _TurnHeightMeasureBox();
@@ -608,7 +625,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   bool _pureManualExpansion = false;
   bool _initializedFoldState = false;
   bool _hasSeenActiveTurn = false;
-  bool _wasActiveTurn = false;
+  bool _wasTurnOngoing = false;
   int _prevFoldCount = 0;
   bool _cursorFadingOut = false;
   int _cursorFadeDelayMs = 0;
@@ -618,6 +635,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   TurnChoreography? _cachedChoreography;
   ChatMessage? _cacheMsg;
   bool _cacheActive = false;
+  bool _cacheAwaitingBg = false;
   bool _cacheError = false;
   bool _cacheStopped = false;
   bool _cacheEndActions = false;
@@ -634,12 +652,22 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   bool get wantKeepAlive =>
       _processExpanded ||
       _collapsingManualProcess ||
+      _expandedStageIds.isNotEmpty ||
       _pinnedSteps.isNotEmpty ||
       _animatingFoldIds.isNotEmpty ||
-      _cursorFadingOut;
+      _evictingItems.isNotEmpty ||
+      _cursorFadingOut ||
+      _stageStates.values.any((s) => s.cursorFadingOut);
 
   int get _earliestPinIndex =>
       _pinnedSteps.isEmpty ? -1 : _pinnedSteps.reduce(math.min);
+
+  void _disposeStageStates() {
+    for (final st in _stageStates.values) {
+      st.dispose();
+    }
+    _stageStates.clear();
+  }
 
   @override
   void didChangeDependencies() {
@@ -675,9 +703,16 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     _stitchLandDelaysMs.clear();
     _stepKeys.clear();
     _stitchKeys.clear();
+    _topLandedStitchIds.clear();
+    _disposeStageStates();
+    _expandedStageIds.clear();
+    _evictingItems.clear();
+    _prevStages = const <TurnStage>[];
+    _wasStagedMode = false;
+    _wasTopStageSettled = false;
     _initializedFoldState = false;
     _hasSeenActiveTurn = false;
-    _wasActiveTurn = false;
+    _wasTurnOngoing = false;
     _prevFoldCount = 0;
     _cursorFadingOut = false;
     _cursorFadeDelayMs = 0;
@@ -732,6 +767,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         scope?.onPinCleared(turnId, resumeFollow: false);
       });
     }
+    _disposeStageStates();
     _cursorNudge.dispose();
     super.dispose();
   }
@@ -752,11 +788,29 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   GlobalKey _keyForStitch(String stitchId) =>
       _stitchKeys.putIfAbsent(stitchId, () => GlobalKey(debugLabel: stitchId));
 
+  TurnStageLocalState _stateForStage(String stageId) =>
+      _stageStates.putIfAbsent(stageId, () => TurnStageLocalState(stageId));
+
   void _finishFoldAnimation(String stableId) {
     if (!mounted) return;
     if (!_animatingFoldIds.remove(stableId)) return;
     _collapsedAtFoldIds.remove(stableId);
     _stepKeys.remove(stableId);
+    setState(() {});
+    updateKeepAlive();
+  }
+
+  void _finishEvictingItem(String evictKey) {
+    if (!mounted) return;
+    final before = _evictingItems.length;
+    _evictingItems.removeWhere((item) => item.evictKey == evictKey);
+    if (_evictingItems.length == before) return;
+    if (evictKey.startsWith('step-wrap-')) {
+      final stepId = evictKey.substring('step-wrap-'.length);
+      _animatingFoldIds.remove(stepId);
+      _collapsedAtFoldIds.remove(stepId);
+      _stepKeys.remove(stepId);
+    }
     setState(() {});
     updateKeepAlive();
   }
@@ -770,12 +824,48 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     }
   }
 
+  void _onStageStitchSettled(String stageId, String stitchId) {
+    if (!mounted) return;
+    final st = _stageStates[stageId];
+    if (st == null) return;
+    final removed = st.stitchLandDelaysMs.remove(stitchId) != null;
+    st.stitchKeys.remove(stitchId);
+    if (removed) {
+      setState(() {});
+    }
+  }
+
   void _onCursorFadeComplete() {
     if (!mounted || !_cursorFadingOut) return;
     setState(() {
       _cursorFadingOut = false;
       _stitchLandDelaysMs.clear();
       _stitchKeys.clear();
+    });
+    updateKeepAlive();
+  }
+
+  void _onStageCursorFadeComplete(String stageId) {
+    if (!mounted) return;
+    final st = _stageStates[stageId];
+    if (st == null || !st.cursorFadingOut) return;
+    setState(() {
+      st.cursorFadingOut = false;
+      st.stitchLandDelaysMs.clear();
+      st.stitchKeys.clear();
+    });
+    updateKeepAlive();
+  }
+
+  void _toggleStageExpanded(String stageId, {GlobalKey? anchorKey}) {
+    ContentExpansionNotification(
+      anchor: (anchorKey ?? _stitchRowKey).currentContext,
+    ).dispatch(context);
+    setState(() {
+      if (!_expandedStageIds.remove(stageId)) {
+        _expandedStageIds.add(stageId);
+      }
+      _cachedChoreography = null;
     });
     updateKeepAlive();
   }
@@ -862,6 +952,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   TurnChoreography _resolveChoreography({
     required ChatMessage message,
     required bool activeTurn,
+    required bool awaitingBackgroundTasks,
     required bool isError,
     required bool isStopped,
     required bool showEndActions,
@@ -874,6 +965,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     if (cached != null &&
         identical(_cacheMsg, message) &&
         _cacheActive == activeTurn &&
+        _cacheAwaitingBg == awaitingBackgroundTasks &&
         _cacheError == isError &&
         _cacheStopped == isStopped &&
         _cacheEndActions == showEndActions &&
@@ -890,12 +982,14 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     final compiled = compileTurnChoreography(
       message: message,
       isRunning: activeTurn,
+      awaitingBackgroundTasks: awaitingBackgroundTasks,
       isError: isError,
       isStopped: isStopped,
       showEndActions: showEndActions,
       windowSize: widget.windowSize,
       pinIndex: pinIndex,
       processExpanded: _processExpanded,
+      expandedStageIds: _expandedStageIds,
       records: records,
       streamingCalls: streamingCalls,
       runCreatedAt: timing?.createdAt,
@@ -905,6 +999,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     _cachedChoreography = compiled;
     _cacheMsg = message;
     _cacheActive = activeTurn;
+    _cacheAwaitingBg = awaitingBackgroundTasks;
     _cacheError = isError;
     _cacheStopped = isStopped;
     _cacheEndActions = showEndActions;
@@ -918,43 +1013,69 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     return compiled;
   }
 
-  /// 捕获本帧新折入针脚行的步骤，记录着陆时序、两拍退场集合与珠子飞行请求。
+  /// 捕获本帧新折入针脚行的步骤及大轮完全结束时的跨段针脚迁移，
+  /// 记录着陆时序、两拍退场集合、历史正文收起项与珠子飞行请求。
   void _syncFoldingAndBeads({
     required TurnChoreography choreography,
     required bool activeTurn,
+    required bool awaitingBackgroundTasks,
     required bool reduced,
   }) {
-    if (activeTurn) {
+    final turnOngoing = activeTurn || awaitingBackgroundTasks;
+    if (turnOngoing) {
       _hasSeenActiveTurn = true;
+    }
+    if (activeTurn && !choreography.isStagedMode) {
       _cursorFadingOut = false;
     }
 
     final nextWindowCollapsedIds = <String>{
-      for (final step in choreography.steps)
-        if (!step.folded && step.windowCollapsed) step.stableId,
+      if (choreography.isStagedMode)
+        for (final stage in choreography.stages)
+          for (final step in stage.steps)
+            if (!step.folded && step.windowCollapsed)
+              step.stableId
+            else
+              for (final step in choreography.steps)
+                if (!step.folded && step.windowCollapsed) step.stableId,
     };
 
-    final fc = choreography.foldCount;
     if (!_initializedFoldState) {
       _initializedFoldState = true;
-      _prevFoldCount = fc;
-      _wasActiveTurn = activeTurn;
+      _wasTurnOngoing = turnOngoing;
+      _wasStagedMode = choreography.isStagedMode;
+      _prevStages = choreography.stages;
       _prevWindowCollapsedIds = nextWindowCollapsedIds;
+      if (choreography.isStagedMode && choreography.stages.isNotEmpty) {
+        final topStage = choreography.stages.first;
+        _prevFoldCount = topStage.foldCount;
+        _wasTopStageSettled = topStage.isSettledStage;
+        for (final s in topStage.foldedStitches) {
+          _topLandedStitchIds.add(s.id);
+        }
+        for (var i = 1; i < choreography.stages.length; i++) {
+          final stage = choreography.stages[i];
+          final st = _stateForStage(stage.stableId);
+          st.prevFoldCount = stage.foldCount;
+          st.lastFoldedStitches = stage.foldedStitches;
+          for (final s in stage.foldedStitches) {
+            st.landedStitchIds.add(s.id);
+          }
+        }
+      } else {
+        _prevFoldCount = choreography.foldCount;
+        _wasTopStageSettled = false;
+        for (final s in choreography.foldedStitches) {
+          _topLandedStitchIds.add(s.id);
+        }
+      }
       return;
     }
 
-    if (fc < _prevFoldCount) {
-      _prevFoldCount = fc;
-      _animatingFoldIds.clear();
-      _collapsedAtFoldIds.clear();
-      _stitchLandDelaysMs.clear();
-      _scope?.beadController.clearForTurn(widget.message.id);
-    }
+    final justCompletelyFinished = _wasTurnOngoing && !turnOngoing;
+    _wasTurnOngoing = turnOngoing;
 
-    final justFinished = _wasActiveTurn && !activeTurn;
-    _wasActiveTurn = activeTurn;
-
-    if (justFinished && _pinnedSteps.isNotEmpty) {
+    if (justCompletelyFinished && _pinnedSteps.isNotEmpty) {
       _pinnedSteps.clear();
       final scope = _scope;
       final turnId = widget.message.id;
@@ -963,86 +1084,74 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       });
     }
 
-    var batchMaxLandMs = 0;
-    if (fc > _prevFoldCount && _hasSeenActiveTurn) {
-      final from = _prevFoldCount;
-      final requests = <BeadSpawnRequest>[];
-      var order = 0;
-      final landBaseMs =
-          (AppMotion.beadFlight.inMilliseconds * AppMotion.beadLandFraction)
-              .round();
-      final staggerMs = AppMotion.beadStagger.inMilliseconds;
-      final headerFallback = _turnHeaderBottomRailGlobal();
-      final gapIds = <String>{
-        for (final s in choreography.foldedStitches)
-          if (s.isGap) s.id,
-      };
-
-      for (var i = from; i < fc && i < choreography.steps.length; i++) {
-        final step = choreography.steps[i];
-        final wasCollapsed = _prevWindowCollapsedIds.contains(step.stableId);
-        if (!reduced) {
-          _animatingFoldIds.add(step.stableId);
-          if (wasCollapsed) {
-            _collapsedAtFoldIds.add(step.stableId);
-          }
-        } else {
-          _stepKeys.remove(step.stableId);
-        }
-
-        if (reduced || step.stitches.isEmpty) continue;
-
-        final knotCenter =
-            _captureKnotGlobalCenter(step, wasCollapsed: wasCollapsed) ??
-            headerFallback;
-        final leadKind = step is ThinkingChoreographyRow
-            ? BeadStartKind.think
-            : BeadStartKind.diamond;
-
-        for (var k = 0; k < step.stitches.length; k++) {
-          final stitchId = 's-$i-$k';
-          final landMs = order * staggerMs + landBaseMs;
-          _stitchLandDelaysMs[stitchId] = landMs;
-          if (k == 0 && gapIds.contains('gap-$i')) {
-            _stitchLandDelaysMs['gap-$i'] = landMs;
-          }
-          if (landMs > batchMaxLandMs) batchMaxLandMs = landMs;
-          if (knotCenter != null) {
-            requests.add(
-              BeadSpawnRequest(
-                turnId: widget.message.id,
-                stitchId: stitchId,
-                lead: k == 0,
-                order: order,
-                globalStart: knotCenter,
-                startKind: k == 0 ? leadKind : BeadStartKind.follower,
-                targetKind: step.stitches[k],
-                targetStitchKey: _keyForStitch(stitchId),
-                fallbackStripKey: _stitchStripKey,
-                fallbackCursorKey: _stitchCursorKey,
-                headerKey: _turnHeaderKey,
-                onLand: _onBeadLanded,
-              ),
-            );
-          }
-          order++;
-        }
-      }
-      _prevFoldCount = fc;
-      _lastBatchMaxLandMs = batchMaxLandMs;
-
-      if (requests.isNotEmpty) {
-        final scope = _scope;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          scope?.beadController.spawnBatch(requests, reduced: reduced);
-        });
-      }
-    } else if (fc > _prevFoldCount) {
-      _prevFoldCount = fc;
+    // 路径 A：活跃多段模式或等待后台任务挂起态——各段维护独立滚动窗口与段内飞珠。
+    if (choreography.isStagedMode) {
+      _evictingItems.clear();
+      _syncStagedModeBeads(
+        choreography: choreography,
+        activeTurn: activeTurn,
+        reduced: reduced,
+      );
+      _wasStagedMode = true;
+      _prevStages = choreography.stages;
+      _prevWindowCollapsedIds = nextWindowCollapsedIds;
+      return;
     }
 
-    if (justFinished && _hasSeenActiveTurn) {
+    // 路径 B：大轮完全结束，由多段模式合拢为顶部单一总针脚汇总行（触发跨段针脚迁移 + 历史正文收起）。
+    if (_wasStagedMode) {
+      _syncFinalConsolidationBeads(
+        choreography: choreography,
+        reduced: reduced,
+      );
+      _wasStagedMode = false;
+      _wasTopStageSettled = false;
+      _prevFoldCount = choreography.foldCount;
+      _prevStages = choreography.stages;
+      _prevWindowCollapsedIds = nextWindowCollapsedIds;
+      return;
+    }
+
+    // 路径 C：单段流式 / 单段收尾（保持原有 O(W) 折叠与珠子飞行体验）。
+    final fc = choreography.foldCount;
+    if (fc < _prevFoldCount) {
+      _prevFoldCount = fc;
+      _animatingFoldIds.clear();
+      _collapsedAtFoldIds.clear();
+      _stitchLandDelaysMs.clear();
+      _topLandedStitchIds
+        ..clear()
+        ..addAll(choreography.foldedStitches.map((s) => s.id));
+      _scope?.beadController.clearForTurn(widget.message.id);
+    }
+
+    var batchMaxLandMs = 0;
+    if (fc > _prevFoldCount && _hasSeenActiveTurn) {
+      batchMaxLandMs = _spawnStepFoldBeads(
+        steps: choreography.steps,
+        from: _prevFoldCount,
+        to: fc,
+        foldedStitches: choreography.foldedStitches,
+        landedIds: _topLandedStitchIds,
+        landDelaysMs: _stitchLandDelaysMs,
+        keyForStitch: _keyForStitch,
+        stripKey: _stitchStripKey,
+        cursorKey: _stitchCursorKey,
+        headerKey: _turnHeaderKey,
+        fallbackStart: _turnHeaderBottomRailGlobal(),
+        onLand: _onBeadLanded,
+        reduced: reduced,
+      );
+      _prevFoldCount = fc;
+      _lastBatchMaxLandMs = batchMaxLandMs;
+    } else if (fc > _prevFoldCount) {
+      _prevFoldCount = fc;
+      for (final s in choreography.foldedStitches) {
+        _topLandedStitchIds.add(s.id);
+      }
+    }
+
+    if (justCompletelyFinished && _hasSeenActiveTurn) {
       if (reduced || !choreography.hasStitchRow) {
         _cursorFadingOut = false;
         _stitchLandDelaysMs.clear();
@@ -1056,7 +1165,503 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
             waitLand + AppMotion.cursorFadeOutDelay.inMilliseconds;
       }
     }
+    _prevStages = choreography.stages;
     _prevWindowCollapsedIds = nextWindowCollapsedIds;
+  }
+
+  /// 多段活跃/等待后台任务模式下的逐段滚动窗口折入与珠子排程。
+  void _syncStagedModeBeads({
+    required TurnChoreography choreography,
+    required bool activeTurn,
+    required bool reduced,
+  }) {
+    if (choreography.stages.isEmpty) return;
+
+    // 首段（stageIndex == 0）复用顶部锚定针脚行，以便大轮结束时零跳变演进为总针脚行。
+    final topStage = choreography.stages.first;
+    final topFc = topStage.foldCount;
+    if (!topStage.isSettledStage && activeTurn) {
+      _cursorFadingOut = false;
+    }
+    if (topFc < _prevFoldCount) {
+      _prevFoldCount = topFc;
+      _stitchLandDelaysMs.clear();
+      _topLandedStitchIds
+        ..clear()
+        ..addAll(topStage.foldedStitches.map((s) => s.id));
+    }
+    var topBatchMaxLandMs = 0;
+    if (topFc > _prevFoldCount && _hasSeenActiveTurn) {
+      topBatchMaxLandMs = _spawnStepFoldBeads(
+        steps: topStage.steps,
+        from: _prevFoldCount,
+        to: topFc,
+        foldedStitches: topStage.foldedStitches,
+        landedIds: _topLandedStitchIds,
+        landDelaysMs: _stitchLandDelaysMs,
+        keyForStitch: _keyForStitch,
+        stripKey: _stitchStripKey,
+        cursorKey: _stitchCursorKey,
+        headerKey: _turnHeaderKey,
+        fallbackStart: _turnHeaderBottomRailGlobal(),
+        onLand: _onBeadLanded,
+        reduced: reduced,
+      );
+      _prevFoldCount = topFc;
+      _lastBatchMaxLandMs = topBatchMaxLandMs;
+    } else if (topFc > _prevFoldCount) {
+      _prevFoldCount = topFc;
+      for (final s in topStage.foldedStitches) {
+        _topLandedStitchIds.add(s.id);
+      }
+    }
+    if (!_wasTopStageSettled && topStage.isSettledStage && _hasSeenActiveTurn) {
+      if (reduced || !topStage.hasStitchRow) {
+        _cursorFadingOut = false;
+        _stitchLandDelaysMs.clear();
+        _stitchKeys.clear();
+      } else {
+        _cursorFadingOut = true;
+        final waitLand = topBatchMaxLandMs > 0
+            ? topBatchMaxLandMs
+            : _lastBatchMaxLandMs;
+        _cursorFadeDelayMs =
+            waitLand + AppMotion.cursorFadeOutDelay.inMilliseconds;
+      }
+    }
+    _wasTopStageSettled = topStage.isSettledStage;
+
+    // 后续各分段（stageIndex >= 1）各自维护独立针脚行与段内飞珠排程。
+    final liveStageIds = <String>{};
+    for (var i = 1; i < choreography.stages.length; i++) {
+      final stage = choreography.stages[i];
+      liveStageIds.add(stage.stableId);
+      final st = _stateForStage(stage.stableId);
+      final wasSettled =
+          i < _prevStages.length && _prevStages[i].isSettledStage;
+      if (!stage.isSettledStage && activeTurn) {
+        st.cursorFadingOut = false;
+      }
+      final fc = stage.foldCount;
+      if (fc < st.prevFoldCount) {
+        st.prevFoldCount = fc;
+        st.stitchLandDelaysMs.clear();
+        st.landedStitchIds
+          ..clear()
+          ..addAll(stage.foldedStitches.map((s) => s.id));
+      }
+      var stageBatchMaxLandMs = 0;
+      if (fc > st.prevFoldCount && _hasSeenActiveTurn) {
+        stageBatchMaxLandMs = _spawnStepFoldBeads(
+          steps: stage.steps,
+          from: st.prevFoldCount,
+          to: fc,
+          foldedStitches: stage.foldedStitches,
+          landedIds: st.landedStitchIds,
+          landDelaysMs: st.stitchLandDelaysMs,
+          keyForStitch: st.keyForStitch,
+          stripKey: st.stripKey,
+          cursorKey: st.cursorKey,
+          headerKey: st.stitchRowKey,
+          fallbackStart: _stageRowBottomRailGlobal(st.stitchRowKey),
+          onLand: () {
+            if (mounted) st.cursorNudge.value++;
+          },
+          reduced: reduced,
+        );
+        st.prevFoldCount = fc;
+        st.lastBatchMaxLandMs = stageBatchMaxLandMs;
+      } else if (fc > st.prevFoldCount) {
+        st.prevFoldCount = fc;
+        for (final s in stage.foldedStitches) {
+          st.landedStitchIds.add(s.id);
+        }
+      }
+      if (!wasSettled && stage.isSettledStage && _hasSeenActiveTurn) {
+        if (reduced || !stage.hasStitchRow) {
+          st.cursorFadingOut = false;
+          st.stitchLandDelaysMs.clear();
+          st.stitchKeys.clear();
+        } else {
+          st.cursorFadingOut = true;
+          final waitLand = stageBatchMaxLandMs > 0
+              ? stageBatchMaxLandMs
+              : st.lastBatchMaxLandMs;
+          st.cursorFadeDelayMs =
+              waitLand + AppMotion.cursorFadeOutDelay.inMilliseconds;
+        }
+      }
+      st.lastFoldedStitches = stage.foldedStitches;
+    }
+
+    // 清理不再存在的阶段局部状态。
+    final staleIds = [
+      for (final id in _stageStates.keys)
+        if (!liveStageIds.contains(id)) id,
+    ];
+    for (final id in staleIds) {
+      _stageStates.remove(id)?.dispose();
+    }
+  }
+
+  /// 大轮完全结束时的终局大合拢：
+  /// 1. 在旧帧 RenderBox 拆卸前采样各下方分段针脚条中每一针与窗口步骤结的精确坐标；
+  /// 2. 统一编排新针脚沿丝线三段归槽飞入顶部总针脚汇总行；
+  /// 3. 将历史正文、下方分段针脚行与未收窗口步骤转入退场队列播放 440ms 起手即动收起动画。
+  void _syncFinalConsolidationBeads({
+    required TurnChoreography choreography,
+    required bool reduced,
+  }) {
+    _expandedStageIds.clear();
+    _evictingItems.clear();
+
+    if (!_hasSeenActiveTurn || reduced || !choreography.hasStitchRow) {
+      _animatingFoldIds.clear();
+      _collapsedAtFoldIds.clear();
+      _stitchLandDelaysMs.clear();
+      _stitchKeys.clear();
+      _cursorFadingOut = false;
+      _topLandedStitchIds
+        ..clear()
+        ..addAll(choreography.foldedStitches.map((s) => s.id));
+      _disposeStageStates();
+      return;
+    }
+
+    // 1. 采样下方各分段针脚条中已收束针脚的精确屏幕中心与左侧丝线横坐标。
+    final migratedOrigins =
+        <String, ({Offset center, double? railX, bool isStageFirst})>{};
+    final windowStepOrigins =
+        <String, ({Offset center, ChoreographyRow step})>{};
+    final prevWindowStepIds = <String>{};
+
+    for (var sIdx = 0; sIdx < _prevStages.length; sIdx++) {
+      final prevStage = _prevStages[sIdx];
+      if (sIdx >= 1 && prevStage.hasStitchRow) {
+        final st = _stageStates[prevStage.stableId];
+        final stripRo = st?.stripKey.currentContext?.findRenderObject();
+        final rowRo = st?.stitchRowKey.currentContext?.findRenderObject();
+        double? railX;
+        if (rowRo is RenderBox && rowRo.attached && rowRo.hasSize) {
+          final rx = rowRo.localToGlobal(const Offset(12.0, 0)).dx;
+          if (rx.isFinite) railX = rx;
+        }
+        if (stripRo is RenderBox &&
+            stripRo.attached &&
+            stripRo.hasSize &&
+            !stripRo.size.isEmpty) {
+          final localCenters = computeStitchLocalCenters(
+            prevStage.foldedStitches,
+            stripRo.size.width,
+          );
+          var firstInStage = true;
+          for (final s in prevStage.foldedStitches) {
+            if (s.isGap) continue;
+            final local = localCenters[s.id];
+            if (local == null) continue;
+            final global = stripRo.localToGlobal(local);
+            if (!global.dx.isFinite || !global.dy.isFinite) continue;
+            migratedOrigins[s.id] = (
+              center: global,
+              railX: railX,
+              isStageFirst: firstInStage,
+            );
+            firstInStage = false;
+          }
+        }
+      }
+
+      for (final step in prevStage.steps) {
+        if (!step.folded) {
+          prevWindowStepIds.add(step.stableId);
+          final wasCollapsed = _prevWindowCollapsedIds.contains(step.stableId);
+          final knotCenter = _captureKnotGlobalCenter(
+            step,
+            wasCollapsed: wasCollapsed,
+          );
+          if (knotCenter != null) {
+            windowStepOrigins[step.stableId] = (center: knotCenter, step: step);
+          }
+        }
+      }
+    }
+
+    // 2. 筛选需要飞入顶部总针脚汇总行的全部新针脚（保留 Stage 0 原位已落定针脚不动）。
+    final pendingStitches = <({TurnStitch stitch, String? precedingGapId})>[];
+    String? pendingGapId;
+    for (final s in choreography.foldedStitches) {
+      if (s.isGap) {
+        if (!_topLandedStitchIds.contains(s.id)) {
+          pendingGapId = s.id;
+        }
+        continue;
+      }
+      if (_topLandedStitchIds.contains(s.id)) {
+        pendingGapId = null;
+        continue;
+      }
+      pendingStitches.add((stitch: s, precedingGapId: pendingGapId));
+      pendingGapId = null;
+    }
+
+    // 3. 编排统一错峰节拍并生成飞行珠子请求。
+    final requests = <BeadSpawnRequest>[];
+    final landBaseMs =
+        (AppMotion.beadFlight.inMilliseconds * AppMotion.beadLandFraction)
+            .round();
+    final totalNew = pendingStitches.length;
+    // 大轮终局合拢使用紧凑波次节拍（48ms，多针时压入 400ms 窗口），
+    // 让全部迁移针脚在历史正文与子针脚行 440ms 收起期间顺畅汇入顶部丝线。
+    const consolidationStaggerMs = 48;
+    final staggerMs = totalNew <= 8
+        ? consolidationStaggerMs
+        : (400 / totalNew).round().clamp(18, consolidationStaggerMs);
+    final headerFallback = _turnHeaderBottomRailGlobal();
+    final stepById = <String, ChoreographyRow>{
+      for (final step in choreography.steps) step.stableId: step,
+    };
+
+    var batchMaxLandMs = 0;
+    for (var idx = 0; idx < totalNew; idx++) {
+      final entry = pendingStitches[idx];
+      final stitch = entry.stitch;
+      _topLandedStitchIds.add(stitch.id);
+      if (entry.precedingGapId != null) {
+        _topLandedStitchIds.add(entry.precedingGapId!);
+      }
+      if (idx >= TurnBeadFlightController.maxConcurrentBeads) continue;
+
+      final startDelayMs = idx * staggerMs;
+      final landMs = startDelayMs + landBaseMs;
+      _stitchLandDelaysMs[stitch.id] = landMs;
+      if (entry.precedingGapId != null) {
+        _stitchLandDelaysMs[entry.precedingGapId!] = landMs;
+      }
+      if (landMs > batchMaxLandMs) batchMaxLandMs = landMs;
+
+      final hashIdx = stitch.id.lastIndexOf('#');
+      final stepStableId = hashIdx > 0
+          ? stitch.id.substring(0, hashIdx)
+          : stitch.id;
+
+      final migrated = migratedOrigins[stitch.id];
+      final windowOrigin = windowStepOrigins[stepStableId];
+      final Offset? startPos;
+      final BeadStartKind startKind;
+      final bool isLead;
+      final double? viaRailX;
+
+      if (migrated != null) {
+        startPos = migrated.center;
+        startKind = BeadStartKind.stitch;
+        isLead = migrated.isStageFirst || idx == 0;
+        viaRailX = migrated.railX;
+      } else if (windowOrigin != null) {
+        startPos = windowOrigin.center;
+        final isFirstInStep = stitch.indexInStep == 0;
+        startKind = isFirstInStep
+            ? (windowOrigin.step is ThinkingChoreographyRow
+                  ? BeadStartKind.think
+                  : BeadStartKind.diamond)
+            : BeadStartKind.follower;
+        isLead = isFirstInStep;
+        viaRailX = null;
+      } else {
+        startPos = headerFallback;
+        final step = stepById[stepStableId];
+        final isFirstInStep = stitch.indexInStep == 0;
+        startKind = isFirstInStep
+            ? (step is ThinkingChoreographyRow
+                  ? BeadStartKind.think
+                  : BeadStartKind.diamond)
+            : BeadStartKind.follower;
+        isLead = isFirstInStep || idx == 0;
+        viaRailX = null;
+      }
+
+      if (startPos != null) {
+        requests.add(
+          BeadSpawnRequest(
+            turnId: widget.message.id,
+            stitchId: stitch.id,
+            lead: isLead,
+            order: idx,
+            startDelayMs: startDelayMs,
+            globalStart: startPos,
+            viaGlobalRailX: viaRailX,
+            startKind: startKind,
+            targetKind: stitch.kind,
+            targetStitchKey: _keyForStitch(stitch.id),
+            fallbackStripKey: _stitchStripKey,
+            fallbackCursorKey: _stitchCursorKey,
+            headerKey: _turnHeaderKey,
+            onLand: _onBeadLanded,
+          ),
+        );
+      }
+    }
+
+    // 4. 构建终局退场列表：复用活跃态稳定 Key，让历史正文、下方分段针脚行与窗口步骤平滑收起。
+    final keepLastTextInFinalSlot =
+        choreography.hasFinalAnswer &&
+        _prevStages.isNotEmpty &&
+        _prevStages.last.hasText;
+    for (var sIdx = 0; sIdx < _prevStages.length; sIdx++) {
+      final prevStage = _prevStages[sIdx];
+      if (sIdx >= 1 && prevStage.hasStitchRow) {
+        _evictingItems.add(
+          EvictingStageStitchItem(
+            evictKey: 'stage-stitch-wrap-${prevStage.stableId}',
+            stage: prevStage,
+          ),
+        );
+      }
+      for (final step in prevStage.steps) {
+        if (!step.folded || _animatingFoldIds.contains(step.stableId)) {
+          final wasCollapsed =
+              _prevWindowCollapsedIds.contains(step.stableId) ||
+              _collapsedAtFoldIds.contains(step.stableId);
+          _animatingFoldIds.add(step.stableId);
+          _evictingItems.add(
+            EvictingStepItem(
+              evictKey: 'step-wrap-${step.stableId}',
+              step: step,
+              collapseDelay: wasCollapsed
+                  ? Duration.zero
+                  : AppMotion.rollingRowCollapseDelay,
+            ),
+          );
+        }
+      }
+      final isRetainedFinalText =
+          keepLastTextInFinalSlot && sIdx == _prevStages.length - 1;
+      if (prevStage.hasText && !isRetainedFinalText) {
+        _evictingItems.add(
+          EvictingStageTextItem(
+            evictKey: 'stage-text-wrap-${prevStage.stableId}',
+            stageId: prevStage.stableId,
+            text: prevStage.text!,
+            topLine: prevStage.textTopLine,
+            bottomLine: prevStage.textBottomLine,
+          ),
+        );
+      }
+    }
+
+    _disposeStageStates();
+    if (requests.isNotEmpty) {
+      _lastBatchMaxLandMs = batchMaxLandMs;
+      _cursorFadingOut = true;
+      _cursorFadeDelayMs =
+          batchMaxLandMs + AppMotion.cursorFadeOutDelay.inMilliseconds;
+      final scope = _scope;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        scope?.beadController.spawnBatch(requests, reduced: reduced);
+      });
+    } else if (_cursorFadingOut || prevWindowStepIds.isNotEmpty) {
+      _cursorFadingOut = true;
+      _cursorFadeDelayMs =
+          _lastBatchMaxLandMs + AppMotion.cursorFadeOutDelay.inMilliseconds;
+    }
+  }
+
+  int _spawnStepFoldBeads({
+    required List<ChoreographyRow> steps,
+    required int from,
+    required int to,
+    required List<TurnStitch> foldedStitches,
+    required Set<String> landedIds,
+    required Map<String, int> landDelaysMs,
+    required GlobalKey Function(String stitchId) keyForStitch,
+    required GlobalKey stripKey,
+    required GlobalKey cursorKey,
+    required GlobalKey headerKey,
+    required Offset? fallbackStart,
+    required VoidCallback onLand,
+    required bool reduced,
+  }) {
+    final requests = <BeadSpawnRequest>[];
+    var order = 0;
+    var batchMaxLandMs = 0;
+    final landBaseMs =
+        (AppMotion.beadFlight.inMilliseconds * AppMotion.beadLandFraction)
+            .round();
+    final staggerMs = AppMotion.beadStagger.inMilliseconds;
+    final gapIds = <String>{
+      for (final s in foldedStitches)
+        if (s.isGap) s.id,
+    };
+
+    for (var i = from; i < to && i < steps.length; i++) {
+      final step = steps[i];
+      final wasCollapsed = _prevWindowCollapsedIds.contains(step.stableId);
+      if (!reduced) {
+        _animatingFoldIds.add(step.stableId);
+        if (wasCollapsed) {
+          _collapsedAtFoldIds.add(step.stableId);
+        }
+      } else {
+        _stepKeys.remove(step.stableId);
+      }
+
+      if (step.stitches.isEmpty) continue;
+      final gapId = 'gap-${step.stableId}';
+      if (reduced) {
+        if (gapIds.contains(gapId)) landedIds.add(gapId);
+        for (var k = 0; k < step.stitches.length; k++) {
+          landedIds.add('${step.stableId}#$k');
+        }
+        continue;
+      }
+
+      final knotCenter =
+          _captureKnotGlobalCenter(step, wasCollapsed: wasCollapsed) ??
+          fallbackStart;
+      final leadKind = step is ThinkingChoreographyRow
+          ? BeadStartKind.think
+          : BeadStartKind.diamond;
+
+      for (var k = 0; k < step.stitches.length; k++) {
+        final stitchId = '${step.stableId}#$k';
+        final landMs = order * staggerMs + landBaseMs;
+        landedIds.add(stitchId);
+        landDelaysMs[stitchId] = landMs;
+        if (k == 0 && gapIds.contains(gapId)) {
+          landedIds.add(gapId);
+          landDelaysMs[gapId] = landMs;
+        }
+        if (landMs > batchMaxLandMs) batchMaxLandMs = landMs;
+        if (knotCenter != null) {
+          requests.add(
+            BeadSpawnRequest(
+              turnId: widget.message.id,
+              stitchId: stitchId,
+              lead: k == 0,
+              order: order,
+              globalStart: knotCenter,
+              startKind: k == 0 ? leadKind : BeadStartKind.follower,
+              targetKind: step.stitches[k],
+              targetStitchKey: keyForStitch(stitchId),
+              fallbackStripKey: stripKey,
+              fallbackCursorKey: cursorKey,
+              headerKey: headerKey,
+              onLand: onLand,
+            ),
+          );
+        }
+        order++;
+      }
+    }
+
+    if (requests.isNotEmpty) {
+      final scope = _scope;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        scope?.beadController.spawnBatch(requests, reduced: reduced);
+      });
+    }
+    return batchMaxLandMs;
   }
 
   void _onBeadLanded() {
@@ -1087,6 +1692,14 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       _ => 18.0,
     };
     final pos = ro.localToGlobal(Offset(12.0, knotY));
+    if (!pos.dx.isFinite || !pos.dy.isFinite) return null;
+    return pos;
+  }
+
+  Offset? _stageRowBottomRailGlobal(GlobalKey rowKey) {
+    final ro = rowKey.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
+    final pos = ro.localToGlobal(Offset(12.0, ro.size.height + 6.0));
     if (!pos.dx.isFinite || !pos.dy.isFinite) return null;
     return pos;
   }
@@ -1209,6 +1822,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         (timing?.isStopped ?? false);
     final streaming = message.status == MessageStatus.streaming;
     final activeTurn = widget.isRunning || streaming;
+    final awaitingBg = widget.awaitingBackgroundTasks && !isError && !isStopped;
     final hasText = messageHasText(message);
     final hasCopyableText = message.parts.any(
       (part) => part is TextPart && part.text.trim().isNotEmpty,
@@ -1216,12 +1830,14 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     final canFork =
         !widget.isRunning &&
         !streaming &&
+        !awaitingBg &&
         widget.onFork != null &&
         (widget.branchInfo?.canFork ?? false);
     final hasBranchSwitcher = widget.branchInfo?.hasSiblings ?? false;
     final showEndActions =
         !widget.isRunning &&
         !streaming &&
+        !awaitingBg &&
         (hasCopyableText ||
             widget.canRegenerate ||
             canFork ||
@@ -1230,6 +1846,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     final choreography = _resolveChoreography(
       message: message,
       activeTurn: activeTurn,
+      awaitingBackgroundTasks: awaitingBg,
       isError: isError,
       isStopped: isStopped,
       showEndActions: showEndActions,
@@ -1262,39 +1879,60 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     _syncFoldingAndBeads(
       choreography: choreography,
       activeTurn: activeTurn,
+      awaitingBackgroundTasks: choreography.awaitingBackgroundTasks,
       reduced: reduced,
     );
 
-    final liveStrip = _hasSeenActiveTurn && (activeTurn || _cursorFadingOut);
-    final showCursor =
-        choreography.hasStitchRow && (activeTurn || _cursorFadingOut);
+    final isStaged =
+        choreography.isStagedMode && choreography.stages.isNotEmpty;
+    final topStage = isStaged ? choreography.stages.first : null;
+    final topHasStitchRow = isStaged
+        ? topStage!.hasStitchRow
+        : choreography.hasStitchRow;
+    final topStitchRunning = isStaged
+        ? (!topStage!.isSettledStage && activeTurn)
+        : activeTurn;
+    final topLiveStrip =
+        _hasSeenActiveTurn &&
+        (topStitchRunning ||
+            _cursorFadingOut ||
+            _stitchLandDelaysMs.isNotEmpty);
+    final topShowCursor =
+        topHasStitchRow && (topStitchRunning || _cursorFadingOut);
 
     // 区分已彻底收进针脚的历史前缀与当前窗口/正在两拍退场的步骤，保证活跃树规模恒为 O(W)。
     final historySteps = <ChoreographyRow>[];
     final windowAndEvictingSteps = <ChoreographyRow>[];
-    for (final step in choreography.steps) {
-      if (step.folded) {
-        if (_animatingFoldIds.contains(step.stableId)) {
-          windowAndEvictingSteps.add(step);
+    if (!isStaged) {
+      for (final step in choreography.steps) {
+        if (step.folded) {
+          if (_animatingFoldIds.contains(step.stableId)) {
+            windowAndEvictingSteps.add(step);
+          } else {
+            historySteps.add(step);
+          }
         } else {
-          historySteps.add(step);
+          windowAndEvictingSteps.add(step);
         }
-      } else {
-        windowAndEvictingSteps.add(step);
       }
     }
 
-    final hasHistorySteps = historySteps.isNotEmpty;
+    final hasHistorySteps = !isStaged && historySteps.isNotEmpty;
     _hasMountedHistoryPanel = hasHistorySteps;
     if (!hasHistorySteps && _collapsingManualProcess) {
       _collapsingManualProcess = false;
     }
 
+    final showAwaitingBgRow =
+        !activeTurn && choreography.awaitingBackgroundTasks;
     final showCollapseButton =
-        _processExpanded && !activeTurn && choreography.hasFoldedSteps;
+        !isStaged &&
+        _processExpanded &&
+        !activeTurn &&
+        choreography.hasFoldedSteps;
     final hasBelowCollapse =
         choreography.hasFinalAnswer || isError || showEndActions;
-    final hasBelowFinalAnswer = isError || showEndActions;
+    final hasBelowFinalAnswer = isError || showEndActions || showAwaitingBgRow;
 
     final turnHeader = KeyedSubtree(
       key: _turnHeaderKey,
@@ -1305,6 +1943,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
           TurnHeaderRow(
             label: message.modelLabel ?? '相月',
             activeTurn: activeTurn,
+            awaitingBackgroundTasks: choreography.awaitingBackgroundTasks,
             isError: isError,
             isStopped: isStopped,
             stepCount: choreography.totalStepCount,
@@ -1315,63 +1954,98 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
           ),
           QiaoyueCollapsible.rollingPanel(
             key: const ValueKey('turn-stitch-collapsible'),
-            expanded: choreography.hasStitchRow,
+            expanded: topHasStitchRow,
             maintainState: false,
-            builder: (context) => TurnStitchRow(
-              key: _stitchRowKey,
-              choreography: choreography,
-              running: activeTurn,
-              stopped: isStopped,
-              failed: isError,
-              expanded: _processExpanded,
-              onToggle: _toggleProcessExpanded,
-              animateEntrance: liveStrip,
-              stitchLandDelaysMs: _stitchLandDelaysMs,
-              stitchKeyFor: liveStrip ? _keyForStitch : null,
-              stripKey: _stitchStripKey,
-              cursorKey: _stitchCursorKey,
-              cursorNudge: _cursorNudge,
-              showCursor: showCursor,
-              cursorFadingOut: _cursorFadingOut,
-              cursorFadeDelayMs: _cursorFadeDelayMs,
-              onCursorFadeComplete: _onCursorFadeComplete,
-              onStitchSettled: _onStitchSettled,
-            ),
+            builder: (context) => isStaged
+                ? TurnStitchRow.stage(
+                    key: _stitchRowKey,
+                    stage: topStage!,
+                    running: topStitchRunning,
+                    stopped: false,
+                    failed: false,
+                    expanded: _expandedStageIds.contains(topStage.stableId),
+                    onToggle: () => _toggleStageExpanded(topStage.stableId),
+                    animateEntrance: topLiveStrip,
+                    stitchLandDelaysMs: _stitchLandDelaysMs,
+                    stitchKeyFor: topLiveStrip ? _keyForStitch : null,
+                    stripKey: _stitchStripKey,
+                    cursorKey: _stitchCursorKey,
+                    cursorNudge: _cursorNudge,
+                    showCursor: topShowCursor,
+                    cursorFadingOut: _cursorFadingOut,
+                    cursorFadeDelayMs: _cursorFadeDelayMs,
+                    onCursorFadeComplete: _onCursorFadeComplete,
+                    onStitchSettled: _onStitchSettled,
+                  )
+                : TurnStitchRow(
+                    key: _stitchRowKey,
+                    choreography: choreography,
+                    running: activeTurn,
+                    stopped: isStopped,
+                    failed: isError,
+                    expanded: _processExpanded,
+                    onToggle: _toggleProcessExpanded,
+                    animateEntrance: topLiveStrip,
+                    stitchLandDelaysMs: _stitchLandDelaysMs,
+                    stitchKeyFor: topLiveStrip ? _keyForStitch : null,
+                    stripKey: _stitchStripKey,
+                    cursorKey: _stitchCursorKey,
+                    cursorNudge: _cursorNudge,
+                    showCursor: topShowCursor,
+                    cursorFadingOut: _cursorFadingOut,
+                    cursorFadeDelayMs: _cursorFadeDelayMs,
+                    onCursorFadeComplete: _onCursorFadeComplete,
+                    onStitchSettled: _onStitchSettled,
+                  ),
           ),
         ],
       ),
     );
 
-    final processSection = _TurnHeightProbe(
-      onMeasured: _onMeasuredProcessHeight,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          turnHeader,
-          if (hasHistorySteps)
-            QiaoyueCollapsible.rollingPanel(
-              key: const ValueKey('turn-history-panel'),
-              expanded: _processExpanded,
-              maintainState: false,
-              onCollapsed: _onManualHistoryCollapsed,
-              builder: (context) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final step in historySteps)
-                    _buildStepWidget(
-                      context,
-                      row: step,
-                      choreography: choreography,
-                      activeTurn: false,
-                      isEvicting: false,
-                      reduced: reduced,
-                      hasProviderScope: hasProviderScope,
-                    ),
-                ],
-              ),
+    final processChildren = <Widget>[
+      turnHeader,
+      if (isStaged)
+        ..._buildStagedProcessChildren(
+          context,
+          choreography: choreography,
+          activeTurn: activeTurn,
+          reduced: reduced,
+          hasProviderScope: hasProviderScope,
+        )
+      else ...[
+        if (hasHistorySteps)
+          QiaoyueCollapsible.rollingPanel(
+            key: const ValueKey('turn-history-panel'),
+            expanded: _processExpanded,
+            maintainState: false,
+            onCollapsed: _onManualHistoryCollapsed,
+            builder: (context) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final step in historySteps)
+                  _buildStepWidget(
+                    context,
+                    row: step,
+                    choreography: choreography,
+                    activeTurn: false,
+                    isEvicting: false,
+                    reduced: reduced,
+                    hasProviderScope: hasProviderScope,
+                  ),
+              ],
             ),
+          ),
+        if (_evictingItems.isNotEmpty)
+          for (final item in _evictingItems)
+            _buildEvictingItemWidget(
+              context,
+              item: item,
+              choreography: choreography,
+              reduced: reduced,
+              hasProviderScope: hasProviderScope,
+            )
+        else
           for (final step in windowAndEvictingSteps)
             QiaoyueCollapsible.rollingRow(
               key: ValueKey('step-wrap-${step.stableId}'),
@@ -1396,12 +2070,20 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 ),
               ),
             ),
-          if (showCollapseButton)
-            CollapseProcessRow(
-              onCollapse: _collapseProcess,
-              hasBelow: hasBelowCollapse,
-            ),
-        ],
+        if (showCollapseButton)
+          CollapseProcessRow(
+            onCollapse: _collapseProcess,
+            hasBelow: hasBelowCollapse,
+          ),
+      ],
+    ];
+
+    final processSection = _TurnHeightProbe(
+      onMeasured: _onMeasuredProcessHeight,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: processChildren,
       ),
     );
 
@@ -1419,7 +2101,10 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
           turnId: message.id,
           readProcessHeight: _readToolProcessHeight,
           hasFinalAnswer: choreography.hasFinalAnswer,
-          suppressAutoAnchor: _processExpanded || _collapsingManualProcess,
+          suppressAutoAnchor:
+              _processExpanded ||
+              _collapsingManualProcess ||
+              _expandedStageIds.isNotEmpty,
           child: _SearchJumpHighlight(
             highlighted: widget.highlighted,
             child: Padding(
@@ -1445,8 +2130,10 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                                     choreography.finalAnswerStreaming))
                             ? (isError
                                   ? QiaoyueLineTone.dashed
-                                  : activeTurn &&
-                                        choreography.finalAnswerStreaming
+                                  : (activeTurn &&
+                                            choreography
+                                                .finalAnswerStreaming) ||
+                                        showAwaitingBgRow
                                   ? QiaoyueLineTone.accent
                                   : choreography.finalAnswerBottomLine)
                             : QiaoyueLineTone.none,
@@ -1488,6 +2175,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                         ),
                       ),
                     ),
+                  if (showAwaitingBgRow) const AwaitingBackgroundTasksRow(),
                   if (isError)
                     QiaoyueThreadRow(
                       key: const ValueKey('turn-error-row'),
@@ -1534,6 +2222,207 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
           ),
         ),
       ),
+    );
+  }
+
+  /// 构建多段活跃/等待后台任务模式下的全部过程段与非末段历史正文。
+  List<Widget> _buildStagedProcessChildren(
+    BuildContext context, {
+    required TurnChoreography choreography,
+    required bool activeTurn,
+    required bool reduced,
+    required bool hasProviderScope,
+  }) {
+    final children = <Widget>[];
+    final stages = choreography.stages;
+    for (var sIdx = 0; sIdx < stages.length; sIdx++) {
+      final stage = stages[sIdx];
+      final isLastStage = sIdx == stages.length - 1;
+      final stageExpanded = _expandedStageIds.contains(stage.stableId);
+
+      // 非首段（sIdx >= 1）拥有独立针脚汇总行，大轮结束时以同 Key 平滑收起。
+      if (sIdx >= 1 && stage.hasStitchRow) {
+        final st = _stateForStage(stage.stableId);
+        final stageRunning = !stage.isSettledStage && activeTurn;
+        final stageLiveStrip =
+            _hasSeenActiveTurn &&
+            (stageRunning ||
+                st.cursorFadingOut ||
+                st.stitchLandDelaysMs.isNotEmpty);
+        final stageShowCursor = stageRunning || st.cursorFadingOut;
+        children.add(
+          QiaoyueCollapsible.rollingRow(
+            key: ValueKey('stage-stitch-wrap-${stage.stableId}'),
+            expanded: true,
+            maintainState: true,
+            collapseDelay: Duration.zero,
+            builder: (context) => TurnStitchRow.stage(
+              key: st.stitchRowKey,
+              toggleKey: ValueKey(
+                'turn-stitch-toggle-stage-${stage.stageIndex}',
+              ),
+              stage: stage,
+              running: stageRunning,
+              stopped: false,
+              failed: false,
+              expanded: stageExpanded,
+              onToggle: () => _toggleStageExpanded(
+                stage.stableId,
+                anchorKey: st.stitchRowKey,
+              ),
+              animateEntrance: stageLiveStrip,
+              stitchLandDelaysMs: st.stitchLandDelaysMs,
+              stitchKeyFor: stageLiveStrip ? st.keyForStitch : null,
+              stripKey: st.stripKey,
+              cursorKey: st.cursorKey,
+              cursorNudge: st.cursorNudge,
+              showCursor: stageShowCursor,
+              cursorFadingOut: st.cursorFadingOut,
+              cursorFadeDelayMs: st.cursorFadeDelayMs,
+              onCursorFadeComplete: () =>
+                  _onStageCursorFadeComplete(stage.stableId),
+              onStitchSettled: (stitchId) =>
+                  _onStageStitchSettled(stage.stableId, stitchId),
+            ),
+          ),
+        );
+      }
+
+      final stageHistorySteps = <ChoreographyRow>[];
+      final stageWindowSteps = <ChoreographyRow>[];
+      for (final step in stage.steps) {
+        if (step.folded) {
+          if (_animatingFoldIds.contains(step.stableId)) {
+            stageWindowSteps.add(step);
+          } else {
+            stageHistorySteps.add(step);
+          }
+        } else {
+          stageWindowSteps.add(step);
+        }
+      }
+
+      if (stageHistorySteps.isNotEmpty) {
+        children.add(
+          QiaoyueCollapsible.rollingPanel(
+            key: ValueKey('stage-history-${stage.stableId}'),
+            expanded: stageExpanded,
+            maintainState: false,
+            builder: (context) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final step in stageHistorySteps)
+                  _buildStepWidget(
+                    context,
+                    row: step,
+                    choreography: choreography,
+                    activeTurn: false,
+                    isEvicting: false,
+                    reduced: reduced,
+                    hasProviderScope: hasProviderScope,
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+
+      for (final step in stageWindowSteps) {
+        children.add(
+          QiaoyueCollapsible.rollingRow(
+            key: ValueKey('step-wrap-${step.stableId}'),
+            expanded: !step.folded,
+            maintainState: !step.folded,
+            collapseDelay:
+                step.folded && _collapsedAtFoldIds.contains(step.stableId)
+                ? Duration.zero
+                : AppMotion.rollingRowCollapseDelay,
+            onCollapsed: () => _finishFoldAnimation(step.stableId),
+            builder: (context) => KeyedSubtree(
+              key: _keyForStep(step.stableId),
+              child: _buildStepWidget(
+                context,
+                row: step,
+                choreography: choreography,
+                activeTurn: activeTurn,
+                isEvicting: step.folded,
+                reduced: reduced,
+                hasProviderScope: hasProviderScope,
+              ),
+            ),
+          ),
+        );
+      }
+
+      // 非末段的正文在大轮完全结束前以完整 Markdown 外露展示；末段正文留给外层 `_finalAnswerAnchorKey`。
+      if (!isLastStage && stage.hasText) {
+        children.add(
+          QiaoyueCollapsible.rollingRow(
+            key: ValueKey('stage-text-wrap-${stage.stableId}'),
+            expanded: true,
+            maintainState: true,
+            collapseDelay: Duration.zero,
+            builder: (context) => TurnStageTextRow(
+              stageId: stage.stableId,
+              text: stage.text!,
+              topLine: stage.textTopLine,
+              bottomLine: stage.textBottomLine,
+              streaming: stage.textStreaming,
+              // 阶段正文在进入下一工具段前已位于末段阅读位，转入历史段包装时禁播入场淡入以避免闪烁。
+              animateEntrance: false,
+            ),
+          ),
+        );
+      }
+    }
+    return children;
+  }
+
+  /// 构建大轮完全结束合拢期的一条退场动画项（与活跃期共用稳定 Key，起手即动平滑收起）。
+  Widget _buildEvictingItemWidget(
+    BuildContext context, {
+    required TurnEvictingItem item,
+    required TurnChoreography choreography,
+    required bool reduced,
+    required bool hasProviderScope,
+  }) {
+    return QiaoyueCollapsible.rollingRow(
+      key: ValueKey(item.evictKey),
+      expanded: false,
+      maintainState: false,
+      collapseDelay: item.collapseDelay,
+      onCollapsed: () => _finishEvictingItem(item.evictKey),
+      builder: (context) => switch (item) {
+        EvictingStageTextItem() => TurnStageTextRow(
+          stageId: item.stageId,
+          text: item.text,
+          topLine: item.topLine,
+          bottomLine: item.bottomLine,
+        ),
+        EvictingStageStitchItem() => TurnStitchRow.stage(
+          toggleKey: ValueKey(
+            'turn-stitch-toggle-evict-${item.stage.stageIndex}',
+          ),
+          stage: item.stage,
+          running: false,
+          stopped: false,
+          failed: false,
+          expanded: false,
+          onToggle: () {},
+          animateEntrance: false,
+          hideStitches: true,
+        ),
+        EvictingStepItem() => _buildStepWidget(
+          context,
+          row: item.step,
+          choreography: choreography,
+          activeTurn: false,
+          isEvicting: true,
+          reduced: reduced,
+          hasProviderScope: hasProviderScope,
+        ),
+      },
     );
   }
 

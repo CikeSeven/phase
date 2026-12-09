@@ -537,6 +537,7 @@ class ChatController extends _$ChatController {
       if (ref.mounted && operation.conversationId != null) {
         if (wasCancelled) {
           _pausedCompletions.add(operation.conversationId!);
+          _syncPausedCompletionsState();
         }
         _scheduleTaskReply(operation.conversationId!);
       }
@@ -1383,6 +1384,7 @@ class ChatController extends _$ChatController {
 
   void stopConversation(String conversationId) {
     _pausedCompletions.add(conversationId);
+    _syncPausedCompletionsState();
     _completionTimers.remove(conversationId)?.cancel();
     if (ref.mounted) {
       ref
@@ -1454,6 +1456,7 @@ class ChatController extends _$ChatController {
         if (previous?.completionRetryRevision != next.completionRetryRevision) {
           _blockedCompletions.clear();
           _pausedCompletions.clear();
+          _syncPausedCompletionsState();
         }
         for (final task in next.pendingCompletions) {
           _scheduleTaskReply(task.conversationId);
@@ -1468,9 +1471,22 @@ class ChatController extends _$ChatController {
     }
   }
 
+  void _syncPausedCompletionsState() {
+    if (!ref.mounted) return;
+    final combined = <String>{..._pausedCompletions, ..._blockedCompletions};
+    final current = state.pausedCompletionConversationIds;
+    if (combined.length == current.length && combined.containsAll(current)) {
+      return;
+    }
+    state = state.copyWith(
+      pausedCompletionConversationIds: Set.unmodifiable(combined),
+    );
+  }
+
   void _resumeTaskReplies(String conversationId) {
     _blockedCompletions.remove(conversationId);
     _pausedCompletions.remove(conversationId);
+    _syncPausedCompletionsState();
     ref
         .read(commandTaskControllerProvider.notifier)
         .reportCompletionError(conversationId, null);
@@ -1557,6 +1573,7 @@ class ChatController extends _$ChatController {
     } catch (error) {
       if (ref.mounted) {
         _blockedCompletions.add(conversationId);
+        _syncPausedCompletionsState();
         tasks.reportCompletionError(
           conversationId,
           error is Failure ? error : const OperationFailure('后台任务续答失败，请重试'),

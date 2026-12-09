@@ -21,6 +21,7 @@ class ChatState {
     this.activeConversationId,
     this.sessions = const {},
     this.completedConversationIds = const {},
+    this.pausedCompletionConversationIds = const {},
   });
 
   final List<MessagePart> streamingParts;
@@ -37,6 +38,9 @@ class ChatState {
   final String? activeConversationId;
   final Map<String, ChatSessionState> sessions;
   final Set<String> completedConversationIds;
+
+  /// 已暂停或阻塞后台任务自动续答的会话 ID 集合（供编排层判定是否仍在等待续答）。
+  final Set<String> pausedCompletionConversationIds;
 
   List<String> get runningConversationIds {
     final activeRunning = isGenerating && activeConversationId != null;
@@ -103,6 +107,7 @@ class ChatState {
         activeConversationId: null,
         sessions: sessions,
         completedConversationIds: completedConversationIds,
+        pausedCompletionConversationIds: pausedCompletionConversationIds,
       );
     }
     final session = sessions[conversationId];
@@ -121,6 +126,7 @@ class ChatState {
       activeConversationId: conversationId,
       sessions: sessions,
       completedConversationIds: completedConversationIds,
+      pausedCompletionConversationIds: pausedCompletionConversationIds,
     );
   }
 
@@ -152,11 +158,14 @@ class ChatState {
         activeConversationId: activeConversationId,
         sessions: mergedSessions,
         completedConversationIds: changed.completedConversationIds,
+        pausedCompletionConversationIds:
+            changed.pausedCompletionConversationIds,
       );
     }
     return _copyRaw(
       sessions: mergedSessions,
       completedConversationIds: changed.completedConversationIds,
+      pausedCompletionConversationIds: changed.pausedCompletionConversationIds,
     );
   }
 
@@ -179,6 +188,7 @@ class ChatState {
     bool clearContext = false,
     Map<String, ChatSessionState>? sessions,
     Set<String>? completedConversationIds,
+    Set<String>? pausedCompletionConversationIds,
   }) {
     final updated = _copyRaw(
       streamingParts: clearStreaming
@@ -201,6 +211,9 @@ class ChatState {
       sessions: sessions ?? this.sessions,
       completedConversationIds:
           completedConversationIds ?? this.completedConversationIds,
+      pausedCompletionConversationIds:
+          pausedCompletionConversationIds ??
+          this.pausedCompletionConversationIds,
       clearRun: clearRun,
       clearStreaming: clearStreaming,
       clearRetry: clearRetry || clearRun,
@@ -235,6 +248,7 @@ class ChatState {
     String? activeConversationId,
     Map<String, ChatSessionState>? sessions,
     Set<String>? completedConversationIds,
+    Set<String>? pausedCompletionConversationIds,
   }) => ChatState(
     streamingParts: streamingParts ?? this.streamingParts,
     streamingToolCalls: streamingToolCalls ?? this.streamingToolCalls,
@@ -257,6 +271,8 @@ class ChatState {
     sessions: sessions ?? this.sessions,
     completedConversationIds:
         completedConversationIds ?? this.completedConversationIds,
+    pausedCompletionConversationIds:
+        pausedCompletionConversationIds ?? this.pausedCompletionConversationIds,
   );
 }
 

@@ -59,6 +59,7 @@ class _CachedMessageEntries {
     required this.message,
     required this.attachments,
     required this.isRunning,
+    required this.awaitingBackgroundTasks,
     required this.showFailure,
     required this.canRegenerate,
     required this.onRegenerate,
@@ -79,6 +80,7 @@ class _CachedMessageEntries {
   final ChatMessage message;
   final Map<String, Attachment> attachments;
   final bool isRunning;
+  final bool awaitingBackgroundTasks;
   final bool showFailure;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
@@ -140,6 +142,7 @@ class ChatTranscript extends StatefulWidget {
     this.jumpTarget,
     this.onJumpTargetConsumed,
     this.isGenerating = false,
+    this.awaitingBackgroundTasks = false,
     this.topPadding = 0,
     this.bottomPadding = 0,
     this.extraTopPaddingListenable,
@@ -187,6 +190,9 @@ class ChatTranscript extends StatefulWidget {
 
   /// 当前会话的整轮运行仍活动；工具轮收口或请求间隙不代表运行已结束。
   final bool isGenerating;
+
+  /// 当前会话末条助手消息是否挂起了将自动续答的后台任务（尚未完全结束）。
+  final bool awaitingBackgroundTasks;
 
   /// 顶栏（以及未传 [extraTopPaddingListenable] 时的运行提示）高度。
   final double topPadding;
@@ -498,6 +504,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
         !identical(oldWidget.attachments, widget.attachments) ||
         !identical(oldWidget.branchProjection, widget.branchProjection) ||
         oldWidget.isGenerating != widget.isGenerating ||
+        oldWidget.awaitingBackgroundTasks != widget.awaitingBackgroundTasks ||
         oldWidget.onRegenerate != widget.onRegenerate ||
         oldWidget.editingMessageId != widget.editingMessageId ||
         oldWidget.onEditUserMessage != widget.onEditUserMessage ||
@@ -1328,6 +1335,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
         oldMsgs.length != count ||
         !identical(oldWidget.attachments, widget.attachments) ||
         oldWidget.isGenerating != widget.isGenerating ||
+        oldWidget.awaitingBackgroundTasks != widget.awaitingBackgroundTasks ||
         oldWidget.windowSize != widget.windowSize ||
         oldWidget.onRegenerate != widget.onRegenerate ||
         oldWidget.editingMessageId != widget.editingMessageId ||
@@ -1466,11 +1474,16 @@ class _ChatTranscriptState extends State<ChatTranscript>
         following?.role != ChatRole.system ||
         following?.status != MessageStatus.failed;
     final isRunning = widget.isGenerating && index == messages.length - 1;
+    final awaitingBackgroundTasks =
+        widget.awaitingBackgroundTasks &&
+        index == messages.length - 1 &&
+        message.role == ChatRole.assistant;
     final trackProcessAnchor = index == messages.length - 1;
     // 只有分支最后一条回答可以重新生成。
     final canRegenerate =
         widget.onRegenerate != null &&
         !widget.isGenerating &&
+        !awaitingBackgroundTasks &&
         message.role == ChatRole.assistant &&
         index == messages.length - 1;
     final effectiveOnRegenerate = canRegenerate ? widget.onRegenerate : null;
@@ -1499,6 +1512,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
         identical(cached.message, message) &&
         identical(cached.attachments, widget.attachments) &&
         cached.isRunning == isRunning &&
+        cached.awaitingBackgroundTasks == awaitingBackgroundTasks &&
         cached.showFailure == showFailure &&
         cached.canRegenerate == canRegenerate &&
         cached.onRegenerate == effectiveOnRegenerate &&
@@ -1520,6 +1534,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       index: index,
       message: message,
       isRunning: isRunning,
+      awaitingBackgroundTasks: awaitingBackgroundTasks,
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: effectiveOnRegenerate,
@@ -1537,6 +1552,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       message: message,
       attachments: widget.attachments,
       isRunning: isRunning,
+      awaitingBackgroundTasks: awaitingBackgroundTasks,
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: effectiveOnRegenerate,
@@ -1560,6 +1576,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     required int index,
     required ChatMessage message,
     required bool isRunning,
+    required bool awaitingBackgroundTasks,
     required bool showFailure,
     required bool canRegenerate,
     required Future<void> Function()? onRegenerate,
@@ -1802,6 +1819,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
           message: message,
           attachments: widget.attachments,
           isRunning: isRunning,
+          awaitingBackgroundTasks: awaitingBackgroundTasks,
           showFailure: showFailure,
           windowSize: widget.windowSize,
           trackProcessAnchor: trackProcessAnchor,

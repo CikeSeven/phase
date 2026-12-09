@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../../data/models/chat_message.dart';
+import '../../data/models/command_task.dart';
 import '../../data/models/message_part.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_source.dart';
@@ -17,6 +18,42 @@ import '../tools/tool_presentation.dart';
 import 'live_thinking_window.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
+
+/// 判断指定（末条）助手消息是否仍有归属本轮、且完成后将自动续答的后台任务在等待中。
+///
+/// 满足任一即视为尚未完全结束：
+/// - 本消息内启动的后台任务仍在活跃执行（starting / running / stopping）且 `notifyOnCompletion == true`；
+/// - 本消息内启动的后台任务刚结束，处于 `TaskCompletionDelivery.pending` 正在排队调度续答。
+/// 若消息已失败/停止、会话已暂停自动续答或续答出错阻塞，则不再视为等待中。
+bool hasAwaitingBackgroundTasks({
+  required ChatMessage message,
+  required List<CommandTask> tasks,
+  bool completionsPaused = false,
+  bool hasCompletionError = false,
+}) {
+  if (completionsPaused || hasCompletionError) return false;
+  if (message.role != ChatRole.assistant) return false;
+  if (message.status == MessageStatus.failed ||
+      message.status == MessageStatus.cancelled) {
+    return false;
+  }
+  if (tasks.isEmpty) return false;
+  final toolIds = <String>{
+    for (final part in message.parts)
+      if (part is ToolCallPart) part.toolCallId,
+  };
+  if (toolIds.isEmpty) return false;
+  for (final task in tasks) {
+    if (task.conversationId != message.conversationId) continue;
+    final tcId = task.toolCallId;
+    if (tcId == null || !toolIds.contains(tcId)) continue;
+    if (task.notifyOnCompletion && task.status.active) return true;
+    if (task.completionDelivery == TaskCompletionDelivery.pending) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// 滚动窗口默认保留的最近消息条数（规范允许 3–6，默认 5：最新 4 条展开预览，最旧第 5 条先收起为单行）。
 const int kDefaultChoreographyWindowSize = 5;
@@ -422,6 +459,69 @@ class StandaloneThinkingRow {
   final QiaoyueLineTone bottomLine;
 }
 
+/// 按正文边界切分的单个编排阶段：承载该段前置过程步骤（本段针脚 + 本段滚动窗口）与其管辖的正文。
+class TurnStage {
+  const TurnStage({
+    required this.stageIndex,
+    required this.stableId,
+    required this.steps,
+    required this.foldCount,
+    required this.foldedStitches,
+    required this.foldedItemCount,
+    required this.foldedStepCount,
+    required this.totalStepCount,
+    required this.summaryText,
+    required this.isSettledStage,
+    required this.showLiveCursor,
+    required this.stitchTopLine,
+    required this.stitchBottomLine,
+    required this.textTopLine,
+    required this.textBottomLine,
+    this.duration,
+    this.failureNote,
+    this.text,
+    this.textStreaming = false,
+  });
+
+  final int stageIndex;
+  final String stableId;
+
+  /// 本段前置过程步骤（思考、查阅聚合、工具调用，不含正文）；
+  /// 每项的 `index` 与 `stableId` 与全轮一致，保障跨段合并时状态与针脚 ID 连续。
+  final List<ChoreographyRow> steps;
+
+  /// 本段当前收进本段针脚汇总行的前缀条数。
+  final int foldCount;
+
+  /// 本段已折叠步骤对应的针脚序列（单针 ID 基于 `step.stableId`，跨段迁移时恒定）。
+  final List<TurnStitch> foldedStitches;
+  final int foldedItemCount;
+  final int foldedStepCount;
+  final int totalStepCount;
+  final Duration? duration;
+  final String summaryText;
+  final String? failureNote;
+
+  /// 本段过程是否已全部收束到本段针脚行（历史分段或等待后台任务挂起态为 true）。
+  final bool isSettledStage;
+
+  /// 本段针脚行末尾是否展示运行中呼吸指示针脚。
+  final bool showLiveCursor;
+
+  /// 本段管辖的正文 Markdown 源文本；末段尚未流出正文时为 null。
+  final String? text;
+  final bool textStreaming;
+
+  final QiaoyueLineTone stitchTopLine;
+  final QiaoyueLineTone stitchBottomLine;
+  final QiaoyueLineTone textTopLine;
+  final QiaoyueLineTone textBottomLine;
+
+  bool get hasSteps => steps.isNotEmpty;
+  bool get hasStitchRow => steps.isNotEmpty && foldCount > 0;
+  bool get hasText => text != null && text!.trim().isNotEmpty;
+}
+
 /// 整轮助手消息的完整滚动窗口编排视图模型（纯函数计算，不依赖 BuildContext）。
 class TurnChoreography {
   const TurnChoreography({
@@ -437,6 +537,10 @@ class TurnChoreography {
     required this.headerBottomLine,
     required this.stitchTopLine,
     required this.stitchBottomLine,
+    this.stages = const [],
+    this.isStagedMode = false,
+    this.awaitingBackgroundTasks = false,
+    this.isTurnSettled = true,
     this.finalAnswerTopLine = QiaoyueLineTone.thread,
     this.finalAnswerBottomLine = QiaoyueLineTone.none,
     this.showLiveCursor = false,
@@ -451,6 +555,18 @@ class TurnChoreography {
 
   /// 按时间顺序排列的全部过程消息（思考、旁白、查阅、工具）。
   final List<ChoreographyRow> steps;
+
+  /// 按正文切分的各阶段视图模型（有过程时非空；单段为 1 项，多段为 N 项）。
+  final List<TurnStage> stages;
+
+  /// 是否处于未完全结束的分段展示模式（多段正文或等待后台任务挂起时为 true；完全结束后合拢为 false）。
+  final bool isStagedMode;
+
+  /// 本轮是否因挂起后台任务并等待其完成续答而尚未完全结束。
+  final bool awaitingBackgroundTasks;
+
+  /// 整轮是否已完全结束（无流式、无待续答后台任务、无运行中步骤）。
+  final bool isTurnSettled;
 
   /// 当前已收进针脚行的前缀条数（`steps[0 ..< foldCount]` 均为 `folded == true`）。
   final int foldCount;
@@ -612,21 +728,26 @@ StitchKind stitchKindForTool(
 
 /// 把一轮合并后的 [ChatMessage] 与工具状态实时编译为滚动窗口 [TurnChoreography]。
 ///
-/// 折叠规则（对齐编排规格 §1 & §7）：
-/// - 运行中第 `i` 条收进针脚当且仅当 `i < max(0, 已出现条数 - W)` 且 `i < pinIndex`（若已钉住）且不早于仍在运行的活跃步骤；
-/// - 默认容量 `W = 5` 时，窗口内最新 4 条保持展开预览，最旧第 5 条先收起为单行过渡（活跃步骤与钉住项及其后续步骤不收起），超出 5 条再收进针脚；
-/// - 最终回答开始流出时，窗口内步骤继续保留在原位；
-/// - 回复完成后全部步骤收进顶部针脚行（仅含取消/中断且无已完成工作的单步场景保持直展）。
+/// 折叠规则（对齐编排规格 §1 & §7 与分段正文收束规则）：
+/// - 未完全结束（运行中或挂起后台任务等待续答）且存在多段正文或后台等待时，按正文分段：
+///   每段正文管辖其前置的一批过程步骤（独立的滚动窗口与本段针脚汇总行），已跨过的历史段与
+///   等待后台任务态的前置过程先收束进各自针脚行，正文保持完整 Markdown 渲染不提前折叠；
+/// - 单个活跃滚动窗口内，默认容量 `W = 5` 时最新 4 条展开预览、最旧第 5 条先收起为单行过渡
+///   （活跃步骤与钉住项及其后续步骤不收起），超出 `W` 再收进本段针脚行；
+/// - 整轮完全结束（非流式、无待续答后台任务且无运行中步骤）后，历史正文连同各段过程统一收进
+///   顶部唯一总针脚汇总行，下方仅保留最终正文（仅含取消/中断且无已完成工作的单步保持直展）。
 TurnChoreography compileTurnChoreography({
   required ChatMessage message,
   required bool isRunning,
   required bool isError,
   required bool showEndActions,
   bool isStopped = false,
+  bool awaitingBackgroundTasks = false,
   int windowSize = kDefaultChoreographyWindowSize,
   int? expandedWindowSize,
   int pinIndex = -1,
   bool processExpanded = false,
+  Set<String> expandedStageIds = const {},
   Map<String, ToolCallRecord> records = const {},
   Map<String, StreamingToolCall> streamingCalls = const {},
   DateTime? runCreatedAt,
@@ -637,12 +758,18 @@ TurnChoreography compileTurnChoreography({
     (item) => item is _RawTool || item is _RawIncompleteTool,
   );
   final streaming = isRunning || message.status == MessageStatus.streaming;
+  final effectiveAwaitingBg =
+      awaitingBackgroundTasks &&
+      !isError &&
+      !isStopped &&
+      message.status != MessageStatus.failed &&
+      message.status != MessageStatus.cancelled;
   final totalDuration = _resolveTurnDuration(
     message: message,
     records: records,
     runCreatedAt: runCreatedAt,
     runFinishedAt: runFinishedAt,
-    isRunning: streaming,
+    isRunning: streaming || effectiveAwaitingBg,
   );
 
   // 无工具调用：走极简问答路径（支持纯思考预览窗 + 回答，不显示 0 步针脚行）。
@@ -657,33 +784,22 @@ TurnChoreography compileTurnChoreography({
     );
   }
 
-  // 分离过程段与尾部最终回答。
-  final processEnd = _resolveProcessBoundary(
-    raw: raw,
-    lastToolIdx: lastToolIdx,
-    streaming: streaming,
-  );
-  final processItems = raw.sublist(0, processEnd);
-  final tailItems = raw.sublist(processEnd);
+  final rawStages = _splitRawStages(raw);
+  final tailText = rawStages.isNotEmpty ? rawStages.last.text : null;
+  final finalAnswer = tailText != null && tailText.trim().isNotEmpty
+      ? tailText
+      : null;
+  final hasFinalAnswer = finalAnswer != null;
 
-  final finalTextBuf = StringBuffer();
-  for (final item in tailItems) {
-    if (item is _RawText) {
-      if (finalTextBuf.isNotEmpty) finalTextBuf.write('\n\n');
-      finalTextBuf.write(item.text);
-    }
-  }
-  final finalAnswer = finalTextBuf.isEmpty ? null : finalTextBuf.toString();
-  final hasFinalAnswer = finalAnswer != null && finalAnswer.trim().isNotEmpty;
-
-  final draftSteps = _buildFlatSteps(
+  final built = _buildStagedAndGlobalSteps(
     message: message,
-    items: processItems,
+    rawStages: rawStages,
     records: records,
     streamingCalls: streamingCalls,
     streaming: streaming,
     hasFinalAnswer: hasFinalAnswer,
   );
+  final draftSteps = built.globalSteps;
 
   final effectiveWindow = windowSize.clamp(
     kMinChoreographyWindowSize,
@@ -700,20 +816,163 @@ TurnChoreography compileTurnChoreography({
   final hasCompletedWork = _hasCompletedWork(draftSteps, records);
   final onlyStoppedWithoutWork =
       !streaming &&
+      !effectiveAwaitingBg &&
       !hasFinalAnswer &&
       (isStopped ||
           message.status == MessageStatus.cancelled ||
           message.status == MessageStatus.failed) &&
       !hasCompletedWork;
 
-  // 滚动窗口折叠与单行收起边界计算：运行中、待确认与钉住项及其后续步骤均不提前收起或入针脚。
   final firstActive = draftSteps.indexWhere((s) => s.isActive);
+  final isTurnSettled = !streaming && !effectiveAwaitingBg && firstActive < 0;
+
+  // 汇总整轮总结与失败说明。
+  final (:summary, :failureNote) = _summarizeTurn(raw: raw, records: records);
+  final totalStepCount = draftSteps.fold<int>(
+    0,
+    (acc, step) => acc + step.stepCount,
+  );
+
+  // 未完全结束且存在多段正文或正在等待后台任务时，启用分段编排模式。
+  final useStagedMode =
+      !isTurnSettled &&
+      !onlyStoppedWithoutWork &&
+      (rawStages.length > 1 || effectiveAwaitingBg);
+
+  if (useStagedMode) {
+    final stageDrafts = <_StageDraft>[];
+    for (var sIdx = 0; sIdx < rawStages.length; sIdx++) {
+      final rawStage = rawStages[sIdx];
+      final stageSteps = built.stageSteps[sIdx];
+      final isLastStage = sIdx == rawStages.length - 1;
+      final stageFirstActive = stageSteps.indexWhere((s) => s.isActive);
+      final stageSettled =
+          stageSteps.isNotEmpty &&
+          stageFirstActive < 0 &&
+          (!isLastStage || (!streaming && effectiveAwaitingBg));
+
+      final int stageFoldCount;
+      final int stageCollapseLimit;
+      if (stageSettled) {
+        stageFoldCount = stageSteps.length;
+        stageCollapseLimit = stageSteps.length;
+      } else {
+        final stagePinLocal = pinIndex < 0
+            ? -1
+            : stageSteps.indexWhere((s) => s.index >= pinIndex);
+        final wantFold = math.max(0, stageSteps.length - effectiveWindow);
+        var foldLimit = stagePinLocal >= 0
+            ? math.min(wantFold, stagePinLocal)
+            : wantFold;
+        if (stageFirstActive >= 0 && stageFirstActive < foldLimit) {
+          foldLimit = stageFirstActive;
+        }
+        stageFoldCount = foldLimit.clamp(0, stageSteps.length);
+
+        final wantCollapse = math.max(0, stageSteps.length - effectiveExpanded);
+        var nextCollapseLimit = stagePinLocal >= 0
+            ? math.min(wantCollapse, stagePinLocal)
+            : wantCollapse;
+        if (stageFirstActive >= 0 && stageFirstActive < nextCollapseLimit) {
+          nextCollapseLimit = stageFirstActive;
+        }
+        stageCollapseLimit = nextCollapseLimit.clamp(
+          stageFoldCount,
+          stageSteps.length,
+        );
+      }
+
+      final collected = _collectFoldedStitches(stageSteps, stageFoldCount);
+      final stageSummary = _summarizeTurn(
+        raw: rawStage.processItems,
+        records: records,
+      );
+      final stageDuration = _resolveStageDuration(
+        steps: stageSteps,
+        records: records,
+      );
+      stageDrafts.add(
+        _StageDraft(
+          stageIndex: sIdx,
+          stableId: 'stage-${message.id}-$sIdx',
+          steps: stageSteps,
+          foldCount: stageFoldCount,
+          collapseLimit: stageCollapseLimit,
+          foldedStitches: collected.stitches,
+          foldedItemCount: collected.foldedItemCount,
+          foldedStepCount: collected.foldedStepCount,
+          totalStepCount: collected.totalStepCount,
+          duration: stageDuration,
+          summaryText: stageSummary.summary,
+          failureNote: stageSummary.failureNote,
+          isSettledStage: stageSettled,
+          showLiveCursor: !stageSettled && stageFoldCount > 0 && streaming,
+          text: rawStage.text,
+          textStreaming:
+              isLastStage &&
+              streaming &&
+              rawStage.text != null &&
+              rawStage.text!.trim().isNotEmpty,
+        ),
+      );
+    }
+
+    final wiredStages = _wireStagedRails(
+      stageDrafts: stageDrafts,
+      expandedStageIds: expandedStageIds,
+      streaming: streaming,
+      awaitingBackgroundTasks: effectiveAwaitingBg,
+      isError: isError,
+      showEndActions: showEndActions,
+    );
+
+    final topStage = wiredStages.stages.first;
+    final allStagedFoldedStitches = <TurnStitch>[
+      for (final st in wiredStages.stages) ...st.foldedStitches,
+    ];
+    final allStagedFoldedItems = wiredStages.stages.fold<int>(
+      0,
+      (acc, st) => acc + st.foldedItemCount,
+    );
+    final allStagedFoldedSteps = wiredStages.stages.fold<int>(
+      0,
+      (acc, st) => acc + st.foldedStepCount,
+    );
+
+    return TurnChoreography(
+      hasProcess: true,
+      steps: draftSteps,
+      stages: wiredStages.stages,
+      isStagedMode: true,
+      awaitingBackgroundTasks: effectiveAwaitingBg,
+      isTurnSettled: false,
+      foldCount: topStage.foldCount,
+      foldedStitches: allStagedFoldedStitches,
+      foldedItemCount: allStagedFoldedItems,
+      foldedStepCount: allStagedFoldedSteps,
+      totalStepCount: totalStepCount,
+      showLiveCursor: topStage.showLiveCursor,
+      totalDuration: totalDuration,
+      summaryText: summary,
+      failureNote: failureNote,
+      finalAnswer: finalAnswer,
+      finalAnswerStreaming: streaming && hasFinalAnswer,
+      standaloneThinking: const [],
+      headerBottomLine: wiredStages.headerBottom,
+      stitchTopLine: topStage.stitchTopLine,
+      stitchBottomLine: topStage.stitchBottomLine,
+      finalAnswerTopLine: wiredStages.stages.last.textTopLine,
+      finalAnswerBottomLine: wiredStages.stages.last.textBottomLine,
+    );
+  }
+
+  // 单段运行态或大轮完全结束（统一收束到顶部总针脚行）。
   final int foldCount;
   final int collapseLimit;
   if (onlyStoppedWithoutWork) {
     foldCount = 0;
     collapseLimit = 0;
-  } else if (!streaming && firstActive < 0) {
+  } else if (isTurnSettled) {
     foldCount = draftSteps.length;
     collapseLimit = draftSteps.length;
   } else {
@@ -734,51 +993,7 @@ TurnChoreography compileTurnChoreography({
     collapseLimit = nextCollapseLimit.clamp(foldCount, draftSteps.length);
   }
 
-  // 汇总已折叠步骤的针脚、条数与步数。
-  final foldedStitches = <TurnStitch>[];
-  var foldedItemCount = 0;
-  var foldedStepCount = 0;
-  var totalStepCount = 0;
-  var prevSec = -1;
-
-  for (var i = 0; i < draftSteps.length; i++) {
-    final step = draftSteps[i];
-    totalStepCount += step.stepCount;
-    if (i >= foldCount) continue;
-
-    foldedItemCount++;
-    foldedStepCount += step.stepCount;
-    if (step.stitches.isNotEmpty) {
-      if (prevSec >= 0 && step.sectionIndex != prevSec) {
-        foldedStitches.add(
-          TurnStitch(
-            id: 'gap-$i',
-            kind: StitchKind.gap,
-            stepIndex: i,
-            indexInStep: 0,
-            sectionIndex: step.sectionIndex,
-          ),
-        );
-      }
-      prevSec = step.sectionIndex;
-      for (var k = 0; k < step.stitches.length; k++) {
-        foldedStitches.add(
-          TurnStitch(
-            id: 's-$i-$k',
-            kind: step.stitches[k],
-            stepIndex: i,
-            indexInStep: k,
-            sectionIndex: step.sectionIndex,
-          ),
-        );
-      }
-    }
-  }
-
-  // 汇总针脚行底部总结与失败说明。
-  final (:summary, :failureNote) = _summarizeTurn(raw: raw, records: records);
-
-  // 对全部当前可见（未折叠或手动展开）的行统一计算左侧丝线色调。
+  final collected = _collectFoldedStitches(draftSteps, foldCount);
   final hasStitchRow = foldCount > 0;
   final wired = _wireVisibleRails(
     steps: draftSteps,
@@ -792,13 +1007,63 @@ TurnChoreography compileTurnChoreography({
     showEndActions: showEndActions,
   );
 
+  // 为单段同步构造 stages（单段运行或终态供上层平滑追踪顶部针脚归属）。
+  final stages = <TurnStage>[
+    for (var sIdx = 0; sIdx < rawStages.length; sIdx++)
+      () {
+        final stageSteps = rawStages.length == 1
+            ? wired.steps
+            : built.stageSteps[sIdx];
+        final stageFold = rawStages.length == 1
+            ? foldCount
+            : (isTurnSettled ? stageSteps.length : 0);
+        final stageCollected = rawStages.length == 1
+            ? collected
+            : _collectFoldedStitches(stageSteps, stageFold);
+        final stageSummary = rawStages.length == 1
+            ? (summary: summary, failureNote: failureNote)
+            : _summarizeTurn(
+                raw: rawStages[sIdx].processItems,
+                records: records,
+              );
+        return TurnStage(
+          stageIndex: sIdx,
+          stableId: 'stage-${message.id}-$sIdx',
+          steps: stageSteps,
+          foldCount: stageFold,
+          foldedStitches: stageCollected.stitches,
+          foldedItemCount: stageCollected.foldedItemCount,
+          foldedStepCount: stageCollected.foldedStepCount,
+          totalStepCount: stageCollected.totalStepCount,
+          duration: rawStages.length == 1
+              ? totalDuration
+              : _resolveStageDuration(steps: stageSteps, records: records),
+          summaryText: stageSummary.summary,
+          failureNote: stageSummary.failureNote,
+          isSettledStage: isTurnSettled,
+          showLiveCursor: rawStages.length == 1 && hasStitchRow && streaming,
+          text: rawStages[sIdx].text,
+          textStreaming:
+              sIdx == rawStages.length - 1 && streaming && hasFinalAnswer,
+          stitchTopLine: wired.stitchTop,
+          stitchBottomLine: wired.stitchBottom,
+          textTopLine: wired.finalAnswerTop,
+          textBottomLine: wired.finalAnswerBottom,
+        );
+      }(),
+  ];
+
   return TurnChoreography(
     hasProcess: true,
     steps: wired.steps,
+    stages: stages,
+    isStagedMode: false,
+    awaitingBackgroundTasks: false,
+    isTurnSettled: isTurnSettled,
     foldCount: foldCount,
-    foldedStitches: foldedStitches,
-    foldedItemCount: foldedItemCount,
-    foldedStepCount: foldedStepCount,
+    foldedStitches: collected.stitches,
+    foldedItemCount: collected.foldedItemCount,
+    foldedStepCount: collected.foldedStepCount,
     totalStepCount: totalStepCount,
     showLiveCursor: hasStitchRow && streaming,
     totalDuration: totalDuration,
@@ -904,221 +1169,408 @@ TurnChoreography _compilePureAnswerTurn({
   );
 }
 
-/// 确定哪些尾部项归入过程段、哪些归入最终回答。
-int _resolveProcessBoundary({
-  required List<_RawItem> raw,
-  required int lastToolIdx,
-  required bool streaming,
-}) {
-  final tailStart = lastToolIdx + 1;
-  if (tailStart >= raw.length) return raw.length;
-  final tail = raw.sublist(tailStart);
+class _RawStage {
+  const _RawStage({required this.processItems, this.text});
 
-  if (!streaming) {
-    var boundary = tailStart;
-    while (boundary < raw.length && raw[boundary] is _RawThinking) {
-      boundary++;
-    }
-    return boundary;
-  }
-
-  final firstTextInTail = tail.indexWhere((e) => e is _RawText);
-  if (firstTextInTail < 0) return raw.length;
-  return tailStart + firstTextInTail;
+  final List<_RawItem> processItems;
+  final String? text;
 }
 
-List<ChoreographyRow> _buildFlatSteps({
+class _StageDraft {
+  const _StageDraft({
+    required this.stageIndex,
+    required this.stableId,
+    required this.steps,
+    required this.foldCount,
+    required this.collapseLimit,
+    required this.foldedStitches,
+    required this.foldedItemCount,
+    required this.foldedStepCount,
+    required this.totalStepCount,
+    required this.summaryText,
+    required this.isSettledStage,
+    required this.showLiveCursor,
+    this.duration,
+    this.failureNote,
+    this.text,
+    this.textStreaming = false,
+  });
+
+  final int stageIndex;
+  final String stableId;
+  final List<ChoreographyRow> steps;
+  final int foldCount;
+  final int collapseLimit;
+  final List<TurnStitch> foldedStitches;
+  final int foldedItemCount;
+  final int foldedStepCount;
+  final int totalStepCount;
+  final Duration? duration;
+  final String summaryText;
+  final String? failureNote;
+  final bool isSettledStage;
+  final bool showLiveCursor;
+  final String? text;
+  final bool textStreaming;
+
+  bool get hasStitchRow => steps.isNotEmpty && foldCount > 0;
+  bool get hasText => text != null && text!.trim().isNotEmpty;
+}
+
+/// 按正文（`_RawText`）边界将整轮原始片段切分为若干「前置过程 + 正文」阶段。
+List<_RawStage> _splitRawStages(List<_RawItem> raw) {
+  final stages = <_RawStage>[];
+  var currentProcess = <_RawItem>[];
+  for (final item in raw) {
+    if (item case _RawText(:final text)) {
+      stages.add(_RawStage(processItems: currentProcess, text: text));
+      currentProcess = <_RawItem>[];
+    } else {
+      currentProcess.add(item);
+    }
+  }
+  if (currentProcess.isNotEmpty) {
+    stages.add(_RawStage(processItems: currentProcess));
+  }
+  return stages;
+}
+
+/// 同步构建每段的过程步骤列表与全轮扁平过程列表（含历史正文 `NarrationChoreographyRow`），
+/// 保证同一思考/工具/查阅在分段模式与终态合拢模式间拥有完全一致的 `index`、`stableId` 与 `sectionIndex`。
+({List<ChoreographyRow> globalSteps, List<List<ChoreographyRow>> stageSteps})
+_buildStagedAndGlobalSteps({
   required ChatMessage message,
-  required List<_RawItem> items,
+  required List<_RawStage> rawStages,
   required Map<String, ToolCallRecord> records,
   required Map<String, StreamingToolCall> streamingCalls,
   required bool streaming,
   required bool hasFinalAnswer,
 }) {
-  final rows = <ChoreographyRow>[];
-  final pendingCluster = <InspectClusterItem>[];
+  final globalRows = <ChoreographyRow>[];
+  final stageRowsList = <List<ChoreographyRow>>[];
 
   var thinkingCount = 0;
-  for (final item in items) {
-    if (item is _RawThinking) thinkingCount++;
+  for (final stage in rawStages) {
+    for (final item in stage.processItems) {
+      if (item is _RawThinking) thinkingCount++;
+    }
   }
   final onlyThinking = thinkingCount == 1;
   var thinkOrdinal = 0;
   var narrOrdinal = 0;
   var sectionIndex = -1;
+  var hasEmittedProcess = false;
+  var pendingStageSectionBump = false;
 
   int currentSec() => sectionIndex < 0 ? 0 : sectionIndex;
 
-  void flushCluster() {
-    if (pendingCluster.isEmpty) return;
-    final sec = currentSec();
-    if (pendingCluster.length == 1) {
-      final single = pendingCluster.single;
-      final stitch = stitchKindForTool(single.toolName, record: single.record);
-      rows.add(
-        ToolChoreographyRow(
-          index: rows.length,
-          sectionIndex: sec,
-          stableId: 'tool-${single.toolCallId}',
-          isActive: single.isRunning,
-          folded: false,
-          stitches: [stitch],
-          toolCallId: single.toolCallId,
+  void prepareNonThinkingProcessSection() {
+    if (pendingStageSectionBump && hasEmittedProcess) {
+      sectionIndex++;
+      pendingStageSectionBump = false;
+    } else if (sectionIndex < 0) {
+      sectionIndex = 0;
+    }
+  }
+
+  for (var sIdx = 0; sIdx < rawStages.length; sIdx++) {
+    final stage = rawStages[sIdx];
+    final isLastStage = sIdx == rawStages.length - 1;
+    final stageRows = <ChoreographyRow>[];
+    final pendingCluster = <InspectClusterItem>[];
+
+    void addProcessRow(ChoreographyRow row) {
+      globalRows.add(row);
+      stageRows.add(row);
+      hasEmittedProcess = true;
+    }
+
+    void flushCluster() {
+      if (pendingCluster.isEmpty) return;
+      final sec = currentSec();
+      if (pendingCluster.length == 1) {
+        final single = pendingCluster.single;
+        final stitch = stitchKindForTool(
+          single.toolName,
           record: single.record,
-          streaming: single.streaming,
-          compactWhileRunning: true,
-        ),
-      );
-    } else {
-      final clusterItems = List<InspectClusterItem>.unmodifiable(
-        pendingCluster,
-      );
-      final running = clusterItems.any((it) => it.isRunning);
-      final activeItem = clusterItems.where((it) => it.isRunning).lastOrNull;
-      final started = clusterItems
-          .where(
-            (it) =>
-                it.record == null ||
-                it.record!.status != ToolCallStatus.prepared,
-          )
-          .length
-          .clamp(1, clusterItems.length);
-      rows.add(
-        ClusterChoreographyRow(
-          index: rows.length,
-          sectionIndex: sec,
-          stableId: 'cluster-${clusterItems.first.toolCallId}',
-          isActive: running,
-          folded: false,
-          stitches: [
-            for (final it in clusterItems)
-              stitchKindForTool(it.toolName, record: it.record),
-          ],
-          items: clusterItems,
-          summary: buildClusterSummary(clusterItems),
-          activeCount: started,
-          activeItemLabel: activeItem?.label,
-          lastActiveItemLabel: activeItem?.label ?? clusterItems.last.label,
-        ),
-      );
+        );
+        addProcessRow(
+          ToolChoreographyRow(
+            index: globalRows.length,
+            sectionIndex: sec,
+            stableId: 'tool-${single.toolCallId}',
+            isActive: single.isRunning,
+            folded: false,
+            stitches: [stitch],
+            toolCallId: single.toolCallId,
+            record: single.record,
+            streaming: single.streaming,
+            compactWhileRunning: true,
+          ),
+        );
+      } else {
+        final clusterItems = List<InspectClusterItem>.unmodifiable(
+          pendingCluster,
+        );
+        final running = clusterItems.any((it) => it.isRunning);
+        final activeItem = clusterItems.where((it) => it.isRunning).lastOrNull;
+        final started = clusterItems
+            .where(
+              (it) =>
+                  it.record == null ||
+                  it.record!.status != ToolCallStatus.prepared,
+            )
+            .length
+            .clamp(1, clusterItems.length);
+        addProcessRow(
+          ClusterChoreographyRow(
+            index: globalRows.length,
+            sectionIndex: sec,
+            stableId: 'cluster-${clusterItems.first.toolCallId}',
+            isActive: running,
+            folded: false,
+            stitches: [
+              for (final it in clusterItems)
+                stitchKindForTool(it.toolName, record: it.record),
+            ],
+            items: clusterItems,
+            summary: buildClusterSummary(clusterItems),
+            activeCount: started,
+            activeItemLabel: activeItem?.label,
+            lastActiveItemLabel: activeItem?.label ?? clusterItems.last.label,
+          ),
+        );
+      }
+      pendingCluster.clear();
     }
-    pendingCluster.clear();
-  }
 
-  for (var i = 0; i < items.length; i++) {
-    final item = items[i];
-    final isLastProcessItem = i == items.length - 1 && !hasFinalAnswer;
+    final items = stage.processItems;
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      final isLastProcessItem =
+          isLastStage && i == items.length - 1 && !hasFinalAnswer;
 
-    switch (item) {
-      case _RawThinking():
-        flushCluster();
-        sectionIndex++;
-        final live =
-            streaming &&
-            isLastProcessItem &&
-            item.parts.last.durationMs == null;
-        final duration = _sumThinkingDuration(
-          item.parts,
-          fallbackMs: onlyThinking && !streaming
-              ? message.thinkingDurationMs
-              : null,
-        );
-        final startedAt = item.parts.last.durationMs == null
-            ? item.parts.last.startedAt
-            : null;
-        final slice = _cachedThinkingSlice(item.text);
-        rows.add(
-          ThinkingChoreographyRow(
-            index: rows.length,
-            sectionIndex: currentSec(),
-            stableId: 'think-${message.id}-${thinkOrdinal++}',
-            isActive: live,
-            folded: false,
-            stitches: const [StitchKind.think],
-            reasoning: item.text,
-            heading: slice.heading,
-            body: slice.body,
-            streaming: live,
-            startedAt: startedAt,
-            duration: duration,
-          ),
-        );
-
-      case _RawText():
-        flushCluster();
-        if (sectionIndex < 0) sectionIndex = 0;
-        final live = streaming && isLastProcessItem;
-        rows.add(
-          NarrationChoreographyRow(
-            index: rows.length,
-            sectionIndex: currentSec(),
-            stableId: 'narr-${message.id}-${narrOrdinal++}',
-            isActive: live,
-            folded: false,
-            text: item.text.trim(),
-            streaming: live,
-          ),
-        );
-
-      case _RawTool(:final toolCallId):
-        if (sectionIndex < 0) sectionIndex = 0;
-        final record = records[toolCallId];
-        final streamingCall = streamingCalls[toolCallId];
-        final toolName = record?.toolName ?? streamingCall?.toolName;
-        if (toolName != null &&
-            isClusterableInspectTool(
-              toolName,
-              record: record,
-              streaming: streamingCall,
-            )) {
-          pendingCluster.add(
-            _buildInspectItem(
-              toolCallId: toolCallId,
-              toolName: toolName,
-              record: record,
-              streaming: streamingCall,
-            ),
-          );
-        } else {
+      switch (item) {
+        case _RawThinking():
           flushCluster();
-          final active = record != null
-              ? ToolPresentation.isInFlight(record.status)
-              : (streamingCall?.isActive ?? false);
-          final stitch = toolName == null || toolName.isEmpty
-              ? StitchKind.act
-              : stitchKindForTool(toolName, record: record);
-          rows.add(
-            ToolChoreographyRow(
-              index: rows.length,
+          sectionIndex++;
+          pendingStageSectionBump = false;
+          final live =
+              streaming &&
+              isLastProcessItem &&
+              item.parts.last.durationMs == null;
+          final duration = _sumThinkingDuration(
+            item.parts,
+            fallbackMs: onlyThinking && !streaming
+                ? message.thinkingDurationMs
+                : null,
+          );
+          final startedAt = item.parts.last.durationMs == null
+              ? item.parts.last.startedAt
+              : null;
+          final slice = _cachedThinkingSlice(item.text);
+          addProcessRow(
+            ThinkingChoreographyRow(
+              index: globalRows.length,
               sectionIndex: currentSec(),
-              stableId: 'tool-$toolCallId',
-              isActive: active,
+              stableId: 'think-${message.id}-${thinkOrdinal++}',
+              isActive: live,
               folded: false,
-              stitches: [stitch],
-              toolCallId: toolCallId,
-              record: record,
-              streaming: streamingCall,
+              stitches: const [StitchKind.think],
+              reasoning: item.text,
+              heading: slice.heading,
+              body: slice.body,
+              streaming: live,
+              startedAt: startedAt,
+              duration: duration,
             ),
           );
-        }
 
-      case _RawIncompleteTool(:final part, :final ordinal):
-        flushCluster();
-        if (sectionIndex < 0) sectionIndex = 0;
-        rows.add(
-          IncompleteToolChoreographyRow(
-            index: rows.length,
-            sectionIndex: currentSec(),
-            stableId: 'incomplete-tool-${message.id}-${part.partId ?? ordinal}',
-            folded: false,
-            stitches: [stitchKindForTool(part.toolName, incomplete: part)],
-            part: part,
-          ),
-        );
+        case _RawTool(:final toolCallId):
+          prepareNonThinkingProcessSection();
+          final record = records[toolCallId];
+          final streamingCall = streamingCalls[toolCallId];
+          final toolName = record?.toolName ?? streamingCall?.toolName;
+          if (toolName != null &&
+              isClusterableInspectTool(
+                toolName,
+                record: record,
+                streaming: streamingCall,
+              )) {
+            pendingCluster.add(
+              _buildInspectItem(
+                toolCallId: toolCallId,
+                toolName: toolName,
+                record: record,
+                streaming: streamingCall,
+              ),
+            );
+          } else {
+            flushCluster();
+            final active = record != null
+                ? ToolPresentation.isInFlight(record.status)
+                : (streamingCall?.isActive ?? false);
+            final stitch = toolName == null || toolName.isEmpty
+                ? StitchKind.act
+                : stitchKindForTool(toolName, record: record);
+            addProcessRow(
+              ToolChoreographyRow(
+                index: globalRows.length,
+                sectionIndex: currentSec(),
+                stableId: 'tool-$toolCallId',
+                isActive: active,
+                folded: false,
+                stitches: [stitch],
+                toolCallId: toolCallId,
+                record: record,
+                streaming: streamingCall,
+              ),
+            );
+          }
+
+        case _RawIncompleteTool(:final part, :final ordinal):
+          flushCluster();
+          prepareNonThinkingProcessSection();
+          addProcessRow(
+            IncompleteToolChoreographyRow(
+              index: globalRows.length,
+              sectionIndex: currentSec(),
+              stableId:
+                  'incomplete-tool-${message.id}-${part.partId ?? ordinal}',
+              folded: false,
+              stitches: [stitchKindForTool(part.toolName, incomplete: part)],
+              part: part,
+            ),
+          );
+
+        case _RawText():
+          break;
+      }
+    }
+    flushCluster();
+    stageRowsList.add(stageRows);
+
+    // 非末段的正文属于历史过程正文：编入全轮历史步骤供终态合拢后展开查看，并在下一段产生段间空隙。
+    final stageText = stage.text;
+    if (!isLastStage && stageText != null && stageText.trim().isNotEmpty) {
+      if (sectionIndex < 0) sectionIndex = 0;
+      globalRows.add(
+        NarrationChoreographyRow(
+          index: globalRows.length,
+          sectionIndex: currentSec(),
+          stableId: 'narr-${message.id}-${narrOrdinal++}',
+          isActive: false,
+          folded: false,
+          text: stageText.trim(),
+          streaming: false,
+        ),
+      );
+      if (hasEmittedProcess) {
+        pendingStageSectionBump = true;
+      }
     }
   }
-  flushCluster();
-  return rows;
+
+  return (globalSteps: globalRows, stageSteps: stageRowsList);
+}
+
+({
+  List<TurnStitch> stitches,
+  int foldedItemCount,
+  int foldedStepCount,
+  int totalStepCount,
+})
+_collectFoldedStitches(List<ChoreographyRow> steps, int foldCount) {
+  final foldedStitches = <TurnStitch>[];
+  var foldedItemCount = 0;
+  var foldedStepCount = 0;
+  var totalStepCount = 0;
+  var prevSec = -1;
+
+  for (var i = 0; i < steps.length; i++) {
+    final step = steps[i];
+    totalStepCount += step.stepCount;
+    if (i >= foldCount) continue;
+
+    foldedItemCount++;
+    foldedStepCount += step.stepCount;
+    if (step.stitches.isNotEmpty) {
+      if (prevSec >= 0 && step.sectionIndex != prevSec) {
+        foldedStitches.add(
+          TurnStitch(
+            id: 'gap-${step.stableId}',
+            kind: StitchKind.gap,
+            stepIndex: step.index,
+            indexInStep: 0,
+            sectionIndex: step.sectionIndex,
+          ),
+        );
+      }
+      prevSec = step.sectionIndex;
+      for (var k = 0; k < step.stitches.length; k++) {
+        foldedStitches.add(
+          TurnStitch(
+            id: '${step.stableId}#$k',
+            kind: step.stitches[k],
+            stepIndex: step.index,
+            indexInStep: k,
+            sectionIndex: step.sectionIndex,
+          ),
+        );
+      }
+    }
+  }
+
+  return (
+    stitches: foldedStitches,
+    foldedItemCount: foldedItemCount,
+    foldedStepCount: foldedStepCount,
+    totalStepCount: totalStepCount,
+  );
+}
+
+Duration? _resolveStageDuration({
+  required List<ChoreographyRow> steps,
+  required Map<String, ToolCallRecord> records,
+}) {
+  DateTime? earliest;
+  DateTime? latest;
+  var thinkingMs = 0;
+
+  void recordToolSpan(ToolCallRecord? rec) {
+    if (rec == null) return;
+    final start = rec.startedAt ?? rec.createdAt;
+    if (earliest == null || start.isBefore(earliest!)) earliest = start;
+    final end = rec.finishedAt;
+    if (end != null && (latest == null || end.isAfter(latest!))) latest = end;
+  }
+
+  for (final step in steps) {
+    switch (step) {
+      case ThinkingChoreographyRow(:final duration, :final startedAt):
+        if (duration != null) thinkingMs += duration.inMilliseconds;
+        if (startedAt != null &&
+            (earliest == null || startedAt.isBefore(earliest!))) {
+          earliest = startedAt;
+        }
+      case ClusterChoreographyRow(:final items):
+        for (final item in items) {
+          recordToolSpan(item.record ?? records[item.toolCallId]);
+        }
+      case ToolChoreographyRow(:final toolCallId, :final record):
+        recordToolSpan(record ?? records[toolCallId]);
+      case NarrationChoreographyRow() || IncompleteToolChoreographyRow():
+        break;
+    }
+  }
+
+  var spanMs = 0;
+  if (earliest != null && latest != null && !latest!.isBefore(earliest!)) {
+    spanMs = latest!.difference(earliest!).inMilliseconds;
+  }
+  final bestMs = math.max(spanMs, thinkingMs);
+  if (bestMs >= 100) return Duration(milliseconds: bestMs);
+  return null;
 }
 
 bool _hasCompletedWork(
@@ -1168,6 +1620,39 @@ class _RailNode {
   final bool isStreamingFinal;
   QiaoyueLineTone top = QiaoyueLineTone.none;
   QiaoyueLineTone bottom = QiaoyueLineTone.none;
+}
+
+void _applyRailTones(List<_RailNode> openNodes) {
+  // 对齐原型：相邻展开行之间为丝线，通向活跃结的一段为茜色，待确认结之后止住，末行以下不画线。
+  for (var j = 0; j < openNodes.length; j++) {
+    final node = openNodes[j];
+    node.top = j == 0 ? QiaoyueLineTone.none : QiaoyueLineTone.thread;
+    node.bottom = j == openNodes.length - 1
+        ? QiaoyueLineTone.none
+        : QiaoyueLineTone.thread;
+  }
+  for (var j = 0; j < openNodes.length; j++) {
+    final node = openNodes[j];
+    if (node.active) {
+      if (j > 0) {
+        node.top = QiaoyueLineTone.accent;
+        openNodes[j - 1].bottom = QiaoyueLineTone.accent;
+      }
+    }
+    if (node.confirming) {
+      node.bottom = QiaoyueLineTone.none;
+      if (j + 1 < openNodes.length) {
+        openNodes[j + 1].top = QiaoyueLineTone.none;
+      }
+    }
+    if (node.isErrorCard && j > 0) {
+      node.top = QiaoyueLineTone.dashed;
+      openNodes[j - 1].bottom = QiaoyueLineTone.dashed;
+    }
+    if (node.isStreamingFinal) {
+      node.bottom = QiaoyueLineTone.accent;
+    }
+  }
 }
 
 ({
@@ -1239,36 +1724,7 @@ _wireVisibleRails({
     openNodes.add(_RailNode(active: false));
   }
 
-  // 对齐原型：相邻展开行之间为丝线，通向活跃结的一段为茜色，待确认结之后止住，末行以下不画线。
-  for (var j = 0; j < openNodes.length; j++) {
-    final node = openNodes[j];
-    node.top = j == 0 ? QiaoyueLineTone.none : QiaoyueLineTone.thread;
-    node.bottom = j == openNodes.length - 1
-        ? QiaoyueLineTone.none
-        : QiaoyueLineTone.thread;
-  }
-  for (var j = 0; j < openNodes.length; j++) {
-    final node = openNodes[j];
-    if (node.active) {
-      if (j > 0) {
-        node.top = QiaoyueLineTone.accent;
-        openNodes[j - 1].bottom = QiaoyueLineTone.accent;
-      }
-    }
-    if (node.confirming) {
-      node.bottom = QiaoyueLineTone.none;
-      if (j + 1 < openNodes.length) {
-        openNodes[j + 1].top = QiaoyueLineTone.none;
-      }
-    }
-    if (node.isErrorCard && j > 0) {
-      node.top = QiaoyueLineTone.dashed;
-      openNodes[j - 1].bottom = QiaoyueLineTone.dashed;
-    }
-    if (node.isStreamingFinal) {
-      node.bottom = QiaoyueLineTone.accent;
-    }
-  }
+  _applyRailTones(openNodes);
 
   final updatedSteps = <ChoreographyRow>[
     for (var i = 0; i < steps.length; i++)
@@ -1289,6 +1745,123 @@ _wireVisibleRails({
     finalAnswerTop: finalNode?.top ?? QiaoyueLineTone.thread,
     finalAnswerBottom: finalNode?.bottom ?? QiaoyueLineTone.none,
   );
+}
+
+({List<TurnStage> stages, QiaoyueLineTone headerBottom}) _wireStagedRails({
+  required List<_StageDraft> stageDrafts,
+  required Set<String> expandedStageIds,
+  required bool streaming,
+  required bool awaitingBackgroundTasks,
+  required bool isError,
+  required bool showEndActions,
+}) {
+  final openNodes = <_RailNode>[];
+  final headNode = _RailNode(active: false);
+  openNodes.add(headNode);
+
+  final stitchNodes = <int, _RailNode>{};
+  final stepNodesByStage = <int, Map<int, _RailNode>>{};
+  final textNodes = <int, _RailNode>{};
+
+  for (var sIdx = 0; sIdx < stageDrafts.length; sIdx++) {
+    final draft = stageDrafts[sIdx];
+    final stageExpanded = expandedStageIds.contains(draft.stableId);
+    if (draft.hasStitchRow) {
+      final stitchNode = _RailNode(active: false);
+      stitchNodes[sIdx] = stitchNode;
+      openNodes.add(stitchNode);
+    }
+
+    final stageStepNodes = <int, _RailNode>{};
+    for (var i = 0; i < draft.steps.length; i++) {
+      final folded = i < draft.foldCount;
+      if (folded && !stageExpanded) continue;
+      final row = draft.steps[i];
+      final confirming =
+          row is ToolChoreographyRow && row.isAwaitingConfirmation;
+      final failed =
+          (row is ToolChoreographyRow && row.isFailed) ||
+          (row is IncompleteToolChoreographyRow && row.isInterrupted);
+      final node = _RailNode(
+        active: streaming && row.isActive,
+        confirming: confirming,
+        failed: failed,
+      );
+      stageStepNodes[i] = node;
+      openNodes.add(node);
+    }
+    stepNodesByStage[sIdx] = stageStepNodes;
+
+    if (draft.hasText) {
+      final textNode = _RailNode(
+        active: false,
+        isStreamingFinal: draft.textStreaming,
+      );
+      textNodes[sIdx] = textNode;
+      openNodes.add(textNode);
+    }
+  }
+
+  final lastStreamingText =
+      stageDrafts.isNotEmpty && stageDrafts.last.textStreaming;
+  if (lastStreamingText) {
+    openNodes.add(_RailNode(active: true));
+  } else if (!streaming && awaitingBackgroundTasks) {
+    openNodes.add(_RailNode(active: true));
+  }
+
+  if (isError) {
+    openNodes.add(_RailNode(active: false, isErrorCard: true));
+  }
+
+  if (showEndActions) {
+    openNodes.add(_RailNode(active: false));
+  }
+
+  _applyRailTones(openNodes);
+
+  final stages = <TurnStage>[];
+  for (var sIdx = 0; sIdx < stageDrafts.length; sIdx++) {
+    final draft = stageDrafts[sIdx];
+    final nodes = stepNodesByStage[sIdx] ?? const <int, _RailNode>{};
+    final updatedSteps = <ChoreographyRow>[
+      for (var i = 0; i < draft.steps.length; i++)
+        draft.steps[i].withState(
+          folded: i < draft.foldCount,
+          windowCollapsed:
+              i >= draft.foldCount &&
+              i < draft.collapseLimit &&
+              !draft.steps[i].isActive,
+          topLine: nodes[i]?.top ?? QiaoyueLineTone.thread,
+          bottomLine: nodes[i]?.bottom ?? QiaoyueLineTone.thread,
+        ),
+    ];
+    stages.add(
+      TurnStage(
+        stageIndex: draft.stageIndex,
+        stableId: draft.stableId,
+        steps: updatedSteps,
+        foldCount: draft.foldCount,
+        foldedStitches: draft.foldedStitches,
+        foldedItemCount: draft.foldedItemCount,
+        foldedStepCount: draft.foldedStepCount,
+        totalStepCount: draft.totalStepCount,
+        duration: draft.duration,
+        summaryText: draft.summaryText,
+        failureNote: draft.failureNote,
+        isSettledStage: draft.isSettledStage,
+        showLiveCursor: draft.showLiveCursor,
+        text: draft.text,
+        textStreaming: draft.textStreaming,
+        stitchTopLine: stitchNodes[sIdx]?.top ?? QiaoyueLineTone.none,
+        stitchBottomLine: stitchNodes[sIdx]?.bottom ?? QiaoyueLineTone.none,
+        textTopLine: textNodes[sIdx]?.top ?? QiaoyueLineTone.thread,
+        textBottomLine: textNodes[sIdx]?.bottom ?? QiaoyueLineTone.none,
+      ),
+    );
+  }
+
+  return (stages: stages, headerBottom: headNode.bottom);
 }
 
 InspectClusterItem _buildInspectItem({
