@@ -62,7 +62,7 @@ class ConversationDrawer extends ConsumerStatefulWidget {
   /// 挂载时消费一次首次入场标记，避免依赖页面 setState 切换 [animateIntro]。
   final bool Function()? consumeAnimateIntro;
   final VoidCallback? onNewConversation;
-  final ValueChanged<Conversation>? onOpenConversation;
+  final FutureOr<void> Function(Conversation)? onOpenConversation;
   final void Function(ConversationSearchHit hit, String query)? onOpenSearchHit;
   final ValueChanged<String>? onOpenProject;
   final ValueChanged<String>? onDuplicatedConversation;
@@ -88,6 +88,7 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
   bool _overscrollingRight = false;
   bool _projectTabAnimated = false;
   bool _animateIntro = false;
+  bool _openingConversation = false;
   // 记录本次侧栏打开后用户主动折叠/展开过的分组，手动展开时不叠加首次入场错峰滑入。
   final Set<String> _toggledGroups = <String>{};
 
@@ -202,23 +203,39 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
   }
 
   Future<void> _openConversation(Conversation conversation) async {
-    _close();
-    final open = widget.onOpenConversation;
-    if (open != null) {
-      open(conversation);
+    final active = ref.read(activeConversationProvider);
+    if (active.conversationId == conversation.id &&
+        active.projectId == conversation.projectId) {
+      _close();
       return;
     }
+    if (_openingConversation) return;
+    _openingConversation = true;
     try {
-      await ref
-          .read(chatControllerProvider.notifier)
-          .openConversation(conversation.id);
+      // 先在侧栏静息展开态完成会话切换与新画面首帧绘制，再收起侧栏：
+      // 这样推压层能在收起前冻结单张 GPU 纹理，避免抽屉关闭中途撕裂与重光栅化中文字形导致卡顿。
+      final open = widget.onOpenConversation;
+      if (open != null) {
+        await open(conversation);
+      } else {
+        await ref
+            .read(chatControllerProvider.notifier)
+            .openConversation(conversation.id);
+      }
+      if (!mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      _close();
     } catch (error) {
       if (!mounted) return;
+      _close();
       ScaffoldMessenger.of(context).showSnackBar(
         buildAppSnackBar(
           content: Text(error is Failure ? error.userMessage : '打开会话失败，重试'),
         ),
       );
+    } finally {
+      _openingConversation = false;
     }
   }
 

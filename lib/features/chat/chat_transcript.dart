@@ -1571,12 +1571,12 @@ class _ChatTranscriptState extends State<ChatTranscript>
               pendingJump.messageId);
 
     // 统一 Sliver 虚拟化路径（流式与完成态共用同一稳定 blockId Sliver 树，零销毁重组）：
-    // 仅对活跃流式、近期尾部（末 6 条）、搜索跳转目标及已建立块会话的消息在列表构建期直接拆分
-    // 稳定 Key 的块级 Sliver；远端不可见历史（含巨型回复）保留惰性挂载气泡，确保无论历史包含
-    // 40 条万字长文还是 5000 条消息，会话首屏打开耗时严格保持 O(1)。
+    // 仅对活跃流式、近期尾部（末 2 条）、搜索跳转目标及已建立块会话的消息在列表构建期直接拆分
+    // 稳定 Key 的块级 Sliver；远端不可见历史（含巨型回复）保留惰性挂载气泡，确保切换会话与
+    // 首屏打开耗时严格保持 O(1)。
     final shouldProjectSlivers =
         isLive ||
-        index >= widget.messages.length - 6 ||
+        index >= widget.messages.length - 2 ||
         highlightedKey != null ||
         message.id == pendingJumpVisibleId ||
         _docSessions.containsKey(message.id);

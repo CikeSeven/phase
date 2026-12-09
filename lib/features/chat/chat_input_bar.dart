@@ -54,7 +54,7 @@ class ChatInputBar extends ConsumerStatefulWidget {
 }
 
 class _ChatInputBarState extends ConsumerState<ChatInputBar>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _textPadding = EdgeInsets.fromLTRB(
     AppSpacing.xs,
     AppSpacing.m,
@@ -70,6 +70,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   final _contextUsageKey = GlobalKey();
   late final AnimationController _panelController;
   late final CurvedAnimation _panelAnimation;
+  double _lastKeyboardInset = 0;
   bool _panelOpen = false;
   bool _canSend = false;
   bool _submitting = false;
@@ -81,6 +82,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_onDraftChanged);
     _focusNode.addListener(_onFocusChanged);
     _panelController = AnimationController(
@@ -221,7 +223,23 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   }
 
   @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!mounted) return;
+    final view = View.maybeOf(context);
+    if (view == null) return;
+    final inset = view.viewInsets.bottom;
+    // 用户主动收起软键盘时同步释放输入框焦点，防止后续打开/关闭大图等二级路由时
+    // Flutter FocusScope 还原旧焦点把键盘重新拉起。
+    if (_lastKeyboardInset > 0 && inset == 0 && _focusNode.hasFocus) {
+      _focusNode.unfocus();
+    }
+    _lastKeyboardInset = inset;
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.editingTargetListenable?.removeListener(_onEditingTargetChanged);
     _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();

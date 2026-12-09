@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
@@ -502,10 +503,9 @@ BAD_SYNTAX
           expect(find.textContaining('离屏回收'), findsNothing);
         }
 
-        // Tap the tall diagram's footer bar -> opens fullscreen InteractiveViewer cleanly.
+        // Tap the tall diagram's footer bar -> opens fullscreen PageRoute with InteractiveViewer.
         await tester.tap(find.text('图幅较长已完整缩放 · 点按全屏放大查看细节'));
         await tester.pumpAndSettle();
-        expect(find.byType(Dialog), findsOneWidget);
         expect(find.byType(InteractiveViewer), findsOneWidget);
         await tester.tap(find.byIcon(LucideIcons.zoomIn));
         await tester.pumpAndSettle();
@@ -515,7 +515,7 @@ BAD_SYNTAX
         await tester.pumpAndSettle();
         await tester.tap(find.byIcon(LucideIcons.x));
         await tester.pumpAndSettle();
-        expect(find.byType(Dialog), findsNothing);
+        expect(find.byType(InteractiveViewer), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -557,6 +557,144 @@ BAD_SYNTAX
         await tester.pumpWidget(_wrapSingle(const ChatMarkdown(text: doc)));
         expect(find.byType(Image), findsOneWidget);
         expect(find.text('正在渲染 Mermaid 图表…'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'fullscreen Mermaid and SVG viewers support AppPageTransitionsBuilder exit motion, Android Predictive Back preview, and never reopen soft keyboard on close',
+      (tester) async {
+        const screenSize = Size(390, 844);
+        tester.view.physicalSize = screenSize;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        const mermaidSrc = 'flowchart LR\n  A --> B';
+        MermaidRenderEngine.putCachedForTest(
+          mermaidSrc,
+          Brightness.light,
+          MermaidRenderResult(
+            width: 320,
+            height: 180,
+            pngBytes: base64Decode(_tinyPngBase64),
+          ),
+        );
+
+        final inputFocus = FocusNode();
+        addTearDown(inputFocus.dispose);
+
+        const doc =
+            '''
+```mermaid
+$mermaidSrc
+```
+
+```svg
+<svg viewBox="0 0 80 40" xmlns="http://www.w3.org/2000/svg">
+  <rect width="80" height="40" fill="#4A6B82"/>
+</svg>
+```
+''';
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: Column(
+                children: [
+                  const Expanded(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.all(12),
+                      child: ChatMarkdown(text: doc),
+                    ),
+                  ),
+                  TextField(focusNode: inputFocus),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Focus the chat input field (simulating user tapping input, then dismissing IME while FocusNode still held focus).
+        inputFocus.requestFocus();
+        await tester.pump();
+        expect(inputFocus.hasFocus, isTrue);
+
+        // 1. Open Mermaid fullscreen viewer -> must unfocus TextField immediately and expose Predictive Back.
+        await tester.tap(find.byType(Image).first);
+        await tester.pumpAndSettle();
+        expect(inputFocus.hasFocus, isFalse);
+
+        final mermaidScaffold = find.byType(Scaffold).last;
+        final route =
+            ModalRoute.of(tester.element(mermaidScaffold))! as PageRoute<void>;
+        expect(route.popGestureEnabled, isTrue);
+
+        // Trigger Android Predictive Back gesture preview -> scales & shifts right with locked Y.
+        const codec = StandardMethodCodec();
+        Future<void> sendBack(
+          String method, [
+          Map<String, Object>? args,
+        ]) async {
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'flutter/backgesture',
+            codec.encodeMethodCall(MethodCall(method, args)),
+            (_) {},
+          );
+        }
+
+        await sendBack('startBackGesture', {
+          'touchOffset': <double>[0, 360],
+          'progress': 0.0,
+          'swipeEdge': 0,
+        });
+        await sendBack('updateBackGestureProgress', {
+          'touchOffset': <double>[140, 480],
+          'progress': 0.55,
+          'swipeEdge': 0,
+        });
+        await tester.pump();
+        final draggedRect = tester.getRect(mermaidScaffold);
+        expect(draggedRect.width, lessThan(screenSize.width * 0.96));
+        expect(draggedRect.center.dy, closeTo(screenSize.height / 2, 1.0));
+
+        // Cancel gesture -> restores fullscreen without popping.
+        await sendBack('cancelBackGesture');
+        await tester.pumpAndSettle();
+        expect(find.byType(InteractiveViewer), findsOneWidget);
+
+        // Close via close button -> verify docs/rules/motion.md exit starts immediately (>=40% shift at 20% duration).
+        await tester.tap(find.byIcon(LucideIcons.x));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 52)); // ~20% of 260ms
+        final earlyExitRect = tester.getRect(mermaidScaffold);
+        expect(
+          earlyExitRect.left / screenSize.width,
+          greaterThanOrEqualTo(0.40),
+          reason: '退场动效必须起手即动：前 20% 时长内位移推进 >= 40%',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(InteractiveViewer), findsNothing);
+        // Closing fullscreen viewer must NEVER re-focus the chat TextField / pop keyboard back up!
+        expect(inputFocus.hasFocus, isFalse);
+
+        // 2. Repeat focus + SVG fullscreen open/close check.
+        inputFocus.requestFocus();
+        await tester.pump();
+        expect(inputFocus.hasFocus, isTrue);
+
+        await tester.tap(find.byIcon(LucideIcons.maximize2).last);
+        await tester.pumpAndSettle();
+        expect(inputFocus.hasFocus, isFalse);
+        final svgRoute =
+            ModalRoute.of(tester.element(find.byType(InteractiveViewer)))!
+                as PageRoute<void>;
+        expect(svgRoute.popGestureEnabled, isTrue);
+
+        await tester.tap(find.byIcon(LucideIcons.x));
+        await tester.pumpAndSettle();
+        expect(inputFocus.hasFocus, isFalse);
         expect(tester.takeException(), isNull);
       },
     );

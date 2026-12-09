@@ -275,11 +275,13 @@ class ChatController extends _$ChatController {
   }) async {
     state = state.clearCompleted(conversationId);
     final revision = ++_viewRevision;
-    // 保持同一个历史订阅到切换完成，阅读区首帧可直接复用已解析的分支。
+    // 保持同一个历史订阅到切换完成，阅读区首帧可直接复用已解析的分支；
+    // 并行拉取附件索引以缩短冷切换首帧延迟。
     final history = ref.listen(
       conversationThreadProvider(conversationId).future,
       (_, _) {},
     );
+    final attachmentsFuture = _attachmentIndex(conversationId, const []);
     try {
       final thread = await history.read();
       if (!ref.mounted ||
@@ -298,7 +300,7 @@ class ChatController extends _$ChatController {
           thread.conversation.projectId != expectedProjectId) {
         throw const OperationFailure('此会话不属于当前项目');
       }
-      final attachments = await _attachmentIndex(conversationId, const []);
+      final attachments = await attachmentsFuture;
       if (!ref.mounted ||
           revision != _viewRevision ||
           isCurrent?.call() == false) {

@@ -267,11 +267,14 @@ flowchart LR
           await tester.tap(expandBtn);
           await tester.pumpAndSettle();
 
-          expect(find.byType(Dialog), findsOneWidget);
           expect(find.byType(InteractiveViewer), findsOneWidget);
           expect(find.byIcon(LucideIcons.zoomIn), findsOneWidget);
           expect(find.byIcon(LucideIcons.zoomOut), findsOneWidget);
           expect(find.byIcon(LucideIcons.rotateCcw), findsOneWidget);
+          final viewerRoute =
+              ModalRoute.of(tester.element(find.byType(InteractiveViewer)))!
+                  as PageRoute<void>;
+          expect(viewerRoute.popGestureEnabled, isTrue);
 
           await tester.tap(find.byIcon(LucideIcons.zoomIn));
           await tester.pumpAndSettle();
@@ -279,7 +282,7 @@ flowchart LR
           await tester.pumpAndSettle();
           await tester.tap(find.byIcon(LucideIcons.x));
           await tester.pumpAndSettle();
-          expect(find.byType(Dialog), findsNothing);
+          expect(find.byType(InteractiveViewer), findsNothing);
           expect(tester.takeException(), isNull);
         }
 
@@ -303,7 +306,15 @@ flowchart LR
         '/* stub */',
       );
       expect(workerHtml, contains("default-src 'none'"));
+      expect(workerHtml, contains('width: 960px'));
       expect(workerHtml, contains('htmlLabels: false'));
+      expect(workerHtml, contains('useWidth: 760'));
+      expect(workerHtml, contains('subGraphTitleMargin'));
+      expect(workerHtml, contains('.cluster rect'));
+      expect(
+        workerHtml,
+        contains('mermaid.render(renderId, req.source, work)'),
+      );
       expect(workerHtml, contains('new TextEncoder()'));
       expect(workerHtml, contains('getBBox()'));
       expect(workerHtml, contains('maxPixels = 3000000'));
@@ -365,10 +376,9 @@ flowchart LR
         expect(find.text('图幅较长已完整缩放 · 点按全屏放大查看细节'), findsOneWidget);
         expect(find.text('图幅较宽已完整缩放 · 点按全屏放大查看细节'), findsOneWidget);
 
-        // Tapping the rendered Mermaid bitmap opens native InteractiveViewer fullscreen zoom.
+        // Tapping the rendered Mermaid bitmap opens native InteractiveViewer fullscreen PageRoute.
         await tester.tap(find.byType(Image).first);
         await tester.pumpAndSettle();
-        expect(find.byType(Dialog), findsOneWidget);
         expect(find.byType(InteractiveViewer), findsOneWidget);
         await tester.tap(find.byIcon(LucideIcons.zoomIn));
         await tester.pumpAndSettle();
@@ -376,7 +386,7 @@ flowchart LR
         await tester.pumpAndSettle();
         await tester.tap(find.byIcon(LucideIcons.x));
         await tester.pumpAndSettle();
-        expect(find.byType(Dialog), findsNothing);
+        expect(find.byType(InteractiveViewer), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -522,6 +532,83 @@ series:
       expect(find.text('状态摘要'), findsOneWidget);
       expect(find.textContaining('broken json'), findsOneWidget);
     });
+
+    testWidgets(
+      'metrics widget card fills full card width in symmetric 2-col grid on mobile with accurate trend colors',
+      (tester) async {
+        const yamlMetrics = r'''
+```widget:metrics
+title: 运行时指标
+items:
+  - label: 平均响应
+    value: 182ms
+    delta: -12.4%
+    trend: down
+  - label: 请求成功率
+    value: 99.2%
+    delta: +0.6%
+    trend: up
+  - label: 日活用户
+    value: 12,480
+    delta: +8.1%
+    trend: up
+  - label: 单位成本
+    value: $120
+    delta: 0%
+    trend: flat
+```
+''';
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        for (final brightness in [Brightness.light, Brightness.dark]) {
+          final qy = brightness == Brightness.dark
+              ? QiaoyueColors.dark
+              : QiaoyueColors.light;
+          await tester.pumpWidget(
+            _wrap(
+              const ChatMarkdown(text: yamlMetrics),
+              brightness: brightness,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.text('运行时指标'), findsOneWidget);
+          expect(find.text(r'$120'), findsOneWidget);
+
+          // On 390px mobile width, Row 1 has 2 equal-width tiles spanning 100% of card inner width.
+          final rowFinder = find.ancestor(
+            of: find.text('平均响应'),
+            matching: find.byType(Row),
+          );
+          final rowRect = tester.getRect(rowFinder.first);
+          final leftExpanded = find.ancestor(
+            of: find.text('平均响应'),
+            matching: find.byType(Expanded),
+          );
+          final rightExpanded = find.ancestor(
+            of: find.text('请求成功率'),
+            matching: find.byType(Expanded),
+          );
+          final leftRect = tester.getRect(leftExpanded.first);
+          final rightRect = tester.getRect(rightExpanded.first);
+          expect((leftRect.width - rightRect.width).abs(), lessThan(1.0));
+          expect(
+            (rightRect.right - leftRect.left),
+            closeTo(rowRect.width, 1.0),
+          );
+
+          // Trend colors: down -> err, up -> ready, flat -> ink2.
+          expect(tester.widget<Text>(find.text('-12.4%')).style?.color, qy.err);
+          expect(
+            tester.widget<Text>(find.text('+0.6%')).style?.color,
+            qy.ready,
+          );
+          expect(tester.widget<Text>(find.text('0%')).style?.color, qy.ink2);
+        }
+      },
+    );
   });
 
   group(

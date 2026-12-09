@@ -273,15 +273,33 @@ final class MermaidRenderEngine {
         'primaryTextColor': _hexColor(qy.ink),
         'textColor': _hexColor(qy.ink),
         'titleColor': _hexColor(qy.ink),
-        'primaryBorderColor': _hexColor(qy.line),
-        'nodeBorder': _hexColor(qy.line),
+        'primaryBorderColor': _hexColor(qy.outline),
+        'nodeBorder': _hexColor(qy.outline),
         'lineColor': _hexColor(qy.thread),
-        'secondaryColor': _hexColor(qy.tag),
-        'clusterBkg': _hexColor(qy.tag),
-        'clusterBorder': _hexColor(qy.line),
-        'tertiaryColor': _hexColor(qy.bg),
+        'secondaryColor': _hexColor(qy.bg),
+        'clusterBkg': _hexColor(qy.bg),
+        'clusterBorder': _hexColor(qy.outline),
+        'tertiaryColor': _hexColor(qy.surface),
         'edgeLabelBackground': _hexColor(qy.surface),
+        'sectionBkgColor': _hexColor(qy.bg),
+        'altSectionBkgColor': _hexColor(qy.surface),
+        'sectionBkgColor2': _hexColor(qy.bg),
+        'gridColor': _hexColor(qy.dashed),
+        'taskBkgColor': _hexColor(qy.code),
+        'taskBorderColor': _hexColor(qy.outline),
+        'taskTextColor': _hexColor(qy.ink),
+        'taskTextDarkColor': _hexColor(qy.ink),
+        'taskTextOutsideColor': _hexColor(qy.ink),
+        'taskTextClickableColor': _hexColor(qy.accent),
+        'activeTaskBkgColor': _hexColor(qy.halo),
+        'activeTaskBorderColor': _hexColor(qy.accent),
+        'doneTaskBkgColor': _hexColor(qy.readyBg),
+        'doneTaskBorderColor': _hexColor(qy.ready),
+        'critBkgColor': _hexColor(qy.errBg),
+        'critBorderColor': _hexColor(qy.err),
+        'todayLineColor': _hexColor(qy.accent),
         'fontFamily': 'sans-serif',
+        'fontSize': '14px',
       },
     });
 
@@ -364,8 +382,8 @@ final class MermaidRenderEngine {
 <meta charset="utf-8"/>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none';"/>
 <style>
-  html, body { margin: 0; padding: 0; background: transparent; }
-  #work { position: fixed; left: 0; top: 0; width: 1200px; visibility: hidden; }
+  html, body { margin: 0; padding: 0; width: 960px; min-width: 960px; height: 800px; background: transparent; }
+  #work { position: fixed; left: 0; top: 0; width: 960px; visibility: hidden; }
 </style>
 </head>
 <body>
@@ -388,29 +406,27 @@ final class MermaidRenderEngine {
 
   function expandViewBoxAndSize(svgEl) {
     let minX = 0, minY = 0, w = 0, h = 0;
-    const vb = svgEl.getAttribute('viewBox');
-    if (vb) {
-      const parts = vb.trim().split(/[\\s,]+/).map(Number);
-      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
-        minX = parts[0]; minY = parts[1]; w = parts[2]; h = parts[3];
-      }
-    }
+    const pad = 16;
     try {
       const bb = svgEl.getBBox();
-      if (bb && bb.width > 0 && bb.height > 0) {
-        const pad = 10;
-        if (w <= 0 || h <= 0) {
-          minX = bb.x - pad; minY = bb.y - pad;
-          w = bb.width + pad * 2; h = bb.height + pad * 2;
-        } else {
-          const x0 = Math.min(minX, bb.x - pad);
-          const y0 = Math.min(minY, bb.y - pad);
-          const x1 = Math.max(minX + w, bb.x + bb.width + pad);
-          const y1 = Math.max(minY + h, bb.y + bb.height + pad);
-          minX = x0; minY = y0; w = x1 - x0; h = y1 - y0;
-        }
+      if (bb && isFinite(bb.x) && isFinite(bb.y) && bb.width > 1 && bb.height > 1) {
+        // Fit tightly to actual rendered SVG ink so oversized default viewBoxes
+        // (e.g. Gantt / Sequence / Flowchart outer padding) never leave blank margins.
+        minX = bb.x - pad;
+        minY = bb.y - pad;
+        w = bb.width + pad * 2;
+        h = bb.height + pad * 2;
       }
     } catch (_) {}
+    if (w <= 0 || h <= 0) {
+      const vb = svgEl.getAttribute('viewBox');
+      if (vb) {
+        const parts = vb.trim().split(/[\\s,]+/).map(Number);
+        if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+          minX = parts[0]; minY = parts[1]; w = parts[2]; h = parts[3];
+        }
+      }
+    }
     if (w <= 0 || h <= 0) {
       const rect = svgEl.getBoundingClientRect();
       w = Math.max(120, rect.width || 360);
@@ -474,16 +490,36 @@ final class MermaidRenderEngine {
         securityLevel: 'strict',
         theme: 'base',
         htmlLabels: false,
-        flowchart: { htmlLabels: false, useMaxWidth: false },
+        themeCSS: '.cluster rect { rx: 8px; ry: 8px; stroke-width: 1.25px !important; } .edgeLabel rect { rx: 4px; ry: 4px; } .titleText { font-weight: 600; }',
+        flowchart: {
+          htmlLabels: false,
+          useMaxWidth: false,
+          padding: 18,
+          subGraphTitleMargin: { top: 8, bottom: 12 }
+        },
         class: { htmlLabels: false, useMaxWidth: false },
         state: { htmlLabels: false, useMaxWidth: false },
         sequence: { useMaxWidth: false },
-        gantt: { useMaxWidth: false },
+        gantt: {
+          useMaxWidth: false,
+          useWidth: 760,
+          barHeight: 24,
+          barGap: 6,
+          topPadding: 48,
+          leftPadding: 110,
+          rightPadding: 48,
+          fontSize: 12,
+          sectionFontSize: 12
+        },
+        c4: { useMaxWidth: false, useWidth: 760 },
+        xyChart: { useMaxWidth: false, useWidth: 760 },
+        requirement: { useMaxWidth: false, useWidth: 760 },
+        pie: { useMaxWidth: false, useWidth: 760 },
         er: { useMaxWidth: false },
         themeVariables: req.themeVariables
       });
       const renderId = 'phase_mmd_' + id;
-      const out = await mermaid.render(renderId, req.source);
+      const out = await mermaid.render(renderId, req.source, work);
       work.innerHTML = out.svg;
       await new Promise(function(r) { setTimeout(r, 0); });
       const svgEl = work.querySelector('svg');

@@ -621,7 +621,8 @@ class _RenderPushBackSurface extends RenderProxyBox {
 
   void _invalidateForContentReplacement() {
     _clearSnapshot();
-    _deferSnapshotAtProgress = null;
+    // 侧栏正在收起/滑动中切会话时禁止中途同步重抓全屏 toImageSync 纹理，直接走轻量变换至收起结束。
+    _deferSnapshotAtProgress = _controller._isSettled ? null : -1;
     // 强制先走一帧实时绘制更新子图层内容，避免在子树完成新内容绘制前抓回旧画面。
     final currentChild = child;
     if (currentChild is _RenderPushBackSnapshotChild) {

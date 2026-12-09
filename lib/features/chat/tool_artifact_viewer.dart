@@ -46,14 +46,11 @@ Future<void> showToolArtifact(
     );
   }
   if (attachment.isImage) {
+    FocusManager.instance.primaryFocus?.unfocus();
     final reduced = AppMotion.reduce(context);
     return Navigator.of(context).push<void>(
-      PageRouteBuilder<void>(
-        transitionDuration: reduced ? Duration.zero : AppMotion.pageOpen,
-        reverseTransitionDuration: reduced
-            ? Duration.zero
-            : AppMotion.pageClose,
-        pageBuilder: (context, _, _) {
+      MaterialPageRoute<void>(
+        builder: (context) {
           final qy = context.qy;
           final svg = isSvgMedia(attachment.mimeType, attachment.localPath);
           final image = svg
@@ -112,8 +109,6 @@ Future<void> showToolArtifact(
             ),
           );
         },
-        transitionsBuilder: (_, animation, _, child) =>
-            FadeTransition(opacity: animation, child: child),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -97,62 +98,109 @@ class _MetricsWidgetCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
           ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final item in items)
-                Container(
-                  constraints: const BoxConstraints(minWidth: 112),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: qy.code,
-                    borderRadius: AppRadius.tagAll,
-                    border: Border.all(color: qy.line),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        item['label']?.toString() ?? '',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          height: 16 / 11.5,
-                          color: qy.ink2,
-                        ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (items.isEmpty) return const SizedBox.shrink();
+              final availW = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : 320.0;
+              const spacing = 8.0;
+              final cols = items.length <= 1
+                  ? 1
+                  : availW >= 540
+                  ? math.min(4, items.length)
+                  : availW >= 420
+                  ? math.min(3, items.length)
+                  : 2;
+              final rows = <List<Map<String, dynamic>>>[];
+              for (var i = 0; i < items.length; i += cols) {
+                rows.add(items.sublist(i, math.min(i + cols, items.length)));
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var r = 0; r < rows.length; r++) ...[
+                    if (r > 0) const SizedBox(height: spacing),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var c = 0; c < rows[r].length; c++) ...[
+                            if (c > 0) const SizedBox(width: spacing),
+                            Expanded(child: _buildMetricTile(rows[r][c])),
+                          ],
+                        ],
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        item['value']?.toString() ?? '—',
-                        style: QiaoyueTypography.mono(
-                          fontSize: 16,
-                          height: 22,
-                          fontWeight: FontWeight.w600,
-                          color: qy.ink,
-                        ),
-                      ),
-                      if (item['delta'] != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          item['delta'].toString(),
-                          style: QiaoyueTypography.mono(
-                            fontSize: 11,
-                            height: 15,
-                            color: item['delta'].toString().startsWith('-')
-                                ? qy.err
-                                : qy.ready,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-            ],
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetricTile(Map<String, dynamic> item) {
+    final deltaRaw = item['delta']?.toString();
+    final trend = item['trend']?.toString().trim().toLowerCase();
+    final Color deltaColor;
+    if (trend == 'flat' ||
+        deltaRaw == '0' ||
+        deltaRaw == '0%' ||
+        deltaRaw == '0.0%') {
+      deltaColor = qy.ink2;
+    } else if (trend == 'down' ||
+        (trend == null && (deltaRaw?.startsWith('-') ?? false))) {
+      deltaColor = qy.err;
+    } else {
+      deltaColor = qy.ready;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: qy.code,
+        borderRadius: AppRadius.tagAll,
+        border: Border.all(color: qy.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            item['label']?.toString() ?? '',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, height: 16 / 11.5, color: qy.ink2),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            item['value']?.toString() ?? '—',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: QiaoyueTypography.mono(
+              fontSize: 16,
+              height: 22,
+              fontWeight: FontWeight.w600,
+              color: qy.ink,
+            ),
+          ),
+          if (deltaRaw != null && deltaRaw.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              deltaRaw,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: QiaoyueTypography.mono(
+                fontSize: 11,
+                height: 15,
+                color: deltaColor,
+              ),
+            ),
+          ],
         ],
       ),
     );

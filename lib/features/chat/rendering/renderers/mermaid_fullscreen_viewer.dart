@@ -259,33 +259,35 @@ $scriptTag
 
 /// Opens a fullscreen Qiaoyue zoomable viewer for a Mermaid diagram.
 ///
-/// Prefers native Flutter [InteractiveViewer] over rasterized [MermaidRenderResult.pngBytes]
-/// (matching `SvgBlockRenderer` 120Hz pinch-zoom & pan physics identically), and falls back
-/// to a locked-down modal WebView only when a diagram contains `<foreignObject>` SVG.
+/// Uses [MaterialPageRoute] so entry/exit transitions and Android Predictive Back
+/// gesture previews match the rest of the app via `AppPageTransitionsBuilder`.
+/// Unfocuses any active text field before pushing so closing the viewer never
+/// re-opens the soft keyboard.
 Future<void> showMermaidFullscreenViewer(
   BuildContext context, {
   required DiagramBlockPayload payload,
   MermaidRenderResult? rendered,
 }) {
-  return showDialog<void>(
-    context: context,
-    builder: (_) =>
-        _MermaidFullscreenDialog(payload: payload, rendered: rendered),
+  FocusManager.instance.primaryFocus?.unfocus();
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) =>
+          _MermaidFullscreenPage(payload: payload, rendered: rendered),
+    ),
   );
 }
 
-class _MermaidFullscreenDialog extends StatefulWidget {
-  const _MermaidFullscreenDialog({required this.payload, this.rendered});
+class _MermaidFullscreenPage extends StatefulWidget {
+  const _MermaidFullscreenPage({required this.payload, this.rendered});
 
   final DiagramBlockPayload payload;
   final MermaidRenderResult? rendered;
 
   @override
-  State<_MermaidFullscreenDialog> createState() =>
-      _MermaidFullscreenDialogState();
+  State<_MermaidFullscreenPage> createState() => _MermaidFullscreenPageState();
 }
 
-class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
+class _MermaidFullscreenPageState extends State<_MermaidFullscreenPage> {
   final TransformationController _transform = TransformationController();
   Size _viewportSize = Size.zero;
   Offset? _doubleTapLocal;
@@ -458,9 +460,9 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
 
     final Uint8List? pngBytes = widget.rendered?.pngBytes;
 
-    return Dialog.fullscreen(
+    return Scaffold(
       backgroundColor: qy.bg,
-      child: SafeArea(
+      body: SafeArea(
         child: Column(
           children: [
             Padding(

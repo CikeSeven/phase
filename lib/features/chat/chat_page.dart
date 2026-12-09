@@ -279,7 +279,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           );
       if (mounted &&
           ref.read(activeConversationProvider).conversationId ==
-              conversation.id) {
+              conversation.id &&
+          GoRouterState.of(context).uri.path != '/') {
         context.go('/');
       }
     } catch (error) {
@@ -331,7 +332,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           );
       if (mounted &&
           ref.read(activeConversationProvider).conversationId ==
-              conversation.id) {
+              conversation.id &&
+          GoRouterState.of(context).uri.path != '/') {
         context.go('/');
       }
     } catch (error) {
