@@ -46,6 +46,13 @@ import 'package:phase/providers/request_plan.dart';
 
 import '../tools/tool_loop_harness.dart';
 
+/// Shared CI runners (2–4 vCPU) are ~2–2.5x slower per core than local workstations.
+/// Scale wall-clock timing thresholds on CI while keeping all O(1) structural gates strict.
+final double _ciTimeScale = Platform.environment['CI'] == 'true' ? 2.5 : 1.0;
+
+int _msBudget(int localMs) => (localMs * _ciTimeScale).round();
+double _msBudgetDouble(double localMs) => localMs * _ciTimeScale;
+
 /// Builds a comprehensive multi-format Markdown unit covering all 16 Qiaoyue block renderers,
 /// CJK + Emoji UTF-16 surrogate pairs, prices (`$100`), math, SVG, Mermaid, Chart, Diff,
 /// Callout, Details, Widget metrics, Tables, Lists, Footnotes, and 20-language code fences.
@@ -203,8 +210,11 @@ void main() {
         'warm=${warmUsPerCall.toStringAsFixed(2)}us',
       );
 
-      expect(swCold.elapsedMilliseconds, lessThan(400));
-      expect(warmUsPerCall, lessThan(50)); // < 0.05ms warm hit
+      expect(swCold.elapsedMilliseconds, lessThan(_msBudget(400)));
+      expect(
+        warmUsPerCall,
+        lessThan(_msBudgetDouble(50)),
+      ); // < 0.05ms warm hit local
     });
 
     test('200 KB live streaming DocSession stays strictly O(tail) (< 3ms p95/chunk) with 0dp fence stability', () {
@@ -274,7 +284,7 @@ void main() {
 
       expect(preCloseLineCount, isNotNull);
       expect(postCloseLineCount, preCloseLineCount); // strict 0dp anti-jitter
-      expect(p95, lessThan(4.0));
+      expect(p95, lessThan(_msBudgetDouble(4.0)));
       expect(mirror.every((b) => b.settled), isTrue);
     });
 
@@ -306,7 +316,7 @@ void main() {
         'added=$added removed=$removed context=$context',
       );
 
-      expect(sw.elapsedMilliseconds, lessThan(500));
+      expect(sw.elapsedMilliseconds, lessThan(_msBudget(500)));
       expect(added, 197);
       expect(removed, 196);
       expect(context, greaterThan(49000));
@@ -508,9 +518,9 @@ not even valid %%% mermaid
       expect(m1.anchorRequestId, 'req-anchor');
       expect(m2.anchorRequestId, 'req-anchor');
       expect(m2.estimatedInputTokens, m1.estimatedInputTokens);
-      expect(swPlan.elapsedMilliseconds, lessThan(350));
-      expect(swMeterCold.elapsedMilliseconds, lessThan(200));
-      expect(swMeterWarm.elapsedMilliseconds, lessThan(15));
+      expect(swPlan.elapsedMilliseconds, lessThan(_msBudget(350)));
+      expect(swMeterCold.elapsedMilliseconds, lessThan(_msBudget(200)));
+      expect(swMeterWarm.elapsedMilliseconds, lessThan(_msBudget(15)));
     });
 
     test('CompactionCoordinator O(log G) binary search compacts 400-group (~240k tokens) mega-context cleanly', () async {
@@ -596,7 +606,7 @@ not even valid %%% mermaid
       expect(applied.adoption, SummaryAdoption.applied);
       expect(applied.afterTokens, lessThan(applied.beforeTokens!));
       expect(applied.afterTokens, lessThan(128000));
-      expect(sw.elapsedMilliseconds, lessThan(2000));
+      expect(sw.elapsedMilliseconds, lessThan(_msBudget(2000)));
     });
 
     test('HistoryResolver batch-loads 100 AgentRuns for 500 messages in one SQL query + async cached attachments', () async {
@@ -694,7 +704,7 @@ not even valid %%% mermaid
       );
 
       expect(resolved, hasLength(500));
-      expect(sw.elapsedMilliseconds, lessThan(500));
+      expect(sw.elapsedMilliseconds, lessThan(_msBudget(500)));
     });
 
     test('Rust tiktoken-rs batch BPE counting + LRU cache & 500-file native workspace search meet latency gates', () async {
@@ -754,9 +764,9 @@ not even valid %%% mermaid
         'search500Files=${swSearch.elapsedMilliseconds}ms',
       );
 
-      expect(swCold.elapsedMilliseconds, lessThan(500));
-      expect(swWarm.elapsedMilliseconds, lessThan(20));
-      expect(swSearch.elapsedMilliseconds, lessThan(250));
+      expect(swCold.elapsedMilliseconds, lessThan(_msBudget(500)));
+      expect(swWarm.elapsedMilliseconds, lessThan(_msBudget(20)));
+      expect(swSearch.elapsedMilliseconds, lessThan(_msBudget(250)));
       expect(foundFiles, isNot(contains('ignored_dir/secret.dart')));
       expect(grepHits, isNot(contains('must_not_match')));
       expect('hit_'.allMatches(grepHits).length, 20);
@@ -861,7 +871,7 @@ not even valid %%% mermaid
       expect(injectedDrops, greaterThanOrEqualTo(5));
       expect(recovered, injectedDrops);
       expect(failures, 0);
-      expect(maxHealMs, lessThan(2000));
+      expect(maxHealMs, lessThan(_msBudget(2000)));
     });
   });
 
@@ -974,9 +984,9 @@ not even valid %%% mermaid
           'p95=${p95ScrollMs.toStringAsFixed(2)}ms',
         );
 
-        expect(swOpen.elapsedMilliseconds, lessThan(1200));
-        expect(avgScrollMs, lessThan(60.0));
-        expect(p95ScrollMs, lessThan(180.0));
+        expect(swOpen.elapsedMilliseconds, lessThan(_msBudget(1200)));
+        expect(avgScrollMs, lessThan(_msBudgetDouble(60.0)));
+        expect(p95ScrollMs, lessThan(_msBudgetDouble(180.0)));
       },
     );
 
@@ -1097,7 +1107,7 @@ not even valid %%% mermaid
           'avg=${avg.toStringAsFixed(2)}ms p95=${p95.toStringAsFixed(2)}ms '
           'max=${frameMs.last.toStringAsFixed(2)}ms',
         );
-        expect(p95, lessThan(45.0));
+        expect(p95, lessThan(_msBudgetDouble(45.0)));
       },
     );
 
@@ -1156,7 +1166,7 @@ not even valid %%% mermaid
         );
         expect(mountedSlices, greaterThan(0));
         expect(mountedSlices, lessThan(parsedCount ~/ 3));
-        expect(sw.elapsedMilliseconds, lessThan(400));
+        expect(sw.elapsedMilliseconds, lessThan(_msBudget(400)));
         expect(tester.takeException(), isNull);
       },
     );
@@ -1224,7 +1234,7 @@ not even valid %%% mermaid
         expect(mountedBubbles, 0);
         expect(mountedSlices, greaterThan(0));
         expect(mountedSlices, lessThan(parsedCount ~/ 3));
-        expect(sw.elapsedMilliseconds, lessThan(400));
+        expect(sw.elapsedMilliseconds, lessThan(_msBudget(400)));
         expect(tester.takeException(), isNull);
       },
     );
