@@ -217,7 +217,7 @@ class HistoryResolver {
         );
       }
     }
-    // 同轮图片一起送达；无图手势不替换观察，旧图只保留计量校验所需的引用。
+    // 按阶梯高水位保留近期视觉观察轮次，旧图转入 omittedImages 供占位说明与计量前缀校验。
     return projectVisualToolImages(resolved);
   }
 

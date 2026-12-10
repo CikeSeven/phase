@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:phase/core/error/failure.dart';
+import 'package:phase/core/error/provider_error.dart';
 import 'package:phase/data/models/agent_run.dart';
+import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/tool_call_record.dart';
@@ -59,7 +61,7 @@ Future<ExecutionResult> screenshotResult(
 }
 
 void main() {
-  test('截图保存成可预览产物，图像进入下一轮，连续截图只回填最新图像', () async {
+  test('截图保存成可预览产物，近期窗口内连续截图共同进入下一轮', () async {
     final h = await ToolLoopHarness.create();
     h.onConfirmation = (_) async => ToolDecision.approved;
     final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
@@ -103,10 +105,16 @@ void main() {
         .expand((m) => m.parts)
         .whereType<ResolvedImage>()
         .toList();
-    expect(images, hasLength(1));
-    expect(images.single.attachment.id, records['gestures']!.artifacts.single);
-    expect(images.single.attachment.isImage, isTrue);
-    expect(File(images.single.attachment.localPath).existsSync(), isTrue);
+    expect(images, hasLength(2));
+    expect(images.map((item) => item.attachment.id).toList(), [
+      records['capture']!.artifacts.single,
+      records['gestures']!.artifacts.single,
+    ]);
+    expect(images.every((item) => item.attachment.isImage), isTrue);
+    expect(
+      images.every((item) => File(item.attachment.localPath).existsSync()),
+      isTrue,
+    );
     expect(File('${h.tempDir.path}/native-screen-1.png').existsSync(), isFalse);
     expect(File('${h.tempDir.path}/native-screen-2.png').existsSync(), isFalse);
     expect(driver.deviceTasks, [true]);
@@ -468,5 +476,111 @@ void main() {
     ]) {
       expect(validateGestureActions(value), isNotNull);
     }
+  });
+
+  test('JPEG 截图通过 SOF 尺寸校验并以 image/jpeg 登记；尺寸不符或损坏 JPEG 拒绝', () async {
+    final h = await ToolLoopHarness.create();
+    h.onConfirmation = (_) async => ToolDecision.approved;
+    final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
+    var call = 0;
+    driver.executeHandler = (request, _) async {
+      call++;
+      final bytes = call == 1
+          ? img.encodeJpg(img.Image(width: 7, height: 11), quality: 85)
+          : img.encodeJpg(img.Image(width: 9, height: 11), quality: 85);
+      final source = File('${h.tempDir.path}/native-jpg-$call.jpg');
+      await source.writeAsBytes(bytes);
+      return ExecutionResult(
+        toolCallId: request.toolCallId,
+        status: ExecutionStatus.succeeded,
+        result: {
+          'screenshot': {
+            'screenshotId': 'jpg-$call',
+            'packageName': _package,
+            'imageWidth': 7,
+            'imageHeight': 11,
+            'coordinateSpace': 'image_pixels',
+            'screenBounds': [0, 0, 14, 22],
+            'rotation': 0,
+          },
+        },
+        artifacts: [
+          ExecutionArtifact(
+            uri: source.uri.toString(),
+            name: 'screen.jpg',
+            size: bytes.length,
+            localPath: source.path,
+          ),
+        ],
+      );
+    };
+    h.provider.turns.addAll([
+      toolTurn(callId: 'ok_jpg', toolName: 'capture_screen', arguments: '{}'),
+      toolTurn(callId: 'bad_jpg', toolName: 'capture_screen', arguments: '{}'),
+      textTurn('已校验 JPEG 截图'),
+    ]);
+    await h.controller().send('截取 JPEG 页面');
+    final records = await h.recordsByCall();
+    expect(records['ok_jpg']!.status, ToolCallStatus.succeeded);
+    expect(records['bad_jpg']!.status, ToolCallStatus.failed);
+    expect(records['bad_jpg']!.errorCode, 'screenshotReadFailed');
+    final attachments = await (await h.conversations()).attachmentsFor(
+      h.conversationId()!,
+    );
+    final saved = attachments.singleWhere(
+      (a) => a.id == records['ok_jpg']!.artifacts.single,
+    );
+    expect(saved.mimeType, 'image/jpeg');
+    expect(saved.name, endsWith('.jpg'));
+  });
+
+  test('多轮截图遇 contextLimit/413 时自动降级为仅保留最新 1 轮并重试成功', () async {
+    final h = await ToolLoopHarness.create();
+    h.onConfirmation = (_) async => ToolDecision.approved;
+    final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
+    var index = 0;
+    driver.executeHandler = (request, _) =>
+        screenshotResult(h, request, id: 'screen-${++index}');
+    h.provider.turns.addAll([
+      toolTurn(callId: 'cap_1', toolName: 'capture_screen', arguments: '{}'),
+      toolTurn(callId: 'cap_2', toolName: 'capture_screen', arguments: '{}'),
+      toolTurn(callId: 'cap_3', toolName: 'capture_screen', arguments: '{}'),
+      Stream.value(
+        const ResponseError(
+          error: ProviderError(
+            ProviderErrorCategory.contextLimit,
+            'HTTP 413 payload too large',
+          ),
+        ),
+      ),
+      textTurn('降级后重试成功'),
+    ]);
+    await h.controller().send('连续观察三屏');
+    // 发起 5 次请求：cap_1, cap_2, cap_3, 413 失败（3 张图）, 降级重试（仅留最新 1 张图）。
+    expect(h.provider.requests, hasLength(5));
+    final failedReqImages = h.provider.requests[3].messages
+        .expand((m) => m.parts)
+        .whereType<ResolvedToolResult>()
+        .where((r) => r.images.isNotEmpty)
+        .map((r) => r.callId)
+        .toList();
+    expect(failedReqImages, ['cap_1', 'cap_2', 'cap_3']);
+
+    final retryResults = h.provider.requests[4].messages
+        .expand((m) => m.parts)
+        .whereType<ResolvedToolResult>()
+        .toList();
+    expect(
+      retryResults.where((r) => r.images.isNotEmpty).map((r) => r.callId),
+      ['cap_3'],
+    );
+    expect(
+      retryResults
+          .where((r) => r.omittedImages.isNotEmpty)
+          .map((r) => r.callId),
+      ['cap_1', 'cap_2'],
+    );
+    expect((await h.latestRun()).status, RunStatus.completed);
+    expect((await h.branch()).last.text, '降级后重试成功');
   });
 }

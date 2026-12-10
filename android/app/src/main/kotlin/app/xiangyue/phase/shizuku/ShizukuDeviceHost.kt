@@ -185,7 +185,7 @@ class ShizukuDeviceHost(
             }
         }
         val directory = cacheDirectory(request.runId)
-        val image = File(directory, "${UUID.randomUUID()}.png")
+        val image = File(directory, "${UUID.randomUUID()}.jpg")
         var retained = false
         var dispatched = false
         var remote: IDeviceUserService? = null
@@ -395,7 +395,7 @@ class ShizukuDeviceHost(
             }
         }
         val directory = cacheDirectory(request.runId)
-        val image = File(directory, "main-${UUID.randomUUID()}.png")
+        val image = File(directory, "main-${UUID.randomUUID()}.jpg")
         var retained = false
         var dispatched = false
         var remote: IDeviceUserService? = null
@@ -475,7 +475,7 @@ class ShizukuDeviceHost(
             if (reply.getBoolean("ok") && screenshotId != null && image.length() in 1..(4L * 1024 * 1024)) {
                 artifacts += ExecutionArtifact(
                     image.toURI().toString(),
-                    "screen-$screenshotId.png",
+                    "screen-$screenshotId.jpg",
                     image.length(),
                     localPath = image.path,
                 )
@@ -597,7 +597,7 @@ class ShizukuDeviceHost(
             }
             ExecutionAction.CAPTURE_SCREEN -> {
                 Log.w("ShizukuDeviceHost", "fallback captureScreenDirect backend=$backend")
-                val fallbackFile = File(directory, "main-fallback-${UUID.randomUUID()}.png")
+                val fallbackFile = File(directory, "main-fallback-${UUID.randomUUID()}.jpg")
                 MainScreenHostFallback.captureScreenDirect(
                     context = context,
                     rootBacked = rootBacked,

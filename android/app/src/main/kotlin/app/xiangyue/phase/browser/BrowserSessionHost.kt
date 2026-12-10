@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Handler
@@ -655,6 +656,8 @@ class BrowserSessionHost(
 
             try {
                 val canvas = Canvas(bitmap)
+                // JPEG 无透明通道，绘制前先铺白底避免透明页面背景变黑。
+                canvas.drawColor(Color.WHITE)
                 val scaleX = targetW.toFloat() / viewW.toFloat()
                 val scaleY = targetH.toFloat() / viewH.toFloat()
                 canvas.scale(scaleX, scaleY)
@@ -667,7 +670,7 @@ class BrowserSessionHost(
             val tabInfo = tab.toInfo(session.activeTabId)
             val encoded = withContext(Dispatchers.IO) {
                 try {
-                    writeBoundedPng(bitmap)
+                    writeBoundedJpeg(bitmap)
                 } finally {
                     bitmap.recycle()
                 }
@@ -2139,16 +2142,16 @@ class BrowserSessionHost(
         }
     }
 
-    private data class SavedPng(val file: File, val width: Int, val height: Int)
+    private data class SavedScreenshot(val file: File, val width: Int, val height: Int)
 
-    private fun writeBoundedPng(source: Bitmap): SavedPng? {
+    private fun writeBoundedJpeg(source: Bitmap): SavedScreenshot? {
         val dir = File(context.cacheDir, SCREENSHOT_CACHE_DIR).apply { mkdirs() }
         pruneOldScreenshots(dir)
 
         var current = source
         var ownsCurrent = false
         try {
-            var bytes = encodePng(current)
+            var bytes = encodeJpeg(current)
             if (bytes.size > MAX_SCREENSHOT_BYTES) {
                 val scaledW = (current.width * 0.75f).toInt().coerceAtLeast(1)
                 val scaledH = (current.height * 0.75f).toInt().coerceAtLeast(1)
@@ -2157,14 +2160,14 @@ class BrowserSessionHost(
                     current = resized
                     ownsCurrent = true
                 }
-                bytes = encodePng(current)
+                bytes = encodeJpeg(current)
             }
             if (bytes.size > MAX_SCREENSHOT_BYTES) {
                 return null
             }
-            val out = File(dir, "shot_${UUID.randomUUID()}.png")
+            val out = File(dir, "shot_${UUID.randomUUID()}.jpg")
             out.writeBytes(bytes)
-            return SavedPng(out, current.width, current.height)
+            return SavedScreenshot(out, current.width, current.height)
         } catch (_: Throwable) {
             return null
         } finally {
@@ -2174,9 +2177,9 @@ class BrowserSessionHost(
         }
     }
 
-    private fun encodePng(bitmap: Bitmap): ByteArray {
+    private fun encodeJpeg(bitmap: Bitmap): ByteArray {
         val stream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
         return stream.toByteArray()
     }
 

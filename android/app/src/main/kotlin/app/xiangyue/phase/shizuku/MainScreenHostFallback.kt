@@ -158,7 +158,7 @@ internal object MainScreenHostFallback {
             )
             val rawPng = MainScreenCapture.validateScreencapOutput(capOut)
             runCatching { onScreenCaptured() }
-            val frame = MainScreenCapture.encodePngToFile(
+            val frame = MainScreenCapture.encodeScreenshotToFile(
                 rawPng = rawPng,
                 target = fgBefore,
                 windowId = -1,
@@ -199,7 +199,7 @@ internal object MainScreenHostFallback {
                 listOf(
                     ExecutionArtifact(
                         imageFile.toURI().toString(),
-                        "screen-${frame.id}.png",
+                        "screen-${frame.id}.jpg",
                         size,
                         localPath = imageFile.path,
                     ),

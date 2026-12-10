@@ -13,6 +13,7 @@ import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
 import '../part_assembler.dart';
 import '../sse_transport.dart';
+import '../tool_result_images.dart';
 
 /// 构造 Responses API（POST /responses）请求体。
 ///
@@ -161,12 +162,13 @@ Future<Object> _responsesToolOutput(
   ResolvedToolResult result,
   RequestAttachmentEncoder attachments,
 ) async {
-  if (result.images.isEmpty) return result.content;
+  final content = toolResultTextWithOmittedImages(result);
+  if (result.images.isEmpty) return content;
 
   // Responses 原生支持多模态工具结果；图片与元数据归属同一个 call_id，
   // 不把工具图片拆成额外的 user 消息。
   final output = <Map<String, dynamic>>[
-    {'type': 'input_text', 'text': result.content},
+    {'type': 'input_text', 'text': content},
   ];
   for (final image in result.images) {
     final payload = await attachments.encode(image);

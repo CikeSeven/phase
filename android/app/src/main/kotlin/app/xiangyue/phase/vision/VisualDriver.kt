@@ -135,7 +135,7 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
         val rotation = rotation()
         onBeforeCapture()
         val bitmap = screenshot(id)
-        val file = File(service.cacheDir, "visual-${UUID.randomUUID()}.png")
+        val file = File(service.cacheDir, "visual-${UUID.randomUUID()}.jpg")
         var delivered = false
         var thumbnail: Bitmap? = null
         try {
@@ -146,7 +146,7 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
             } catch (_: Exception) {
                 null
             }
-            // 原始截屏已拿到手，不等数百毫秒的 PNG 磁盘压缩，立刻回调恢复悬浮窗并播放收卷扫线。
+            // 原始截屏已拿到手，不等磁盘压缩，立刻回调恢复悬浮窗并播放收卷扫线。
             onAfterCapture(thumbnail)
             validateTarget(target)
             val (afterId, afterBounds) = window(target)
@@ -160,7 +160,7 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
             withContext(Dispatchers.IO) {
                 val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
                 try {
-                    file.outputStream().use { if (!scaled.compress(Bitmap.CompressFormat.PNG, 100, it)) throw VisualBlocked("screenshotFailed") }
+                    file.outputStream().use { if (!scaled.compress(Bitmap.CompressFormat.JPEG, 85, it)) throw VisualBlocked("screenshotFailed") }
                     if (file.length() > 4 * 1024 * 1024) throw VisualBlocked("screenshotTooLarge")
                 } finally { if (scaled !== bitmap) scaled.recycle() }
             }
@@ -170,7 +170,7 @@ class VisualDriver(private val service: PhaseAccessibilityService) {
             if (id != finalId || bounds != finalBounds || rotation != rotation()) throw VisualBlocked("targetChanged")
             val frame = VisualFrame(UUID.randomUUID().toString(), target, id, bounds.left, bounds.top,
                 bounds.width(), bounds.height(), width, height, rotation, System.currentTimeMillis())
-            val artifact = ExecutionArtifact(file.toURI().toString(), "screen-${frame.id}.png", file.length(), localPath = file.path)
+            val artifact = ExecutionArtifact(file.toURI().toString(), "screen-${frame.id}.jpg", file.length(), localPath = file.path)
             deliveredFile = file
             delivered = true
             return Triple(frame, artifact, thumbnail)

@@ -220,6 +220,41 @@ void main() {
       expect(decoded['artifactId'], outcome.artifacts.single);
     });
 
+    test('screenshot 支持 JPEG 截图并以 image/jpeg 登记产物', () async {
+      final shotFile = File('${tempDir.path}/raw_shot.jpg');
+      final validJpeg = <int>[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9];
+      await shotFile.writeAsBytes(validJpeg);
+
+      final tool = BrowserTool(() => driver, supportsImages: true);
+      driver.nextScreenshot = BrowserResult(
+        ok: true,
+        tab: BrowserTabInfo(
+          tabId: 'tab_1',
+          url: 'https://example.com/jpeg',
+          title: 'JPEG 页',
+          active: true,
+          canGoBack: false,
+          canGoForward: false,
+          loading: false,
+        ),
+        screenshotPath: shotFile.path,
+        screenshotWidth: 784,
+        screenshotHeight: 1568,
+      );
+
+      final outcome = await tool.execute(
+        const {'action': 'screenshot'},
+        makeContext(),
+        RunCancellation(),
+      );
+
+      expect(outcome.ok, isTrue);
+      expect(storage.registeredBytes, hasLength(1));
+      expect(storage.registeredBytes.single.mimeType, 'image/jpeg');
+      expect(storage.registeredBytes.single.name, endsWith('.jpg'));
+      expect(await shotFile.exists(), isFalse);
+    });
+
     test('tabs 与 close 正确回传标签清单与关闭数量', () async {
       final tool = BrowserTool(() => driver);
       driver.nextTabs = BrowserResult(

@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 
 /**
  * Cross-version main-screen capture using `/system/bin/screencap -p` inside the privileged process
- * (with shared PNG decode/crop/scale/encode pipeline for host fallback).
+ * (with shared PNG decode -> crop/scale -> JPEG encode pipeline for host fallback).
  *
  * Works across Android 8–17 without relying on hidden SurfaceControl signatures or Android 14+
  * AccessibilityService screenshot capabilities.
@@ -24,7 +24,8 @@ import kotlin.math.roundToInt
 internal object MainScreenCapture {
     private const val TAG = "MainScreenCapture"
     internal const val MAX_RAW_PNG_BYTES = 32 * 1024 * 1024
-    private const val MAX_OUTPUT_PNG_BYTES = 4 * 1024 * 1024
+    private const val MAX_OUTPUT_IMAGE_BYTES = 4 * 1024 * 1024
+    private const val JPEG_QUALITY = 85
     private const val MAX_EDGE_PX = 1568.0
     private const val CAPTURE_TIMEOUT_MS = 6000L
 
@@ -41,11 +42,11 @@ internal object MainScreenCapture {
         val capStart = SystemClock.uptimeMillis()
         val rawPng = runScreencap(checkpoint)
         val capMs = SystemClock.uptimeMillis() - capStart
-        // 原始帧缓冲区一抓取完立刻通知宿主恢复悬浮窗并播放收卷动效，避免等待后续 PNG 压缩。
+        // 原始帧缓冲区一抓取完立刻通知宿主恢复悬浮窗并播放收卷动效，避免等待后续图像压缩。
         runCatching { onRawCaptured() }
         checkpoint()
         val encStart = SystemClock.uptimeMillis()
-        val (frame, encoded) = encodePng(rawPng, target, windowId, windowBounds, rotation)
+        val (frame, encoded) = encodeJpeg(rawPng, target, windowId, windowBounds, rotation)
         val encMs = SystemClock.uptimeMillis() - encStart
         checkpoint()
         withContext(Dispatchers.IO) {
@@ -58,7 +59,7 @@ internal object MainScreenCapture {
         return frame
     }
 
-    suspend fun encodePngToFile(
+    suspend fun encodeScreenshotToFile(
         rawPng: ByteArray,
         target: String,
         windowId: Int,
@@ -68,7 +69,7 @@ internal object MainScreenCapture {
         checkpoint: suspend () -> Unit,
     ): VisualFrame {
         checkpoint()
-        val (frame, encoded) = encodePng(rawPng, target, windowId, windowBounds, rotation)
+        val (frame, encoded) = encodeJpeg(rawPng, target, windowId, windowBounds, rotation)
         checkpoint()
         withContext(Dispatchers.IO) {
             destination.writeBytes(encoded)
@@ -76,7 +77,7 @@ internal object MainScreenCapture {
         return frame
     }
 
-    private suspend fun encodePng(
+    private suspend fun encodeJpeg(
         rawPng: ByteArray,
         target: String,
         windowId: Int,
@@ -120,16 +121,16 @@ internal object MainScreenCapture {
             } else {
                 Bitmap.createScaledBitmap(source, width, height, true).also { scaled = it }
             }
-            val primary = compressPng(finalBitmap)
-            val encoded = if (primary.size <= MAX_OUTPUT_PNG_BYTES) {
+            val primary = compressJpeg(finalBitmap)
+            val encoded = if (primary.size <= MAX_OUTPUT_IMAGE_BYTES) {
                 primary
             } else {
                 val retryW = (width * 0.75).roundToInt().coerceAtLeast(1)
                 val retryH = (height * 0.75).roundToInt().coerceAtLeast(1)
                 val smaller = Bitmap.createScaledBitmap(finalBitmap, retryW, retryH, true)
                     .also { downscaled = it }
-                val retryBytes = compressPng(smaller)
-                if (retryBytes.size > MAX_OUTPUT_PNG_BYTES) {
+                val retryBytes = compressJpeg(smaller)
+                if (retryBytes.size > MAX_OUTPUT_IMAGE_BYTES) {
                     throw MainScreenBlocked("screenshotTooLarge")
                 }
                 width = retryW
@@ -160,9 +161,9 @@ internal object MainScreenCapture {
         }
     }
 
-    private fun compressPng(bitmap: Bitmap): ByteArray {
+    private fun compressJpeg(bitmap: Bitmap): ByteArray {
         val buffer = ByteArrayOutputStream()
-        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer)) {
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, buffer)) {
             throw MainScreenBlocked("screenshotFailed")
         }
         return buffer.toByteArray().also { bytes ->

@@ -46,7 +46,8 @@ class ShizukuDisplayTool extends Tool {
       '${_root ? '通过 Root 控制本次运行专属的 Android 虚拟屏。' : '控制本次运行专属的 Android 虚拟屏（不操作主屏）。'}'
       '先用 list_apps 查询包名，launch 启动应用；capture 获取截图。'
       'tap/swipe/key/text 引用最新 screenshotId 执行动作并返回操作后截图。'
-      'key 接受标准按键名；text 需先点击输入框聚焦。运行结束或 close 释放屏幕。';
+      'key 接受标准按键名；text 需先点击输入框聚焦。运行结束或 close 释放屏幕。'
+      '历史截图仅保留近期若干轮，较早截图会在后续轮次省略。';
 
   @override
   Map<String, dynamic> get inputSchema => const {

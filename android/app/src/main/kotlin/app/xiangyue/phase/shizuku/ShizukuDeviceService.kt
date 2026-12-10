@@ -639,7 +639,7 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
                     image = captureReader.acquireLatestImage()
                 }
             }
-            // 在耗时的像素拷贝与 PNG 压缩前立刻恢复实时预览 Surface，确保用户预览仅暂停约 1 帧。
+            // 在耗时的像素拷贝与图像压缩前立刻恢复实时预览 Surface，确保用户预览仅暂停约 1 帧。
             restorePreviewNow()
             val bytes = try {
                 if (image.width != WIDTH || image.height != HEIGHT) throw DeviceFault("screenshotFailed")
@@ -668,7 +668,7 @@ class ShizukuDeviceService(private val context: Context) : IDeviceUserService.St
                         bitmap.copyPixelsFromBuffer(pixels)
                     }
                     val buffer = ByteArrayOutputStream(128 * 1024)
-                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer)) throw DeviceFault("screenshotFailed")
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 85, buffer)) throw DeviceFault("screenshotFailed")
                     buffer.toByteArray().also { if (it.size > 4 * 1024 * 1024) throw DeviceFault("screenshotTooLarge") }
                 } finally {
                     bitmap.recycle()

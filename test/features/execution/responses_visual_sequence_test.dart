@@ -191,14 +191,30 @@ void main() {
           imageCalls: ['capture'],
         ),
         (
-          name: '新一轮截图替换旧一轮图片',
+          name: '近期窗口内连续截图共同保留，超过 6 轮按批淘汰并附带省略占位符',
           turns: [
             [_open],
             [_capture],
             [_captureAgain],
           ],
           noImageStatus: null,
-          imageCalls: ['capture_again'],
+          imageCalls: ['capture', 'capture_again'],
+        ),
+        (
+          name: '超过 6 轮视觉观察触发阶梯批量淘汰，仅保留最后 3 轮图片',
+          turns: [
+            [_open],
+            for (var i = 1; i <= 7; i++)
+              [
+                (
+                  id: 'cap_$i',
+                  name: 'capture_screen',
+                  args: <String, dynamic>{},
+                ),
+              ],
+          ],
+          noImageStatus: null,
+          imageCalls: ['cap_5', 'cap_6', 'cap_7'],
         ),
       ];
   for (final scenario in cases) {
@@ -289,6 +305,25 @@ void main() {
         imageOutputs.map((item) => item['call_id']).toList(),
         scenario.imageCalls,
       );
+      if (scenario.turns.length == 8) {
+        final omittedOutputs = input
+            .where(
+              (item) =>
+                  item['type'] == 'function_call_output' &&
+                  item['output'] is String &&
+                  (item['call_id'] as String).startsWith('cap_'),
+            )
+            .toList();
+        expect(omittedOutputs.map((item) => item['call_id']).toList(), [
+          'cap_1',
+          'cap_2',
+          'cap_3',
+          'cap_4',
+        ]);
+        for (final item in omittedOutputs) {
+          expect(item['output'], contains('[历史截图已省略：'));
+        }
+      }
       for (final callId in scenario.imageCalls) {
         final record = records[callId]!;
         final attachment = attachments.singleWhere(

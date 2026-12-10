@@ -28,6 +28,7 @@ import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/dio_failure_mapper.dart';
 import '../../../providers/provider_factory.dart';
+import '../../../providers/tool_result_images.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/task_activity.dart';
@@ -747,6 +748,8 @@ class ModelTurnRunner {
           );
 
       final policy = _retryPolicy;
+      var activeMessages = messages;
+      var degradedVisualImages = false;
       var recoveredContext = false;
       var retries = 0;
       var attemptParentId = parentId;
@@ -771,6 +774,47 @@ class ModelTurnRunner {
           apiKey: credentials.apiKey,
           extraSecrets: credentials.redactionSecrets,
         );
+        // 上游报 413 / 容量超限时，若当前保留了多轮视觉截图，先无损降级为仅留最新 1 轮重试；
+        // 避免先触发耗时的摘要压缩，或在最近工具组不可摘要时直接失败。
+        if (error.category == ProviderErrorCategory.contextLimit &&
+            !degradedVisualImages &&
+            hasReducibleVisualToolImages(request.messages)) {
+          degradedVisualImages = true;
+          activeMessages = projectVisualToolImages(
+            activeMessages,
+            policy: VisualImageRetentionPolicy.minimal,
+          );
+          try {
+            context = await _buildContext(provider, activeMessages, tools);
+          } on OperationFailure {
+            return turn;
+          }
+          if (isCancelled) return turn;
+          if (_steerInterrupted) {
+            _turnFailure = null;
+            return StreamedTurn(
+              messageId: attemptParentId,
+              parts: const [],
+              toolCalls: const [],
+              steered: true,
+            );
+          }
+          request = context.preparedRequest!;
+          _observe(
+            ChatRetryChanged(
+              _run.id,
+              _run.conversationId,
+              ModelRetryState(
+                attempt: retries + 1,
+                maxRetries: policy.maxRetries,
+                delay: Duration.zero,
+                phase: ModelRetryPhase.requesting,
+                message: safeErrorText,
+              ),
+            ),
+          );
+          continue;
+        }
         if (error.category == ProviderErrorCategory.contextLimit &&
             !recoveredContext) {
           recoveredContext = true;
@@ -778,7 +822,7 @@ class ModelTurnRunner {
           try {
             context = await _buildContext(
               provider,
-              messages,
+              activeMessages,
               tools,
               force: true,
             );

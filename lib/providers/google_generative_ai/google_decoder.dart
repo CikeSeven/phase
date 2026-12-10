@@ -173,9 +173,9 @@ Future<List<Map<String, dynamic>>> _googleParts(
           if (message.sameModel && providerData?['thoughtSignature'] is String)
             'thoughtSignature': providerData!['thoughtSignature'],
         });
-      case ResolvedToolResult(:final callId, :final content, :final isError):
+      case ResolvedToolResult(:final callId, :final isError):
         final imageParts = <Map<String, dynamic>>[];
-        final text = StringBuffer(content);
+        final text = StringBuffer(toolResultTextWithOmittedImages(part));
         if (multimodalToolResults) {
           for (final image in part.images) {
             final payload = await attachments.encode(image);

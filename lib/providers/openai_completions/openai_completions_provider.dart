@@ -142,7 +142,7 @@ Future<List<Map<String, dynamic>>> _completionsMessages(
     messages.add({
       'role': 'tool',
       'tool_call_id': result.callId,
-      'content': result.content,
+      'content': toolResultTextWithOmittedImages(result),
     });
   }
   return messages;

@@ -34,8 +34,9 @@ class VisualTool extends Tool {
   @override
   String get description => _capture
       ? '读取当前前台页面截图，返回图片及 packageName、screenshotId、imageWidth/imageHeight、screenBounds、rotation。'
-            '坐标以左上角为 (0,0)，单位为图片像素。'
-      : '对当前前台应用串行执行手势动作组合，返回每步执行结果及操作后的最新前台截图。';
+            '坐标以左上角为 (0,0)，单位为图片像素。历史截图仅保留近期若干轮，较早截图会在后续轮次省略。'
+      : '对当前前台应用串行执行手势动作组合，返回每步执行结果及操作后的最新前台截图。'
+            '历史截图仅保留近期若干轮，跨多屏汇总信息时可边浏览边记录要点。';
 
   @override
   Map<String, dynamic> get inputSchema => {
@@ -148,7 +149,7 @@ class VisualTool extends Tool {
   }
 }
 
-/// Both device backends use the same bounded PNG validation and attachment lifecycle.
+/// Both device backends use the same bounded image validation (JPEG/PNG) and attachment lifecycle.
 Future<ToolOutcome> visualResultOutcome(
   ExecutionResult result,
   ToolContext context,
@@ -184,14 +185,15 @@ Future<ToolOutcome> visualResultOutcome(
       }
       final bytes = await file.readAsBytes();
       final metadata = details['screenshot'] as Map;
-      if (!_matchesScreenshot(bytes, metadata)) {
+      final image = _matchScreenshotImage(bytes, metadata);
+      if (image == null) {
         throw const OperationFailure('截图图像与返回尺寸不一致');
       }
       cancellation.throwIfCancelled();
       final saved = await context.storage.registerBytes(
         conversationId: context.conversationId,
-        name: 'screen-${context.toolCallId}.png',
-        mimeType: 'image/png',
+        name: 'screen-${context.toolCallId}.${image.extension}',
+        mimeType: image.mimeType,
         bytes: bytes,
       );
       ids.add(saved.id);
@@ -309,23 +311,90 @@ Map<String, dynamic> _gestureSchema(String type) {
   };
 }
 
-bool _matchesScreenshot(Uint8List bytes, Map metadata) {
-  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
-  if (bytes.length < 24) return false;
-  for (var index = 0; index < signature.length; index++) {
-    if (bytes[index] != signature[index]) return false;
-  }
-  final header = ByteData.sublistView(bytes);
-  final width = header.getUint32(16);
-  final height = header.getUint32(20);
-  return width > 0 &&
-      height > 0 &&
-      width <= 1568 &&
-      height <= 1568 &&
-      width == metadata['imageWidth'] &&
-      height == metadata['imageHeight'] &&
+typedef _ScreenshotImageInfo = ({
+  String mimeType,
+  String extension,
+  int width,
+  int height,
+});
+
+_ScreenshotImageInfo? _matchScreenshotImage(Uint8List bytes, Map metadata) {
+  final info = _inspectScreenshotImage(bytes);
+  if (info == null) return null;
+  final matches =
+      info.width > 0 &&
+      info.height > 0 &&
+      info.width <= 1568 &&
+      info.height <= 1568 &&
+      info.width == metadata['imageWidth'] &&
+      info.height == metadata['imageHeight'] &&
       metadata['screenshotId'] is String &&
       metadata['coordinateSpace'] == 'image_pixels';
+  return matches ? info : null;
+}
+
+/// 仅解析 PNG IHDR 或 JPEG SOF 帧头，避免为校验尺寸解码整张位图。
+_ScreenshotImageInfo? _inspectScreenshotImage(Uint8List bytes) {
+  const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (bytes.length >= 24) {
+    var isPng = true;
+    for (var i = 0; i < pngSignature.length; i++) {
+      if (bytes[i] != pngSignature[i]) {
+        isPng = false;
+        break;
+      }
+    }
+    if (isPng) {
+      final header = ByteData.sublistView(bytes);
+      return (
+        mimeType: 'image/png',
+        extension: 'png',
+        width: header.getUint32(16),
+        height: header.getUint32(20),
+      );
+    }
+  }
+  if (bytes.length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+    var offset = 2;
+    while (offset < bytes.length) {
+      if (bytes[offset] != 0xFF) return null;
+      while (offset < bytes.length && bytes[offset] == 0xFF) {
+        offset++;
+      }
+      if (offset >= bytes.length) return null;
+      final marker = bytes[offset++];
+      if (marker == 0xD9 || marker == 0xDA) return null;
+      if (marker == 0x01 ||
+          marker == 0xD8 ||
+          (marker >= 0xD0 && marker <= 0xD7)) {
+        continue;
+      }
+      if (offset + 2 > bytes.length) return null;
+      final segmentLength = (bytes[offset] << 8) | bytes[offset + 1];
+      if (segmentLength < 2 || offset + segmentLength > bytes.length) {
+        return null;
+      }
+      final isSof =
+          marker >= 0xC0 &&
+          marker <= 0xCF &&
+          marker != 0xC4 &&
+          marker != 0xC8 &&
+          marker != 0xCC;
+      if (isSof) {
+        if (segmentLength < 7) return null;
+        final height = (bytes[offset + 3] << 8) | bytes[offset + 4];
+        final width = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        return (
+          mimeType: 'image/jpeg',
+          extension: 'jpg',
+          width: width,
+          height: height,
+        );
+      }
+      offset += segmentLength;
+    }
+  }
+  return null;
 }
 
 String visualReason(String reason) => switch (reason) {

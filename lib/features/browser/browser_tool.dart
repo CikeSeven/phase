@@ -91,7 +91,7 @@ class BrowserTool extends Tool {
 
   @override
   List<String> get promptGuidelines => const [
-    '浏览或操作网页时先用 navigate 打开页面，再用 snapshot 读取正文和带 ref 的可见交互元素；需要确认视觉布局时再调用 screenshot。',
+    '浏览或操作网页时先用 navigate 打开页面，再用 snapshot 读取正文和带 ref 的可见交互元素；需要确认视觉布局时再调用 screenshot（历史截图仅保留近期若干轮）。',
     '执行 click / type / select / upload 时优先使用最近一次 snapshot 返回的 ref；页面发生跳转或局部更新后重新调用 snapshot 获取最新 ref。',
     'navigate 支持传入 url，或使用 direction（back/forward/reload）在当前标签页内导航；scroll 支持 direction（down/up/top/bottom）或像素偏移 deltaY。',
     'download 会附带当前会话 Cookie 将文件保存到当前工作区相对路径（默认 downloads/）；upload 可上传工作区相对路径或当前会话附件；仅在常规交互无法提取或操作数据时使用 eval。',
@@ -424,10 +424,11 @@ class BrowserTool extends Tool {
         // 忽略临时文件清理错误。
       }
     }
-    if (!_hasPngSignature(bytes)) {
+    final format = _detectScreenshotFormat(bytes);
+    if (format == null) {
       return const _BrowserActionReport(
         outcome: ToolOutcome.failure(
-          '网页截图格式无效（非 PNG 图片）',
+          '网页截图格式无效（仅支持 JPEG 或 PNG 图片）',
           errorCode: 'screenshotFailed',
         ),
       );
@@ -435,8 +436,8 @@ class BrowserTool extends Tool {
     cancellation.throwIfCancelled();
     final saved = await context.storage.registerBytes(
       conversationId: context.conversationId,
-      name: 'browser-${context.toolCallId}.png',
-      mimeType: 'image/png',
+      name: 'browser-${context.toolCallId}.${format.extension}',
+      mimeType: format.mimeType,
       bytes: bytes,
     );
     final tab = result.tab;
@@ -1142,12 +1143,26 @@ class _BrowserActionReport {
   final bool? navigated;
 }
 
-bool _hasPngSignature(List<int> bytes) {
-  if (bytes.length < _pngSignature.length) return false;
-  for (var i = 0; i < _pngSignature.length; i++) {
-    if (bytes[i] != _pngSignature[i]) return false;
+({String mimeType, String extension})? _detectScreenshotFormat(
+  List<int> bytes,
+) {
+  if (bytes.length >= 3 &&
+      bytes[0] == 0xFF &&
+      bytes[1] == 0xD8 &&
+      bytes[2] == 0xFF) {
+    return (mimeType: 'image/jpeg', extension: 'jpg');
   }
-  return true;
+  if (bytes.length >= _pngSignature.length) {
+    var isPng = true;
+    for (var i = 0; i < _pngSignature.length; i++) {
+      if (bytes[i] != _pngSignature[i]) {
+        isPng = false;
+        break;
+      }
+    }
+    if (isPng) return (mimeType: 'image/png', extension: 'png');
+  }
+  return null;
 }
 
 String _guessMimeType(String fileName) {

@@ -13,6 +13,7 @@ import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
 import '../part_assembler.dart';
 import '../sse_transport.dart';
+import '../tool_result_images.dart';
 
 /// 构造 Anthropic Messages（POST /v1/messages）请求体。
 ///
@@ -250,10 +251,11 @@ Future<Object> _anthropicToolResultContent(
   ResolvedToolResult result,
   RequestAttachmentEncoder attachments,
 ) async {
-  if (result.images.isEmpty) return result.content;
+  final text = toolResultTextWithOmittedImages(result);
+  if (result.images.isEmpty) return text;
   // 图片留在对应的 tool_result 内，不追加独立 user 消息。
   final content = <Map<String, dynamic>>[
-    if (result.content.isNotEmpty) {'type': 'text', 'text': result.content},
+    if (text.isNotEmpty) {'type': 'text', 'text': text},
   ];
   for (final image in result.images) {
     final block = _anthropicAttachmentBlock(await attachments.encode(image));
