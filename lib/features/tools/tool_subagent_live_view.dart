@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -13,6 +12,7 @@ import 'tool_call_display.dart';
 import 'tool_executor.dart';
 import 'tool_presentation.dart';
 import 'tool_subagent_panel.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 子代理运行中实时轨迹面板与嵌入子工具行内确认条。
 ///
@@ -79,10 +79,10 @@ class _SubagentLiveViewState extends State<SubagentLiveView> {
     final isFailed = step.status == ToolCallStatus.failed;
     return SubagentStepRow(
       icon: isRunning
-          ? LucideIcons.loaderCircle
+          ? QiaoyueIcons.running
           : isFailed
-          ? LucideIcons.circleAlert
-          : LucideIcons.circleCheck,
+          ? QiaoyueIcons.error
+          : QiaoyueIcons.success,
       iconColor: isFailed
           ? qy.err
           : isRunning
@@ -326,8 +326,8 @@ class _LiveStepsOverflowBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 2),
-              Icon(
-                expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+              QiaoyueIcon(
+                expanded ? QiaoyueIcons.chevronUp : QiaoyueIcons.chevronDown,
                 size: 13,
                 color: qy.accent,
               ),
@@ -407,7 +407,11 @@ class _SubagentChildConfirmStripState
         children: [
           Row(
             children: [
-              Icon(LucideIcons.hand, size: 14, color: qy.accent),
+              QiaoyueIcon(
+                QiaoyueIcons.awaitConfirm,
+                size: 14,
+                color: qy.accent,
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(

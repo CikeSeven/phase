@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -29,6 +28,7 @@ import 'conversation_groups.dart';
 import 'conversation_search_result_tile.dart';
 import 'conversation_tile.dart';
 import 'sidebar_mode.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月会话侧栏：宽 `min(屏宽 × 88%, 344dp)`、`surface` 底色、右侧 20dp 圆角与 1dp `line` 描边、
 /// 分段切换「聊天 / 项目」、墨色「新会话」、可折叠时间分组列表（置顶 / 今天 / 昨天 / 最近 7 天 / 最近 30 天 / 按月）、
@@ -320,7 +320,10 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
                     widget.onNewConversation?.call();
                   }
                 : _createProject,
-            icon: const Icon(LucideIcons.plus, size: 17),
+            icon: QiaoyueIcon(
+              isChat ? QiaoyueIcons.newChat : QiaoyueIcons.folderPlus,
+              size: 17,
+            ),
             label: AnimatedSwitcher(
               duration: reduced ? Duration.zero : AppMotion.effects,
               child: Text(
@@ -452,8 +455,8 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
                                       IconButton(
                                         tooltip: '关闭侧栏',
                                         onPressed: _close,
-                                        icon: Icon(
-                                          LucideIcons.x,
+                                        icon: QiaoyueIcon(
+                                          QiaoyueIcons.close,
                                           size: 20,
                                           color: qy.ink2,
                                         ),
@@ -564,8 +567,8 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
                                             shape: BoxShape.circle,
                                           ),
                                           alignment: Alignment.center,
-                                          child: Icon(
-                                            LucideIcons.settings,
+                                          child: QiaoyueIcon(
+                                            QiaoyueIcons.settings,
                                             size: 18,
                                             color: qy.ink,
                                           ),
@@ -581,8 +584,8 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
                                             ),
                                           ),
                                         ),
-                                        Icon(
-                                          LucideIcons.chevronRight,
+                                        QiaoyueIcon(
+                                          QiaoyueIcons.chevronRight,
                                           size: 18,
                                           color: qy.ink2,
                                         ),
@@ -991,7 +994,11 @@ class _ProjectTile extends StatelessWidget {
                   borderRadius: AppRadius.innerAll,
                 ),
                 alignment: Alignment.center,
-                child: Icon(LucideIcons.folderKanban, size: 16, color: qy.ink),
+                child: QiaoyueIcon(
+                  QiaoyueIcons.project,
+                  size: 16,
+                  color: qy.ink,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1020,7 +1027,7 @@ class _ProjectTile extends StatelessWidget {
                   ],
                 ),
               ),
-              Icon(LucideIcons.chevronRight, size: 16, color: qy.ink2),
+              QiaoyueIcon(QiaoyueIcons.chevronRight, size: 16, color: qy.ink2),
             ],
           ),
         ),

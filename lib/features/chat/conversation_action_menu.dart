@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_control_style.dart';
@@ -16,6 +15,7 @@ import '../../data/repositories/conversation_repository.dart';
 import 'chat_controller.dart';
 import 'conversation_export.dart';
 import 'conversation_export_sheet.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 供外层行 `onLongPress` 触发懒加载会话操作菜单的轻量句柄。
 class ConversationMenuTrigger {
@@ -125,7 +125,7 @@ class _ConversationActionMenuState
         tooltip: '会话菜单',
         style: menuButtonStyle,
         onPressed: _toggleMenu,
-        icon: const Icon(LucideIcons.ellipsis, size: 16),
+        icon: const QiaoyueIcon(QiaoyueIcons.more, size: 16),
       );
     }
 
@@ -143,38 +143,38 @@ class _ConversationActionMenuState
         if (widget.isRunning)
           AppMenuItemButton(
             key: ValueKey('stop-conversation-${conversation.id}'),
-            leadingIcon: const Icon(LucideIcons.square, size: 16),
+            leadingIcon: const QiaoyueIcon(QiaoyueIcons.stop, size: 16),
             onPressed: () => ref
                 .read(chatControllerProvider.notifier)
                 .stopConversation(conversation.id),
             child: const Text('停止运行'),
           ),
         AppMenuItemButton(
-          leadingIcon: const Icon(LucideIcons.pencil, size: 16),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.textInput, size: 16),
           onPressed: () => _rename(context, ref),
           child: const Text('重命名'),
         ),
         AppMenuItemButton(
           key: ValueKey('duplicate-conversation-${conversation.id}'),
-          leadingIcon: const Icon(LucideIcons.copy, size: 16),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.copy, size: 16),
           onPressed: () => _duplicate(context, ref, conversation.id),
           child: const Text('复制会话'),
         ),
         AppMenuItemButton(
           key: ValueKey('export-conversation-${conversation.id}'),
-          leadingIcon: const Icon(LucideIcons.download, size: 16),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.exportOut, size: 16),
           onPressed: () => _export(context, ref),
           child: const Text('导出会话'),
         ),
         AppMenuItemButton(
           key: ValueKey('tool-records-${conversation.id}'),
-          leadingIcon: const Icon(LucideIcons.history, size: 16),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.history, size: 16),
           onPressed: () =>
               context.push('/conversations/${conversation.id}/tools'),
           child: const Text('执行记录'),
         ),
         AppMenuItemButton(
-          leadingIcon: const Icon(LucideIcons.pin, size: 16),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.pin, size: 16),
           onPressed: () => _runGuarded(context, () async {
             final repository = await ref.read(
               conversationRepositoryProvider.future,
@@ -192,7 +192,7 @@ class _ConversationActionMenuState
             foregroundColor: qy.err,
             iconColor: qy.err,
           ),
-          leadingIcon: const Icon(LucideIcons.trash2, size: 16),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.delete, size: 16),
           onPressed: () => _confirmDelete(context, ref),
           child: const Text('删除'),
         ),
@@ -203,7 +203,7 @@ class _ConversationActionMenuState
         tooltip: '会话菜单',
         style: menuButtonStyle,
         onPressed: _toggleMenu,
-        icon: const Icon(LucideIcons.ellipsis, size: 16),
+        icon: const QiaoyueIcon(QiaoyueIcons.more, size: 16),
       ),
     );
   }

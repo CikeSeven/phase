@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_spacing.dart';
@@ -19,6 +18,7 @@ import '../../data/models/video_generation.dart';
 import '../../data/repositories/media_generation_repository.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
+import '../../core/widgets/icons/icons.dart';
 
 class MediaGenerationSettingsDialog extends ConsumerStatefulWidget {
   const MediaGenerationSettingsDialog({required this.repository, super.key});
@@ -203,7 +203,7 @@ class _MediaGenerationSettingsDialogState
         description: _video
             ? '从服务商列表选择聊天时使用的视频模型。'
             : '选择聊天时使用的图像模型。相月会使用该服务商的图像生成接口。',
-        icon: _video ? LucideIcons.video : LucideIcons.image,
+        icon: _video ? QiaoyueIcons.video : QiaoyueIcons.image,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: AppSpacing.m,

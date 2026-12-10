@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_background.dart';
 import 'package:phase/core/widgets/app_bottom_bar.dart';
@@ -10,6 +8,9 @@ import 'package:phase/core/widgets/app_empty_state.dart';
 import 'package:phase/core/widgets/app_icon_badge.dart';
 import 'package:phase/core/widgets/app_scaffold.dart';
 import 'package:phase/core/widgets/qiaoyue_primitives.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 void main() {
   for (final theme in [AppTheme.light(), AppTheme.dark()]) {
@@ -22,7 +23,7 @@ void main() {
           body: Column(
             children: [
               for (final tone in AppTone.values) ...[
-                AppIconBadge(icon: Symbols.hub, tone: tone),
+                AppIconBadge(icon: QiaoyueIcons.extensions, tone: tone),
                 AppBadge(label: tone.name, tone: tone),
               ],
             ],
@@ -88,7 +89,7 @@ void main() {
                 IconButton(
                   tooltip: '新增服务商',
                   onPressed: () {},
-                  icon: const Icon(Symbols.add),
+                  icon: const QiaoyueIcon(QiaoyueIcons.add),
                 ),
               ],
               body: ListView(
@@ -99,7 +100,7 @@ void main() {
                   QiaoyueGroupedCard(
                     children: [
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.cpu,
+                        icon: QiaoyueIcons.cpu,
                         title: 'example-provider/very-long-model-name-with-reasoning',
                         subtitle: '保存真实配置后才开始使用',
                         onTap: () => tapped++,
@@ -148,7 +149,7 @@ void main() {
         theme: theme,
         home: Scaffold(
           body: AppEmptyState(
-            icon: Symbols.chat_bubble,
+            icon: QiaoyueIcons.conversation,
             title: '开始一段新的对话',
             message: '先添加服务商与真实模型。这里不展示虚构的连接、用量或助手。',
             tone: AppTone.gold,
@@ -260,8 +261,8 @@ void main() {
     );
     await tester.tap(find.text('打开第二页'));
     await tester.pumpAndSettle();
-    expect(find.byIcon(LucideIcons.arrowLeft), findsOneWidget);
-    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    expect(find.byQiaoyueIcon(QiaoyueIcons.back), findsOneWidget);
+    await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.back));
     await tester.pumpAndSettle();
     expect(find.text('主页'), findsOneWidget);
     expect(find.text('可返回的内容'), findsNothing);

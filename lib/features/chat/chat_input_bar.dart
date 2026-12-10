@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -38,6 +37,7 @@ import 'extensions_picker_sheet.dart';
 import 'model_selection.dart';
 import 'permission_mode_menu.dart';
 import 'workspace_picker_sheet.dart';
+import '../../core/widgets/icons/icons.dart';
 
 enum _ComposerAction { camera, gallery, file, workspace, extensions, prompts }
 
@@ -342,7 +342,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         turns: _panelOpen ? 0.125 : 0,
         duration: reducedMotion ? Duration.zero : AppMotion.chevronBounce,
         curve: AppMotion.chevronCurve,
-        child: const Icon(LucideIcons.plus, size: 21),
+        child: const QiaoyueIcon(QiaoyueIcons.add, size: 21),
       ),
     );
     final hasActiveTasks = ref.watch(
@@ -366,10 +366,10 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                     style: TextButton.styleFrom(
                       foregroundColor: selection.hasError ? qy.err : qy.accent,
                     ),
-                    icon: Icon(
+                    icon: QiaoyueIcon(
                       selection.hasError
-                          ? LucideIcons.circleAlert
-                          : LucideIcons.slidersHorizontal,
+                          ? QiaoyueIcons.error
+                          : QiaoyueIcons.modelParams,
                       size: 16,
                     ),
                     label: Text(
@@ -985,7 +985,11 @@ class _ActiveWorkspaceBar extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(10, 7, 6, 7),
                   child: Row(
                     children: [
-                      Icon(LucideIcons.folderOpen, size: 14, color: qy.accent),
+                      QiaoyueIcon(
+                        QiaoyueIcons.workspace,
+                        size: 14,
+                        color: qy.accent,
+                      ),
                       const SizedBox(width: 6),
                       Text(
                         '工作区',
@@ -1022,7 +1026,7 @@ class _ActiveWorkspaceBar extends StatelessWidget {
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               color: qy.ink2,
               onPressed: disabled ? null : onReset,
-              icon: const Icon(LucideIcons.x, size: 14),
+              icon: const QiaoyueIcon(QiaoyueIcons.close, size: 14),
             ),
           ],
         ),
@@ -1104,35 +1108,35 @@ class _ComposerActionPanelContent extends StatelessWidget {
         action: _ComposerAction.camera,
         key: const ValueKey('attach-camera'),
         label: '拍照',
-        icon: LucideIcons.camera,
+        icon: QiaoyueIcons.camera,
         active: false,
       ),
       (
         action: _ComposerAction.gallery,
         key: const ValueKey('attach-gallery'),
         label: '相册',
-        icon: LucideIcons.images,
+        icon: QiaoyueIcons.gallery,
         active: false,
       ),
       (
         action: _ComposerAction.file,
         key: const ValueKey('attach-file'),
         label: '文件',
-        icon: LucideIcons.file,
+        icon: QiaoyueIcons.file,
         active: false,
       ),
       (
         action: _ComposerAction.workspace,
         key: const ValueKey('attach-workspace'),
         label: workspaceLabel == null ? '工作区' : '工作区',
-        icon: LucideIcons.folderOpen,
+        icon: QiaoyueIcons.workspace,
         active: hasCustomWorkspace,
       ),
       (
         action: _ComposerAction.extensions,
         key: const ValueKey('attach-extensions'),
         label: extensionCount > 0 ? '扩展 ($extensionCount)' : '扩展',
-        icon: LucideIcons.blocks,
+        icon: QiaoyueIcons.extensions,
         active: extensionCount > 0,
       ),
       if (promptCount > 0)
@@ -1140,7 +1144,7 @@ class _ComposerActionPanelContent extends StatelessWidget {
           action: _ComposerAction.prompts,
           key: const ValueKey('attach-mcp-prompts'),
           label: '提示词 ($promptCount)',
-          icon: LucideIcons.messageSquareCode,
+          icon: QiaoyueIcons.prompt,
           active: false,
         ),
     ];
@@ -1168,7 +1172,7 @@ class _ComposerActionPanelContent extends StatelessWidget {
                   _ComposerAction action,
                   ValueKey<String> key,
                   String label,
-                  IconData icon,
+                  QiaoyueIconData icon,
                   bool active,
                 })
                 item,
@@ -1191,7 +1195,7 @@ class _ComposerActionPanelContent extends StatelessWidget {
                           clipBehavior: Clip.none,
                           children: [
                             ExcludeSemantics(
-                              child: Icon(
+                              child: QiaoyueIcon(
                                 item.icon,
                                 size: 20,
                                 color: item.active ? qy.accent : qy.ink,

@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/permission_mode.dart';
@@ -17,11 +16,12 @@ import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_output_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 权限模式对应的语义图标：输入栏按钮、浮层菜单与设置项共用同一映射。
-IconData permissionModeIcon(PermissionMode mode) => switch (mode) {
-  PermissionMode.basic => LucideIcons.shieldCheck,
-  PermissionMode.fullAccess => LucideIcons.zap,
+QiaoyueIconData permissionModeIcon(PermissionMode mode) => switch (mode) {
+  PermissionMode.basic => QiaoyueIcons.approve,
+  PermissionMode.fullAccess => QiaoyueIcons.fullAccess,
 };
 
 /// 工具与状态的展示信息：图标、文案、色调。
@@ -48,48 +48,48 @@ class ToolPresentation {
       ? browserActionLabel(action)
       : toolLabel(toolName);
 
-  static IconData icon(String toolName) => switch (toolName) {
-    'read_memory' => LucideIcons.bookmark,
-    'read_history' => LucideIcons.history,
-    'write_memory' => LucideIcons.bookmarkPlus,
-    'wait_for_user' => LucideIcons.hand,
-    'ask_question' => LucideIcons.messageCircleQuestionMark,
-    'system_info' => LucideIcons.clock,
-    'read_file' => LucideIcons.fileText,
-    'grep' || 'find' => LucideIcons.search,
-    'web_search' => LucideIcons.search,
-    'web_fetch' => LucideIcons.globe,
-    'browser' => LucideIcons.compass,
-    'generate_image' => LucideIcons.image,
-    'generate_video' => LucideIcons.video,
-    'shell' || 'android_shell' => LucideIcons.terminal,
-    'task_list' => LucideIcons.listChecks,
-    'task_output' => LucideIcons.logs,
-    'task_stop' => LucideIcons.square,
-    'install_packages' => LucideIcons.download,
-    'read_skill' => LucideIcons.bookOpen,
-    'manage_skill' => LucideIcons.bookMarked,
-    'manage_mcp' => LucideIcons.plug,
-    'mcp_search' => LucideIcons.search,
-    'mcp_call' => LucideIcons.plug,
-    'mcp_resource' => LucideIcons.database,
-    'mcp_prompt' => LucideIcons.messageSquareCode,
-    'delegate_task' => LucideIcons.gitBranch,
-    'write_file' => LucideIcons.save,
-    'edit_file' => LucideIcons.filePen,
-    'list_files' => LucideIcons.folderOpen,
-    'http_request' => LucideIcons.globe,
-    'list_apps' => LucideIcons.layoutGrid,
-    'open_app' => LucideIcons.appWindow,
-    'inspect_ui' => LucideIcons.scanSearch,
-    'click_node' => LucideIcons.mousePointerClick,
-    'scroll' => LucideIcons.chevronsUpDown,
-    'input_text' => LucideIcons.keyboard,
-    'capture_screen' => LucideIcons.scan,
-    'shizuku_display' || 'root_display' => LucideIcons.smartphone,
-    'root_device' => LucideIcons.terminal,
-    'perform_gestures' => LucideIcons.pointer,
-    _ => LucideIcons.wrench,
+  static QiaoyueIconData icon(String toolName) => switch (toolName) {
+    'read_memory' => QiaoyueIcons.memory,
+    'read_history' => QiaoyueIcons.history,
+    'write_memory' => QiaoyueIcons.memoryWrite,
+    'wait_for_user' => QiaoyueIcons.waitForUser,
+    'ask_question' => QiaoyueIcons.askQuestion,
+    'system_info' => QiaoyueIcons.localTime,
+    'read_file' => QiaoyueIcons.fileText,
+    'grep' || 'find' => QiaoyueIcons.grepSearch,
+    'web_search' => QiaoyueIcons.webSearch,
+    'web_fetch' => QiaoyueIcons.webFetch,
+    'browser' => QiaoyueIcons.browser,
+    'generate_image' => QiaoyueIcons.image,
+    'generate_video' => QiaoyueIcons.video,
+    'shell' || 'android_shell' => QiaoyueIcons.terminal,
+    'task_list' => QiaoyueIcons.checklist,
+    'task_output' => QiaoyueIcons.logs,
+    'task_stop' => QiaoyueIcons.stop,
+    'install_packages' => QiaoyueIcons.install,
+    'read_skill' => QiaoyueIcons.skillOpen,
+    'manage_skill' => QiaoyueIcons.skill,
+    'manage_mcp' => QiaoyueIcons.mcp,
+    'mcp_search' => QiaoyueIcons.mcpSearch,
+    'mcp_call' => QiaoyueIcons.mcpCall,
+    'mcp_resource' => QiaoyueIcons.database,
+    'mcp_prompt' => QiaoyueIcons.prompt,
+    'delegate_task' => QiaoyueIcons.subagent,
+    'write_file' => QiaoyueIcons.fileWrite,
+    'edit_file' => QiaoyueIcons.fileEdit,
+    'list_files' => QiaoyueIcons.workspace,
+    'http_request' => QiaoyueIcons.httpRequest,
+    'list_apps' => QiaoyueIcons.listApps,
+    'open_app' => QiaoyueIcons.openApp,
+    'inspect_ui' => QiaoyueIcons.inspectUI,
+    'click_node' => QiaoyueIcons.tap,
+    'scroll' => QiaoyueIcons.scroll,
+    'input_text' => QiaoyueIcons.keyboard,
+    'capture_screen' => QiaoyueIcons.captureScreen,
+    'shizuku_display' || 'root_display' => QiaoyueIcons.virtualDisplay,
+    'root_device' => QiaoyueIcons.root,
+    'perform_gestures' => QiaoyueIcons.gesture,
+    _ => QiaoyueIcons.tool,
   };
 
   static String recordLabel(ToolCallRecord record) {
@@ -197,14 +197,14 @@ class ToolPresentation {
     };
   }
 
-  static IconData statusIcon(ToolCallStatus status) => switch (status) {
-    ToolCallStatus.prepared => LucideIcons.hourglass,
-    ToolCallStatus.awaitingConfirmation => LucideIcons.hand,
-    ToolCallStatus.executing => LucideIcons.loaderCircle,
-    ToolCallStatus.succeeded => LucideIcons.circleCheck,
-    ToolCallStatus.failed => LucideIcons.circleAlert,
-    ToolCallStatus.rejected => LucideIcons.ban,
-    ToolCallStatus.cancelled => LucideIcons.circleX,
+  static QiaoyueIconData statusIcon(ToolCallStatus status) => switch (status) {
+    ToolCallStatus.prepared => QiaoyueIcons.pending,
+    ToolCallStatus.awaitingConfirmation => QiaoyueIcons.awaitConfirm,
+    ToolCallStatus.executing => QiaoyueIcons.running,
+    ToolCallStatus.succeeded => QiaoyueIcons.success,
+    ToolCallStatus.failed => QiaoyueIcons.error,
+    ToolCallStatus.rejected => QiaoyueIcons.rejected,
+    ToolCallStatus.cancelled => QiaoyueIcons.cancelled,
   };
 
   /// 该状态是否仍在进行（用于显示进度动画）。

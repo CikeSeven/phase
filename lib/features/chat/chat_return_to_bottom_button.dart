@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 只在用户朝最新消息滚动时浮现：420ms 回弹弹簧进入、240ms 临界阻尼退出。
 class ChatReturnToBottomButton extends StatefulWidget {
@@ -128,7 +128,7 @@ class _ChatReturnToBottomButtonState extends State<ChatReturnToBottomButton>
               foregroundColor: qy.ink,
               padding: EdgeInsets.zero,
             ),
-            icon: const Icon(LucideIcons.arrowDown, size: 20),
+            icon: const QiaoyueIcon(QiaoyueIcons.toBottom, size: 20),
           ),
         ),
       ),

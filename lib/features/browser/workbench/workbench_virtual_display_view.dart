@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
@@ -18,6 +17,7 @@ import '../../execution/virtual_display_preview_controller.dart';
 import 'workbench_operation_overlay.dart';
 import 'workbench_placeholder_tabs.dart';
 import 'workbench_virtual_display_app_picker.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 供测试或非 Android 平台覆盖原生零拷贝 `Texture` 视口的构建器。
 typedef WorkbenchVirtualDisplayViewportBuilder = Widget Function(
@@ -286,7 +286,7 @@ class _WorkbenchVirtualDisplayViewState
               _TopIconAction(
                 key: const ValueKey('vdisp-switch-app-button'),
                 tooltip: '切换应用',
-                icon: LucideIcons.layoutGrid,
+                icon: QiaoyueIcons.listApps,
                 color: qy.ink,
                 onPressed: snap.busy
                     ? null
@@ -297,7 +297,7 @@ class _WorkbenchVirtualDisplayViewState
               _TopIconAction(
                 key: const ValueKey('vdisp-enter-floating-button'),
                 tooltip: '转为悬浮虚拟屏窗口',
-                icon: LucideIcons.pictureInPicture2,
+                icon: QiaoyueIcons.floatingCard,
                 color: qy.ink,
                 onPressed: snap.busy
                     ? null
@@ -307,7 +307,7 @@ class _WorkbenchVirtualDisplayViewState
               _TopIconAction(
                 key: const ValueKey('vdisp-return-from-floating-top'),
                 tooltip: '收回到工作台',
-                icon: LucideIcons.minimize2,
+                icon: QiaoyueIcons.exitFullscreen,
                 color: qy.accent,
                 onPressed: snap.busy
                     ? null
@@ -376,7 +376,7 @@ class _WorkbenchVirtualDisplayViewState
                   widget.onCollapse();
                   context.push('/settings/execution');
                 },
-                icon: const Icon(LucideIcons.shieldCheck, size: 16),
+                icon: const QiaoyueIcon(QiaoyueIcons.execution, size: 16),
                 label: const Text('前往执行与权限'),
               ),
             ],
@@ -414,7 +414,11 @@ class _WorkbenchVirtualDisplayViewState
                     borderRadius: AppRadius.innerAll,
                   ),
                   alignment: Alignment.center,
-                  child: Icon(LucideIcons.smartphone, size: 18, color: qy.ink),
+                  child: QiaoyueIcon(
+                    QiaoyueIcons.virtualDisplay,
+                    size: 18,
+                    color: qy.ink,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -466,7 +470,7 @@ class _WorkbenchVirtualDisplayViewState
               ),
               child: Row(
                 children: [
-                  Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                  QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -562,7 +566,10 @@ class _WorkbenchVirtualDisplayViewState
                         onPressed: snap.busy
                             ? null
                             : () => unawaited(_handleReturnFromFloating()),
-                        icon: const Icon(LucideIcons.panelRight, size: 16),
+                        icon: const QiaoyueIcon(
+                          QiaoyueIcons.workbench,
+                          size: 16,
+                        ),
                         label: const Text('收回到工作台'),
                       ),
                     ),
@@ -784,7 +791,7 @@ class _WorkbenchVirtualDisplayViewState
             _BarIconButton(
               key: const ValueKey('vdisp-key-back'),
               tooltip: '返回',
-              icon: LucideIcons.arrowLeft,
+              icon: QiaoyueIcons.back,
               color: interactiveEnabled ? qy.ink : qy.disFg,
               onPressed: interactiveEnabled
                   ? () => controller.sendKey('back')
@@ -793,7 +800,7 @@ class _WorkbenchVirtualDisplayViewState
             _BarIconButton(
               key: const ValueKey('vdisp-key-home'),
               tooltip: '主页',
-              icon: LucideIcons.house,
+              icon: QiaoyueIcons.home,
               color: interactiveEnabled ? qy.ink : qy.disFg,
               onPressed: interactiveEnabled
                   ? () => controller.sendKey('home')
@@ -803,7 +810,7 @@ class _WorkbenchVirtualDisplayViewState
               _BarIconButton(
                 key: const ValueKey('vdisp-key-apps'),
                 tooltip: '切换应用',
-                icon: LucideIcons.layoutGrid,
+                icon: QiaoyueIcons.listApps,
                 color: interactiveEnabled ? qy.ink : qy.disFg,
                 onPressed: interactiveEnabled
                     ? () => unawaited(_handlePickAndLaunchApp(snap.packageName))
@@ -816,7 +823,7 @@ class _WorkbenchVirtualDisplayViewState
               onPressed: snap.busy
                   ? null
                   : () => unawaited(_handleEnterFloating()),
-              icon: const Icon(LucideIcons.pictureInPicture2, size: 15),
+              icon: const QiaoyueIcon(QiaoyueIcons.floatingCard, size: 15),
               label: const Text('悬浮窗'),
             ),
             if (!snap.agentControlled) ...[
@@ -824,7 +831,7 @@ class _WorkbenchVirtualDisplayViewState
               _BarIconButton(
                 key: const ValueKey('vdisp-close-interactive'),
                 tooltip: '关闭虚拟屏',
-                icon: LucideIcons.power,
+                icon: QiaoyueIcons.power,
                 color: qy.err,
                 onPressed: snap.busy
                     ? null
@@ -848,7 +855,7 @@ class _TopIconAction extends StatelessWidget {
   });
 
   final String tooltip;
-  final IconData icon;
+  final QiaoyueIconData icon;
   final Color color;
   final VoidCallback? onPressed;
 
@@ -865,7 +872,7 @@ class _TopIconAction extends StatelessWidget {
           child: SizedBox(
             width: 40,
             height: 44,
-            child: Center(child: Icon(icon, size: 19, color: color)),
+            child: Center(child: QiaoyueIcon(icon, size: 19, color: color)),
           ),
         ),
       ),
@@ -883,7 +890,7 @@ class _BarIconButton extends StatelessWidget {
   });
 
   final String tooltip;
-  final IconData icon;
+  final QiaoyueIconData icon;
   final Color color;
   final VoidCallback? onPressed;
 
@@ -900,7 +907,7 @@ class _BarIconButton extends StatelessWidget {
           child: SizedBox(
             width: 38,
             height: 38,
-            child: Center(child: Icon(icon, size: 18, color: color)),
+            child: Center(child: QiaoyueIcon(icon, size: 18, color: color)),
           ),
         ),
       ),

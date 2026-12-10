@@ -1,8 +1,7 @@
-import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/widgets/app_icon_badge.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 格式化用于界面展示的项目路径，严格保证 `/projects/<id>` 及绝对路径在 UI 不可见。
 String formatProjectPath(String path, {String? projectId}) {
@@ -48,79 +47,9 @@ String formatFileSize(int bytes) {
   return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
 }
 
-/// 根据扩展名或目录属性返回合适的文件图标。
-IconData projectFileIcon(String path, {bool isDirectory = false}) {
-  if (isDirectory) return LucideIcons.folder;
-  final ext = p.extension(path).toLowerCase();
-  return switch (ext) {
-    '.dart' ||
-    '.py' ||
-    '.js' ||
-    '.mjs' ||
-    '.cjs' ||
-    '.ts' ||
-    '.mts' ||
-    '.cts' ||
-    '.jsx' ||
-    '.tsx' ||
-    '.html' ||
-    '.htm' ||
-    '.css' ||
-    '.scss' ||
-    '.sass' ||
-    '.less' ||
-    '.json' ||
-    '.yaml' ||
-    '.yml' ||
-    '.sql' ||
-    '.kt' ||
-    '.kts' ||
-    '.java' ||
-    '.c' ||
-    '.cpp' ||
-    '.cc' ||
-    '.cxx' ||
-    '.h' ||
-    '.hpp' ||
-    '.rs' ||
-    '.go' ||
-    '.php' ||
-    '.rb' ||
-    '.xml' ||
-    '.gradle' ||
-    '.lock' => LucideIcons.fileCode,
-    '.sh' || '.bash' || '.zsh' => LucideIcons.fileTerminal,
-    '.toml' || '.ini' || '.conf' || '.config' => LucideIcons.fileSliders,
-    '.csv' || '.tsv' || '.xls' || '.xlsx' => LucideIcons.fileSpreadsheet,
-    '.png' ||
-    '.jpg' ||
-    '.jpeg' ||
-    '.gif' ||
-    '.webp' ||
-    '.svg' ||
-    '.bmp' ||
-    '.ico' => LucideIcons.fileImage,
-    '.mp4' || '.mov' || '.webm' || '.mkv' => LucideIcons.fileVideo,
-    '.mp3' || '.wav' || '.ogg' || '.m4a' => LucideIcons.fileAudio,
-    '.zip' ||
-    '.tar' ||
-    '.gz' ||
-    '.tgz' ||
-    '.7z' ||
-    '.bz2' ||
-    '.xz' ||
-    '.rar' => LucideIcons.fileArchive,
-    '.md' ||
-    '.markdown' ||
-    '.txt' ||
-    '.log' ||
-    '.rst' ||
-    '.doc' ||
-    '.docx' ||
-    '.pdf' => LucideIcons.fileText,
-    _ => LucideIcons.file,
-  };
-}
+/// 按文件名取文件格式图标（完整文件名 → 最长后缀 → 通用文件），目录用文件夹。
+QiaoyueIconData projectFileIcon(String path, {bool isDirectory = false}) =>
+    qiaoyueFileIcon(p.basename(path), isDirectory: isDirectory);
 
 /// 根据文件路径或目录属性返回语义色调。
 AppTone projectFileTone(String path, {bool isDirectory = false}) {
@@ -216,6 +145,29 @@ String projectFileTypeLabel(String path, {bool isDirectory = false}) {
   final ext = p.extension(path).toLowerCase();
   return switch (ext) {
     '.dart' => 'Dart 源码',
+    '.swift' => 'Swift 源码',
+    '.cs' || '.csx' => 'C# 源码',
+    '.m' || '.mm' => 'Objective-C 源码',
+    '.scala' || '.sc' => 'Scala 源码',
+    '.groovy' || '.gvy' => 'Groovy 脚本',
+    '.lua' || '.luau' => 'Lua 脚本',
+    '.pl' || '.pm' => 'Perl 脚本',
+    '.r' || '.rmd' => 'R 脚本',
+    '.jl' => 'Julia 源码',
+    '.zig' => 'Zig 源码',
+    '.nim' || '.nims' => 'Nim 源码',
+    '.hs' || '.lhs' => 'Haskell 源码',
+    '.ex' || '.exs' => 'Elixir 源码',
+    '.erl' || '.hrl' => 'Erlang 源码',
+    '.clj' || '.cljs' || '.cljc' || '.edn' => 'Clojure 源码',
+    '.fs' || '.fsi' || '.fsx' => 'F# 源码',
+    '.ml' || '.mli' => 'OCaml 源码',
+    '.vb' || '.vbs' || '.bas' => 'Visual Basic 源码',
+    '.pas' || '.pp' || '.dpr' => 'Pascal 源码',
+    '.f' || '.f90' || '.f95' || '.for' => 'Fortran 源码',
+    '.cu' || '.cuh' => 'CUDA 源码',
+    '.glsl' || '.vert' || '.frag' || '.comp' || '.hlsl' || '.wgsl' => '着色器',
+    '.s' || '.asm' => '汇编源码',
     '.py' => 'Python 脚本',
     '.js' || '.mjs' || '.cjs' => 'JavaScript 脚本',
     '.ts' || '.mts' || '.cts' => 'TypeScript 源码',

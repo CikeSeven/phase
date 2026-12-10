@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -15,6 +14,7 @@ import '../chat/choreography_primitives.dart';
 import 'shell_command_highlighter.dart';
 import 'tool_call_display.dart';
 import 'tool_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 命令工具（shell / android_shell / root_device）的深色终端展开面板。
 ///
@@ -607,7 +607,7 @@ class _TerminalCopyButton extends StatelessWidget {
           width: 44,
           height: 44,
           child: Center(
-            child: Icon(LucideIcons.copy, size: 14, color: qy.termDim),
+            child: QiaoyueIcon(QiaoyueIcons.copy, size: 14, color: qy.termDim),
           ),
         ),
       ),

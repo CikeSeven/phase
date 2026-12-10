@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
@@ -15,6 +14,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'chat_code_highlighter.dart';
 import 'chat_markdown_scroll_view.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// Qiaoyue code block widget consuming precomputed Rust UTF-16 `Uint32List` highlights
 /// (or highlighting on-demand via Rust `ChatCodeHighlighter`). Preserves line numbers,
@@ -164,8 +164,8 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
     final reduced = AppMotion.reduce(context);
     final showLineNumbers = _lineCount > 1 && !_wrapLines;
 
-    final copyIcon = Icon(
-      _copied ? LucideIcons.check : LucideIcons.copy,
+    final copyIcon = QiaoyueIcon(
+      _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
       key: ValueKey(_copied),
       size: 16,
       color: _copied ? qy.ready : qy.ink2,
@@ -267,8 +267,8 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
                               padding: EdgeInsets.zero,
                             ),
                             onPressed: _previewOpen ? null : _preview,
-                            icon: Icon(
-                              LucideIcons.eye,
+                            icon: QiaoyueIcon(
+                              QiaoyueIcons.preview,
                               size: 16,
                               color: qy.ink2,
                             ),
@@ -282,10 +282,10 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
                           ),
                           onPressed: () =>
                               setState(() => _wrapLines = !_wrapLines),
-                          icon: Icon(
+                          icon: QiaoyueIcon(
                             _wrapLines
-                                ? LucideIcons.alignLeft
-                                : LucideIcons.wrapText,
+                                ? QiaoyueIcons.noWrap
+                                : QiaoyueIcons.wrap,
                             size: 16,
                             color: _wrapLines ? qy.accent : qy.ink2,
                           ),

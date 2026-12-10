@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -15,6 +14,7 @@ import 'tool_executor.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 import 'tool_subagent_live_view.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// `delegate_task` 工具的巧月结构化面板与共享子代理容器原语。
 ///
@@ -262,7 +262,7 @@ class SubagentStepRow extends StatelessWidget {
     super.key,
   });
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final Color iconColor;
   final String label;
   final String detail;
@@ -274,7 +274,7 @@ class SubagentStepRow extends StatelessWidget {
     final qy = context.qy;
     return Row(
       children: [
-        Icon(icon, size: 13, color: iconColor),
+        QiaoyueIcon(icon, size: 13, color: iconColor),
         const SizedBox(width: 6),
         Flexible(
           flex: detail.isEmpty ? 1 : 0,
@@ -485,10 +485,10 @@ class _SubagentCompletedView extends StatelessWidget {
           if (i > 0) const SizedBox(height: 6),
           SubagentStepRow(
             icon: steps[i].isFailed
-                ? LucideIcons.circleAlert
+                ? QiaoyueIcons.error
                 : steps[i].isMuted
-                ? LucideIcons.circleX
-                : LucideIcons.circleCheck,
+                ? QiaoyueIcons.cancelled
+                : QiaoyueIcons.success,
             iconColor: steps[i].isFailed ? qy.err : qy.ink2,
             label: steps[i].label,
             detail: steps[i].detail,
@@ -549,7 +549,11 @@ class _SubagentCompletedView extends StatelessWidget {
                   ),
                   padding: EdgeInsets.zero,
                   visualDensity: VisualDensity.compact,
-                  icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                  icon: QiaoyueIcon(
+                    QiaoyueIcons.copy,
+                    size: 14,
+                    color: qy.ink2,
+                  ),
                   onPressed: () => onCopy!(copyPayload, '复制总结'),
                 ),
             ],
@@ -648,7 +652,11 @@ class _SubagentCompletedView extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(LucideIcons.paperclip, size: 12, color: qy.ink2),
+                      QiaoyueIcon(
+                        QiaoyueIcons.attach,
+                        size: 12,
+                        color: qy.ink2,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         '完整报告已保存为附件',
@@ -718,7 +726,7 @@ class _SubagentErrorBanner extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),
-            child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+            child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
           ),
           const SizedBox(width: 8),
           Expanded(child: previewMode ? text : SelectionArea(child: text)),

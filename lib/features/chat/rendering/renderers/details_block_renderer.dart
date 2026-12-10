@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_motion.dart';
 import '../../../../core/theme/app_radius.dart';
@@ -8,6 +7,7 @@ import '../../../../core/theme/qiaoyue_colors.dart';
 import '../../../../core/widgets/qiaoyue_primitives.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// Qiaoyue collapsible `<details>` / `:::details` container with recursive child blocks
 /// and motion strictly adhering to `docs/rules/motion.md` (immediate-start smooth-stop).
@@ -102,8 +102,8 @@ class _DetailsCardState extends State<_DetailsCard>
                           angle: _controller.value * 1.5707963267948966,
                           child: child,
                         ),
-                        child: Icon(
-                          LucideIcons.chevronRight,
+                        child: QiaoyueIcon(
+                          QiaoyueIcons.chevronRight,
                           size: 16,
                           color: qy.ink2,
                         ),

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -10,6 +9,7 @@ import '../../../core/utils/logger.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 只预览打开时的代码快照，不跟随聊天流刷新或写回消息。
 class HtmlPreviewPage extends StatefulWidget {
@@ -145,7 +145,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(AppSpacing.xl),
               child: QiaoyueStatusBanner(
-                icon: LucideIcons.circleAlert,
+                icon: QiaoyueIcons.error,
                 title: _error!,
                 tone: QiaoyuePillTone.warning,
                 action: widget.code == null

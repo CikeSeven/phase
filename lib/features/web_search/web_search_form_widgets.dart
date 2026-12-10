@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_control_style.dart';
 import '../../core/theme/app_radius.dart';
@@ -10,6 +9,7 @@ import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_badge.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/web_search_settings.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 针对数值参数优化的表单输入控件（巧月上方标签与等宽数字输入）。
 class WebNumberField extends StatelessWidget {
@@ -34,7 +34,7 @@ class WebNumberField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final String? helperText;
   final String? suffixText;
-  final IconData? prefixIcon;
+  final QiaoyueIconData? prefixIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -113,17 +113,17 @@ class WebSearchProviderBadge extends StatelessWidget {
       );
     }
     final icon = switch (kind) {
-      WebSearchProviderKind.duckDuckGo => LucideIcons.globe,
-      WebSearchProviderKind.bing => LucideIcons.globe,
-      WebSearchProviderKind.exa => LucideIcons.sparkles,
-      WebSearchProviderKind.brave => LucideIcons.shield,
-      WebSearchProviderKind.tavily => LucideIcons.compass,
-      WebSearchProviderKind.perplexity => LucideIcons.bot,
-      WebSearchProviderKind.searxng => LucideIcons.server,
-      WebSearchProviderKind.bocha => LucideIcons.sparkles,
-      WebSearchProviderKind.serper => LucideIcons.search,
-      WebSearchProviderKind.jina => LucideIcons.compass,
-      WebSearchProviderKind.deepseek => LucideIcons.search,
+      WebSearchProviderKind.duckDuckGo => QiaoyueIcons.webSearch,
+      WebSearchProviderKind.bing => QiaoyueIcons.webSearch,
+      WebSearchProviderKind.exa => QiaoyueIcons.webSearch,
+      WebSearchProviderKind.brave => QiaoyueIcons.toolRules,
+      WebSearchProviderKind.tavily => QiaoyueIcons.webSearch,
+      WebSearchProviderKind.perplexity => QiaoyueIcons.assistant,
+      WebSearchProviderKind.searxng => QiaoyueIcons.server,
+      WebSearchProviderKind.bocha => QiaoyueIcons.webSearch,
+      WebSearchProviderKind.serper => QiaoyueIcons.webSearch,
+      WebSearchProviderKind.jina => QiaoyueIcons.webSearch,
+      WebSearchProviderKind.deepseek => QiaoyueIcons.webSearch,
     };
     return ExcludeSemantics(
       child: Container(
@@ -134,7 +134,7 @@ class WebSearchProviderBadge extends StatelessWidget {
           color: qy.user,
           borderRadius: AppRadius.innerAll,
         ),
-        child: Icon(icon, size: iconSize, color: qy.ink),
+        child: QiaoyueIcon(icon, size: iconSize, color: qy.ink),
       ),
     );
   }
@@ -206,7 +206,7 @@ class _WebDraftBackGuardState extends State<WebDraftBackGuard> {
         builder: (context) => AppDialog(
           title: '放弃未保存的更改？',
           description: '离开后当前草稿不会保存。',
-          icon: LucideIcons.undo2,
+          icon: QiaoyueIcons.discard,
           tone: AppTone.error,
           content: const SizedBox.shrink(),
           actions: [

@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -12,6 +11,7 @@ import '../workspace/dependency_profiles.dart';
 import 'tool_call_display.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 脱敏 HTTP URL：剥离用户信息、查询参数与片段，避免凭据参数暴露在卡片或确认底板。
 String sanitizeHttpUrlForDisplay(String raw) {
@@ -89,7 +89,7 @@ Widget _builtinErrorBanner(
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+            child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -198,7 +198,7 @@ class ToolInstallPackagesPanel extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(LucideIcons.package, size: 14, color: qy.ink2),
+                    QiaoyueIcon(QiaoyueIcons.package, size: 14, color: qy.ink2),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
@@ -377,7 +377,11 @@ class ToolWebPreviewPanel extends StatelessWidget {
                     )
                   : Row(
                       children: [
-                        Icon(LucideIcons.globe, size: 14, color: qy.ink2),
+                        QiaoyueIcon(
+                          QiaoyueIcons.webFetch,
+                          size: 14,
+                          color: qy.ink2,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -477,7 +481,7 @@ class ToolReadHistoryPanel extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
             child: Row(
               children: [
-                Icon(LucideIcons.history, size: 14, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.history, size: 14, color: qy.ink2),
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
@@ -496,7 +500,11 @@ class ToolReadHistoryPanel extends StatelessWidget {
                 if (onCopy != null && content.isNotEmpty)
                   IconButton(
                     tooltip: '复制历史内容',
-                    icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                    icon: QiaoyueIcon(
+                      QiaoyueIcons.copy,
+                      size: 14,
+                      color: qy.ink2,
+                    ),
                     onPressed: () => onCopy!(content, '复制历史内容'),
                   ),
               ],
@@ -590,7 +598,7 @@ class ToolTaskPanel extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               child: Row(
                 children: [
-                  Icon(LucideIcons.listChecks, size: 14, color: qy.ink2),
+                  QiaoyueIcon(QiaoyueIcons.checklist, size: 14, color: qy.ink2),
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(
@@ -694,10 +702,10 @@ class ToolTaskPanel extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
             child: Row(
               children: [
-                Icon(
+                QiaoyueIcon(
                   record.toolName == 'task_stop'
-                      ? LucideIcons.square
-                      : LucideIcons.logs,
+                      ? QiaoyueIcons.stop
+                      : QiaoyueIcons.logs,
                   size: 14,
                   color: qy.ink2,
                 ),
@@ -722,7 +730,11 @@ class ToolTaskPanel extends StatelessWidget {
                 if (onCopy != null && output.isNotEmpty)
                   IconButton(
                     tooltip: '复制日志',
-                    icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                    icon: QiaoyueIcon(
+                      QiaoyueIcons.copy,
+                      size: 14,
+                      color: qy.ink2,
+                    ),
                     onPressed: () => onCopy!(output, '复制日志'),
                   ),
               ],
@@ -822,7 +834,7 @@ class ToolStructuredInfoPanel extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 36),
             child: Row(
               children: [
-                Icon(
+                QiaoyueIcon(
                   ToolPresentation.icon(record.toolName),
                   size: 14,
                   color: qy.ink2,
@@ -851,7 +863,11 @@ class ToolStructuredInfoPanel extends StatelessWidget {
                       minWidth: 44,
                       minHeight: 44,
                     ),
-                    icon: Icon(LucideIcons.copy, size: 15, color: qy.ink2),
+                    icon: QiaoyueIcon(
+                      QiaoyueIcons.copy,
+                      size: 15,
+                      color: qy.ink2,
+                    ),
                     onPressed: () => onCopy!(
                       display.resolveCopyText() ?? call,
                       display.copyLabel,

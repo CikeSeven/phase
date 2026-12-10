@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -24,6 +23,7 @@ import 'default_permission_mode_sheet.dart';
 import 'generating_send_mode_controller.dart';
 import 'generating_send_mode_sheet.dart';
 import 'input_text_animation_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 设置搜索态的结果区：跨全部设置项与动态配置项检索，支持同义词与茜色高亮。
 ///
@@ -133,7 +133,7 @@ class SettingsSearchResults extends ConsumerWidget {
     final entries = <_SearchEntry>[
       for (final p in providers) ...[
         _SearchEntry(
-          icon: LucideIcons.cloud,
+          icon: QiaoyueIcons.cloud,
           title: 'API Key',
           breadcrumb: '服务商与模型 › ${p.name} › 凭证',
           keywords: [
@@ -151,7 +151,7 @@ class SettingsSearchResults extends ConsumerWidget {
           route: '/settings/providers/${p.id}',
         ),
         _SearchEntry(
-          icon: LucideIcons.cloud,
+          icon: QiaoyueIcons.cloud,
           title: p.name,
           breadcrumb: '服务商与模型 › ${p.models.length} 个模型',
           keywords: [
@@ -175,7 +175,7 @@ class SettingsSearchResults extends ConsumerWidget {
       ],
       for (final m in mcpServers) ...[
         _SearchEntry(
-          icon: LucideIcons.plug,
+          icon: QiaoyueIcons.mcp,
           title: 'Bearer 凭据',
           breadcrumb: 'MCP 服务 › ${m.profile.name} › 连接',
           keywords: [
@@ -191,7 +191,7 @@ class SettingsSearchResults extends ConsumerWidget {
           route: '/settings/extensions/mcp/${m.profile.id}',
         ),
         _SearchEntry(
-          icon: LucideIcons.plug,
+          icon: QiaoyueIcons.mcp,
           title: m.profile.name,
           breadcrumb: '扩展 › MCP 服务',
           keywords: [m.profile.name, 'mcp', '远程工具'],
@@ -201,7 +201,7 @@ class SettingsSearchResults extends ConsumerWidget {
       if (webSearch != null)
         for (final profile in webSearch.profiles)
           _SearchEntry(
-            icon: LucideIcons.globe,
+            icon: QiaoyueIcons.webSearch,
             title: '搜索服务密钥',
             breadcrumb: '网页搜索 › ${profile.name}',
             keywords: [profile.name, '密钥', '凭证', 'key', '搜索', '网页搜索'],
@@ -209,7 +209,7 @@ class SettingsSearchResults extends ConsumerWidget {
           ),
       for (final assistant in assistants)
         _SearchEntry(
-          icon: LucideIcons.bot,
+          icon: QiaoyueIcons.assistant,
           title: assistant.name,
           breadcrumb: '模型与助手 › 助手',
           keywords: [assistant.name, '助手', '提示词'],
@@ -217,7 +217,7 @@ class SettingsSearchResults extends ConsumerWidget {
         ),
       for (final skill in skills)
         _SearchEntry(
-          icon: LucideIcons.bookOpen,
+          icon: QiaoyueIcons.skill,
           title: skill.snapshot.name,
           breadcrumb: '扩展 › Skills',
           keywords: [
@@ -229,14 +229,14 @@ class SettingsSearchResults extends ConsumerWidget {
           route: '/settings/extensions/skills/${skill.id}',
         ),
       const _SearchEntry(
-        icon: LucideIcons.cloud,
+        icon: QiaoyueIcons.cloud,
         title: '服务商与模型',
         breadcrumb: '设置 › 模型与助手',
         keywords: ['服务商', '模型', 'api', 'base url', '密钥'],
         route: '/settings/providers',
       ),
       const _SearchEntry(
-        icon: LucideIcons.route,
+        icon: QiaoyueIcons.route,
         title: '模型路由',
         breadcrumb: '设置 › 模型与助手 · 摘要与标题、子代理',
         keywords: [
@@ -258,21 +258,21 @@ class SettingsSearchResults extends ConsumerWidget {
         route: '/settings/model-routing',
       ),
       const _SearchEntry(
-        icon: LucideIcons.bot,
+        icon: QiaoyueIcons.assistant,
         title: '助手',
         breadcrumb: '设置 › 模型与助手',
         keywords: ['助手', '人设', '系统提示词'],
         route: '/assistants',
       ),
       const _SearchEntry(
-        icon: LucideIcons.image,
+        icon: QiaoyueIcons.image,
         title: '图像与视频',
         breadcrumb: '设置 › 模型与助手',
         keywords: ['图像', '图片', '视频', '生图', '媒体'],
         route: '/settings/extensions',
       ),
       const _SearchEntry(
-        icon: LucideIcons.hand,
+        icon: QiaoyueIcons.execution,
         title: '执行与权限',
         breadcrumb: '设置 › 执行与设备',
         keywords: ['执行', '权限', 'shizuku', '无障碍', 'root', '通知', '任务通知'],
@@ -286,56 +286,56 @@ class SettingsSearchResults extends ConsumerWidget {
         onTap: () => unawaited(showDefaultPermissionModeSheet(context, ref)),
       ),
       const _SearchEntry(
-        icon: LucideIcons.shield,
+        icon: QiaoyueIcons.toolRules,
         title: '工具规则',
         breadcrumb: '设置 › 执行与设备',
         keywords: ['工具规则', '确认', '自动允许', '拒绝', '策略'],
         route: '/settings/execution/tool-rules',
       ),
       const _SearchEntry(
-        icon: LucideIcons.terminal,
+        icon: QiaoyueIcons.terminal,
         title: '环境设置',
         breadcrumb: '设置 › 工作区',
         keywords: ['工作区', '环境', 'ubuntu', 'linux', '沙盒'],
         route: '/settings/workspaces',
       ),
       const _SearchEntry(
-        icon: LucideIcons.package,
+        icon: QiaoyueIcons.package,
         title: '依赖包管理',
         breadcrumb: '设置 › 工作区 › 环境设置',
         keywords: ['依赖', '包', '扩展包', 'python', 'node', 'packages'],
         route: '/settings/workspaces/packages',
       ),
       const _SearchEntry(
-        icon: LucideIcons.plug,
+        icon: QiaoyueIcons.package,
         title: 'MCP 服务',
         breadcrumb: '设置 › 扩展',
         keywords: ['mcp', '扩展', '工具', '服务器'],
         route: '/settings/extensions/mcp',
       ),
       const _SearchEntry(
-        icon: LucideIcons.bookOpen,
+        icon: QiaoyueIcons.skill,
         title: 'Skills',
         breadcrumb: '设置 › 扩展',
         keywords: ['skills', '技能', '导入'],
         route: '/settings/extensions/skills',
       ),
       const _SearchEntry(
-        icon: LucideIcons.globe,
+        icon: QiaoyueIcons.webSearch,
         title: '网页搜索',
         breadcrumb: '设置 › 扩展',
         keywords: ['网页搜索', '联网', '搜索引擎', '返回来源数'],
         route: '/settings/web-search',
       ),
       const _SearchEntry(
-        icon: LucideIcons.bookmark,
+        icon: QiaoyueIcons.memory,
         title: '长期记忆',
         breadcrumb: '设置 › 记忆',
         keywords: ['记忆', '长期记忆', '偏好', '全局'],
         route: '/settings/memories',
       ),
       const _SearchEntry(
-        icon: LucideIcons.palette,
+        icon: QiaoyueIcons.appearance,
         title: '外观与主题',
         breadcrumb: '设置 › 通用',
         keywords: ['外观', '主题', '浅色', '深色', '跟随系统'],
@@ -362,7 +362,7 @@ class SettingsSearchResults extends ConsumerWidget {
         onTap: () => unawaited(showGeneratingSendModeSheet(context, ref)),
       ),
       _SearchEntry(
-        icon: LucideIcons.textCursorInput,
+        icon: QiaoyueIcons.inputMotion,
         title: '输入框文字动画',
         breadcrumb: '设置 › 通用 · 当前：${inputTextAnimationEnabled ? '已开启' : '已关闭'}',
         keywords: const [
@@ -387,14 +387,14 @@ class SettingsSearchResults extends ConsumerWidget {
         ),
       ),
       _SearchEntry(
-        icon: LucideIcons.compass,
+        icon: QiaoyueIcons.cookie,
         title: '浏览数据',
         breadcrumb: '设置 › 通用 · Cookie、站点存储与缓存',
         keywords: const ['浏览器', '浏览数据', 'cookie', '缓存', '清理', '登录态', '通用'],
         onTap: () => unawaited(showBrowserClearDataSheet(context, ref)),
       ),
       const _SearchEntry(
-        icon: LucideIcons.info,
+        icon: QiaoyueIcons.note,
         title: '关于相月',
         breadcrumb: '设置 › 通用 › 外观',
         keywords: ['关于', '版本', '开源许可'],
@@ -503,7 +503,7 @@ class _SearchEntry {
     this.onTap,
   }) : assert(route != null || onTap != null);
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final String title;
   final String breadcrumb;
   final List<String> keywords;
@@ -542,7 +542,7 @@ class _SearchResultRow extends StatelessWidget {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 alignment: Alignment.center,
-                child: Icon(entry.icon, size: 18, color: qy.ink),
+                child: QiaoyueIcon(entry.icon, size: 18, color: qy.ink),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -575,7 +575,11 @@ class _SearchResultRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               entry.trailing ??
-                  Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
+                  QiaoyueIcon(
+                    QiaoyueIcons.chevronRight,
+                    size: 18,
+                    color: qy.ink2,
+                  ),
             ],
           ),
         ),

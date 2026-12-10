@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -16,6 +15,7 @@ import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'skill_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// Skill 详情页：展示 `/skills/<slug>` 信息、全局开关、在线新增/删除资源文件及删除 Skill。
 class SkillDetailPage extends ConsumerStatefulWidget {
@@ -53,7 +53,7 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
       builder: (context) => AppDialog(
         title: '新建资源文件',
         description: '支持相对路径，如 references/guide.md 或 scripts/run.py。',
-        icon: LucideIcons.filePlus,
+        icon: QiaoyueIcons.fileNew,
         content: TextField(
           key: const ValueKey('skill-new-file-path'),
           controller: pathController,
@@ -103,7 +103,7 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
       builder: (context) => AppDialog(
         title: '删除文件？',
         description: '将从 Skill 目录中永久移除该辅助文件。',
-        icon: LucideIcons.trash2,
+        icon: QiaoyueIcons.delete,
         tone: AppTone.error,
         content: Text(
           path,
@@ -141,7 +141,7 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
       builder: (context) => AppDialog(
         title: '删除 Skill？',
         description: '从助手范围中移除并删除本地 Skill 目录；已有聊天和产物保留。',
-        icon: LucideIcons.trash2,
+        icon: QiaoyueIcons.delete,
         tone: AppTone.error,
         content: const SizedBox.shrink(),
         actions: [
@@ -174,21 +174,21 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
           .when(
             loading: () => const Center(child: AppLoadingIndicator()),
             error: (error, _) => AppEmptyState(
-              icon: LucideIcons.circleAlert,
+              icon: QiaoyueIcons.error,
               title: '无法读取 Skill',
               message: error is Failure ? error.userMessage : '读取失败',
               action: FilledButton.icon(
                 style: AppControlStyle.inkPrimary(context, compact: true),
                 onPressed: () =>
                     ref.invalidate(skillControllerProvider(widget.id)),
-                icon: const Icon(LucideIcons.rotateCw, size: 16),
+                icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
                 label: const Text('重试'),
               ),
             ),
             data: (entry) {
               if (entry == null) {
                 return const AppEmptyState(
-                  icon: LucideIcons.bookOpen,
+                  icon: QiaoyueIcons.skill,
                   title: 'Skill 已不存在',
                   message: '返回 Skills 列表查看其他技能。',
                 );
@@ -269,7 +269,7 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                     children: [
                       QiaoyueSettingsRow(
                         key: const ValueKey('skill-global-enabled'),
-                        icon: LucideIcons.bookOpen,
+                        icon: QiaoyueIcons.skill,
                         title: '启用 Skill',
                         subtitle: '助手仍需单独选择；停用后不再向模型提供',
                         showChevron: false,
@@ -298,7 +298,7 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                         ),
                       ),
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.circleArrowUp,
+                        icon: QiaoyueIcons.update,
                         title: '更新内容',
                         subtitle: '从 Markdown、GitHub、目录或 ZIP 替换当前 Skill',
                         onTap: _busy
@@ -338,8 +338,8 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                       for (final path in paths)
                         QiaoyueSettingsRow(
                           icon: path == 'SKILL.md'
-                              ? LucideIcons.bookOpen
-                              : LucideIcons.fileText,
+                              ? QiaoyueIcons.skill
+                              : QiaoyueIcons.fileText,
                           title: path,
                           subtitle: '${skill.resources[path]!.size} 字节',
                           trailing: path == 'SKILL.md'
@@ -349,8 +349,8 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                                   onPressed: _busy
                                       ? null
                                       : () => _deleteResource(path),
-                                  icon: Icon(
-                                    LucideIcons.trash2,
+                                  icon: QiaoyueIcon(
+                                    QiaoyueIcons.delete,
                                     size: 16,
                                     color: qy.ink2,
                                   ),
@@ -371,7 +371,7 @@ class _SkillDetailPageState extends ConsumerState<SkillDetailPage> {
                   QiaoyueGroupedCard(
                     children: [
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.trash2,
+                        icon: QiaoyueIcons.delete,
                         title: '删除 Skill',
                         subtitle: '从助手范围中移除并删除本地目录',
                         danger: true,

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// GitHub 风格 Callout / Alert 类型。
 enum ChatAlertType {
@@ -37,12 +37,12 @@ enum ChatAlertType {
     ChatAlertType.caution => '注意',
   };
 
-  IconData get icon => switch (this) {
-    ChatAlertType.note => LucideIcons.info,
-    ChatAlertType.tip => LucideIcons.lightbulb,
-    ChatAlertType.important => LucideIcons.sparkles,
-    ChatAlertType.warning => LucideIcons.triangleAlert,
-    ChatAlertType.caution => LucideIcons.shieldAlert,
+  QiaoyueIconData get icon => switch (this) {
+    ChatAlertType.note => QiaoyueIcons.note,
+    ChatAlertType.tip => QiaoyueIcons.tip,
+    ChatAlertType.important => QiaoyueIcons.important,
+    ChatAlertType.warning => QiaoyueIcons.warning,
+    ChatAlertType.caution => QiaoyueIcons.caution,
   };
 
   Color resolveColor(BuildContext context) {
@@ -105,7 +105,7 @@ class ChatMarkdownAlert extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(type.icon, size: 16, color: fg),
+                QiaoyueIcon(type.icon, size: 16, color: fg),
                 const SizedBox(width: AppSpacing.s),
                 Expanded(
                   child:

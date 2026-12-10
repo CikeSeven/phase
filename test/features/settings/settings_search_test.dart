@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_top_bar.dart';
@@ -9,6 +8,10 @@ import 'package:phase/features/settings/settings_page.dart';
 import 'package:phase/features/tools/tool.dart';
 
 import '../tools/tool_loop_harness.dart';
+
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 class _PushCounter extends NavigatorObserver {
   int pushes = 0;
@@ -130,7 +133,7 @@ void main() {
     expect(
       searchRect.left,
       greaterThanOrEqualTo(
-        tester.getRect(find.byIcon(LucideIcons.arrowLeft)).right,
+        tester.getRect(find.byQiaoyueIcon(QiaoyueIcons.back)).right,
       ),
     );
     expect(searchRect.right, fieldRect.right);
@@ -180,13 +183,13 @@ void main() {
     // 顶栏返回按钮同样先退出搜索态。
     await tester.tap(_searchField);
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.back));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsOneWidget);
     expect(find.text('模型与助手'), findsOneWidget);
 
     // 非搜索态返回离开设置页。
-    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.back));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsNothing);
     expect(find.text('打开设置'), findsOneWidget);

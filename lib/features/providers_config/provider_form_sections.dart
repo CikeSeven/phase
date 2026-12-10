@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
@@ -11,6 +10,7 @@ import '../../../data/models/api_protocol.dart';
 import '../../../providers/presets/provider_preset.dart';
 import 'provider_logo.dart';
 import 'provider_ui.dart';
+import '../../core/widgets/icons/icons.dart';
 
 String? validateProviderName(String? value) =>
     value == null || value.trim().isEmpty ? '填写服务商名称' : null;
@@ -123,7 +123,11 @@ class ProviderFormSections extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Icon(LucideIcons.chevronsUpDown, size: 16, color: qy.ink2),
+                    QiaoyueIcon(
+                      QiaoyueIcons.dropdown,
+                      size: 16,
+                      color: qy.ink2,
+                    ),
                   ],
                 ),
               ),
@@ -201,8 +205,8 @@ class ProviderFormSections extends StatelessWidget {
               suffixIcon: IconButton(
                 tooltip: apiKeyVisible ? '隐藏密钥' : '显示密钥',
                 onPressed: enabled ? onToggleKeyVisibility : null,
-                icon: Icon(
-                  apiKeyVisible ? LucideIcons.eyeOff : LucideIcons.eye,
+                icon: QiaoyueIcon(
+                  apiKeyVisible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
                   size: 18,
                   color: qy.ink2,
                 ),
@@ -225,7 +229,7 @@ class ProviderFormSections extends StatelessWidget {
               onPressed: enabled && !testing ? onTest : null,
               icon: testing
                   ? const AppLoadingIndicator.small(semanticsLabel: '正在测试连接')
-                  : const Icon(LucideIcons.refreshCw, size: 15),
+                  : const QiaoyueIcon(QiaoyueIcons.testConnection, size: 15),
               label: Text(testing ? '获取中…' : '测试连接'),
             ),
             if (testError == null && testedModelCount != null) ...[
@@ -235,7 +239,11 @@ class ProviderFormSections extends StatelessWidget {
                   liveRegion: true,
                   child: Row(
                     children: [
-                      Icon(LucideIcons.check, size: 16, color: qy.ready),
+                      QiaoyueIcon(
+                        QiaoyueIcons.success,
+                        size: 16,
+                        color: qy.ready,
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(

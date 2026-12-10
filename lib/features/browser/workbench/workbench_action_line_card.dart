@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import 'workbench_models.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 悬浮在网页底部的可收起「操作线卡」（严格对齐设计稿 02 / 03 / 07）。
 ///
@@ -222,7 +222,11 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
           child: Center(
             child: RotationTransition(
               turns: _chevronTurns,
-              child: Icon(LucideIcons.chevronDown, size: 16, color: qy.ink2),
+              child: QiaoyueIcon(
+                QiaoyueIcons.chevronDown,
+                size: 16,
+                color: qy.ink2,
+              ),
             ),
           ),
         ),
@@ -369,7 +373,7 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  icon: const Icon(LucideIcons.hand, size: 16),
+                  icon: const QiaoyueIcon(QiaoyueIcons.takeOver, size: 16),
                   label: const Text(
                     '接管操作',
                     maxLines: 1,
@@ -390,7 +394,7 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
       constraints: const BoxConstraints(minHeight: 24),
       child: Row(
         children: [
-          Icon(LucideIcons.hand, size: 15, color: qy.accent),
+          QiaoyueIcon(QiaoyueIcons.waitForUser, size: 15, color: qy.accent),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -456,7 +460,7 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
                 fontWeight: FontWeight.w600,
               ),
             ),
-            icon: const Icon(LucideIcons.play, size: 15),
+            icon: const QiaoyueIcon(QiaoyueIcons.resume, size: 15),
             label: const Text('继续，让相月接管'),
           ),
         ),

@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -13,6 +12,7 @@ import '../../workspace/terminal/terminal_session.dart';
 import '../../workspace/terminal/terminal_session_controller.dart';
 import 'side_ask/side_ask_controller.dart';
 import 'workbench_models.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 右侧工作台底部标签栏（严格对齐设计稿 04 / 07 / 08 左列）。
 ///
@@ -203,36 +203,52 @@ class _WorkbenchTabBarState extends State<WorkbenchTabBar>
         AppMenuItemButton(
           key: const ValueKey('workbench-new-tab-browser'),
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.globe, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.browser,
+            size: 16,
+            color: qy.ink2,
+          ),
           onPressed: () => widget.onAddTab(WorkbenchTabKind.browser),
           child: const Text('浏览器'),
         ),
         AppMenuItemButton(
           key: const ValueKey('workbench-new-tab-files'),
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.folder, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.folder,
+            size: 16,
+            color: qy.ink2,
+          ),
           onPressed: () => widget.onAddTab(WorkbenchTabKind.files),
           child: const Text('文件管理'),
         ),
         AppMenuItemButton(
           key: const ValueKey('workbench-new-tab-terminal'),
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.terminal, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.terminal,
+            size: 16,
+            color: qy.ink2,
+          ),
           onPressed: () => widget.onAddTab(WorkbenchTabKind.terminal),
           child: const Text('终端'),
         ),
         AppMenuItemButton(
           key: const ValueKey('workbench-new-tab-virtual-display'),
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.smartphone, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.virtualDisplay,
+            size: 16,
+            color: qy.ink2,
+          ),
           onPressed: () => widget.onAddTab(WorkbenchTabKind.virtualDisplay),
           child: const Text('虚拟屏'),
         ),
         AppMenuItemButton(
           key: const ValueKey('workbench-new-tab-sideask'),
           style: itemStyle,
-          leadingIcon: Icon(
-            LucideIcons.messageCircleQuestionMark,
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.sideAsk,
             size: 16,
             color: qy.ink2,
           ),
@@ -270,7 +286,11 @@ class _WorkbenchTabBarState extends State<WorkbenchTabBar>
                   alignment: Alignment.center,
                   child: RotationTransition(
                     turns: _plusTurns,
-                    child: Icon(LucideIcons.plus, size: 16, color: qy.ink),
+                    child: QiaoyueIcon(
+                      QiaoyueIcons.add,
+                      size: 16,
+                      color: qy.ink,
+                    ),
                   ),
                 ),
               ),
@@ -480,16 +500,16 @@ class _WorkbenchTabChip extends StatefulWidget {
 class _WorkbenchTabChipState extends State<_WorkbenchTabChip> {
   final MenuController _contextMenu = MenuController();
 
-  IconData _leadingIcon() {
+  QiaoyueIconData _leadingIcon() {
     if (widget.status == WorkbenchTabStatus.failed) {
-      return LucideIcons.circleAlert;
+      return QiaoyueIcons.error;
     }
     return switch (widget.tab.kind) {
-      WorkbenchTabKind.browser => LucideIcons.globe,
-      WorkbenchTabKind.files => LucideIcons.folder,
-      WorkbenchTabKind.terminal => LucideIcons.terminal,
-      WorkbenchTabKind.virtualDisplay => LucideIcons.smartphone,
-      WorkbenchTabKind.sideAsk => LucideIcons.messageCircleQuestionMark,
+      WorkbenchTabKind.browser => QiaoyueIcons.browser,
+      WorkbenchTabKind.files => QiaoyueIcons.folder,
+      WorkbenchTabKind.terminal => QiaoyueIcons.terminal,
+      WorkbenchTabKind.virtualDisplay => QiaoyueIcons.virtualDisplay,
+      WorkbenchTabKind.sideAsk => QiaoyueIcons.sideAsk,
     };
   }
 
@@ -527,7 +547,7 @@ class _WorkbenchTabChipState extends State<_WorkbenchTabChip> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(_leadingIcon(), size: 14, color: iconColor),
+                      QiaoyueIcon(_leadingIcon(), size: 14, color: iconColor),
                       const SizedBox(width: 5),
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 96),
@@ -581,8 +601,8 @@ class _WorkbenchTabChipState extends State<_WorkbenchTabChip> {
                               width: 24,
                               height: 32,
                               child: Center(
-                                child: Icon(
-                                  LucideIcons.x,
+                                child: QiaoyueIcon(
+                                  QiaoyueIcons.close,
                                   size: 12,
                                   color: qy.ink2,
                                 ),
@@ -670,14 +690,22 @@ class _WorkbenchTabChipState extends State<_WorkbenchTabChip> {
       menuChildren: [
         AppMenuItemButton(
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.x, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.close,
+            size: 16,
+            color: qy.ink2,
+          ),
           onPressed: widget.onClose,
           child: const Text('关闭标签'),
         ),
         if (widget.canCloseOthers)
           AppMenuItemButton(
             style: itemStyle,
-            leadingIcon: Icon(LucideIcons.layers, size: 16, color: qy.ink2),
+            leadingIcon: QiaoyueIcon(
+              QiaoyueIcons.tabs,
+              size: 16,
+              color: qy.ink2,
+            ),
             onPressed: widget.onCloseOthers,
             child: const Text('关闭其他标签'),
           ),

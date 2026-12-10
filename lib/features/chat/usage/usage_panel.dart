@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_radius.dart';
@@ -20,6 +19,7 @@ import '../../../data/models/token_usage.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 String cacheRateLabel(double? rate) => rate == null
     ? '不适用'
@@ -158,7 +158,7 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
     return records.when(
       loading: () => const Center(child: AppLoadingIndicator()),
       error: (e, _) => QiaoyueStatusBanner(
-        icon: LucideIcons.circleAlert,
+        icon: QiaoyueIcons.error,
         title: e is Failure ? e.userMessage : '读取用量失败',
         tone: QiaoyuePillTone.warning,
       ),
@@ -256,7 +256,7 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
             if (totals.includesPending) ...[
               const SizedBox(height: 8),
               const QiaoyueStatusBanner(
-                icon: LucideIcons.clock,
+                icon: QiaoyueIcons.localTime,
                 title: '包含进行中请求，统计尚未收口',
                 tone: QiaoyuePillTone.progress,
               ),

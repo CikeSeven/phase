@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -9,6 +8,7 @@ import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
 import 'command_api.g.dart';
 import 'command_channel_driver.dart';
+import '../../core/widgets/icons/icons.dart';
 
 enum CommandChannelAction { open, authorize, initialize, retry }
 
@@ -61,14 +61,14 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
     CommandChannelAction.retry => '重试',
   };
 
-  IconData _actionIcon(CommandChannelAction action) => switch (action) {
+  QiaoyueIconData _actionIcon(CommandChannelAction action) => switch (action) {
     CommandChannelAction.open =>
       widget.status?.state == 'notInstalled'
-          ? LucideIcons.download
-          : LucideIcons.externalLink,
-    CommandChannelAction.authorize => LucideIcons.keyRound,
-    CommandChannelAction.initialize => LucideIcons.link,
-    CommandChannelAction.retry => LucideIcons.rotateCw,
+          ? QiaoyueIcons.download
+          : QiaoyueIcons.externalOpen,
+    CommandChannelAction.authorize => QiaoyueIcons.key,
+    CommandChannelAction.initialize => QiaoyueIcons.link,
+    CommandChannelAction.retry => QiaoyueIcons.retry,
   };
 
   @override
@@ -112,7 +112,11 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
       menuChildren: [
         for (final action in actions)
           AppMenuItemButton(
-            leadingIcon: Icon(_actionIcon(action), size: 18, color: qy.ink),
+            leadingIcon: QiaoyueIcon(
+              _actionIcon(action),
+              size: 18,
+              color: qy.ink,
+            ),
             onPressed: widget.locked ? null : () => widget.onAction(action),
             child: Text(_actionLabel(action)),
           ),
@@ -151,8 +155,8 @@ class _CommandChannelCardState extends State<CommandChannelCard> {
                           borderRadius: AppRadius.innerAll,
                         ),
                         alignment: Alignment.center,
-                        child: Icon(
-                          LucideIcons.smartphone,
+                        child: QiaoyueIcon(
+                          QiaoyueIcons.phone,
                           size: 18,
                           color: qy.ink,
                         ),

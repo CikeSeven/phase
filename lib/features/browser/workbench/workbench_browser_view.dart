@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -14,6 +13,7 @@ import 'workbench_action_line_card.dart';
 import 'workbench_launcher_view.dart';
 import 'workbench_models.dart';
 import 'workbench_operation_overlay.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 供桌面端或测试覆盖原生 `AndroidView` 视口渲染的构建器签名。
 typedef WorkbenchBrowserViewportBuilder = Widget Function(
@@ -356,7 +356,7 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
               key: const ValueKey('workbench-collapse-button'),
               width: 40,
               tooltip: '收起工作台',
-              icon: LucideIcons.panelRightClose,
+              icon: QiaoyueIcons.workbenchClose,
               color: qy.ink,
               onPressed: widget.onCollapse,
             ),
@@ -365,7 +365,7 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
               key: const ValueKey('workbench-browser-back'),
               width: 36,
               tooltip: '后退',
-              icon: LucideIcons.chevronLeft,
+              icon: QiaoyueIcons.chevronLeft,
               color: canBack ? qy.ink : qy.disFg,
               onPressed: canBack ? widget.onBack : null,
             ),
@@ -374,7 +374,7 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
               key: const ValueKey('workbench-browser-forward'),
               width: 36,
               tooltip: '前进',
-              icon: LucideIcons.chevronRight,
+              icon: QiaoyueIcons.chevronRight,
               color: canForward ? qy.ink : qy.disFg,
               onPressed: canForward ? widget.onForward : null,
             ),
@@ -392,8 +392,8 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
                 alignment: Alignment.center,
                 child: Row(
                   children: [
-                    Icon(
-                      isHttps ? LucideIcons.lock : LucideIcons.globe,
+                    QiaoyueIcon(
+                      isHttps ? QiaoyueIcons.lock : QiaoyueIcons.globe,
                       size: 16,
                       color: qy.ink2,
                     ),
@@ -466,8 +466,8 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
                                 width: 30,
                                 height: 30,
                                 child: Center(
-                                  child: Icon(
-                                    LucideIcons.x,
+                                  child: QiaoyueIcon(
+                                    QiaoyueIcons.close,
                                     size: 16,
                                     color: qy.ink2,
                                   ),
@@ -491,10 +491,10 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
                               width: 30,
                               height: 30,
                               child: Center(
-                                child: Icon(
+                                child: QiaoyueIcon(
                                   tab.loading
-                                      ? LucideIcons.x
-                                      : LucideIcons.rotateCw,
+                                      ? QiaoyueIcons.close
+                                      : QiaoyueIcons.refresh,
                                   size: 16,
                                   color: canReload ? qy.ink : qy.disFg,
                                 ),
@@ -555,22 +555,24 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
       menuChildren: [
         AppMenuItemButton(
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.copy, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(QiaoyueIcons.copy, size: 16, color: qy.ink2),
           onPressed: hasUrl ? () => unawaited(_copyUrl()) : null,
           child: const Text('复制网址'),
         ),
         AppMenuItemButton(
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.rotateCw, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.refresh,
+            size: 16,
+            color: qy.ink2,
+          ),
           onPressed: canReload ? widget.onReloadOrStop : null,
           child: const Text('刷新页面'),
         ),
         AppMenuItemButton(
           style: itemStyle,
-          leadingIcon: Icon(
-            widget.tab.desktopMode
-                ? LucideIcons.smartphone
-                : LucideIcons.monitor,
+          leadingIcon: QiaoyueIcon(
+            widget.tab.desktopMode ? QiaoyueIcons.phone : QiaoyueIcons.monitor,
             size: 16,
             color: qy.ink2,
           ),
@@ -579,7 +581,11 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
         ),
         AppMenuItemButton(
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.externalLink, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.externalOpen,
+            size: 16,
+            color: qy.ink2,
+          ),
           onPressed: hasUrl ? () => unawaited(_openInSystemBrowser()) : null,
           child: const Text('在系统浏览器打开'),
         ),
@@ -587,13 +593,21 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
           AppMenuItemButton(
             key: const ValueKey('workbench-browser-clear-data'),
             style: itemStyle,
-            leadingIcon: Icon(LucideIcons.trash2, size: 16, color: qy.ink2),
+            leadingIcon: QiaoyueIcon(
+              QiaoyueIcons.eraser,
+              size: 16,
+              color: qy.ink2,
+            ),
             onPressed: widget.isActing ? null : widget.onClearBrowserData,
             child: const Text('清理浏览数据'),
           ),
         AppMenuItemButton(
           style: itemStyle,
-          leadingIcon: Icon(LucideIcons.x, size: 16, color: qy.ink2),
+          leadingIcon: QiaoyueIcon(
+            QiaoyueIcons.close,
+            size: 16,
+            color: qy.ink2,
+          ),
           onPressed: widget.onCloseTab,
           child: const Text('关闭标签'),
         ),
@@ -602,7 +616,7 @@ class _WorkbenchBrowserViewState extends State<WorkbenchBrowserView> {
         key: const ValueKey('workbench-browser-more'),
         width: 40,
         tooltip: '更多',
-        icon: LucideIcons.ellipsis,
+        icon: QiaoyueIcons.more,
         color: qy.ink,
         onPressed: () {
           if (controller.isOpen) {
@@ -628,7 +642,7 @@ class _TopBarActionButton extends StatelessWidget {
 
   final double width;
   final String tooltip;
-  final IconData icon;
+  final QiaoyueIconData icon;
   final Color color;
   final VoidCallback? onPressed;
 
@@ -646,7 +660,7 @@ class _TopBarActionButton extends StatelessWidget {
           child: SizedBox(
             width: width,
             height: 44,
-            child: Center(child: Icon(icon, size: 20, color: color)),
+            child: Center(child: QiaoyueIcon(icon, size: 20, color: color)),
           ),
         ),
       ),
@@ -671,7 +685,7 @@ class _BrowserErrorOverlay extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(LucideIcons.circleAlert, size: 28, color: qy.err),
+          QiaoyueIcon(QiaoyueIcons.error, size: 28, color: qy.err),
           const SizedBox(height: 16),
           Text(
             '无法打开此网页',

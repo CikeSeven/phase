@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_motion.dart';
+import 'icons/icons.dart';
 
 /// 巧月展开内容区：使用 280ms 临界阻尼展开收起，内容透明度延迟 40ms 淡入、120ms 淡出，
 /// 不逐帧挤压内部滚动视口。
@@ -134,6 +134,6 @@ class AppExpansionArrow extends StatelessWidget {
         ? Duration.zero
         : AppMotion.chevronBounce,
     curve: AppMotion.rollingCurve,
-    child: Icon(LucideIcons.chevronRight, size: size, color: color),
+    child: QiaoyueIcon(QiaoyueIcons.chevronRight, size: size, color: color),
   );
 }

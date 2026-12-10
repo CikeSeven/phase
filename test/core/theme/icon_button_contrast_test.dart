@@ -2,8 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/material_symbols_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+import 'package:phase/core/widgets/icons/qiaoyue_icon.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 void main() {
   for (final theme in [AppTheme.light(), AppTheme.dark()]) {
@@ -16,21 +19,22 @@ void main() {
               child: IconButton.filled(
                 tooltip: '发送',
                 onPressed: () {},
-                icon: const Icon(Symbols.arrow_upward),
+                icon: const QiaoyueIcon(QiaoyueIcons.send),
               ),
             ),
           ),
         ),
       );
-      final icon = find.byIcon(Symbols.arrow_upward);
-      final label = tester.widget<RichText>(
-        find.descendant(of: icon, matching: find.byType(RichText)),
+      final icon = find.byQiaoyueIcon(QiaoyueIcons.send);
+      // 丝线图标用 CustomPaint 绘制，前景色取自实际绘制它的 painter。
+      final paint = tester.widget<CustomPaint>(
+        find.descendant(of: icon, matching: find.byType(CustomPaint)),
       );
       final material = tester.widget<Material>(
         find.ancestor(of: icon, matching: find.byType(Material)).first,
       );
       final background = material.color!;
-      final foreground = label.text.style!.color!;
+      final foreground = (paint.painter! as QiaoyueIconPainter).color;
       final front = Color.alphaBlend(foreground, background).computeLuminance();
       final back = background.computeLuminance();
       final ratio =

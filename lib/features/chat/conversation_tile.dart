@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
@@ -9,6 +8,7 @@ import '../../../data/models/conversation.dart';
 import 'chat_controller.dart';
 import 'conversation_action_menu.dart';
 import 'qiaoyue_thread_rail.dart';
+import '../../core/widgets/icons/icons.dart';
 
 class ConversationTile extends ConsumerStatefulWidget {
   const ConversationTile({
@@ -93,8 +93,8 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                   ),
                 )
               : conversation.pinned
-              ? Icon(
-                  LucideIcons.pin,
+              ? QiaoyueIcon(
+                  QiaoyueIcons.pin,
                   key: const ValueKey('pinned'),
                   size: compact ? 12.5 : 13,
                   color: qy.ink2,
@@ -166,8 +166,8 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                         ),
                       ] else if (isCompleted) ...[
                         const SizedBox(width: 6),
-                        Icon(
-                          LucideIcons.check,
+                        QiaoyueIcon(
+                          QiaoyueIcons.confirm,
                           key: ValueKey(
                             'conversation-completed-${conversation.id}',
                           ),
@@ -218,8 +218,8 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                                   ),
                                   if (isCompleted) ...[
                                     const SizedBox(width: 6),
-                                    Icon(
-                                      LucideIcons.check,
+                                    QiaoyueIcon(
+                                      QiaoyueIcons.confirm,
                                       key: ValueKey(
                                         'conversation-completed-${conversation.id}',
                                       ),

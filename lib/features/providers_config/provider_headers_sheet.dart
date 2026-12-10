@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -8,6 +7,7 @@ import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/provider_gateway.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 自定义加密请求头的编辑草稿结果；头值密文仅随内存返回，由上层写入 SecureKeyStorage。
 class ProviderHeadersDraftResult {
@@ -175,8 +175,8 @@ class _ProviderHeadersSheetState extends State<ProviderHeadersSheet> {
                                     tooltip: '编辑请求头',
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () => _addOrEdit(item),
-                                    icon: Icon(
-                                      LucideIcons.pencil,
+                                    icon: QiaoyueIcon(
+                                      QiaoyueIcons.edit,
                                       size: 16,
                                       color: qy.ink2,
                                     ),
@@ -185,8 +185,8 @@ class _ProviderHeadersSheetState extends State<ProviderHeadersSheet> {
                                     tooltip: '删除请求头',
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () => _remove(item),
-                                    icon: Icon(
-                                      LucideIcons.trash2,
+                                    icon: QiaoyueIcon(
+                                      QiaoyueIcons.delete,
                                       size: 16,
                                       color: qy.ink2,
                                     ),
@@ -207,7 +207,7 @@ class _ProviderHeadersSheetState extends State<ProviderHeadersSheet> {
                   key: const ValueKey('add-custom-header'),
                   style: AppControlStyle.secondaryOutlined(context),
                   onPressed: () => _addOrEdit(),
-                  icon: const Icon(LucideIcons.plus, size: 16),
+                  icon: const QiaoyueIcon(QiaoyueIcons.add, size: 16),
                   label: const Text('添加请求头'),
                 ),
               ),
@@ -287,7 +287,7 @@ class _HeaderEntryDialogState extends State<_HeaderEntryDialog> {
     );
     return AppDialog(
       title: editing ? '编辑请求头' : '添加请求头',
-      icon: LucideIcons.fileKey2,
+      icon: QiaoyueIcons.fileKey,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -318,8 +318,8 @@ class _HeaderEntryDialogState extends State<_HeaderEntryDialog> {
               suffixIcon: IconButton(
                 tooltip: _visible ? '隐藏内容' : '显示内容',
                 onPressed: () => setState(() => _visible = !_visible),
-                icon: Icon(
-                  _visible ? LucideIcons.eyeOff : LucideIcons.eye,
+                icon: QiaoyueIcon(
+                  _visible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
                   size: 18,
                   color: qy.ink2,
                 ),

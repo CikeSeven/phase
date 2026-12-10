@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -10,6 +9,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月聊天空状态：左对齐 40dp 留白、丝线与结描边图形、Serif 28/38 标题与描边助手入口（错峰 360ms 标准弹簧入场）。
 class ChatEmptyState extends StatelessWidget {
@@ -59,7 +59,7 @@ class ChatEmptyState extends StatelessWidget {
                     const QiaoyueThreadEmptyArtwork(width: 150, height: 96)
                   else
                     const AppIconBadge(
-                      icon: LucideIcons.folder,
+                      icon: QiaoyueIcons.folder,
                       tone: AppTone.primary,
                       size: 44,
                       iconSize: 22,
@@ -113,7 +113,10 @@ class ChatEmptyState extends StatelessWidget {
                           compact: true,
                         ),
                         onPressed: () => context.push('/assistants'),
-                        icon: const Icon(LucideIcons.bot, size: 18),
+                        icon: const QiaoyueIcon(
+                          QiaoyueIcons.assistant,
+                          size: 18,
+                        ),
                         label: const Text('选择助手'),
                       ),
                     ),

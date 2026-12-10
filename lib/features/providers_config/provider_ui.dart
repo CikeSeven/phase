@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/widgets/app_choice_chip.dart';
 import '../../../data/models/api_protocol.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 服务商界面的协议文案，不参与协议选择。
 abstract final class ProviderUi {
@@ -37,7 +38,7 @@ class CapabilityChip extends StatelessWidget {
 
   /// null 表示禁用（如表单锁定中）。
   final ValueChanged<bool>? onSelected;
-  final IconData? icon;
+  final QiaoyueIconData? icon;
   final String? tooltip;
 
   @override

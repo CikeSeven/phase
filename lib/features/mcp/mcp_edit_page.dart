@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -25,6 +24,7 @@ import '../../../data/models/ubuntu_filesystem_layout.dart';
 import '../chat/chat_controller.dart';
 import '../tools/tool.dart';
 import 'mcp_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月 MCP 服务详情与编辑页（严格对应 Set-MCP-Detail.dc.html）。
 class McpEditPage extends ConsumerStatefulWidget {
@@ -315,7 +315,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
       builder: (context) => AppDialog(
         title: '删除 MCP 服务？',
         description: '关闭此服务的连接并删除凭据，历史工具记录保留。',
-        icon: LucideIcons.trash2,
+        icon: QiaoyueIcons.delete,
         tone: AppTone.error,
         content: Text(_name.text.trim()),
         actions: [
@@ -383,7 +383,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
               onPressed: _busy || _dirty || deleting ? null : _check,
               icon: _checking
                   ? const AppLoadingIndicator.small()
-                  : const Icon(LucideIcons.refreshCw),
+                  : const QiaoyueIcon(QiaoyueIcons.testConnection),
             ),
         ],
         bottomBar: _loading || (widget.serverId != null && _entry == null)
@@ -397,7 +397,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                     onPressed: _busy || deleting ? null : _save,
                     icon: _saving
                         ? const AppLoadingIndicator.small()
-                        : const Icon(LucideIcons.check, size: 18),
+                        : const QiaoyueIcon(QiaoyueIcons.confirm, size: 18),
                     label: Text(_saving ? '保存中…' : '保存'),
                   ),
                 ),
@@ -406,13 +406,13 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
             ? const Center(child: AppLoadingIndicator())
             : widget.serverId != null && _entry == null
             ? AppEmptyState(
-                icon: LucideIcons.circleAlert,
+                icon: QiaoyueIcons.error,
                 title: '无法读取 MCP 服务',
                 message: _error ?? '服务不存在',
                 action: FilledButton.icon(
                   style: AppControlStyle.inkPrimary(context, compact: true),
                   onPressed: _load,
-                  icon: const Icon(LucideIcons.rotateCw, size: 16),
+                  icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
                   label: const Text('重试'),
                 ),
               )
@@ -424,7 +424,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                     QiaoyueGroupedCard(
                       children: [
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.plug,
+                          icon: QiaoyueIcons.mcp,
                           title: '启用服务',
                           subtitle: '停用后助手看不到这些工具',
                           showChevron: false,
@@ -548,10 +548,10 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                               onPressed: () => setState(
                                 () => _bearerVisible = !_bearerVisible,
                               ),
-                              icon: Icon(
+                              icon: QiaoyueIcon(
                                 _bearerVisible
-                                    ? LucideIcons.eyeOff
-                                    : LucideIcons.eye,
+                                    ? QiaoyueIcons.hide
+                                    : QiaoyueIcons.preview,
                                 size: 18,
                                 color: qy.ink2,
                               ),
@@ -587,7 +587,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                         QiaoyueGroupedCard(
                           children: [
                             QiaoyueSettingsRow(
-                              icon: LucideIcons.shieldCheck,
+                              icon: QiaoyueIcons.lock,
                               title: 'OAuth 2.1 授权状态',
                               subtitle: _entry == null || _dirty
                                   ? '先保存配置，再发起浏览器 PKCE 授权'
@@ -624,8 +624,8 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                                     : _authorizeOAuth,
                                 icon: _authorizing
                                     ? const AppLoadingIndicator.small()
-                                    : const Icon(
-                                        LucideIcons.externalLink,
+                                    : const QiaoyueIcon(
+                                        QiaoyueIcons.externalOpen,
                                         size: 15,
                                       ),
                                 label: Text(
@@ -829,7 +829,10 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                                 : _check,
                             icon: _checking
                                 ? const AppLoadingIndicator.small()
-                                : const Icon(LucideIcons.refreshCw, size: 15),
+                                : const QiaoyueIcon(
+                                    QiaoyueIcons.testConnection,
+                                    size: 15,
+                                  ),
                             label: Text(_checking ? '正在检查…' : '检查连接与工具'),
                           ),
                           if (_checking) ...[
@@ -851,7 +854,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                     if (_notice != null || _entry?.protocolVersion != null) ...[
                       const SizedBox(height: 12),
                       QiaoyueStatusBanner(
-                        icon: LucideIcons.check,
+                        icon: QiaoyueIcons.success,
                         title: '连接正常',
                         message: _entry?.protocolVersion != null
                             ? [
@@ -924,8 +927,8 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(
-                                        LucideIcons.check,
+                                      QiaoyueIcon(
+                                        QiaoyueIcons.confirm,
                                         size: 14,
                                         color: qy.ink,
                                       ),
@@ -955,7 +958,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                       QiaoyueGroupedCard(
                         children: [
                           QiaoyueSettingsRow(
-                            icon: LucideIcons.trash2,
+                            icon: QiaoyueIcons.delete,
                             title: '删除 MCP 服务',
                             subtitle: '关闭连接并删除凭据，历史工具记录保留',
                             danger: true,
@@ -1023,7 +1026,11 @@ class _McpToolDirectory extends StatelessWidget {
                         borderRadius: AppRadius.innerAll,
                       ),
                       alignment: Alignment.center,
-                      child: Icon(LucideIcons.plug, size: 16, color: qy.ink),
+                      child: QiaoyueIcon(
+                        QiaoyueIcons.mcp,
+                        size: 16,
+                        color: qy.ink,
+                      ),
                     ),
                     title: Text(
                       tool.source.originalName,
@@ -1096,7 +1103,7 @@ class _McpResourceDirectory extends StatelessWidget {
           children: [
             for (final resource in resources)
               QiaoyueSettingsRow(
-                icon: LucideIcons.database,
+                icon: QiaoyueIcons.database,
                 title: resource.displayName,
                 subtitle: [
                   resource.uri,
@@ -1106,7 +1113,7 @@ class _McpResourceDirectory extends StatelessWidget {
               ),
             for (final template in templates)
               QiaoyueSettingsRow(
-                icon: LucideIcons.fileCode,
+                icon: QiaoyueIcons.fileCode,
                 title: template.displayName,
                 subtitle: template.uriTemplate,
                 showChevron: false,
@@ -1139,7 +1146,7 @@ class _McpPromptDirectory extends StatelessWidget {
           children: [
             for (final prompt in prompts)
               QiaoyueSettingsRow(
-                icon: LucideIcons.messageSquareCode,
+                icon: QiaoyueIcons.prompt,
                 title: prompt.displayName,
                 subtitle: [
                   if (prompt.arguments.isNotEmpty)
@@ -1173,7 +1180,7 @@ class _McpErrorDiagnostic extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         QiaoyueStatusBanner(
-          icon: LucideIcons.circleAlert,
+          icon: QiaoyueIcons.error,
           title: headline.isEmpty ? '连接测试失败' : headline,
           tone: QiaoyuePillTone.warning,
         ),

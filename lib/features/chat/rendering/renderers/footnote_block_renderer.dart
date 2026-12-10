@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_motion.dart';
 import '../../../../core/theme/app_radius.dart';
@@ -10,6 +9,7 @@ import '../../../../core/widgets/app_sheet.dart';
 import '../../../../core/widgets/qiaoyue_primitives.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// Collapsible provenance / references footer for GFM footnotes and web search citations.
 class FootnoteBlockRenderer implements BlockRenderer {
@@ -61,7 +61,10 @@ Future<void> showCitationProvenanceSheet(
                       Navigator.of(sheetCtx).pop();
                       openExternalWebLink(context, url);
                     },
-                    icon: const Icon(LucideIcons.externalLink, size: 15),
+                    icon: const QiaoyueIcon(
+                      QiaoyueIcons.externalOpen,
+                      size: 15,
+                    ),
                     label: const Text('打开来源链接'),
                   ),
                 ),
@@ -146,7 +149,11 @@ class _FootnoteSectionState extends State<_FootnoteSection>
                   ),
                   child: Row(
                     children: [
-                      Icon(LucideIcons.bookMarked, size: 15, color: qy.ink2),
+                      QiaoyueIcon(
+                        QiaoyueIcons.footnote,
+                        size: 15,
+                        color: qy.ink2,
+                      ),
                       const SizedBox(width: AppSpacing.s),
                       Expanded(
                         child: Text(
@@ -166,8 +173,8 @@ class _FootnoteSectionState extends State<_FootnoteSection>
                           angle: _controller.value * 3.141592653589793,
                           child: child,
                         ),
-                        child: Icon(
-                          LucideIcons.chevronDown,
+                        child: QiaoyueIcon(
+                          QiaoyueIcons.chevronDown,
                           size: 16,
                           color: qy.ink2,
                         ),

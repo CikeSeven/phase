@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/chat_message.dart';
@@ -13,6 +12,9 @@ import 'package:phase/features/chat/chat_markdown.dart';
 import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/rendering/mermaid_render_engine.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../../support/qiaoyue_icon_finders.dart';
 
 const String _tinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -508,12 +510,10 @@ BAD_SYNTAX
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsOneWidget);
         expect(find.byType(BottomSheet), findsNothing);
-        expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
-        expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
-        expect(find.byIcon(LucideIcons.imageDown), findsOneWidget);
-        await tester.tap(find.byIcon(LucideIcons.rotateCcw));
+        expect(find.byQiaoyueIcon(QiaoyueIcons.exportOut), findsOneWidget);
+        await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.resetView));
         await tester.pumpAndSettle();
-        await tester.tap(find.byIcon(LucideIcons.x));
+        await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.close));
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsNothing);
         expect(tester.takeException(), isNull);
@@ -667,7 +667,7 @@ $mermaidSrc
 
         // Close via close button -> verify docs/rules/motion.md downward exit starts immediately (>=40% shift at 20% duration).
         final openRect = tester.getRect(mermaidScaffold);
-        await tester.tap(find.byIcon(LucideIcons.x));
+        await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.close));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 56)); // 20% of 280ms
         final earlyExitRect = tester.getRect(mermaidScaffold);
@@ -686,7 +686,7 @@ $mermaidSrc
         await tester.pump();
         expect(inputFocus.hasFocus, isTrue);
 
-        await tester.tap(find.byIcon(LucideIcons.maximize2).last);
+        await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.fullscreen).last);
         await tester.pumpAndSettle();
         expect(inputFocus.hasFocus, isFalse);
         final svgRoute =
@@ -694,7 +694,7 @@ $mermaidSrc
                 as PageRoute<void>;
         expect(svgRoute.popGestureEnabled, isTrue);
 
-        await tester.tap(find.byIcon(LucideIcons.x));
+        await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.close));
         await tester.pumpAndSettle();
         expect(inputFocus.hasFocus, isFalse);
         expect(tester.takeException(), isNull);

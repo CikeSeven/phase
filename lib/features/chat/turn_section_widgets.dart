@@ -10,7 +10,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
@@ -28,6 +27,7 @@ import 'qiaoyue_thread_rail.dart';
 import 'thinking_panel.dart';
 import 'tool_artifact_viewer.dart';
 import 'turn_choreography.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月助手轮次抬头（对标原型 `.r-head` + `.hrow`）。
 ///
@@ -741,7 +741,11 @@ class _InspectClusterRowState extends State<InspectClusterRow>
                   constraints: const BoxConstraints(minHeight: 36),
                   child: Row(
                     children: [
-                      Icon(LucideIcons.search, size: 16, color: qy.ink2),
+                      QiaoyueIcon(
+                        QiaoyueIcons.grepSearch,
+                        size: 16,
+                        color: qy.ink2,
+                      ),
                       const SizedBox(width: 8),
                       Text(
                         running ? '查阅中' : '查阅',
@@ -914,7 +918,11 @@ class CollapseProcessRow extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(LucideIcons.chevronUp, size: 16, color: qy.ink2),
+                    QiaoyueIcon(
+                      QiaoyueIcons.chevronUp,
+                      size: 16,
+                      color: qy.ink2,
+                    ),
                     const SizedBox(width: 6),
                     Text(
                       '收起过程',
@@ -956,7 +964,7 @@ class AwaitingBackgroundTasksRow extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(LucideIcons.terminal, size: 14, color: qy.accent),
+              QiaoyueIcon(QiaoyueIcons.terminal, size: 14, color: qy.accent),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(

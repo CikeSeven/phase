@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_spacing.dart';
@@ -14,6 +13,7 @@ import 'command_channel_card.dart';
 import 'command_channel_driver.dart';
 import 'command_channels_controller.dart';
 import 'root_command_dialog.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// Android 命令通道分区（巧月分组卡片外观）。
 class CommandChannelsSection extends ConsumerStatefulWidget {
@@ -70,7 +70,7 @@ class _CommandChannelsSectionState
     final shizuku = value.when(
       loading: () => const Center(child: AppLoadingIndicator()),
       error: (error, _) => QiaoyueStatusBanner(
-        icon: LucideIcons.circleAlert,
+        icon: QiaoyueIcons.error,
         title: error is Failure ? error.userMessage : '系统能力状态读取失败',
         tone: QiaoyuePillTone.warning,
         action: TextButton(
@@ -126,7 +126,7 @@ class _CommandChannelsSectionState
           QiaoyueGroupedCard(
             children: [
               QiaoyueSettingsRow(
-                icon: LucideIcons.terminal,
+                icon: QiaoyueIcons.root,
                 title: 'Root 模式',
                 subtitle: 'Android 命令与虚拟屏',
                 showChevron: false,
@@ -142,7 +142,7 @@ class _CommandChannelsSectionState
                 ),
               ),
               QiaoyueSettingsRow(
-                icon: LucideIcons.squareTerminal,
+                icon: QiaoyueIcons.commandBox,
                 title: '手动命令',
                 subtitle: '当前通道：$activeChannelLabel',
                 onTap: _busy || state?.busy == true

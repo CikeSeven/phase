@@ -10,6 +10,7 @@ import 'package:phase/features/tools/tool.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../tools/tool_loop_harness.dart';
+import '../../support/qiaoyue_icon_finders.dart';
 
 Future<void> _pumpSettings(
   WidgetTester tester,
@@ -54,7 +55,7 @@ void main() {
       expect(
         find.descendant(
           of: row,
-          matching: find.byIcon(
+          matching: find.byQiaoyueIcon(
             generatingSendModeIcon(GeneratingSendMode.tapQueueLongPressSteer),
           ),
         ),

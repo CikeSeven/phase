@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -25,6 +24,7 @@ import '../execution/shizuku_display_tool.dart';
 import 'http_tool.dart';
 import 'tool_permission_rules_controller.dart';
 import 'tool_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 enum _RuleChoice {
   modeDefault('跟随模式', '按当前权限模式处理'),
@@ -94,7 +94,7 @@ class _RuleTarget {
     this.monoTitle = false,
   });
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final String label;
   final String? subtitle;
   final bool monoTitle;
@@ -160,7 +160,7 @@ class _ToolPermissionRulesPageState
           context: context,
           builder: (context) => AppDialog(
             title: '直接允许此工具？',
-            icon: LucideIcons.shieldAlert,
+            icon: QiaoyueIcons.permissionAlert,
             description: warning,
             content: const SizedBox.shrink(),
             actions: [
@@ -279,14 +279,14 @@ class _ToolPermissionRulesPageState
         body: rules.when(
           loading: () => const Center(child: AppLoadingIndicator()),
           error: (error, _) => AppEmptyState(
-            icon: LucideIcons.circleAlert,
+            icon: QiaoyueIcons.error,
             title: '无法读取工具规则',
             message: error is Failure ? error.userMessage : '读取失败。',
             action: FilledButton.icon(
               style: AppControlStyle.inkPrimary(context, compact: true),
               onPressed: () =>
                   ref.invalidate(toolPermissionRulesControllerProvider),
-              icon: const Icon(LucideIcons.rotateCw, size: 16),
+              icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
               label: const Text('重试'),
             ),
           ),
@@ -326,7 +326,7 @@ class _ToolPermissionRulesPageState
                     ),
                   for (final method in HttpRequestTool.methods)
                     _RuleTarget(
-                      icon: LucideIcons.arrowLeftRight,
+                      icon: QiaoyueIcons.httpRequest,
                       label: 'HTTP · $method',
                       rule: _builtInTarget('http_request', action: method),
                     ),
@@ -354,7 +354,7 @@ class _ToolPermissionRulesPageState
                   for (final tool in virtualDisplayTools)
                     for (final action in ShizukuDisplayTool.actions)
                       _RuleTarget(
-                        icon: LucideIcons.smartphone,
+                        icon: QiaoyueIcons.virtualDisplay,
                         label:
                             '${ToolPresentation.toolLabel(tool)} · ${ToolPresentation.actionLabel(tool, action)}',
                         rule: _builtInTarget(tool, action: action),
@@ -379,7 +379,7 @@ class _ToolPermissionRulesPageState
                     items: [
                       for (final tool in entry.tools)
                         _RuleTarget(
-                          icon: LucideIcons.plug,
+                          icon: QiaoyueIcons.mcp,
                           label: tool.source.originalName,
                           subtitle: tool.description.trim().isEmpty
                               ? null
@@ -405,7 +405,7 @@ class _ToolPermissionRulesPageState
               for (final rule in value)
                 if (!allKeys.contains(rule.key))
                   _RuleTarget(
-                    icon: LucideIcons.wrench,
+                    icon: QiaoyueIcons.tool,
                     label:
                         '${rule.toolName}${rule.action == null ? '' : ' · ${rule.action}'}',
                     subtitle: '暂不可用',
@@ -558,7 +558,10 @@ class _ToolPermissionRulesPageState
                             child: TextButton.icon(
                               onPressed: () =>
                                   ref.invalidate(mcpServersProvider),
-                              icon: const Icon(LucideIcons.refreshCw, size: 15),
+                              icon: const QiaoyueIcon(
+                                QiaoyueIcons.refresh,
+                                size: 15,
+                              ),
                               label: const Text('重新读取 MCP 工具'),
                             ),
                           ),
@@ -622,7 +625,7 @@ class _ToolPermissionRulesPageState
                   borderRadius: AppRadius.innerAll,
                 ),
                 alignment: Alignment.center,
-                child: Icon(item.icon, size: 18, color: qy.ink),
+                child: QiaoyueIcon(item.icon, size: 18, color: qy.ink),
               ),
             ),
             const SizedBox(width: 12),
@@ -837,7 +840,11 @@ class _RuleChoiceMenuState extends State<_RuleChoiceMenu> {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    Icon(LucideIcons.chevronsUpDown, size: 14, color: qy.ink2),
+                    QiaoyueIcon(
+                      QiaoyueIcons.dropdown,
+                      size: 14,
+                      color: qy.ink2,
+                    ),
                   ],
                 ),
               ),

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -16,6 +15,7 @@ import '../../../content/gallery_image_saver.dart';
 import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// Pure native `flutter_svg` zero-WebView renderer for Rust-sanitized SVG blocks.
 ///
@@ -105,7 +105,11 @@ class _SvgDiagramCardState extends State<_SvgDiagramCard> {
                   padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
                   child: Row(
                     children: [
-                      Icon(LucideIcons.shapes, size: 15, color: qy.ink2),
+                      QiaoyueIcon(
+                        QiaoyueIcons.shapes,
+                        size: 15,
+                        color: qy.ink2,
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -131,8 +135,10 @@ class _SvgDiagramCardState extends State<_SvgDiagramCard> {
                           ),
                           onPressed: () =>
                               setState(() => _showSource = !_showSource),
-                          icon: Icon(
-                            _showSource ? LucideIcons.eye : LucideIcons.codeXml,
+                          icon: QiaoyueIcon(
+                            _showSource
+                                ? QiaoyueIcons.preview
+                                : QiaoyueIcons.code,
                             size: 15,
                             color: _showSource ? qy.accent : qy.ink2,
                           ),
@@ -145,8 +151,8 @@ class _SvgDiagramCardState extends State<_SvgDiagramCard> {
                             padding: EdgeInsets.zero,
                           ),
                           onPressed: _openFullscreen,
-                          icon: Icon(
-                            LucideIcons.maximize2,
+                          icon: QiaoyueIcon(
+                            QiaoyueIcons.fullscreen,
                             size: 15,
                             color: qy.ink2,
                           ),
@@ -160,8 +166,8 @@ class _SvgDiagramCardState extends State<_SvgDiagramCard> {
                           padding: EdgeInsets.zero,
                         ),
                         onPressed: _copy,
-                        icon: Icon(
-                          _copied ? LucideIcons.check : LucideIcons.copy,
+                        icon: QiaoyueIcon(
+                          _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
                           size: 15,
                           color: _copied ? qy.ready : qy.ink2,
                         ),
@@ -181,7 +187,11 @@ class _SvgDiagramCardState extends State<_SvgDiagramCard> {
                     ),
                     child: Row(
                       children: [
-                        Icon(LucideIcons.circleAlert, size: 14, color: qy.err),
+                        QiaoyueIcon(
+                          QiaoyueIcons.error,
+                          size: 14,
+                          color: qy.err,
+                        ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
@@ -332,14 +342,14 @@ class _SvgFullscreenPageState extends State<_SvgFullscreenPage> {
         IconButton(
           tooltip: '重置视图',
           onPressed: _resetView,
-          icon: Icon(LucideIcons.rotateCcw, size: 18, color: qy.ink2),
+          icon: QiaoyueIcon(QiaoyueIcons.resetView, size: 18, color: qy.ink2),
         ),
         Builder(
           builder: (panelContext) => IconButton(
             tooltip: _copied ? '已复制 SVG' : '复制 SVG 源码',
             onPressed: () => _copy(panelContext),
-            icon: Icon(
-              _copied ? LucideIcons.check : LucideIcons.copy,
+            icon: QiaoyueIcon(
+              _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
               size: 18,
               color: _copied ? qy.ready : qy.ink2,
             ),

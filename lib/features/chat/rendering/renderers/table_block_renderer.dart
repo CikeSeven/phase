@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -12,6 +11,7 @@ import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
 import '../inline_span_builder.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// Qiaoyue GFM Table renderer: 1dp solid outer border, dashed row dividers,
 /// `code` header fill, horizontal scroll, and one-tap Markdown/CSV copy.
@@ -161,7 +161,7 @@ class _ChatMarkdownTableViewState extends State<ChatMarkdownTableView> {
                   padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
                   child: Row(
                     children: [
-                      Icon(LucideIcons.table2, size: 14, color: qy.ink2),
+                      QiaoyueIcon(QiaoyueIcons.table, size: 14, color: qy.ink2),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -184,7 +184,11 @@ class _ChatMarkdownTableViewState extends State<ChatMarkdownTableView> {
                           padding: EdgeInsets.zero,
                         ),
                         onPressed: () => _copy(_toCsv(), '已复制 CSV'),
-                        icon: Icon(LucideIcons.sheet, size: 15, color: qy.ink2),
+                        icon: QiaoyueIcon(
+                          QiaoyueIcons.table,
+                          size: 15,
+                          color: qy.ink2,
+                        ),
                       ),
                       IconButton(
                         tooltip: _copied ? '已复制表格' : '复制 Markdown 表格',
@@ -195,8 +199,8 @@ class _ChatMarkdownTableViewState extends State<ChatMarkdownTableView> {
                         ),
                         onPressed: () =>
                             _copy(_toMarkdown(), '已复制 Markdown 表格'),
-                        icon: Icon(
-                          _copied ? LucideIcons.check : LucideIcons.copy,
+                        icon: QiaoyueIcon(
+                          _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
                           size: 15,
                           color: _copied ? qy.ready : qy.ink2,
                         ),

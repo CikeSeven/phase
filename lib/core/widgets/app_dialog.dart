@@ -10,6 +10,7 @@ import '../theme/qiaoyue_colors.dart';
 import 'app_card_dialog.dart';
 import 'app_icon_badge.dart';
 import 'app_popup_transition.dart';
+import 'icons/icons.dart';
 
 Future<T?> showAppDialog<T>({
   required BuildContext context,
@@ -125,7 +126,7 @@ class AppDialog extends StatelessWidget {
   final String title;
   final String? description;
   final TextStyle? titleStyle;
-  final IconData? icon;
+  final QiaoyueIconData? icon;
   final AppTone tone;
   final Widget content;
   final List<Widget> actions;

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
@@ -10,6 +9,7 @@ import '../../core/theme/qiaoyue_colors.dart';
 import 'choreography_primitives.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'turn_choreography.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月针脚汇总行（对标滚动窗口编排原型 `.r-stitch` + `.st` + `.late` + `.c`）。
 ///
@@ -249,8 +249,8 @@ class TurnStitchRow extends StatelessWidget {
                               ? Duration.zero
                               : AppMotion.chevronBounce,
                           curve: AppMotion.rollingCurve,
-                          child: Icon(
-                            LucideIcons.chevronDown,
+                          child: QiaoyueIcon(
+                            QiaoyueIcons.chevronDown,
                             size: 16,
                             color: qy.ink2,
                           ),

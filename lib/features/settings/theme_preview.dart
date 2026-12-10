@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月风格聊天微缩预览：浅色缣帛 / 深色乌墨 / 跟随系统对半切分。
 class ThemePreview extends StatelessWidget {
@@ -197,7 +197,7 @@ class _SystemSplitMiniature extends StatelessWidget {
               border: Border.all(color: line),
             ),
             alignment: Alignment.center,
-            child: Icon(LucideIcons.monitor, size: 15, color: ink),
+            child: QiaoyueIcon(QiaoyueIcons.monitor, size: 15, color: ink),
           ),
         ),
       ],

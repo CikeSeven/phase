@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -9,6 +8,7 @@ import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/provider_gateway.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 多 API Key 管理底板的编辑结果（未落盘的密钥只留在内存，由上层安全写入）。
 class ProviderApiKeysDraftResult {
@@ -200,7 +200,10 @@ class _ProviderApiKeysSheetState extends State<ProviderApiKeysSheet> {
                               compact: true,
                             ),
                             onPressed: _importLegacyKey,
-                            icon: const Icon(LucideIcons.download, size: 15),
+                            icon: const QiaoyueIcon(
+                              QiaoyueIcons.importIn,
+                              size: 15,
+                            ),
                             label: const Text('导入当前单密钥作为第 1 把'),
                           ),
                         ],
@@ -251,7 +254,7 @@ class _ProviderApiKeysSheetState extends State<ProviderApiKeysSheet> {
                   key: const ValueKey('add-pool-api-key'),
                   style: AppControlStyle.secondaryOutlined(context),
                   onPressed: () => _addOrEditKey(),
-                  icon: const Icon(LucideIcons.plus, size: 16),
+                  icon: const QiaoyueIcon(QiaoyueIcons.add, size: 16),
                   label: const Text('添加密钥'),
                 ),
               ),
@@ -305,8 +308,8 @@ class _ApiKeyRow extends StatelessWidget {
         child: Row(
           children: [
             if (selectable || selected) ...[
-              Icon(
-                selected ? LucideIcons.circleCheck : LucideIcons.circle,
+              QiaoyueIcon(
+                selected ? QiaoyueIcons.radioOn : QiaoyueIcons.radioOff,
                 size: 18,
                 color: selected ? qy.accent : qy.outline,
               ),
@@ -345,13 +348,13 @@ class _ApiKeyRow extends StatelessWidget {
               tooltip: '编辑密钥',
               visualDensity: VisualDensity.compact,
               onPressed: onEdit,
-              icon: Icon(LucideIcons.pencil, size: 16, color: qy.ink2),
+              icon: QiaoyueIcon(QiaoyueIcons.edit, size: 16, color: qy.ink2),
             ),
             IconButton(
               tooltip: '删除密钥',
               visualDensity: VisualDensity.compact,
               onPressed: onDelete,
-              icon: Icon(LucideIcons.trash2, size: 16, color: qy.ink2),
+              icon: QiaoyueIcon(QiaoyueIcons.delete, size: 16, color: qy.ink2),
             ),
           ],
         ),
@@ -403,7 +406,7 @@ class _ApiKeyEntryDialogState extends State<_ApiKeyEntryDialog> {
     final editing = widget.existing != null;
     return AppDialog(
       title: editing ? '编辑密钥' : '添加 API Key',
-      icon: LucideIcons.keyRound,
+      icon: QiaoyueIcons.key,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -433,8 +436,8 @@ class _ApiKeyEntryDialogState extends State<_ApiKeyEntryDialog> {
               suffixIcon: IconButton(
                 tooltip: _visible ? '隐藏密钥' : '显示密钥',
                 onPressed: () => setState(() => _visible = !_visible),
-                icon: Icon(
-                  _visible ? LucideIcons.eyeOff : LucideIcons.eye,
+                icon: QiaoyueIcon(
+                  _visible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
                   size: 18,
                   color: qy.ink2,
                 ),

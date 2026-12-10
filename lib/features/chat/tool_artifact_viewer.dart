@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/theme/app_spacing.dart';
@@ -18,6 +17,7 @@ import '../content/content_toolbox.dart';
 import '../content/gallery_image_saver.dart';
 import 'artifact_text_sheet.dart';
 import 'chat_markdown_media.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 查看一份工具产物：文本直接显示内容，图片显示缩略图。
 ///
@@ -34,7 +34,7 @@ Future<void> showToolArtifact(
       builder: (context) => AppDialog(
         title: attachment.name,
         titleStyle: Theme.of(context).textTheme.bodyMedium,
-        icon: LucideIcons.circleAlert,
+        icon: QiaoyueIcons.error,
         tone: AppTone.gold,
         description: '产物文件不存在，可能已被删除或移动。',
         content: _FileFacts(attachment: attachment),
@@ -60,7 +60,7 @@ Future<void> showToolArtifact(
       builder: (context) => AppDialog(
         title: attachment.name,
         titleStyle: Theme.of(context).textTheme.bodyMedium,
-        icon: attachment.isVideo ? LucideIcons.video : LucideIcons.file,
+        icon: attachment.isVideo ? QiaoyueIcons.video : QiaoyueIcons.file,
         content: _FileFacts(attachment: attachment),
         actions: [
           if (attachment.isVideo) ContentToolbox(attachment: attachment),
@@ -183,7 +183,7 @@ class _ImageArtifactPreviewPageState extends State<_ImageArtifactPreviewPage> {
         IconButton(
           tooltip: '重置视图',
           onPressed: () => _transform.value = Matrix4.identity(),
-          icon: Icon(LucideIcons.rotateCcw, size: 18, color: qy.ink2),
+          icon: QiaoyueIcon(QiaoyueIcons.resetView, size: 18, color: qy.ink2),
         ),
       ],
       body: LayoutBuilder(
@@ -226,7 +226,7 @@ Future<void> _showTextPreview(
       builder: (context) => AppDialog(
         title: attachment.name,
         titleStyle: Theme.of(context).textTheme.bodyMedium,
-        icon: LucideIcons.circleAlert,
+        icon: QiaoyueIcons.error,
         tone: AppTone.gold,
         description: '读取产物文件失败。',
         content: _FileFacts(attachment: attachment),

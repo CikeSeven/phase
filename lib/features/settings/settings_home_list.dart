@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
@@ -42,6 +41,7 @@ import 'input_text_animation_controller.dart';
 import 'model_routing_controller.dart';
 import 'theme_mode_controller.dart';
 import 'theme_mode_dialog.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 设置首页的六组实值分组卡片。
 ///
@@ -99,13 +99,13 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
           child: QiaoyueGroupedCard(
             children: [
               QiaoyueSettingsRow(
-                icon: LucideIcons.image,
+                icon: QiaoyueIcons.image,
                 title: MediaGenerationKind.image.label,
                 subtitle: imageModel == null ? '未设置' : '当前：$imageModel',
                 onTap: () => Navigator.of(sheetContext).pop(imageRepo),
               ),
               QiaoyueSettingsRow(
-                icon: LucideIcons.video,
+                icon: QiaoyueIcons.video,
                 title: MediaGenerationKind.video.label,
                 subtitle: videoModel == null ? '未设置' : '当前：$videoModel',
                 onTap: () => Navigator.of(sheetContext).pop(videoRepo),
@@ -284,14 +284,14 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         QiaoyueGroupedCard(
           children: [
             QiaoyueSettingsRow(
-              icon: LucideIcons.cloud,
+              icon: QiaoyueIcons.cloud,
               title: '服务商与模型',
               subtitle: providerSubtitle,
               onTap: () => context.push('/settings/providers'),
             ),
             QiaoyueSettingsRow(
               key: const ValueKey('settings-model-routing'),
-              icon: LucideIcons.route,
+              icon: QiaoyueIcons.route,
               title: '模型路由',
               subtitle: routingSubtitle,
               trailing: hasUnavailableRoute
@@ -303,13 +303,13 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               onTap: () => context.push('/settings/model-routing'),
             ),
             QiaoyueSettingsRow(
-              icon: LucideIcons.bot,
+              icon: QiaoyueIcons.assistant,
               title: '助手',
               subtitle: assistantSubtitle,
               onTap: () => context.push('/assistants'),
             ),
             QiaoyueSettingsRow(
-              icon: LucideIcons.image,
+              icon: QiaoyueIcons.image,
               title: '图像与视频',
               subtitle: mediaSubtitle,
               onTap: _openMediaSheet,
@@ -322,7 +322,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         QiaoyueGroupedCard(
           children: [
             QiaoyueSettingsRow(
-              icon: LucideIcons.hand,
+              icon: QiaoyueIcons.execution,
               title: '执行与权限',
               subtitle: 'Root · Shizuku · 无障碍服务',
               trailing: activeChannelBadge != null
@@ -348,13 +348,13 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
                   unawaited(showDefaultPermissionModeSheet(context, ref)),
             ),
             QiaoyueSettingsRow(
-              icon: LucideIcons.shield,
+              icon: QiaoyueIcons.toolRules,
               title: '工具规则',
               subtitle: rulesSubtitle,
               onTap: () => context.push('/settings/execution/tool-rules'),
             ),
             QiaoyueSettingsRow(
-              icon: LucideIcons.bell,
+              icon: QiaoyueIcons.bell,
               title: '任务通知',
               subtitle: '后台完成或需确认时提醒',
               showChevron: false,
@@ -380,7 +380,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         QiaoyueGroupedCard(
           children: [
             QiaoyueSettingsRow(
-              icon: LucideIcons.terminal,
+              icon: QiaoyueIcons.terminal,
               title: '环境设置',
               subtitle: 'Ubuntu 24.04 ARM64',
               trailing: QiaoyueStatusPill(
@@ -409,19 +409,19 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         QiaoyueGroupedCard(
           children: [
             QiaoyueSettingsRow(
-              icon: LucideIcons.plug,
+              icon: QiaoyueIcons.mcp,
               title: 'MCP 服务',
               subtitle: mcpSubtitle,
               onTap: () => context.push('/settings/extensions/mcp'),
             ),
             QiaoyueSettingsRow(
-              icon: LucideIcons.bookOpen,
+              icon: QiaoyueIcons.skill,
               title: 'Skills',
               subtitle: skillsSubtitle,
               onTap: () => context.push('/settings/extensions/skills'),
             ),
             QiaoyueSettingsRow(
-              icon: LucideIcons.globe,
+              icon: QiaoyueIcons.webSearch,
               title: '网页搜索',
               subtitle: searchSubtitle,
               onTap: () => context.push('/settings/web-search'),
@@ -434,7 +434,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         QiaoyueGroupedCard(
           children: [
             QiaoyueSettingsRow(
-              icon: LucideIcons.bookmark,
+              icon: QiaoyueIcons.memory,
               title: '长期记忆',
               subtitle: memorySubtitle,
               onTap: () => context.push('/settings/memories'),
@@ -447,7 +447,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         QiaoyueGroupedCard(
           children: [
             QiaoyueSettingsRow(
-              icon: LucideIcons.palette,
+              icon: QiaoyueIcons.appearance,
               title: '外观',
               trailingText: themeModeLabel(themeMode),
               onTap: () => context.push('/settings/appearance'),
@@ -461,7 +461,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
             ),
             QiaoyueSettingsRow(
               key: const ValueKey('settings-input-text-animation'),
-              icon: LucideIcons.textCursorInput,
+              icon: QiaoyueIcons.inputMotion,
               title: '输入框文字动画',
               subtitle: systemReducedMotion ? '系统已开启减少动态效果' : null,
               showChevron: false,
@@ -480,13 +480,13 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
             ),
             QiaoyueSettingsRow(
               key: const ValueKey('settings-browser-clear-data'),
-              icon: LucideIcons.compass,
+              icon: QiaoyueIcons.cookie,
               title: '浏览数据',
               subtitle: 'Cookie、站点存储与缓存',
               onTap: () => unawaited(showBrowserClearDataSheet(context, ref)),
             ),
             QiaoyueSettingsRow(
-              icon: LucideIcons.info,
+              icon: QiaoyueIcons.note,
               title: '关于相月',
               trailingText: '1.0.0 预览版',
               onTap: () => context.push('/settings/appearance'),

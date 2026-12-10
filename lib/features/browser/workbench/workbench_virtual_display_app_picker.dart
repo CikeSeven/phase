@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -11,6 +10,7 @@ import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/execution_setup_controller.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 巧月纯色圆角字块色板（遵循 DESIGN.md §1：不仿绘第三方商标，以低饱和矿植色呈现）。
 const List<Color> _appBadgePalette = [
@@ -180,7 +180,11 @@ class _VirtualDisplayAppPickerBodyState
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(LucideIcons.circleAlert, size: 24, color: qy.err),
+                        QiaoyueIcon(
+                          QiaoyueIcons.error,
+                          size: 24,
+                          color: qy.err,
+                        ),
                         const SizedBox(height: 10),
                         Text(
                           _error!,
@@ -281,8 +285,10 @@ class _VirtualDisplayAppPickerBodyState
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              Icon(
-                                selected ? LucideIcons.check : LucideIcons.play,
+                              QiaoyueIcon(
+                                selected
+                                    ? QiaoyueIcons.confirm
+                                    : QiaoyueIcons.openApp,
                                 size: 16,
                                 color: selected ? qy.accent : qy.ink2,
                               ),

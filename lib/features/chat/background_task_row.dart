@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
@@ -8,6 +7,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/command_task.dart';
 import '../tasks/task_presentation.dart';
 import 'background_task_terminal.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 后台任务底板中的单条任务行（含原地展开的深色终端预览与元信息脚行）。
 ///
@@ -285,8 +285,8 @@ class _BackgroundTaskRowState extends State<BackgroundTaskRow>
                             ExcludeSemantics(
                               child: RotationTransition(
                                 turns: _chevronTurns,
-                                child: Icon(
-                                  LucideIcons.chevronDown,
+                                child: QiaoyueIcon(
+                                  QiaoyueIcons.chevronDown,
                                   size: 16,
                                   color: qy.ink2,
                                 ),
@@ -321,8 +321,8 @@ class _BackgroundTaskRowState extends State<BackgroundTaskRow>
                               child: SizedBox.square(
                                 dimension: 40,
                                 child: Center(
-                                  child: Icon(
-                                    LucideIcons.square,
+                                  child: QiaoyueIcon(
+                                    QiaoyueIcons.stop,
                                     size: 14,
                                     color: qy.err,
                                   ),
@@ -491,23 +491,23 @@ class _TaskStatusKnot extends StatelessWidget {
       CommandTaskStatus.running => const _BreathingAccentKnot(),
       CommandTaskStatus.starting ||
       CommandTaskStatus.stopping => const _SpinningLoaderKnot(),
-      CommandTaskStatus.succeeded => Icon(
-        LucideIcons.circleCheck,
+      CommandTaskStatus.succeeded => QiaoyueIcon(
+        QiaoyueIcons.success,
         size: 14,
         color: qy.ready,
       ),
-      CommandTaskStatus.failed || CommandTaskStatus.timedOut => Icon(
-        LucideIcons.circleAlert,
+      CommandTaskStatus.failed || CommandTaskStatus.timedOut => QiaoyueIcon(
+        QiaoyueIcons.error,
         size: 14,
         color: qy.err,
       ),
-      CommandTaskStatus.cancelled => Icon(
-        LucideIcons.square,
+      CommandTaskStatus.cancelled => QiaoyueIcon(
+        QiaoyueIcons.stop,
         size: 14,
         color: qy.ink2,
       ),
-      CommandTaskStatus.interrupted => Icon(
-        LucideIcons.unplug,
+      CommandTaskStatus.interrupted => QiaoyueIcon(
+        QiaoyueIcons.interrupted,
         size: 14,
         color: qy.ink2,
       ),
@@ -630,7 +630,7 @@ class _SpinningLoaderKnotState extends State<_SpinningLoaderKnot>
     final qy = context.qy;
     return RotationTransition(
       turns: _controller,
-      child: Icon(LucideIcons.loaderCircle, size: 14, color: qy.ink2),
+      child: QiaoyueIcon(QiaoyueIcons.running, size: 14, color: qy.ink2),
     );
   }
 }

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -33,6 +32,7 @@ import 'provider_model_dialog.dart';
 import 'provider_model_editor.dart';
 import 'provider_preset_sheet.dart';
 import 'provider_proxy_dialog.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 服务商配置编辑页：新增确认后创建，已有配置的有效修改自动保存并支持显式保存。
 class ProviderEditPage extends ConsumerStatefulWidget {
@@ -200,7 +200,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
             onPressed: _busy || _saving ? null : _save,
             icon: _saving
                 ? const AppLoadingIndicator.small(semanticsLabel: '正在保存配置')
-                : const Icon(LucideIcons.check),
+                : const QiaoyueIcon(QiaoyueIcons.confirm),
           ),
       ],
       bottomBar: !_loading && _loadError == null && !_editing
@@ -215,13 +215,13 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
           ? const Center(child: AppLoadingIndicator(semanticsLabel: '正在读取配置'))
           : _loadError != null
           ? AppEmptyState(
-              icon: LucideIcons.cloudOff,
+              icon: QiaoyueIcons.offline,
               title: '无法读取服务商配置',
               message: '$_loadError\n读取成功前不可编辑或保存。',
               action: FilledButton.icon(
                 style: AppControlStyle.inkPrimary(context, compact: true),
                 onPressed: _load,
-                icon: const Icon(LucideIcons.rotateCw, size: 16),
+                icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
                 label: const Text('重试'),
               ),
             )
@@ -237,7 +237,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                         child: QiaoyueStatusBanner(
-                          icon: LucideIcons.circleAlert,
+                          icon: QiaoyueIcons.error,
                           title: _deleteError ?? _saveError!,
                           tone: QiaoyuePillTone.warning,
                           action: TextButton(
@@ -349,7 +349,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                               children: [
                                 QiaoyueSettingsRow(
                                   key: const ValueKey('delete-provider'),
-                                  icon: LucideIcons.trash2,
+                                  icon: QiaoyueIcons.delete,
                                   title: _deleting ? '正在删除…' : '删除服务商',
                                   subtitle: '同时删除本机保存的 API Key',
                                   danger: true,
@@ -447,7 +447,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
         builder: (context) => AppDialog(
           title: '移除模型？',
           description: _editing ? '从此配置中移除，不会删除远端模型。' : '保存后从此配置中移除，不会删除远端模型。',
-          icon: LucideIcons.trash2,
+          icon: QiaoyueIcons.remove,
           tone: AppTone.error,
           content: Text(
             model.id,
@@ -735,7 +735,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
           builder: (context) => AppDialog(
             title: '删除服务商？',
             description: '将删除此服务商的配置、模型和本机保存的 API Key。',
-            icon: LucideIcons.trash2,
+            icon: QiaoyueIcons.delete,
             tone: AppTone.error,
             content: Text(_nameController.text.trim()),
             actions: [

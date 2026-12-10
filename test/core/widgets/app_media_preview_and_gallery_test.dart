@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
@@ -19,6 +18,9 @@ import 'package:phase/features/chat/rendering/renderers/mermaid_fullscreen_viewe
 import 'package:phase/features/chat/rendering/renderers/svg_block_renderer.dart';
 import 'package:phase/features/chat/tool_artifact_viewer.dart';
 import 'package:phase/features/content/gallery_image_saver.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 final Uint8List _tinyPng = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -142,8 +144,6 @@ void main() {
 
         await tester.pumpAndSettle();
         expect(find.byType(BottomSheet), findsNothing);
-        expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
-        expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
 
         final openY = tester
             .getTopLeft(find.byKey(const ValueKey('media-preview-drag-header')))
@@ -398,8 +398,6 @@ void main() {
       await tester.tap(find.text('打开 Mermaid'));
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
-      expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
-      expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
       expect(
         find.byKey(const ValueKey('media-preview-save-image')),
         findsOneWidget,
@@ -461,7 +459,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(LucideIcons.maximize2));
+      await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.fullscreen));
       await tester.pumpAndSettle();
       expect(
         find.descendant(
@@ -471,8 +469,6 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(BottomSheet), findsNothing);
-      expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
-      expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
 
       // rasterizeSvgToPng 产出真实 PNG（含 PNG 魔数头）。
       final png = (await tester.runAsync(
@@ -542,8 +538,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('chart.png'), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
-      expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
-      expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('media-preview-save-image')));
       // 对话框打开期间保存按钮保持忙碌态防连点，用定长 pump 等待对话框入场动画结束。

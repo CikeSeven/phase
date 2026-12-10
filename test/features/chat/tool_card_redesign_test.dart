@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
@@ -12,6 +11,9 @@ import 'package:phase/core/widgets/highlighted_code_text.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_diff_view.dart';
 import 'package:phase/features/tools/tool_presentation.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 void main() {
   ToolCallRecord createRecord({
@@ -212,7 +214,7 @@ void main() {
     await tester.tap(find.byKey(ValueKey('tool-toggle-${record.id}')));
     await tester.pumpAndSettle();
 
-    expect(find.byIcon(LucideIcons.circleAlert), findsWidgets);
+    expect(find.byQiaoyueIcon(QiaoyueIcons.error), findsWidgets);
     expect(find.text(ToolPresentation.storageFailureMessage), findsOneWidget);
   });
 

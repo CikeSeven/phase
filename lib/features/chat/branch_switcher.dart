@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import 'message_branch_tree.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月紧凑型同级分支切换器（`< 1/2 >`）。
 ///
@@ -58,7 +58,7 @@ class BranchSwitcher extends StatelessWidget {
             tooltip: '上一分支',
             style: style,
             onPressed: canPrev ? () => onSwitchToRoot!(prevRoot) : null,
-            icon: const Icon(LucideIcons.chevronLeft, size: _iconSize),
+            icon: const QiaoyueIcon(QiaoyueIcons.chevronLeft, size: _iconSize),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -79,7 +79,7 @@ class BranchSwitcher extends StatelessWidget {
             tooltip: '下一分支',
             style: style,
             onPressed: canNext ? () => onSwitchToRoot!(nextRoot) : null,
-            icon: const Icon(LucideIcons.chevronRight, size: _iconSize),
+            icon: const QiaoyueIcon(QiaoyueIcons.chevronRight, size: _iconSize),
           ),
         ],
       ),

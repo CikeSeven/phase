@@ -1,7 +1,5 @@
-import 'package:flutter/widgets.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
-
 import 'ubuntu_office_compatibility.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 依赖安装的固定白名单；设置页与后续模型工具共用同一来源。
 enum DependencyStep {
@@ -218,14 +216,14 @@ class DependencyBundle {
   final String label;
   final String description;
   final List<DependencyProfile> profiles;
-  final IconData icon;
+  final QiaoyueIconData icon;
 
   static const office = DependencyBundle(
     id: 'office',
     label: '办公与文档处理',
     description: '无界面 Office 文档转换、表格数据脚本、PDF 处理与 OCR 识别',
     profiles: DependencyProfile.office,
-    icon: LucideIcons.fileText,
+    icon: QiaoyueIcons.fileText,
   );
 
   static const optionalBundles = [office];

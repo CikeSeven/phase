@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -16,6 +15,7 @@ import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
 import '../chat/tool_artifact_viewer.dart';
 import 'resolved_tool_card.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 一个会话的执行记录：按时间列出工具调用、决定与结果。
 class ToolRecordsPage extends ConsumerStatefulWidget {
@@ -100,7 +100,7 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
         IconButton(
           tooltip: '刷新',
           onPressed: () => setState(() => _load = _loadRecords()),
-          icon: const Icon(LucideIcons.rotateCw),
+          icon: const QiaoyueIcon(QiaoyueIcons.refresh),
         ),
       ],
       body: FutureBuilder(
@@ -109,7 +109,7 @@ class _ToolRecordsPageState extends ConsumerState<ToolRecordsPage> {
           if (snapshot.hasError) {
             final error = snapshot.error;
             return AppEmptyState(
-              icon: LucideIcons.circleAlert,
+              icon: QiaoyueIcons.error,
               title: '无法读取记录',
               message: error is Failure ? error.userMessage : '读取失败。',
             );

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
@@ -8,6 +7,7 @@ import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_expansion.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import 'chat_message_queue.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 从输入栏上半部分背后伸出的待发送队列抽屉。
 ///
@@ -189,8 +189,8 @@ class _ChatQueueDrawerState extends State<ChatQueueDrawer>
                                 shape: BoxShape.circle,
                               ),
                             )
-                          : Icon(
-                              LucideIcons.listOrdered,
+                          : QiaoyueIcon(
+                              QiaoyueIcons.queueSend,
                               size: 14,
                               color: qy.ink2,
                             ),
@@ -472,23 +472,21 @@ class _QueuedMessageRow extends StatelessWidget {
             if (!item.isSteering)
               _QueueActionIconButton(
                 key: ValueKey('queue-steer-${item.id}'),
-                icon: isGenerating
-                    ? LucideIcons.cornerUpRight
-                    : LucideIcons.arrowUp,
+                icon: isGenerating ? QiaoyueIcons.steerSend : QiaoyueIcons.send,
                 tooltip: isGenerating ? '引导发送' : '立即发送',
                 color: qy.ink,
                 onPressed: disabled ? null : onSteer,
               ),
             _QueueActionIconButton(
               key: ValueKey('queue-recall-${item.id}'),
-              icon: LucideIcons.pencil,
+              icon: QiaoyueIcons.edit,
               tooltip: '撤回编辑',
               color: qy.ink2,
               onPressed: disabled ? null : onRecall,
             ),
             _QueueActionIconButton(
               key: ValueKey('queue-delete-${item.id}'),
-              icon: LucideIcons.trash2,
+              icon: QiaoyueIcons.delete,
               tooltip: '删除',
               color: qy.ink2,
               onPressed: disabled ? null : onDelete,
@@ -509,7 +507,7 @@ class _QueueActionIconButton extends StatelessWidget {
     super.key,
   });
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final String tooltip;
   final Color color;
   final VoidCallback? onPressed;
@@ -527,7 +525,7 @@ class _QueueActionIconButton extends StatelessWidget {
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.innerAll),
       ),
       onPressed: onPressed,
-      icon: Icon(icon, size: 15),
+      icon: QiaoyueIcon(icon, size: 15),
     );
   }
 }

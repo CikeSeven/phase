@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -14,6 +13,7 @@ import '../block_ir.dart';
 import '../block_renderer.dart';
 import '../mermaid_render_engine.dart';
 import 'mermaid_fullscreen_viewer.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// 100% offline Mermaid diagram renderer backed by the single shared headless
 /// [MermaidRenderEngine] + LRU bitmap cache.
@@ -203,7 +203,11 @@ class _MermaidCardState extends State<_MermaidCard> {
                   padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
                   child: Row(
                     children: [
-                      Icon(LucideIcons.workflow, size: 15, color: qy.ink2),
+                      QiaoyueIcon(
+                        QiaoyueIcons.diagram,
+                        size: 15,
+                        color: qy.ink2,
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -229,8 +233,10 @@ class _MermaidCardState extends State<_MermaidCard> {
                           ),
                           onPressed: () =>
                               setState(() => _showSource = !_showSource),
-                          icon: Icon(
-                            _showSource ? LucideIcons.eye : LucideIcons.codeXml,
+                          icon: QiaoyueIcon(
+                            _showSource
+                                ? QiaoyueIcons.preview
+                                : QiaoyueIcons.code,
                             size: 15,
                             color: _showSource ? qy.accent : qy.ink2,
                           ),
@@ -244,8 +250,8 @@ class _MermaidCardState extends State<_MermaidCard> {
                             padding: EdgeInsets.zero,
                           ),
                           onPressed: _openFullscreen,
-                          icon: Icon(
-                            LucideIcons.maximize2,
+                          icon: QiaoyueIcon(
+                            QiaoyueIcons.fullscreen,
                             size: 15,
                             color: qy.ink2,
                           ),
@@ -258,8 +264,8 @@ class _MermaidCardState extends State<_MermaidCard> {
                           padding: EdgeInsets.zero,
                         ),
                         onPressed: _copy,
-                        icon: Icon(
-                          _copied ? LucideIcons.check : LucideIcons.copy,
+                        icon: QiaoyueIcon(
+                          _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
                           size: 15,
                           color: _copied ? qy.ready : qy.ink2,
                         ),
@@ -335,7 +341,11 @@ class _MermaidCardState extends State<_MermaidCard> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(LucideIcons.maximize2, size: 13, color: qy.ink2),
+                        QiaoyueIcon(
+                          QiaoyueIcons.fullscreen,
+                          size: 13,
+                          color: qy.ink2,
+                        ),
                         const SizedBox(width: 6),
                         Text(
                           tallScaledDown
@@ -368,7 +378,7 @@ class _MermaidCardState extends State<_MermaidCard> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(LucideIcons.maximize2, size: 15, color: qy.ink2),
+              QiaoyueIcon(QiaoyueIcons.fullscreen, size: 15, color: qy.ink2),
               const SizedBox(width: 8),
               Text(
                 '图表已就绪 · 点按全屏缩放查看',
@@ -419,7 +429,7 @@ class _MermaidCardState extends State<_MermaidCard> {
           children: [
             Row(
               children: [
-                Icon(LucideIcons.gitBranch, size: 14, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.diagram, size: 14, color: qy.ink2),
                 const SizedBox(width: 6),
                 Text(
                   '离线 Mermaid 视图（${p.diagramType}）',
@@ -457,7 +467,7 @@ class _MermaidCardState extends State<_MermaidCard> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                Icon(LucideIcons.circleAlert, size: 14, color: qy.err),
+                QiaoyueIcon(QiaoyueIcons.error, size: 14, color: qy.err),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(

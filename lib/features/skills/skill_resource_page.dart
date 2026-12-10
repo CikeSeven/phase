@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -14,6 +13,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/repositories/skill_repository.dart';
 import 'skill_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// Skill 资源文件查看与在线编辑页：直接读写 `/skills/<slug>/<path>`。
 class SkillResourcePage extends ConsumerStatefulWidget {
@@ -145,7 +145,9 @@ class _SkillResourcePageState extends ConsumerState<SkillResourcePage> {
             key: const ValueKey('skill-resource-toggle-edit'),
             tooltip: _editing ? '取消编辑' : '编辑文件',
             onPressed: _saving ? null : _toggleEdit,
-            icon: Icon(_editing ? LucideIcons.x : LucideIcons.pencil),
+            icon: QiaoyueIcon(
+              _editing ? QiaoyueIcons.close : QiaoyueIcons.edit,
+            ),
           ),
       ],
       bottomBar: _editing
@@ -168,7 +170,7 @@ class _SkillResourcePageState extends ConsumerState<SkillResourcePage> {
                       onPressed: _saving ? null : _save,
                       icon: _saving
                           ? const AppLoadingIndicator.small()
-                          : const Icon(LucideIcons.check, size: 18),
+                          : const QiaoyueIcon(QiaoyueIcons.confirm, size: 18),
                       label: Text(_saving ? '保存中…' : '保存'),
                     ),
                   ),
@@ -186,7 +188,7 @@ class _SkillResourcePageState extends ConsumerState<SkillResourcePage> {
             ),
           if (_error != null) ...[
             QiaoyueStatusBanner(
-              icon: LucideIcons.circleAlert,
+              icon: QiaoyueIcons.error,
               title: _error!,
               tone: QiaoyuePillTone.warning,
               action: _entry == null

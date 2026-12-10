@@ -1,13 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/qiaoyue_colors.dart';
 import 'app_menu_anchor.dart';
+import 'icons/icons.dart';
 
 class AppDropdown<T extends Object> extends StatefulWidget {
   const AppDropdown({
@@ -128,8 +128,8 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
                   dimension: 18,
                   child: entry.key == widget.value
                       ? ExcludeSemantics(
-                          child: Icon(
-                            LucideIcons.check,
+                          child: QiaoyueIcon(
+                            QiaoyueIcons.confirm,
                             size: 16,
                             color: qy.accent,
                           ),
@@ -167,10 +167,10 @@ class _AppDropdownState<T extends Object> extends State<AppDropdown<T>> {
                     enabled: _enabled,
                     fillColor: qy.surface,
                     labelText: widget.label,
-                    suffixIcon: Icon(
+                    suffixIcon: QiaoyueIcon(
                       controller.isOpen
-                          ? LucideIcons.chevronUp
-                          : LucideIcons.chevronDown,
+                          ? QiaoyueIcons.chevronUp
+                          : QiaoyueIcons.chevronDown,
                       size: 18,
                       color: qy.ink2,
                     ),

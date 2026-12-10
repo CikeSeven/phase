@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -27,6 +26,7 @@ import '../commands/root_command_dialog.dart';
 import '../tools/tool_permission_rules_controller.dart';
 import 'execution_api.g.dart';
 import 'execution_setup_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月执行与权限页：状态横幅、Android 执行通道分组、确认与通知、手动命令与授权引导。
 class ExecutionSettingsPage extends ConsumerStatefulWidget {
@@ -145,7 +145,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     children: [
                       for (final preset in presets)
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.folder,
+                          icon: QiaoyueIcons.folder,
                           title: preset.label,
                           subtitle: preset.path,
                           showChevron: !mountedPaths.contains(preset.path),
@@ -227,7 +227,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
             child: QiaoyueGroupedCard(
               children: [
                 QiaoyueSettingsRow(
-                  icon: LucideIcons.pencil,
+                  icon: QiaoyueIcons.fileWrite,
                   title: '允许文件工具写入',
                   subtitle: writable
                       ? '可读取和写入（审批模式下写入仍会弹窗确认）'
@@ -248,7 +248,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   ),
                 ),
                 QiaoyueSettingsRow(
-                  icon: LucideIcons.trash2,
+                  icon: QiaoyueIcons.remove,
                   title: '移除挂载',
                   subtitle: '仅解除挂载映射，不会删除手机中的任何文件',
                   danger: true,
@@ -294,7 +294,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
             QiaoyueGroupedCard(
               children: [
                 QiaoyueSettingsRow(
-                  icon: LucideIcons.smartphone,
+                  icon: QiaoyueIcons.phone,
                   title: '启用 Shizuku 通道',
                   subtitle: state.settings.root
                       ? '已开启 Root 模式，当前优先使用 Root'
@@ -319,11 +319,11 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     icon: switch (act) {
                       CommandChannelAction.open =>
                         status?.state == 'notInstalled'
-                            ? LucideIcons.download
-                            : LucideIcons.externalLink,
-                      CommandChannelAction.authorize => LucideIcons.keyRound,
-                      CommandChannelAction.initialize => LucideIcons.link,
-                      CommandChannelAction.retry => LucideIcons.rotateCw,
+                            ? QiaoyueIcons.download
+                            : QiaoyueIcons.externalOpen,
+                      CommandChannelAction.authorize => QiaoyueIcons.key,
+                      CommandChannelAction.initialize => QiaoyueIcons.link,
+                      CommandChannelAction.retry => QiaoyueIcons.retry,
                     },
                     title: switch (act) {
                       CommandChannelAction.open =>
@@ -491,7 +491,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
               children: [
                 if (accessibilityGranted == false && !hasPrivileged) ...[
                   QiaoyueStatusBanner(
-                    icon: LucideIcons.circleAlert,
+                    icon: QiaoyueIcons.error,
                     title: '尚未开启应用操作权限',
                     message: '启用 Root、Shizuku 或无障碍服务中任意一项即可自动操作应用。',
                     tone: QiaoyuePillTone.warning,
@@ -506,7 +506,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                 if (isAndroid && batteryIgnored == false) ...[
                   QiaoyueStatusBanner(
                     key: const ValueKey('battery-optimization-banner'),
-                    icon: LucideIcons.batteryCharging,
+                    icon: QiaoyueIcons.battery,
                     title: '建议开启后台无限制运行',
                     message: '未加入电池优化白名单时，切到后台操作其他应用可能被系统冻结网络并导致 AI 请求超时。',
                     tone: QiaoyuePillTone.warning,
@@ -527,7 +527,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                 if (value.capabilities.error case final error?) ...[
                   QiaoyueStatusBanner(
                     key: const ValueKey('capabilities-error'),
-                    icon: LucideIcons.circleAlert,
+                    icon: QiaoyueIcons.error,
                     title: '读取权限状态失败',
                     message: error is Failure
                         ? error.userMessage
@@ -546,7 +546,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                 QiaoyueGroupedCard(
                   children: [
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.smartphone,
+                      icon: QiaoyueIcons.phone,
                       title: 'Shizuku',
                       subtitle: shizukuSubtitle,
                       showChevron: false,
@@ -560,7 +560,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                           : () => _showShizukuSheet(cmdState),
                     ),
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.accessibility,
+                      icon: QiaoyueIcons.accessibility,
                       title: '无障碍服务',
                       subtitle: hasPrivileged && accessibilityGranted != true
                           ? '当前由 ${hasRoot ? 'Root' : 'Shizuku'} 接管'
@@ -595,7 +595,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     ),
                     if (isAndroid)
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.pictureInPicture2,
+                        icon: QiaoyueIcons.floatingCard,
                         title: '悬浮任务窗',
                         subtitle: overlaySubtitle,
                         showChevron: false,
@@ -617,7 +617,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                               ),
                       ),
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.keyRound,
+                      icon: QiaoyueIcons.root,
                       title: 'Root 模式',
                       subtitle: isAndroid
                           ? (rootEnabled
@@ -662,7 +662,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   QiaoyueGroupedCard(
                     children: [
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.hardDrive,
+                        icon: QiaoyueIcons.storage,
                         title: '所有文件访问权限',
                         subtitle: storageGranted == true
                             ? '${capabilities?.sharedStorageRoot ?? defaultSharedStorageRoot}（/sdcard）'
@@ -684,7 +684,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                       if (capabilities?.sharedExchangeDirectory
                           case final exchangeDir?)
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.arrowLeftRight,
+                          icon: QiaoyueIcons.folderSync,
                           title: '跨端公共交换目录（\$PHASE_SHARED）',
                           subtitle: exchangeDir,
                           showChevron: false,
@@ -696,7 +696,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                         ),
                       for (final mount in value.storageMounts)
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.folder,
+                          icon: QiaoyueIcons.folder,
                           title: mount.path,
                           trailing: QiaoyueStatusPill(
                             label: mount.writable ? '可读写' : '只读',
@@ -710,7 +710,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                               : () => _showManageStorageMountSheet(mount),
                         ),
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.folderPlus,
+                        icon: QiaoyueIcons.folderPlus,
                         title: '添加手机目录',
                         subtitle: value.storageMounts.isEmpty
                             ? null
@@ -729,7 +729,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                   QiaoyueGroupedCard(
                     children: [
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.batteryCharging,
+                        icon: QiaoyueIcons.battery,
                         title: '电池优化白名单（无限制）',
                         subtitle: batteryIgnored == true
                             ? null
@@ -753,7 +753,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                               ),
                       ),
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.zap,
+                        icon: QiaoyueIcons.autostart,
                         title: '后台自启动与保活设置',
                         subtitle: '开启自启动并锁定后台',
                         onTap: _busy
@@ -773,7 +773,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                 QiaoyueGroupedCard(
                   children: [
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.shield,
+                      icon: QiaoyueIcons.toolRules,
                       title: '工具规则',
                       trailingText: rules.isEmpty
                           ? '默认'
@@ -784,7 +784,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                                 context.push('/settings/execution/tool-rules'),
                     ),
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.bell,
+                      icon: QiaoyueIcons.bell,
                       title: '任务通知',
                       subtitle: '后台完成或需确认时提醒',
                       showChevron: false,
@@ -844,7 +844,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                 QiaoyueGroupedCard(
                   children: [
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.terminal,
+                      icon: QiaoyueIcons.commandBox,
                       title: '手动执行命令',
                       subtitle: '当前通道：$activeChannelText',
                       onTap: _busy

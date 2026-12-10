@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/widgets/app_dropdown.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../data/models/provider_gateway.dart';
+import '../../core/widgets/icons/icons.dart';
 
 String anthropicCacheRetentionLabel(AnthropicCacheRetention retention) =>
     switch (retention) {
@@ -66,21 +66,21 @@ class ProviderGatewaySection extends StatelessWidget {
             if (requiresApiKey)
               QiaoyueSettingsRow(
                 key: const ValueKey('provider-api-keys-row'),
-                icon: LucideIcons.keyRound,
+                icon: QiaoyueIcons.key,
                 title: '多 API Key',
                 subtitle: _apiKeysSubtitle(),
                 onTap: enabled ? onEditApiKeys : null,
               ),
             QiaoyueSettingsRow(
               key: const ValueKey('provider-proxy-row'),
-              icon: LucideIcons.globe,
+              icon: QiaoyueIcons.proxy,
               title: '代理',
               subtitle: gatewayConfig.proxy.summaryLabel(),
               onTap: enabled ? onEditProxy : null,
             ),
             QiaoyueSettingsRow(
               key: const ValueKey('provider-headers-row'),
-              icon: LucideIcons.fileKey2,
+              icon: QiaoyueIcons.fileKey,
               title: '自定义请求头',
               subtitle: _headersSubtitle(),
               onTap: enabled ? onEditHeaders : null,

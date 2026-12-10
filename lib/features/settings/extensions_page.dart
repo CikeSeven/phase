@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_scaffold.dart';
@@ -11,6 +10,7 @@ import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/media_generation_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
 import '../media_generation/media_generation_settings_dialog.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 扩展与媒体生成设置页（兼容旧入口并保持巧月分组卡片外观）。
 class ExtensionsPage extends ConsumerStatefulWidget {
@@ -46,13 +46,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           QiaoyueGroupedCard(
             children: [
               QiaoyueSettingsRow(
-                icon: LucideIcons.image,
+                icon: QiaoyueIcons.image,
                 title: MediaGenerationKind.image.label,
                 subtitle: imageModel == null ? '未设置' : '当前：$imageModel',
                 onTap: () => _openMedia(imageRepo),
               ),
               QiaoyueSettingsRow(
-                icon: LucideIcons.video,
+                icon: QiaoyueIcons.video,
                 title: MediaGenerationKind.video.label,
                 subtitle: videoModel == null ? '未设置' : '当前：$videoModel',
                 onTap: () => _openMedia(videoRepo),
@@ -65,12 +65,12 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           QiaoyueGroupedCard(
             children: [
               QiaoyueSettingsRow(
-                icon: LucideIcons.plug,
+                icon: QiaoyueIcons.mcp,
                 title: 'MCP 服务',
                 onTap: () => context.push('/settings/extensions/mcp'),
               ),
               QiaoyueSettingsRow(
-                icon: LucideIcons.bookOpen,
+                icon: QiaoyueIcons.skill,
                 title: 'Skills',
                 onTap: () => context.push('/settings/extensions/skills'),
               ),

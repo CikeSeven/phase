@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -7,6 +6,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../mcp/mcp_secret_request.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 聊天内 MCP 安全凭据输入底板。
 ///
@@ -125,7 +125,7 @@ class _McpSecretInputSheetState extends State<McpSecretInputSheet> {
               key: const ValueKey('mcp-secret-submit'),
               style: AppControlStyle.inkPrimary(context),
               onPressed: _submit,
-              icon: const Icon(LucideIcons.shieldCheck, size: 17),
+              icon: const QiaoyueIcon(QiaoyueIcons.lock, size: 17),
               label: const Text('安全保存'),
             ),
           ),
@@ -191,8 +191,8 @@ class _McpSecretInputSheetState extends State<McpSecretInputSheet> {
                         tooltip: visible ? '隐藏凭据' : '显示凭据',
                         onPressed: () =>
                             setState(() => _visible[i] = !_visible[i]),
-                        icon: Icon(
-                          visible ? LucideIcons.eyeOff : LucideIcons.eye,
+                        icon: QiaoyueIcon(
+                          visible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
                           size: 18,
                           color: qy.ink2,
                         ),
@@ -220,7 +220,7 @@ class _McpSecretInputSheetState extends State<McpSecretInputSheet> {
           const SizedBox(height: AppSpacing.m),
           Row(
             children: [
-              Icon(LucideIcons.lock, size: 14, color: qy.ink2),
+              QiaoyueIcon(QiaoyueIcons.lock, size: 14, color: qy.ink2),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(

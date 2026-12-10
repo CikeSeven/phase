@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -24,6 +23,7 @@ import '../chat/chat_controller.dart';
 import '../mcp/assistant_mcp_section.dart';
 import '../skills/assistant_skills_section.dart';
 import 'assistant_model_sheet.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月助手新增 / 编辑页：上方标签表单、字数计数、底部浮动保存条与离开确认。
 class AssistantEditPage extends ConsumerStatefulWidget {
@@ -224,7 +224,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       builder: (context) => AppDialog(
         title: '删除助手？',
         description: '用这个助手的会话将改为使用「相月」。',
-        icon: LucideIcons.trash2,
+        icon: QiaoyueIcons.delete,
         tone: AppTone.error,
         content: Text(_nameController.text.trim()),
         actions: [
@@ -286,7 +286,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
               onPressed: _saving ? null : _save,
               icon: _saving
                   ? const AppLoadingIndicator.small(semanticsLabel: '正在保存助手')
-                  : const Icon(LucideIcons.check),
+                  : const QiaoyueIcon(QiaoyueIcons.confirm),
             ),
         ],
         bottomBar: !_loading && _loadError == null && (_hasChanges || _isNew)
@@ -302,13 +302,13 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
             ? const Center(child: AppLoadingIndicator(semanticsLabel: '正在读取助手'))
             : _loadError != null
             ? AppEmptyState(
-                icon: LucideIcons.circleAlert,
+                icon: QiaoyueIcons.error,
                 title: '无法读取助手',
                 message: '$_loadError\n读取成功前不可编辑或保存。',
                 action: FilledButton.icon(
                   style: AppControlStyle.inkPrimary(context, compact: true),
                   onPressed: _load,
-                  icon: const Icon(LucideIcons.rotateCw, size: 16),
+                  icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
                   label: const Text('重试'),
                 ),
               )
@@ -374,7 +374,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                     QiaoyueGroupedCard(
                       children: [
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.cloud,
+                          icon: QiaoyueIcons.cloud,
                           title: '默认模型',
                           subtitle: '会话没有单独选择时使用',
                           showChevron: false,
@@ -418,8 +418,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                                         ),
                                       ),
                                       const SizedBox(width: 2),
-                                      Icon(
-                                        LucideIcons.chevronsUpDown,
+                                      QiaoyueIcon(
+                                        QiaoyueIcons.dropdown,
                                         size: 14,
                                         color: qy.ink2,
                                       ),
@@ -440,8 +440,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                                   borderRadius: BorderRadius.circular(14),
                                   child: Padding(
                                     padding: const EdgeInsets.all(6),
-                                    child: Icon(
-                                      LucideIcons.x,
+                                    child: QiaoyueIcon(
+                                      QiaoyueIcons.close,
                                       size: 15,
                                       color: qy.ink2,
                                     ),
@@ -489,7 +489,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                         children: [
                           QiaoyueSettingsRow(
                             key: const ValueKey('delete-assistant'),
-                            icon: LucideIcons.trash2,
+                            icon: QiaoyueIcons.delete,
                             title: '删除助手',
                             subtitle: '用这个助手的会话改为使用「相月」',
                             danger: true,

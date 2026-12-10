@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
@@ -9,6 +8,7 @@ import '../../core/utils/external_web_link.dart';
 import '../../core/widgets/nested_scroll_handoff.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/web_search_result.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月网页搜索与网页抓取工具面板（严格对照 Tools-Web 规格）。
 class WebToolResultView extends StatelessWidget {
@@ -107,7 +107,11 @@ class WebToolResultView extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Icon(LucideIcons.search, size: 14, color: qy.ink2),
+                  child: QiaoyueIcon(
+                    QiaoyueIcons.webSearch,
+                    size: 14,
+                    color: qy.ink2,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -211,8 +215,8 @@ class WebToolResultView extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              Icon(
-                                LucideIcons.externalLink,
+                              QiaoyueIcon(
+                                QiaoyueIcons.externalOpen,
                                 size: 13,
                                 color: qy.ink2,
                               ),
@@ -320,7 +324,11 @@ class WebToolResultView extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
-                        Icon(LucideIcons.globe, size: 14, color: qy.ink2),
+                        QiaoyueIcon(
+                          QiaoyueIcons.webFetch,
+                          size: 14,
+                          color: qy.ink2,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -335,8 +343,8 @@ class WebToolResultView extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Icon(
-                          LucideIcons.externalLink,
+                        QiaoyueIcon(
+                          QiaoyueIcons.externalOpen,
                           size: 14,
                           color: qy.ink2,
                         ),

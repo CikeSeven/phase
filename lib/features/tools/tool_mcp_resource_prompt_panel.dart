@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -10,6 +9,7 @@ import '../../../data/models/tool_call_record.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// `mcp_resource` 与 `mcp_prompt` 巧月结构化工具面板。
 ///
@@ -55,7 +55,7 @@ class ToolMcpResourcePromptPanel extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 1),
-                child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -527,7 +527,7 @@ class _HeaderBar extends StatelessWidget {
               onPressed: onCopy,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+              icon: QiaoyueIcon(QiaoyueIcons.copy, size: 14, color: qy.ink2),
             ),
         ],
       ),

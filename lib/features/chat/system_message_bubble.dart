@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -9,6 +8,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/chat_message.dart';
 import 'chat_selection_area.dart';
 import 'qiaoyue_thread_rail.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月宿主通知 / 失败横幅：与丝线正文左缘对齐，失败态使用赭底与虚线结。
 class SystemMessageBubble extends StatelessWidget {
@@ -54,8 +54,8 @@ class SystemMessageBubble extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: Icon(
-              failed ? LucideIcons.circleAlert : LucideIcons.info,
+            child: QiaoyueIcon(
+              failed ? QiaoyueIcons.error : QiaoyueIcons.note,
               size: 16,
               color: foreground,
             ),

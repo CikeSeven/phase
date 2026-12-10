@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -12,6 +11,7 @@ import '../../../../core/widgets/qiaoyue_primitives.dart';
 import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// Qiaoyue Diff block renderer: dual line numbers, moss/ochre semantic backgrounds,
 /// intra-line UTF-16 word-level diff emphasis from Rust `imara-diff`, and one-tap copy.
@@ -109,7 +109,11 @@ class _DiffBlockViewState extends State<_DiffBlockView> {
                     padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
                     child: Row(
                       children: [
-                        Icon(LucideIcons.gitCompare, size: 15, color: qy.ink2),
+                        QiaoyueIcon(
+                          QiaoyueIcons.diff,
+                          size: 15,
+                          color: qy.ink2,
+                        ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
@@ -158,8 +162,8 @@ class _DiffBlockViewState extends State<_DiffBlockView> {
                           ),
                           onPressed: () =>
                               _copyText(_extractNewVersion(), '已复制新版代码'),
-                          icon: Icon(
-                            LucideIcons.fileCode,
+                          icon: QiaoyueIcon(
+                            QiaoyueIcons.fileCode,
                             size: 15,
                             color: qy.ink2,
                           ),
@@ -172,8 +176,8 @@ class _DiffBlockViewState extends State<_DiffBlockView> {
                             padding: EdgeInsets.zero,
                           ),
                           onPressed: () => _copyText(p.rawSource, '已复制补丁'),
-                          icon: Icon(
-                            _copied ? LucideIcons.check : LucideIcons.copy,
+                          icon: QiaoyueIcon(
+                            _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
                             size: 15,
                             color: _copied ? qy.ready : qy.ink2,
                           ),

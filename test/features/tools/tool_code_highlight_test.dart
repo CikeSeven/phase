@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/theme/qiaoyue_syntax.dart';
@@ -12,6 +11,9 @@ import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/features/chat/chat_code_highlighter.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_search_panel.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 ToolCallRecord record(
   String toolName,
@@ -152,7 +154,7 @@ void main() {
     await pumpExpanded(tester, r);
 
     expect(find.text('lib · 2 处匹配'), findsOneWidget);
-    expect(find.byIcon(LucideIcons.fileCode), findsNWidgets(2));
+    expect(find.byQiaoyueIcon(QiaoyueIcons.fileCode), findsNWidgets(2));
     expect(find.textContaining('已达到 100 处匹配'), findsOneWidget);
 
     final qy = QiaoyueColors.light;

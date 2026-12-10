@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -24,6 +23,7 @@ import '../../../data/repositories/mcp_server_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
 import 'active_conversation.dart';
 import 'chat_providers.dart';
+import '../../core/widgets/icons/icons.dart';
 
 enum _ExtensionsTab { skills, mcp }
 
@@ -165,20 +165,20 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
     return skillsAsync.when(
       loading: () => const Center(child: AppLoadingIndicator()),
       error: (error, _) => AppEmptyState(
-        icon: LucideIcons.circleAlert,
+        icon: QiaoyueIcons.error,
         title: '无法读取 Skills',
         message: error is Failure ? error.userMessage : '读取失败',
         action: FilledButton.icon(
           style: AppControlStyle.inkPrimary(context, compact: true),
           onPressed: () => ref.invalidate(skillInstallationsProvider),
-          icon: const Icon(LucideIcons.rotateCw, size: 16),
+          icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
           label: const Text('重试'),
         ),
       ),
       data: (entries) {
         if (entries.isEmpty) {
           return AppEmptyState(
-            icon: LucideIcons.bookOpen,
+            icon: QiaoyueIcons.skill,
             title: '还没有 Skills',
             message: '可从模板粘贴创建、GitHub、文件夹或 ZIP 导入，也可以直接让助手为你创建。',
             action: FilledButton.icon(
@@ -187,7 +187,7 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
                 Navigator.of(context).pop();
                 unawaited(context.push('/settings/extensions/skills/import'));
               },
-              icon: const Icon(LucideIcons.plus, size: 16),
+              icon: const QiaoyueIcon(QiaoyueIcons.add, size: 16),
               label: const Text('去导入 Skill'),
             ),
           );
@@ -204,7 +204,7 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
                     final canToggle = assistant != null && !_saving;
                     return QiaoyueSettingsRow(
                       key: ValueKey('ext-skill-${entry.id}'),
-                      icon: LucideIcons.bookOpen,
+                      icon: QiaoyueIcons.skill,
                       title: entry.snapshot.name,
                       subtitle: entry.enabled
                           ? (entry.snapshot.description.isEmpty
@@ -239,13 +239,13 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
     return mcpAsync.when(
       loading: () => const Center(child: AppLoadingIndicator()),
       error: (error, _) => AppEmptyState(
-        icon: LucideIcons.circleAlert,
+        icon: QiaoyueIcons.error,
         title: '无法读取 MCP 服务',
         message: error is Failure ? error.userMessage : '读取失败',
         action: FilledButton.icon(
           style: AppControlStyle.inkPrimary(context, compact: true),
           onPressed: () => ref.invalidate(mcpServersProvider),
-          icon: const Icon(LucideIcons.rotateCw, size: 16),
+          icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
           label: const Text('重试'),
         ),
       ),
@@ -253,7 +253,7 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
         final active = entries.where((e) => !e.profile.deleting).toList();
         if (active.isEmpty) {
           return AppEmptyState(
-            icon: LucideIcons.plug,
+            icon: QiaoyueIcons.mcp,
             title: '还没有 MCP 服务',
             message: '可手动添加、粘贴 mcpServers JSON 导入，或直接让助手帮你配置。',
             action: FilledButton.icon(
@@ -262,7 +262,7 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
                 Navigator.of(context).pop();
                 unawaited(context.push('/settings/extensions/mcp'));
               },
-              icon: const Icon(LucideIcons.plus, size: 16),
+              icon: const QiaoyueIcon(QiaoyueIcons.add, size: 16),
               label: const Text('去配置 MCP'),
             ),
           );
@@ -289,7 +289,7 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
                         : '$transportLabel · ${entry.tools.length} 个工具';
                     return QiaoyueSettingsRow(
                       key: ValueKey('ext-mcp-${entry.profile.id}'),
-                      icon: LucideIcons.plug,
+                      icon: QiaoyueIcons.mcp,
                       title: entry.profile.name,
                       subtitle: subtitle,
                       showChevron: false,

@@ -1700,6 +1700,14 @@
    "use": "generate_video、视频附件"
   },
   {
+   "id": "taskOpen",
+   "zh": "未完成项",
+   "group": "内容块与列表",
+   "stroke": "M7.5 4h9a3.5 3.5 0 0 1 3.5 3.5v9a3.5 3.5 0 0 1 -3.5 3.5h-9a3.5 3.5 0 0 1 -3.5 -3.5v-9a3.5 3.5 0 0 1 3.5 -3.5Z",
+   "replaces": "square",
+   "use": "任务列表块的未完成项（与 taskCheck 成对）"
+  },
+  {
    "id": "settings",
    "zh": "设置",
    "group": "设置与系统",

@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -12,6 +11,7 @@ import '../chat/chat_code_highlighter.dart';
 import 'mcp_tool_presentation.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// `mcp_search` 巧月检索面板：茜晕检索词胶囊 + 命中统计 + 虚线分隔工具清单（不倾倒 inputSchema JSON）。
 ///
@@ -322,7 +322,11 @@ class ToolMcpCallPanel extends StatelessWidget {
                   IconButton(
                     tooltip: '复制输出',
                     onPressed: () => onCopy!(data.output, '复制输出'),
-                    icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                    icon: QiaoyueIcon(
+                      QiaoyueIcons.copy,
+                      size: 14,
+                      color: qy.ink2,
+                    ),
                   ),
               ],
             ),
@@ -392,8 +396,8 @@ class ToolMcpCallPanel extends StatelessWidget {
                   children: [
                     Padding(
                       padding: const EdgeInsets.only(top: 1),
-                      child: Icon(
-                        LucideIcons.circleAlert,
+                      child: QiaoyueIcon(
+                        QiaoyueIcons.error,
                         size: 14,
                         color: qy.err,
                       ),
@@ -499,7 +503,7 @@ class _ProxyErrorBanner extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.only(top: 1),
-              child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+              child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
             ),
             const SizedBox(width: 8),
             Expanded(

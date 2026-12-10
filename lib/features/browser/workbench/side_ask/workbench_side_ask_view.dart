@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/error/failure.dart';
 import '../../../../core/theme/app_control_style.dart';
@@ -18,6 +17,7 @@ import '../workbench_placeholder_tabs.dart';
 import 'side_ask_controller.dart';
 import 'side_ask_history_list.dart';
 import 'side_ask_message_list.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// 右侧工作台「侧问」标签页：
 /// - 刚新建且尚未发送消息（`tab.sideAskThreadId == null`）时展示当前会话的侧问列表；
@@ -103,7 +103,7 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AppDialog(
-        icon: LucideIcons.trash2,
+        icon: QiaoyueIcons.delete,
         tone: AppTone.error,
         title: '删除这条侧问？',
         description: '将删除「${thread.title}」中的全部追问与回复，不会影响主对话内容。',
@@ -343,7 +343,11 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
                 key: const ValueKey('workbench-sideask-new'),
                 tooltip: '新建侧问',
                 onPressed: widget.onNewSideAskTab,
-                icon: Icon(LucideIcons.squarePen, size: 19, color: qy.ink),
+                icon: QiaoyueIcon(
+                  QiaoyueIcons.newChat,
+                  size: 19,
+                  color: qy.ink,
+                ),
               ),
           ],
         ),
@@ -378,7 +382,7 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
               ),
               child: Row(
                 children: [
-                  Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                  QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -395,7 +399,11 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
                     onTap: () => setState(() => _inlineError = null),
                     child: Padding(
                       padding: const EdgeInsets.all(4),
-                      child: Icon(LucideIcons.x, size: 14, color: qy.err),
+                      child: QiaoyueIcon(
+                        QiaoyueIcons.close,
+                        size: 14,
+                        color: qy.err,
+                      ),
                     ),
                   ),
                 ],
@@ -472,10 +480,10 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
+                              QiaoyueIcon(
                                 includeMainContext
-                                    ? LucideIcons.link2
-                                    : LucideIcons.unlink,
+                                    ? QiaoyueIcons.link
+                                    : QiaoyueIcons.unlink,
                                 size: 14,
                                 color: includeMainContext ? qy.ink : qy.ink2,
                               ),
@@ -519,10 +527,10 @@ class _WorkbenchSideAskViewState extends ConsumerState<WorkbenchSideAskView> {
                               borderRadius: BorderRadius.circular(12),
                             ),
                             alignment: Alignment.center,
-                            child: Icon(
+                            child: QiaoyueIcon(
                               isStreaming
-                                  ? LucideIcons.square
-                                  : LucideIcons.arrowUp,
+                                  ? QiaoyueIcons.stop
+                                  : QiaoyueIcons.send,
                               size: isStreaming ? 16 : 19,
                               color: (isStreaming || canSubmit)
                                   ? qy.onInkBtn

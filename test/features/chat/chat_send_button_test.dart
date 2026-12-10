@@ -3,13 +3,15 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/generating_send_mode.dart';
 import 'package:phase/features/chat/chat_send_button.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 void main() {
   for (final dark in [false, true]) {
@@ -26,7 +28,7 @@ void main() {
       final rect = tester.getRect(button);
       expect(rect.size, const Size.square(44));
       expect(
-        tester.getSize(find.byIcon(LucideIcons.arrowUp)),
+        tester.getSize(find.byQiaoyueIcon(QiaoyueIcons.send)),
         const Size.square(20),
       );
       final decoration =
@@ -124,7 +126,7 @@ void main() {
                   as BoxDecoration)
               .color!;
       final sendFg = tester
-          .widget<Icon>(find.byIcon(LucideIcons.arrowUp))
+          .widget<QiaoyueIcon>(find.byQiaoyueIcon(QiaoyueIcons.send))
           .color!;
       expect(sendBg, qy.inkBtn);
       expect(sendFg, qy.onInkBtn);
@@ -145,7 +147,7 @@ void main() {
 
       await tester.tap(find.byTooltip('停止生成'));
       await tester.pumpAndSettle();
-      expect(find.byIcon(LucideIcons.arrowUp), findsOneWidget);
+      expect(find.byQiaoyueIcon(QiaoyueIcons.send), findsOneWidget);
       expect(
         (tester.widget<AnimatedContainer>(_container()).decoration!
                 as BoxDecoration)
@@ -283,7 +285,7 @@ void main() {
     update(() => hasContent = true);
     await tester.pumpAndSettle();
     expect(find.byTooltip('加入队列（长按引导发送）'), findsOneWidget);
-    expect(find.byIcon(LucideIcons.listPlus), findsOneWidget);
+    expect(find.byQiaoyueIcon(QiaoyueIcons.queueSend), findsOneWidget);
 
     await tester.tap(find.byType(ChatSendButton));
     await tester.pumpAndSettle();
@@ -299,7 +301,7 @@ void main() {
     update(() => tapAction = GeneratingSendAction.steer);
     await tester.pumpAndSettle();
     expect(find.byTooltip('引导发送（长按加入队列）'), findsOneWidget);
-    expect(find.byIcon(LucideIcons.cornerUpRight), findsOneWidget);
+    expect(find.byQiaoyueIcon(QiaoyueIcons.steerSend), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -330,7 +332,7 @@ void main() {
     // 空输入时不误显停止方块，展示禁用态排队图标。
     expect(find.byTooltip('停止生成'), findsNothing);
     expect(find.byTooltip('加入队列（长按立即发送）'), findsOneWidget);
-    expect(find.byIcon(LucideIcons.listPlus), findsOneWidget);
+    expect(find.byQiaoyueIcon(QiaoyueIcons.queueSend), findsOneWidget);
 
     update(() => hasContent = true);
     await tester.pumpAndSettle();
@@ -347,7 +349,7 @@ void main() {
     update(() => tapAction = GeneratingSendAction.steer);
     await tester.pumpAndSettle();
     expect(find.byTooltip('立即发送（长按加入队列）'), findsOneWidget);
-    expect(find.byIcon(LucideIcons.cornerUpRight), findsOneWidget);
+    expect(find.byQiaoyueIcon(QiaoyueIcons.steerSend), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

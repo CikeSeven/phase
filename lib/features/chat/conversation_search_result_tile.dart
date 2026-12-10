@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/highlighted_query_text.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/conversation_search_result.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月会话全文搜索结果行：展示高亮标题、可选项目标牌、极简时间及正文命中片段。
 ///
@@ -78,7 +78,7 @@ class ConversationSearchResultTile extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                     ] else if (conv.pinned) ...[
-                      Icon(LucideIcons.pin, size: 12, color: qy.ink2),
+                      QiaoyueIcon(QiaoyueIcons.pin, size: 12, color: qy.ink2),
                       const SizedBox(width: 5),
                     ],
                     Expanded(

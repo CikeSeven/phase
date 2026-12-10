@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/chat_message.dart';
@@ -10,6 +9,9 @@ import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/chat/streaming_tool_call.dart';
 import 'package:phase/features/chat/streaming_tool_card.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 class _StubChatController extends ChatController {
   _StubChatController(this._initial);
@@ -56,7 +58,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byIcon(LucideIcons.terminal), findsOneWidget);
+      expect(find.byQiaoyueIcon(QiaoyueIcons.terminal), findsOneWidget);
       expect(find.text('执行命令'), findsNothing);
       expect(
         find.byKey(const ValueKey('streaming-tool-metric-live-shell-1')),
@@ -83,7 +85,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byIcon(LucideIcons.terminal), findsOneWidget);
+      expect(find.byQiaoyueIcon(QiaoyueIcons.terminal), findsOneWidget);
       expect(find.text('构建并运行集成测试'), findsOneWidget);
       expect(find.text('执行命令'), findsNothing);
       expect(
@@ -191,7 +193,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byIcon(LucideIcons.terminal), findsOneWidget);
+      expect(find.byQiaoyueIcon(QiaoyueIcons.terminal), findsOneWidget);
       expect(find.text('查看提交记录'), findsOneWidget);
       expect(find.text('正在思考'), findsNothing);
       expect(find.byKey(const ValueKey('generation-cursor')), findsNothing);
@@ -233,7 +235,7 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.byIcon(LucideIcons.terminal), findsOneWidget);
+        expect(find.byQiaoyueIcon(QiaoyueIcons.terminal), findsOneWidget);
         expect(find.text('执行命令'), findsNothing);
         expect(find.text('已取消生成'), findsOneWidget);
         expect(find.text('lib/demo.dart'), findsOneWidget);

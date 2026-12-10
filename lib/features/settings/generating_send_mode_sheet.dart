@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/qiaoyue_colors.dart';
@@ -10,11 +9,13 @@ import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/generating_send_mode.dart';
 import 'generating_send_mode_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
-IconData generatingSendModeIcon(GeneratingSendMode mode) => switch (mode) {
-  GeneratingSendMode.tapQueueLongPressSteer => LucideIcons.listPlus,
-  GeneratingSendMode.tapSteerLongPressQueue => LucideIcons.cornerUpRight,
-};
+QiaoyueIconData generatingSendModeIcon(GeneratingSendMode mode) =>
+    switch (mode) {
+      GeneratingSendMode.tapQueueLongPressSteer => QiaoyueIcons.queueSend,
+      GeneratingSendMode.tapSteerLongPressQueue => QiaoyueIcons.steerSend,
+    };
 
 /// 巧月「生成中发送方式」底板：设置首页与设置搜索共用，修改后立即生效。
 Future<void> showGeneratingSendModeSheet(

@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -10,6 +9,7 @@ import '../../../data/models/attachment.dart';
 import '../content/attachment_image_frame.dart';
 import '../content/attachment_image_preview.dart';
 import 'tool_artifact_viewer.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 输入栏上方的附件草稿条：横向滚动，图片缩略图/文件名 + 移除按钮。
 class AttachmentChips extends StatelessWidget {
@@ -77,18 +77,22 @@ class _Chip extends StatelessWidget {
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => SizedBox.square(
                 dimension: 48,
-                child: Icon(LucideIcons.imageOff, size: 18, color: qy.ink2),
+                child: QiaoyueIcon(
+                  QiaoyueIcons.imageOff,
+                  size: 18,
+                  color: qy.ink2,
+                ),
               ),
             )
           else
             Padding(
               padding: const EdgeInsets.only(left: 10),
-              child: Icon(
+              child: QiaoyueIcon(
                 attachment.isVideo
-                    ? LucideIcons.video
+                    ? QiaoyueIcons.video
                     : attachment.isPathReference
-                    ? LucideIcons.file
-                    : LucideIcons.fileText,
+                    ? QiaoyueIcons.file
+                    : QiaoyueIcons.fileText,
                 size: 17,
                 color: qy.ink,
               ),
@@ -132,8 +136,8 @@ class _Chip extends StatelessWidget {
               const SizedBox(width: AppSpacing.xs),
               Tooltip(
                 message: attachment.extractionError!,
-                child: Icon(
-                  LucideIcons.triangleAlert,
+                child: QiaoyueIcon(
+                  QiaoyueIcons.warning,
                   key: ValueKey('attachment-warning-${attachment.id}'),
                   size: 15,
                   color: qy.err,
@@ -145,7 +149,7 @@ class _Chip extends StatelessWidget {
             tooltip: '移除附件',
             color: qy.err,
             onPressed: onRemove,
-            icon: const Icon(LucideIcons.x, size: 16),
+            icon: const QiaoyueIcon(QiaoyueIcons.close, size: 16),
           ),
         ],
       ),
@@ -229,12 +233,12 @@ class MessageAttachments extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
+              QiaoyueIcon(
                 attachment.isVideo
-                    ? LucideIcons.video
+                    ? QiaoyueIcons.video
                     : attachment.isPathReference
-                    ? LucideIcons.file
-                    : LucideIcons.fileText,
+                    ? QiaoyueIcons.file
+                    : QiaoyueIcons.fileText,
                 size: 16,
                 color: qy.ink,
               ),

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -8,6 +7,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../chat/chat_code_highlighter.dart';
 import 'tool_code_view.dart';
 import 'tool_panel_scroll_box.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 一条 grep 结果行：`path:12: text` 为命中行，`path-12- text` 为上下文行。
 class _GrepRow {
@@ -256,7 +256,7 @@ class _GrepFileBlock extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 4),
             child: Row(
               children: [
-                Icon(LucideIcons.fileCode, size: 13, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.fileCode, size: 13, color: qy.ink2),
                 const SizedBox(width: 6),
                 Expanded(child: _PathLabel(path: file.path)),
                 const SizedBox(width: 8),
@@ -333,8 +333,8 @@ class _PathRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       child: Row(
         children: [
-          Icon(
-            directory ? LucideIcons.folder : LucideIcons.file,
+          QiaoyueIcon(
+            directory ? QiaoyueIcons.folder : QiaoyueIcons.file,
             size: 13,
             color: qy.ink2,
           ),

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
@@ -17,6 +16,7 @@ import '../../../data/models/command_task.dart';
 import '../tasks/command_task_controller.dart';
 import '../tasks/task_presentation.dart';
 import '../tools/shell_command_highlighter.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 后台任务行展开后的深色终端预览卡片。
 ///
@@ -574,8 +574,8 @@ class _TerminalCopyButton extends StatelessWidget {
               child: Center(
                 child: AnimatedSwitcher(
                   duration: reduced ? Duration.zero : AppMotion.effects,
-                  child: Icon(
-                    copied ? LucideIcons.check : LucideIcons.copy,
+                  child: QiaoyueIcon(
+                    copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
                     key: ValueKey<bool>(copied),
                     size: 14,
                     color: copied

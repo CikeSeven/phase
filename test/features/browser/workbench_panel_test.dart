@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/models/attachment.dart';
@@ -26,6 +25,9 @@ import 'package:phase/features/chat/chat_drawer_push_back.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_browser_panel.dart';
 import 'package:phase/features/workspace/workspace_actions.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 class _MemoryBrowserDriver implements BrowserDriver {
   final _events = StreamController<BrowserDriverEvent>.broadcast();
@@ -705,7 +707,7 @@ void main() {
         find.byKey(const ValueKey('workbench-progress-tab_loading')),
         findsOneWidget,
       );
-      expect(find.byIcon(LucideIcons.circleAlert), findsOneWidget);
+      expect(find.byQiaoyueIcon(QiaoyueIcons.error), findsOneWidget);
 
       // 切到失败标签，看到失败兜底与重试按钮
       await tester.tap(find.byKey(const ValueKey('workbench-tab-tab_failed')));

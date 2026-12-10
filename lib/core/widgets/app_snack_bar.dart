@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/qiaoyue_colors.dart';
+import 'icons/icons.dart';
 
 /// 巧月风格墨底提示条；保留 SDK 队列、计时与关闭语义，并补齐 420ms 回弹入场动效。
 SnackBar buildAppSnackBar({required Widget content, SnackBarAction? action}) {
@@ -166,7 +166,7 @@ class _SnackBarSurface extends StatelessWidget {
                           .hideCurrentSnackBar(
                             reason: SnackBarClosedReason.dismiss,
                           ),
-                      icon: const Icon(LucideIcons.x),
+                      icon: const QiaoyueIcon(QiaoyueIcons.close),
                     ),
                   ],
                 ),

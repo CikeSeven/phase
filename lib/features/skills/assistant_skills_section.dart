@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/repositories/skill_repository.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 助手编辑页中的 Skills 范围选择卡片。
 class AssistantSkillsSection extends ConsumerWidget {
@@ -82,7 +82,7 @@ class AssistantSkillsSection extends ConsumerWidget {
                         });
                         return QiaoyueSettingsRow(
                           key: ValueKey('skill-enable-${entry.id}'),
-                          icon: LucideIcons.bookOpen,
+                          icon: QiaoyueIcons.skill,
                           title: entry.snapshot.name,
                           subtitle: entry.enabled
                               ? entry.snapshot.description

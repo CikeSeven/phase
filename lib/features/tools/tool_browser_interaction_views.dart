@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/nested_scroll_handoff.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'browser_tool_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// `browser` 面板公共线框容器（圆角 10、等宽代码底色与虚线分隔）。
 class BrowserPanelFrame extends StatelessWidget {
@@ -63,7 +63,7 @@ class BrowserMiniCopyButton extends StatelessWidget {
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+      icon: QiaoyueIcon(QiaoyueIcons.copy, size: 14, color: qy.ink2),
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -87,33 +87,33 @@ class BrowserActionResultView extends StatelessWidget {
     final qy = context.qy;
     final (icon, pillLabel, pillTone) = switch (data.action) {
       'click' => (
-        LucideIcons.pointer,
+        QiaoyueIcons.tap,
         data.navigated ? '已跳转' : '已点击',
         QiaoyuePillTone.ready,
       ),
       'type' => (
-        LucideIcons.textCursorInput,
+        QiaoyueIcons.textInput,
         data.submitted ? '已提交' : '已输入',
         QiaoyuePillTone.ready,
       ),
-      'select' => (LucideIcons.listChecks, '已选择', QiaoyuePillTone.ready),
+      'select' => (QiaoyueIcons.select, '已选择', QiaoyuePillTone.ready),
       'scroll' => (
-        LucideIcons.arrowUpDown,
+        QiaoyueIcons.scroll,
         data.atBottom ? '已到底部' : (data.atTop ? '已到顶部' : '已滚动'),
         QiaoyuePillTone.neutral,
       ),
       'wait' => (
-        LucideIcons.hourglass,
+        QiaoyueIcons.pending,
         data.waitedMs > 0 ? '${data.waitedMs}ms' : '已就绪',
         QiaoyuePillTone.ready,
       ),
-      _ => (LucideIcons.compass, '已完成', QiaoyuePillTone.ready),
+      _ => (QiaoyueIcons.browser, '已完成', QiaoyuePillTone.ready),
     };
 
     return BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(icon, size: 14, color: qy.ink2),
+          QiaoyueIcon(icon, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -374,7 +374,7 @@ class BrowserConsoleView extends StatelessWidget {
     return BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.terminal, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.terminal, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -508,7 +508,7 @@ class BrowserEvalView extends StatelessWidget {
     return BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.code, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.code, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -593,8 +593,8 @@ class BrowserFileTransferView extends StatelessWidget {
     return BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(
-            isDownload ? LucideIcons.download : LucideIcons.upload,
+          QiaoyueIcon(
+            isDownload ? QiaoyueIcons.download : QiaoyueIcons.upload,
             size: 14,
             color: qy.ink2,
           ),

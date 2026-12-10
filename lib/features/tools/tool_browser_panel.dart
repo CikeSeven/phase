@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -13,6 +12,7 @@ import 'tool_browser_interaction_views.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 import 'tool_screenshot_preview.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// `browser` 工具的巧月结构化面板：涵盖确认预览、导航结果、页面快照、截图、标签列表与失败诊断。
 ///
@@ -168,7 +168,7 @@ class _OpenWorkbenchButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
-        icon: const Icon(LucideIcons.panelRight, size: 16),
+        icon: const QiaoyueIcon(QiaoyueIcons.workbench, size: 16),
         label: const Text('在工作台查看'),
       ),
     );
@@ -224,7 +224,7 @@ class _BrowserConfirmationPreview extends StatelessWidget {
     return _BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.compass, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.browser, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -421,7 +421,7 @@ class _BrowserNavigateView extends StatelessWidget {
     return _BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.compass, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.browser, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -520,7 +520,7 @@ class _BrowserSnapshotView extends StatelessWidget {
     return _BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.fileText, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.fileText, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -705,7 +705,7 @@ class _BrowserScreenshotView extends StatelessWidget {
     return _BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.image, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.captureScreen, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -797,7 +797,7 @@ class _BrowserTabsView extends StatelessWidget {
     return _BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.layers, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.tabs, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -917,7 +917,7 @@ class _BrowserCloseView extends StatelessWidget {
     return _BrowserPanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.circleCheck, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.success, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -977,7 +977,7 @@ class _BrowserErrorBanner extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),
-            child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+            child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -1050,7 +1050,7 @@ class _MiniCopyButton extends StatelessWidget {
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+      icon: QiaoyueIcon(QiaoyueIcons.copy, size: 14, color: qy.ink2),
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),

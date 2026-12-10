@@ -8,7 +8,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
@@ -54,6 +53,7 @@ import 'model_picker_sheet.dart';
 import 'model_selection.dart';
 import 'sidebar_mode.dart';
 import 'tool_confirmation_host.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 聊天页顶栏、阅读区、输入栏与会话侧栏。
 /// 会话切换使用巧月轻量垂直浮现；空状态退场对齐原型 `.empty.gone`（上移 -14dp + 240ms 淡出）。
@@ -515,8 +515,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 : () => context.pop(),
                             icon: widget.projectId == null
                                 ? QiaoyueDrawerMenuIcon(color: qy.ink)
-                                : Icon(
-                                    LucideIcons.arrowLeft,
+                                : QiaoyueIcon(
+                                    QiaoyueIcons.back,
                                     size: 22,
                                     color: qy.ink,
                                   ),
@@ -589,8 +589,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                             ),
                                           ],
                                           const SizedBox(width: 3),
-                                          Icon(
-                                            LucideIcons.chevronDown,
+                                          QiaoyueIcon(
+                                            QiaoyueIcons.chevronDown,
                                             size: 14,
                                             color: qy.ink2,
                                           ),
@@ -622,8 +622,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 onPressed: () => ref
                                     .read(chatControllerProvider.notifier)
                                     .startNewConversation(projectId: projectId),
-                                icon: Icon(
-                                  LucideIcons.squarePen,
+                                icon: QiaoyueIcon(
+                                  QiaoyueIcons.newChat,
                                   size: 20,
                                   color: qy.ink,
                                 ),
@@ -741,7 +741,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                                       )
                                                     : AppEmptyState(
                                                         icon:
-                                                            LucideIcons.folder,
+                                                            QiaoyueIcons.folder,
                                                         title: '无法读取项目',
                                                         message:
                                                             project.error
@@ -1353,7 +1353,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
         builder: (_, extraTop, _) => Padding(
           padding: EdgeInsets.only(top: widget.baseTopPadding + extraTop),
           child: AppEmptyState(
-            icon: LucideIcons.circleAlert,
+            icon: QiaoyueIcons.error,
             title: '暂时无法读取消息',
             message: error is Failure ? error.userMessage : '加载消息失败，请重试',
             action: FilledButton.tonal(
@@ -1500,7 +1500,7 @@ class _WorkbenchTopBarButton extends ConsumerWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Icon(LucideIcons.panelRight, size: 20, color: qy.ink),
+                QiaoyueIcon(QiaoyueIcons.workbench, size: 20, color: qy.ink),
                 if (showBadge)
                   Positioned(
                     right: 6,

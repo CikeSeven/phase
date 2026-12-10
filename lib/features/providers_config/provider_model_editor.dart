@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -13,6 +12,7 @@ import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/profile_model.dart';
 import 'model_budget_dialog.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月模型管理分区：单一分组卡片展示模型 ID、能力标签、上下文限制与启用开关。
 class ProviderModelEditor extends StatefulWidget {
@@ -380,8 +380,8 @@ class _ModelRowState extends ConsumerState<_ModelRow> {
                               ),
                               if (widget.enabled) ...[
                                 const SizedBox(width: 3),
-                                Icon(
-                                  LucideIcons.slidersHorizontal,
+                                QiaoyueIcon(
+                                  QiaoyueIcons.modelParams,
                                   size: 11,
                                   color: qy.ink2,
                                 ),
@@ -411,7 +411,7 @@ class _ModelRowState extends ConsumerState<_ModelRow> {
               visualDensity: VisualDensity.compact,
               onPressed: widget.enabled ? () => widget.onRemove(model) : null,
               color: qy.ink2,
-              icon: const Icon(LucideIcons.trash2, size: 17),
+              icon: const QiaoyueIcon(QiaoyueIcons.remove, size: 17),
             ),
           ],
         ),

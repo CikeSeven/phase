@@ -10,7 +10,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/theme/app_spacing.dart';
 import 'package:phase/core/theme/app_motion.dart';
@@ -68,6 +67,10 @@ import '../../support/fake_channel_driver.dart';
 import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
 import '../../support/memory_assistants.dart';
+
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 final _profile = ProviderProfile(
   id: 'profile',
@@ -1140,8 +1143,8 @@ void main() {
           tester.getRect(attach).right,
           lessThanOrEqualTo(tester.getRect(find.byType(ChatSendButton)).left),
         );
-        final sendIcon = find.byIcon(LucideIcons.arrowUp);
-        final attachIcon = find.byIcon(LucideIcons.plus);
+        final sendIcon = find.byQiaoyueIcon(QiaoyueIcons.send);
+        final attachIcon = find.byQiaoyueIcon(QiaoyueIcons.add);
         expect(
           tester.getCenter(sendIcon).dy,
           closeTo(tester.getCenter(attachIcon).dy, 1),
@@ -1153,7 +1156,7 @@ void main() {
         // 助手与模型合并在顶栏统一选择器内，带一个下拉箭头。
         final modelIcon = find.descendant(
           of: find.byKey(const ValueKey('chat-model-picker')),
-          matching: find.byIcon(LucideIcons.chevronDown),
+          matching: find.byQiaoyueIcon(QiaoyueIcons.chevronDown),
         );
         expect(modelIcon, findsOneWidget);
         final modelText = tester.widget<Text>(
@@ -1336,7 +1339,7 @@ void main() {
         final textRight = paragraph.localToGlobal(Offset(textBox.right, 0)).dx;
         final icon = find.descendant(
           of: find.byKey(const ValueKey('chat-model-picker')),
-          matching: find.byIcon(LucideIcons.chevronDown),
+          matching: find.byQiaoyueIcon(QiaoyueIcons.chevronDown),
         );
         final iconRect = tester.getRect(icon);
         expect(iconRect.left - textRight, closeTo(3, 0.5));

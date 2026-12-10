@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_spacing.dart';
 import '../theme/app_theme.dart';
 import '../theme/qiaoyue_colors.dart';
+import 'icons/icons.dart';
 
 /// 巧月顶栏：64dp 高、与画布同色、默认无底部分割线。
 class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
@@ -89,8 +89,8 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
           ? localizations.closeButtonTooltip
           : localizations.backButtonTooltip,
       onPressed: () => Navigator.of(context).maybePop(),
-      icon: Icon(
-        close ? LucideIcons.x : LucideIcons.arrowLeft,
+      icon: QiaoyueIcon(
+        close ? QiaoyueIcons.close : QiaoyueIcons.back,
         size: 22,
         color: context.qy.ink,
       ),

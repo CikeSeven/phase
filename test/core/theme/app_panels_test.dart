@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
 import 'package:phase/core/theme/frosted_surface.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
 import 'package:phase/core/widgets/app_icon_badge.dart';
@@ -27,7 +27,7 @@ void main() {
           builder: (dialogContext) => AppDialog(
             title: '添加真实服务商的模型',
             description: '长模型标识也可完整输入。填写后才执行保存，不虚构任何验证结果。',
-            icon: Symbols.hub,
+            icon: QiaoyueIcons.extensions,
             tone: AppTone.teal,
             content: Column(
               mainAxisSize: MainAxisSize.min,

@@ -1,13 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/qiaoyue_colors.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
 import '../inline_span_builder.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// Renders ordered, unordered (5dp rotated 45° Qiaoyue diamond bullets), and GFM task lists.
 class ListBlockRenderer implements BlockRenderer {
@@ -68,8 +68,8 @@ class _ListItemRow extends StatelessWidget {
       final done = item.checked!;
       marker = Padding(
         padding: EdgeInsets.only(top: math.max(0, (lineHeight - 16) / 2)),
-        child: Icon(
-          done ? LucideIcons.squareCheck : LucideIcons.square,
+        child: QiaoyueIcon(
+          done ? QiaoyueIcons.taskCheck : QiaoyueIcons.taskOpen,
           size: 15,
           color: done ? qy.ready : qy.ink2,
         ),

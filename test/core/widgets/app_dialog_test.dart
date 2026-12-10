@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
 
 void main() {
@@ -62,7 +63,7 @@ void main() {
                 builder: (context) => AppDialog(
                   title: '删除工作区',
                   description: '此操作不可撤销。',
-                  icon: Icons.delete,
+                  icon: QiaoyueIcons.delete,
                   content: const Text(
                     '将删除工作区的全部文件与历史记录，'
                     '包括导出的产物、上传的附件和由模型生成的全部内容。'

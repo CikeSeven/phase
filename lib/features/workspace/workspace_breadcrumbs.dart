@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../projects/project_path_display.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 工作区路径面包屑导航条；巧月扁平宣纸底与描边。
 class WorkspaceBreadcrumbs extends StatefulWidget {
@@ -69,7 +69,7 @@ class _WorkspaceBreadcrumbsState extends State<WorkspaceBreadcrumbs> {
               tooltip: '返回上一级',
               visualDensity: VisualDensity.compact,
               onPressed: widget.onGoUp,
-              icon: Icon(LucideIcons.folderUp, size: 17, color: qy.ink),
+              icon: QiaoyueIcon(QiaoyueIcons.folderUp, size: 17, color: qy.ink),
             ),
             const SizedBox(width: 2),
           ],
@@ -82,15 +82,15 @@ class _WorkspaceBreadcrumbsState extends State<WorkspaceBreadcrumbs> {
                 children: [
                   _crumbItem(
                     label: widget.rootLabel,
-                    icon: LucideIcons.folderRoot,
+                    icon: QiaoyueIcons.folderRoot,
                     isActive: isRoot,
                     onTap: isRoot ? null : () => widget.onNavigate('.'),
                   ),
                   for (var i = 0; i < segments.length; i++) ...[
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: Icon(
-                        LucideIcons.chevronRight,
+                      child: QiaoyueIcon(
+                        QiaoyueIcons.chevronRight,
                         size: 14,
                         color: qy.ink2.withValues(alpha: 0.6),
                       ),
@@ -117,7 +117,7 @@ class _WorkspaceBreadcrumbsState extends State<WorkspaceBreadcrumbs> {
   Widget _crumbItem({
     required String label,
     required bool isActive,
-    IconData? icon,
+    QiaoyueIconData? icon,
     VoidCallback? onTap,
   }) {
     final qy = context.qy;
@@ -127,7 +127,7 @@ class _WorkspaceBreadcrumbsState extends State<WorkspaceBreadcrumbs> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 15, color: isActive ? qy.accent : qy.ink2),
+            QiaoyueIcon(icon, size: 15, color: isActive ? qy.accent : qy.ink2),
             const SizedBox(width: 4),
           ],
           Text(

@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 助手编辑页中的 MCP 服务范围选择卡片。
 class AssistantMcpSection extends ConsumerWidget {
@@ -84,7 +84,7 @@ class AssistantMcpSection extends ConsumerWidget {
                             });
                             return QiaoyueSettingsRow(
                               key: ValueKey('mcp-enable-${entry.profile.id}'),
-                              icon: LucideIcons.plug,
+                              icon: QiaoyueIcons.mcp,
                               title: entry.profile.name,
                               subtitle: entry.profile.deleting
                                   ? '正在删除'

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_scaffold.dart';
@@ -23,6 +22,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/async_test_helpers.dart';
 import '../../support/fake_secure_storage.dart';
+
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 void main() {
   late Directory temp;
@@ -267,7 +270,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('add-assistant')), findsOneWidget);
-    expect(find.byIcon(LucideIcons.plus), findsWidgets);
+    expect(find.byQiaoyueIcon(QiaoyueIcons.add), findsWidgets);
 
     await closeHost(tester, host.container);
   });

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -15,6 +14,7 @@ import '../../../data/models/ssh_profile.dart';
 import '../../../data/repositories/ssh_profile_repository.dart';
 import 'ssh_connection_manager.dart';
 import 'ssh_host_key_dialog.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 新增或编辑 SSH 远程主机配置页。
 class SshProfileEditPage extends ConsumerStatefulWidget {
@@ -369,10 +369,10 @@ class _SshProfileEditPageState extends ConsumerState<SshProfileEditPage> {
                         onPressed: () => setState(
                           () => _obscurePassword = !_obscurePassword,
                         ),
-                        icon: Icon(
+                        icon: QiaoyueIcon(
                           _obscurePassword
-                              ? LucideIcons.eye
-                              : LucideIcons.eyeOff,
+                              ? QiaoyueIcons.preview
+                              : QiaoyueIcons.hide,
                           size: 18,
                         ),
                       ),
@@ -410,10 +410,10 @@ class _SshProfileEditPageState extends ConsumerState<SshProfileEditPage> {
                         onPressed: () => setState(
                           () => _obscurePassphrase = !_obscurePassphrase,
                         ),
-                        icon: Icon(
+                        icon: QiaoyueIcon(
                           _obscurePassphrase
-                              ? LucideIcons.eye
-                              : LucideIcons.eyeOff,
+                              ? QiaoyueIcons.preview
+                              : QiaoyueIcons.hide,
                           size: 18,
                         ),
                       ),
@@ -472,8 +472,8 @@ class _SshProfileEditPageState extends ConsumerState<SshProfileEditPage> {
                   const SizedBox(height: 16),
                   QiaoyueStatusBanner(
                     icon: _testResult!.ok
-                        ? LucideIcons.circleCheck
-                        : LucideIcons.circleAlert,
+                        ? QiaoyueIcons.success
+                        : QiaoyueIcons.error,
                     title: _testResult!.ok ? '连接成功' : '连接失败',
                     message: _testResult!.ok
                         ? '远端目录：${_testResult!.remoteCwd ?? _remoteRoot.text}'
@@ -498,7 +498,10 @@ class _SshProfileEditPageState extends ConsumerState<SshProfileEditPage> {
                                   strokeWidth: 1.8,
                                 ),
                               )
-                            : const Icon(LucideIcons.plug, size: 17),
+                            : const QiaoyueIcon(
+                                QiaoyueIcons.testConnection,
+                                size: 17,
+                              ),
                         label: Text(_testing ? '测试中…' : '测试连接'),
                       ),
                     ),

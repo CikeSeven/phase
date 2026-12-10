@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
@@ -33,6 +32,7 @@ import '../tools/tool_question_panel.dart';
 import '../tools/tool_skill_panel.dart';
 import '../tools/tool_subagent_panel.dart';
 import 'chat_code_highlighter.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 确认面板的结果。
 enum ToolConfirmationOutcome {
@@ -189,7 +189,11 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
               ),
               child: Row(
                 children: [
-                  Icon(LucideIcons.gitBranch, size: 14, color: qy.accent),
+                  QiaoyueIcon(
+                    QiaoyueIcons.subagent,
+                    size: 14,
+                    color: qy.accent,
+                  ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -399,7 +403,11 @@ class _ShellCommandCard extends StatelessWidget {
                         minWidth: 36,
                         minHeight: 36,
                       ),
-                      icon: Icon(LucideIcons.copy, size: 15, color: qy.termDim),
+                      icon: QiaoyueIcon(
+                        QiaoyueIcons.copy,
+                        size: 15,
+                        color: qy.termDim,
+                      ),
                       onPressed: () => _copyText(context, command, '复制命令'),
                     ),
                   ],
@@ -523,10 +531,10 @@ class _FileOperationCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
             child: Row(
               children: [
-                Icon(
+                QiaoyueIcon(
                   record.toolName == 'write_file'
-                      ? LucideIcons.filePlus
-                      : LucideIcons.filePen,
+                      ? QiaoyueIcons.fileNew
+                      : QiaoyueIcons.fileEdit,
                   size: 15,
                   color: qy.ink2,
                 ),
@@ -549,7 +557,11 @@ class _FileOperationCard extends StatelessWidget {
                     minWidth: 32,
                     minHeight: 32,
                   ),
-                  icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                  icon: QiaoyueIcon(
+                    QiaoyueIcons.copy,
+                    size: 14,
+                    color: qy.ink2,
+                  ),
                   onPressed: () => _copyText(context, path, '复制路径'),
                 ),
               ],
@@ -794,7 +806,11 @@ class _CodeParameterBlock extends StatelessWidget {
                     minWidth: 32,
                     minHeight: 32,
                   ),
-                  icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                  icon: QiaoyueIcon(
+                    QiaoyueIcons.copy,
+                    size: 14,
+                    color: qy.ink2,
+                  ),
                   onPressed: () => _copyText(context, value, '复制$label'),
                 ),
               ],
@@ -856,7 +872,7 @@ class _ConfirmationFooter extends StatelessWidget {
               OutlinedButton.icon(
                 key: const ValueKey('tool-confirm-stop'),
                 onPressed: () => onDecide(ToolConfirmationOutcome.stopTask),
-                icon: const Icon(LucideIcons.circleStop, size: 15),
+                icon: const QiaoyueIcon(QiaoyueIcons.stop, size: 15),
                 label: const Text('停止任务'),
                 style: AppControlStyle.secondaryOutlined(context, danger: true),
               ),
@@ -916,7 +932,7 @@ class _ConfirmationFooter extends StatelessWidget {
             OutlinedButton.icon(
               key: const ValueKey('tool-confirm-stop'),
               onPressed: () => onDecide(ToolConfirmationOutcome.stopTask),
-              icon: const Icon(LucideIcons.circleStop, size: 15),
+              icon: const QiaoyueIcon(QiaoyueIcons.stop, size: 15),
               label: const Text('停止任务'),
               style: AppControlStyle.secondaryOutlined(
                 context,

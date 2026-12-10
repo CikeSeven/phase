@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_control_style.dart';
@@ -20,6 +19,7 @@ import '../../data/models/web_search_settings.dart';
 import '../tools/tool.dart';
 import 'web_search_controller.dart';
 import 'web_search_form_widgets.dart';
+import '../../core/widgets/icons/icons.dart';
 
 class WebSearchProfilePage extends ConsumerStatefulWidget {
   const WebSearchProfilePage({this.profileId, super.key});
@@ -235,7 +235,7 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
       builder: (context) => AppDialog(
         title: '删除搜索服务？',
         description: '同时删除此服务的搜索凭据，历史搜索结果保留。',
-        icon: LucideIcons.trash2,
+        icon: QiaoyueIcons.delete,
         tone: AppTone.error,
         content: Text(_name.text.trim()),
         actions: [
@@ -375,7 +375,7 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                     onPressed: _busy || deleting ? null : _save,
                     icon: _saving
                         ? const AppLoadingIndicator.small()
-                        : const Icon(LucideIcons.check, size: 18),
+                        : const QiaoyueIcon(QiaoyueIcons.confirm, size: 18),
                     label: Text(_saving ? '保存中…' : '保存服务'),
                   ),
                 ),
@@ -384,13 +384,13 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
             ? const Center(child: AppLoadingIndicator())
             : missing
             ? AppEmptyState(
-                icon: LucideIcons.circleAlert,
+                icon: QiaoyueIcons.error,
                 title: '无法读取搜索服务',
                 message: _error ?? '搜索服务不存在',
                 action: FilledButton.icon(
                   style: AppControlStyle.inkPrimary(context, compact: true),
                   onPressed: _load,
-                  icon: const Icon(LucideIcons.rotateCw, size: 16),
+                  icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
                   label: const Text('重试'),
                 ),
               )
@@ -496,10 +496,10 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                                 : () => setState(
                                     () => _keyVisible = !_keyVisible,
                                   ),
-                            icon: Icon(
+                            icon: QiaoyueIcon(
                               _keyVisible
-                                  ? LucideIcons.eyeOff
-                                  : LucideIcons.eye,
+                                  ? QiaoyueIcons.hide
+                                  : QiaoyueIcons.preview,
                               size: 18,
                               color: qy.ink2,
                             ),
@@ -651,7 +651,10 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                               : _check,
                           icon: _checking
                               ? const AppLoadingIndicator.small()
-                              : const Icon(LucideIcons.refreshCw, size: 15),
+                              : const QiaoyueIcon(
+                                  QiaoyueIcons.testConnection,
+                                  size: 15,
+                                ),
                           label: Text(_checking ? '停止测试' : '测试连接'),
                         ),
                       ],
@@ -659,7 +662,7 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                     if (_notice != null) ...[
                       const SizedBox(height: 12),
                       QiaoyueStatusBanner(
-                        icon: LucideIcons.check,
+                        icon: QiaoyueIcons.success,
                         title: _notice!,
                         tone: QiaoyuePillTone.ready,
                       ),
@@ -667,7 +670,7 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                     if (_error != null) ...[
                       const SizedBox(height: 12),
                       QiaoyueStatusBanner(
-                        icon: LucideIcons.circleAlert,
+                        icon: QiaoyueIcons.error,
                         title: _error!,
                         tone: QiaoyuePillTone.warning,
                       ),
@@ -679,7 +682,7 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                       QiaoyueGroupedCard(
                         children: [
                           QiaoyueSettingsRow(
-                            icon: LucideIcons.trash2,
+                            icon: QiaoyueIcons.delete,
                             title: deleting ? '重试删除搜索服务' : '删除搜索服务',
                             subtitle: '同时删除本机保存的搜索密钥',
                             danger: true,

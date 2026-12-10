@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/widgets/app_scaffold.dart';
 import 'workspace_files_browser.dart';
+import '../../core/widgets/icons/icons.dart';
 
 export 'workspace_files_browser.dart' show FileSortMode;
 
@@ -37,7 +37,7 @@ class WorkspaceFilesPage extends StatelessWidget {
           subtitle: info.subtitle,
           leading: IconButton(
             tooltip: info.canGoUp ? '上一级' : '返回',
-            icon: const Icon(LucideIcons.arrowLeft),
+            icon: const QiaoyueIcon(QiaoyueIcons.back),
             onPressed: () {
               if (info.canGoUp) {
                 info.onGoUp();
@@ -50,13 +50,13 @@ class WorkspaceFilesPage extends StatelessWidget {
             IconButton(
               tooltip: '刷新',
               onPressed: info.onRefresh,
-              icon: const Icon(LucideIcons.rotateCw),
+              icon: const QiaoyueIcon(QiaoyueIcons.refresh),
             ),
             if (info.canImport)
               IconButton(
                 tooltip: '导入文件',
                 onPressed: info.isBusy ? null : info.onImport,
-                icon: const Icon(LucideIcons.fileUp),
+                icon: const QiaoyueIcon(QiaoyueIcons.fileImport),
               ),
           ],
           body: body,

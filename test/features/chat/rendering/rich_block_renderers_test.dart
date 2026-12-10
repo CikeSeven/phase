@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/native/phase_core.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
@@ -14,6 +13,9 @@ import 'package:phase/features/chat/chat_markdown.dart';
 import 'package:phase/features/chat/rendering/block_ir.dart';
 import 'package:phase/features/chat/rendering/mermaid_render_engine.dart';
 import 'package:phase/features/chat/rendering/renderers/mermaid_fullscreen_viewer.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../../support/qiaoyue_icon_finders.dart';
 
 final Uint8List _tinyPng = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -224,25 +226,25 @@ flowchart LR
       await tester.pumpAndSettle();
       expect(find.byType(SvgPicture), findsOneWidget);
 
-      await tester.tap(find.byIcon(LucideIcons.codeXml));
+      await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.code));
       await tester.pumpAndSettle();
       expect(find.textContaining('<rect'), findsOneWidget);
 
-      await tester.tap(find.byIcon(LucideIcons.eye));
+      await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.preview));
       await tester.pumpAndSettle();
       expect(find.byType(SvgPicture), findsOneWidget);
 
-      await tester.tap(find.byIcon(LucideIcons.maximize2));
+      await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.fullscreen));
       await tester.pumpAndSettle();
       expect(find.byType(InteractiveViewer), findsOneWidget);
-      await tester.tap(find.byIcon(LucideIcons.x));
+      await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.close));
       await tester.pumpAndSettle();
 
       // Tapping directly on the SVG canvas also opens fullscreen zoom.
       await tester.tap(find.byType(SvgPicture));
       await tester.pumpAndSettle();
       expect(find.byType(InteractiveViewer), findsOneWidget);
-      await tester.tap(find.byIcon(LucideIcons.x));
+      await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.close));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -262,25 +264,23 @@ flowchart LR
           );
           await tester.pumpAndSettle();
 
-          final expandBtn = find.byIcon(LucideIcons.maximize2);
+          final expandBtn = find.byQiaoyueIcon(QiaoyueIcons.fullscreen);
           expect(expandBtn, findsOneWidget);
           await tester.tap(expandBtn);
           await tester.pumpAndSettle();
 
           expect(find.byType(InteractiveViewer), findsOneWidget);
           expect(find.byType(BottomSheet), findsNothing);
-          expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
-          expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
-          expect(find.byIcon(LucideIcons.imageDown), findsOneWidget);
-          expect(find.byIcon(LucideIcons.rotateCcw), findsOneWidget);
+          expect(find.byQiaoyueIcon(QiaoyueIcons.exportOut), findsOneWidget);
+          expect(find.byQiaoyueIcon(QiaoyueIcons.resetView), findsOneWidget);
           final viewerRoute =
               ModalRoute.of(tester.element(find.byType(InteractiveViewer)))!
                   as PageRoute<void>;
           expect(viewerRoute.popGestureEnabled, isTrue);
 
-          await tester.tap(find.byIcon(LucideIcons.rotateCcw));
+          await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.resetView));
           await tester.pumpAndSettle();
-          await tester.tap(find.byIcon(LucideIcons.x));
+          await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.close));
           await tester.pumpAndSettle();
           expect(find.byType(InteractiveViewer), findsNothing);
           expect(tester.takeException(), isNull);
@@ -292,12 +292,12 @@ flowchart LR
           _wrap(const ChatMarkdown(text: unclosed, streaming: true)),
         );
         await tester.pumpAndSettle();
-        expect(find.byIcon(LucideIcons.maximize2), findsNothing);
+        expect(find.byQiaoyueIcon(QiaoyueIcons.fullscreen), findsNothing);
 
         const emptyInvalid = '```mermaid\n   \n```';
         await tester.pumpWidget(_wrap(const ChatMarkdown(text: emptyInvalid)));
         await tester.pumpAndSettle();
-        expect(find.byIcon(LucideIcons.maximize2), findsNothing);
+        expect(find.byQiaoyueIcon(QiaoyueIcons.fullscreen), findsNothing);
       },
     );
 
@@ -383,12 +383,10 @@ flowchart LR
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsOneWidget);
         expect(find.byType(BottomSheet), findsNothing);
-        expect(find.byIcon(LucideIcons.zoomIn), findsNothing);
-        expect(find.byIcon(LucideIcons.zoomOut), findsNothing);
-        expect(find.byIcon(LucideIcons.imageDown), findsOneWidget);
-        await tester.tap(find.byIcon(LucideIcons.rotateCcw));
+        expect(find.byQiaoyueIcon(QiaoyueIcons.exportOut), findsOneWidget);
+        await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.resetView));
         await tester.pumpAndSettle();
-        await tester.tap(find.byIcon(LucideIcons.x));
+        await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.close));
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsNothing);
         expect(tester.takeException(), isNull);
@@ -455,13 +453,13 @@ flowchart LR
           expect(tester.takeException(), isNull);
           expect(find.byType(CustomPaint), findsWidgets);
 
-          final tableBtn = find.byIcon(LucideIcons.table2);
+          final tableBtn = find.byQiaoyueIcon(QiaoyueIcons.table);
           if (tableBtn.evaluate().isNotEmpty) {
             await tester.tap(tableBtn);
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
           }
-          final codeBtn = find.byIcon(LucideIcons.code);
+          final codeBtn = find.byQiaoyueIcon(QiaoyueIcons.code);
           if (codeBtn.evaluate().isNotEmpty) {
             await tester.tap(codeBtn);
             await tester.pumpAndSettle();

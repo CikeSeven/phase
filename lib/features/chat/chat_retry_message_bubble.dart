@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -8,6 +7,7 @@ import 'chat_retry_message.dart';
 import 'chat_selection_area.dart';
 import 'model_retry_status.dart';
 import 'qiaoyue_thread_rail.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月重试状态卡片：虚线丝线 + 虚线圆结 + 赭色底描边提示卡。
 class ChatRetryMessageBubble extends StatelessWidget {
@@ -45,7 +45,11 @@ class ChatRetryMessageBubble extends StatelessWidget {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Icon(LucideIcons.rotateCw, size: 16, color: qy.err),
+                    child: QiaoyueIcon(
+                      QiaoyueIcons.retry,
+                      size: 16,
+                      color: qy.err,
+                    ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(

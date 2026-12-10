@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_control_style.dart';
 import '../../../../core/theme/qiaoyue_colors.dart';
@@ -13,6 +12,7 @@ import '../../../../data/models/side_ask.dart';
 import '../../../../data/repositories/side_ask_repository.dart';
 import '../../../chat/chat_markdown.dart';
 import 'side_ask_controller.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// 单条侧问线程的流式问答消息列表（沿用巧月用户气泡 + 助手无气泡排版）。
 class SideAskMessageList extends ConsumerStatefulWidget {
@@ -369,8 +369,8 @@ class _SideAskAssistantBlockState extends State<_SideAskAssistantBlock> {
                   children: [
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: Icon(
-                        LucideIcons.circleAlert,
+                      child: QiaoyueIcon(
+                        QiaoyueIcons.error,
                         size: 15,
                         color: qy.err,
                       ),
@@ -420,7 +420,11 @@ class _SideAskAssistantBlockState extends State<_SideAskAssistantBlock> {
                       width: 32,
                       height: 36,
                       child: Center(
-                        child: Icon(LucideIcons.copy, size: 15, color: qy.ink2),
+                        child: QiaoyueIcon(
+                          QiaoyueIcons.copy,
+                          size: 15,
+                          color: qy.ink2,
+                        ),
                       ),
                     ),
                   ),
@@ -442,8 +446,8 @@ class _SideAskAssistantBlockState extends State<_SideAskAssistantBlock> {
                         width: 32,
                         height: 36,
                         child: Center(
-                          child: Icon(
-                            LucideIcons.rotateCw,
+                          child: QiaoyueIcon(
+                            QiaoyueIcons.retry,
                             size: 15,
                             color: qy.ink2,
                           ),

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_motion.dart';
@@ -15,6 +14,7 @@ import '../chat/tool_confirmation_host.dart';
 import 'ask_question_models.dart';
 import 'ask_question_presentation.dart';
 import 'tool_panel_scroll_box.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// `ask_question` 巧月专属面板：统一覆盖活跃作答、完成回看、待确认预览与失败诊断四态。
 ///
@@ -415,11 +415,7 @@ class _ToolQuestionPanelState extends State<ToolQuestionPanel> {
             constraints: const BoxConstraints(minHeight: 36),
             child: Row(
               children: [
-                Icon(
-                  LucideIcons.messageCircleQuestionMark,
-                  size: 14,
-                  color: qy.ink2,
-                ),
+                QiaoyueIcon(QiaoyueIcons.askQuestion, size: 14, color: qy.ink2),
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
@@ -448,7 +444,11 @@ class _ToolQuestionPanelState extends State<ToolQuestionPanel> {
                       minWidth: 36,
                       minHeight: 36,
                     ),
-                    icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                    icon: QiaoyueIcon(
+                      QiaoyueIcons.copy,
+                      size: 14,
+                      color: qy.ink2,
+                    ),
                     onPressed: () => widget.onCopy!(copyText, '复制回答'),
                   ),
               ],
@@ -546,11 +546,7 @@ class _ToolQuestionPanelState extends State<ToolQuestionPanel> {
             constraints: const BoxConstraints(minHeight: 36),
             child: Row(
               children: [
-                Icon(
-                  LucideIcons.messageCircleQuestionMark,
-                  size: 14,
-                  color: qy.ink2,
-                ),
+                QiaoyueIcon(QiaoyueIcons.askQuestion, size: 14, color: qy.ink2),
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
@@ -579,7 +575,11 @@ class _ToolQuestionPanelState extends State<ToolQuestionPanel> {
                       minWidth: 36,
                       minHeight: 36,
                     ),
-                    icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                    icon: QiaoyueIcon(
+                      QiaoyueIcons.copy,
+                      size: 14,
+                      color: qy.ink2,
+                    ),
                     onPressed: () => widget.onCopy!(copyText, '复制问题'),
                   ),
               ],
@@ -634,7 +634,7 @@ class _ToolQuestionPanelState extends State<ToolQuestionPanel> {
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -873,8 +873,8 @@ class _InteractiveQuestionBlock extends StatelessWidget {
                             ? Duration.zero
                             : AppMotion.snapDuration,
                         curve: AppMotion.snapCurve,
-                        child: Icon(
-                          LucideIcons.plus,
+                        child: QiaoyueIcon(
+                          QiaoyueIcons.add,
                           size: 15,
                           color: customOpen ? qy.accent : qy.ink2,
                         ),
@@ -1063,7 +1063,7 @@ class _OptionIndicator extends StatelessWidget {
           ),
         ),
         child: selected
-            ? Icon(LucideIcons.check, size: 12, color: qy.onAccent)
+            ? QiaoyueIcon(QiaoyueIcons.confirm, size: 12, color: qy.onAccent)
             : null,
       ),
     );

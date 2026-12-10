@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -10,6 +9,7 @@ import 'extension_tool_presentation.dart';
 import 'tool_code_view.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// `read_skill` 巧月展开面板：顶栏 Skill 名与路径 + 语法着色正文 + 可选辅助文件清单。
 ///
@@ -69,7 +69,7 @@ class ToolReadSkillPanel extends StatelessWidget {
                 : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                Icon(LucideIcons.bookOpen, size: 14, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.skillOpen, size: 14, color: qy.ink2),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text.rich(
@@ -113,7 +113,11 @@ class ToolReadSkillPanel extends StatelessWidget {
                   IconButton(
                     tooltip: '复制内容',
                     onPressed: () => onCopy!(data.content, '复制内容'),
-                    icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                    icon: QiaoyueIcon(
+                      QiaoyueIcons.copy,
+                      size: 14,
+                      color: qy.ink2,
+                    ),
                   ),
               ],
             ),
@@ -162,7 +166,7 @@ class ToolReadSkillPanel extends StatelessWidget {
                     runSpacing: 6,
                     children: [
                       for (final file in data.extraFiles.take(12))
-                        _MonoChip(icon: LucideIcons.fileCode, label: file),
+                        _MonoChip(icon: QiaoyueIcons.fileCode, label: file),
                     ],
                   ),
                 ],
@@ -249,7 +253,7 @@ class _SkillListView extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                Icon(LucideIcons.bookMarked, size: 14, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.skill, size: 14, color: qy.ink2),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -310,8 +314,8 @@ class _SkillListView extends StatelessWidget {
                       children: [
                         Row(
                           children: [
-                            Icon(
-                              LucideIcons.bookOpen,
+                            QiaoyueIcon(
+                              QiaoyueIcons.skill,
                               size: 14,
                               color: qy.ink2,
                             ),
@@ -517,8 +521,8 @@ class _SkillMutationView extends StatelessWidget {
                             tooltip: '复制 Skill 正文',
                             onPressed: () =>
                                 onCopy!(data.previewMarkdown!, '复制 Skill 正文'),
-                            icon: Icon(
-                              LucideIcons.copy,
+                            icon: QiaoyueIcon(
+                              QiaoyueIcons.copy,
                               size: 14,
                               color: qy.ink2,
                             ),
@@ -566,10 +570,10 @@ class _SkillMutationView extends StatelessWidget {
                     if (i > 0) const SizedBox(height: 4),
                     Row(
                       children: [
-                        Icon(
+                        QiaoyueIcon(
                           item.removed
-                              ? LucideIcons.fileMinus
-                              : LucideIcons.fileCode,
+                              ? QiaoyueIcons.fileRemoved
+                              : QiaoyueIcons.fileCode,
                           size: 13,
                           color: item.removed ? qy.err : qy.ink2,
                         ),
@@ -609,7 +613,7 @@ class _SkillMutationView extends StatelessWidget {
                 runSpacing: 6,
                 children: [
                   for (final file in auxFromResult.take(12))
-                    _MonoChip(icon: LucideIcons.fileCode, label: file),
+                    _MonoChip(icon: QiaoyueIcons.fileCode, label: file),
                 ],
               ),
             ),
@@ -926,7 +930,7 @@ class _SkillStatusRow extends StatelessWidget {
 class _MonoChip extends StatelessWidget {
   const _MonoChip({required this.icon, required this.label});
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final String label;
 
   @override
@@ -938,7 +942,7 @@ class _MonoChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: qy.ink2),
+          QiaoyueIcon(icon, size: 12, color: qy.ink2),
           const SizedBox(width: 4),
           Flexible(
             child: Text(
@@ -990,7 +994,7 @@ class _SkillErrorBanner extends StatelessWidget {
             if (isError) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 1),
-                child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
               ),
               const SizedBox(width: 8),
             ],

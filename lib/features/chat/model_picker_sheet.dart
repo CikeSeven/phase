@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -31,6 +30,7 @@ import '../providers_config/model_budget_dialog.dart';
 import '../providers_config/provider_logo.dart';
 import 'chat_controller.dart';
 import 'model_selection.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 打开巧月「选择助手和模型」底板；切换后自动保存。
 Future<void> showModelPickerSheet(BuildContext context) async {
@@ -136,13 +136,13 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
         data: (profiles) {
           if (profiles.isEmpty) {
             return AppEmptyState(
-              icon: LucideIcons.cloud,
+              icon: QiaoyueIcons.cloud,
               title: '暂无服务商',
               message: '添加服务商并启用模型后即可在此切换',
               action: FilledButton.icon(
                 style: AppControlStyle.inkPrimary(context, compact: true),
                 onPressed: () => _openConfiguration(),
-                icon: const Icon(LucideIcons.plus, size: 17),
+                icon: const QiaoyueIcon(QiaoyueIcons.add, size: 17),
                 label: const Text('去配置服务商'),
               ),
             );
@@ -277,7 +277,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
         Expanded(
           child: items.isEmpty
               ? AppEmptyState(
-                  icon: LucideIcons.searchX,
+                  icon: QiaoyueIcons.searchX,
                   title: '没有找到模型',
                   message: '尝试更换关键词或清除搜索条件',
                   action: OutlinedButton(
@@ -515,7 +515,11 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(
                 children: [
-                  Icon(LucideIcons.slidersHorizontal, size: 16, color: qy.ink2),
+                  QiaoyueIcon(
+                    QiaoyueIcons.modelParams,
+                    size: 16,
+                    color: qy.ink2,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -540,7 +544,11 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
                       ],
                     ),
                   ),
-                  Icon(LucideIcons.chevronRight, size: 16, color: qy.ink2),
+                  QiaoyueIcon(
+                    QiaoyueIcons.chevronRight,
+                    size: 16,
+                    color: qy.ink2,
+                  ),
                 ],
               ),
             ),
@@ -645,7 +653,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
 
   Widget _buildLoadError(Object error) {
     return AppEmptyState(
-      icon: LucideIcons.circleAlert,
+      icon: QiaoyueIcons.error,
       title: '无法加载模型',
       message: error is Failure ? error.userMessage : '读取本地配置失败，重试。',
       action: FilledButton.icon(
@@ -654,7 +662,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
           ref.invalidate(providerProfilesProvider);
           ref.invalidate(modelSelectionProvider);
         },
-        icon: const Icon(LucideIcons.rotateCw, size: 16),
+        icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
         label: const Text('重试'),
       ),
     );

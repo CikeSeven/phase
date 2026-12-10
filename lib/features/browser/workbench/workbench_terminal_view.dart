@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/workspace.dart';
@@ -12,6 +11,7 @@ import '../../workspace/terminal/terminal_session.dart';
 import '../../workspace/terminal/terminal_session_controller.dart';
 import 'workbench_models.dart';
 import 'workbench_placeholder_tabs.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 右侧工作台「终端」标签页：
 ///
@@ -187,7 +187,7 @@ class _WorkbenchTerminalViewState extends ConsumerState<WorkbenchTerminalView> {
                   key: const ValueKey('workbench-terminal-new-tab'),
                   tooltip: '新建终端',
                   onPressed: widget.onNewTerminalTab,
-                  icon: Icon(LucideIcons.plus, size: 19, color: qy.ink),
+                  icon: QiaoyueIcon(QiaoyueIcons.add, size: 19, color: qy.ink),
                 ),
               ],
             ),

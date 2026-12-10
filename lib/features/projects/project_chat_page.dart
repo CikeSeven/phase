@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/widgets/app_empty_state.dart';
@@ -11,6 +10,7 @@ import '../../data/repositories/project_repository.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_page.dart';
 import 'project_navigation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 class ProjectChatPage extends ConsumerStatefulWidget {
   const ProjectChatPage({
@@ -147,7 +147,7 @@ class _ProjectChatPageState extends ConsumerState<ProjectChatPage> {
       body: _loading
           ? const Center(child: AppLoadingIndicator())
           : AppEmptyState(
-              icon: LucideIcons.messageSquare,
+              icon: QiaoyueIcons.conversation,
               title: '无法打开会话',
               message: _error!,
               action: TextButton(

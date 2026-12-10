@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -14,6 +13,7 @@ import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
 import '../chat/chat_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月助手列表：首字徽章、实时配置摘要与「当前」茜色状态徽章。
 class AssistantsPage extends ConsumerWidget {
@@ -32,7 +32,7 @@ class AssistantsPage extends ConsumerWidget {
         IconButton(
           tooltip: '新建助手',
           onPressed: () => context.push('/assistants/new'),
-          icon: const Icon(LucideIcons.plus),
+          icon: const QiaoyueIcon(QiaoyueIcons.add),
         ),
       ],
       bottomBar: AppBottomBar(
@@ -46,7 +46,7 @@ class AssistantsPage extends ConsumerWidget {
                 key: const ValueKey('add-assistant'),
                 style: AppControlStyle.inkPrimary(context),
                 onPressed: () => context.push('/assistants/new'),
-                icon: const Icon(LucideIcons.plus, size: 18),
+                icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
                 label: const Text('新建助手'),
               ),
             ),
@@ -59,13 +59,13 @@ class AssistantsPage extends ConsumerWidget {
             _AssistantList(assistants: assistants, currentId: currentId),
         loading: () => const AppListSkeleton(label: '正在读取助手'),
         error: (error, _) => AppEmptyState(
-          icon: LucideIcons.circleAlert,
+          icon: QiaoyueIcons.error,
           title: '无法读取助手',
           message: error is Failure ? error.userMessage : '读取助手失败。',
           action: FilledButton.icon(
             style: AppControlStyle.inkPrimary(context, compact: true),
             onPressed: () => ref.invalidate(assistantsProvider),
-            icon: const Icon(LucideIcons.rotateCw, size: 16),
+            icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
             label: const Text('重试'),
           ),
         ),

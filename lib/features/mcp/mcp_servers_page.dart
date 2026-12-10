@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -18,6 +17,7 @@ import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../chat/chat_providers.dart';
 import 'mcp_json_import_sheet.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月 MCP 服务列表页：服务总览、标准 JSON 导入及工具暴露模式配置。
 class McpServersPage extends StatelessWidget {
@@ -38,12 +38,12 @@ class McpServersPage extends StatelessWidget {
         IconButton(
           key: const ValueKey('mcp-import-json-action'),
           tooltip: '从 JSON 导入',
-          icon: const Icon(LucideIcons.braces),
+          icon: const QiaoyueIcon(QiaoyueIcons.json),
           onPressed: () => unawaited(_openJsonImport(context)),
         ),
         IconButton(
           tooltip: '新增 MCP 服务',
-          icon: const Icon(LucideIcons.plus),
+          icon: const QiaoyueIcon(QiaoyueIcons.add),
           onPressed: () => context.push('/settings/extensions/mcp/new'),
         ),
       ],
@@ -67,13 +67,13 @@ class _McpServerList extends ConsumerWidget {
           skipLoadingOnReload: true,
           loading: () => const AppListSkeleton(label: '正在读取 MCP 服务'),
           error: (error, _) => AppEmptyState(
-            icon: LucideIcons.circleAlert,
+            icon: QiaoyueIcons.error,
             title: '无法读取 MCP 服务',
             message: error is Failure ? error.userMessage : '读取失败。',
             action: FilledButton.icon(
               style: AppControlStyle.inkPrimary(context, compact: true),
               onPressed: () => ref.invalidate(mcpServersProvider),
-              icon: const Icon(LucideIcons.rotateCw, size: 16),
+              icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
               label: const Text('重试'),
             ),
           ),
@@ -89,7 +89,7 @@ class _McpServerList extends ConsumerWidget {
                     children: [
                       FilledButton.icon(
                         style: AppControlStyle.inkPrimary(context),
-                        icon: const Icon(LucideIcons.plus, size: 18),
+                        icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
                         label: const Text('添加服务'),
                         onPressed: () =>
                             context.push('/settings/extensions/mcp/new'),
@@ -97,7 +97,7 @@ class _McpServerList extends ConsumerWidget {
                       OutlinedButton.icon(
                         key: const ValueKey('mcp-empty-import-json'),
                         style: AppControlStyle.secondaryOutlined(context),
-                        icon: const Icon(LucideIcons.braces, size: 17),
+                        icon: const QiaoyueIcon(QiaoyueIcons.json, size: 17),
                         label: const Text('导入 JSON'),
                         onPressed: () => unawaited(onImportJson()),
                       ),
@@ -124,7 +124,7 @@ class _McpServerList extends ConsumerWidget {
                       children: [
                         QiaoyueSettingsRow(
                           key: const ValueKey('mcp-row-import-json'),
-                          icon: LucideIcons.braces,
+                          icon: QiaoyueIcons.json,
                           title: '粘贴 mcpServers JSON',
                           onTap: () => unawaited(onImportJson()),
                         ),
@@ -176,7 +176,7 @@ class _McpServerList extends ConsumerWidget {
         : ('已停用', QiaoyuePillTone.neutral);
 
     return QiaoyueSettingsRow(
-      icon: LucideIcons.plug,
+      icon: QiaoyueIcons.mcp,
       title: entry.profile.name,
       subtitle: subtitle,
       trailing: QiaoyueStatusPill(

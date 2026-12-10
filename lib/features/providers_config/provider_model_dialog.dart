@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -8,6 +7,7 @@ import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/profile_model.dart';
 import 'provider_ui.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 添加模型草稿；重复校验读取当前列表，兼容弹窗期间完成的模型拉取。
 class ProviderModelDialog extends StatefulWidget {
@@ -51,7 +51,7 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
     final qy = context.qy;
     return AppDialog(
       title: '添加模型',
-      icon: LucideIcons.plus,
+      icon: QiaoyueIcons.add,
       tone: AppTone.teal,
       content: Form(
         key: _formKey,
@@ -90,7 +90,7 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
               children: [
                 CapabilityChip(
                   key: const ValueKey('new-model-reasoning'),
-                  icon: LucideIcons.brain,
+                  icon: QiaoyueIcons.reasoning,
                   label: '推理',
                   tooltip: '该模型是否支持推理（思考）',
                   selected: _supportsReasoning,
@@ -100,7 +100,7 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
                 ),
                 CapabilityChip(
                   key: const ValueKey('new-model-tools'),
-                  icon: LucideIcons.wrench,
+                  icon: QiaoyueIcons.tool,
                   label: '工具',
                   tooltip: '该模型是否支持工具调用',
                   selected: _supportsTools,
@@ -110,7 +110,7 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
                 ),
                 CapabilityChip(
                   key: const ValueKey('new-model-images'),
-                  icon: LucideIcons.image,
+                  icon: QiaoyueIcons.image,
                   label: '图片',
                   tooltip: '该模型是否支持图片输入',
                   selected: _supportsImages,

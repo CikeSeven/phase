@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_control_style.dart';
 import '../theme/app_motion.dart';
@@ -9,6 +8,7 @@ import '../theme/app_radius.dart';
 import '../theme/qiaoyue_colors.dart';
 import 'app_dialog.dart';
 import 'qiaoyue_motion.dart';
+import 'icons/icons.dart';
 
 /// 巧月水平虚线分隔符（`dashed` 颜色，dash=3, gap=3）。
 class QiaoyueDashedDivider extends StatelessWidget {
@@ -177,7 +177,7 @@ class QiaoyueSettingsRow extends StatelessWidget {
 
   final String title;
   final String? subtitle;
-  final IconData? icon;
+  final QiaoyueIconData? icon;
   final Widget? leading;
   final Widget? trailing;
   final String? trailingValue;
@@ -205,7 +205,11 @@ class QiaoyueSettingsRow extends StatelessWidget {
                     borderRadius: AppRadius.innerAll,
                   ),
                   alignment: Alignment.center,
-                  child: Icon(icon, size: 18, color: danger ? qy.err : qy.ink),
+                  child: QiaoyueIcon(
+                    icon,
+                    size: 18,
+                    color: danger ? qy.err : qy.ink,
+                  ),
                 ),
               )
             : null);
@@ -261,7 +265,11 @@ class QiaoyueSettingsRow extends StatelessWidget {
             if (resolvedShowChevron) ...[
               const SizedBox(width: 4),
               ExcludeSemantics(
-                child: Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
+                child: QiaoyueIcon(
+                  QiaoyueIcons.chevronRight,
+                  size: 18,
+                  color: qy.ink2,
+                ),
               ),
             ],
           ],
@@ -496,7 +504,7 @@ class QiaoyueSearchBar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: Row(
                   children: [
-                    Icon(LucideIcons.search, size: 16, color: qy.ink2),
+                    QiaoyueIcon(QiaoyueIcons.search, size: 16, color: qy.ink2),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -524,7 +532,7 @@ class QiaoyueSearchBar extends StatelessWidget {
       alignment: Alignment.center,
       child: Row(
         children: [
-          Icon(LucideIcons.search, size: 16, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.search, size: 16, color: qy.ink2),
           const SizedBox(width: 10),
           Expanded(
             child: TextField(
@@ -559,7 +567,11 @@ class QiaoyueSearchBar extends StatelessWidget {
                   },
                   child: Padding(
                     padding: const EdgeInsets.all(4),
-                    child: Icon(LucideIcons.x, size: 16, color: qy.ink2),
+                    child: QiaoyueIcon(
+                      QiaoyueIcons.close,
+                      size: 16,
+                      color: qy.ink2,
+                    ),
                   ),
                 ),
               ),
@@ -620,7 +632,7 @@ class QiaoyueFieldError extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: Icon(LucideIcons.circleAlert, size: 14, color: qy.err),
+            child: QiaoyueIcon(QiaoyueIcons.error, size: 14, color: qy.err),
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -688,7 +700,7 @@ class QiaoyueSaveBar extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (errorCount > 0) ...[
-                      Icon(LucideIcons.circleAlert, size: 16, color: qy.err),
+                      QiaoyueIcon(QiaoyueIcons.error, size: 16, color: qy.err),
                       const SizedBox(width: 6),
                     ],
                     Flexible(
@@ -814,7 +826,7 @@ class QiaoyueStatusBanner extends StatelessWidget {
     this.action,
   });
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final String title;
   final String? message;
   final QiaoyuePillTone tone;
@@ -846,7 +858,7 @@ class QiaoyueStatusBanner extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 1),
-                child: Icon(icon, size: 18, color: fg),
+                child: QiaoyueIcon(icon, size: 18, color: fg),
               ),
               const SizedBox(width: 10),
               Expanded(

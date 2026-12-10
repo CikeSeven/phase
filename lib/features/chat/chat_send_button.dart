@@ -2,12 +2,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/generating_send_mode.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月发送 / 停止单按钮：44×44 圆角 12；可发与运行态为墨底 `inkBtn`/`onInkBtn`，禁用态为 `disBg`/`disFg`。
 ///
@@ -88,11 +88,11 @@ class _ChatSendButtonState extends State<ChatSendButton>
   bool get _inQueueMode =>
       widget.isGenerating || widget.awaitingBackgroundTasks;
 
-  IconData get _sendIcon {
-    if (!_inQueueMode) return LucideIcons.arrowUp;
+  QiaoyueIconData get _sendIcon {
+    if (!_inQueueMode) return QiaoyueIcons.send;
     return switch (widget.generatingTapAction ?? GeneratingSendAction.queue) {
-      GeneratingSendAction.queue => LucideIcons.listPlus,
-      GeneratingSendAction.steer => LucideIcons.cornerUpRight,
+      GeneratingSendAction.queue => QiaoyueIcons.queueSend,
+      GeneratingSendAction.steer => QiaoyueIcons.steerSend,
     };
   }
 
@@ -191,7 +191,7 @@ class _ChatSendButtonState extends State<ChatSendButton>
                                       switchInCurve: Curves.easeOut,
                                       // switchOutCurve 被倒放：easeIn 倒放即起手即淡的 easeOut。
                                       switchOutCurve: Curves.easeIn,
-                                      child: Icon(
+                                      child: QiaoyueIcon(
                                         iconData,
                                         key: ValueKey(iconData),
                                         size: 20,

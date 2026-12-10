@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -14,6 +13,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'browser_api.g.dart';
 import 'browser_driver.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 弹出内置浏览器数据清理底板（Cookie / 站点存储 / 网页缓存），供设置页与工作台更多菜单共用。
 Future<bool> showBrowserClearDataSheet(
@@ -109,7 +109,7 @@ class _BrowserClearDataSheetState
             children: [
               QiaoyueSettingsRow(
                 key: const ValueKey('browser-clear-cookies-row'),
-                icon: LucideIcons.keyRound,
+                icon: QiaoyueIcons.cookie,
                 title: 'Cookie 与登录态',
                 subtitle: '清理后已登录网站需要重新登录',
                 showChevron: false,
@@ -125,7 +125,7 @@ class _BrowserClearDataSheetState
               ),
               QiaoyueSettingsRow(
                 key: const ValueKey('browser-clear-storage-row'),
-                icon: LucideIcons.database,
+                icon: QiaoyueIcons.database,
                 title: '站点本地存储',
                 subtitle: '清理网页 LocalStorage 与离线存储',
                 showChevron: false,
@@ -141,7 +141,7 @@ class _BrowserClearDataSheetState
               ),
               QiaoyueSettingsRow(
                 key: const ValueKey('browser-clear-cache-row'),
-                icon: LucideIcons.trash2,
+                icon: QiaoyueIcons.eraser,
                 title: '网页缓存与临时文件',
                 subtitle: '清理网页资源缓存、临时截图与下载缓存',
                 showChevron: false,

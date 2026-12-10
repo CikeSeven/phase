@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_control_style.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_interactive_surface.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
 
 void main() {
   for (final theme in [AppTheme.light(), AppTheme.dark()]) {
@@ -111,7 +111,7 @@ void main() {
         isSelected: true,
         tooltip: '选中项',
         onPressed: () => calls++,
-        icon: const Icon(LucideIcons.check),
+        icon: const QiaoyueIcon(QiaoyueIcons.confirm),
       ),
     );
     final button = find.byType(IconButton);

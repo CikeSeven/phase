@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/qiaoyue_colors.dart';
 import '../../../../core/widgets/app_loading_indicator.dart';
@@ -10,6 +9,7 @@ import '../../../../data/repositories/side_ask_repository.dart';
 import '../workbench_controller.dart';
 import '../workbench_placeholder_tabs.dart';
 import 'side_ask_controller.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// 新建侧问尚未发送消息时展示的「当前会话侧问列表」。
 class SideAskHistoryList extends ConsumerWidget {
@@ -40,7 +40,7 @@ class SideAskHistoryList extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(LucideIcons.circleAlert, size: 22, color: qy.err),
+            QiaoyueIcon(QiaoyueIcons.error, size: 22, color: qy.err),
             const SizedBox(height: 10),
             Text(
               '读取侧问列表失败',
@@ -134,8 +134,8 @@ class _SideAskHistoryRow extends ConsumerWidget {
             borderRadius: BorderRadius.circular(10),
           ),
           alignment: Alignment.center,
-          child: Icon(
-            LucideIcons.messageCircleQuestionMark,
+          child: QiaoyueIcon(
+            QiaoyueIcons.sideAsk,
             size: 18,
             color: streaming ? qy.accent : qy.ink,
           ),
@@ -167,7 +167,11 @@ class _SideAskHistoryRow extends ConsumerWidget {
                   width: 36,
                   height: 44,
                   child: Center(
-                    child: Icon(LucideIcons.trash2, size: 16, color: qy.ink2),
+                    child: QiaoyueIcon(
+                      QiaoyueIcons.delete,
+                      size: 16,
+                      color: qy.ink2,
+                    ),
                   ),
                 ),
               ),

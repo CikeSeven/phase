@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
@@ -12,6 +11,7 @@ import '../theme/qiaoyue_colors.dart';
 import 'app_loading_indicator.dart';
 import 'app_media_preview_route.dart';
 import 'qiaoyue_primitives.dart';
+import 'icons/icons.dart';
 
 /// 底部展开风格的大图预览面板壳（非 BottomSheet 布局）：
 /// 顶部圆角 20 + 居中 32×4 拖动杆 + Serif 标题栏 + 保存为图片按钮 + 关闭按钮 + 画布主体。
@@ -338,12 +338,12 @@ class _AppMediaPreviewPanelState extends State<AppMediaPreviewPanel>
                                                           semanticsLabel:
                                                               '正在保存到相册',
                                                         )
-                                                      : Icon(
+                                                      : QiaoyueIcon(
                                                           _savedRecently
-                                                              ? LucideIcons
-                                                                    .check
-                                                              : LucideIcons
-                                                                    .imageDown,
+                                                              ? QiaoyueIcons
+                                                                    .confirm
+                                                              : QiaoyueIcons
+                                                                    .exportOut,
                                                           size: 19,
                                                           color: _savedRecently
                                                               ? qy.ready
@@ -358,8 +358,8 @@ class _AppMediaPreviewPanelState extends State<AppMediaPreviewPanel>
                                                 onPressed: () =>
                                                     Navigator.of(panelContext)
                                                         .maybePop(),
-                                                icon: Icon(
-                                                  LucideIcons.x,
+                                                icon: QiaoyueIcon(
+                                                  QiaoyueIcons.close,
                                                   size: 20,
                                                   color: qy.ink,
                                                 ),

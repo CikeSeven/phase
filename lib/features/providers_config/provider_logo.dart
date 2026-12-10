@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 本地品牌标识；彩色标识保留原色，单色标识适配深浅巧月画布。
 class ProviderLogo extends StatelessWidget {
@@ -75,7 +75,11 @@ class ProviderLogo extends StatelessWidget {
             color: qy.user,
             borderRadius: AppRadius.innerAll,
           ),
-          child: Icon(LucideIcons.wrench, size: logoSize * 0.85, color: qy.ink),
+          child: QiaoyueIcon(
+            QiaoyueIcons.cloud,
+            size: logoSize * 0.85,
+            color: qy.ink,
+          ),
         ),
       );
     }

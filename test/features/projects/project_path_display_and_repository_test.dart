@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
 import 'package:phase/data/models/ssh_profile.dart';
@@ -10,6 +9,8 @@ import 'package:phase/features/projects/project_path_display.dart';
 
 import '../../support/fake_secure_storage.dart';
 import '../../support/test_database.dart';
+
+import 'package:phase/core/widgets/icons/icons.dart';
 
 void main() {
   group('project_path_display', () {
@@ -35,13 +36,16 @@ void main() {
       expect(formatFileSize(2048), '2.0 KiB');
       expect(formatFileSize(3 * 1024 * 1024), '3.0 MiB');
 
-      expect(projectFileIcon('dir', isDirectory: true), LucideIcons.folder);
-      expect(projectFileIcon('app.dart'), LucideIcons.fileCode);
-      expect(projectFileIcon('run.sh'), LucideIcons.fileTerminal);
-      expect(projectFileIcon('photo.png'), LucideIcons.fileImage);
+      expect(projectFileIcon('dir', isDirectory: true), QiaoyueIcons.folder);
+      expect(projectFileIcon('lib/app.dart'), QiaoyueIcons.fileDart);
+      expect(projectFileIcon('Dockerfile'), QiaoyueIcons.fileContainer);
+      expect(projectFileIcon('notes.unknownext'), QiaoyueIcons.file);
+      expect(projectFileIcon('run.sh'), QiaoyueIcons.fileScript);
+      expect(projectFileIcon('photo.png'), QiaoyueIcons.fileImage);
       expect(projectFileTypeLabel('dir', isDirectory: true), '文件夹');
       expect(projectFileTypeLabel('app.dart'), 'Dart 源码');
       expect(projectFileTypeLabel('README.md'), 'Markdown 文档');
+      expect(projectFileTypeLabel('main.swift'), 'Swift 源码');
     });
   });
 

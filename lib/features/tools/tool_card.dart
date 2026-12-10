@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_motion.dart';
@@ -49,6 +48,7 @@ import 'tool_search_panel.dart';
 import 'tool_skill_panel.dart';
 import 'tool_subagent_panel.dart';
 import 'tool_terminal_panel.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 工具卡片所处的编排渲染模式。
 enum ToolCardDisplayMode {
@@ -592,7 +592,7 @@ class _ToolCardState extends State<ToolCard>
                           ? Duration.zero
                           : const Duration(milliseconds: 240),
                       curve: Curves.easeOut,
-                      builder: (_, color, _) => Icon(
+                      builder: (_, color, _) => QiaoyueIcon(
                         ToolPresentation.icon(record.toolName),
                         size: 16,
                         color: color ?? iconColor,
@@ -1485,7 +1485,11 @@ class _ToolCardState extends State<ToolCard>
               if (!isStorageError) ...[
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                  child: QiaoyueIcon(
+                    QiaoyueIcons.error,
+                    size: 15,
+                    color: qy.err,
+                  ),
                 ),
                 const SizedBox(width: 8),
               ],
@@ -1612,7 +1616,11 @@ class _ToolCardState extends State<ToolCard>
                     display.resolveCopyText() ?? output,
                     display.copyLabel,
                   ),
-                  icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                  icon: QiaoyueIcon(
+                    QiaoyueIcons.copy,
+                    size: 14,
+                    color: qy.ink2,
+                  ),
                 ),
               ],
             ),
@@ -1824,7 +1832,7 @@ class _ToolCardState extends State<ToolCard>
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                Icon(LucideIcons.folderOpen, size: 14, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.workspace, size: 14, color: qy.ink2),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -1872,8 +1880,8 @@ class _ToolCardState extends State<ToolCard>
                   ),
                   child: Row(
                     children: [
-                      Icon(
-                        isDir ? LucideIcons.folder : LucideIcons.file,
+                      QiaoyueIcon(
+                        isDir ? QiaoyueIcons.folder : QiaoyueIcons.file,
                         size: 15,
                         color: qy.ink2,
                       ),
@@ -2059,7 +2067,11 @@ class _ToolCardState extends State<ToolCard>
                         minHeight: 44,
                       ),
                       onPressed: () => _copy(context, output, '复制响应'),
-                      icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                      icon: QiaoyueIcon(
+                        QiaoyueIcons.copy,
+                        size: 14,
+                        color: qy.ink2,
+                      ),
                     ),
                 ],
               ),
@@ -2322,7 +2334,7 @@ class _ToolCardState extends State<ToolCard>
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      icon: const Icon(LucideIcons.panelRight, size: 15),
+                      icon: const QiaoyueIcon(QiaoyueIcons.workbench, size: 15),
                       label: const Text('工作台实时预览'),
                     ),
                   ),
@@ -2347,7 +2359,10 @@ class _ToolCardState extends State<ToolCard>
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    icon: const Icon(LucideIcons.pictureInPicture2, size: 15),
+                    icon: const QiaoyueIcon(
+                      QiaoyueIcons.floatingCard,
+                      size: 15,
+                    ),
                     label: const Text('悬浮窗'),
                   ),
                 ),
@@ -2769,7 +2784,7 @@ class _ToolCardState extends State<ToolCard>
             ),
             child: ListTile(
               dense: true,
-              leading: Icon(LucideIcons.video, size: 18, color: qy.ink),
+              leading: QiaoyueIcon(QiaoyueIcons.video, size: 18, color: qy.ink),
               title: Text(
                 label,
                 maxLines: 1,
@@ -2821,7 +2836,7 @@ class _ToolCardState extends State<ToolCard>
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),
-            child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+            child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -2859,7 +2874,7 @@ class _ToolCardState extends State<ToolCard>
           children: [
             Padding(
               padding: const EdgeInsets.only(top: 1),
-              child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+              child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -2933,7 +2948,11 @@ class _ToolCardState extends State<ToolCard>
                 IconButton(
                   tooltip: tooltip,
                   onPressed: () => _copy(context, text, tooltip),
-                  icon: Icon(LucideIcons.copy, size: 14, color: qy.ink2),
+                  icon: QiaoyueIcon(
+                    QiaoyueIcons.copy,
+                    size: 14,
+                    color: qy.ink2,
+                  ),
                 ),
               ],
             ),
@@ -2976,8 +2995,8 @@ class _ToolCardState extends State<ToolCard>
           OutlinedButton.icon(
             key: ValueKey('tool-artifact-${artifact.id}'),
             style: AppControlStyle.secondaryOutlined(context, compact: true),
-            icon: Icon(
-              artifact.isImage ? LucideIcons.image : LucideIcons.paperclip,
+            icon: QiaoyueIcon(
+              artifact.isImage ? QiaoyueIcons.image : QiaoyueIcons.attach,
               size: 15,
             ),
             label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),

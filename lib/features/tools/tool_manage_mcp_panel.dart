@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -8,6 +7,7 @@ import '../../../data/models/tool_call_record.dart';
 import 'mcp_tool_presentation.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// `manage_mcp` 巧月结构化面板：涵盖服务列表、增删改、配置导入、连通诊断与凭据收集。
 ///
@@ -92,7 +92,7 @@ class _McpListView extends StatelessWidget {
     return _PanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.plug, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.mcp, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -317,7 +317,7 @@ class _McpServerMutationView extends StatelessWidget {
           const QiaoyueDashedDivider(),
           _KeyChipsSection(
             label: '环境变量',
-            icon: LucideIcons.slidersHorizontal,
+            icon: QiaoyueIcons.modelParams,
             keys: server.plainEnvKeys,
           ),
         ],
@@ -327,7 +327,7 @@ class _McpServerMutationView extends StatelessWidget {
             label: server != null && server.configuredSecrets.isNotEmpty
                 ? '已保存安全凭据'
                 : '安全凭据项',
-            icon: LucideIcons.keyRound,
+            icon: QiaoyueIcons.key,
             keys: secretKeys,
           ),
         ],
@@ -497,7 +497,7 @@ class _McpTestDetails extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 1),
-                child: Icon(LucideIcons.circleAlert, size: 14, color: qy.err),
+                child: QiaoyueIcon(QiaoyueIcons.error, size: 14, color: qy.err),
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -566,8 +566,8 @@ class _McpTestDetails extends StatelessWidget {
                             tooltip: '复制诊断日志',
                             onPressed: () =>
                                 onCopy!(test.stderrTail!, '复制诊断日志'),
-                            icon: Icon(
-                              LucideIcons.copy,
+                            icon: QiaoyueIcon(
+                              QiaoyueIcons.copy,
                               size: 13,
                               color: qy.ink2,
                             ),
@@ -724,10 +724,7 @@ class _McpImportView extends StatelessWidget {
                                   in item.configuredSecrets.isNotEmpty
                                       ? item.configuredSecrets
                                       : item.secretKeys)
-                                _KeyChip(
-                                  icon: LucideIcons.keyRound,
-                                  label: key,
-                                ),
+                                _KeyChip(icon: QiaoyueIcons.key, label: key),
                             ],
                           ),
                         ],
@@ -770,7 +767,7 @@ class _McpSecretsView extends StatelessWidget {
     return _PanelFrame(
       header: Row(
         children: [
-          Icon(LucideIcons.shieldCheck, size: 14, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.lock, size: 14, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -807,7 +804,7 @@ class _McpSecretsView extends StatelessWidget {
           const QiaoyueDashedDivider(),
           _KeyChipsSection(
             label: data.secretsSubmitted == true ? '已保存凭据项' : '需填写凭据项',
-            icon: LucideIcons.keyRound,
+            icon: QiaoyueIcons.key,
             keys: keys,
           ),
         ] else if (data.secretsSubmitted == false) ...[
@@ -1005,7 +1002,7 @@ class _KeyChipsSection extends StatelessWidget {
   });
 
   final String label;
-  final IconData icon;
+  final QiaoyueIconData icon;
   final List<String> keys;
 
   @override
@@ -1041,7 +1038,7 @@ class _KeyChipsSection extends StatelessWidget {
 class _KeyChip extends StatelessWidget {
   const _KeyChip({required this.icon, required this.label});
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final String label;
 
   @override
@@ -1053,7 +1050,7 @@ class _KeyChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: qy.ink2),
+          QiaoyueIcon(icon, size: 12, color: qy.ink2),
           const SizedBox(width: 4),
           Flexible(
             child: Text(
@@ -1147,7 +1144,7 @@ class _McpErrorBanner extends StatelessWidget {
             if (isError) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 1),
-                child: Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                child: QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
               ),
               const SizedBox(width: 8),
             ],

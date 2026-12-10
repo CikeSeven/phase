@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../data/models/command_task.dart';
+import '../../core/widgets/icons/icons.dart';
 
-IconData taskStatusIcon(CommandTaskStatus status) => switch (status) {
-  CommandTaskStatus.starting => LucideIcons.hourglass,
-  CommandTaskStatus.running => LucideIcons.play,
-  CommandTaskStatus.stopping => LucideIcons.loaderCircle,
-  CommandTaskStatus.succeeded => LucideIcons.circleCheck,
-  CommandTaskStatus.failed => LucideIcons.circleAlert,
-  CommandTaskStatus.cancelled => LucideIcons.square,
-  CommandTaskStatus.timedOut => LucideIcons.timer,
-  CommandTaskStatus.interrupted => LucideIcons.unplug,
+QiaoyueIconData taskStatusIcon(CommandTaskStatus status) => switch (status) {
+  CommandTaskStatus.starting => QiaoyueIcons.pending,
+  CommandTaskStatus.running => QiaoyueIcons.running,
+  CommandTaskStatus.stopping => QiaoyueIcons.running,
+  CommandTaskStatus.succeeded => QiaoyueIcons.success,
+  CommandTaskStatus.failed => QiaoyueIcons.error,
+  CommandTaskStatus.cancelled => QiaoyueIcons.cancelled,
+  CommandTaskStatus.timedOut => QiaoyueIcons.timedOut,
+  CommandTaskStatus.interrupted => QiaoyueIcons.interrupted,
 };
 
 Color taskStatusColor(BuildContext context, CommandTaskStatus status) {

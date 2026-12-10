@@ -12,7 +12,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_linear_progress_indicator.dart';
@@ -32,6 +31,10 @@ import '../../support/async_test_helpers.dart';
 import '../../support/fake_command_channel_driver.dart';
 import '../tools/tool_loop_harness.dart';
 import 'local_process_driver.dart';
+
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 const capture = bool.fromEnvironment('CAPTURE_WORKSPACE');
 void main() {
@@ -381,7 +384,7 @@ void main() {
         expect(
           find.descendant(
             of: shizukuCard,
-            matching: find.byIcon(LucideIcons.chevronRight),
+            matching: find.byQiaoyueIcon(QiaoyueIcons.chevronRight),
           ),
           findsNothing,
         );

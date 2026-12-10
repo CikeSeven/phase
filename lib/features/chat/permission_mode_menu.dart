@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
@@ -17,6 +16,7 @@ import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../data/models/permission_mode.dart';
 import '../tools/tool_presentation.dart';
 import 'chat_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月输入栏权限模式浮层菜单：支持点按展开，以及长按展开后按住滑动松手直接选中。
 class PermissionModeMenu extends ConsumerStatefulWidget {
@@ -178,9 +178,9 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
     final width = math.min(248.0, screenSize.width - AppSpacing.xl);
     final label = permissions.hasError ? '重试权限模式' : mode?.label ?? '读取中…';
     final triggerIcon = permissions.hasError
-        ? LucideIcons.rotateCw
+        ? QiaoyueIcons.retry
         : mode == null
-        ? LucideIcons.shield
+        ? QiaoyueIcons.toolRules
         : permissionModeIcon(mode);
 
     return AppMenuAnchor(
@@ -293,7 +293,7 @@ class _PermissionModeMenuState extends ConsumerState<PermissionModeMenu> {
                 ExcludeSemantics(
                   child: AnimatedSwitcher(
                     duration: reduced ? Duration.zero : AppMotion.effects,
-                    child: Icon(
+                    child: QiaoyueIcon(
                       triggerIcon,
                       key: ValueKey(
                         permissions.hasError
@@ -392,7 +392,7 @@ class _PermissionModeMenuOption extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
                         child: ExcludeSemantics(
-                          child: Icon(
+                          child: QiaoyueIcon(
                             permissionModeIcon(option),
                             size: 16,
                             color: selected || isHovered ? qy.ink : qy.ink2,

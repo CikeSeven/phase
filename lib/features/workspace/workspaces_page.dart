@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -25,6 +24,7 @@ import 'installation_progress.dart';
 import 'linux_installer.dart';
 import 'ubuntu_icon.dart';
 import 'workspace_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月环境设置页（严格对应 Set-Workspace.dc.html 与 Set-Workspace-Install.dc.html）。
 class WorkspacesPage extends ConsumerStatefulWidget {
@@ -217,7 +217,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                 if (platform.value?.available == false) ...[
                   const SizedBox(height: 12),
                   const QiaoyueStatusBanner(
-                    icon: LucideIcons.circleAlert,
+                    icon: QiaoyueIcons.error,
                     title: '此设备不支持 Ubuntu 环境',
                     message: '目前仅支持 ARM64 架构设备。',
                     tone: QiaoyuePillTone.warning,
@@ -267,7 +267,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                     child: FilledButton.icon(
                       style: AppControlStyle.inkPrimary(context),
                       onPressed: onInstallEnvironment,
-                      icon: const Icon(LucideIcons.download, size: 18),
+                      icon: const QiaoyueIcon(QiaoyueIcons.install, size: 18),
                       label: const Text('安装'),
                     ),
                   ),
@@ -278,7 +278,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                     child: FilledButton.icon(
                       style: AppControlStyle.inkPrimary(context),
                       onPressed: onInstallEnvironment,
-                      icon: const Icon(LucideIcons.rotateCw, size: 17),
+                      icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 17),
                       label: const Text('重试安装 Ubuntu'),
                     ),
                   ),
@@ -291,7 +291,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                       style: AppControlStyle.secondaryOutlined(context),
                       onPressed: () =>
                           context.push('/settings/workspaces/terminal'),
-                      icon: const Icon(LucideIcons.terminal, size: 17),
+                      icon: const QiaoyueIcon(QiaoyueIcons.terminal, size: 17),
                       label: const Text('打开终端'),
                     ),
                   ),
@@ -403,7 +403,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
               QiaoyueGroupedCard(
                 children: [
                   QiaoyueSettingsRow(
-                    icon: LucideIcons.cpu,
+                    icon: QiaoyueIcons.cpu,
                     title: '使用 Root 原生模式（su + chroot）',
                     subtitle: !rootEnabled
                         ? '需先开启 Root 模式'
@@ -456,7 +456,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
             QiaoyueGroupedCard(
               children: [
                 QiaoyueSettingsRow(
-                  icon: LucideIcons.download,
+                  icon: QiaoyueIcons.package,
                   title: '软件包管理',
                   subtitle: packagesSubtitle,
                   onTap: () => context.push('/settings/workspaces/packages'),
@@ -470,7 +470,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
               children: [
                 if (needsRepair)
                   QiaoyueSettingsRow(
-                    icon: LucideIcons.wrench,
+                    icon: QiaoyueIcons.repair,
                     title: '修复环境',
                     subtitle: '重新配置上次没装完的软件包',
                     onTap: platform.value?.available == true
@@ -478,7 +478,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                         : null,
                   ),
                 QiaoyueSettingsRow(
-                  icon: LucideIcons.trash2,
+                  icon: QiaoyueIcons.delete,
                   title: '卸载 Ubuntu',
                   subtitle: '保留会话和服务文件',
                   danger: true,
@@ -506,7 +506,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
       context: context,
       builder: (context) => AppDialog(
         title: replacesEnvironment ? '重试安装 Ubuntu？' : '安装 Ubuntu？',
-        icon: replacesEnvironment ? LucideIcons.triangleAlert : null,
+        icon: replacesEnvironment ? QiaoyueIcons.warning : null,
         tone: replacesEnvironment ? AppTone.error : AppTone.primary,
         content: Text(
           '安装 Ubuntu ${UbuntuImage.revision}，并自动安装 Python、uv / uvx、Node.js（最新 LTS）、Git 与 ripgrep，并按地区配置软件源镜像。'
@@ -538,7 +538,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
       context: context,
       builder: (context) => AppDialog(
         title: '卸载 Ubuntu 环境？',
-        icon: LucideIcons.trash2,
+        icon: QiaoyueIcons.delete,
         tone: AppTone.error,
         content: const Text(
           '保留会话和 MCP 服务文件；删除已安装软件及 /root 等其他 Ubuntu 内容。正在使用时不能卸载。',
@@ -598,7 +598,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
         ? ('可更新', QiaoyuePillTone.warning)
         : ('已安装', QiaoyuePillTone.ready);
     return QiaoyueSettingsRow(
-      icon: LucideIcons.box,
+      icon: QiaoyueIcons.package,
       title: profile.label,
       subtitle: subtitle,
       showChevron: false,
@@ -642,14 +642,14 @@ class _RemoteAndSafCard extends ConsumerWidget {
     return QiaoyueGroupedCard(
       children: [
         QiaoyueSettingsRow(
-          icon: LucideIcons.server,
+          icon: QiaoyueIcons.server,
           title: 'SSH 远程主机',
           subtitle: sshCount > 0 ? '已配置 $sshCount 台主机' : '未配置',
           onTap: () => context.push('/settings/workspaces/ssh'),
         ),
         if (isAndroid)
           const QiaoyueSettingsRow(
-            icon: LucideIcons.folderSync,
+            icon: QiaoyueIcons.folderSync,
             title: 'Android 文件互通（SAF）',
             showChevron: false,
             trailing: QiaoyueStatusPill(

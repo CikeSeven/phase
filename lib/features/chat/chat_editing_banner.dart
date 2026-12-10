@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
@@ -7,6 +6,7 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../data/models/attachment.dart';
 import '../../data/models/chat_message.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 输入栏当前正在编辑重发的目标用户消息快照。
 ///
@@ -147,7 +147,7 @@ class _ChatEditingBannerState extends State<ChatEditingBanner>
         child: Row(
           children: [
             ExcludeSemantics(
-              child: Icon(LucideIcons.pencil, size: 14, color: qy.ink2),
+              child: QiaoyueIcon(QiaoyueIcons.edit, size: 14, color: qy.ink2),
             ),
             const SizedBox(width: AppSpacing.s),
             Expanded(
@@ -208,7 +208,7 @@ class _ChatEditingBannerState extends State<ChatEditingBanner>
                 ),
               ),
               onPressed: widget.disabled ? null : widget.onCancel,
-              icon: const Icon(LucideIcons.x, size: 15),
+              icon: const QiaoyueIcon(QiaoyueIcons.close, size: 15),
             ),
           ],
         ),

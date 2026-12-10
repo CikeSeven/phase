@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
@@ -17,18 +16,19 @@ import '../projects/project_path_display.dart';
 import 'workspace_actions.dart';
 import 'workspace_breadcrumbs.dart';
 import 'workspace_file_tile.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 文件排序模式枚举。
 enum FileSortMode {
-  nameAsc('按名称升序 (A → Z)', LucideIcons.arrowDownAZ),
-  nameDesc('按名称降序 (Z → A)', LucideIcons.arrowUpAZ),
-  sizeDesc('按大小降序 (大 → 小)', LucideIcons.arrowDownWideNarrow),
-  sizeAsc('按大小升序 (小 → 大)', LucideIcons.arrowDownNarrowWide),
-  type('按文件类型', LucideIcons.slidersHorizontal);
+  nameAsc('按名称升序 (A → Z)', QiaoyueIcons.sortNameDesc),
+  nameDesc('按名称降序 (Z → A)', QiaoyueIcons.sortNameAsc),
+  sizeDesc('按大小降序 (大 → 小)', QiaoyueIcons.sort),
+  sizeAsc('按大小升序 (小 → 大)', QiaoyueIcons.sortSizeAsc),
+  type('按文件类型', QiaoyueIcons.sort);
 
   const FileSortMode(this.label, this.icon);
   final String label;
-  final IconData icon;
+  final QiaoyueIconData icon;
 }
 
 /// 暴露给外层壳（独立页面 [WorkspaceFilesPage] 或右侧工作台文件标签页）的目录头信息与动作。
@@ -296,13 +296,13 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
     return entries.when(
       loading: () => const Center(child: AppLoadingIndicator()),
       error: (error, _) => AppEmptyState(
-        icon: LucideIcons.folderX,
+        icon: QiaoyueIcons.folderX,
         title: '无法读取工作区文件',
         message: error is Failure ? error.userMessage : '读取工作区文件失败。',
         action: FilledButton.icon(
           style: AppControlStyle.inkPrimary(context, compact: true),
           onPressed: _refresh,
-          icon: const Icon(LucideIcons.rotateCw, size: 16),
+          icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
           label: const Text('重试'),
         ),
       ),
@@ -434,10 +434,14 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
                     menuChildren: [
                       for (final mode in FileSortMode.values)
                         AppMenuItemButton(
-                          leadingIcon: Icon(mode.icon, size: 17, color: qy.ink),
+                          leadingIcon: QiaoyueIcon(
+                            mode.icon,
+                            size: 17,
+                            color: qy.ink,
+                          ),
                           trailingIcon: mode == _sortMode
-                              ? Icon(
-                                  LucideIcons.check,
+                              ? QiaoyueIcon(
+                                  QiaoyueIcons.confirm,
                                   size: 16,
                                   color: qy.accent,
                                 )
@@ -457,7 +461,11 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
                           controller.open();
                         }
                       },
-                      icon: Icon(_sortMode.icon, size: 18, color: qy.ink2),
+                      icon: QiaoyueIcon(
+                        _sortMode.icon,
+                        size: 18,
+                        color: qy.ink2,
+                      ),
                     ),
                   ),
                 ],
@@ -466,7 +474,7 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
             Expanded(
               child: isEmptyDirectory
                   ? AppEmptyState(
-                      icon: LucideIcons.folderOpen,
+                      icon: QiaoyueIcons.workspace,
                       title: '目录为空',
                       message: '此目录中还没有任何文件或子目录。',
                       action:
@@ -477,7 +485,10 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
                                 compact: true,
                               ),
                               onPressed: action.isLoading ? null : _importFile,
-                              icon: const Icon(LucideIcons.fileUp, size: 16),
+                              icon: const QiaoyueIcon(
+                                QiaoyueIcons.fileImport,
+                                size: 16,
+                              ),
                               label: const Text('导入文件'),
                             )
                           : _currentPath != '.'
@@ -487,14 +498,17 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
                                 compact: true,
                               ),
                               onPressed: _goUp,
-                              icon: const Icon(LucideIcons.folderUp, size: 16),
+                              icon: const QiaoyueIcon(
+                                QiaoyueIcons.folderUp,
+                                size: 16,
+                              ),
                               label: const Text('返回上一级'),
                             )
                           : null,
                     )
                   : hasNoSearchResults
                   ? AppEmptyState(
-                      icon: LucideIcons.searchX,
+                      icon: QiaoyueIcons.searchX,
                       title: '未找到匹配项',
                       message: '未找到名称包含「$_searchQuery」的文件或文件夹。',
                       action: TextButton(

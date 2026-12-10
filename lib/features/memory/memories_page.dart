@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -16,6 +15,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/repositories/memory_repository.dart';
 import '../chat/chat_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月长期记忆页（严格对应 Set-Memory.dc.html）：
 /// 搜索框、带计数的作用域分段条、分组卡片列表与行内启用开关。
@@ -64,7 +64,7 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
       context: context,
       builder: (context) => AppDialog(
         title: '删除记忆？',
-        icon: LucideIcons.trash2,
+        icon: QiaoyueIcons.delete,
         tone: AppTone.error,
         content: const Text('删除后不再参与检索，摘要不会将它重新写回。历史对话里的文字仍然保留。'),
         actions: [
@@ -113,7 +113,7 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
       actions: [
         IconButton(
           tooltip: '添加记忆',
-          icon: const Icon(LucideIcons.plus),
+          icon: const QiaoyueIcon(QiaoyueIcons.add),
           onPressed: () => showAppDialog<void>(
             context: context,
             builder: (_) => const MemoryEditor(),
@@ -123,13 +123,13 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
       body: entries.when(
         loading: () => const Center(child: AppLoadingIndicator()),
         error: (e, _) => AppEmptyState(
-          icon: LucideIcons.circleAlert,
+          icon: QiaoyueIcons.error,
           title: '无法读取长期记忆',
           message: e is Failure ? e.userMessage : '读取失败。',
           action: FilledButton.icon(
             style: AppControlStyle.inkPrimary(context, compact: true),
             onPressed: () => ref.invalidate(memoriesProvider),
-            icon: const Icon(LucideIcons.rotateCw, size: 16),
+            icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
             label: const Text('重试'),
           ),
         ),
@@ -195,7 +195,7 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
                       if (_error != null) ...[
                         const SizedBox(height: 12),
                         QiaoyueStatusBanner(
-                          icon: LucideIcons.circleAlert,
+                          icon: QiaoyueIcons.error,
                           title: _error!,
                           tone: QiaoyuePillTone.warning,
                         ),
@@ -217,7 +217,7 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
                           context: context,
                           builder: (_) => const MemoryEditor(),
                         ),
-                        icon: const Icon(LucideIcons.plus, size: 18),
+                        icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
                         label: const Text('添加记忆'),
                       ),
                     ),

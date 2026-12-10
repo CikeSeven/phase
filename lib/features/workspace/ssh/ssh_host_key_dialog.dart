@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
@@ -7,6 +6,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../data/models/ssh_profile.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 首次连接 SSH 主机时展示 TOFU 公钥指纹核验对话框。
 Future<bool> showSshHostKeyDialog(
@@ -20,8 +20,8 @@ Future<bool> showSshHostKeyDialog(
       return AppDialog(
         title: challenge.isMismatch ? '主机密钥指纹已变化' : '验证 SSH 主机指纹',
         icon: challenge.isMismatch
-            ? LucideIcons.shieldAlert
-            : LucideIcons.shieldCheck,
+            ? QiaoyueIcons.fingerprint
+            : QiaoyueIcons.fingerprint,
         tone: challenge.isMismatch ? AppTone.error : AppTone.primary,
         content: Column(
           mainAxisSize: MainAxisSize.min,

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -11,6 +10,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import 'qiaoyue_terminal_theme.dart';
 import 'terminal_backend.dart';
 import 'terminal_session.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 巧月风格交互式 PTY 终端视图。
 ///
@@ -319,32 +319,32 @@ class _TerminalHeaderBar extends StatelessWidget {
               const SizedBox(width: 4),
               _TermHeaderIconButton(
                 tooltip: '复制选中',
-                icon: LucideIcons.copy,
+                icon: QiaoyueIcons.copy,
                 color: hasSelection ? qy.termPrompt : qy.termDim,
                 onPressed: onCopy,
               ),
               _TermHeaderIconButton(
                 tooltip: '粘贴',
-                icon: LucideIcons.clipboardPaste,
+                icon: QiaoyueIcons.paste,
                 color: qy.termDim,
                 onPressed: onPaste,
               ),
               _TermHeaderIconButton(
                 tooltip: '清屏',
-                icon: LucideIcons.eraser,
+                icon: QiaoyueIcons.eraser,
                 color: qy.termDim,
                 onPressed: onClear,
               ),
               _TermHeaderIconButton(
                 tooltip: '重启终端',
-                icon: LucideIcons.rotateCw,
+                icon: QiaoyueIcons.restart,
                 color: qy.termDim,
                 onPressed: onRestart,
               ),
               if (onClose != null)
                 _TermHeaderIconButton(
                   tooltip: '关闭终端',
-                  icon: LucideIcons.x,
+                  icon: QiaoyueIcons.close,
                   color: qy.termDim,
                   onPressed: onClose!,
                 ),
@@ -365,7 +365,7 @@ class _TermHeaderIconButton extends StatelessWidget {
   });
 
   final String tooltip;
-  final IconData icon;
+  final QiaoyueIconData icon;
   final Color color;
   final VoidCallback onPressed;
 
@@ -379,7 +379,7 @@ class _TermHeaderIconButton extends StatelessWidget {
         child: SizedBox(
           width: 30,
           height: 30,
-          child: Center(child: Icon(icon, size: 15, color: color)),
+          child: Center(child: QiaoyueIcon(icon, size: 15, color: color)),
         ),
       ),
     );
@@ -415,8 +415,8 @@ class _TerminalStatusBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            isError ? LucideIcons.circleAlert : LucideIcons.terminal,
+          QiaoyueIcon(
+            isError ? QiaoyueIcons.error : QiaoyueIcons.terminal,
             size: 16,
             color: isError ? darkErr : qy.termDim,
           ),
@@ -514,22 +514,22 @@ class _TerminalExtraKeysBar extends StatelessWidget {
           ),
           _ExtraKeyChip(label: '^C', danger: true, onTap: onInterrupt),
           _ExtraKeyIconChip(
-            icon: LucideIcons.arrowUp,
+            icon: QiaoyueIcons.arrowUp,
             semanticsLabel: '方向上',
             onTap: () => onKey(TerminalKey.arrowUp),
           ),
           _ExtraKeyIconChip(
-            icon: LucideIcons.arrowDown,
+            icon: QiaoyueIcons.arrowDown,
             semanticsLabel: '方向下',
             onTap: () => onKey(TerminalKey.arrowDown),
           ),
           _ExtraKeyIconChip(
-            icon: LucideIcons.arrowLeft,
+            icon: QiaoyueIcons.back,
             semanticsLabel: '方向左',
             onTap: () => onKey(TerminalKey.arrowLeft),
           ),
           _ExtraKeyIconChip(
-            icon: LucideIcons.arrowRight,
+            icon: QiaoyueIcons.arrowRight,
             semanticsLabel: '方向右',
             onTap: () => onKey(TerminalKey.arrowRight),
           ),
@@ -614,7 +614,7 @@ class _ExtraKeyIconChip extends StatelessWidget {
     required this.onTap,
   });
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final String semanticsLabel;
   final VoidCallback onTap;
 
@@ -634,7 +634,9 @@ class _ExtraKeyIconChip extends StatelessWidget {
             borderRadius: BorderRadius.circular(6),
             child: SizedBox(
               width: 34,
-              child: Center(child: Icon(icon, size: 14, color: qy.termInk)),
+              child: Center(
+                child: QiaoyueIcon(icon, size: 14, color: qy.termInk),
+              ),
             ),
           ),
         ),

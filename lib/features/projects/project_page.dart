@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_control_style.dart';
@@ -30,6 +29,7 @@ import '../chat/conversation_tile.dart';
 import '../workspace/workspace_actions.dart';
 import 'project_navigation.dart';
 import 'project_providers.dart';
+import '../../core/widgets/icons/icons.dart';
 
 class ProjectPage extends ConsumerStatefulWidget {
   const ProjectPage({required this.id, super.key});
@@ -114,13 +114,13 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
               IconButton(
                 tooltip: '新会话',
                 onPressed: _opening ? null : () => _openChat(),
-                icon: const Icon(LucideIcons.plus, size: 20),
+                icon: const QiaoyueIcon(QiaoyueIcons.newChat, size: 20),
               ),
             ],
       body: project.when(
         loading: () => const Center(child: AppLoadingIndicator()),
         error: (error, _) => AppEmptyState(
-          icon: LucideIcons.folder,
+          icon: QiaoyueIcons.folder,
           title: '无法读取项目',
           message: error is Failure ? error.userMessage : '读取项目失败',
           action: OutlinedButton(
@@ -130,7 +130,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
         ),
         data: (value) => value == null
             ? const AppEmptyState(
-                icon: LucideIcons.folder,
+                icon: QiaoyueIcons.folder,
                 title: '项目已不存在',
                 message: '返回项目列表查看其余项目。',
               )
@@ -180,8 +180,8 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                                   borderRadius: AppRadius.innerAll,
                                 ),
                                 alignment: Alignment.center,
-                                child: Icon(
-                                  LucideIcons.folderKanban,
+                                child: QiaoyueIcon(
+                                  QiaoyueIcons.project,
                                   size: 20,
                                   color: qy.ink,
                                 ),
@@ -246,7 +246,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                     ),
                     QiaoyueSettingsRow(
                       key: const ValueKey('project-files'),
-                      icon: LucideIcons.folderOpen,
+                      icon: QiaoyueIcons.workspace,
                       title: '项目文件',
                       subtitle: '项目根目录 · 浏览工作区文件与资料',
                       onTap: () => context.push(
@@ -263,7 +263,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                     key: const ValueKey('new-project-conversation'),
                     style: AppControlStyle.inkPrimary(context, compact: true),
                     onPressed: _opening ? null : () => _openChat(),
-                    icon: const Icon(LucideIcons.plus, size: 15),
+                    icon: const QiaoyueIcon(QiaoyueIcons.newChat, size: 15),
                     label: const Text('新会话'),
                   ),
                 ),
@@ -305,7 +305,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.page),
           child: QiaoyueStatusBanner(
-            icon: LucideIcons.circleAlert,
+            icon: QiaoyueIcons.error,
             title: '读取会话失败',
             message: error is Failure ? error.userMessage : '可稍后重试',
             tone: QiaoyuePillTone.warning,
@@ -436,7 +436,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                     FilledButton.icon(
                       style: AppControlStyle.inkPrimary(context),
                       onPressed: _opening ? null : () => _openChat(),
-                      icon: const Icon(LucideIcons.plus, size: 16),
+                      icon: const QiaoyueIcon(QiaoyueIcons.newChat, size: 16),
                       label: const Text('发起新会话'),
                     ),
                   ],
@@ -497,7 +497,7 @@ class _ProjectSshBindingRow extends ConsumerWidget {
 
     return QiaoyueSettingsRow(
       key: const ValueKey('project-ssh-binding'),
-      icon: bound == null ? LucideIcons.hardDrive : LucideIcons.server,
+      icon: bound == null ? QiaoyueIcons.storage : QiaoyueIcons.server,
       title: '工作区环境',
       subtitle: bound == null
           ? '本机 Ubuntu 工作区'
@@ -533,12 +533,16 @@ class _ProjectSshBindingRow extends ConsumerWidget {
                 QiaoyueGroupedCard(
                   children: [
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.hardDrive,
+                      icon: QiaoyueIcons.storage,
                       title: '本机 Ubuntu 工作区',
                       subtitle: '使用手机本地托管目录与 Ubuntu 运行环境',
                       showChevron: false,
                       trailing: currentId == null
-                          ? Icon(LucideIcons.check, size: 18, color: qy.accent)
+                          ? QiaoyueIcon(
+                              QiaoyueIcons.confirm,
+                              size: 18,
+                              color: qy.accent,
+                            )
                           : null,
                       onTap: () async {
                         Navigator.pop(sheetContext);
@@ -547,14 +551,14 @@ class _ProjectSshBindingRow extends ConsumerWidget {
                     ),
                     for (final profile in profiles)
                       QiaoyueSettingsRow(
-                        icon: LucideIcons.server,
+                        icon: QiaoyueIcons.server,
                         title: profile.name,
                         subtitle:
                             '${profile.endpointLabel} · ${profile.normalizedRemoteRoot}',
                         showChevron: false,
                         trailing: currentId == profile.id
-                            ? Icon(
-                                LucideIcons.check,
+                            ? QiaoyueIcon(
+                                QiaoyueIcons.confirm,
                                 size: 18,
                                 color: qy.accent,
                               )
@@ -573,7 +577,7 @@ class _ProjectSshBindingRow extends ConsumerWidget {
                     Navigator.pop(sheetContext);
                     context.push('/settings/workspaces/ssh');
                   },
-                  icon: const Icon(LucideIcons.plus, size: 16),
+                  icon: const QiaoyueIcon(QiaoyueIcons.add, size: 16),
                   label: const Text('管理 SSH 远程主机'),
                 ),
               ],

@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_control_style.dart';
 import '../../core/theme/app_motion.dart';
@@ -45,6 +44,7 @@ import 'turn_section_widgets.dart';
 import 'turn_stage_state.dart';
 import 'turn_stitch_row.dart';
 import 'user_message_bubble.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 判断消息是否包含非空正文文本，不触发整条文本拼接分配。
 bool messageHasText(ChatMessage message) {
@@ -2886,7 +2886,7 @@ class _IncompleteReplyCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(LucideIcons.circleAlert, size: 16, color: qy.err),
+                QiaoyueIcon(QiaoyueIcons.error, size: 16, color: qy.err),
                 const SizedBox(width: 8),
                 Text(
                   '回复未完成',

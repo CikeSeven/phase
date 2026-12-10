@@ -2,13 +2,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/frosted_surface.dart';
 import '../theme/qiaoyue_colors.dart';
+import 'icons/icons.dart';
 
 /// 巧月底部面板：顶部圆角 20、居中 32×4 拖动杆、Serif 18/26 标题、`surface` 底色，
 /// 默认提供 16dp 左右内容边距，支持贴合内容高度（`fitContent`）与顶部把手向上阻尼回弹。
@@ -189,7 +189,11 @@ class _AppSheetState extends State<AppSheet>
                       minWidth: 44,
                       minHeight: 44,
                     ),
-                    icon: Icon(LucideIcons.x, size: 20, color: qy.ink2),
+                    icon: QiaoyueIcon(
+                      QiaoyueIcons.close,
+                      size: 20,
+                      color: qy.ink2,
+                    ),
                   ),
                 ],
               ],

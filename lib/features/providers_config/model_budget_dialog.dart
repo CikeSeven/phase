@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -14,6 +13,7 @@ import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/profile_model.dart';
 import '../../../data/models/provider_gateway.dart';
+import '../../core/widgets/icons/icons.dart';
 
 typedef ModelBudgetOverride = ({
   int? contextWindow,
@@ -272,7 +272,7 @@ class _ModelBudgetDialogState extends ConsumerState<ModelBudgetDialog> {
     return AppDialog(
       title: '模型参数',
       description: widget.model.id,
-      icon: LucideIcons.slidersHorizontal,
+      icon: QiaoyueIcons.modelParams,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: AppSpacing.m,

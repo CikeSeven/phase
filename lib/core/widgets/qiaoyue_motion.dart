@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/app_motion.dart';
+import 'icons/icons.dart';
 
 /// 巧月入场动效形态（对应 Prototype 关键帧）。
 enum QiaoyueRevealKind {
@@ -160,13 +160,13 @@ class QiaoyueBounceCheck extends StatefulWidget {
     required this.color,
     super.key,
     this.size = 18,
-    this.icon = LucideIcons.check,
+    this.icon = QiaoyueIcons.confirm,
   });
 
   final bool selected;
   final Color color;
   final double size;
-  final IconData icon;
+  final QiaoyueIconData icon;
 
   @override
   State<QiaoyueBounceCheck> createState() => _QiaoyueBounceCheckState();
@@ -229,7 +229,11 @@ class _QiaoyueBounceCheckState extends State<QiaoyueBounceCheck>
         child: AnimatedBuilder(
           animation: _controller,
           child: Center(
-            child: Icon(widget.icon, size: widget.size, color: widget.color),
+            child: QiaoyueIcon(
+              widget.icon,
+              size: widget.size,
+              color: widget.color,
+            ),
           ),
           builder: (context, child) {
             if (_controller.value <= 0.001) return const SizedBox.shrink();

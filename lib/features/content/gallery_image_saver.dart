@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -16,6 +15,7 @@ import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_icon_badge.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../execution/execution_api.g.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 图片保存到系统相册服务：统一封装本地文件、内存 PNG 与 SVG 矢量图光栅化写入，
 /// 并处理 Android 运行时存储权限申请、临时拒绝重试与永久拒绝跳转系统设置。
@@ -359,7 +359,7 @@ Future<bool> saveImageToGalleryWithFeedback(
     final retry = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AppDialog(
-        icon: LucideIcons.shieldAlert,
+        icon: QiaoyueIcons.permissionAlert,
         tone: AppTone.gold,
         title: '需要存储权限',
         description: outcome.message ?? '保存图片到系统相册需要存储写入权限，请授权后继续保存。',
@@ -394,7 +394,7 @@ Future<bool> saveImageToGalleryWithFeedback(
       final openSettings = await showAppDialog<bool>(
         context: context,
         builder: (dialogContext) => AppDialog(
-          icon: LucideIcons.shieldAlert,
+          icon: QiaoyueIcons.permissionAlert,
           tone: AppTone.gold,
           title: '相册权限未开启',
           description: outcome.message ?? '存储或照片写入权限已被系统关闭，请前往系统设置开启后再保存图片。',

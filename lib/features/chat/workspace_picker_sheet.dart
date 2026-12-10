@@ -4,7 +4,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -22,6 +21,7 @@ import '../execution/execution_api.g.dart';
 import '../execution/execution_setup_controller.dart';
 import '../projects/project_providers.dart';
 import 'chat_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 Future<void> showWorkspacePickerSheet(BuildContext context) =>
     showAppOptionSheet<void>(
@@ -187,8 +187,8 @@ class _WorkspacePickerSheetState extends ConsumerState<WorkspacePickerSheet>
             ),
             child: Row(
               children: [
-                Icon(
-                  LucideIcons.folderOpen,
+                QiaoyueIcon(
+                  QiaoyueIcons.workspace,
                   size: 18,
                   color: currentCwd == null ? qy.ink2 : qy.accent,
                 ),
@@ -238,7 +238,7 @@ class _WorkspacePickerSheetState extends ConsumerState<WorkspacePickerSheet>
           if (isAndroid && !storageGranted) ...[
             const SizedBox(height: AppSpacing.m),
             QiaoyueStatusBanner(
-              icon: LucideIcons.hardDrive,
+              icon: QiaoyueIcons.storage,
               title: '尚未授予所有文件访问权限',
               message: '授权后可直接将手机任意目录设为工作区，并与 Ubuntu 和 Android Shell 同路径读写。',
               tone: QiaoyuePillTone.warning,
@@ -256,14 +256,14 @@ class _WorkspacePickerSheetState extends ConsumerState<WorkspacePickerSheet>
             children: [
               QiaoyueSettingsRow(
                 key: const ValueKey('workspace-browse-folder'),
-                icon: LucideIcons.folderSearch,
+                icon: QiaoyueIcons.folderSearch,
                 title: '浏览手机文件夹',
                 subtitle: '调用系统目录选择器指定工作区',
                 onTap: _busy ? null : _browseDirectory,
               ),
               QiaoyueSettingsRow(
                 key: const ValueKey('workspace-default'),
-                icon: LucideIcons.folder,
+                icon: QiaoyueIcons.folder,
                 title: defaultLabel,
                 subtitle: defaultSubtitle,
                 showChevron: false,
@@ -273,7 +273,7 @@ class _WorkspacePickerSheetState extends ConsumerState<WorkspacePickerSheet>
               if (exchangeDir != null)
                 QiaoyueSettingsRow(
                   key: const ValueKey('workspace-shared-exchange'),
-                  icon: LucideIcons.arrowLeftRight,
+                  icon: QiaoyueIcons.folderSync,
                   title: '跨端公共交换目录',
                   subtitle: '$exchangeDir · 免权限四端互通',
                   showChevron: false,
@@ -290,7 +290,7 @@ class _WorkspacePickerSheetState extends ConsumerState<WorkspacePickerSheet>
               children: [
                 for (final item in storageQuickPaths)
                   QiaoyueSettingsRow(
-                    icon: LucideIcons.hardDrive,
+                    icon: QiaoyueIcons.storage,
                     title: item.label,
                     subtitle: item.path,
                     showChevron: false,
@@ -313,7 +313,7 @@ class _WorkspacePickerSheetState extends ConsumerState<WorkspacePickerSheet>
                         project.workspaceId,
                       );
                       return QiaoyueSettingsRow(
-                        icon: LucideIcons.folderKanban,
+                        icon: QiaoyueIcons.project,
                         title: project.name,
                         subtitle: guestPath,
                         showChevron: false,

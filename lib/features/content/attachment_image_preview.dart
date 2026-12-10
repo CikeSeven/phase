@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 import 'attachment_image_frame.dart';
 
 import 'package:flutter/physics.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_motion.dart';
 import '../../data/models/attachment.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 同一个附件可能出现在多个位置，每个缩略图持有独立的 Hero 标签。
 class AttachmentImagePreview extends StatefulWidget {
@@ -137,7 +137,7 @@ class _AttachmentImagePreviewState extends State<AttachmentImagePreview>
                         fit: BoxFit.contain,
                         cacheWidth: 900,
                         errorBuilder: (_, _, _) =>
-                            const Icon(LucideIcons.imageOff),
+                            const QiaoyueIcon(QiaoyueIcons.imageOff),
                       ),
                     ),
                   ),

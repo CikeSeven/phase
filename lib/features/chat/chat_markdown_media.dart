@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mime/mime.dart';
 import 'package:path/path.dart' as p;
 
@@ -16,6 +15,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../data/models/attachment.dart';
 import '../content/attachment_image_frame.dart';
 import 'tool_artifact_viewer.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// Markdown 媒体上下文：向正文内的图片与链接提供当前会话附件索引、工作目录及允许读取的本地根目录。
 ///
@@ -407,7 +407,7 @@ class _ImageErrorPlaceholder extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(LucideIcons.imageOff, size: 20, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.imageOff, size: 20, color: qy.ink2),
           const SizedBox(width: AppSpacing.s),
           Text(
             '图片加载失败',

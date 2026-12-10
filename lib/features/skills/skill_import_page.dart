@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
@@ -12,6 +11,7 @@ import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'skill_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 enum _SkillImportMode { paste, github, local }
 
@@ -149,7 +149,7 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
             onPressed: state.busy ? null : _saveMarkdown,
             icon: state.busy
                 ? const AppLoadingIndicator.small()
-                : const Icon(LucideIcons.check, size: 18),
+                : const QiaoyueIcon(QiaoyueIcons.confirm, size: 18),
             label: Text(widget.replaceId == null ? '保存 Skill' : '覆盖更新'),
           ),
         ),
@@ -164,7 +164,7 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
             onPressed: state.busy ? null : _installPrepared,
             icon: state.busy
                 ? const AppLoadingIndicator.small()
-                : const Icon(LucideIcons.check, size: 18),
+                : const QiaoyueIcon(QiaoyueIcons.confirm, size: 18),
             label: Text(widget.replaceId == null ? '安装' : '覆盖更新'),
           ),
         ),
@@ -252,7 +252,7 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
                 key: const ValueKey('fetch-github-skill'),
                 style: AppControlStyle.inkPrimary(context, compact: true),
                 onPressed: state.busy ? null : _fetchGitHub,
-                icon: const Icon(LucideIcons.download, size: 16),
+                icon: const QiaoyueIcon(QiaoyueIcons.download, size: 16),
                 label: const Text('拉取并预览'),
               ),
             ),
@@ -273,14 +273,14 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
               children: [
                 QiaoyueSettingsRow(
                   key: const ValueKey('pick-skill-zip'),
-                  icon: LucideIcons.folderArchive,
+                  icon: QiaoyueIcons.folderZip,
                   title: '选择 ZIP',
                   subtitle: '导入打包好的 .zip 文件',
                   onTap: state.busy ? null : () => controller.pick(true),
                 ),
                 QiaoyueSettingsRow(
                   key: const ValueKey('pick-skill-directory'),
-                  icon: LucideIcons.folderOpen,
+                  icon: QiaoyueIcons.workspace,
                   title: '选择目录',
                   subtitle: '导入包含 SKILL.md 的本地文件夹',
                   onTap: state.busy ? null : () => controller.pick(false),
@@ -329,7 +329,7 @@ class _SkillImportPageState extends ConsumerState<SkillImportPage> {
           if (state.error != null) ...[
             const SizedBox(height: 14),
             QiaoyueStatusBanner(
-              icon: LucideIcons.circleAlert,
+              icon: QiaoyueIcons.error,
               title: state.error!,
               tone: QiaoyuePillTone.warning,
             ),

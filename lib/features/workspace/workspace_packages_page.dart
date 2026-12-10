@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
@@ -17,6 +16,7 @@ import 'dependency_controller.dart';
 import 'dependency_profiles.dart';
 import 'installation_progress.dart';
 import 'workspace_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月软件包管理页（严格对应 Set-Packages.dc.html）。
 class WorkspacePackagesPage extends ConsumerStatefulWidget {
@@ -43,14 +43,14 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
       body: environment.when(
         loading: () => const Center(child: AppLoadingIndicator()),
         error: (error, _) => const AppEmptyState(
-          icon: LucideIcons.circleAlert,
+          icon: QiaoyueIcons.error,
           title: '无法读取环境状态',
           message: '读取环境配置失败，返回后重试。',
         ),
         data: (env) {
           if (!env.ready) {
             return const AppEmptyState(
-              icon: LucideIcons.box,
+              icon: QiaoyueIcons.package,
               title: 'Ubuntu 环境未就绪',
               message: '先在「环境设置」中安装并初始化 Ubuntu 运行环境。',
             );
@@ -168,7 +168,7 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
         : ('已安装', QiaoyuePillTone.ready);
 
     return QiaoyueSettingsRow(
-      icon: LucideIcons.box,
+      icon: QiaoyueIcons.package,
       title: profile.label,
       subtitle: subtitle,
       showChevron: false,
@@ -243,7 +243,7 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
         child: FilledButton.icon(
           style: AppControlStyle.inkPrimary(context, compact: true),
           onPressed: canOperate ? _repairBaseEnvironment : null,
-          icon: const Icon(LucideIcons.wrench, size: 16),
+          icon: const QiaoyueIcon(QiaoyueIcons.repair, size: 16),
           label: const Text('修复基础环境'),
         ),
       );
@@ -263,7 +263,7 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
                       .read(runtimeUpdatesControllerProvider.notifier)
                       .checkForUpdates()
                 : null,
-            icon: const Icon(LucideIcons.refreshCw, size: 15),
+            icon: const QiaoyueIcon(QiaoyueIcons.refresh, size: 15),
             label: Text(updates.checking ? '检查中…' : '检查更新'),
           ),
           if (upgradable.isNotEmpty)
@@ -272,7 +272,7 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
               onPressed: canOperate
                   ? () => _confirmCoreUpdate(upgradable, records, updates)
                   : null,
-              icon: const Icon(LucideIcons.circleArrowUp, size: 16),
+              icon: const QiaoyueIcon(QiaoyueIcons.update, size: 16),
               label: const Text('更新核心环境'),
             )
           else
@@ -281,7 +281,7 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
               onPressed: canOperate
                   ? () => _confirmCoreUpdate(const [], records, updates)
                   : null,
-              icon: const Icon(LucideIcons.circleArrowUp, size: 15),
+              icon: const QiaoyueIcon(QiaoyueIcons.update, size: 15),
               label: const Text('更新软件包'),
             ),
         ],
@@ -307,7 +307,7 @@ class _WorkspacePackagesPageState extends ConsumerState<WorkspacePackagesPage> {
       context: context,
       builder: (context) => AppDialog(
         title: hasTargeted ? '更新核心环境？' : '更新核心软件包？',
-        icon: LucideIcons.circleArrowUp,
+        icon: QiaoyueIcons.update,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -463,7 +463,7 @@ class _BundleRow extends StatelessWidget {
                     borderRadius: AppRadius.innerAll,
                   ),
                   alignment: Alignment.center,
-                  child: Icon(bundle.icon, size: 18, color: qy.ink),
+                  child: QiaoyueIcon(bundle.icon, size: 18, color: qy.ink),
                 ),
               ),
               const SizedBox(width: 12),

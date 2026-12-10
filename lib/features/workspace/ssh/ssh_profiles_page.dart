@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -17,6 +16,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/ssh_profile.dart';
 import '../../../data/repositories/ssh_profile_repository.dart';
 import 'ssh_connection_manager.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// SSH 远程主机配置列表页（`/settings/workspaces/ssh`）。
 class SshProfilesPage extends ConsumerWidget {
@@ -33,13 +33,13 @@ class SshProfilesPage extends ConsumerWidget {
         IconButton(
           tooltip: '添加 SSH 主机',
           onPressed: () => context.push('/settings/workspaces/ssh/new'),
-          icon: const Icon(LucideIcons.plus, size: 20),
+          icon: const QiaoyueIcon(QiaoyueIcons.add, size: 20),
         ),
       ],
       body: profiles.when(
         loading: () => const Center(child: AppLoadingIndicator()),
         error: (error, _) => AppEmptyState(
-          icon: LucideIcons.serverOff,
+          icon: QiaoyueIcons.serverOff,
           title: '无法读取 SSH 配置',
           message: error is Failure ? error.userMessage : '读取失败，请稍后重试',
           action: OutlinedButton(
@@ -51,14 +51,14 @@ class SshProfilesPage extends ConsumerWidget {
         data: (items) {
           if (items.isEmpty) {
             return AppEmptyState(
-              icon: LucideIcons.server,
+              icon: QiaoyueIcons.server,
               title: '尚未配置 SSH 远程主机',
               message:
                   '添加远程 Linux 服务器后，可在项目中绑定为远程工作区，并在工作台直接使用 SFTP 文件浏览与交互终端。',
               action: FilledButton.icon(
                 style: AppControlStyle.inkPrimary(context),
                 onPressed: () => context.push('/settings/workspaces/ssh/new'),
-                icon: const Icon(LucideIcons.plus, size: 17),
+                icon: const QiaoyueIcon(QiaoyueIcons.add, size: 17),
                 label: const Text('添加 SSH 主机'),
               ),
             );
@@ -76,7 +76,7 @@ class SshProfilesPage extends ConsumerWidget {
                 children: [
                   for (final profile in items)
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.server,
+                      icon: QiaoyueIcons.server,
                       title: profile.name,
                       subtitle:
                           '${profile.endpointLabel} · ${profile.normalizedRemoteRoot}',
@@ -97,7 +97,7 @@ class SshProfilesPage extends ConsumerWidget {
                             color: qy.ink2,
                             onPressed: () =>
                                 _confirmDelete(context, ref, profile),
-                            icon: const Icon(LucideIcons.trash2),
+                            icon: const QiaoyueIcon(QiaoyueIcons.delete),
                           ),
                         ],
                       ),
@@ -123,7 +123,7 @@ class SshProfilesPage extends ConsumerWidget {
       context: context,
       builder: (dialogContext) => AppDialog(
         title: '删除 ${profile.name}？',
-        icon: LucideIcons.triangleAlert,
+        icon: QiaoyueIcons.warning,
         tone: AppTone.error,
         content: const Text(
           '删除后将清除保存的 SSH 凭据与指纹；已绑定此主机的项目会自动恢复为本地工作区，远端服务器文件不受影响。',

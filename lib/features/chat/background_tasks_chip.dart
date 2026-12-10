@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
@@ -8,6 +7,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/command_task.dart';
 import '../tasks/command_task_controller.dart';
 import 'background_tasks_sheet.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 计算指定会话的活跃后台任务数量（启动中 / 运行中 / 停止中）。
 int countActiveConversationTasks(
@@ -200,8 +200,8 @@ class _BackgroundTasksChipState extends ConsumerState<BackgroundTasksChip>
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       ExcludeSemantics(
-                        child: Icon(
-                          LucideIcons.terminal,
+                        child: QiaoyueIcon(
+                          QiaoyueIcons.terminal,
                           size: 15,
                           color: activeCount > 0 ? qy.accent : qy.ink2,
                         ),

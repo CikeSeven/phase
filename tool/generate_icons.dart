@@ -194,8 +194,9 @@ String _layer(Map<String, dynamic> layer, String label, int duration) {
   final args = <String>[];
   for (final part in const ['stroke', 'knot', 'fill']) {
     final source = layer[part] as String?;
-    if (source != null)
+    if (source != null) {
       args.add('$part: ${_list(_compile(source, '$label.$part'))}');
+    }
   }
   if (layer['base'] == true) args.add('base: true');
   final pivot = layer['pivot'] as List?;
@@ -205,15 +206,17 @@ String _layer(Map<String, dynamic> layer, String label, int duration) {
       ..add('pivotY: ${_num((pivot[1] as num).toDouble())}');
   }
   final strokeWidth = layer['strokeWidth'] as num?;
-  if (strokeWidth != null)
+  if (strokeWidth != null) {
     args.add('strokeWidth: ${_num(strokeWidth.toDouble())}');
+  }
   if (layer['accent'] == true) args.add('accent: true');
   final tracks = (layer['tracks'] as Map<String, dynamic>?) ?? const {};
   if (tracks.isNotEmpty) {
     final rendered = <String>[];
     for (final entry in tracks.entries) {
-      if (!_properties.contains(entry.key))
+      if (!_properties.contains(entry.key)) {
         _errors.add('$label 属性无效：${entry.key}');
+      }
       rendered.add(
         'QiaoyueTrack(QiaoyueTrackProperty.${entry.key}, '
         '[${_keys(entry.value as List, '$label.${entry.key}', duration)}])',

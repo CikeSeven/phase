@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_radius.dart';
@@ -20,6 +19,7 @@ import '../../data/models/reasoning_effort.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../chat/chat_model_selection.dart';
 import 'model_routing_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 按任务用途的模型路由设置页（摘要与标题、子代理及子代理默认轮次上限）。
 ///
@@ -151,12 +151,16 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
               for (final preset in _maxTurnPresets)
                 QiaoyueSettingsRow(
                   key: ValueKey('subagent-max-turns-${preset.value}'),
-                  icon: LucideIcons.repeat,
+                  icon: QiaoyueIcons.repeat,
                   title: preset.label,
                   subtitle: preset.hint,
                   showChevron: false,
                   trailing: current == preset.value
-                      ? Icon(LucideIcons.check, size: 18, color: qy.accent)
+                      ? QiaoyueIcon(
+                          QiaoyueIcons.confirm,
+                          size: 18,
+                          color: qy.accent,
+                        )
                       : null,
                   onTap: () => Navigator.of(sheetContext).pop(preset.value),
                 ),
@@ -195,7 +199,7 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
           const SizedBox(height: 8),
           _RoleRoutingCard(
             role: ModelRoutingRole.summaryAndTitle,
-            icon: LucideIcons.sparkles,
+            icon: QiaoyueIcons.summarize,
             resolved: summaryResolved,
             saving: _saving,
             onPickModel: () => unawaited(
@@ -222,7 +226,7 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
           const SizedBox(height: 8),
           _RoleRoutingCard(
             role: ModelRoutingRole.subagent,
-            icon: LucideIcons.gitBranch,
+            icon: QiaoyueIcons.subagent,
             resolved: subagentResolved,
             saving: _saving,
             showToolCapabilityWarning: true,
@@ -235,7 +239,7 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
             extraRows: [
               QiaoyueSettingsRow(
                 key: const ValueKey('routing-subagent-max-turns'),
-                icon: LucideIcons.repeat,
+                icon: QiaoyueIcons.repeat,
                 title: '轮次安全阀',
                 trailingText: routing.subagentDefaultMaxTurns == 0
                     ? '不限'
@@ -275,7 +279,7 @@ class _RoleRoutingCard extends StatelessWidget {
   });
 
   final ModelRoutingRole role;
-  final IconData icon;
+  final QiaoyueIconData icon;
   final ResolvedModelRole resolved;
   final bool saving;
   final VoidCallback onPickModel;
@@ -384,8 +388,8 @@ class _RoleRoutingCard extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(top: 1),
-                          child: Icon(
-                            LucideIcons.triangleAlert,
+                          child: QiaoyueIcon(
+                            QiaoyueIcons.warning,
                             size: 14,
                             color: qy.err,
                           ),
@@ -424,8 +428,8 @@ class _RoleRoutingCard extends StatelessWidget {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(top: 1),
-                    child: Icon(
-                      LucideIcons.circleAlert,
+                    child: QiaoyueIcon(
+                      QiaoyueIcons.error,
                       size: 14,
                       color: qy.err,
                     ),
@@ -448,7 +452,7 @@ class _RoleRoutingCard extends StatelessWidget {
         if (showReasoningRow)
           QiaoyueSettingsRow(
             key: ValueKey('routing-effort-${role.name}'),
-            icon: LucideIcons.brain,
+            icon: QiaoyueIcons.reasoning,
             title: '思考强度',
             subtitle: '按目标模型能力单独配置',
             trailingText: binding.reasoningEffort.label,
@@ -553,12 +557,16 @@ class _ModelRolePickerSheet extends StatelessWidget {
             children: [
               QiaoyueSettingsRow(
                 key: const ValueKey('routing-pick-follow-main'),
-                icon: LucideIcons.rotateCcw,
+                icon: QiaoyueIcons.link,
                 title: '跟随主对话模型',
                 subtitle: '自动使用当前对话所选模型',
                 showChevron: false,
                 trailing: current == null
-                    ? Icon(LucideIcons.check, size: 18, color: qy.accent)
+                    ? QiaoyueIcon(
+                        QiaoyueIcons.confirm,
+                        size: 18,
+                        color: qy.accent,
+                      )
                     : null,
                 onTap: () =>
                     Navigator.of(context)
@@ -672,7 +680,7 @@ class _ModelOptionRow extends StatelessWidget {
               ),
               if (selected) ...[
                 const SizedBox(width: 8),
-                Icon(LucideIcons.check, size: 18, color: qy.accent),
+                QiaoyueIcon(QiaoyueIcons.confirm, size: 18, color: qy.accent),
               ],
             ],
           ),
@@ -700,11 +708,15 @@ class _ReasoningEffortSheet extends StatelessWidget {
           for (final effort in ReasoningEffort.values)
             QiaoyueSettingsRow(
               key: ValueKey('routing-effort-option-${effort.name}'),
-              icon: LucideIcons.brain,
+              icon: QiaoyueIcons.reasoning,
               title: effort.label,
               showChevron: false,
               trailing: current == effort
-                  ? Icon(LucideIcons.check, size: 18, color: qy.accent)
+                  ? QiaoyueIcon(
+                      QiaoyueIcons.confirm,
+                      size: 18,
+                      color: qy.accent,
+                    )
                   : null,
               onTap: () => Navigator.of(context).pop(effort),
             ),

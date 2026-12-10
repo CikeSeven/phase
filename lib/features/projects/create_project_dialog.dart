@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_control_style.dart';
@@ -9,6 +8,7 @@ import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/project.dart';
 import '../../data/repositories/project_repository.dart';
+import '../../core/widgets/icons/icons.dart';
 
 Future<Project?> showCreateProjectDialog(BuildContext context) =>
     showAppDialog<Project>(
@@ -66,7 +66,7 @@ class _CreateProjectDialogState extends ConsumerState<_CreateProjectDialog> {
     child: AppDialog(
       title: '新建项目',
       description: '为任务或代码库创建专属工作区，统一管理会话、代码与资料。',
-      icon: LucideIcons.folderPlus,
+      icon: QiaoyueIcons.folderPlus,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -101,7 +101,7 @@ class _CreateProjectDialogState extends ConsumerState<_CreateProjectDialog> {
           onPressed: _saving ? null : _create,
           icon: _saving
               ? const AppLoadingIndicator.small()
-              : const Icon(LucideIcons.plus, size: 16),
+              : const QiaoyueIcon(QiaoyueIcons.add, size: 16),
           label: Text(_saving ? '创建中…' : '创建'),
         ),
       ],

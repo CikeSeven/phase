@@ -6,6 +6,7 @@ import '../theme/app_spacing.dart';
 import '../theme/qiaoyue_colors.dart';
 import 'app_icon_badge.dart';
 import 'qiaoyue_primitives.dart';
+import 'icons/icons.dart';
 
 /// 巧月空状态：自带纵向滚动、Serif 22/30 标题与可选丝线图形或图标。
 class AppEmptyState extends StatelessWidget {
@@ -19,7 +20,7 @@ class AppEmptyState extends StatelessWidget {
     this.showThreadArtwork = false,
   });
 
-  final IconData? icon;
+  final QiaoyueIconData? icon;
   final String title;
   final String message;
   final Widget? action;

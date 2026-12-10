@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/chat_message.dart';
@@ -8,6 +7,9 @@ import 'package:phase/data/models/message_part.dart';
 import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/chat/thinking_panel.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 List<ChatMessage> _history({int count = 36, String prefix = 'a'}) {
   return List.generate(
@@ -577,7 +579,7 @@ void main() {
           find.descendant(of: button, matching: find.byType(Text)),
           findsNothing,
         );
-        expect(find.byIcon(LucideIcons.arrowDown), findsOneWidget);
+        expect(find.byQiaoyueIcon(QiaoyueIcons.toBottom), findsOneWidget);
         expect(tester.getSize(button), const Size.square(48));
         final viewport = tester.getRect(transcript);
         final bounds = tester.getRect(button);

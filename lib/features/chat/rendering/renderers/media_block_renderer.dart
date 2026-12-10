@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../chat_markdown_media.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// Renders standalone media blocks (`Image`, `Audio`, `Video`, `File`) connected
 /// to [ChatMarkdownMediaScope].
@@ -20,10 +20,10 @@ class MediaBlockRenderer implements BlockRenderer {
     }
     final qy = ctx.colors;
     final icon = switch (payload.kind) {
-      MediaKindIR.audio => LucideIcons.fileAudio,
-      MediaKindIR.video => LucideIcons.fileVideo,
-      MediaKindIR.file => LucideIcons.fileText,
-      MediaKindIR.image => LucideIcons.image,
+      MediaKindIR.audio => QiaoyueIcons.fileAudio,
+      MediaKindIR.video => QiaoyueIcons.fileVideo,
+      MediaKindIR.file => QiaoyueIcons.fileText,
+      MediaKindIR.image => QiaoyueIcons.image,
     };
     final label = payload.alt.isNotEmpty
         ? payload.alt
@@ -39,7 +39,7 @@ class MediaBlockRenderer implements BlockRenderer {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
-            Icon(icon, size: 18, color: qy.ink2),
+            QiaoyueIcon(icon, size: 18, color: qy.ink2),
             const SizedBox(width: AppSpacing.s),
             Expanded(
               child: ChatMarkdownLink(

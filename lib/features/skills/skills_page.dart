@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -17,6 +16,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/repositories/skill_repository.dart';
 import 'skill_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月 Skills 列表页：展示已安装 Skills、支持磁盘同步及多来源导入入口。
 class SkillsPage extends ConsumerStatefulWidget {
@@ -62,11 +62,11 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
         onPressed: _syncing ? null : _syncFromDisk,
         icon: _syncing
             ? const AppLoadingIndicator.small()
-            : const Icon(LucideIcons.refreshCw),
+            : const QiaoyueIcon(QiaoyueIcons.refresh),
       ),
       IconButton(
         tooltip: '新建或导入 Skill',
-        icon: const Icon(LucideIcons.plus),
+        icon: const QiaoyueIcon(QiaoyueIcons.add),
         onPressed: () => context.push('/settings/extensions/skills/import'),
       ),
     ],
@@ -86,13 +86,13 @@ class _SkillsList extends ConsumerWidget {
           skipLoadingOnReload: true,
           loading: () => const AppListSkeleton(label: '正在读取 Skills'),
           error: (error, _) => AppEmptyState(
-            icon: LucideIcons.circleAlert,
+            icon: QiaoyueIcons.error,
             title: '无法读取 Skills',
             message: error is Failure ? error.userMessage : '读取失败。',
             action: FilledButton.icon(
               style: AppControlStyle.inkPrimary(context, compact: true),
               onPressed: () => ref.invalidate(skillInstallationsProvider),
-              icon: const Icon(LucideIcons.rotateCw, size: 16),
+              icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
               label: const Text('重试'),
             ),
           ),
@@ -104,7 +104,7 @@ class _SkillsList extends ConsumerWidget {
                     style: AppControlStyle.inkPrimary(context),
                     onPressed: () =>
                         context.push('/settings/extensions/skills/import'),
-                    icon: const Icon(LucideIcons.plus, size: 18),
+                    icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
                     label: const Text('新建 / 导入 Skill'),
                   ),
                 )
@@ -116,7 +116,7 @@ class _SkillsList extends ConsumerWidget {
                       children: [
                         for (final entry in entries)
                           QiaoyueSettingsRow(
-                            icon: LucideIcons.bookOpen,
+                            icon: QiaoyueIcons.skill,
                             title: entry.snapshot.name,
                             subtitle: [
                               if (entry.snapshot.builtin) '内置',
@@ -161,28 +161,28 @@ class _SkillsList extends ConsumerWidget {
                     QiaoyueGroupedCard(
                       children: [
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.filePenLine,
+                          icon: QiaoyueIcons.fileWrite,
                           title: '新建 / 粘贴 Markdown',
                           onTap: () => context.push(
                             '/settings/extensions/skills/import?mode=paste',
                           ),
                         ),
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.globe,
+                          icon: QiaoyueIcons.globe,
                           title: '从 GitHub 导入',
                           onTap: () => context.push(
                             '/settings/extensions/skills/import?mode=github',
                           ),
                         ),
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.folder,
+                          icon: QiaoyueIcons.folder,
                           title: '从文件夹导入',
                           onTap: () => context.push(
                             '/settings/extensions/skills/import?mode=local',
                           ),
                         ),
                         QiaoyueSettingsRow(
-                          icon: LucideIcons.fileArchive,
+                          icon: QiaoyueIcons.fileArchive,
                           title: '从 ZIP 导入',
                           onTap: () => context.push(
                             '/settings/extensions/skills/import?mode=local',

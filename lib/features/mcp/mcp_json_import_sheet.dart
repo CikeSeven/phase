@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -20,6 +19,7 @@ import '../chat/active_conversation.dart';
 import '../chat/chat_providers.dart';
 import 'mcp_config_import.dart';
 import 'mcp_management_service.dart';
+import '../../core/widgets/icons/icons.dart';
 
 const _mcpJsonHint = '''{
   "mcpServers": {
@@ -161,7 +161,7 @@ class _McpJsonImportSheetState extends ConsumerState<McpJsonImportSheet> {
               onPressed: _submitting || _preview.isEmpty ? null : _import,
               icon: _submitting
                   ? const AppLoadingIndicator.small()
-                  : const Icon(LucideIcons.download, size: 17),
+                  : const QiaoyueIcon(QiaoyueIcons.importIn, size: 17),
               label: Text(
                 _preview.isEmpty ? '导入' : '导入 ${_preview.length} 个服务',
               ),
@@ -180,8 +180,8 @@ class _McpJsonImportSheetState extends ConsumerState<McpJsonImportSheet> {
               TextButton.icon(
                 key: const ValueKey('mcp-json-paste'),
                 onPressed: _submitting ? null : _pasteClipboard,
-                icon: Icon(
-                  LucideIcons.clipboardPaste,
+                icon: QiaoyueIcon(
+                  QiaoyueIcons.paste,
                   size: 14,
                   color: qy.accent,
                 ),
@@ -210,7 +210,7 @@ class _McpJsonImportSheetState extends ConsumerState<McpJsonImportSheet> {
           if (_submitError != null) ...[
             const SizedBox(height: AppSpacing.s),
             QiaoyueStatusBanner(
-              icon: LucideIcons.circleAlert,
+              icon: QiaoyueIcons.error,
               title: _submitError!,
               tone: QiaoyuePillTone.warning,
             ),
@@ -220,7 +220,7 @@ class _McpJsonImportSheetState extends ConsumerState<McpJsonImportSheet> {
             QiaoyueGroupedCard(
               children: [
                 QiaoyueSettingsRow(
-                  icon: LucideIcons.sparkles,
+                  icon: QiaoyueIcons.assistant,
                   title: '同步启用到「${assistant.name}」',
                   subtitle: '导入后自动绑定到当前助手',
                   showChevron: false,

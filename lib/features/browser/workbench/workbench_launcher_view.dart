@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'workbench_placeholder_tabs.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 工作台默认五入口内容区：浏览器、文件管理、终端、虚拟屏、侧问。
 ///
@@ -76,21 +76,21 @@ class WorkbenchLauncherBody extends StatelessWidget {
               children: [
                 QiaoyueSettingsRow(
                   key: const ValueKey('workbench-launcher-browser'),
-                  icon: LucideIcons.globe,
+                  icon: QiaoyueIcons.browser,
                   title: '浏览器',
                   subtitle: browserSubtitle,
                   onTap: onOpenBrowser,
                 ),
                 QiaoyueSettingsRow(
                   key: const ValueKey('workbench-launcher-files'),
-                  icon: LucideIcons.folder,
+                  icon: QiaoyueIcons.folder,
                   title: '文件管理',
                   subtitle: '浏览、导入与预览当前会话工作区文件',
                   onTap: onOpenFiles,
                 ),
                 QiaoyueSettingsRow(
                   key: const ValueKey('workbench-launcher-terminal'),
-                  icon: LucideIcons.terminal,
+                  icon: QiaoyueIcons.terminal,
                   title: '终端',
                   subtitle: '在当前工作区启动本地 Ubuntu 或远端 SSH 交互终端',
                   onTap: onOpenTerminal,
@@ -98,14 +98,14 @@ class WorkbenchLauncherBody extends StatelessWidget {
                 if (onOpenVirtualDisplay != null)
                   QiaoyueSettingsRow(
                     key: const ValueKey('workbench-launcher-virtual-display'),
-                    icon: LucideIcons.smartphone,
+                    icon: QiaoyueIcons.virtualDisplay,
                     title: '虚拟屏',
                     subtitle: virtualDisplaySubtitle,
                     onTap: onOpenVirtualDisplay!,
                   ),
                 QiaoyueSettingsRow(
                   key: const ValueKey('workbench-launcher-sideask'),
-                  icon: LucideIcons.messageCircleQuestionMark,
+                  icon: QiaoyueIcons.sideAsk,
                   title: '侧问',
                   subtitle: '另起独立追问，不打断也不写入主对话',
                   onTap: onOpenSideAsk,

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -17,6 +16,7 @@ import '../../../data/repositories/agent_run_repository.dart';
 import '../chat/chat_controller.dart';
 import 'resolved_tool_card.dart';
 import 'run_recovery_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 class RunRecoveryPage extends ConsumerStatefulWidget {
   const RunRecoveryPage({super.key});
@@ -90,7 +90,7 @@ class _RunRecoveryPageState extends ConsumerState<RunRecoveryPage> {
       body: entries.when(
         loading: () => const Center(child: AppLoadingIndicator()),
         error: (error, _) => AppEmptyState(
-          icon: LucideIcons.circleAlert,
+          icon: QiaoyueIcons.error,
           title: '无法读取中断任务',
           message: error is Failure ? error.userMessage : '暂不继续执行动作，可重试读取。',
           action: FilledButton.icon(
@@ -101,7 +101,7 @@ class _RunRecoveryPageState extends ConsumerState<RunRecoveryPage> {
                   .refresh()
                   .catchError((Object _) {}),
             ),
-            icon: const Icon(LucideIcons.rotateCw, size: 16),
+            icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
             label: const Text('重试'),
           ),
         ),

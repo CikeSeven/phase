@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -15,6 +14,7 @@ import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
 import 'chart_painters.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 enum _ChartViewMode { visual, table, source }
 
@@ -147,7 +147,7 @@ class _ChartCardState extends State<_ChartCard> {
                   padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
                   child: Row(
                     children: [
-                      Icon(LucideIcons.chartColumn, size: 15, color: qy.ink2),
+                      QiaoyueIcon(QiaoyueIcons.chart, size: 15, color: qy.ink2),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -178,8 +178,8 @@ class _ChartCardState extends State<_ChartCard> {
                                 ? _ChartViewMode.visual
                                 : _ChartViewMode.table;
                           }),
-                          icon: Icon(
-                            LucideIcons.table2,
+                          icon: QiaoyueIcon(
+                            QiaoyueIcons.table,
                             size: 15,
                             color: _mode == _ChartViewMode.table
                                 ? qy.accent
@@ -200,8 +200,8 @@ class _ChartCardState extends State<_ChartCard> {
                                 ? _ChartViewMode.visual
                                 : _ChartViewMode.source;
                           }),
-                          icon: Icon(
-                            LucideIcons.codeXml,
+                          icon: QiaoyueIcon(
+                            QiaoyueIcons.code,
                             size: 15,
                             color: _mode == _ChartViewMode.source
                                 ? qy.accent
@@ -217,8 +217,8 @@ class _ChartCardState extends State<_ChartCard> {
                           padding: EdgeInsets.zero,
                         ),
                         onPressed: _copySource,
-                        icon: Icon(
-                          _copied ? LucideIcons.check : LucideIcons.copy,
+                        icon: QiaoyueIcon(
+                          _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
                           size: 15,
                           color: _copied ? qy.ready : qy.ink2,
                         ),
@@ -441,7 +441,7 @@ class _ChartCardState extends State<_ChartCard> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                Icon(LucideIcons.circleAlert, size: 14, color: qy.err),
+                QiaoyueIcon(QiaoyueIcons.error, size: 14, color: qy.err),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(

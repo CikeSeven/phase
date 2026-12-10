@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 工作台各标签页共用的收起工作台图标按钮。
 class WorkbenchCollapseIconButton extends StatelessWidget {
@@ -24,7 +24,11 @@ class WorkbenchCollapseIconButton extends StatelessWidget {
             width: 40,
             height: 44,
             child: Center(
-              child: Icon(LucideIcons.panelRightClose, size: 20, color: qy.ink),
+              child: QiaoyueIcon(
+                QiaoyueIcons.workbenchClose,
+                size: 20,
+                color: qy.ink,
+              ),
             ),
           ),
         ),

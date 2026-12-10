@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_radius.dart';
@@ -9,6 +8,7 @@ import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../data/models/attachment.dart';
 import 'content_file_saver.dart';
+import '../../core/widgets/icons/icons.dart';
 
 Future<void> copyContentText(BuildContext context, String text) async {
   String result;
@@ -86,7 +86,7 @@ class ContentToolbox extends StatelessWidget {
             tooltip: '复制文本',
             style: buttonStyle,
             onPressed: () => copyContentText(context, content),
-            icon: const Icon(LucideIcons.copy, size: iconSize),
+            icon: const QiaoyueIcon(QiaoyueIcons.copy, size: iconSize),
           ),
         if (attachment case final file?) _SaveButton(attachment: file),
         if (onFork != null)
@@ -101,7 +101,7 @@ class ContentToolbox extends StatelessWidget {
             onPressed: forkBusy ? null : onFork,
             icon: forkBusy
                 ? const AppLoadingIndicator.small(semanticsLabel: '正在分叉会话')
-                : const Icon(LucideIcons.gitFork, size: iconSize),
+                : const QiaoyueIcon(QiaoyueIcons.fork, size: iconSize),
           ),
         if (onRegenerate != null)
           IconButton(
@@ -109,7 +109,7 @@ class ContentToolbox extends StatelessWidget {
             tooltip: '重新生成',
             style: buttonStyle,
             onPressed: onRegenerate,
-            icon: const Icon(LucideIcons.rotateCw, size: iconSize),
+            icon: const QiaoyueIcon(QiaoyueIcons.regenerate, size: iconSize),
           ),
         if (trailing case final tail?)
           Padding(
@@ -159,7 +159,10 @@ class _SaveButtonState extends State<_SaveButton> {
       onPressed: _saving ? null : _save,
       icon: _saving
           ? const AppLoadingIndicator.small(semanticsLabel: '正在保存')
-          : const Icon(LucideIcons.download, size: ContentToolbox.iconSize),
+          : const QiaoyueIcon(
+              QiaoyueIcons.exportOut,
+              size: ContentToolbox.iconSize,
+            ),
     );
   }
 }

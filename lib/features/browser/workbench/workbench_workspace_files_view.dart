@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../workspace/workspace_files_browser.dart';
 import 'workbench_placeholder_tabs.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 右侧工作台「文件」标签页：承载当前会话 / 项目 / 自定义目录的工作区文件管理。
 ///
@@ -64,8 +64,8 @@ class WorkbenchWorkspaceFilesView extends StatelessWidget {
                       IconButton(
                         tooltip: '上一级',
                         onPressed: info.onGoUp,
-                        icon: Icon(
-                          LucideIcons.arrowLeft,
+                        icon: QiaoyueIcon(
+                          QiaoyueIcons.back,
                           size: 19,
                           color: qy.ink,
                         ),
@@ -103,14 +103,18 @@ class WorkbenchWorkspaceFilesView extends StatelessWidget {
                     IconButton(
                       tooltip: '刷新',
                       onPressed: info.onRefresh,
-                      icon: Icon(LucideIcons.rotateCw, size: 19, color: qy.ink),
+                      icon: QiaoyueIcon(
+                        QiaoyueIcons.refresh,
+                        size: 19,
+                        color: qy.ink,
+                      ),
                     ),
                     if (info.canImport)
                       IconButton(
                         tooltip: '导入文件',
                         onPressed: info.isBusy ? null : info.onImport,
-                        icon: Icon(
-                          LucideIcons.fileUp,
+                        icon: QiaoyueIcon(
+                          QiaoyueIcons.fileImport,
                           size: 19,
                           color: info.isBusy ? qy.disFg : qy.ink,
                         ),

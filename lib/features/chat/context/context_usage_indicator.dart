@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
@@ -22,6 +21,7 @@ import '../usage/usage_panel.dart';
 import 'context_builder.dart';
 import 'context_meter.dart';
 import 'context_preview.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 巧月 16×16 上下文容量圆环（`ringTrack` 轨道 + `ink` 弧线，超限呈赭色）。
 ///
@@ -422,8 +422,8 @@ class _ContextUsageDetails extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: 2),
-                      Icon(
-                        LucideIcons.chevronRight,
+                      QiaoyueIcon(
+                        QiaoyueIcons.chevronRight,
                         size: 13,
                         color: qy.accent,
                       ),

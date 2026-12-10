@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_control_style.dart';
@@ -13,6 +12,7 @@ import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/tool_call_record.dart';
 import 'command_api.g.dart';
 import 'command_channel_driver.dart';
+import '../../core/widgets/icons/icons.dart';
 
 class RootCommandDialog extends StatefulWidget {
   const RootCommandDialog({
@@ -125,7 +125,7 @@ class _RootCommandDialogState extends State<RootCommandDialog> {
       child: AppDialog(
         title: '手动执行命令',
         description: '当前通道：$_channelLabel',
-        icon: LucideIcons.terminal,
+        icon: QiaoyueIcons.commandBox,
         tone: isRoot ? AppTone.error : AppTone.primary,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

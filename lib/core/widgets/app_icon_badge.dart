@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_radius.dart';
 import '../theme/brand_colors.dart';
 import '../theme/qiaoyue_colors.dart';
+import 'icons/icons.dart';
 
 /// 语义色调：常规（轨道/墨）、就绪（苔）、强调（茜）、提示/危险（赭）。
 enum AppTone { primary, teal, lavender, gold, error }
@@ -18,7 +19,7 @@ class AppIconBadge extends StatelessWidget {
   }) : assert(size > 0),
        assert(iconSize > 0);
 
-  final IconData icon;
+  final QiaoyueIconData icon;
   final AppTone tone;
   final double size;
   final double iconSize;
@@ -35,7 +36,7 @@ class AppIconBadge extends StatelessWidget {
           borderRadius: AppRadius.innerAll,
         ),
         alignment: Alignment.center,
-        child: Icon(icon, size: iconSize, color: colors.onContainer),
+        child: QiaoyueIcon(icon, size: iconSize, color: colors.onContainer),
       ),
     );
   }

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
@@ -29,6 +28,10 @@ import '../../support/fake_channel_driver.dart';
 import '../../support/fake_command_channel_driver.dart';
 import '../../support/fake_secure_storage.dart';
 
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
+
 void main() {
   testWidgets('设置首页采用巧月六组分组卡片，可进入外观页切换并持久化主题', (tester) async {
     final host = await _pumpSettings(tester);
@@ -45,7 +48,7 @@ void main() {
     expect(find.text('外观'), findsOneWidget);
     expect(find.text('跟随系统'), findsOneWidget);
     expect(find.text('1.0.0 预览版'), findsOneWidget);
-    expect(find.byIcon(LucideIcons.chevronRight), findsWidgets);
+    expect(find.byQiaoyueIcon(QiaoyueIcons.chevronRight), findsWidgets);
 
     await _tapVisible(tester, find.text('外观'));
     expect(find.byType(SettingsAppearancePage), findsOneWidget);

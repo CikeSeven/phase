@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/theme/app_control_style.dart';
@@ -14,6 +13,7 @@ import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/web_search_settings.dart';
 import 'web_search_controller.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月网页搜索设置页（严格对应 Set-Web-Search.dc.html）：
 /// 左侧圆圈单选默认服务 + 右侧箭头编辑服务 + 步进器调节返回来源数 + 添加搜索服务按钮。
@@ -33,13 +33,13 @@ class WebSearchPage extends ConsumerWidget {
         error: (error, _) => AppScaffold(
           title: '网页搜索',
           body: AppEmptyState(
-            icon: LucideIcons.circleAlert,
+            icon: QiaoyueIcons.error,
             title: '无法读取配置',
             message: error is Failure ? error.userMessage : '搜索配置读取失败',
             action: FilledButton.icon(
               style: AppControlStyle.inkPrimary(context, compact: true),
               onPressed: () => ref.invalidate(webSearchControllerProvider),
-              icon: const Icon(LucideIcons.rotateCw, size: 16),
+              icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
               label: const Text('重试'),
             ),
           ),
@@ -252,7 +252,7 @@ class _WebSearchSettingsViewState
           if (_error != null) ...[
             const SizedBox(height: 12),
             QiaoyueStatusBanner(
-              icon: LucideIcons.circleAlert,
+              icon: QiaoyueIcons.error,
               title: _error!,
               tone: QiaoyuePillTone.warning,
             ),
@@ -265,7 +265,7 @@ class _WebSearchSettingsViewState
               onPressed: state.busy
                   ? null
                   : () => context.push('/settings/web-search/new'),
-              icon: const Icon(LucideIcons.plus, size: 17),
+              icon: const QiaoyueIcon(QiaoyueIcons.add, size: 17),
               label: const Text('添加搜索服务'),
             ),
           ),
@@ -364,7 +364,11 @@ class _WebSearchProfileRow extends StatelessWidget {
           IconButton(
             tooltip: '编辑 ${profile.name}',
             onPressed: busy ? null : onEdit,
-            icon: Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
+            icon: QiaoyueIcon(
+              QiaoyueIcons.chevronRight,
+              size: 18,
+              color: qy.ink2,
+            ),
           ),
         ],
       ),

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
@@ -14,6 +13,7 @@ import 'attachment_chips.dart';
 import 'branch_switcher.dart';
 import 'chat_selection_area.dart';
 import 'message_branch_tree.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月用户消息气泡：
 /// - 输入：用户消息、解析后的附件、错误态、入场动画开关、同级分支元信息及左侧操作栏受控状态。
@@ -407,8 +407,8 @@ class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
               tooltip: '编辑消息',
               style: buttonStyle,
               onPressed: widget.onEdit,
-              icon: const Icon(
-                LucideIcons.pencil,
+              icon: const QiaoyueIcon(
+                QiaoyueIcons.edit,
                 size: ContentToolbox.iconSize,
               ),
             ),
@@ -418,7 +418,10 @@ class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
               tooltip: '复制文本',
               style: buttonStyle,
               onPressed: widget.onCopy,
-              icon: const Icon(LucideIcons.copy, size: ContentToolbox.iconSize),
+              icon: const QiaoyueIcon(
+                QiaoyueIcons.copy,
+                size: ContentToolbox.iconSize,
+              ),
             ),
         ],
       ),

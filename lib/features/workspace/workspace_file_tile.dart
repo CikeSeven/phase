@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -9,6 +8,7 @@ import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_menu_anchor.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../projects/project_path_display.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 文件与目录项组件（巧月扁平宣纸卡片与操作菜单）。
 class WorkspaceFileTile extends StatefulWidget {
@@ -36,7 +36,7 @@ class WorkspaceFileTile extends StatefulWidget {
   final VoidCallback? onPreview;
   final bool isBusy;
   final String? customSubtitle;
-  final IconData? customIcon;
+  final QiaoyueIconData? customIcon;
   final AppTone? customTone;
 
   @override
@@ -75,7 +75,7 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
     final icon =
         widget.customIcon ??
         (isDir
-            ? LucideIcons.folder
+            ? QiaoyueIcons.folder
             : projectFileIcon(widget.name, isDirectory: false));
 
     final subtitleText =
@@ -111,7 +111,7 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                       borderRadius: AppRadius.innerAll,
                     ),
                     alignment: Alignment.center,
-                    child: Icon(icon, size: 18, color: qy.ink),
+                    child: QiaoyueIcon(icon, size: 18, color: qy.ink),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -147,15 +147,19 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                 ),
                 if (isDir) ...[
                   const SizedBox(width: 6),
-                  Icon(LucideIcons.chevronRight, size: 18, color: qy.ink2),
+                  QiaoyueIcon(
+                    QiaoyueIcons.chevronRight,
+                    size: 18,
+                    color: qy.ink2,
+                  ),
                 ] else ...[
                   if (widget.onExport != null)
                     IconButton(
                       tooltip: '导出文件',
                       visualDensity: VisualDensity.compact,
                       onPressed: widget.isBusy ? null : widget.onExport,
-                      icon: Icon(
-                        LucideIcons.fileDown,
+                      icon: QiaoyueIcon(
+                        QiaoyueIcons.fileExport,
                         size: 17,
                         color: qy.ink2,
                       ),
@@ -182,8 +186,8 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                     menuChildren: [
                       if (widget.onPreview != null)
                         AppMenuItemButton(
-                          leadingIcon: Icon(
-                            LucideIcons.eye,
+                          leadingIcon: QiaoyueIcon(
+                            QiaoyueIcons.preview,
                             size: 17,
                             color: qy.ink,
                           ),
@@ -192,8 +196,8 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                         ),
                       if (widget.onExport != null)
                         AppMenuItemButton(
-                          leadingIcon: Icon(
-                            LucideIcons.fileDown,
+                          leadingIcon: QiaoyueIcon(
+                            QiaoyueIcons.fileExport,
                             size: 17,
                             color: qy.ink,
                           ),
@@ -201,8 +205,8 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                           child: const Text('导出文件'),
                         ),
                       AppMenuItemButton(
-                        leadingIcon: Icon(
-                          LucideIcons.copy,
+                        leadingIcon: QiaoyueIcon(
+                          QiaoyueIcons.copy,
                           size: 17,
                           color: qy.ink,
                         ),
@@ -210,8 +214,8 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                         child: const Text('复制相对路径'),
                       ),
                       AppMenuItemButton(
-                        leadingIcon: Icon(
-                          LucideIcons.copy,
+                        leadingIcon: QiaoyueIcon(
+                          QiaoyueIcons.copy,
                           size: 17,
                           color: qy.ink,
                         ),
@@ -232,8 +236,8 @@ class _WorkspaceFileTileState extends State<WorkspaceFileTile> {
                                 controller.open();
                               }
                             },
-                      icon: Icon(
-                        LucideIcons.ellipsisVertical,
+                      icon: QiaoyueIcon(
+                        QiaoyueIcons.moreVertical,
                         size: 17,
                         color: qy.ink2,
                       ),

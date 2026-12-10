@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../../core/theme/qiaoyue_colors.dart';
@@ -16,6 +15,7 @@ import '../block_ir.dart';
 import '../mermaid_asset_loader.dart';
 import '../mermaid_render_engine.dart';
 import '../sandbox_webview_pool.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 String _hexColor(Color c) =>
     '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
@@ -499,14 +499,14 @@ class _MermaidFullscreenPageState extends State<_MermaidFullscreenPage> {
         IconButton(
           tooltip: '重置视图',
           onPressed: _resetView,
-          icon: Icon(LucideIcons.rotateCcw, size: 18, color: qy.ink2),
+          icon: QiaoyueIcon(QiaoyueIcons.resetView, size: 18, color: qy.ink2),
         ),
         Builder(
           builder: (panelContext) => IconButton(
             tooltip: _copied ? '已复制源码' : '复制源码',
             onPressed: () => _copy(panelContext),
-            icon: Icon(
-              _copied ? LucideIcons.check : LucideIcons.copy,
+            icon: QiaoyueIcon(
+              _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
               size: 18,
               color: _copied ? qy.ready : qy.ink2,
             ),
@@ -602,7 +602,7 @@ class _MermaidFullscreenPageState extends State<_MermaidFullscreenPage> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               children: [
-                Icon(LucideIcons.circleAlert, size: 15, color: qy.err),
+                QiaoyueIcon(QiaoyueIcons.error, size: 15, color: qy.err),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(

@@ -4,6 +4,7 @@ import '../theme/app_motion.dart';
 import '../theme/app_radius.dart';
 import '../theme/qiaoyue_colors.dart';
 import 'qiaoyue_motion.dart';
+import 'icons/icons.dart';
 
 /// 巧月选择片：高 36dp、圆角 10；选中呈 `track` 底 + `1dp ink` 描边 + 回弹勾选图标。
 class AppChoiceChip extends StatelessWidget {
@@ -19,7 +20,7 @@ class AppChoiceChip extends StatelessWidget {
   final String label;
   final bool selected;
   final ValueChanged<bool>? onSelected;
-  final IconData? icon;
+  final QiaoyueIconData? icon;
   final String? tooltip;
 
   @override
@@ -63,7 +64,9 @@ class AppChoiceChip extends StatelessWidget {
                       QiaoyueBounceCheck(selected: true, size: 15, color: fg),
                       const SizedBox(width: 4),
                     ] else if (icon != null) ...[
-                      ExcludeSemantics(child: Icon(icon, size: 15, color: fg)),
+                      ExcludeSemantics(
+                        child: QiaoyueIcon(icon, size: 15, color: fg),
+                      ),
                       const SizedBox(width: 6),
                     ],
                     Flexible(

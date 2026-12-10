@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -11,6 +10,7 @@ import '../../../../core/widgets/qiaoyue_primitives.dart';
 import '../../chat_markdown_scroll_view.dart';
 import '../block_ir.dart';
 import '../block_renderer.dart';
+import '../../../../core/widgets/icons/icons.dart';
 
 /// Pure Flutter native Qiaoyue structured widget card renderer supporting:
 /// `metrics`, `steps`, `compare`, and `card` containers with graceful unknown/invalid fallback.
@@ -82,7 +82,7 @@ class _MetricsWidgetCard extends StatelessWidget {
           if (title != null && title.isNotEmpty) ...[
             Row(
               children: [
-                Icon(LucideIcons.gauge, size: 15, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.gauge, size: 15, color: qy.ink2),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -233,7 +233,7 @@ class _StepsWidgetCard extends StatelessWidget {
           if (title != null && title.isNotEmpty) ...[
             Row(
               children: [
-                Icon(LucideIcons.listOrdered, size: 15, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.list, size: 15, color: qy.ink2),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -360,7 +360,7 @@ class _CompareWidgetCard extends StatelessWidget {
           if (title != null && title.isNotEmpty) ...[
             Row(
               children: [
-                Icon(LucideIcons.columns2, size: 15, color: qy.ink2),
+                QiaoyueIcon(QiaoyueIcons.columns, size: 15, color: qy.ink2),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -555,7 +555,7 @@ class _FallbackWidgetCard extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(LucideIcons.layoutGrid, size: 14, color: qy.ink2),
+                    QiaoyueIcon(QiaoyueIcons.widget, size: 14, color: qy.ink2),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(

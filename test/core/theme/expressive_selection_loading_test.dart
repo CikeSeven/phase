@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_radius.dart';
 import 'package:phase/core/theme/app_theme.dart';
@@ -9,6 +8,9 @@ import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_choice_chip.dart';
 import 'package:phase/core/widgets/app_interactive_surface.dart';
 import 'package:phase/core/widgets/app_loading_indicator.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 void main() {
   for (final theme in [AppTheme.light(), AppTheme.dark()]) {
@@ -34,7 +36,7 @@ void main() {
                       children: [
                         AppChoiceChip(
                           label: '允许工具调用和图片输入',
-                          icon: LucideIcons.wrench,
+                          icon: QiaoyueIcons.tool,
                           selected: selected,
                           onSelected: enabled
                               ? (value) => setState(() => selected = value)
@@ -62,7 +64,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pumpAndSettle();
       expect(selected, isTrue);
-      expect(find.byIcon(LucideIcons.check), findsOneWidget);
+      expect(find.byQiaoyueIcon(QiaoyueIcons.confirm), findsOneWidget);
       final semantics = tester.ensureSemantics();
       expect(
         tester.getSemantics(find.text('允许工具调用和图片输入')),

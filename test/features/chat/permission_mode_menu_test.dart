@@ -7,7 +7,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_menu_anchor.dart';
 import 'package:phase/core/widgets/qiaoyue_motion.dart';
@@ -19,6 +18,10 @@ import 'package:phase/features/tools/tool_presentation.dart';
 
 import '../../support/async_test_helpers.dart';
 import '../tools/tool_loop_harness.dart';
+
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 const _capture = bool.fromEnvironment('CAPTURE_PERMISSIONS');
 const _captureKey = ValueKey('permission-menu-capture');
@@ -120,14 +123,16 @@ void main() {
         expect(
           find.descendant(
             of: _button,
-            matching: find.byIcon(LucideIcons.chevronUp),
+            matching: find.byQiaoyueIcon(QiaoyueIcons.chevronUp),
           ),
           findsNothing,
         );
         expect(
           find.descendant(
             of: _button,
-            matching: find.byIcon(permissionModeIcon(PermissionMode.basic)),
+            matching: find.byQiaoyueIcon(
+              permissionModeIcon(PermissionMode.basic),
+            ),
           ),
           findsOneWidget,
         );
@@ -190,7 +195,7 @@ void main() {
           expect(
             find.descendant(
               of: _button,
-              matching: find.byIcon(permissionModeIcon(mode)),
+              matching: find.byQiaoyueIcon(permissionModeIcon(mode)),
             ),
             findsOneWidget,
           );
@@ -324,7 +329,9 @@ void main() {
     expect(
       find.descendant(
         of: _button,
-        matching: find.byIcon(permissionModeIcon(PermissionMode.fullAccess)),
+        matching: find.byQiaoyueIcon(
+          permissionModeIcon(PermissionMode.fullAccess),
+        ),
       ),
       findsOneWidget,
     );
@@ -366,7 +373,7 @@ void main() {
     expect(
       find.descendant(
         of: _button,
-        matching: find.byIcon(permissionModeIcon(PermissionMode.basic)),
+        matching: find.byQiaoyueIcon(permissionModeIcon(PermissionMode.basic)),
       ),
       findsOneWidget,
     );

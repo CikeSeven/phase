@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
@@ -17,6 +16,7 @@ import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../tools/tool.dart';
 import 'mcp_management_service.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 聊天输入框 MCP 提示词模板选择器：浏览已发现的 MCP Prompts，填写参数后调用 `prompts/get` 并插入正文。
 Future<String?> showMcpPromptPickerSheet(
@@ -208,7 +208,7 @@ class _McpPromptPickerSheetState extends ConsumerState<_McpPromptPickerSheet> {
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 20),
                 child: AppEmptyState(
-                  icon: LucideIcons.messageSquareCode,
+                  icon: QiaoyueIcons.prompt,
                   title: '暂无可用 MCP 提示词',
                   message: '在扩展设置中检查支持 Prompts 能力的 MCP 服务连接后即可在此选用。',
                 ),
@@ -218,7 +218,7 @@ class _McpPromptPickerSheetState extends ConsumerState<_McpPromptPickerSheet> {
                 children: [
                   for (final (entry, prompt) in items)
                     QiaoyueSettingsRow(
-                      icon: LucideIcons.messageSquareCode,
+                      icon: QiaoyueIcons.prompt,
                       title: prompt.displayName,
                       subtitle: [
                         entry.profile.name,

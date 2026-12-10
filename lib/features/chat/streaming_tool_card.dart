@@ -16,6 +16,7 @@ import '../tools/tool_presentation.dart';
 import 'chat_code_highlighter.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 正在流式接收参数的巧月工具卡片。
 ///
@@ -164,7 +165,7 @@ class _StreamingToolCardState extends State<StreamingToolCard> {
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
           children: [
-            Icon(
+            QiaoyueIcon(
               ToolPresentation.icon(call.toolName),
               size: 16,
               color: call.isActive ? qy.accent : qy.ink2,
@@ -422,7 +423,7 @@ class IncompleteToolCallRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
           children: [
-            Icon(
+            QiaoyueIcon(
               ToolPresentation.icon(part.toolName),
               size: 16,
               color: interrupted ? qy.err : qy.ink2,

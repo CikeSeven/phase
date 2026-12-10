@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -8,6 +7,7 @@ import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_dropdown.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/provider_gateway.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 代理设置编辑结果；账号密码仅随内存返回，由上层写入 SecureKeyStorage。
 class ProviderProxyDraftResult {
@@ -176,7 +176,7 @@ class _ProviderProxyDialogState extends State<ProviderProxyDialog> {
 
     return AppDialog(
       title: '代理设置',
-      icon: LucideIcons.globe,
+      icon: QiaoyueIcons.proxy,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -336,8 +336,10 @@ class _ProviderProxyDialogState extends State<ProviderProxyDialog> {
                     tooltip: _passwordVisible ? '隐藏密码' : '显示密码',
                     onPressed: () =>
                         setState(() => _passwordVisible = !_passwordVisible),
-                    icon: Icon(
-                      _passwordVisible ? LucideIcons.eyeOff : LucideIcons.eye,
+                    icon: QiaoyueIcon(
+                      _passwordVisible
+                          ? QiaoyueIcons.hide
+                          : QiaoyueIcons.preview,
                       size: 18,
                       color: qy.ink2,
                     ),

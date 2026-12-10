@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
@@ -11,6 +10,7 @@ import '../execution/execution_controller.dart';
 import '../tools/run_recovery_controller.dart';
 import 'chat_controller.dart';
 import 'tool_confirmation_host.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月运行状态条：待确认（茜）、等待人工接管（墨/surface）、中断任务（赭）。
 class ChatRunBanner extends ConsumerWidget {
@@ -92,7 +92,11 @@ class ChatRunBanner extends ConsumerWidget {
                       children: [
                         Row(
                           children: [
-                            Icon(LucideIcons.hand, size: 15, color: qy.accent),
+                            QiaoyueIcon(
+                              QiaoyueIcons.waitForUser,
+                              size: 15,
+                              color: qy.accent,
+                            ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
@@ -127,7 +131,10 @@ class ChatRunBanner extends ConsumerWidget {
                             context,
                             compact: true,
                           ),
-                          icon: const Icon(LucideIcons.play, size: 15),
+                          icon: const QiaoyueIcon(
+                            QiaoyueIcons.resume,
+                            size: 15,
+                          ),
                           label: const Text('继续，让相月接管'),
                           onPressed: () => ref
                               .read(executionControllerProvider.notifier)

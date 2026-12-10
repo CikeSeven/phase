@@ -2,7 +2,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/error/provider_error.dart';
@@ -22,6 +21,7 @@ import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/presets/provider_preset.dart';
 import 'provider_logo.dart';
 import 'provider_ui.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 服务商与模型总览（`/settings/providers`），遵循巧月分组列表规范。
 class ProvidersPage extends ConsumerStatefulWidget {
@@ -111,7 +111,7 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
         IconButton(
           tooltip: '新增服务商',
           onPressed: _addProvider,
-          icon: const Icon(LucideIcons.plus),
+          icon: const QiaoyueIcon(QiaoyueIcons.add),
         ),
       ],
       bottomBar: AppBottomBar(
@@ -125,7 +125,7 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                 key: const ValueKey('add-provider'),
                 style: AppControlStyle.inkPrimary(context),
                 onPressed: _addProvider,
-                icon: const Icon(LucideIcons.plus, size: 18),
+                icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
                 label: const Text('新增服务商'),
               ),
             ),
@@ -152,13 +152,13 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
             : _buildProfiles(profiles, catalog),
         loading: () => const AppListSkeleton(label: '正在读取服务商'),
         error: (error, _) => AppEmptyState(
-          icon: LucideIcons.cloudOff,
+          icon: QiaoyueIcons.offline,
           title: '无法读取服务商',
           message: error is Failure ? error.userMessage : '读取本机配置失败。',
           action: FilledButton.icon(
             style: AppControlStyle.inkPrimary(context, compact: true),
             onPressed: () => ref.invalidate(providerProfilesProvider),
-            icon: const Icon(LucideIcons.rotateCw, size: 16),
+            icon: const QiaoyueIcon(QiaoyueIcons.retry, size: 16),
             label: const Text('重试'),
           ),
         ),
@@ -280,7 +280,7 @@ class _CatalogBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
         children: [
-          Icon(LucideIcons.refreshCw, size: 15, color: qy.ink2),
+          QiaoyueIcon(QiaoyueIcons.refresh, size: 15, color: qy.ink2),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

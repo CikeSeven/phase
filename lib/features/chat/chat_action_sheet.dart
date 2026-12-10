@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../core/widgets/icons/icons.dart';
 
 class ChatSheetAction<T> {
   const ChatSheetAction({
@@ -18,7 +18,7 @@ class ChatSheetAction<T> {
 
   final T value;
   final String label;
-  final IconData icon;
+  final QiaoyueIconData icon;
   final Key? key;
   final String? description;
   final bool enabled;
@@ -88,7 +88,11 @@ class _ChatActionSheetState<T> extends State<ChatActionSheet<T>> {
                       IconButton(
                         tooltip: '关闭',
                         onPressed: _select,
-                        icon: Icon(LucideIcons.x, size: 20, color: qy.ink2),
+                        icon: QiaoyueIcon(
+                          QiaoyueIcons.close,
+                          size: 20,
+                          color: qy.ink2,
+                        ),
                       ),
                     ],
                   ),
@@ -119,7 +123,7 @@ class _ChatActionSheetState<T> extends State<ChatActionSheet<T>> {
                                       borderRadius: AppRadius.innerAll,
                                     ),
                                     alignment: Alignment.center,
-                                    child: Icon(
+                                    child: QiaoyueIcon(
                                       action.icon,
                                       size: 18,
                                       color: action.enabled ? qy.ink : qy.disFg,

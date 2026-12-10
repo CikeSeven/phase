@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -25,6 +24,7 @@ import 'workbench_tab_bar.dart';
 import 'workbench_terminal_view.dart';
 import 'workbench_virtual_display_view.dart';
 import 'workbench_workspace_files_view.dart';
+import '../../../core/widgets/icons/icons.dart';
 
 /// 向消息区浏览器与虚拟屏工具卡片暴露「在工作台查看 / 悬浮预览」入口的轻量上下文作用域。
 class WorkbenchHostScope extends InheritedWidget {
@@ -178,7 +178,7 @@ class _WorkbenchPanelState extends ConsumerState<WorkbenchPanel> {
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AppDialog(
-        icon: LucideIcons.circleAlert,
+        icon: QiaoyueIcons.error,
         tone: AppTone.error,
         title: '停止并关闭标签？',
         description: '相月正在操作这个浏览器标签，关闭前需要先停止这次浏览器操作。',

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
@@ -12,6 +11,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'theme_mode_controller.dart';
 import 'theme_mode_dialog.dart';
 import 'theme_preview.dart';
+import '../../core/widgets/icons/icons.dart';
 
 /// 巧月外观与关于页：3 张直观主题预览单选卡 + 版本与开源许可。
 class SettingsAppearancePage extends ConsumerStatefulWidget {
@@ -79,13 +79,13 @@ class _SettingsAppearancePageState
           QiaoyueGroupedCard(
             children: [
               QiaoyueSettingsRow(
-                icon: LucideIcons.info,
+                icon: QiaoyueIcons.note,
                 title: '版本',
                 trailingText: '1.0.0+1 · 开发预览版',
                 showChevron: false,
               ),
               QiaoyueSettingsRow(
-                icon: LucideIcons.fileText,
+                icon: QiaoyueIcons.fileText,
                 title: '开源许可',
                 onTap: () => showLicensePage(
                   context: context,

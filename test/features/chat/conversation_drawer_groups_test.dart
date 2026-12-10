@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_elastic_switch.dart';
@@ -16,6 +15,9 @@ import 'package:phase/features/chat/conversation_groups.dart';
 import 'package:phase/features/chat/qiaoyue_thread_rail.dart';
 import 'package:phase/features/projects/project_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
+
+import '../../support/qiaoyue_icon_finders.dart';
 
 Conversation _conv(
   String id,
@@ -536,10 +538,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('深色'), findsNothing);
-        expect(find.byIcon(LucideIcons.moon), findsNothing);
+        expect(find.byQiaoyueIcon(QiaoyueIcons.darkMode), findsNothing);
         expect(find.byType(AppElasticSwitch), findsNothing);
         expect(find.text('设置'), findsOneWidget);
-        expect(find.byIcon(LucideIcons.settings), findsOneWidget);
+        expect(find.byQiaoyueIcon(QiaoyueIcons.settings), findsOneWidget);
 
         await tester.tap(find.text('设置'));
         await tester.pumpAndSettle();
@@ -566,7 +568,7 @@ void main() {
         );
 
         expect(find.text('深色'), findsNothing);
-        expect(find.byIcon(LucideIcons.moon), findsNothing);
+        expect(find.byQiaoyueIcon(QiaoyueIcons.darkMode), findsNothing);
         expect(find.byType(AppElasticSwitch), findsNothing);
         expect(find.text('设置'), findsOneWidget);
         expect(tester.takeException(), isNull);
