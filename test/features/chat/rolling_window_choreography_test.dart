@@ -18,6 +18,7 @@ import 'package:phase/features/chat/qiaoyue_thread_rail.dart';
 import 'package:phase/features/chat/turn_bead_flight.dart';
 import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/chat/turn_section_widgets.dart';
+import 'package:phase/features/execution/application_names.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_screenshot_preview.dart';
 
@@ -2173,6 +2174,284 @@ void main() {
         (tester.getTopLeft(stitchFinder).dy - stitchTopBefore).abs(),
         lessThan(24.0),
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('前台仅渲染 2 步后后台完成多步工具调用：返回应用展开操作步骤显示全部步骤（含未收完立即点击与浅深主题）', (
+      tester,
+    ) async {
+      ({ChatMessage message, Map<String, ToolCallRecord> records})
+      buildMainScreenRun({
+        required String messageId,
+        required int toolCount,
+        required bool streaming,
+        String? finalAnswer,
+      }) {
+        final parts = <MessagePart>[];
+        final records = <String, ToolCallRecord>{};
+        for (var i = 0; i < toolCount; i++) {
+          final id = '$messageId-tc-$i';
+          parts.add(ToolCallPart(toolCallId: id));
+          final toolName = switch (i) {
+            0 => 'list_apps',
+            1 => 'open_app',
+            2 => 'capture_screen',
+            _ => 'perform_gestures',
+          };
+          final args = switch (toolName) {
+            'list_apps' => const <String, dynamic>{'query': '哔哩哔哩'},
+            'open_app' => const <String, dynamic>{
+              'packageName': 'tv.danmaku.bili',
+            },
+            'capture_screen' => const <String, dynamic>{},
+            _ => <String, dynamic>{
+              'packageName': 'tv.danmaku.bili',
+              'description': '第 $i 步滑动浏览评论区',
+              'actions': const <Object>[],
+            },
+          };
+          records[id] = makeRecord(
+            id: id,
+            toolName: toolName,
+            arguments: args,
+            result: '{"step":$i,"ok":true}',
+            startedAt: baseTime.add(Duration(seconds: i * 3)),
+            finishedAt: baseTime.add(Duration(seconds: i * 3 + 1)),
+          );
+        }
+        if (finalAnswer != null) {
+          parts.add(TextPart(text: finalAnswer));
+        }
+        return (
+          message: ChatMessage(
+            id: messageId,
+            conversationId: 'c-bg-resume',
+            role: ChatRole.assistant,
+            status: streaming
+                ? MessageStatus.streaming
+                : MessageStatus.completed,
+            modelLabel: '相月',
+            parts: parts,
+            createdAt: baseTime,
+          ),
+          records: records,
+        );
+      }
+
+      for (final dark in const [false, true]) {
+        for (final expandImmediately in const [false, true]) {
+          tester.view.physicalSize = const Size(390, 960);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+
+          final msgId = 'a-bg-$dark-$expandImmediately';
+          final userMsg = ChatMessage(
+            id: 'u-bg-$dark-$expandImmediately',
+            conversationId: 'c-bg-resume-$dark-$expandImmediately',
+            role: ChatRole.user,
+            status: MessageStatus.completed,
+            parts: const [TextPart(text: '主屏操控打开B站看看评论区')],
+            createdAt: baseTime,
+          );
+
+          // 1) 前台仅执行 2 步（list_apps + open_app），随后切往外部应用不再刷帧。
+          final fg2 = buildMainScreenRun(
+            messageId: msgId,
+            toolCount: 2,
+            streaming: true,
+          );
+          final allRecords = Map<String, ToolCallRecord>.of(fg2.records);
+          final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+            userMsg,
+            fg2.message,
+          ]);
+          final generatingNotifier = ValueNotifier<bool>(true);
+          addTearDown(messagesNotifier.dispose);
+          addTearDown(generatingNotifier.dispose);
+
+          await tester.pumpWidget(
+            ProviderScope(
+              key: ValueKey('bg-scope-$dark-$expandImmediately'),
+              overrides: [
+                toolCallRepositoryProvider.overrideWith(
+                  (_) => _MemoryToolCalls(allRecords),
+                ),
+                applicationNamesProvider.overrideWith(
+                  (_) async => const {'tv.danmaku.bili': '哔哩哔哩'},
+                ),
+              ],
+              child: MaterialApp(
+                theme: dark ? AppTheme.dark() : AppTheme.light(),
+                home: Scaffold(
+                  body: ListenableBuilder(
+                    listenable: Listenable.merge([
+                      messagesNotifier,
+                      generatingNotifier,
+                    ]),
+                    builder: (_, _) => ChatTranscript(
+                      key: ValueKey('bg-transcript-$dark-$expandImmediately'),
+                      conversationId: 'c-bg-resume-$dark-$expandImmediately',
+                      messages: messagesNotifier.value,
+                      isGenerating: generatingNotifier.value,
+                      topPadding: 16,
+                      bottomPadding: 16,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 80));
+          expect(find.byKey(ValueKey('tool-card-$msgId-tc-0')), findsOneWidget);
+          expect(find.byKey(ValueKey('tool-card-$msgId-tc-1')), findsOneWidget);
+
+          // 2) 后台连续完成剩余 12 步（共 14 步）并结束回复，用户切回应用后首帧直接收到终态消息。
+          final bgDone14 = buildMainScreenRun(
+            messageId: msgId,
+            toolCount: 14,
+            streaming: false,
+            finalAnswer: '已浏览完评论区，大家主要在讨论 AI 工具趋势。',
+          );
+          allRecords.addAll(bgDone14.records);
+          messagesNotifier.value = [userMsg, bgDone14.message];
+          generatingNotifier.value = false;
+
+          if (expandImmediately) {
+            // 返回应用后 80ms（前 2 步退场动画尚未结束）立刻点开针脚行。
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 80));
+          } else {
+            // 等待前 2 步退场收起与珠子落地后点开针脚行。
+            await tester.pumpAndSettle();
+          }
+
+          final overlay = tester.widget<TurnBeadFlightOverlay>(
+            find.byType(TurnBeadFlightOverlay),
+          );
+          // 仅上一帧真实挂载在窗口内的 2 步应触发珠子飞行，后台新增的 12 步不凭空起飞。
+          expect(overlay.controller.debugSpawnedCount, 2);
+
+          final stitchToggle = find.byKey(const ValueKey('turn-stitch-toggle'));
+          expect(stitchToggle, findsOneWidget);
+          await tester.tap(stitchToggle);
+          await tester.pumpAndSettle();
+
+          // 展开历史面板内必须完整包含全部 14 步工具卡，而不是只剩前 2 步。
+          final historyPanel = find.byKey(const ValueKey('turn-history-panel'));
+          expect(historyPanel, findsOneWidget);
+          final cardsInHistory = find.descendant(
+            of: historyPanel,
+            matching: find.byType(ToolCard),
+          );
+          expect(
+            cardsInHistory,
+            findsNWidgets(14),
+            reason: 'dark=$dark immediate=$expandImmediately 展开后应显示全部 14 步',
+          );
+          for (var i = 0; i < 14; i++) {
+            expect(
+              find.descendant(
+                of: historyPanel,
+                matching: find.byKey(ValueKey('tool-card-$msgId-tc-$i')),
+              ),
+              findsOneWidget,
+              reason: '步骤 $i 不应滞留在 _animatingFoldIds 导致缺失',
+            );
+          }
+          expect(overlay.controller.hasActiveBeads, isFalse);
+          expect(overlay.controller.debugTickerActive, isFalse);
+          expect(tester.takeException(), isNull);
+        }
+      }
+    });
+
+    testWidgets('边界：运行中单帧从 2 步批量跳至 12 步时，展开已收起针脚行显示全部已折叠步骤且窗口仅保留 W 条', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final userMsg = ChatMessage(
+        id: 'u-jump',
+        conversationId: 'c-jump',
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '批量执行检查')],
+        createdAt: baseTime,
+      );
+      final seq2 = buildStepSequence(
+        stepCount: 2,
+        streaming: true,
+        messageId: 'a-jump',
+      );
+      final allRecords = Map<String, ToolCallRecord>.of(seq2.records);
+      final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+        userMsg,
+        seq2.message,
+      ]);
+      addTearDown(messagesNotifier.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _MemoryToolCalls(allRecords),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ValueListenableBuilder<List<ChatMessage>>(
+                valueListenable: messagesNotifier,
+                builder: (_, msgs, _) => ChatTranscript(
+                  conversationId: 'c-jump',
+                  messages: msgs,
+                  isGenerating: true,
+                  windowSize: 4,
+                  topPadding: 16,
+                  bottomPadding: 16,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+
+      // 单帧从 2 步跳至 12 步（W=4 -> 前 8 条进入针脚行，后 4 条留在窗口）。
+      final seq12 = buildStepSequence(
+        stepCount: 12,
+        streaming: true,
+        messageId: 'a-jump',
+      );
+      allRecords.addAll(seq12.records);
+      messagesNotifier.value = [userMsg, seq12.message];
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.text('已收起 8 条'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      final historyPanel = find.byKey(const ValueKey('turn-history-panel'));
+      expect(historyPanel, findsOneWidget);
+      final historyCount =
+          find
+              .descendant(
+                of: historyPanel,
+                matching: find.byType(ProcessThinkingRow),
+              )
+              .evaluate()
+              .length +
+          find
+              .descendant(of: historyPanel, matching: find.byType(ToolCard))
+              .evaluate()
+              .length;
+      expect(historyCount, 8);
       expect(tester.takeException(), isNull);
     });
   });

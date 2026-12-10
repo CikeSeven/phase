@@ -26,6 +26,7 @@ class QiaoyueCollapsible extends StatefulWidget {
     this.collapseDelay = Duration.zero,
     this.animateOnMount = false,
     this.maintainState = true,
+    this.notifyIfMountedCollapsed = false,
     this.onCollapsed,
   });
 
@@ -40,7 +41,8 @@ class QiaoyueCollapsible extends StatefulWidget {
     this.onCollapsed,
   }) : duration = AppMotion.sectionFold,
        fadeDuration = AppMotion.sectionFoldFade,
-       curve = null;
+       curve = null,
+       notifyIfMountedCollapsed = false;
 
   /// 滚动窗口单行折展：入场 440ms 展开 + 300ms 淡入；挤出窗口时延迟 160ms 后整行收起（第二拍）。
   const QiaoyueCollapsible.rollingRow({
@@ -50,6 +52,7 @@ class QiaoyueCollapsible extends StatefulWidget {
     this.animateOnMount = false,
     this.maintainState = false,
     this.collapseDelay = AppMotion.rollingRowCollapseDelay,
+    this.notifyIfMountedCollapsed = false,
     this.onCollapsed,
   }) : duration = AppMotion.rollingFold,
        fadeDuration = AppMotion.rollingFoldFade,
@@ -66,7 +69,8 @@ class QiaoyueCollapsible extends StatefulWidget {
   }) : duration = AppMotion.rollingFold,
        fadeDuration = AppMotion.rollingFoldFade,
        curve = AppMotion.rollingCurve,
-       collapseDelay = Duration.zero;
+       collapseDelay = Duration.zero,
+       notifyIfMountedCollapsed = false;
 
   /// 思考五行流式预览窗（460ms 临界阻尼 + 320ms 透明度，对应 `.cl.tpw`）。
   const QiaoyueCollapsible.thinkingPreview({
@@ -79,7 +83,8 @@ class QiaoyueCollapsible extends StatefulWidget {
   }) : duration = AppMotion.thinkingPreviewCollapse,
        fadeDuration = AppMotion.thinkingPreviewFade,
        curve = null,
-       collapseDelay = Duration.zero;
+       collapseDelay = Duration.zero,
+       notifyIfMountedCollapsed = false;
 
   /// 工具卡片正文区（360ms 临界阻尼 + 220ms 透明度，对应 `.bd`）。
   const QiaoyueCollapsible.toolBody({
@@ -92,7 +97,8 @@ class QiaoyueCollapsible extends StatefulWidget {
   }) : duration = AppMotion.toolCardBody,
        fadeDuration = AppMotion.toolCardBodyFade,
        curve = null,
-       collapseDelay = Duration.zero;
+       collapseDelay = Duration.zero,
+       notifyIfMountedCollapsed = false;
 
   final bool expanded;
   final WidgetBuilder builder;
@@ -108,6 +114,10 @@ class QiaoyueCollapsible extends StatefulWidget {
 
   /// 收起结束后是否保留子树状态；历史已折叠段设为 false 以零开销惰性构建。
   final bool maintainState;
+
+  /// 首次挂载即处于 `expanded == false` 时，是否在帧后补发一次 [onCollapsed]。
+  /// 用于退场队列的兜底回收，避免未曾展开挂载过的条目因无动画状态变化而永久滞留。
+  final bool notifyIfMountedCollapsed;
 
   /// 收起动画完全落地后的回调（便于上层裁剪已收起行，保持活跃树 O(W)）。
   final VoidCallback? onCollapsed;
@@ -188,6 +198,18 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
       _size.animateTo(1.0, curve: _effectiveCurve);
       _fade.animateTo(1.0, curve: Curves.easeOut);
     } else {
+      if (_size.value <= 0.0 && _size.status == AnimationStatus.dismissed) {
+        _fade.value = 0.0;
+        if (!widget.maintainState && _mountedChild) {
+          setState(() => _mountedChild = false);
+        }
+        if (widget.onCollapsed != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !widget.expanded) widget.onCollapsed?.call();
+          });
+        }
+        return;
+      }
       _size.animateBack(0.0, curve: _effectiveCurve);
       _fade.animateBack(0.0, curve: Curves.easeOut);
     }
@@ -223,11 +245,15 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
     _reduced = AppMotion.reduce(context);
     if (_reduced) {
       final wasOpen = _size.value > 0;
+      final notifyCollapsed =
+          !widget.expanded &&
+          widget.onCollapsed != null &&
+          (wasOpen || (!_mountStarted && widget.notifyIfMountedCollapsed));
       _jumpTo(widget.expanded);
       if (!widget.expanded && !widget.maintainState) {
         _mountedChild = false;
       }
-      if (wasOpen && !widget.expanded && widget.onCollapsed != null) {
+      if (notifyCollapsed) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !widget.expanded) widget.onCollapsed?.call();
         });
@@ -240,6 +266,12 @@ class _QiaoyueCollapsibleState extends State<QiaoyueCollapsible>
       if (widget.expanded && widget.animateOnMount) {
         _mountedChild = true;
         _animateTo(true);
+      } else if (!widget.expanded &&
+          widget.notifyIfMountedCollapsed &&
+          widget.onCollapsed != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !widget.expanded) widget.onCollapsed?.call();
+        });
       }
     }
   }
