@@ -24,7 +24,7 @@
 ├─ native/       # Rust 核心单二进制工作区（phase_core: phase-doc / phase-net / phase-tools / phase-ffi）
 ├─ pigeons/      # Dart ↔ Android 原生桥接定义（execution_api/ command_api/ process_api/ browser_api）
 ├─ android/      # Android 原生宿主（执行引擎、Root/Shizuku/App 通道、PRoot/chroot 桥接）
-├─ tool/         # 代码生成与原生构建脚本（build_rust_core.sh、build_linux_native.sh、generate_execution_bridge.sh 等）
+├─ tool/         # 代码生成与原生构建脚本（build_rust_core.sh、build_linux_native.sh、generate_execution_bridge.sh、generate_icons.dart 等）
 ├─ third_party/  # 第三方原生源码与依赖说明
 ├─ docs/         # 产品与技术设计文档（专题硬性约束按需放入 docs/rules/）
 ├─ test/         # 单元与组件测试
@@ -74,7 +74,7 @@
 - 必须：视觉原则、色彩令牌（`QiaoyueColors` / `ColorScheme`）、排版、线与结结构、工具卡片、动效、文案及设置信息架构以 [DESIGN.md](./DESIGN.md) 为准。
 - 必须：浅色（素绢）与深色（墨纸）主题下均保证文字、图标与状态对比度可读；颜色取自主题令牌，禁止散写与语义脱节的硬编码颜色。
 - 必须：所有内置工具均须按语义解析入参与回执并渲染巧月结构化工具卡片（含收起摘要、展开详情、待确认预览与失败诊断，展示前脱敏）；禁止落入通用兜底面板直接倾倒原始 JSON（细则见 [docs/rules/tool_cards.md](./docs/rules/tool_cards.md)）。
-- 禁止：违背 [DESIGN.md](./DESIGN.md) 的渐变填充、常态毛玻璃模糊、按下缩放（`scale`）以及用 Emoji 或文字代替功能图标（功能图标统一来自 `lucide_icons_flutter`）。
+- 禁止：违背 [DESIGN.md](./DESIGN.md) 的渐变填充、常态毛玻璃模糊、按下缩放（`scale`）以及用 Emoji 或文字代替功能图标（功能图标统一来自 `QiaoyueIcons`；缺图时先补进数据源与设计稿，不临时引入其他图标库；编程语言文件的笔画字标只标类型，不在此列）。
 - 必须：收起、关闭与退场动效起手即动、末尾缓停；禁止把减速 / 弹簧曲线直接作为反向曲线倒放（细则见 [docs/rules/motion.md](./docs/rules/motion.md)）。
 - 必须：UI 改动交付时给出可复现检查清单（步骤 + 预期），并在浅色与深色主题下确认。
 - 例外：可访问性修复或平台组件约束导致偏离时，在代码注释中说明原因。
@@ -145,3 +145,4 @@
 |---|---|
 | 新增或修改内置工具、工具入参 / 回执结构、工具卡片或确认底板展示 | [docs/rules/tool_cards.md](./docs/rules/tool_cards.md)、[DESIGN.md §5](./DESIGN.md) |
 | 新增或修改动画控制器、折展 / 弹出 / 退场曲线（`reverseCurve`、`switchOutCurve`、`Hero` 曲线） | [docs/rules/motion.md](./docs/rules/motion.md)、[DESIGN.md §7](./DESIGN.md) |
+| 新增或修改图标、动效图标、结的位置 | [docs/rules/icons.md](./docs/rules/icons.md)、[DESIGN.md §1](./DESIGN.md) |

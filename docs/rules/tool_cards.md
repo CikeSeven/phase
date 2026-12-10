@@ -13,7 +13,7 @@
 
 新增内置工具或变更工具入参 / 回执字段时，必须同步完成以下全部登记项，缺一不可：
 
-1. **展示元数据**（`lib/features/tools/tool_presentation.dart`）：登记 `lucide_icons_flutter` 图标、中文工具名、按操作细分的动态记录标题（`recordLabel`，如「创建 Skill」「测试 MCP 连接」）、完整中文参数标签（`_parameterLabels`）及多行正文键（`_multilineKeys`）。
+1. **展示元数据**（`lib/features/tools/tool_presentation.dart`）：登记 `QiaoyueIcons` 专属图标（每个内置工具一枚，不复用兜底）、中文工具名、按操作细分的动态记录标题（`recordLabel`，如「创建 Skill」「测试 MCP 连接」）、完整中文参数标签（`_parameterLabels`）及多行正文键（`_multilineKeys`）。
 2. **语义展示模型**（`lib/features/tools/tool_call_display.dart`）：在 `detail()` 提供简洁单行中文目标（避免重复标题或输出原始英文 action），在 `ToolCallDisplay.fromRecord()` 显式分支处理，禁止回落至 `JsonEncoder` 参数序列化。
 3. **纯文本回执解包**（`lib/features/tools/tool_output_presentation.dart`）：在 `presentToolOutput()` 解包 JSON 回执为可读中文文本，确保复制输出与纯文本回落也不倾倒原始 JSON。
 4. **专属巧月面板与摘要**（`lib/features/tools/tool_card.dart` 及按职责拆分的 `tool_*_panel.dart` / `*_tool_presentation.dart`）：
@@ -34,7 +34,7 @@
 
 ## 4. 视觉一致性与敏感信息脱敏
 
-- 必须：严格复用 `DESIGN.md §5` 巧月视觉令牌——内层圆角 `10`（`AppRadius.innerAll`）、`1dp line` 描边、`code` 顶栏、`QiaoyueDashedDivider` 虚线分隔、`QiaoyueStatusPill` 状态胶囊、`QiaoyueTypography.mono` 等宽字体与 `lucide_icons_flutter` 图标。
+- 必须：严格复用 `DESIGN.md §5` 巧月视觉令牌——内层圆角 `10`（`AppRadius.innerAll`）、`1dp line` 描边、`code` 顶栏、`QiaoyueDashedDivider` 虚线分隔、`QiaoyueStatusPill` 状态胶囊、`QiaoyueTypography.mono` 等宽字体与 `QiaoyueIcons` 图标。
 - 禁止：在抬升卡片内再嵌套多余卡片层、散写硬编码颜色、使用 Emoji 代替状态或功能图标。
 - 必须：列表、代码正文、诊断日志均设置限高滚动容器（如 `maxHeight: 180–240`）并支持长文本单行省略或局部横滚，在 `320dp` 窄屏、浅色（素绢）与深色（墨纸）主题下均无布局溢出且对比度可读；可点击图标按钮保持合规触区。
 - 必须：无论数据来自 `record.arguments` 还是 `record.result`，展示前均须完成脱敏——远程 URL 剥离查询参数与用户信息，CLI 参数中的敏感键/标志值掩码为 `***`，凭据仅展示键名（如 `Authorization (Bearer)`、`GITHUB_TOKEN`），严禁出现凭据值或内联密钥原文。

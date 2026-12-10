@@ -1,4 +1,5 @@
-// 由图标数据源生成 Dart 常量：tool/icons/qiaoyue_icons.json → lib/core/widgets/icons/qiaoyue_icons.g.dart。
+// 由图标数据源生成 Dart 常量：tool/icons/qiaoyue_icons.json → lib/core/widgets/icons/qiaoyue_icons.g.dart，
+// 并为原生悬浮虚拟屏窗口生成所需的少量图标：→ android/.../display/QiaoyueNativeIcons.g.kt。
 // 运行：dart run tool/generate_icons.dart（生成物随源码一起提交）。
 //
 // 职责：
@@ -12,6 +13,19 @@ import 'dart:math' as math;
 
 const _source = 'tool/icons/qiaoyue_icons.json';
 const _output = 'lib/core/widgets/icons/qiaoyue_icons.g.dart';
+const _nativeOutput =
+    'android/app/src/main/kotlin/app/xiangyue/phase/display/QiaoyueNativeIcons.g.kt';
+
+/// 原生悬浮虚拟屏窗口（Kotlin 自绘）用到的图标，与 Flutter 侧同源。
+const _nativeIcons = [
+  'workbench',
+  'exitFullscreen',
+  'fullscreen',
+  'chevronDown',
+  'close',
+  'back',
+  'home',
+];
 
 /// 结必须落在 24 网格的活区内（四周留 1 单位）。
 const _liveMin = 1.0;
@@ -70,6 +84,7 @@ void main() {
     ..writeln('abstract final class QiaoyueIcons {');
 
   final ids = <String>{};
+  final compiled = <String, (List<double>, List<double>, List<double>)>{};
   final names = <String, String>{};
   final suffixes = <String, String>{};
   String? group;
@@ -90,6 +105,7 @@ void main() {
     final knot = _compile(icon['knot'] as String? ?? '', '$id.knot');
     final fill = _compile(icon['fill'] as String? ?? '', '$id.fill');
     _checkLiveArea(knot, id);
+    compiled[id] = (stroke, knot, fill);
     for (final ext in (icon['ext'] as List? ?? const []).cast<String>()) {
       _registerFileKey(ext, id, names, suffixes);
     }
@@ -159,8 +175,45 @@ void main() {
     exitCode = 1;
     return;
   }
+  final native = _nativeSource(compiled);
+  if (_errors.isNotEmpty) {
+    stderr.writeln('原生图标生成失败：${_errors.join('；')}');
+    exitCode = 1;
+    return;
+  }
   File(_output).writeAsStringSync(out.toString());
+  File(_nativeOutput).writeAsStringSync(native);
   stdout.writeln('已生成 $_output：${icons.length} 枚图标，${motions.length} 组动效');
+  stdout.writeln('已生成 $_nativeOutput：${_nativeIcons.length} 枚原生图标');
+}
+
+/// Kotlin 常量：与 Dart 侧同一套指令编码，原生端按 24 网格缩放绘制。
+String _nativeSource(
+  Map<String, (List<double>, List<double>, List<double>)> compiled,
+) {
+  String floats(List<double> values) =>
+      'floatArrayOf(${values.map((v) => '${_num(v)}f').join(', ')})';
+  final out = StringBuffer()
+    ..writeln('// GENERATED CODE - DO NOT MODIFY BY HAND.')
+    ..writeln('// 来源：$_source；重新生成：dart run tool/generate_icons.dart')
+    ..writeln('// 指令编码：0 moveTo · 1 lineTo · 2 cubicTo · 3 close；坐标为 24 网格。')
+    ..writeln('package app.xiangyue.phase.display')
+    ..writeln()
+    ..writeln('/** 原生悬浮虚拟屏窗口用到的巧月丝线图标，与 Flutter 侧 QiaoyueIcons 同源。 */')
+    ..writeln('internal object QiaoyueNativeIcons {');
+  for (final id in _nativeIcons) {
+    final paths = compiled[id];
+    if (paths == null) {
+      _errors.add('原生图标 $id 不在数据源中');
+      continue;
+    }
+    final (stroke, knot, fill) = paths;
+    out.writeln(
+      '    val $id = QiaoyueNativeIcon(${floats(stroke)}, ${floats(knot)}, ${floats(fill)})',
+    );
+  }
+  out.writeln('}');
+  return out.toString();
 }
 
 void _registerFileKey(
