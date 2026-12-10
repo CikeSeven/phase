@@ -352,21 +352,7 @@ impl Service<Uri> for PhaseConnector {
                     NetError::new(NetErrorCategory::Timeout, "TLS 握手超时")
                         .with_zero_byte_connect(true)
                 })?
-                .map_err(|e| {
-                    let msg = e.to_string();
-                    let is_cert = msg.to_ascii_lowercase().contains("certificate")
-                        || msg.to_ascii_lowercase().contains("invalidpeer");
-                    NetError::new(
-                        NetErrorCategory::Network,
-                        if is_cert {
-                            format!("证书验证失败: {msg}")
-                        } else {
-                            format!("TLS 握手失败: {msg}")
-                        },
-                    )
-                    .with_retryable(!is_cert)
-                    .with_zero_byte_connect(!is_cert)
-                })?;
+                .map_err(|e| classify_tls_handshake_error(&e.to_string()))?;
 
             Ok(PhaseConnection {
                 inner: PhaseStream::Tls(TokioIo::new(tls_stream)),
@@ -704,6 +690,21 @@ pub async fn read_http_error(
     map_http_response_error(status, text.as_deref(), Some(headers))
 }
 
+fn classify_tls_handshake_error(msg: &str) -> NetError {
+    let lower = msg.to_ascii_lowercase();
+    let is_cert = lower.contains("certificate") || lower.contains("invalidpeer");
+    NetError::new(
+        NetErrorCategory::Network,
+        if is_cert {
+            format!("证书验证失败: {msg}")
+        } else {
+            format!("TLS 握手失败: {msg}")
+        },
+    )
+    .with_retryable(!is_cert)
+    .with_zero_byte_connect(!is_cert)
+}
+
 fn classify_hyper_client_error(err: hyper_util::client::legacy::Error) -> NetError {
     // Walk error source chain to recover rich `NetError` emitted by `PhaseConnector`.
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(&err);
@@ -726,4 +727,27 @@ fn classify_hyper_client_error(err: hyper_util::client::legacy::Error) -> NetErr
         },
     )
     .with_zero_byte_connect(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_tls_certificate_error_as_non_retryable() {
+        let err = classify_tls_handshake_error("invalid peer certificate: Revoked");
+        assert_eq!(err.category, NetErrorCategory::Network);
+        assert_eq!(err.message, "证书验证失败: invalid peer certificate: Revoked");
+        assert!(!err.retryable);
+        assert!(!err.zero_byte_connect);
+    }
+
+    #[test]
+    fn classifies_generic_tls_handshake_error_as_retryable_zero_byte() {
+        let err = classify_tls_handshake_error("unexpected eof during handshake");
+        assert_eq!(err.category, NetErrorCategory::Network);
+        assert_eq!(err.message, "TLS 握手失败: unexpected eof during handshake");
+        assert!(err.retryable);
+        assert!(err.zero_byte_connect);
+    }
 }

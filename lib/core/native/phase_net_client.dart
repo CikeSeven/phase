@@ -129,7 +129,7 @@ abstract final class PhaseNetClient {
               if (batch.transportError case final err?) {
                 if (!controller.isClosed) {
                   AppLogger.warning(
-                    'xxx POST ${_safeUri(uri)}: ${err.category.name}',
+                    'xxx POST ${_safeUri(uri)}: ${formatErrorLogSummary(err)}',
                   );
                   controller.addError(_toProviderError(err));
                   unawaited(controller.close());
@@ -220,7 +220,9 @@ abstract final class PhaseNetClient {
       );
       completed = true;
       if (result.error case final err?) {
-        AppLogger.warning('xxx $method ${_safeUri(uri)}: ${err.category.name}');
+        AppLogger.warning(
+          'xxx $method ${_safeUri(uri)}: ${formatErrorLogSummary(err)}',
+        );
         throw _toProviderError(err);
       }
       final resp = result.response!;
@@ -318,6 +320,17 @@ abstract final class PhaseNetClient {
     port: uri.hasPort ? uri.port : null,
     path: uri.path,
   ).toString();
+
+  /// Emits only non-sensitive local TLS/certificate diagnostics alongside the error category;
+  /// upstream response bodies and arbitrary error strings remain excluded from logs.
+  static String formatErrorLogSummary(frb_net.FfiNetError err) {
+    final msg = err.message;
+    if (err.category == frb_net.FfiNetErrorCategory.network &&
+        (msg.startsWith('证书验证失败') || msg.startsWith('TLS 握手失败'))) {
+      return '${err.category.name} ($msg)';
+    }
+    return err.category.name;
+  }
 
   static frb_net.FfiApiProtocol _toFfiProtocol(
     ApiProtocol protocol,

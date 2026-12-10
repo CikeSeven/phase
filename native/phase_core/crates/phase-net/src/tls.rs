@@ -63,7 +63,7 @@ pub fn shared_tls_config() -> Arc<ClientConfig> {
     lock.read().unwrap().clone()
 }
 
-/// Rebuilds the process-wide TLS configuration after Android `rustls_platform_verifier::android::init_hosted`
+/// Rebuilds the process-wide TLS configuration after Android `rustls_platform_verifier::android::init_with_env`
 /// has been initialized from JNI.
 pub fn refresh_platform_tls() {
     if let Some(cfg) = build_platform_config() {

@@ -44,7 +44,7 @@ object PhaseCoreNative {
         val appContext = context.applicationContext ?: context
         if (ensureLoaded()) {
             runCatching { nativeInitAndroid(appContext) }
-                .onFailure { Log.w(TAG, "nativeInitAndroid failed: ${it.javaClass.simpleName}") }
+                .onFailure { Log.w(TAG, "nativeInitAndroid failed: ${it.javaClass.simpleName}: ${it.message}") }
         }
         registerProcessNetworkMonitor(appContext)
     }

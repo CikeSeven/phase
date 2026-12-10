@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/core/native/api/net_api.dart' as frb_net;
 import 'package:phase/core/native/phase_net_client.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_chunk.dart';
@@ -420,5 +421,52 @@ void main() {
     await sub.cancel();
     sw.stop();
     expect(sw.elapsedMilliseconds, lessThan(500));
+  });
+
+  group('PhaseNetClient.formatErrorLogSummary', () {
+    test(
+      'includes local TLS and certificate diagnostics for network errors',
+      () {
+        const certErr = frb_net.FfiNetError(
+          category: frb_net.FfiNetErrorCategory.network,
+          message: '证书验证失败: invalid peer certificate: Revoked',
+          retryable: false,
+          zeroByteConnect: false,
+        );
+        expect(
+          PhaseNetClient.formatErrorLogSummary(certErr),
+          'network (证书验证失败: invalid peer certificate: Revoked)',
+        );
+
+        const tlsErr = frb_net.FfiNetError(
+          category: frb_net.FfiNetErrorCategory.network,
+          message: 'TLS 握手失败: unexpected eof',
+          retryable: true,
+          zeroByteConnect: true,
+        );
+        expect(
+          PhaseNetClient.formatErrorLogSummary(tlsErr),
+          'network (TLS 握手失败: unexpected eof)',
+        );
+      },
+    );
+
+    test('omits upstream response messages for non-TLS error categories', () {
+      const authErr = frb_net.FfiNetError(
+        category: frb_net.FfiNetErrorCategory.auth,
+        message: 'Invalid API key sk-sensitive',
+        retryable: false,
+        zeroByteConnect: false,
+      );
+      expect(PhaseNetClient.formatErrorLogSummary(authErr), 'auth');
+
+      const genericNetErr = frb_net.FfiNetError(
+        category: frb_net.FfiNetErrorCategory.network,
+        message: '网络连接失败: connection refused',
+        retryable: true,
+        zeroByteConnect: true,
+      );
+      expect(PhaseNetClient.formatErrorLogSummary(genericNetErr), 'network');
+    });
   });
 }

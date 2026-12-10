@@ -19,8 +19,8 @@ tokio-util.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
-rustls-platform-verifier = "0.6"
+jni = "0.22"
+rustls-platform-verifier = "0.7"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

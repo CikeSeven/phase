@@ -1,41 +1,43 @@
-import groovy.json.JsonSlurper
-
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-fun findRustlsPlatformVerifierMavenDir(): File {
-    val dependencyText = providers.exec {
-        workingDir = rootProject.projectDir.parentFile
-        commandLine(
-            "cargo",
-            "metadata",
-            "--format-version",
-            "1",
-            "--filter-platform",
-            "aarch64-linux-android",
-            "--manifest-path",
-            "native/phase_core/Cargo.toml",
-        )
-    }.standardOutput.asText.get()
+abstract class RustlsPlatformVerifierVersion :
+    ValueSource<String, RustlsPlatformVerifierVersion.Params> {
+    interface Params : ValueSourceParameters {
+        val lockFile: RegularFileProperty
+    }
 
-    @Suppress("UNCHECKED_CAST")
-    val metadata = JsonSlurper().parseText(dependencyText) as Map<String, Any?>
-    @Suppress("UNCHECKED_CAST")
-    val packages = metadata["packages"] as List<Map<String, Any?>>
-    val pkg = packages.firstOrNull { it["name"] == "rustls-platform-verifier-android" }
-        ?: error("rustls-platform-verifier-android not found in native/phase_core Cargo metadata")
-    val manifestPath = File(pkg["manifest_path"] as String)
-    return File(manifestPath.parentFile, "maven")
+    companion object {
+        const val CRATE_NAME = "rustls-platform-verifier-android"
+    }
+
+    override fun obtain(): String {
+        val lines = parameters.lockFile.get().asFile.readLines()
+        val nameIdx = lines.indexOfFirst { it.trim() == "name = \"$CRATE_NAME\"" }
+        val version = if (nameIdx < 0) {
+            null
+        } else {
+            lines.drop(nameIdx + 1)
+                .firstOrNull { it.trimStart().startsWith("version = ") }
+                ?.substringAfter('"', "")
+                ?.substringBefore('"', "")
+                ?.takeIf { it.isNotEmpty() }
+        }
+        return version ?: error("$CRATE_NAME not found in native/phase_core/Cargo.lock")
+    }
+}
+
+val rustlsPlatformVerifierVersion = providers.of(RustlsPlatformVerifierVersion::class.java) {
+    parameters.lockFile.set(layout.projectDirectory.file("../../native/phase_core/Cargo.lock"))
 }
 
 repositories {
     maven {
-        url = uri(findRustlsPlatformVerifierMavenDir())
-        metadataSources.artifact()
-        content { includeGroup("rustls") }
+        url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
+        content { includeGroup("org.rustls") }
     }
 }
 
@@ -98,7 +100,7 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("com.github.topjohnwu.libsu:service:6.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("rustls:rustls-platform-verifier:latest.release")
+    implementation("org.rustls:rustls-platform-verifier:${rustlsPlatformVerifierVersion.get()}")
     testImplementation("junit:junit:4.13.2")
 }
 
