@@ -58,6 +58,9 @@ class _ChatSendButtonState extends State<ChatSendButton>
   );
   bool _reduced = false;
 
+  /// 单击发送的次数：驱动发送图标的触发动效（箭头上抛 / 引导折线 / 入队滑入）。
+  int _sendPulse = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -113,6 +116,19 @@ class _ChatSendButtonState extends State<ChatSendButton>
     return '发送';
   }
 
+  void _handleTap() {
+    // 停止方块不播发送动效；其余单击都按当前模式图标播一次。
+    if (!widget.showStop) setState(() => _sendPulse++);
+    widget.onPressed?.call();
+  }
+
+  static QiaoyueMotion _motionFor(QiaoyueIconData icon) =>
+      identical(icon, QiaoyueIcons.queueSend)
+      ? QiaoyueMotions.queueSend
+      : identical(icon, QiaoyueIcons.steerSend)
+      ? QiaoyueMotions.steerSend
+      : QiaoyueMotions.send;
+
   void _handleLongPress() {
     final callback = widget.onLongPress;
     if (callback == null) return;
@@ -150,7 +166,7 @@ class _ChatSendButtonState extends State<ChatSendButton>
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
-              onTap: widget.onPressed,
+              onTap: widget.onPressed == null ? null : _handleTap,
               onLongPress: widget.onLongPress == null ? null : _handleLongPress,
               child: Center(
                 child: ExcludeSemantics(
@@ -191,9 +207,11 @@ class _ChatSendButtonState extends State<ChatSendButton>
                                       switchInCurve: Curves.easeOut,
                                       // switchOutCurve 被倒放：easeIn 倒放即起手即淡的 easeOut。
                                       switchOutCurve: Curves.easeIn,
-                                      child: QiaoyueIcon(
-                                        iconData,
+                                      child: QiaoyueAnimatedIcon.trigger(
+                                        _motionFor(iconData),
                                         key: ValueKey(iconData),
+                                        trigger: _sendPulse,
+                                        icon: iconData,
                                         size: 20,
                                         color: fg,
                                       ),

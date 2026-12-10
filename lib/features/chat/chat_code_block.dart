@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
@@ -161,12 +160,12 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final qy = context.qy;
-    final reduced = AppMotion.reduce(context);
     final showLineNumbers = _lineCount > 1 && !_wrapLines;
 
-    final copyIcon = QiaoyueIcon(
-      _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
-      key: ValueKey(_copied),
+    final copyIcon = QiaoyueAnimatedIcon.trigger(
+      QiaoyueMotions.copy,
+      trigger: _copied ? true : null,
+      icon: _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
       size: 16,
       color: _copied ? qy.ready : qy.ink2,
     );
@@ -303,12 +302,7 @@ class _ChatCodeBlockState extends State<ChatCodeBlock> {
                             icon: ExcludeSemantics(
                               child: SizedBox.square(
                                 dimension: 16,
-                                child: reduced
-                                    ? copyIcon
-                                    : AnimatedSwitcher(
-                                        duration: AppMotion.effects,
-                                        child: copyIcon,
-                                      ),
+                                child: copyIcon,
                               ),
                             ),
                           ),

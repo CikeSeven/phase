@@ -126,7 +126,7 @@ void main() {
                   as BoxDecoration)
               .color!;
       final sendFg = tester
-          .widget<QiaoyueIcon>(find.byQiaoyueIcon(QiaoyueIcons.send))
+          .widget<QiaoyueAnimatedIcon>(find.byQiaoyueIcon(QiaoyueIcons.send))
           .color!;
       expect(sendBg, qy.inkBtn);
       expect(sendFg, qy.onInkBtn);
@@ -303,6 +303,52 @@ void main() {
     expect(find.byTooltip('引导发送（长按加入队列）'), findsOneWidget);
     expect(find.byQiaoyueIcon(QiaoyueIcons.steerSend), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('单击发送按当前模式图标播放发送动效，停止方块不播放', (tester) async {
+    var hasContent = true;
+    var isGenerating = false;
+    late StateSetter update;
+    await _pump(
+      tester,
+      child: StatefulBuilder(
+        builder: (context, setState) {
+          update = setState;
+          return ChatSendButton(
+            isGenerating: isGenerating,
+            hasContent: hasContent,
+            generatingTapAction: GeneratingSendAction.queue,
+            onPressed: () {},
+          );
+        },
+      ),
+    );
+    QiaoyueAnimatedIcon sendIcon() =>
+        tester.widget<QiaoyueAnimatedIcon>(find.byType(QiaoyueAnimatedIcon));
+    expect(sendIcon().motion, same(QiaoyueMotions.send));
+    final before = sendIcon().trigger;
+
+    await tester.tap(find.byType(ChatSendButton));
+    await tester.pump();
+    expect(sendIcon().trigger, isNot(before));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpAndSettle();
+
+    // 生成中非空输入切到排队图标，动效随之换成入队滑入。
+    update(() => isGenerating = true);
+    await tester.pumpAndSettle();
+    expect(sendIcon().motion, same(QiaoyueMotions.queueSend));
+
+    // 空输入显示停止方块：单击只停止，恢复输入后发送动效的触发值不变。
+    final stopTrigger = sendIcon().trigger;
+    update(() => hasContent = false);
+    await tester.pumpAndSettle();
+    expect(find.byType(QiaoyueAnimatedIcon), findsNothing);
+    await tester.tap(find.byType(ChatSendButton));
+    await tester.pumpAndSettle();
+    update(() => hasContent = true);
+    await tester.pumpAndSettle();
+    expect(sendIcon().trigger, stopTrigger);
   });
 
   testWidgets('等待后台任务态延续排队模式：空输入不显示停止方块，非空单击/长按分别触发排队与立即发送', (tester) async {

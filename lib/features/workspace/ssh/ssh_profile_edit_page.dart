@@ -369,8 +369,10 @@ class _SshProfileEditPageState extends ConsumerState<SshProfileEditPage> {
                         onPressed: () => setState(
                           () => _obscurePassword = !_obscurePassword,
                         ),
-                        icon: QiaoyueIcon(
-                          _obscurePassword
+                        icon: QiaoyueAnimatedIcon.trigger(
+                          QiaoyueMotions.blink,
+                          trigger: _obscurePassword,
+                          icon: _obscurePassword
                               ? QiaoyueIcons.preview
                               : QiaoyueIcons.hide,
                           size: 18,
@@ -410,8 +412,10 @@ class _SshProfileEditPageState extends ConsumerState<SshProfileEditPage> {
                         onPressed: () => setState(
                           () => _obscurePassphrase = !_obscurePassphrase,
                         ),
-                        icon: QiaoyueIcon(
-                          _obscurePassphrase
+                        icon: QiaoyueAnimatedIcon.trigger(
+                          QiaoyueMotions.blink,
+                          trigger: _obscurePassphrase,
+                          icon: _obscurePassphrase
                               ? QiaoyueIcons.preview
                               : QiaoyueIcons.hide,
                           size: 18,
@@ -474,6 +478,7 @@ class _SshProfileEditPageState extends ConsumerState<SshProfileEditPage> {
                     icon: _testResult!.ok
                         ? QiaoyueIcons.success
                         : QiaoyueIcons.error,
+                    motion: _testResult!.ok ? QiaoyueMotions.success : null,
                     title: _testResult!.ok ? '连接成功' : '连接失败',
                     message: _testResult!.ok
                         ? '远端目录：${_testResult!.remoteCwd ?? _remoteRoot.text}'
@@ -491,12 +496,10 @@ class _SshProfileEditPageState extends ConsumerState<SshProfileEditPage> {
                         style: AppControlStyle.secondaryOutlined(context),
                         onPressed: _testing || _saving ? null : _testConnection,
                         icon: _testing
-                            ? const SizedBox(
-                                width: 15,
-                                height: 15,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.8,
-                                ),
+                            ? const QiaoyueAnimatedIcon.loop(
+                                QiaoyueMotions.testConnection,
+                                size: 17,
+                                semanticLabel: '正在测试连接',
                               )
                             : const QiaoyueIcon(
                                 QiaoyueIcons.testConnection,

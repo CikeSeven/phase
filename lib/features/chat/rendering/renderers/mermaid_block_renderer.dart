@@ -264,8 +264,12 @@ class _MermaidCardState extends State<_MermaidCard> {
                           padding: EdgeInsets.zero,
                         ),
                         onPressed: _copy,
-                        icon: QiaoyueIcon(
-                          _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
+                        icon: QiaoyueAnimatedIcon.trigger(
+                          QiaoyueMotions.copy,
+                          trigger: _copied ? true : null,
+                          icon: _copied
+                              ? QiaoyueIcons.confirm
+                              : QiaoyueIcons.copy,
                           size: 15,
                           color: _copied ? qy.ready : qy.ink2,
                         ),

@@ -142,7 +142,7 @@ void main() {
   });
 
   group('QiaoyueAnimatedIcon', () {
-    testWidgets('触发型首次构建不播放，trigger 变化后播完停在末帧', (tester) async {
+    testWidgets('触发型首次构建不播放，trigger 变化后播放，末帧即静态图标时回到静态绘制', (tester) async {
       await tester.pumpWidget(
         _host(
           const QiaoyueAnimatedIcon.trigger(QiaoyueMotions.copy, trigger: 0),
@@ -159,10 +159,58 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       expect(_motionPainter(tester).time.value, closeTo(200, 20));
       await tester.pumpAndSettle();
+      expect(_motionPainter(tester).time.value, isNull);
+    });
+
+    testWidgets('静态图标另有所指时停在末帧，静态图标复原后回到静态；trigger 变 null 不播放', (tester) async {
+      Widget copyButton({required bool copied}) => _host(
+        QiaoyueAnimatedIcon.trigger(
+          QiaoyueMotions.copy,
+          trigger: copied ? true : null,
+          icon: copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
+        ),
+      );
+      await tester.pumpWidget(copyButton(copied: false));
+      await tester.pumpWidget(copyButton(copied: true));
+      await tester.pumpAndSettle();
       expect(
         _motionPainter(tester).time.value,
         QiaoyueMotions.copy.durationMs.toDouble(),
       );
+
+      await tester.pumpWidget(copyButton(copied: false));
+      expect(tester.hasRunningAnimations, isFalse);
+      expect(_motionPainter(tester).time.value, isNull);
+      expect(_motionPainter(tester).restIcon, same(QiaoyueIcons.copy));
+    });
+
+    testWidgets('playOnMount 首次出现即播放，减少动态效果时只画静态图标', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const QiaoyueAnimatedIcon.trigger(
+            QiaoyueMotions.success,
+            trigger: null,
+            playOnMount: true,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(_motionPainter(tester).time.value, closeTo(100, 20));
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        _host(
+          const QiaoyueAnimatedIcon.trigger(
+            QiaoyueMotions.success,
+            trigger: null,
+            playOnMount: true,
+          ),
+          disableAnimations: true,
+        ),
+      );
+      expect(tester.hasRunningAnimations, isFalse);
+      expect(_motionPainter(tester).time.value, isNull);
     });
 
     testWidgets('减少动态效果时触发也不播放，始终画静态图标', (tester) async {

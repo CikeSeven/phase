@@ -191,8 +191,12 @@ class _McpSecretInputSheetState extends State<McpSecretInputSheet> {
                         tooltip: visible ? '隐藏凭据' : '显示凭据',
                         onPressed: () =>
                             setState(() => _visible[i] = !_visible[i]),
-                        icon: QiaoyueIcon(
-                          visible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
+                        icon: QiaoyueAnimatedIcon.trigger(
+                          QiaoyueMotions.blink,
+                          trigger: visible,
+                          icon: visible
+                              ? QiaoyueIcons.hide
+                              : QiaoyueIcons.preview,
                           size: 18,
                           color: qy.ink2,
                         ),

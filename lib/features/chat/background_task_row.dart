@@ -478,7 +478,7 @@ class _TaskRightStatus extends StatelessWidget {
   }
 }
 
-/// 14dp 任务状态结：运行中呼吸茜点、启动/停止中旋转加载、终态对应语义图标。
+/// 14dp 任务状态结：运行中呼吸茜点、启动中沙漏翻转、停止中转圈、终态对应语义图标。
 class _TaskStatusKnot extends StatelessWidget {
   const _TaskStatusKnot({required this.status, super.key});
 
@@ -489,8 +489,16 @@ class _TaskStatusKnot extends StatelessWidget {
     final qy = context.qy;
     return switch (status) {
       CommandTaskStatus.running => const _BreathingAccentKnot(),
-      CommandTaskStatus.starting ||
-      CommandTaskStatus.stopping => const _SpinningLoaderKnot(),
+      CommandTaskStatus.starting => QiaoyueAnimatedIcon.loop(
+        QiaoyueMotions.pending,
+        size: 14,
+        color: qy.ink2,
+      ),
+      CommandTaskStatus.stopping => QiaoyueAnimatedIcon.loop(
+        QiaoyueMotions.running,
+        size: 14,
+        color: qy.ink2,
+      ),
       CommandTaskStatus.succeeded => QiaoyueIcon(
         QiaoyueIcons.success,
         size: 14,
@@ -586,51 +594,6 @@ class _BreathingAccentKnotState extends State<_BreathingAccentKnot>
           ),
         ],
       ),
-    );
-  }
-}
-
-/// 启动中 / 停止中旋转 `loaderCircle` 图标，减少动态效果时保持静止。
-class _SpinningLoaderKnot extends StatefulWidget {
-  const _SpinningLoaderKnot();
-
-  @override
-  State<_SpinningLoaderKnot> createState() => _SpinningLoaderKnotState();
-}
-
-class _SpinningLoaderKnotState extends State<_SpinningLoaderKnot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1000),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final shouldAnimate =
-        !AppMotion.reduce(context) && TickerMode.valuesOf(context).enabled;
-    if (shouldAnimate) {
-      if (!_controller.isAnimating) _controller.repeat();
-    } else {
-      _controller
-        ..stop()
-        ..value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return RotationTransition(
-      turns: _controller,
-      child: QiaoyueIcon(QiaoyueIcons.running, size: 14, color: qy.ink2),
     );
   }
 }

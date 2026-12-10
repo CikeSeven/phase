@@ -166,8 +166,12 @@ class _SvgDiagramCardState extends State<_SvgDiagramCard> {
                           padding: EdgeInsets.zero,
                         ),
                         onPressed: _copy,
-                        icon: QiaoyueIcon(
-                          _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
+                        icon: QiaoyueAnimatedIcon.trigger(
+                          QiaoyueMotions.copy,
+                          trigger: _copied ? true : null,
+                          icon: _copied
+                              ? QiaoyueIcons.confirm
+                              : QiaoyueIcons.copy,
                           size: 15,
                           color: _copied ? qy.ready : qy.ink2,
                         ),
@@ -348,8 +352,10 @@ class _SvgFullscreenPageState extends State<_SvgFullscreenPage> {
           builder: (panelContext) => IconButton(
             tooltip: _copied ? '已复制 SVG' : '复制 SVG 源码',
             onPressed: () => _copy(panelContext),
-            icon: QiaoyueIcon(
-              _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
+            icon: QiaoyueAnimatedIcon.trigger(
+              QiaoyueMotions.copy,
+              trigger: _copied ? true : null,
+              icon: _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
               size: 18,
               color: _copied ? qy.ready : qy.ink2,
             ),

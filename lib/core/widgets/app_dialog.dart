@@ -152,7 +152,16 @@ class AppDialog extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (icon != null) ...[
-                AppIconBadge(icon: icon!, tone: tone, size: 36, iconSize: 18),
+                AppIconBadge(
+                  icon: icon!,
+                  tone: tone,
+                  size: 36,
+                  iconSize: 18,
+                  // 删除确认弹出时掀一次盖，提示这是删除操作。
+                  motion: identical(icon, QiaoyueIcons.delete)
+                      ? QiaoyueMotions.delete
+                      : null,
+                ),
                 const SizedBox(width: AppSpacing.m),
               ],
               Expanded(

@@ -41,7 +41,16 @@ class ConversationTile extends ConsumerStatefulWidget {
 class _ConversationTileState extends ConsumerState<ConversationTile> {
   final _menuTrigger = ConversationMenuTrigger();
 
+  /// 本行是否是刚置顶后在「置顶」分组里的首次出现：只此一次播放图钉落下。
+  bool _playPinOnMount = false;
+
   Conversation get conversation => widget.conversation;
+
+  @override
+  void initState() {
+    super.initState();
+    _playPinOnMount = justPinnedConversations.remove(conversation.id);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -93,9 +102,11 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                   ),
                 )
               : conversation.pinned
-              ? QiaoyueIcon(
-                  QiaoyueIcons.pin,
+              ? QiaoyueAnimatedIcon.trigger(
+                  QiaoyueMotions.pin,
                   key: const ValueKey('pinned'),
+                  trigger: null,
+                  playOnMount: _playPinOnMount,
                   size: compact ? 12.5 : 13,
                   color: qy.ink2,
                 )

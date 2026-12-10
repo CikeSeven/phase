@@ -513,6 +513,20 @@ class _WorkbenchTabChipState extends State<_WorkbenchTabChip> {
     };
   }
 
+  /// 浏览器标签切到前台时罗盘摆针一次；其余标签与失败态画静态图标。
+  Widget _buildLeadingIcon(Color color) {
+    final icon = _leadingIcon();
+    if (!identical(icon, QiaoyueIcons.browser)) {
+      return QiaoyueIcon(icon, size: 14, color: color);
+    }
+    return QiaoyueAnimatedIcon.trigger(
+      QiaoyueMotions.browser,
+      trigger: widget.active ? true : null,
+      size: 14,
+      color: color,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
@@ -547,7 +561,7 @@ class _WorkbenchTabChipState extends State<_WorkbenchTabChip> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      QiaoyueIcon(_leadingIcon(), size: 14, color: iconColor),
+                      _buildLeadingIcon(iconColor),
                       const SizedBox(width: 5),
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 96),

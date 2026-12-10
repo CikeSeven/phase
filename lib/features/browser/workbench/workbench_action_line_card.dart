@@ -373,7 +373,14 @@ class _WorkbenchActionLineCardState extends State<WorkbenchActionLineCard>
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  icon: const QiaoyueIcon(QiaoyueIcons.takeOver, size: 16),
+                  // 请求接管时按钮出现即泛一圈涟漪，提示需要用户上手。
+                  icon: const QiaoyueAnimatedIcon.trigger(
+                    QiaoyueMotions.ripple,
+                    trigger: null,
+                    icon: QiaoyueIcons.takeOver,
+                    playOnMount: true,
+                    size: 16,
+                  ),
                   label: const Text(
                     '接管操作',
                     maxLines: 1,

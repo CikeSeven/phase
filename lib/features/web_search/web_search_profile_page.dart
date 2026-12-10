@@ -496,8 +496,10 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                                 : () => setState(
                                     () => _keyVisible = !_keyVisible,
                                   ),
-                            icon: QiaoyueIcon(
-                              _keyVisible
+                            icon: QiaoyueAnimatedIcon.trigger(
+                              QiaoyueMotions.blink,
+                              trigger: _keyVisible,
+                              icon: _keyVisible
                                   ? QiaoyueIcons.hide
                                   : QiaoyueIcons.preview,
                               size: 18,
@@ -650,7 +652,11 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                               ? () => _checkCancellation?.cancel()
                               : _check,
                           icon: _checking
-                              ? const AppLoadingIndicator.small()
+                              ? const QiaoyueAnimatedIcon.loop(
+                                  QiaoyueMotions.testConnection,
+                                  size: 15,
+                                  semanticLabel: '正在测试连接',
+                                )
                               : const QiaoyueIcon(
                                   QiaoyueIcons.testConnection,
                                   size: 15,
@@ -663,6 +669,7 @@ class _WebSearchProfilePageState extends ConsumerState<WebSearchProfilePage> {
                       const SizedBox(height: 12),
                       QiaoyueStatusBanner(
                         icon: QiaoyueIcons.success,
+                        motion: QiaoyueMotions.success,
                         title: _notice!,
                         tone: QiaoyuePillTone.ready,
                       ),

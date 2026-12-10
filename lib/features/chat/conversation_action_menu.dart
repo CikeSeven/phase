@@ -17,6 +17,10 @@ import 'conversation_export.dart';
 import 'conversation_export_sheet.dart';
 import '../../core/widgets/icons/icons.dart';
 
+/// 刚被用户置顶的会话 id。置顶后会话移入「置顶」分组、行组件重建，
+/// 由新行首次出现时取走并播放一次图钉落下；之后打开侧栏不再重播。
+final Set<String> justPinnedConversations = {};
+
 /// 供外层行 `onLongPress` 触发懒加载会话操作菜单的轻量句柄。
 class ConversationMenuTrigger {
   VoidCallback? _toggle;
@@ -179,6 +183,9 @@ class _ConversationActionMenuState
             final repository = await ref.read(
               conversationRepositoryProvider.future,
             );
+            if (!conversation.pinned) {
+              justPinnedConversations.add(conversation.id);
+            }
             await repository.setPinned(
               conversation.id,
               pinned: !conversation.pinned,

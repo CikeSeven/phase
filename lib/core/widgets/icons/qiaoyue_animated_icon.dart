@@ -3,7 +3,8 @@
 // 输入：动效常量、尺寸与颜色；触发型另需 `trigger`（值变化即播放一次）。
 // 输出：CustomPaint 画面；未播放、减少动态效果或 TickerMode 关闭时画静态图标。
 // 生命周期：
-// - 触发型用 AnimationController，首次构建不播放，只在 `trigger` 变化时从头播放；
+// - 触发型用 AnimationController，首次构建默认不播放（`playOnMount` 除外），
+//   只在 `trigger` 变为新的非空值时从头播放；
 // - 循环型用 Ticker，相位取帧时间戳对周期取模，同屏多个实例天然同步，
 //   且测试里的假时钟同样生效；TickerMode 关闭时 Ticker 静音、不再出帧；
 // - `MediaQuery.disableAnimations` 为真时不建动画，直接画静态终态。
@@ -29,9 +30,12 @@ class QiaoyueAnimatedIcon extends StatefulWidget {
     this.color,
     this.active = false,
     this.semanticLabel,
-  }) : trigger = null;
+  }) : trigger = null,
+       playOnMount = false;
 
-  /// 触发型：[trigger] 与上一帧不同即播放一次（复制次数、开关状态等）。
+  /// 触发型：[trigger] 变为另一个非空值即播放一次（复制次数、开关状态等）；
+  /// 变为 null 只复位不播放，便于「开启时播、关闭时不播」。
+  /// [playOnMount] 为真时首次出现也播一次，用于结果提示这类「出现即事件」的图标。
   const QiaoyueAnimatedIcon.trigger(
     this.motion, {
     required this.trigger,
@@ -41,10 +45,12 @@ class QiaoyueAnimatedIcon extends StatefulWidget {
     this.color,
     this.active = false,
     this.semanticLabel,
+    this.playOnMount = false,
   });
 
   final QiaoyueMotion motion;
   final Object? trigger;
+  final bool playOnMount;
 
   /// 静态画面；缺省为动效自带的图标。眨眼、涟漪的底图也取这里。
   final QiaoyueIconData? icon;
@@ -68,6 +74,7 @@ class _QiaoyueAnimatedIconState extends State<QiaoyueAnimatedIcon>
   AnimationController? _controller;
   Ticker? _ticker;
   bool _reduceMotion = false;
+  bool _mountHandled = false;
 
   bool get _isLoop => widget.motion.kind == QiaoyueMotionKind.loop;
 
@@ -89,6 +96,11 @@ class _QiaoyueAnimatedIconState extends State<QiaoyueAnimatedIcon>
       _controller?.stop();
       _time.value = null;
     }
+    // 依赖首次就绪时才知道是否减少动态效果，出现即播放放在这里而非 initState。
+    if (!_mountHandled) {
+      _mountHandled = true;
+      if (widget.playOnMount && !_isLoop) _play();
+    }
   }
 
   @override
@@ -102,16 +114,32 @@ class _QiaoyueAnimatedIconState extends State<QiaoyueAnimatedIcon>
       _time.value = null;
       _syncLoop();
     }
-    if (!_isLoop && oldWidget.trigger != widget.trigger) _play();
+    if (_isLoop) return;
+    // 播完后停在末帧；末帧之后静态图标变了（取消置顶、复制回执结束等），
+    // 回到静态画面，免得末帧盖住新状态。播放中不打断，播完前的变化由末帧兜住。
+    final idle = !(_controller?.isAnimating ?? false);
+    if (idle && !identical(oldWidget.restIcon, widget.restIcon)) {
+      _time.value = null;
+    }
+    // 变成 null 表示「复位」，只换静态画面不播放；其余任何变化都从头播一次。
+    if (oldWidget.trigger != widget.trigger && widget.trigger != null) _play();
   }
 
   void _play() {
     if (_reduceMotion) return;
-    final controller = _controller ??= AnimationController(
-      vsync: this,
-      duration: widget.motion.duration,
-    )..addListener(_onTriggerTick);
+    final controller = _controller ??=
+        AnimationController(vsync: this, duration: widget.motion.duration)
+          ..addListener(_onTriggerTick)
+          ..addStatusListener(_onTriggerStatus);
     controller.forward(from: 0);
+  }
+
+  /// 末帧与静态图标相同（静态图标就是动效自带的那枚）时回到静态绘制；
+  /// 否则（如复制回执期间静态图标是对勾）停在末帧，等静态图标变化再复位。
+  void _onTriggerStatus(AnimationStatus status) {
+    if (status.isCompleted && identical(widget.restIcon, widget.motion.icon)) {
+      _time.value = null;
+    }
   }
 
   void _onTriggerTick() {

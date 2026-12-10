@@ -4,7 +4,6 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dropdown.dart';
-import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../providers/presets/provider_preset.dart';
@@ -205,8 +204,12 @@ class ProviderFormSections extends StatelessWidget {
               suffixIcon: IconButton(
                 tooltip: apiKeyVisible ? '隐藏密钥' : '显示密钥',
                 onPressed: enabled ? onToggleKeyVisibility : null,
-                icon: QiaoyueIcon(
-                  apiKeyVisible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
+                icon: QiaoyueAnimatedIcon.trigger(
+                  QiaoyueMotions.blink,
+                  trigger: apiKeyVisible,
+                  icon: apiKeyVisible
+                      ? QiaoyueIcons.hide
+                      : QiaoyueIcons.preview,
                   size: 18,
                   color: qy.ink2,
                 ),
@@ -228,7 +231,11 @@ class ProviderFormSections extends StatelessWidget {
               style: AppControlStyle.secondaryOutlined(context, compact: true),
               onPressed: enabled && !testing ? onTest : null,
               icon: testing
-                  ? const AppLoadingIndicator.small(semanticsLabel: '正在测试连接')
+                  ? const QiaoyueAnimatedIcon.loop(
+                      QiaoyueMotions.testConnection,
+                      size: 15,
+                      semanticLabel: '正在测试连接',
+                    )
                   : const QiaoyueIcon(QiaoyueIcons.testConnection, size: 15),
               label: Text(testing ? '获取中…' : '测试连接'),
             ),
@@ -239,8 +246,10 @@ class ProviderFormSections extends StatelessWidget {
                   liveRegion: true,
                   child: Row(
                     children: [
-                      QiaoyueIcon(
-                        QiaoyueIcons.success,
+                      QiaoyueAnimatedIcon.trigger(
+                        QiaoyueMotions.success,
+                        trigger: testedModelCount,
+                        playOnMount: true,
                         size: 16,
                         color: qy.ready,
                       ),

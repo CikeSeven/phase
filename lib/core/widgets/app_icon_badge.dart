@@ -16,10 +16,14 @@ class AppIconBadge extends StatelessWidget {
     this.tone = AppTone.primary,
     this.size = 36,
     this.iconSize = 18,
+    this.motion,
   }) : assert(size > 0),
        assert(iconSize > 0);
 
   final QiaoyueIconData icon;
+
+  /// 徽标出现时播放一次的动效（如删除确认的掀盖）；为空时画静态图标。
+  final QiaoyueMotion? motion;
   final AppTone tone;
   final double size;
   final double iconSize;
@@ -36,7 +40,16 @@ class AppIconBadge extends StatelessWidget {
           borderRadius: AppRadius.innerAll,
         ),
         alignment: Alignment.center,
-        child: QiaoyueIcon(icon, size: iconSize, color: colors.onContainer),
+        child: motion == null
+            ? QiaoyueIcon(icon, size: iconSize, color: colors.onContainer)
+            : QiaoyueAnimatedIcon.trigger(
+                motion!,
+                trigger: icon,
+                icon: icon,
+                playOnMount: true,
+                size: iconSize,
+                color: colors.onContainer,
+              ),
       ),
     );
   }

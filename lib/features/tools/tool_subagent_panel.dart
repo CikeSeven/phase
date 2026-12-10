@@ -259,10 +259,14 @@ class SubagentStepRow extends StatelessWidget {
     required this.detail,
     required this.statusText,
     required this.statusColor,
+    this.running = false,
     super.key,
   });
 
   final QiaoyueIconData icon;
+
+  /// 运行中画循环动效；同一行转为完成时复用同一个动效图标，播一次描线打勾。
+  final bool running;
   final Color iconColor;
   final String label;
   final String detail;
@@ -274,7 +278,20 @@ class SubagentStepRow extends StatelessWidget {
     final qy = context.qy;
     return Row(
       children: [
-        QiaoyueIcon(icon, size: 13, color: iconColor),
+        running
+            ? QiaoyueAnimatedIcon.loop(
+                QiaoyueMotions.running,
+                size: 13,
+                color: iconColor,
+              )
+            : identical(icon, QiaoyueIcons.success)
+            ? QiaoyueAnimatedIcon.trigger(
+                QiaoyueMotions.success,
+                trigger: true,
+                size: 13,
+                color: iconColor,
+              )
+            : QiaoyueIcon(icon, size: 13, color: iconColor),
         const SizedBox(width: 6),
         Flexible(
           flex: detail.isEmpty ? 1 : 0,

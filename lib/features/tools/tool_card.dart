@@ -42,6 +42,7 @@ import 'tool_mcp_proxy_panel.dart';
 import 'tool_mcp_resource_prompt_panel.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
+import 'tool_header_icon.dart';
 import 'tool_question_panel.dart';
 import 'tool_screenshot_preview.dart';
 import 'tool_search_panel.dart';
@@ -592,9 +593,9 @@ class _ToolCardState extends State<ToolCard>
                           ? Duration.zero
                           : const Duration(milliseconds: 240),
                       curve: Curves.easeOut,
-                      builder: (_, color, _) => QiaoyueIcon(
-                        ToolPresentation.icon(record.toolName),
-                        size: 16,
+                      builder: (_, color, _) => ToolHeaderIcon(
+                        toolName: record.toolName,
+                        status: record.status,
                         color: color ?? iconColor,
                       ),
                     ),

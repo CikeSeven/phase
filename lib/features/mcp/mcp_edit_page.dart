@@ -382,7 +382,10 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
               tooltip: _checking ? '正在检查连接' : '检查连接与工具',
               onPressed: _busy || _dirty || deleting ? null : _check,
               icon: _checking
-                  ? const AppLoadingIndicator.small()
+                  ? const QiaoyueAnimatedIcon.loop(
+                      QiaoyueMotions.testConnection,
+                      semanticLabel: '正在检查连接',
+                    )
                   : const QiaoyueIcon(QiaoyueIcons.testConnection),
             ),
         ],
@@ -548,8 +551,10 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                               onPressed: () => setState(
                                 () => _bearerVisible = !_bearerVisible,
                               ),
-                              icon: QiaoyueIcon(
-                                _bearerVisible
+                              icon: QiaoyueAnimatedIcon.trigger(
+                                QiaoyueMotions.blink,
+                                trigger: _bearerVisible,
+                                icon: _bearerVisible
                                     ? QiaoyueIcons.hide
                                     : QiaoyueIcons.preview,
                                 size: 18,
@@ -828,7 +833,11 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                                 ? null
                                 : _check,
                             icon: _checking
-                                ? const AppLoadingIndicator.small()
+                                ? const QiaoyueAnimatedIcon.loop(
+                                    QiaoyueMotions.testConnection,
+                                    size: 15,
+                                    semanticLabel: '正在检查连接',
+                                  )
                                 : const QiaoyueIcon(
                                     QiaoyueIcons.testConnection,
                                     size: 15,
@@ -855,6 +864,7 @@ class _McpEditPageState extends ConsumerState<McpEditPage> {
                       const SizedBox(height: 12),
                       QiaoyueStatusBanner(
                         icon: QiaoyueIcons.success,
+                        motion: QiaoyueMotions.success,
                         title: '连接正常',
                         message: _entry?.protocolVersion != null
                             ? [

@@ -785,6 +785,11 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                     ),
                     QiaoyueSettingsRow(
                       icon: QiaoyueIcons.bell,
+                      iconMotion: QiaoyueMotions.bell,
+                      iconTrigger:
+                          value.capabilities.value?.notificationsAllowed == true
+                          ? true
+                          : null,
                       title: '任务通知',
                       subtitle: '后台完成或需确认时提醒',
                       showChevron: false,

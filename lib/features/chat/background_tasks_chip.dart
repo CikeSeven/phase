@@ -199,6 +199,8 @@ class _BackgroundTasksChipState extends ConsumerState<BackgroundTasksChip>
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
+                      // 后台任务可能持续数小时，胶囊常驻输入栏，不挂循环动效以免
+                      // 持续出帧耗电；运行态由茜色与计数表达。
                       ExcludeSemantics(
                         child: QiaoyueIcon(
                           QiaoyueIcons.terminal,

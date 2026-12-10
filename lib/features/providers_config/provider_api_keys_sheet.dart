@@ -436,8 +436,10 @@ class _ApiKeyEntryDialogState extends State<_ApiKeyEntryDialog> {
               suffixIcon: IconButton(
                 tooltip: _visible ? '隐藏密钥' : '显示密钥',
                 onPressed: () => setState(() => _visible = !_visible),
-                icon: QiaoyueIcon(
-                  _visible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
+                icon: QiaoyueAnimatedIcon.trigger(
+                  QiaoyueMotions.blink,
+                  trigger: _visible,
+                  icon: _visible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
                   size: 18,
                   color: qy.ink2,
                 ),

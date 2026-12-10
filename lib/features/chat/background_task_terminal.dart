@@ -572,18 +572,16 @@ class _TerminalCopyButton extends StatelessWidget {
             child: SizedBox.square(
               dimension: 32,
               child: Center(
-                child: AnimatedSwitcher(
-                  duration: reduced ? Duration.zero : AppMotion.effects,
-                  child: QiaoyueIcon(
-                    copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
-                    key: ValueKey<bool>(copied),
-                    size: 14,
-                    color: copied
-                        ? QiaoyueColors.dark.ready
-                        : enabled
-                        ? qy.termDim
-                        : qy.termDim.withValues(alpha: 0.35),
-                  ),
+                child: QiaoyueAnimatedIcon.trigger(
+                  QiaoyueMotions.copy,
+                  trigger: copied ? true : null,
+                  icon: copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
+                  size: 14,
+                  color: copied
+                      ? QiaoyueColors.dark.ready
+                      : enabled
+                      ? qy.termDim
+                      : qy.termDim.withValues(alpha: 0.35),
                 ),
               ),
             ),

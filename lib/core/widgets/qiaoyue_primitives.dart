@@ -164,6 +164,8 @@ class QiaoyueSettingsRow extends StatelessWidget {
     super.key,
     this.subtitle,
     this.icon,
+    this.iconMotion,
+    this.iconTrigger,
     this.leading,
     this.trailing,
     this.trailingValue,
@@ -178,6 +180,10 @@ class QiaoyueSettingsRow extends StatelessWidget {
   final String title;
   final String? subtitle;
   final QiaoyueIconData? icon;
+
+  /// 行图标的触发动效：[iconTrigger] 变为新的非空值时播放一次（如开启通知时摇铃）。
+  final QiaoyueMotion? iconMotion;
+  final Object? iconTrigger;
   final Widget? leading;
   final Widget? trailing;
   final String? trailingValue;
@@ -205,11 +211,19 @@ class QiaoyueSettingsRow extends StatelessWidget {
                     borderRadius: AppRadius.innerAll,
                   ),
                   alignment: Alignment.center,
-                  child: QiaoyueIcon(
-                    icon,
-                    size: 18,
-                    color: danger ? qy.err : qy.ink,
-                  ),
+                  child: iconMotion == null
+                      ? QiaoyueIcon(
+                          icon,
+                          size: 18,
+                          color: danger ? qy.err : qy.ink,
+                        )
+                      : QiaoyueAnimatedIcon.trigger(
+                          iconMotion!,
+                          trigger: iconTrigger,
+                          icon: icon,
+                          size: 18,
+                          color: danger ? qy.err : qy.ink,
+                        ),
                 ),
               )
             : null);
@@ -824,6 +838,7 @@ class QiaoyueStatusBanner extends StatelessWidget {
     this.message,
     this.tone = QiaoyuePillTone.warning,
     this.action,
+    this.motion,
   });
 
   final QiaoyueIconData icon;
@@ -831,6 +846,9 @@ class QiaoyueStatusBanner extends StatelessWidget {
   final String? message;
   final QiaoyuePillTone tone;
   final Widget? action;
+
+  /// 横幅出现（或图标换成另一枚）时播放一次的动效，如连接成功的描线打勾。
+  final QiaoyueMotion? motion;
 
   @override
   Widget build(BuildContext context) {
@@ -858,7 +876,16 @@ class QiaoyueStatusBanner extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 1),
-                child: QiaoyueIcon(icon, size: 18, color: fg),
+                child: motion == null
+                    ? QiaoyueIcon(icon, size: 18, color: fg)
+                    : QiaoyueAnimatedIcon.trigger(
+                        motion!,
+                        trigger: icon,
+                        icon: icon,
+                        playOnMount: true,
+                        size: 18,
+                        color: fg,
+                      ),
               ),
               const SizedBox(width: 10),
               Expanded(

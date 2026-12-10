@@ -78,6 +78,7 @@ class _SubagentLiveViewState extends State<SubagentLiveView> {
     final isRunning = ToolPresentation.isInFlight(step.status);
     final isFailed = step.status == ToolCallStatus.failed;
     return SubagentStepRow(
+      running: isRunning,
       icon: isRunning
           ? QiaoyueIcons.running
           : isFailed
@@ -407,8 +408,8 @@ class _SubagentChildConfirmStripState
         children: [
           Row(
             children: [
-              QiaoyueIcon(
-                QiaoyueIcons.awaitConfirm,
+              QiaoyueAnimatedIcon.loop(
+                QiaoyueMotions.awaitConfirm,
                 size: 14,
                 color: qy.accent,
               ),

@@ -318,8 +318,10 @@ class _HeaderEntryDialogState extends State<_HeaderEntryDialog> {
               suffixIcon: IconButton(
                 tooltip: _visible ? '隐藏内容' : '显示内容',
                 onPressed: () => setState(() => _visible = !_visible),
-                icon: QiaoyueIcon(
-                  _visible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
+                icon: QiaoyueAnimatedIcon.trigger(
+                  QiaoyueMotions.blink,
+                  trigger: _visible,
+                  icon: _visible ? QiaoyueIcons.hide : QiaoyueIcons.preview,
                   size: 18,
                   color: qy.ink2,
                 ),
