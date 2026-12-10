@@ -1081,5 +1081,144 @@ void main() {
       expect(find.text('第二段后台执行', findRichText: true), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('后台批量跳段与无尾答终局合拢：历史各段步骤全部可见且不滞留未挂载退场项', (tester) async {
+      tester.view.physicalSize = const Size(390, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final userMsg = ChatMessage(
+        id: 'u-bg-staged',
+        conversationId: 'c-bg-staged',
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '分段在后台继续运行并中断')],
+        createdAt: baseTime,
+      );
+
+      final records = <String, ToolCallRecord>{
+        for (var i = 0; i < 8; i++)
+          'st-$i': makeRecord(
+            id: 'st-$i',
+            toolName: 'shell',
+            arguments: {'command': 'echo step-$i'},
+            offsetSec: i * 2,
+          ),
+      };
+
+      // 1) 前台仅渲染 Stage 0 的前 2 步。
+      final initialMsg = ChatMessage(
+        id: 'a-bg-staged',
+        conversationId: 'c-bg-staged',
+        role: ChatRole.assistant,
+        status: MessageStatus.streaming,
+        modelLabel: '相月',
+        createdAt: baseTime,
+        parts: const [
+          ToolCallPart(toolCallId: 'st-0'),
+          ToolCallPart(toolCallId: 'st-1'),
+        ],
+      );
+
+      final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+        userMsg,
+        initialMsg,
+      ]);
+      final generatingNotifier = ValueNotifier<bool>(true);
+      addTearDown(messagesNotifier.dispose);
+      addTearDown(generatingNotifier.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            toolCallRepositoryProvider.overrideWith(
+              (_) => _MemoryToolCalls(records),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: Listenable.merge([
+                  messagesNotifier,
+                  generatingNotifier,
+                ]),
+                builder: (_, _) => ChatTranscript(
+                  conversationId: 'c-bg-staged',
+                  messages: messagesNotifier.value,
+                  isGenerating: generatingNotifier.value,
+                  topPadding: 16,
+                  bottomPadding: 16,
+                  windowSize: 3,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+
+      // 2) 单帧跳至两段活跃态（Stage 0 共 4 步已收束 + 正文；Stage 1 共 3 步 + 末段正文，且 Stage 1 从未挂载过）。
+      final stagedJumpMsg = initialMsg.copyWith(
+        parts: const [
+          ToolCallPart(toolCallId: 'st-0'),
+          ToolCallPart(toolCallId: 'st-1'),
+          ToolCallPart(toolCallId: 'st-2'),
+          ToolCallPart(toolCallId: 'st-3'),
+          TextPart(text: '阶段一中间总结。'),
+          ToolCallPart(toolCallId: 'st-4'),
+          ToolCallPart(toolCallId: 'st-5'),
+          ToolCallPart(toolCallId: 'st-6'),
+          TextPart(text: '阶段二暂态正文。'),
+        ],
+      );
+      messagesNotifier.value = [userMsg, stagedJumpMsg];
+      for (var i = 0; i < 25; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+
+      // 展开 Stage 0 针脚行：必须包含全部 4 步（含后台新增的 st-2、st-3），不止前 2 步。
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      final stage0History = find.byKey(
+        const ValueKey('stage-history-stage-a-bg-staged-0'),
+      );
+      expect(
+        find.descendant(of: stage0History, matching: find.byType(ToolCard)),
+        findsNWidgets(4),
+      );
+
+      // 3) 随后后台又追加工具 st-7 并在无最终正文时结束（原末段正文从未以 stage-text-wrap 挂载过）。
+      final finishedNoTailText = stagedJumpMsg.copyWith(
+        status: MessageStatus.cancelled,
+        parts: [
+          ...stagedJumpMsg.parts,
+          const ToolCallPart(toolCallId: 'st-7'),
+        ],
+      );
+      generatingNotifier.value = false;
+      messagesNotifier.value = [userMsg, finishedNoTailText];
+      await tester.pumpAndSettle();
+
+      // 展开顶部总针脚行：全部 8 步工具卡与两段历史正文均完整可见，无滞留退场项。
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      await tester.pumpAndSettle();
+      final totalHistory = find.byKey(const ValueKey('turn-history-panel'));
+      expect(totalHistory, findsOneWidget);
+      expect(
+        find.descendant(of: totalHistory, matching: find.byType(ToolCard)),
+        findsNWidgets(8),
+      );
+      expect(
+        find.descendant(
+          of: totalHistory,
+          matching: find.byType(ProcessNarrationRow),
+        ),
+        findsNWidgets(2),
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }

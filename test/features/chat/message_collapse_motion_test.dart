@@ -94,6 +94,77 @@ void main() {
       expect(find.text('详情'), findsNothing);
       expect(tester.hasRunningAnimations, isFalse);
     });
+
+    testWidgets('rollingRow 首次以收起态挂载时仅在 notifyIfMountedCollapsed 为真时补发回调', (
+      tester,
+    ) async {
+      for (final reduceMotion in const [false, true]) {
+        var silentCalls = 0;
+        var notifiedCalls = 0;
+
+        await tester.pumpWidget(
+          _harness(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                QiaoyueCollapsible.rollingRow(
+                  key: ValueKey('silent-$reduceMotion'),
+                  expanded: false,
+                  onCollapsed: () => silentCalls++,
+                  builder: _content,
+                ),
+                QiaoyueCollapsible.rollingRow(
+                  key: ValueKey('notify-$reduceMotion'),
+                  expanded: false,
+                  notifyIfMountedCollapsed: true,
+                  onCollapsed: () => notifiedCalls++,
+                  builder: _content,
+                ),
+              ],
+            ),
+            reduceMotion: reduceMotion,
+          ),
+        );
+        await tester.pump();
+
+        expect(silentCalls, 0);
+        expect(notifiedCalls, 1);
+      }
+    });
+
+    testWidgets('animateOnMount 尚未起帧就被切回收起态时仍能正常回调 onCollapsed', (
+      tester,
+    ) async {
+      var collapsedCalls = 0;
+      const key = ValueKey('animate-on-mount-zero-collapse');
+      await tester.pumpWidget(
+        _harness(
+          QiaoyueCollapsible.rollingRow(
+            key: key,
+            expanded: true,
+            animateOnMount: true,
+            collapseDelay: Duration.zero,
+            onCollapsed: () => collapsedCalls++,
+            builder: _content,
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        _harness(
+          QiaoyueCollapsible.rollingRow(
+            key: key,
+            expanded: false,
+            animateOnMount: true,
+            collapseDelay: Duration.zero,
+            onCollapsed: () => collapsedCalls++,
+            builder: _content,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(collapsedCalls, 1);
+    });
   });
 
   group('AppExpansionBody', () {
