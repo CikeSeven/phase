@@ -256,7 +256,7 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
             if (totals.includesPending) ...[
               const SizedBox(height: 8),
               const QiaoyueStatusBanner(
-                icon: QiaoyueIcons.localTime,
+                icon: QiaoyueIcons.pending,
                 title: '包含进行中请求，统计尚未收口',
                 tone: QiaoyuePillTone.progress,
               ),
