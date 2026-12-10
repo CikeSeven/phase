@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/app_elastic_switch.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/conversation.dart';
 import 'package:phase/data/models/project.dart';
@@ -474,6 +477,100 @@ void main() {
       expect(anchorTop(tester), closeTo(0, 0.5));
       expect(find.text('条目 0'), findsNothing);
       expect(tester.hasRunningAnimations, isFalse);
+    });
+  });
+
+  group('ConversationDrawer 底部区域', () {
+    for (final dark in [false, true]) {
+      testWidgets('${dark ? "深色" : "浅色"}主题：不展示深色模式开关，保留设置入口并可跳转设置页', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        SharedPreferences.setMockInitialValues({});
+        final preferences = await SharedPreferences.getInstance();
+        final container = ProviderContainer(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(preferences),
+            standaloneConversationsProvider.overrideWith(
+              (_) => Stream.value(const <Conversation>[]),
+            ),
+            projectsProvider.overrideWith(
+              (_) => Stream.value(const <Project>[]),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final scaffoldKey = GlobalKey<ScaffoldState>();
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) => Scaffold(
+                key: scaffoldKey,
+                drawer: const ConversationDrawer(width: 316),
+                body: const SizedBox.shrink(),
+              ),
+            ),
+            GoRoute(
+              path: '/settings',
+              builder: (_, _) => const Scaffold(body: Text('设置页占位')),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp.router(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              routerConfig: router,
+            ),
+          ),
+        );
+        scaffoldKey.currentState!.openDrawer();
+        await tester.pumpAndSettle();
+
+        expect(find.text('深色'), findsNothing);
+        expect(find.byIcon(LucideIcons.moon), findsNothing);
+        expect(find.byType(AppElasticSwitch), findsNothing);
+        expect(find.text('设置'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.settings), findsOneWidget);
+
+        await tester.tap(find.text('设置'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('设置页占位'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('边界：极矮横屏与 320dp 窄屏 2.0x 大字号下底部仅展示设置入口且零溢出', (tester) async {
+      for (final (size, scale) in const [
+        (Size(480, 360), 1.0),
+        (Size(320, 640), 2.0),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await _pumpDrawer(
+          tester,
+          items: [_conv('c-1', '边界测试会话', DateTime.now())],
+          dark: scale > 1.0,
+          textScale: scale,
+        );
+
+        expect(find.text('深色'), findsNothing);
+        expect(find.byIcon(LucideIcons.moon), findsNothing);
+        expect(find.byType(AppElasticSwitch), findsNothing);
+        expect(find.text('设置'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
     });
   });
 }

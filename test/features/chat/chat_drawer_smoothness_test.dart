@@ -605,8 +605,11 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    // 2) 在侧栏打开状态下切换深色模式，应实时更新底色且不保留浅色旧快照。
-    await tester.tap(find.text('深色'));
+    // 2) 侧栏不再展示深色模式开关；打开状态下外部切换深色模式时，应实时更新底色且不保留浅色旧快照。
+    expect(find.text('深色'), findsNothing);
+    await host.container
+        .read(themeModeControllerProvider.notifier)
+        .setThemeMode(ThemeMode.dark);
     await tester.pumpAndSettle();
     expect(pushBack.debugHasActiveSnapshot, isFalse);
     expect(

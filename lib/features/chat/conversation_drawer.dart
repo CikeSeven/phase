@@ -13,7 +13,6 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
@@ -23,7 +22,6 @@ import '../../../data/models/project.dart';
 import '../projects/create_project_dialog.dart';
 import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
-import '../settings/theme_mode_controller.dart';
 import 'chat_controller.dart';
 import 'conversation_action_menu.dart';
 import 'conversation_group_section.dart';
@@ -34,7 +32,7 @@ import 'sidebar_mode.dart';
 
 /// 巧月会话侧栏：宽 `min(屏宽 × 88%, 344dp)`、`surface` 底色、右侧 20dp 圆角与 1dp `line` 描边、
 /// 分段切换「聊天 / 项目」、墨色「新会话」、可折叠时间分组列表（置顶 / 今天 / 昨天 / 最近 7 天 / 最近 30 天 / 按月）、
-/// 底部深色开关与设置入口。
+/// 底部设置入口。
 class ConversationDrawer extends ConsumerStatefulWidget {
   const ConversationDrawer({
     required this.width,
@@ -289,7 +287,6 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
     final search = isChat ? _chatSearch : _projectSearch;
     final rawQuery = search.text.trim();
     final query = rawQuery.toLowerCase();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final fullScreen = widget.width >= MediaQuery.sizeOf(context).width - 0.5;
     final radius = fullScreen
         ? BorderRadius.zero
@@ -541,72 +538,58 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
                               decoration: BoxDecoration(
                                 border: Border(top: BorderSide(color: qy.line)),
                               ),
-                              padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _DrawerDarkModeRow(
-                                    isDark: isDark,
-                                    onChanged: (next) => ref
-                                        .read(
-                                          themeModeControllerProvider.notifier,
-                                        )
-                                        .setThemeMode(
-                                          next
-                                              ? ThemeMode.dark
-                                              : ThemeMode.light,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: InkWell(
+                                borderRadius: AppRadius.innerAll,
+                                onTap: () {
+                                  _close();
+                                  context.push('/settings');
+                                },
+                                child: SizedBox(
+                                  height: 52,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 36,
+                                          height: 36,
+                                          decoration: BoxDecoration(
+                                            color: qy.track,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Icon(
+                                            LucideIcons.settings,
+                                            size: 18,
+                                            color: qy.ink,
+                                          ),
                                         ),
-                                  ),
-                                  InkWell(
-                                    borderRadius: AppRadius.innerAll,
-                                    onTap: () {
-                                      _close();
-                                      context.push('/settings');
-                                    },
-                                    child: SizedBox(
-                                      height: 52,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Text(
+                                            '设置',
+                                            style: TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w600,
+                                              color: qy.ink,
+                                            ),
+                                          ),
                                         ),
-                                        child: Row(
-                                          children: [
-                                            Container(
-                                              width: 36,
-                                              height: 36,
-                                              decoration: BoxDecoration(
-                                                color: qy.track,
-                                                shape: BoxShape.circle,
-                                              ),
-                                              alignment: Alignment.center,
-                                              child: Icon(
-                                                LucideIcons.settings,
-                                                size: 18,
-                                                color: qy.ink,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 12),
-                                            Expanded(
-                                              child: Text(
-                                                '设置',
-                                                style: TextStyle(
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: qy.ink,
-                                                ),
-                                              ),
-                                            ),
-                                            Icon(
-                                              LucideIcons.chevronRight,
-                                              size: 18,
-                                              color: qy.ink2,
-                                            ),
-                                          ],
+                                        Icon(
+                                          LucideIcons.chevronRight,
+                                          size: 18,
+                                          color: qy.ink2,
                                         ),
-                                      ),
+                                      ],
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ],
@@ -975,116 +958,6 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
           ),
         ),
       ],
-    );
-  }
-}
-
-class _DrawerDarkModeRow extends StatefulWidget {
-  const _DrawerDarkModeRow({required this.isDark, required this.onChanged});
-
-  final bool isDark;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  State<_DrawerDarkModeRow> createState() => _DrawerDarkModeRowState();
-}
-
-class _DrawerDarkModeRowState extends State<_DrawerDarkModeRow>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _moon = AnimationController(
-    vsync: this,
-    duration: AppMotion.toggleBounce,
-    reverseDuration: AppMotion.toggleBounce,
-    value: widget.isDark ? 1 : 0,
-  );
-  // 双向沿用回弹弹簧；CurvedAnimation 锁定本轮方向，连点开关不跳变。
-  late final CurvedAnimation _moonSpring = CurvedAnimation(
-    parent: _moon,
-    curve: AppMotion.bounceCurve,
-    reverseCurve: AppMotion.bounceReverseCurve,
-  );
-  bool _reduced = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _reduced = AppMotion.reduce(context);
-    if (_reduced) _moon.value = widget.isDark ? 1 : 0;
-  }
-
-  @override
-  void didUpdateWidget(covariant _DrawerDarkModeRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.isDark == widget.isDark) return;
-    if (_reduced) {
-      _moon.value = widget.isDark ? 1 : 0;
-    } else if (widget.isDark) {
-      _moon.forward();
-    } else {
-      _moon.reverse();
-    }
-  }
-
-  @override
-  void dispose() {
-    _moonSpring.dispose();
-    _moon.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return InkWell(
-      borderRadius: AppRadius.innerAll,
-      onTap: () => widget.onChanged(!widget.isDark),
-      child: SizedBox(
-        height: 52,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: qy.track,
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: AnimatedBuilder(
-                  animation: _moon,
-                  child: Icon(LucideIcons.moon, size: 18, color: qy.ink),
-                  builder: (context, child) {
-                    final t = _reduced ? _moon.value : _moonSpring.value;
-                    final angle = -30 * math.pi / 180 * t;
-                    final scale = 1.0 + 0.08 * t;
-                    return Transform.rotate(
-                      angle: angle,
-                      child: Transform.scale(scale: scale, child: child),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  '深色',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: qy.ink,
-                  ),
-                ),
-              ),
-              AppElasticSwitch(
-                value: widget.isDark,
-                onChanged: widget.onChanged,
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
