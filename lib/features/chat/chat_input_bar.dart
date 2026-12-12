@@ -77,8 +77,11 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   double _lastKeyboardInset = 0;
   bool _panelOpen = false;
   bool _canSend = false;
-  bool _submitting = false;
-  bool _accepting = false;
+  // 处于「点击发送 → 用户消息落库（onAccepted）」受理期的提交计数。
+  // 用计数与单次幂等释放隔离各次发送，避免多会话并发时旧运行结束的 finally
+  // 误清正在受理中的新提交状态。
+  int _acceptingCount = 0;
+  bool get _accepting => _acceptingCount > 0;
   List<Attachment> _attachments = const [];
   int? _appliedEditRevision;
   bool _clearingEditLocally = false;
@@ -406,11 +409,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         conversationId != null &&
         modeReady;
     final canSendIdle =
-        !inQueueComposerMode &&
-        _canSend &&
-        !_accepting &&
-        !_submitting &&
-        modeReady;
+        !inQueueComposerMode && _canSend && !_accepting && modeReady;
     final send = ChatSendButton(
       isGenerating: isGenerating,
       awaitingBackgroundTasks: awaitingBackgroundTasks && !isEditingHistory,
@@ -749,15 +748,20 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         .read(chatControllerProvider)
         .conversationPhase(activeId)
         .isGenerating;
-    if (_submitting ||
+    if (_accepting ||
         (!hasNonWhitespaceText(text) && _attachments.isEmpty) ||
         isCurrentGenerating) {
       return;
     }
-    setState(() {
-      _submitting = true;
-      _accepting = true;
-    });
+    var acceptReleased = false;
+    void releaseAccepting({bool notify = true}) {
+      if (acceptReleased) return;
+      acceptReleased = true;
+      if (_acceptingCount > 0) _acceptingCount--;
+      if (notify && mounted) setState(() {});
+    }
+
+    setState(() => _acceptingCount++);
     try {
       final selection = await ref.read(modelSelectionProvider.future);
       if (!mounted) return;
@@ -775,12 +779,18 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           );
         return;
       }
+      if (ref.read(activeConversationProvider).conversationId != activeId) {
+        return;
+      }
       final isStillGenerating = ref
           .read(chatControllerProvider)
           .conversationPhase(activeId)
           .isGenerating;
       if (isStillGenerating) return;
       void handleAccepted({required bool clearEdit}) {
+        // 消息落库受理后即释放受理锁，允许用户切到新会话或空闲会话并发发送，
+        // 同时保证本轮结束进入 finally 时不会误清后续提交的受理状态。
+        releaseAccepting(notify: false);
         if (!mounted) return;
         if (_controller.text == text) _controller.clearInstant();
         final sentIds = attachments.map((attachment) => attachment.id).toSet();
@@ -791,7 +801,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           _clearingEditLocally = false;
         }
         setState(() {
-          _accepting = false;
           _attachments = [
             for (final attachment in _attachments)
               if (!sentIds.contains(attachment.id)) attachment,
@@ -832,12 +841,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _submitting = false;
-          _accepting = false;
-        });
-      }
+      releaseAccepting();
     }
   }
 
