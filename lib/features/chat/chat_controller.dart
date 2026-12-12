@@ -40,6 +40,7 @@ import 'chat_jump_target.dart';
 import 'chat_message_queue.dart';
 import 'chat_operation.dart';
 import 'chat_providers.dart';
+import 'chat_retry_message.dart';
 import 'chat_state.dart';
 import 'context/context_configuration.dart';
 import 'conversation_providers.dart';
@@ -513,6 +514,7 @@ class ChatController extends _$ChatController {
           (session) => session.copyWith(
             isGenerating: true,
             runningConversationId: conversationId,
+            runningRunId: '',
             clearStreaming: true,
             clearContext: true,
           ),
@@ -846,6 +848,32 @@ class ChatController extends _$ChatController {
     }
   }
 
+  /// 重试当前分支末尾的失败模型请求。
+  ///
+  /// 首轮失败时回退到原始用户输入重新回答；多轮工具循环或后台任务续答中途失败时，
+  /// 回退到失败尝试之前的最后一条工具结果 / 续答通知，保留已完成步骤直接续跑。
+  Future<void> retryFailedTurn() async {
+    _checkPermissionSave();
+    final conversationId = ref.read(activeConversationProvider).conversationId;
+    if (conversationId == null || _busyFor(conversationId)) return;
+    final operation = _beginOperation(conversationId);
+    try {
+      await initializeTaskContinuations();
+      _resumeTaskReplies(conversationId);
+      await ref.read(runRecoveryControllerProvider.notifier).initialize();
+      await _retryFailedTurn(operation);
+    } finally {
+      _releaseOperation(operation);
+    }
+  }
+
+  /// 立即跳过当前会话自动重试的剩余退避倒计时，马上发起下一次模型请求。
+  void retryNow(String conversationId) {
+    final operation = _conversationOperations[conversationId];
+    if (operation == null) return;
+    _drivers[operation]?.retryNow();
+  }
+
   /// 编辑指定历史用户消息并从其父节点分叉重发。
   ///
   /// 仅在用户确认发送后才写入新用户消息并切换当前分支指针，原消息及其后的回答与工具轮
@@ -1023,6 +1051,42 @@ class ChatController extends _$ChatController {
       repository: repository,
       conversationId: conversationId,
       inputMessageId: userMessage.id,
+      selection: selection,
+      assistant: assistant,
+      mode: permissions.mode,
+    );
+  }
+
+  Future<void> _retryFailedTurn(ChatOperation operation) async {
+    final revision = _viewRevision;
+    final conversationId = operation.conversationId;
+    if (conversationId == null) return;
+    _checkRecoveredConversation(conversationId);
+
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    final thread = await repository.getThread(conversationId);
+    if (thread == null || thread.branch.isEmpty) return;
+    final permissions = thread.conversation.permissions;
+
+    final anchor = resolveRetryAnchorMessage(thread.branch);
+    if (anchor == null) return;
+
+    final selection = await ref.refresh(modelSelectionProvider.future);
+    if (selection == null) {
+      throw const UnknownFailure('尚未选择服务商与模型');
+    }
+    final assistant = await awaitAssistantContext(ref);
+
+    if (revision != _viewRevision) throw const OperationFailure('会话已切换，请重试');
+
+    _claimOperation(operation, conversationId);
+    await repository.setCurrentMessage(conversationId, anchor.id);
+
+    await _startRun(
+      operation: operation,
+      repository: repository,
+      conversationId: conversationId,
+      inputMessageId: anchor.id,
       selection: selection,
       assistant: assistant,
       mode: permissions.mode,
@@ -1376,6 +1440,7 @@ class ChatController extends _$ChatController {
         ChatRunStarted(:final attachments) => session.copyWith(
           isGenerating: true,
           runningConversationId: update.conversationId,
+          runningRunId: update.runId,
           clearContext: true,
           clearStreaming: true,
           clearStreamingToolCalls: true,
@@ -1384,6 +1449,7 @@ class ChatController extends _$ChatController {
         ChatStreamingStarted(:final messageId) => session.copyWith(
           isGenerating: true,
           runningConversationId: update.conversationId,
+          runningRunId: update.runId,
           streamingParts: const [],
           streamingToolCalls: const {},
           streamingMessageId: messageId,

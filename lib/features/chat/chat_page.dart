@@ -1171,6 +1171,23 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
     }
   }
 
+  /// 重试分支末尾的失败模型请求；首轮失败回到用户输入，工具循环中途失败保留已完成步骤。
+  Future<void> _handleRetryFailure() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(chatControllerProvider.notifier).retryFailedTurn();
+    } on Failure catch (error) {
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        buildAppSnackBar(content: Text(error.userMessage)),
+      );
+    }
+  }
+
+  void _handleRetryNow() {
+    ref.read(chatControllerProvider.notifier).retryNow(widget.conversationId);
+  }
+
   void _handleEditUserMessage(
     ChatMessage message,
     List<Attachment> attachments,
@@ -1257,6 +1274,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           state.streamingMessageId,
           state.retry,
           state.pausedCompletionConversationIds.contains(widget.conversationId),
+          state.runningRunId,
         ),
       ),
     );
@@ -1318,8 +1336,11 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             workingDirectory: value?.conversation.workingDirectory,
             allowedLocalRoots: allowedLocalRoots,
             isGenerating: isRunningThisConv,
+            runningRunId: isRunningThisConv ? (state.$9 ?? '') : null,
             awaitingBackgroundTasks: awaitingBackgroundTasks,
             onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
+            onRetryFailure: state.$5 || state.$3 ? null : _handleRetryFailure,
+            onRetryNow: isRunningThisConv ? _handleRetryNow : null,
             editingMessageId:
                 editingTarget?.message.conversationId == widget.conversationId
                 ? editingTarget?.message.id

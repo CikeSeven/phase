@@ -6,15 +6,27 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../data/models/chat_message.dart';
-import 'chat_selection_area.dart';
-import 'qiaoyue_thread_rail.dart';
 import '../../core/widgets/icons/icons.dart';
+import 'chat_selection_area.dart';
+import 'failed_reply_card.dart';
+import 'qiaoyue_thread_rail.dart';
 
-/// 巧月宿主通知 / 失败横幅：与丝线正文左缘对齐，失败态使用赭底与虚线结。
+/// 巧月宿主通知 / 失败重试卡：与丝线正文左缘对齐，失败态使用赭底与虚线结。
 class SystemMessageBubble extends StatelessWidget {
-  const SystemMessageBubble({required this.message, super.key});
+  const SystemMessageBubble({
+    required this.message,
+    this.onRetry,
+    this.showSwitchModel = false,
+    this.hasPrecedingAssistant = true,
+    this.animateEntrance = false,
+    super.key,
+  });
 
   final ChatMessage message;
+  final Future<void> Function()? onRetry;
+  final bool showSwitchModel;
+  final bool hasPrecedingAssistant;
+  final bool animateEntrance;
 
   String get _text {
     final text = message.text;
@@ -40,42 +52,50 @@ class SystemMessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final qy = context.qy;
     final failed = message.status == MessageStatus.failed;
+    final actionableFailure = failed && (onRetry != null || showSwitchModel);
     final foreground = failed ? qy.err : qy.ink2;
 
-    final card = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: failed ? qy.errBg : qy.code,
-        borderRadius: AppRadius.cardAll,
-        border: Border.all(color: failed ? qy.errBorder : qy.line),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: QiaoyueIcon(
-              failed ? QiaoyueIcons.error : QiaoyueIcons.note,
-              size: 16,
-              color: foreground,
+    final Widget card = actionableFailure
+        ? FailedReplyCard(
+            reason: _text,
+            onRetry: onRetry,
+            showSwitchModel: showSwitchModel,
+            animate: animateEntrance,
+          )
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: failed ? qy.errBg : qy.code,
+              borderRadius: AppRadius.cardAll,
+              border: Border.all(color: failed ? qy.errBorder : qy.line),
             ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: ChatSelectionArea(
-              child: Text(
-                _text,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 19 / 13,
-                  color: failed ? qy.err : qy.ink3,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: QiaoyueIcon(
+                    failed ? QiaoyueIcons.error : QiaoyueIcons.note,
+                    size: 16,
+                    color: foreground,
+                  ),
                 ),
-              ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ChatSelectionArea(
+                    child: Text(
+                      _text,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 19 / 13,
+                        color: failed ? qy.err : qy.ink3,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
-    );
+          );
 
     return SizeChangedLayoutNotifier(
       child: Semantics(
@@ -90,10 +110,12 @@ class SystemMessageBubble extends StatelessWidget {
           ),
           child: failed
               ? QiaoyueThreadRow(
-                  topLine: QiaoyueLineTone.dashed,
+                  topLine: hasPrecedingAssistant
+                      ? QiaoyueLineTone.dashed
+                      : QiaoyueLineTone.none,
                   bottomLine: QiaoyueLineTone.none,
                   knot: QiaoyueKnotKind.retryDashed,
-                  knotY: 22,
+                  knotY: actionableFailure ? 23 : 22,
                   child: card,
                 )
               : Padding(

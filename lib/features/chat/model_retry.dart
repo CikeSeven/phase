@@ -51,11 +51,13 @@ class ModelRetryState {
 }
 
 /// 停止时销毁退避定时器，不等到下一次请求才检查取消。
-/// 若传入 [wakeSignal]（如回到前台或网络恢复），在短暂防抖后可提前唤醒进入重试。
+/// 若传入 [wakeSignal]（如回到前台或网络恢复），在短暂防抖后可提前唤醒进入重试；
+/// 若传入 [immediateWake]（用户主动点按「立即重试」），则无防抖立刻结束等待。
 Future<void> waitForModelRetry(
   Duration delay,
   RunCancellation cancellation, {
   Stream<void>? wakeSignal,
+  Future<void>? immediateWake,
 }) async {
   if (cancellation.isCancelled) return;
   final done = Completer<void>();
@@ -66,6 +68,9 @@ Future<void> waitForModelRetry(
   final timer = Timer(delay, finish);
   StreamSubscription<void>? wakeSub;
   Timer? wakeGuard;
+  if (immediateWake != null) {
+    unawaited(immediateWake.then((_) => finish(), onError: (_) {}));
+  }
   if (wakeSignal != null) {
     final startedAt = DateTime.now();
     wakeSub = wakeSignal.listen((_) {

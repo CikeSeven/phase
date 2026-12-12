@@ -63,6 +63,9 @@ class _CachedMessageEntries {
     required this.showFailure,
     required this.canRegenerate,
     required this.onRegenerate,
+    required this.onRetryFailure,
+    required this.onRetryNow,
+    required this.hasPrecedingAssistant,
     required this.userActionsExpanded,
     required this.isEditing,
     required this.canEdit,
@@ -84,6 +87,9 @@ class _CachedMessageEntries {
   final bool showFailure;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
+  final Future<void> Function()? onRetryFailure;
+  final VoidCallback? onRetryNow;
+  final bool hasPrecedingAssistant;
   final bool userActionsExpanded;
   final bool isEditing;
   final bool canEdit;
@@ -134,6 +140,8 @@ class ChatTranscript extends StatefulWidget {
     this.workingDirectory,
     this.allowedLocalRoots = const [],
     this.onRegenerate,
+    this.onRetryFailure,
+    this.onRetryNow,
     this.editingMessageId,
     this.onEditUserMessage,
     this.branchProjection = ConversationBranchProjection.empty,
@@ -142,6 +150,7 @@ class ChatTranscript extends StatefulWidget {
     this.jumpTarget,
     this.onJumpTargetConsumed,
     this.isGenerating = false,
+    this.runningRunId,
     this.awaitingBackgroundTasks = false,
     this.topPadding = 0,
     this.bottomPadding = 0,
@@ -164,6 +173,12 @@ class ChatTranscript extends StatefulWidget {
 
   /// 从原用户消息重新生成最后一整轮回答；生成中时不提供。
   final Future<void> Function()? onRegenerate;
+
+  /// 重试分支末尾的失败模型请求；未传时在失败卡片上回退到 [onRegenerate]。
+  final Future<void> Function()? onRetryFailure;
+
+  /// 自动重试倒计时期间点击「立即重试」跳过等待；非运行态为空。
+  final VoidCallback? onRetryNow;
 
   /// 当前处于输入框编辑重发状态的用户消息 ID。
   final String? editingMessageId;
@@ -190,6 +205,9 @@ class ChatTranscript extends StatefulWidget {
 
   /// 当前会话的整轮运行仍活动；工具轮收口或请求间隙不代表运行已结束。
   final bool isGenerating;
+
+  /// 当前活跃运行 ID（新运行已声明尚未分配 ID 时为空串，未传为 null 以兼容静态测试）。
+  final String? runningRunId;
 
   /// 当前会话末条助手消息是否挂起了将自动续答的后台任务（尚未完全结束）。
   final bool awaitingBackgroundTasks;
@@ -251,6 +269,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
   final _liveThinkingBubbleIds = <String>{};
   final _knownMessageIds = <String>{};
   final _newlySentUserIds = <String>{};
+  final _newlyArrivedFailureIds = <String>{};
   List<_TranscriptEntry> _entries = const [];
   Map<Key, int> _reverseIndices = const {};
   Map<Key, int> _forwardIndices = const {};
@@ -504,8 +523,11 @@ class _ChatTranscriptState extends State<ChatTranscript>
         !identical(oldWidget.attachments, widget.attachments) ||
         !identical(oldWidget.branchProjection, widget.branchProjection) ||
         oldWidget.isGenerating != widget.isGenerating ||
+        oldWidget.runningRunId != widget.runningRunId ||
         oldWidget.awaitingBackgroundTasks != widget.awaitingBackgroundTasks ||
         oldWidget.onRegenerate != widget.onRegenerate ||
+        oldWidget.onRetryFailure != widget.onRetryFailure ||
+        oldWidget.onRetryNow != widget.onRetryNow ||
         oldWidget.editingMessageId != widget.editingMessageId ||
         oldWidget.onEditUserMessage != widget.onEditUserMessage ||
         oldWidget.onSwitchBranch != widget.onSwitchBranch ||
@@ -526,6 +548,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _knownMessageIds.clear();
       _recordInitialMessageState();
       _newlySentUserIds.clear();
+      _newlyArrivedFailureIds.clear();
       _selectedUserMessageId = null;
       _initPinnedTurnForInitialState();
       _pendingPinNewTurn = false;
@@ -582,12 +605,15 @@ class _ChatTranscriptState extends State<ChatTranscript>
           for (var i = 0; i < newMsgs.length; i++) {
             final m = newMsgs[i];
             if (i < oldMsgs.length && identical(oldMsgs[i], m)) continue;
-            if (_knownMessageIds.add(m.id) &&
-                m.role == ChatRole.user &&
-                !isHistoricalBranchSwitch) {
-              _newlySentUserIds.add(m.id);
-              latestNewUser = m;
-              newUserCount++;
+            if (_knownMessageIds.add(m.id) && !isHistoricalBranchSwitch) {
+              if (m.role == ChatRole.user) {
+                _newlySentUserIds.add(m.id);
+                latestNewUser = m;
+                newUserCount++;
+              } else if (m.role == ChatRole.system &&
+                  m.status == MessageStatus.failed) {
+                _newlyArrivedFailureIds.add(m.id);
+              }
             }
           }
           final isSingleFreshTurn =
@@ -1325,6 +1351,16 @@ class _ChatTranscriptState extends State<ChatTranscript>
     ),
   );
 
+  bool _shouldShowWaitingForReply(List<ChatMessage> messages) {
+    if (!widget.isGenerating || messages.isEmpty) return false;
+    final last = messages.last;
+    if (last.role == ChatRole.user) return true;
+    final runId = widget.runningRunId;
+    return runId != null &&
+        last.role == ChatRole.assistant &&
+        last.runId != runId;
+  }
+
   /// 流式增量快路径：若仅末尾一条消息变化，O(K_tail) 就地替换尾部切片并仅刷新前向索引，
   /// 历史倒序索引零重建，支持流式单块与多块统一 Sliver 虚拟化。
   bool _tryFastUpdateTail(ChatTranscript oldWidget) {
@@ -1335,14 +1371,17 @@ class _ChatTranscriptState extends State<ChatTranscript>
         oldMsgs.length != count ||
         !identical(oldWidget.attachments, widget.attachments) ||
         oldWidget.isGenerating != widget.isGenerating ||
+        oldWidget.runningRunId != widget.runningRunId ||
         oldWidget.awaitingBackgroundTasks != widget.awaitingBackgroundTasks ||
         oldWidget.windowSize != widget.windowSize ||
         oldWidget.onRegenerate != widget.onRegenerate ||
+        oldWidget.onRetryFailure != widget.onRetryFailure ||
+        oldWidget.onRetryNow != widget.onRetryNow ||
         oldWidget.editingMessageId != widget.editingMessageId ||
         oldWidget.onEditUserMessage != widget.onEditUserMessage ||
         oldWidget.onSwitchBranch != widget.onSwitchBranch ||
         oldWidget.onForkMessage != widget.onForkMessage ||
-        (widget.isGenerating && newMsgs.last.role == ChatRole.user) ||
+        _shouldShowWaitingForReply(newMsgs) ||
         _entries.isEmpty) {
       return false;
     }
@@ -1420,7 +1459,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     for (var index = 0; index < messages.length; index++) {
       entries.addAll(_entriesForMessage(index));
     }
-    if (widget.isGenerating && messages.last.role == ChatRole.user) {
+    if (_shouldShowWaitingForReply(messages)) {
       entries.add(_waitingForReplyEntry);
     }
     _entries = entries;
@@ -1469,11 +1508,16 @@ class _ChatTranscriptState extends State<ChatTranscript>
   List<_TranscriptEntry> _entriesForMessage(int index) {
     final messages = widget.messages;
     final message = messages[index];
+    final previous = index > 0 ? messages[index - 1] : null;
     final following = index + 1 < messages.length ? messages[index + 1] : null;
+    final hasPrecedingAssistant = previous?.role == ChatRole.assistant;
     final showFailure =
         following?.role != ChatRole.system ||
         following?.status != MessageStatus.failed;
-    final isRunning = widget.isGenerating && index == messages.length - 1;
+    final isRunning =
+        widget.isGenerating &&
+        index == messages.length - 1 &&
+        (widget.runningRunId == null || message.runId == widget.runningRunId);
     final awaitingBackgroundTasks =
         widget.awaitingBackgroundTasks &&
         index == messages.length - 1 &&
@@ -1487,6 +1531,25 @@ class _ChatTranscriptState extends State<ChatTranscript>
         message.role == ChatRole.assistant &&
         index == messages.length - 1;
     final effectiveOnRegenerate = canRegenerate ? widget.onRegenerate : null;
+    final failureRetryHandler = widget.onRetryFailure ?? widget.onRegenerate;
+    final canRetryTailFailure =
+        failureRetryHandler != null &&
+        !widget.isGenerating &&
+        !awaitingBackgroundTasks &&
+        index == messages.length - 1 &&
+        message.status == MessageStatus.failed &&
+        !isTurnLimitNoticeMessage(message) &&
+        (message.role == ChatRole.system ||
+            (message.role == ChatRole.assistant && showFailure));
+    final effectiveOnRetryFailure = canRetryTailFailure
+        ? failureRetryHandler
+        : null;
+    final effectiveOnRetryNow =
+        message is ChatRetryMessage &&
+            widget.isGenerating &&
+            index == messages.length - 1
+        ? widget.onRetryNow
+        : null;
     final isUser = message.role == ChatRole.user;
     final userActionsExpanded = isUser && _selectedUserMessageId == message.id;
     final isEditing = isUser && widget.editingMessageId == message.id;
@@ -1516,6 +1579,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
         cached.showFailure == showFailure &&
         cached.canRegenerate == canRegenerate &&
         cached.onRegenerate == effectiveOnRegenerate &&
+        cached.onRetryFailure == effectiveOnRetryFailure &&
+        cached.onRetryNow == effectiveOnRetryNow &&
+        cached.hasPrecedingAssistant == hasPrecedingAssistant &&
         cached.userActionsExpanded == userActionsExpanded &&
         cached.isEditing == isEditing &&
         cached.canEdit == canEdit &&
@@ -1538,6 +1604,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: effectiveOnRegenerate,
+      onRetryFailure: effectiveOnRetryFailure,
+      onRetryNow: effectiveOnRetryNow,
+      hasPrecedingAssistant: hasPrecedingAssistant,
       userActionsExpanded: userActionsExpanded,
       isEditing: isEditing,
       onEditUserMessage: effectiveOnEdit,
@@ -1556,6 +1625,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: effectiveOnRegenerate,
+      onRetryFailure: effectiveOnRetryFailure,
+      onRetryNow: effectiveOnRetryNow,
+      hasPrecedingAssistant: hasPrecedingAssistant,
       userActionsExpanded: userActionsExpanded,
       isEditing: isEditing,
       canEdit: canEdit,
@@ -1580,6 +1652,9 @@ class _ChatTranscriptState extends State<ChatTranscript>
     required bool showFailure,
     required bool canRegenerate,
     required Future<void> Function()? onRegenerate,
+    required Future<void> Function()? onRetryFailure,
+    required VoidCallback? onRetryNow,
+    required bool hasPrecedingAssistant,
     required bool userActionsExpanded,
     required bool isEditing,
     required void Function(ChatMessage message, List<Attachment> attachments)?
@@ -1842,6 +1917,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
           disableBranchSwitch: disableBranchSwitch,
           highlighted: highlightedKey == bubbleKey,
           onRegenerate: onRegenerate,
+          onRetryFailure: onRetryFailure,
+          onRetryNow: onRetryNow,
+          hasPrecedingAssistant: hasPrecedingAssistant,
+          animateFailureEntrance: _newlyArrivedFailureIds.contains(message.id),
         ),
       ),
     ];

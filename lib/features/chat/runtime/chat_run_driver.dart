@@ -159,6 +159,12 @@ class ChatRunDriver implements AgentLoopHost {
     return task;
   }
 
+  /// 立即跳过当前模型轮自动重试的剩余退避等待。
+  void retryNow() {
+    if (_closed || isCancelled) return;
+    _models?.retryNow();
+  }
+
   /// 收到用户引导消息：软打断正在进行的模型流/重试退避，并解除待确认、提问或人工接管阻塞。
   void notifySteer() {
     if (_closed || isCancelled) return;
@@ -224,9 +230,18 @@ class ChatRunDriver implements AgentLoopHost {
       String? taskTitle;
       try {
         final initialThread = await _repository.getThread(run.conversationId);
-        final inputMessage = initialThread?.branch
-            .where((m) => m.id == run.inputMessageId)
+        final branch = initialThread?.branch;
+        var inputMessage = branch
+            ?.where((m) => m.id == run.inputMessageId)
             .firstOrNull;
+        // 从工具结果或后台任务续答锚点重试时，悬浮窗标题仍优先取最近的用户指令。
+        if (branch != null &&
+            (inputMessage == null || inputMessage.role != ChatRole.user)) {
+          final lastUserIdx = branch.lastIndexWhere(
+            (m) => m.role == ChatRole.user,
+          );
+          if (lastUserIdx >= 0) inputMessage = branch[lastUserIdx];
+        }
         final text = inputMessage?.parts
             .whereType<TextPart>()
             .map((part) => part.text.trim())

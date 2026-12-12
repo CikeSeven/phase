@@ -168,6 +168,7 @@ class ModelTurnRunner {
   bool _stoppedManually = false;
   bool _steerInterrupted = false;
   RunCancellation? _turnCancellation;
+  Completer<void>? _retryWakeCompleter;
   List<MessagePart> _turnParts = const [];
   TokenUsage? _turnUsage;
   String? _requestId;
@@ -220,6 +221,13 @@ class ModelTurnRunner {
       _steerInterrupted = false;
       _observe(ChatRetryChanged(_run.id, _run.conversationId, null));
     }
+  }
+
+  /// 用户主动触发立即重试，跳过当前自动重试的剩余退避等待。
+  void retryNow() {
+    if (_isTurnStopped) return;
+    final wake = _retryWakeCompleter;
+    if (wake != null && !wake.isCompleted) wake.complete();
   }
 
   /// 收到用户引导消息时软打断当前模型流或重试退避，保留整轮运行继续。
@@ -944,11 +952,20 @@ class ModelTurnRunner {
                 error.category == ProviderErrorCategory.incompleteResponse
             ? _execution.resumeWakeStream()
             : null;
-        await waitForModelRetry(
-          delay,
-          _activeCancellation,
-          wakeSignal: wakeSignal,
-        );
+        final retryWake = Completer<void>();
+        _retryWakeCompleter = retryWake;
+        try {
+          await waitForModelRetry(
+            delay,
+            _activeCancellation,
+            wakeSignal: wakeSignal,
+            immediateWake: retryWake.future,
+          );
+        } finally {
+          if (identical(_retryWakeCompleter, retryWake)) {
+            _retryWakeCompleter = null;
+          }
+        }
         if (isCancelled) return turn;
         if (_steerInterrupted) {
           _turnFailure = null;

@@ -14,6 +14,7 @@ class ChatState {
     this.attachments = const {},
     this.isGenerating = false,
     this.runningConversationId,
+    this.runningRunId,
     this.streamingMessageId,
     this.retry,
     this.savingPermissionMode = false,
@@ -33,6 +34,7 @@ class ChatState {
   final Map<String, Attachment> attachments;
   final bool isGenerating;
   final String? runningConversationId;
+  final String? runningRunId;
   final String? streamingMessageId;
   final ModelRetryState? retry;
   final bool savingPermissionMode;
@@ -174,6 +176,7 @@ class ChatState {
       attachments: session?.attachments ?? const {},
       isGenerating: session?.isGenerating ?? false,
       runningConversationId: session?.runningConversationId,
+      runningRunId: session?.runningRunId,
       streamingMessageId: session?.streamingMessageId,
       retry: session?.retry,
       savingPermissionMode: session?.savingPermissionMode ?? false,
@@ -242,6 +245,7 @@ class ChatState {
     Map<String, Attachment>? attachments,
     bool? isGenerating,
     String? runningConversationId,
+    String? runningRunId,
     String? streamingMessageId,
     bool clearStreaming = false,
     bool clearStreamingToolCalls = false,
@@ -270,6 +274,7 @@ class ChatState {
       isGenerating: isGenerating ?? this.isGenerating,
       runningConversationId:
           runningConversationId ?? this.runningConversationId,
+      runningRunId: runningRunId ?? this.runningRunId,
       streamingMessageId: streamingMessageId ?? this.streamingMessageId,
       retry: retry ?? this.retry,
       savingPermissionMode: savingPermissionMode ?? this.savingPermissionMode,
@@ -308,6 +313,7 @@ class ChatState {
     Map<String, Attachment>? attachments,
     bool? isGenerating,
     String? runningConversationId,
+    String? runningRunId,
     String? streamingMessageId,
     ModelRetryState? retry,
     bool? savingPermissionMode,
@@ -332,6 +338,7 @@ class ChatState {
     runningConversationId: clearRun
         ? null
         : runningConversationId ?? this.runningConversationId,
+    runningRunId: clearRun ? null : runningRunId ?? this.runningRunId,
     streamingMessageId: clearStreaming
         ? null
         : streamingMessageId ?? this.streamingMessageId,
@@ -364,6 +371,7 @@ class ChatSessionState {
     required this.attachments,
     required this.isGenerating,
     required this.runningConversationId,
+    this.runningRunId,
     required this.streamingMessageId,
     required this.retry,
     required this.savingPermissionMode,
@@ -378,6 +386,7 @@ class ChatSessionState {
   final Map<String, Attachment> attachments;
   final bool isGenerating;
   final String? runningConversationId;
+  final String? runningRunId;
   final String? streamingMessageId;
   final ModelRetryState? retry;
   final bool savingPermissionMode;
@@ -392,6 +401,7 @@ class ChatSessionState {
     attachments: state.attachments,
     isGenerating: state.isGenerating,
     runningConversationId: state.runningConversationId,
+    runningRunId: state.runningRunId,
     streamingMessageId: state.streamingMessageId,
     retry: state.retry,
     savingPermissionMode: state.savingPermissionMode,

@@ -4,14 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/theme/app_control_style.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_breathing_dots.dart';
 import '../../core/widgets/content_expansion_notification.dart';
-import '../../core/widgets/qiaoyue_motion.dart';
 import '../../data/models/attachment.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
@@ -28,7 +26,7 @@ import 'chat_retry_message.dart';
 import 'chat_retry_message_bubble.dart';
 import 'chat_selection_area.dart';
 import 'choreography_primitives.dart';
-import 'model_picker_sheet.dart';
+import 'failed_reply_card.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'rendering/block_ir.dart';
 import 'streaming_tool_call.dart';
@@ -44,7 +42,6 @@ import 'turn_section_widgets.dart';
 import 'turn_stage_state.dart';
 import 'turn_stitch_row.dart';
 import 'user_message_bubble.dart';
-import '../../core/widgets/icons/icons.dart';
 
 /// 判断消息是否包含非空正文文本，不触发整条文本拼接分配。
 bool messageHasText(ChatMessage message) {
@@ -419,6 +416,10 @@ class MessageBubble extends StatelessWidget {
     required this.message,
     this.attachments = const {},
     this.onRegenerate,
+    this.onRetryFailure,
+    this.onRetryNow,
+    this.hasPrecedingAssistant = true,
+    this.animateFailureEntrance = false,
     this.isRunning = false,
     this.awaitingBackgroundTasks = false,
     this.showFailure = true,
@@ -444,6 +445,18 @@ class MessageBubble extends StatelessWidget {
   final ChatMessage message;
   final Map<String, Attachment> attachments;
   final Future<void> Function()? onRegenerate;
+
+  /// 重试失败的模型请求（保留已完成工具步骤；若未传则失败助手卡回退到 [onRegenerate]）。
+  final Future<void> Function()? onRetryFailure;
+
+  /// 自动重试退避期间跳过剩余等待、立即发起下一次请求。
+  final VoidCallback? onRetryNow;
+
+  /// 紧邻前一条可见消息是否属于助手回复，决定失败/重试卡上方是否绘制连接虚线。
+  final bool hasPrecedingAssistant;
+
+  /// 新出现的失败重试卡是否播放回弹入场动效。
+  final bool animateFailureEntrance;
   final bool isRunning;
 
   /// 该条助手消息是否挂起了将自动续答的后台任务（此时大轮尚未完全结束）。
@@ -496,10 +509,20 @@ class MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (message case final ChatRetryMessage retryMessage) {
-      return ChatRetryMessageBubble(message: retryMessage);
+      return ChatRetryMessageBubble(
+        message: retryMessage,
+        onRetryNow: onRetryNow,
+        hasPrecedingAssistant: hasPrecedingAssistant,
+      );
     }
     if (message.role == ChatRole.system) {
-      return SystemMessageBubble(message: message);
+      return SystemMessageBubble(
+        message: message,
+        onRetry: onRetryFailure,
+        showSwitchModel: onRetryFailure != null,
+        hasPrecedingAssistant: hasPrecedingAssistant,
+        animateEntrance: animateFailureEntrance,
+      );
     }
     if (_isUser) {
       final info = branchInfo;
@@ -530,6 +553,7 @@ class MessageBubble extends StatelessWidget {
       showFailure: showFailure,
       canRegenerate: canRegenerate,
       onRegenerate: onRegenerate,
+      onRetryFailure: onRetryFailure,
       branchInfo: branchInfo,
       onSwitchBranch: onSwitchBranch,
       onFork: onFork,
@@ -553,6 +577,7 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
     required this.showFailure,
     required this.canRegenerate,
     required this.onRegenerate,
+    required this.onRetryFailure,
     required this.branchInfo,
     required this.onSwitchBranch,
     required this.onFork,
@@ -572,6 +597,7 @@ class _AssistantTurnOrchestrator extends StatefulWidget {
   final bool showFailure;
   final bool canRegenerate;
   final Future<void> Function()? onRegenerate;
+  final Future<void> Function()? onRetryFailure;
   final MessageBranchInfo? branchInfo;
   final void Function(MessageBranchInfo info, String targetRootId)?
   onSwitchBranch;
@@ -1916,14 +1942,15 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     final qy = context.qy;
     final reduced = AppMotion.reduce(context);
     final message = widget.message;
-    final isError =
-        widget.showFailure && message.status == MessageStatus.failed;
+    final isFailed = message.status == MessageStatus.failed;
+    final isError = widget.showFailure && isFailed;
     final isStopped =
         message.status == MessageStatus.cancelled ||
         (timing?.isStopped ?? false);
     final streaming = message.status == MessageStatus.streaming;
     final activeTurn = widget.isRunning || streaming;
-    final awaitingBg = widget.awaitingBackgroundTasks && !isError && !isStopped;
+    final awaitingBg =
+        widget.awaitingBackgroundTasks && !isFailed && !isStopped;
     final hasText = messageHasText(message);
     final hasCopyableText = message.parts.any(
       (part) => part is TextPart && part.text.trim().isNotEmpty,
@@ -2046,7 +2073,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
             label: message.modelLabel ?? '相月',
             activeTurn: activeTurn,
             awaitingBackgroundTasks: choreography.awaitingBackgroundTasks,
-            isError: isError,
+            isError: isFailed,
             isStopped: isStopped,
             stepCount: choreography.totalStepCount,
             startedAt: timing?.createdAt ?? message.createdAt,
@@ -2298,10 +2325,15 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                           : QiaoyueLineTone.none,
                       knot: QiaoyueKnotKind.retryDashed,
                       knotY: 23,
-                      child: _IncompleteReplyCard(
+                      child: FailedReplyCard(
+                        reason: FailedReplyCard.defaultReason,
                         onRetry: widget.canRegenerate
-                            ? widget.onRegenerate
+                            ? (widget.onRetryFailure ?? widget.onRegenerate)
                             : null,
+                        showSwitchModel: true,
+                        animate: true,
+                        selectableReason: false,
+                        margin: const EdgeInsets.symmetric(vertical: 6),
                       ),
                     ),
                   if (showEndActions)
@@ -2853,7 +2885,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                       child: TurnHeaderRow(
                         label: message.modelLabel ?? '相月',
                         activeTurn: activeTurn,
-                        isError: isError,
+                        isError: message.status == MessageStatus.failed,
                         isStopped: isStopped,
                         stepCount: segments
                             .whereType<MessageThinkingSegment>()
@@ -2886,10 +2918,15 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                             : QiaoyueLineTone.none,
                         knot: QiaoyueKnotKind.retryDashed,
                         knotY: 23,
-                        child: _IncompleteReplyCard(
+                        child: FailedReplyCard(
+                          reason: FailedReplyCard.defaultReason,
                           onRetry: widget.canRegenerate
-                              ? widget.onRegenerate
+                              ? (widget.onRetryFailure ?? widget.onRegenerate)
                               : null,
+                          showSwitchModel: true,
+                          animate: true,
+                          selectableReason: false,
+                          margin: const EdgeInsets.symmetric(vertical: 6),
                         ),
                       ),
                     if (showStreamingTail)
@@ -2983,76 +3020,6 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   }
 }
 
-/// 巧月回复未完成重试卡（赭色底 + 描边 + 墨色重试 + 描边换个模型，420ms 回弹入场）。
-class _IncompleteReplyCard extends StatelessWidget {
-  const _IncompleteReplyCard({this.onRetry});
-
-  final Future<void> Function()? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return QiaoyueReveal(
-      kind: QiaoyueRevealKind.card,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: qy.errBg,
-          borderRadius: AppRadius.cardAll,
-          border: Border.all(color: qy.errBorder),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                QiaoyueIcon(QiaoyueIcons.error, size: 16, color: qy.err),
-                const SizedBox(width: 8),
-                Text(
-                  '回复未完成',
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 20 / 14,
-                    fontWeight: FontWeight.w600,
-                    color: qy.err,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '连接中断或模型未返回完整结果，可重新生成或切换其他模型。',
-              style: TextStyle(fontSize: 13, height: 19 / 13, color: qy.ink3),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (onRetry != null)
-                  FilledButton(
-                    style: AppControlStyle.inkPrimary(context, compact: true),
-                    onPressed: onRetry,
-                    child: const Text('重试'),
-                  ),
-                OutlinedButton(
-                  style: AppControlStyle.secondaryOutlined(
-                    context,
-                    compact: true,
-                  ),
-                  onPressed: () => showModelPickerSheet(context),
-                  child: const Text('换个模型'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// 助手消息统一 Sliver 虚拟化头部切片（流式与完成态共用同一组件与稳定 Key）。
 class MessageHeaderSlice extends StatelessWidget {
   const MessageHeaderSlice({
@@ -3079,7 +3046,7 @@ class MessageHeaderSlice extends StatelessWidget {
         child: TurnHeaderRow(
           label: message.modelLabel ?? '相月',
           activeTurn: activeTurn,
-          isError: false,
+          isError: message.status == MessageStatus.failed,
           isStopped: message.status == MessageStatus.cancelled,
           stepCount: stepCount,
           startedAt: message.createdAt,

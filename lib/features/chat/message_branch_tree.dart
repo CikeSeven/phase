@@ -135,7 +135,9 @@ ConversationBranchProjection computeBranchProjection({
     final selfVisible =
         node.role == ChatRole.user ||
         (node.role == ChatRole.assistant && node.hasVisibleContent) ||
-        (node.role == ChatRole.system && node.hasVisibleContent);
+        (node.role == ChatRole.system &&
+            node.hasVisibleContent &&
+            node.status != MessageStatus.failed);
     if (selfVisible) {
       visibleSubtreeMemo[nodeId] = true;
       return true;
