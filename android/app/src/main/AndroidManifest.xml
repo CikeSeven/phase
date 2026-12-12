@@ -41,6 +41,11 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <provider
+            android:name=".files.PhaseExternalFileProvider"
+            android:authorities="${applicationId}.file_share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service android:name=".accessibility.PhaseAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true" android:label="相月任务执行">

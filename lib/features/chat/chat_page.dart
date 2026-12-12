@@ -44,6 +44,7 @@ import 'chat_editing_banner.dart';
 import 'chat_empty_state.dart';
 import 'chat_horizontal_drag_priority.dart';
 import 'chat_input_bar.dart';
+import 'chat_markdown_media_context.dart';
 import 'chat_run_banner.dart';
 import 'chat_selection_area.dart';
 import 'chat_transcript.dart';
@@ -1259,7 +1260,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
     final storage = ref.watch(
       attachmentStorageProvider.select((value) => value.value),
     );
-    final allowedLocalRoots = <String>[
+    final baseAllowedRoots = <String>[
       if (storage != null) storage.root.path,
       if (storage?.sharedAttachmentsRoot case final shared?) shared.parent.path,
     ];
@@ -1279,6 +1280,18 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
       ),
     );
     final threadValue = thread.value;
+    final mediaContextAsync = ref.watch(
+      conversationMediaContextProvider(
+        workspaceId: threadValue?.conversation.workspaceId,
+        rawWorkingDirectory: threadValue?.conversation.workingDirectory,
+      ),
+    );
+    final mediaContext =
+        mediaContextAsync.value ??
+        resolveConversationMediaPaths(
+          rawWorkingDirectory: threadValue?.conversation.workingDirectory,
+          baseAllowedRoots: baseAllowedRoots,
+        );
     final resolvedMessages = threadValue == null
         ? const <ChatMessage>[]
         : _projection.resolve(
@@ -1333,8 +1346,9 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             conversationId: widget.conversationId,
             messages: messages,
             attachments: state.$2,
-            workingDirectory: value?.conversation.workingDirectory,
-            allowedLocalRoots: allowedLocalRoots,
+            workingDirectory: mediaContext.workingDirectory,
+            allowedLocalRoots: mediaContext.allowedLocalRoots,
+            guestPathMappings: mediaContext.guestPathMappings,
             isGenerating: isRunningThisConv,
             runningRunId: isRunningThisConv ? (state.$9 ?? '') : null,
             awaitingBackgroundTasks: awaitingBackgroundTasks,

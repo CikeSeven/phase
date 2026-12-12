@@ -139,6 +139,7 @@ class ChatTranscript extends StatefulWidget {
     this.attachments = const {},
     this.workingDirectory,
     this.allowedLocalRoots = const [],
+    this.guestPathMappings = const {},
     this.onRegenerate,
     this.onRetryFailure,
     this.onRetryNow,
@@ -170,6 +171,9 @@ class ChatTranscript extends StatefulWidget {
 
   /// 允许 Markdown 本地图片读取的根目录列表（附件/产物目录、共享交换目录等）。
   final List<String> allowedLocalRoots;
+
+  /// Ubuntu guest 前缀到宿主机目录的映射（供 Markdown guest 绝对路径解析）。
+  final Map<String, String> guestPathMappings;
 
   /// 从原用户消息重新生成最后一整轮回答；生成中时不提供。
   final Future<void> Function()? onRegenerate;
@@ -2431,6 +2435,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       attachments: widget.attachments,
       workingDirectory: widget.workingDirectory,
       allowedLocalRoots: widget.allowedLocalRoots,
+      guestPathMappings: widget.guestPathMappings,
       child: ChatTranscriptChoreographyScope(
         beadController: _beadController,
         releasePinsEpoch: _releasePinsEpoch,

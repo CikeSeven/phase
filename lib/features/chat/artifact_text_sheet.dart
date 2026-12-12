@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -5,12 +6,14 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
-import '../../../core/theme/app_motion.dart';
-import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/app_breathing_dots.dart';
-import '../../../core/widgets/app_sheet.dart';
-import '../../../data/models/attachment.dart';
+import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/app_breathing_dots.dart';
+import '../../core/widgets/app_sheet.dart';
+import '../../core/widgets/icons/icons.dart';
+import '../../data/models/attachment.dart';
+import '../content/external_file_opener.dart';
 
 const artifactPageBytes = 256 * 1024;
 
@@ -122,6 +125,14 @@ class _ArtifactTextSheetState extends State<ArtifactTextSheet> {
       title: widget.attachment.name,
       subtitle:
           '${(widget.attachment.size / 1024).toStringAsFixed(1)} KiB${next != null || index > 0 ? ' · 第 ${index + 1} 页，每页最多 256 KiB' : ''}',
+      titleTrailing: IconButton(
+        key: const ValueKey('artifact-text-open-external'),
+        tooltip: '用其他应用打开',
+        onPressed: () => unawaited(
+          openFileExternallyWithFeedback(context, widget.attachment),
+        ),
+        icon: QiaoyueIcon(QiaoyueIcons.externalOpen, size: 18, color: qy.ink2),
+      ),
       footer: next != null || index > 0
           ? Column(
               mainAxisSize: MainAxisSize.min,

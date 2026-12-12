@@ -4,6 +4,8 @@ import app.xiangyue.phase.workspace.UbuntuFilesystemLayout
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -20,6 +22,8 @@ import android.provider.Settings
 import android.webkit.MimeTypeMap
 import app.xiangyue.phase.MainActivity
 import app.xiangyue.phase.bridge.*
+import app.xiangyue.phase.files.AllowedLocalFiles
+import app.xiangyue.phase.files.PhaseExternalFileProvider
 import app.xiangyue.phase.files.SkillDirectoryImporter
 import app.xiangyue.phase.applications.ApplicationCatalog
 import app.xiangyue.phase.applications.ApplicationCatalogUnavailable
@@ -138,22 +142,9 @@ class ExecutionSetup(private val context: Context,
     }
 
     override suspend fun exportAttachment(path: String, name: String, mimeType: String): Boolean {
-        val source = try {
-            val privateRoot = File(context.getDir("flutter", Context.MODE_PRIVATE), "attachments").canonicalFile
-            val sharedRoot = File(
-                context.getExternalFilesDir(null) ?: File(context.noBackupFilesDir, "shared"),
-                "shared",
-            ).canonicalFile
-            val candidate = File(path).canonicalFile
-            val allowed = candidate.path.startsWith(privateRoot.path + File.separator) ||
-                candidate.path.startsWith(sharedRoot.path + File.separator) ||
-                (candidate.path.startsWith("/storage/") && candidate.isFile && candidate.canRead())
-            require(allowed)
-            candidate
-        } catch (_: Exception) {
-            throw FlutterError("invalidArguments", "附件路径无效", null)
-        }
-        return exportFile(path, source, name, mimeType, 256L * 1024 * 1024)
+        val source = AllowedLocalFiles.resolve(context, path, includeCache = false)
+            ?: throw FlutterError("invalidArguments", "附件路径无效", null)
+        return exportFile(path, source, name, mimeType, MAX_ATTACHMENT_EXPORT_BYTES)
     }
 
     override suspend fun saveImageToGallery(
@@ -179,26 +170,88 @@ class ExecutionSetup(private val context: Context,
         return saveImageToLegacyPicturesDir(source, safeName, safeMime)
     }
 
-    private fun resolveAllowedGallerySource(path: String): File? {
-        return try {
-            val cacheRoot = context.cacheDir.canonicalFile
-            val privateRoot = File(context.getDir("flutter", Context.MODE_PRIVATE), "attachments").canonicalFile
-            val sharedRoot = File(
-                context.getExternalFilesDir(null) ?: File(context.noBackupFilesDir, "shared"),
-                "shared",
-            ).canonicalFile
-            val candidate = File(path).canonicalFile
-            val allowed = candidate.path.startsWith(cacheRoot.path + File.separator) ||
-                candidate.path.startsWith(privateRoot.path + File.separator) ||
-                candidate.path.startsWith(sharedRoot.path + File.separator) ||
-                (candidate.path.startsWith("/storage/") && candidate.isFile && candidate.canRead())
-            if (!allowed || !candidate.isFile) return null
-            val size = candidate.length()
-            if (size <= 0L || size > MAX_GALLERY_IMAGE_BYTES) return null
-            candidate
-        } catch (_: Exception) {
-            null
+    override suspend fun openFileExternally(
+        path: String,
+        name: String,
+        mimeType: String,
+    ): ExternalOpenResult {
+        val host = activity.get()
+            ?: return ExternalOpenResult(
+                status = ExternalOpenStatus.FAILED,
+                message = "请返回相月后重试打开文件",
+            )
+        val raw = File(path.trim())
+        if (path.trim().isEmpty() || !raw.exists()) {
+            return ExternalOpenResult(
+                status = ExternalOpenStatus.FILE_NOT_FOUND,
+                message = "文件已不存在，可能已被移动或删除",
+            )
         }
+        val source = withContext(Dispatchers.IO) {
+            AllowedLocalFiles.resolve(context, path, includeCache = true)
+        } ?: return ExternalOpenResult(
+            status = ExternalOpenStatus.INVALID_PATH,
+            message = "文件不在允许外部打开的目录内",
+        )
+        val displayName = name.trim().ifEmpty { source.name }
+        val resolvedMime = AllowedLocalFiles.resolveMimeType(mimeType, displayName, source.name)
+        val contentUri = PhaseExternalFileProvider.grant(
+            context = context,
+            file = source,
+            displayName = displayName,
+            mimeType = resolvedMime,
+        )
+
+        fun launchWithMime(targetMime: String): Boolean {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, targetMime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri(displayName, contentUri)
+            }
+            val chooser = Intent.createChooser(viewIntent, "用其他应用打开").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            host.startActivity(chooser)
+            return true
+        }
+
+        return try {
+            launchWithMime(resolvedMime)
+            ExternalOpenResult(status = ExternalOpenStatus.OPENED)
+        } catch (_: ActivityNotFoundException) {
+            if (resolvedMime != "*/*") {
+                try {
+                    launchWithMime("*/*")
+                    return ExternalOpenResult(status = ExternalOpenStatus.OPENED)
+                } catch (_: ActivityNotFoundException) {
+                    return ExternalOpenResult(
+                        status = ExternalOpenStatus.NO_APP_FOUND,
+                        message = "未找到可打开此文件的应用",
+                    )
+                } catch (_: Exception) {
+                    return ExternalOpenResult(
+                        status = ExternalOpenStatus.FAILED,
+                        message = "调用系统打开方式失败",
+                    )
+                }
+            }
+            ExternalOpenResult(
+                status = ExternalOpenStatus.NO_APP_FOUND,
+                message = "未找到可打开此文件的应用",
+            )
+        } catch (_: Exception) {
+            ExternalOpenResult(
+                status = ExternalOpenStatus.FAILED,
+                message = "调用系统打开方式失败",
+            )
+        }
+    }
+
+    private fun resolveAllowedGallerySource(path: String): File? {
+        val candidate = AllowedLocalFiles.resolve(context, path, includeCache = true) ?: return null
+        val size = candidate.length()
+        if (size <= 0L || size > MAX_GALLERY_IMAGE_BYTES) return null
+        return candidate
     }
 
     private fun normalizeGalleryMimeType(rawMime: String, name: String, fallbackName: String): String {
@@ -772,5 +825,6 @@ class ExecutionSetup(private val context: Context,
         const val PICK_FILE = 7410
         const val REQUEST_GALLERY_WRITE_PERMISSION = 7420
         const val MAX_GALLERY_IMAGE_BYTES = 64L * 1024 * 1024
+        const val MAX_ATTACHMENT_EXPORT_BYTES = 1024L * 1024 * 1024
     }
 }

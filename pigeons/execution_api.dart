@@ -201,6 +201,20 @@ class GallerySaveResult {
   String? message;
 }
 
+enum ExternalOpenStatus {
+  opened,
+  noAppFound,
+  fileNotFound,
+  invalidPath,
+  failed,
+}
+
+class ExternalOpenResult {
+  ExternalOpenResult({required this.status, this.message});
+  ExternalOpenStatus status;
+  String? message;
+}
+
 class ExecutionConfirmation {
   ExecutionConfirmation({
     required this.runId,
@@ -398,6 +412,12 @@ abstract class ExecutionSetupApi {
   bool exportAttachment(String path, String name, String mimeType);
   @async
   GallerySaveResult saveImageToGallery(
+    String path,
+    String name,
+    String mimeType,
+  );
+  @async
+  ExternalOpenResult openFileExternally(
     String path,
     String name,
     String mimeType,

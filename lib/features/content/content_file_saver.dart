@@ -12,8 +12,8 @@ Future<bool> saveContentFile(Attachment attachment) async {
   final file = File(attachment.localPath);
   try {
     if (!await file.exists()) throw const OperationFailure('附件文件暂不可用');
-    if (await file.length() > 256 * 1024 * 1024) {
-      throw const OperationFailure('单次保存的文件上限为 256 MiB');
+    if (await file.length() > 1024 * 1024 * 1024) {
+      throw const OperationFailure('单次保存的文件上限为 1 GiB');
     }
     final name = p.basename(attachment.name);
     if (Platform.isAndroid) {

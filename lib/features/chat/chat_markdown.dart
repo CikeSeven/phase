@@ -43,6 +43,7 @@ class ChatMarkdown extends StatefulWidget {
     this.attachments,
     this.workingDirectory,
     this.allowedLocalRoots,
+    this.guestPathMappings,
     this.preparsedBlocks,
     super.key,
   });
@@ -55,6 +56,7 @@ class ChatMarkdown extends StatefulWidget {
   final Map<String, Attachment>? attachments;
   final String? workingDirectory;
   final List<String>? allowedLocalRoots;
+  final Map<String, String>? guestPathMappings;
 
   /// Optional pre-parsed [RenderBlock] list (bypasses FFI parse when supplied by parent).
   final List<RenderBlock>? preparsedBlocks;
@@ -163,16 +165,22 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
     return map ?? const {};
   }
 
-  Widget _wrapMediaScope(Widget child) {
+  Widget _wrapMediaScope(BuildContext context, Widget child) {
     if (widget.attachments == null &&
         widget.workingDirectory == null &&
-        widget.allowedLocalRoots == null) {
+        widget.allowedLocalRoots == null &&
+        widget.guestPathMappings == null) {
       return child;
     }
+    final parent = ChatMarkdownMediaScope.maybeOf(context);
     return ChatMarkdownMediaScope(
-      attachments: widget.attachments ?? const {},
-      workingDirectory: widget.workingDirectory,
-      allowedLocalRoots: widget.allowedLocalRoots ?? const [],
+      attachments: widget.attachments ?? parent?.attachments ?? const {},
+      workingDirectory: widget.workingDirectory ?? parent?.workingDirectory,
+      allowedLocalRoots:
+          widget.allowedLocalRoots ?? parent?.allowedLocalRoots ?? const [],
+      guestPathMappings:
+          widget.guestPathMappings ?? parent?.guestPathMappings ?? const {},
+      allowAndroidSharedStorage: parent?.allowAndroidSharedStorage ?? true,
       child: child,
     );
   }
@@ -204,7 +212,7 @@ class _ChatMarkdownState extends State<ChatMarkdown> {
         ],
       ],
     );
-    return _wrapMediaScope(content);
+    return _wrapMediaScope(context, content);
   }
 }
 

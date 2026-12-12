@@ -16,7 +16,13 @@ class MediaBlockRenderer implements BlockRenderer {
   Widget build(RenderBlock block, BlockRenderContext ctx) {
     final payload = block.payload as MediaBlockPayload;
     if (payload.kind == MediaKindIR.image) {
-      return ChatMarkdownImage(url: payload.src);
+      return ChatMarkdownImage(url: payload.src, alt: payload.alt);
+    }
+    final label = payload.alt.isNotEmpty
+        ? payload.alt
+        : (payload.title ?? payload.src);
+    if (payload.kind == MediaKindIR.video) {
+      return ChatMarkdownVideoCard(url: payload.src, label: label);
     }
     final qy = ctx.colors;
     final icon = switch (payload.kind) {
@@ -25,9 +31,6 @@ class MediaBlockRenderer implements BlockRenderer {
       MediaKindIR.file => QiaoyueIcons.fileText,
       MediaKindIR.image => QiaoyueIcons.image,
     };
-    final label = payload.alt.isNotEmpty
-        ? payload.alt
-        : (payload.title ?? payload.src);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
       child: Container(

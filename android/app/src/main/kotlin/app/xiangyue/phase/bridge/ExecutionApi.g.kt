@@ -302,6 +302,20 @@ enum class GallerySaveStatus(val raw: Int) {
   }
 }
 
+enum class ExternalOpenStatus(val raw: Int) {
+  OPENED(0),
+  NO_APP_FOUND(1),
+  FILE_NOT_FOUND(2),
+  INVALID_PATH(3),
+  FAILED(4);
+
+  companion object {
+    fun ofRaw(raw: Int): ExternalOpenStatus? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
 enum class TaskPanelPhase(val raw: Int) {
   WAITING_MODEL(0),
   THINKING(1),
@@ -873,6 +887,47 @@ data class GallerySaveResult (
 }
 
 /** Generated class from Pigeon that represents data sent in messages. */
+data class ExternalOpenResult (
+  val status: ExternalOpenStatus,
+  val message: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): ExternalOpenResult {
+      val status = pigeonVar_list[0] as ExternalOpenStatus
+      val message = pigeonVar_list[1] as String?
+      return ExternalOpenResult(status, message)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      status,
+      message,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as ExternalOpenResult
+    return ExecutionApiPigeonUtils.deepEquals(this.status, other.status) && ExecutionApiPigeonUtils.deepEquals(this.message, other.message)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.status)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.message)
+    return result
+  }
+  override fun toString(): String {
+    return "ExternalOpenResult(status=$status, message=$message)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
 data class ExecutionConfirmation (
   val runId: String,
   val toolCallId: String,
@@ -1411,110 +1466,120 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
       }
       136.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelPhase.ofRaw(it.toInt())
+          ExternalOpenStatus.ofRaw(it.toInt())
         }
       }
       137.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelMessageKind.ofRaw(it.toInt())
+          TaskPanelPhase.ofRaw(it.toInt())
         }
       }
       138.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelStepKind.ofRaw(it.toInt())
+          TaskPanelMessageKind.ofRaw(it.toInt())
         }
       }
       139.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelStepStatus.ofRaw(it.toInt())
+          TaskPanelStepKind.ofRaw(it.toInt())
         }
       }
       140.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelTerminalState.ofRaw(it.toInt())
+          TaskPanelStepStatus.ofRaw(it.toInt())
         }
       }
       141.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionTarget.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          TaskPanelTerminalState.ofRaw(it.toInt())
         }
       }
       142.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionRequest.fromList(it)
+          ExecutionTarget.fromList(it)
         }
       }
       143.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionArtifact.fromList(it)
+          ExecutionRequest.fromList(it)
         }
       }
       144.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionResult.fromList(it)
+          ExecutionArtifact.fromList(it)
         }
       }
       145.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionProgress.fromList(it)
+          ExecutionResult.fromList(it)
         }
       }
       146.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionCapabilities.fromList(it)
+          ExecutionProgress.fromList(it)
         }
       }
       147.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionSession.fromList(it)
+          ExecutionCapabilities.fromList(it)
         }
       }
       148.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          InstalledApplication.fromList(it)
+          ExecutionSession.fromList(it)
         }
       }
       149.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          GallerySaveResult.fromList(it)
+          InstalledApplication.fromList(it)
         }
       }
       150.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionConfirmation.fromList(it)
+          GallerySaveResult.fromList(it)
         }
       }
       151.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelMessage.fromList(it)
+          ExternalOpenResult.fromList(it)
         }
       }
       152.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelStep.fromList(it)
+          ExecutionConfirmation.fromList(it)
         }
       }
       153.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelSnapshot.fromList(it)
+          TaskPanelMessage.fromList(it)
         }
       }
       154.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          HostReply.fromList(it)
+          TaskPanelStep.fromList(it)
         }
       }
       155.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryImport.fromList(it)
+          TaskPanelSnapshot.fromList(it)
         }
       }
       156.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryCopy.fromList(it)
+          HostReply.fromList(it)
         }
       }
       157.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          SkillDirectoryImport.fromList(it)
+        }
+      }
+      158.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          SkillDirectoryCopy.fromList(it)
+        }
+      }
+      159.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           PickedSharedFile.fromList(it)
         }
@@ -1552,92 +1617,100 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
         stream.write(135)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelPhase -> {
+      is ExternalOpenStatus -> {
         stream.write(136)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelMessageKind -> {
+      is TaskPanelPhase -> {
         stream.write(137)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelStepKind -> {
+      is TaskPanelMessageKind -> {
         stream.write(138)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelStepStatus -> {
+      is TaskPanelStepKind -> {
         stream.write(139)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelTerminalState -> {
+      is TaskPanelStepStatus -> {
         stream.write(140)
         writeValue(stream, value.raw.toLong())
       }
-      is ExecutionTarget -> {
+      is TaskPanelTerminalState -> {
         stream.write(141)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is ExecutionRequest -> {
+      is ExecutionTarget -> {
         stream.write(142)
         writeValue(stream, value.toList())
       }
-      is ExecutionArtifact -> {
+      is ExecutionRequest -> {
         stream.write(143)
         writeValue(stream, value.toList())
       }
-      is ExecutionResult -> {
+      is ExecutionArtifact -> {
         stream.write(144)
         writeValue(stream, value.toList())
       }
-      is ExecutionProgress -> {
+      is ExecutionResult -> {
         stream.write(145)
         writeValue(stream, value.toList())
       }
-      is ExecutionCapabilities -> {
+      is ExecutionProgress -> {
         stream.write(146)
         writeValue(stream, value.toList())
       }
-      is ExecutionSession -> {
+      is ExecutionCapabilities -> {
         stream.write(147)
         writeValue(stream, value.toList())
       }
-      is InstalledApplication -> {
+      is ExecutionSession -> {
         stream.write(148)
         writeValue(stream, value.toList())
       }
-      is GallerySaveResult -> {
+      is InstalledApplication -> {
         stream.write(149)
         writeValue(stream, value.toList())
       }
-      is ExecutionConfirmation -> {
+      is GallerySaveResult -> {
         stream.write(150)
         writeValue(stream, value.toList())
       }
-      is TaskPanelMessage -> {
+      is ExternalOpenResult -> {
         stream.write(151)
         writeValue(stream, value.toList())
       }
-      is TaskPanelStep -> {
+      is ExecutionConfirmation -> {
         stream.write(152)
         writeValue(stream, value.toList())
       }
-      is TaskPanelSnapshot -> {
+      is TaskPanelMessage -> {
         stream.write(153)
         writeValue(stream, value.toList())
       }
-      is HostReply -> {
+      is TaskPanelStep -> {
         stream.write(154)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryImport -> {
+      is TaskPanelSnapshot -> {
         stream.write(155)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryCopy -> {
+      is HostReply -> {
         stream.write(156)
         writeValue(stream, value.toList())
       }
-      is PickedSharedFile -> {
+      is SkillDirectoryImport -> {
         stream.write(157)
+        writeValue(stream, value.toList())
+      }
+      is SkillDirectoryCopy -> {
+        stream.write(158)
+        writeValue(stream, value.toList())
+      }
+      is PickedSharedFile -> {
+        stream.write(159)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -1798,6 +1871,7 @@ interface ExecutionSetupApi {
   suspend fun exportWorkspaceFile(path: String, name: String, mimeType: String): Boolean
   suspend fun exportAttachment(path: String, name: String, mimeType: String): Boolean
   suspend fun saveImageToGallery(path: String, name: String, mimeType: String): GallerySaveResult
+  suspend fun openFileExternally(path: String, name: String, mimeType: String): ExternalOpenResult
   suspend fun importSkillDirectory(request: SkillDirectoryImport): SkillDirectoryCopy?
   fun cancelSkillImport(id: String)
   suspend fun installedApplications(): List<InstalledApplication>
@@ -1867,6 +1941,27 @@ interface ExecutionSetupApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.saveImageToGallery(pathArg, nameArg, mimeTypeArg))
+              } catch (exception: Throwable) {
+                ExecutionApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionSetupApi.openFileExternally$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val pathArg = args[0] as String
+            val nameArg = args[1] as String
+            val mimeTypeArg = args[2] as String
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.openFileExternally(pathArg, nameArg, mimeTypeArg))
               } catch (exception: Throwable) {
                 ExecutionApiPigeonUtils.wrapError(exception)
               }

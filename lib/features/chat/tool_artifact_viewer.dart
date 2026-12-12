@@ -1,25 +1,30 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
 
-import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/app_dialog.dart';
-import '../../../core/widgets/app_icon_badge.dart';
-import '../../../core/widgets/app_media_preview_panel.dart';
-import '../../../core/widgets/app_media_preview_route.dart';
-import '../../../core/widgets/app_option_sheet.dart';
-import '../../../data/models/attachment.dart';
+import '../../core/media/media_file_types.dart';
+import '../../core/theme/app_control_style.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/app_dialog.dart';
+import '../../core/widgets/app_icon_badge.dart';
+import '../../core/widgets/app_media_preview_panel.dart';
+import '../../core/widgets/app_media_preview_route.dart';
+import '../../core/widgets/app_option_sheet.dart';
+import '../../core/widgets/icons/icons.dart';
+import '../../data/models/attachment.dart';
 import '../content/attachment_image_frame.dart';
 import '../content/content_toolbox.dart';
+import '../content/external_file_opener.dart';
 import '../content/gallery_image_saver.dart';
+import '../content/video_artifact_preview.dart';
 import 'artifact_text_sheet.dart';
-import 'chat_markdown_media.dart';
-import '../../core/widgets/icons/icons.dart';
 
-/// 查看一份工具产物：文本直接显示内容，图片显示缩略图。
+/// 查看本地产物或文件：图片与视频直接在应用内预览/播放，文本在应用内分页阅读，
+/// 其他格式展示文件信息并提供「用其他应用打开」与保存导出。
 ///
 /// 文件不在磁盘上时给出明确文案，不假装内容为空。
 Future<void> showToolArtifact(
@@ -47,26 +52,50 @@ Future<void> showToolArtifact(
       ),
     );
   }
-  if (attachment.isImage) {
+  if (attachment.isImage ||
+      isImageMedia(attachment.mimeType, attachment.localPath)) {
     return showAppMediaPreview<void>(
       context: context,
       builder: (_) =>
           _ImageArtifactPreviewPage(attachment: attachment, file: file),
     );
   }
+  if (attachment.isVideo ||
+      isVideoMedia(attachment.mimeType, attachment.localPath)) {
+    return showAppMediaPreview<void>(
+      context: context,
+      builder: (_) => VideoArtifactPreviewPage(attachment: attachment),
+    );
+  }
   if (attachment.isPathReference || !attachment.mimeType.startsWith('text/')) {
     return showAppDialog<void>(
       context: context,
-      builder: (context) => AppDialog(
+      builder: (dialogContext) => AppDialog(
         title: attachment.name,
-        titleStyle: Theme.of(context).textTheme.bodyMedium,
-        icon: attachment.isVideo ? QiaoyueIcons.video : QiaoyueIcons.file,
+        titleStyle: Theme.of(dialogContext).textTheme.bodyMedium,
+        icon: qiaoyueFileIcon(attachment.name),
+        description: '应用暂不支持直接预览此格式，可使用其他应用打开。',
         content: _FileFacts(attachment: attachment),
         actions: [
-          if (attachment.isVideo) ContentToolbox(attachment: attachment),
+          ContentToolbox(attachment: attachment),
           OutlinedButton(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => Navigator.of(dialogContext).pop(),
             child: const Text('关闭'),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('artifact-open-external'),
+            style: AppControlStyle.inkPrimary(dialogContext, compact: true),
+            onPressed: () async {
+              final opened = await openFileExternallyWithFeedback(
+                dialogContext,
+                attachment,
+              );
+              if (opened && dialogContext.mounted) {
+                Navigator.of(dialogContext).pop();
+              }
+            },
+            icon: const QiaoyueIcon(QiaoyueIcons.externalOpen, size: 15),
+            label: const Text('用其他应用打开'),
           ),
         ],
       ),
@@ -180,6 +209,20 @@ class _ImageArtifactPreviewPageState extends State<_ImageArtifactPreviewPage> {
       subtitle: _sizeLabel(attachment.size),
       onSaveImage: (panelContext) => _saveToGallery(panelContext, qy),
       actions: [
+        Builder(
+          builder: (panelContext) => IconButton(
+            key: const ValueKey('image-open-external'),
+            tooltip: '用其他应用打开',
+            onPressed: () => unawaited(
+              openFileExternallyWithFeedback(panelContext, attachment),
+            ),
+            icon: QiaoyueIcon(
+              QiaoyueIcons.externalOpen,
+              size: 18,
+              color: qy.ink2,
+            ),
+          ),
+        ),
         IconButton(
           tooltip: '重置视图',
           onPressed: () => _transform.value = Matrix4.identity(),
@@ -272,7 +315,7 @@ class _FileFacts extends StatelessWidget {
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
-          '${attachment.mimeType} · ${_sizeLabel(attachment.size)}',
+          '${resolveMediaMimeType(attachment.mimeType, attachment.localPath)} · ${_sizeLabel(attachment.size)}',
           style: TextStyle(
             fontSize: 12.5,
             height: 18 / 12.5,
@@ -300,5 +343,8 @@ class _FileFacts extends StatelessWidget {
 String _sizeLabel(int bytes) {
   if (bytes < 1024) return '$bytes B';
   if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
 }

@@ -104,11 +104,11 @@ List<InlineSpan> buildInlineSpans(
           ),
         );
 
-      case InlineImageIR(:final src):
+      case InlineImageIR(:final src, :final alt):
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: ChatMarkdownImage(url: src),
+            child: ChatMarkdownImage(url: src, alt: alt),
           ),
         );
     }
