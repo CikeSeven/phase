@@ -201,6 +201,31 @@ class GallerySaveResult {
   String? message;
 }
 
+enum DownloadSaveStatus {
+  saved,
+  permissionDenied,
+  permissionPermanentlyDenied,
+  invalidFile,
+  failed,
+}
+
+class DownloadSaveResult {
+  DownloadSaveResult({
+    required this.status,
+    this.uri,
+    this.displayName,
+    this.relativePath,
+    this.filePath,
+    this.message,
+  });
+  DownloadSaveStatus status;
+  String? uri;
+  String? displayName;
+  String? relativePath;
+  String? filePath;
+  String? message;
+}
+
 enum ExternalOpenStatus {
   opened,
   noAppFound,
@@ -412,6 +437,12 @@ abstract class ExecutionSetupApi {
   bool exportAttachment(String path, String name, String mimeType);
   @async
   GallerySaveResult saveImageToGallery(
+    String path,
+    String name,
+    String mimeType,
+  );
+  @async
+  DownloadSaveResult saveFileToDownloads(
     String path,
     String name,
     String mimeType,

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:phase/data/repositories/workspace_repository.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/core/error/failure.dart';
@@ -16,7 +16,9 @@ import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/repositories/agent_run_repository.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
+import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/conversation_export.dart';
+import 'package:phase/features/execution/execution_api.g.dart';
 
 import '../../support/test_database.dart';
 
@@ -329,4 +331,183 @@ void main() {
       contains('"title": "a/b:c*d?e\\"f<g>h|i"'),
     );
   });
+
+  test('DirectoryExportStorage 遇到同名文件时追加序号，不覆盖旧导出', () async {
+    final targetDir = Directory(p.join(directory.path, 'downloads'));
+    final storage = DirectoryExportStorage(targetDir);
+
+    final first = await storage.save(
+      fileName: '旅行计划-20261213-021500.md',
+      mimeType: 'text/markdown',
+      content: 'first',
+    );
+    final second = await storage.save(
+      fileName: '旅行计划-20261213-021500.md',
+      mimeType: 'text/markdown',
+      content: 'second',
+    );
+
+    expect(p.basename(first.path), '旅行计划-20261213-021500.md');
+    expect(p.basename(second.path), '旅行计划-20261213-021500_1.md');
+    expect(File(first.path).readAsStringSync(), 'first');
+    expect(File(second.path).readAsStringSync(), 'second');
+  });
+
+  test(
+    'AndroidDownloadsExportStorage 经下载桥接保存会话，返回 Download 路径并清理临时文件',
+    () async {
+      final tempDir = Directory(p.join(directory.path, 'temp_cache'));
+      String? capturedTempPath;
+      String? capturedName;
+      String? capturedMime;
+      String? capturedContent;
+
+      final setupApi = _FakeDownloadSetupApi((path, name, mimeType) async {
+        capturedTempPath = path;
+        capturedName = name;
+        capturedMime = mimeType;
+        capturedContent = await File(path).readAsString();
+        return DownloadSaveResult(
+          status: DownloadSaveStatus.saved,
+          uri: 'content://media/external/downloads/42',
+          displayName: name,
+          relativePath: 'Download/$name',
+          filePath: '/storage/emulated/0/Download/$name',
+        );
+      });
+      final androidExporter = ConversationExporter(
+        conversations: conversations,
+        storage: AndroidDownloadsExportStorage(
+          setupApi: setupApi,
+          temporaryDirectoryProvider: () async => tempDir,
+        ),
+      );
+      final conversationId = await seedConversation();
+
+      final mdResult = await androidExporter.export(
+        conversationId,
+        ConversationExportFormat.markdown,
+      );
+      expect(capturedMime, 'text/markdown');
+      expect(capturedName, endsWith('.md'));
+      expect(capturedContent, contains('# 旅行计划'));
+      expect(mdResult.path, '/storage/emulated/0/Download/$capturedName');
+      expect(mdResult.displayPath, 'Download/$capturedName');
+      expect(File(capturedTempPath!).existsSync(), isFalse);
+
+      final jsonResult = await androidExporter.export(
+        conversationId,
+        ConversationExportFormat.json,
+      );
+      expect(capturedMime, 'application/json');
+      expect(capturedName, endsWith('.json'));
+      expect(
+        jsonDecode(capturedContent!)['format'],
+        'xiangyue.conversation.export',
+      );
+      expect(jsonResult.displayPath, 'Download/$capturedName');
+      expect(File(capturedTempPath!).existsSync(), isFalse);
+    },
+  );
+
+  test('AndroidDownloadsExportStorage 映射权限拒绝、永久拒绝与平台异常，且总是清理临时文件', () async {
+    final tempDir = Directory(p.join(directory.path, 'temp_errors'));
+    String? lastTempPath;
+
+    AndroidDownloadsExportStorage storageFor(
+      Future<DownloadSaveResult> Function(String path, String name, String mime)
+      handler,
+    ) {
+      return AndroidDownloadsExportStorage(
+        setupApi: _FakeDownloadSetupApi((path, name, mime) {
+          lastTempPath = path;
+          return handler(path, name, mime);
+        }),
+        temporaryDirectoryProvider: () async => tempDir,
+      );
+    }
+
+    await expectLater(
+      storageFor(
+        (_, _, _) async => DownloadSaveResult(
+          status: DownloadSaveStatus.permissionDenied,
+          message: '需要存储权限才能将文件导出到下载文件夹',
+        ),
+      ).save(fileName: 'a.md', mimeType: 'text/markdown', content: '# hi'),
+      throwsA(
+        isA<OperationFailure>().having(
+          (e) => e.userMessage,
+          'userMessage',
+          '需要存储权限才能将文件导出到下载文件夹',
+        ),
+      ),
+    );
+    expect(File(lastTempPath!).existsSync(), isFalse);
+
+    await expectLater(
+      storageFor(
+        (_, _, _) async => DownloadSaveResult(
+          status: DownloadSaveStatus.permissionPermanentlyDenied,
+          message: '存储权限已被设为不再询问，请前往系统设置开启',
+        ),
+      ).save(fileName: 'a.md', mimeType: 'text/markdown', content: '# hi'),
+      throwsA(
+        isA<ExecutionFailure>().having(
+          (e) => e.code,
+          'code',
+          ExecutionFailureCode.permissionRequired,
+        ),
+      ),
+    );
+    expect(File(lastTempPath!).existsSync(), isFalse);
+
+    await expectLater(
+      storageFor(
+        (_, _, _) async =>
+            throw PlatformException(code: 'failed', message: '磁盘已满'),
+      ).save(fileName: 'a.md', mimeType: 'text/markdown', content: '# hi'),
+      throwsA(
+        isA<OperationFailure>().having(
+          (e) => e.userMessage,
+          'userMessage',
+          '磁盘已满',
+        ),
+      ),
+    );
+    expect(File(lastTempPath!).existsSync(), isFalse);
+
+    final uriFallback =
+        await storageFor(
+          (_, name, _) async => DownloadSaveResult(
+            status: DownloadSaveStatus.saved,
+            uri: 'content://media/external/downloads/99',
+            displayName: name,
+            relativePath: 'Download/$name',
+          ),
+        ).save(
+          fileName: 'fallback.json',
+          mimeType: 'application/json',
+          content: '{}',
+        );
+    expect(uriFallback.path, 'content://media/external/downloads/99');
+    expect(uriFallback.displayPath, 'Download/fallback.json');
+  });
+}
+
+class _FakeDownloadSetupApi extends ExecutionSetupApi {
+  _FakeDownloadSetupApi(this._onSave);
+
+  final Future<DownloadSaveResult> Function(
+    String path,
+    String name,
+    String mimeType,
+  )
+  _onSave;
+
+  @override
+  Future<DownloadSaveResult> saveFileToDownloads(
+    String path,
+    String name,
+    String mimeType,
+  ) => _onSave(path, name, mimeType);
 }

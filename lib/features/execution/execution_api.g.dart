@@ -158,6 +158,14 @@ enum GallerySaveStatus {
   failed,
 }
 
+enum DownloadSaveStatus {
+  saved,
+  permissionDenied,
+  permissionPermanentlyDenied,
+  invalidFile,
+  failed,
+}
+
 enum ExternalOpenStatus {
   opened,
   noAppFound,
@@ -813,6 +821,75 @@ class GallerySaveResult {
   @override
   String toString() {
     return 'GallerySaveResult(status: $status, uri: $uri, displayName: $displayName, message: $message)';
+  }
+}
+
+class DownloadSaveResult {
+  DownloadSaveResult({
+    required this.status,
+    this.uri,
+    this.displayName,
+    this.relativePath,
+    this.filePath,
+    this.message,
+  });
+
+  DownloadSaveStatus status;
+
+  String? uri;
+
+  String? displayName;
+
+  String? relativePath;
+
+  String? filePath;
+
+  String? message;
+
+  List<Object?> _toList() {
+    return <Object?>[status, uri, displayName, relativePath, filePath, message];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static DownloadSaveResult decode(Object result) {
+    result as List<Object?>;
+    return DownloadSaveResult(
+      status: result[0]! as DownloadSaveStatus,
+      uri: result[1] as String?,
+      displayName: result[2] as String?,
+      relativePath: result[3] as String?,
+      filePath: result[4] as String?,
+      message: result[5] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! DownloadSaveResult || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(status, other.status) &&
+        _deepEquals(uri, other.uri) &&
+        _deepEquals(displayName, other.displayName) &&
+        _deepEquals(relativePath, other.relativePath) &&
+        _deepEquals(filePath, other.filePath) &&
+        _deepEquals(message, other.message);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'DownloadSaveResult(status: $status, uri: $uri, displayName: $displayName, relativePath: $relativePath, filePath: $filePath, message: $message)';
   }
 }
 
@@ -1539,77 +1616,83 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is GallerySaveStatus) {
       buffer.putUint8(135);
       writeValue(buffer, value.index);
-    } else if (value is ExternalOpenStatus) {
+    } else if (value is DownloadSaveStatus) {
       buffer.putUint8(136);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelPhase) {
+    } else if (value is ExternalOpenStatus) {
       buffer.putUint8(137);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelMessageKind) {
+    } else if (value is TaskPanelPhase) {
       buffer.putUint8(138);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelStepKind) {
+    } else if (value is TaskPanelMessageKind) {
       buffer.putUint8(139);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelStepStatus) {
+    } else if (value is TaskPanelStepKind) {
       buffer.putUint8(140);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelTerminalState) {
+    } else if (value is TaskPanelStepStatus) {
       buffer.putUint8(141);
       writeValue(buffer, value.index);
-    } else if (value is ExecutionTarget) {
+    } else if (value is TaskPanelTerminalState) {
       buffer.putUint8(142);
-      writeValue(buffer, value.encode());
-    } else if (value is ExecutionRequest) {
+      writeValue(buffer, value.index);
+    } else if (value is ExecutionTarget) {
       buffer.putUint8(143);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionArtifact) {
+    } else if (value is ExecutionRequest) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionResult) {
+    } else if (value is ExecutionArtifact) {
       buffer.putUint8(145);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionProgress) {
+    } else if (value is ExecutionResult) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionCapabilities) {
+    } else if (value is ExecutionProgress) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionSession) {
+    } else if (value is ExecutionCapabilities) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    } else if (value is InstalledApplication) {
+    } else if (value is ExecutionSession) {
       buffer.putUint8(149);
       writeValue(buffer, value.encode());
-    } else if (value is GallerySaveResult) {
+    } else if (value is InstalledApplication) {
       buffer.putUint8(150);
       writeValue(buffer, value.encode());
-    } else if (value is ExternalOpenResult) {
+    } else if (value is GallerySaveResult) {
       buffer.putUint8(151);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionConfirmation) {
+    } else if (value is DownloadSaveResult) {
       buffer.putUint8(152);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelMessage) {
+    } else if (value is ExternalOpenResult) {
       buffer.putUint8(153);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelStep) {
+    } else if (value is ExecutionConfirmation) {
       buffer.putUint8(154);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelSnapshot) {
+    } else if (value is TaskPanelMessage) {
       buffer.putUint8(155);
       writeValue(buffer, value.encode());
-    } else if (value is HostReply) {
+    } else if (value is TaskPanelStep) {
       buffer.putUint8(156);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryImport) {
+    } else if (value is TaskPanelSnapshot) {
       buffer.putUint8(157);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryCopy) {
+    } else if (value is HostReply) {
       buffer.putUint8(158);
       writeValue(buffer, value.encode());
-    } else if (value is PickedSharedFile) {
+    } else if (value is SkillDirectoryImport) {
       buffer.putUint8(159);
+      writeValue(buffer, value.encode());
+    } else if (value is SkillDirectoryCopy) {
+      buffer.putUint8(160);
+      writeValue(buffer, value.encode());
+    } else if (value is PickedSharedFile) {
+      buffer.putUint8(161);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1642,57 +1725,62 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : GallerySaveStatus.values[value];
       case 136:
         final value = readValue(buffer) as int?;
-        return value == null ? null : ExternalOpenStatus.values[value];
+        return value == null ? null : DownloadSaveStatus.values[value];
       case 137:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelPhase.values[value];
+        return value == null ? null : ExternalOpenStatus.values[value];
       case 138:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelMessageKind.values[value];
+        return value == null ? null : TaskPanelPhase.values[value];
       case 139:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelStepKind.values[value];
+        return value == null ? null : TaskPanelMessageKind.values[value];
       case 140:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelStepStatus.values[value];
+        return value == null ? null : TaskPanelStepKind.values[value];
       case 141:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelTerminalState.values[value];
+        return value == null ? null : TaskPanelStepStatus.values[value];
       case 142:
-        return ExecutionTarget.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TaskPanelTerminalState.values[value];
       case 143:
-        return ExecutionRequest.decode(readValue(buffer)!);
+        return ExecutionTarget.decode(readValue(buffer)!);
       case 144:
-        return ExecutionArtifact.decode(readValue(buffer)!);
+        return ExecutionRequest.decode(readValue(buffer)!);
       case 145:
-        return ExecutionResult.decode(readValue(buffer)!);
+        return ExecutionArtifact.decode(readValue(buffer)!);
       case 146:
-        return ExecutionProgress.decode(readValue(buffer)!);
+        return ExecutionResult.decode(readValue(buffer)!);
       case 147:
-        return ExecutionCapabilities.decode(readValue(buffer)!);
+        return ExecutionProgress.decode(readValue(buffer)!);
       case 148:
-        return ExecutionSession.decode(readValue(buffer)!);
+        return ExecutionCapabilities.decode(readValue(buffer)!);
       case 149:
-        return InstalledApplication.decode(readValue(buffer)!);
+        return ExecutionSession.decode(readValue(buffer)!);
       case 150:
-        return GallerySaveResult.decode(readValue(buffer)!);
+        return InstalledApplication.decode(readValue(buffer)!);
       case 151:
-        return ExternalOpenResult.decode(readValue(buffer)!);
+        return GallerySaveResult.decode(readValue(buffer)!);
       case 152:
-        return ExecutionConfirmation.decode(readValue(buffer)!);
+        return DownloadSaveResult.decode(readValue(buffer)!);
       case 153:
-        return TaskPanelMessage.decode(readValue(buffer)!);
+        return ExternalOpenResult.decode(readValue(buffer)!);
       case 154:
-        return TaskPanelStep.decode(readValue(buffer)!);
+        return ExecutionConfirmation.decode(readValue(buffer)!);
       case 155:
-        return TaskPanelSnapshot.decode(readValue(buffer)!);
+        return TaskPanelMessage.decode(readValue(buffer)!);
       case 156:
-        return HostReply.decode(readValue(buffer)!);
+        return TaskPanelStep.decode(readValue(buffer)!);
       case 157:
-        return SkillDirectoryImport.decode(readValue(buffer)!);
+        return TaskPanelSnapshot.decode(readValue(buffer)!);
       case 158:
-        return SkillDirectoryCopy.decode(readValue(buffer)!);
+        return HostReply.decode(readValue(buffer)!);
       case 159:
+        return SkillDirectoryImport.decode(readValue(buffer)!);
+      case 160:
+        return SkillDirectoryCopy.decode(readValue(buffer)!);
+      case 161:
         return PickedSharedFile.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -1949,6 +2037,31 @@ class ExecutionSetupApi {
       isNullValid: false,
     );
     return pigeonVar_replyValue! as GallerySaveResult;
+  }
+
+  Future<DownloadSaveResult> saveFileToDownloads(
+    String path,
+    String name,
+    String mimeType,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionSetupApi.saveFileToDownloads$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[path, name, mimeType],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as DownloadSaveResult;
   }
 
   Future<ExternalOpenResult> openFileExternally(

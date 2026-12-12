@@ -8,16 +8,12 @@ part of 'conversation_export.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// 导出目录：应用私有目录下的 `exports/`。
-///
-/// 首版不接系统分享（S5 再做）；导出后由界面提示这里的路径。
+/// 非 Android 平台的默认导出目录：优先系统下载目录，不可用时回退到应用文档目录下的 `exports/`。
 
 @ProviderFor(exportDirectory)
 final exportDirectoryProvider = ExportDirectoryProvider._();
 
-/// 导出目录：应用私有目录下的 `exports/`。
-///
-/// 首版不接系统分享（S5 再做）；导出后由界面提示这里的路径。
+/// 非 Android 平台的默认导出目录：优先系统下载目录，不可用时回退到应用文档目录下的 `exports/`。
 
 final class ExportDirectoryProvider
     extends
@@ -27,9 +23,7 @@ final class ExportDirectoryProvider
           FutureOr<Directory>
         >
     with $FutureModifier<Directory>, $FutureProvider<Directory> {
-  /// 导出目录：应用私有目录下的 `exports/`。
-  ///
-  /// 首版不接系统分享（S5 再做）；导出后由界面提示这里的路径。
+  /// 非 Android 平台的默认导出目录：优先系统下载目录，不可用时回退到应用文档目录下的 `exports/`。
   ExportDirectoryProvider._()
     : super(
         from: null,
@@ -55,14 +49,14 @@ final class ExportDirectoryProvider
   }
 }
 
-String _$exportDirectoryHash() => r'91e10a650334009e3aa6562d61e5fda8146de7d6';
+String _$exportDirectoryHash() => r'0fc7e76f06a90df7bd89671b6eb2dedd7f02fbad';
 
-/// 会话导出器：会话仓储 + 导出目录。
+/// 会话导出器：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
 
 @ProviderFor(conversationExporter)
 final conversationExporterProvider = ConversationExporterProvider._();
 
-/// 会话导出器：会话仓储 + 导出目录。
+/// 会话导出器：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
 
 final class ConversationExporterProvider
     extends
@@ -74,7 +68,7 @@ final class ConversationExporterProvider
     with
         $FutureModifier<ConversationExporter>,
         $FutureProvider<ConversationExporter> {
-  /// 会话导出器：会话仓储 + 导出目录。
+  /// 会话导出器：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
   ConversationExporterProvider._()
     : super(
         from: null,
@@ -102,4 +96,4 @@ final class ConversationExporterProvider
 }
 
 String _$conversationExporterHash() =>
-    r'f43eb7229fa64520969daf37dc543cfecea9cf04';
+    r'fb1d16ffb08bc2545cd22aa93556c3cde3d0ef53';

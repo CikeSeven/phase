@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -13,7 +14,16 @@ import '../../data/models/conversation.dart';
 import '../../data/models/message_part.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/repositories/conversation_repository.dart';
+import '../execution/execution_setup_controller.dart';
 import '../tools/tool_presentation.dart';
+import 'conversation_export_storage.dart';
+
+export 'conversation_export_storage.dart'
+    show
+        AndroidDownloadsExportStorage,
+        ConversationExportStorage,
+        DirectoryExportStorage,
+        SavedConversationExport;
 
 part 'conversation_export.g.dart';
 
@@ -25,14 +35,18 @@ class ConversationExportResult {
   const ConversationExportResult({
     required this.format,
     required this.path,
+    String? displayPath,
     required this.messageCount,
     required this.toolCallCount,
-  });
+  }) : displayPath = displayPath ?? path;
 
   final ConversationExportFormat format;
 
-  /// 导出文件的绝对路径（应用私有目录）。
+  /// 导出文件的实际路径（Android 优先为公共下载目录的绝对路径）。
   final String path;
+
+  /// 面向界面提示的简洁路径（Android 上为 `Download/<文件名>`）。
+  final String displayPath;
 
   /// 导出的消息条数（含其他分支）。
   final int messageCount;
@@ -50,12 +64,20 @@ class ConversationExportResult {
 /// 安全存储，也不解析或改写工具参数与结果（design 第一部分 §7）。
 /// 协议回传的不透明状态（签名等）不进导出：它不是用户内容，也不是执行记录。
 class ConversationExporter {
-  ConversationExporter({required this.conversations, required this.directory});
+  ConversationExporter({
+    required this.conversations,
+    Directory? directory,
+    ConversationExportStorage? storage,
+  }) : assert(
+         directory != null || storage != null,
+         'directory 与 storage 至少提供一个',
+       ),
+       storage = storage ?? DirectoryExportStorage(directory!);
 
   final ConversationRepository conversations;
 
-  /// 导出目录（应用私有），由装配点注入。
-  final Directory directory;
+  /// 导出落盘目标，由装配点按平台注入（Android 写入公共下载文件夹）。
+  final ConversationExportStorage storage;
 
   /// 导出一次会话，返回写入的文件。
   Future<ConversationExportResult> export(
@@ -65,7 +87,7 @@ class ConversationExporter {
     return _guard('导出会话失败', () async {
       final thread = await conversations.getThread(conversationId);
       if (thread == null) {
-        throw const UnknownFailure('会话不存在或已删除');
+        throw const OperationFailure('会话不存在或已删除');
       }
       final available = await conversations.availableAttachmentsFor(
         conversationId,
@@ -104,17 +126,20 @@ class ConversationExporter {
           exportedAt: exportedAt,
         ),
       };
-      await directory.create(recursive: true);
-      final file = File(
-        p.join(
-          directory.path,
-          _fileName(thread.conversation, format, exportedAt),
-        ),
+      final fileName = _fileName(thread.conversation, format, exportedAt);
+      final mimeType = switch (format) {
+        ConversationExportFormat.markdown => 'text/markdown',
+        ConversationExportFormat.json => 'application/json',
+      };
+      final saved = await storage.save(
+        fileName: fileName,
+        mimeType: mimeType,
+        content: content,
       );
-      await file.writeAsString(content, flush: true);
       return ConversationExportResult(
         format: format,
-        path: file.path,
+        path: saved.path,
+        displayPath: saved.displayPath,
         messageCount: thread.messages.length,
         toolCallCount: toolCalls.length,
       );
@@ -537,19 +562,32 @@ String _formatTime(DateTime time) {
 
 String _two(int value) => value.toString().padLeft(2, '0');
 
-/// 导出目录：应用私有目录下的 `exports/`。
-///
-/// 首版不接系统分享（S5 再做）；导出后由界面提示这里的路径。
+/// 非 Android 平台的默认导出目录：优先系统下载目录，不可用时回退到应用文档目录下的 `exports/`。
 @Riverpod(keepAlive: true)
 Future<Directory> exportDirectory(Ref ref) async {
+  try {
+    final downloads = await getDownloadsDirectory();
+    if (downloads != null) return downloads;
+  } on UnsupportedError {
+    // 部分平台未实现系统下载目录查询，回退到应用文档目录。
+  } on MissingPluginException {
+    // 测试或未注册 path_provider 的宿主环境安全回退。
+  }
   final documents = await getApplicationDocumentsDirectory();
   return Directory(p.join(documents.path, 'exports'));
 }
 
-/// 会话导出器：会话仓储 + 导出目录。
+/// 会话导出器：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
 @Riverpod(keepAlive: true)
 Future<ConversationExporter> conversationExporter(Ref ref) async {
   final repository = await ref.watch(conversationRepositoryProvider.future);
+  if (Platform.isAndroid) {
+    final setupApi = ref.watch(executionSetupApiProvider);
+    return ConversationExporter(
+      conversations: repository,
+      storage: AndroidDownloadsExportStorage(setupApi: setupApi),
+    );
+  }
   final directory = await ref.watch(exportDirectoryProvider.future);
   return ConversationExporter(conversations: repository, directory: directory);
 }

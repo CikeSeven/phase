@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -12,6 +13,8 @@ import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/conversation.dart';
 import '../../data/repositories/conversation_repository.dart';
+import '../execution/execution_api.g.dart';
+import '../execution/execution_setup_controller.dart';
 import 'chat_controller.dart';
 import 'conversation_export.dart';
 import 'conversation_export_sheet.dart';
@@ -254,12 +257,14 @@ class _ConversationActionMenuState
 
   Future<void> _export(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
+    final setupApi = ref.read(executionSetupApiProvider);
     final format = await showConversationExportSheet(context);
     if (format == null || !context.mounted) return;
     final ConversationExporter exporter;
     try {
       exporter = await ref.read(conversationExporterProvider.future);
     } on Failure catch (error) {
+      if (!messenger.mounted) return;
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(buildAppSnackBar(content: Text(error.userMessage)));
@@ -269,17 +274,47 @@ class _ConversationActionMenuState
     widget.onClose?.call();
     try {
       final result = await exporter.export(conversation.id, format);
+      if (!messenger.mounted) return;
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
           buildAppSnackBar(
-            content: Text('已导出 ${result.formatLabel}：${result.path}'),
+            content: Text('已导出 ${result.formatLabel}：${result.displayPath}'),
           ),
         );
     } on Failure catch (error) {
+      if (!messenger.mounted) return;
+      final needsSettings =
+          error is ExecutionFailure &&
+          error.code == ExecutionFailureCode.permissionRequired;
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(buildAppSnackBar(content: Text(error.userMessage)));
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(error.userMessage),
+            action: needsSettings
+                ? SnackBarAction(
+                    label: '前往设置',
+                    onPressed: () async {
+                      try {
+                        await setupApi.openPermissionSettings(
+                          PermissionScreen.appSettings,
+                        );
+                      } on PlatformException {
+                        if (!messenger.mounted) return;
+                        messenger
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            buildAppSnackBar(
+                              content: const Text('无法打开系统设置，请手动前往应用权限中开启'),
+                            ),
+                          );
+                      }
+                    },
+                  )
+                : null,
+          ),
+        );
     }
   }
 

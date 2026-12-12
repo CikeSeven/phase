@@ -23,6 +23,7 @@ import android.webkit.MimeTypeMap
 import app.xiangyue.phase.MainActivity
 import app.xiangyue.phase.bridge.*
 import app.xiangyue.phase.files.AllowedLocalFiles
+import app.xiangyue.phase.files.DownloadFileSaver
 import app.xiangyue.phase.files.PhaseExternalFileProvider
 import app.xiangyue.phase.files.SkillDirectoryImporter
 import app.xiangyue.phase.applications.ApplicationCatalog
@@ -165,9 +166,32 @@ class ExecutionSetup(private val context: Context,
         }
 
         // Android 9 及以下写入公共 Pictures 目录前需动态检查并申请 WRITE_EXTERNAL_STORAGE。
-        val permCheck = ensureLegacyWriteStoragePermission()
+        val permCheck = ensureLegacyWriteStoragePermission().toGalleryFailure()
         if (permCheck != null) return permCheck
         return saveImageToLegacyPicturesDir(source, safeName, safeMime)
+    }
+
+    override suspend fun saveFileToDownloads(
+        path: String,
+        name: String,
+        mimeType: String,
+    ): DownloadSaveResult {
+        val source = withContext(Dispatchers.IO) {
+            resolveAllowedDownloadSource(path)
+        } ?: return DownloadSaveResult(
+            status = DownloadSaveStatus.INVALID_FILE,
+            message = "导出文件暂不可用或超过 128 MiB 上限",
+        )
+        val safeName = DownloadFileSaver.normalizeFileName(name, source.name)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return DownloadFileSaver.saveViaMediaStore(context, source, safeName, mimeType)
+        }
+
+        // Android 9 及以下写入公共 Download 目录前需动态检查并申请 WRITE_EXTERNAL_STORAGE。
+        val permCheck = ensureLegacyWriteStoragePermission().toDownloadFailure()
+        if (permCheck != null) return permCheck
+        return DownloadFileSaver.saveToLegacyDownloadsDir(context, source, safeName, mimeType)
     }
 
     override suspend fun openFileExternally(
@@ -251,6 +275,13 @@ class ExecutionSetup(private val context: Context,
         val candidate = AllowedLocalFiles.resolve(context, path, includeCache = true) ?: return null
         val size = candidate.length()
         if (size <= 0L || size > MAX_GALLERY_IMAGE_BYTES) return null
+        return candidate
+    }
+
+    private fun resolveAllowedDownloadSource(path: String): File? {
+        val candidate = AllowedLocalFiles.resolve(context, path, includeCache = true) ?: return null
+        val size = candidate.length()
+        if (size < 0L || size > DownloadFileSaver.MAX_DOWNLOAD_FILE_BYTES) return null
         return candidate
     }
 
@@ -362,23 +393,73 @@ class ExecutionSetup(private val context: Context,
         }
     }
 
-    private suspend fun ensureLegacyWriteStoragePermission(): GallerySaveResult? {
+    private enum class LegacyWritePermissionOutcome {
+        GRANTED,
+        BUSY,
+        NO_ACTIVITY,
+        DENIED,
+        PERMANENTLY_DENIED,
+        INTERRUPTED,
+    }
+
+    private fun LegacyWritePermissionOutcome.toGalleryFailure(): GallerySaveResult? = when (this) {
+        LegacyWritePermissionOutcome.GRANTED -> null
+        LegacyWritePermissionOutcome.BUSY -> GallerySaveResult(
+            status = GallerySaveStatus.FAILED,
+            message = "正在等待权限确认，请稍候",
+        )
+        LegacyWritePermissionOutcome.NO_ACTIVITY -> GallerySaveResult(
+            status = GallerySaveStatus.FAILED,
+            message = "请返回相月后重试保存图片",
+        )
+        LegacyWritePermissionOutcome.DENIED -> GallerySaveResult(
+            status = GallerySaveStatus.PERMISSION_DENIED,
+            message = "需要存储权限才能将图片保存到系统相册",
+        )
+        LegacyWritePermissionOutcome.PERMANENTLY_DENIED -> GallerySaveResult(
+            status = GallerySaveStatus.PERMISSION_PERMANENTLY_DENIED,
+            message = "存储权限已被设为不再询问，请前往系统设置开启",
+        )
+        LegacyWritePermissionOutcome.INTERRUPTED -> GallerySaveResult(
+            status = GallerySaveStatus.PERMISSION_DENIED,
+            message = "权限申请未完成，请重试",
+        )
+    }
+
+    private fun LegacyWritePermissionOutcome.toDownloadFailure(): DownloadSaveResult? = when (this) {
+        LegacyWritePermissionOutcome.GRANTED -> null
+        LegacyWritePermissionOutcome.BUSY -> DownloadSaveResult(
+            status = DownloadSaveStatus.FAILED,
+            message = "正在等待权限确认，请稍候",
+        )
+        LegacyWritePermissionOutcome.NO_ACTIVITY -> DownloadSaveResult(
+            status = DownloadSaveStatus.FAILED,
+            message = "请返回相月后重试导出",
+        )
+        LegacyWritePermissionOutcome.DENIED -> DownloadSaveResult(
+            status = DownloadSaveStatus.PERMISSION_DENIED,
+            message = "需要存储权限才能将文件导出到下载文件夹",
+        )
+        LegacyWritePermissionOutcome.PERMANENTLY_DENIED -> DownloadSaveResult(
+            status = DownloadSaveStatus.PERMISSION_PERMANENTLY_DENIED,
+            message = "存储权限已被设为不再询问，请前往系统设置开启",
+        )
+        LegacyWritePermissionOutcome.INTERRUPTED -> DownloadSaveResult(
+            status = DownloadSaveStatus.PERMISSION_DENIED,
+            message = "权限申请未完成，请重试",
+        )
+    }
+
+    private suspend fun ensureLegacyWriteStoragePermission(): LegacyWritePermissionOutcome {
         if (context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            return null
+            return LegacyWritePermissionOutcome.GRANTED
         }
         if (pendingStoragePermission != null) {
-            return GallerySaveResult(
-                status = GallerySaveStatus.FAILED,
-                message = "正在等待权限确认，请稍候",
-            )
+            return LegacyWritePermissionOutcome.BUSY
         }
-        val host = activity.get()
-            ?: return GallerySaveResult(
-                status = GallerySaveStatus.FAILED,
-                message = "请返回相月后重试保存图片",
-            )
+        val host = activity.get() ?: return LegacyWritePermissionOutcome.NO_ACTIVITY
         val deferred = CompletableDeferred<Boolean>()
         pendingStoragePermission = deferred
         pendingStoragePermissionCode =
@@ -392,28 +473,19 @@ class ExecutionSetup(private val context: Context,
                 )
             }
             val granted = withTimeout(120000) { deferred.await() }
-            if (granted) return null
+            if (granted) return LegacyWritePermissionOutcome.GRANTED
             val canAskAgain = withContext(Dispatchers.Main.immediate) {
                 host.shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
             return if (canAskAgain) {
-                GallerySaveResult(
-                    status = GallerySaveStatus.PERMISSION_DENIED,
-                    message = "需要存储权限才能将图片保存到系统相册",
-                )
+                LegacyWritePermissionOutcome.DENIED
             } else {
-                GallerySaveResult(
-                    status = GallerySaveStatus.PERMISSION_PERMANENTLY_DENIED,
-                    message = "存储权限已被设为不再询问，请前往系统设置开启",
-                )
+                LegacyWritePermissionOutcome.PERMANENTLY_DENIED
             }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            return GallerySaveResult(
-                status = GallerySaveStatus.PERMISSION_DENIED,
-                message = "权限申请未完成，请重试",
-            )
+            return LegacyWritePermissionOutcome.INTERRUPTED
         } finally {
             if (pendingStoragePermission === deferred) {
                 pendingStoragePermission = null
