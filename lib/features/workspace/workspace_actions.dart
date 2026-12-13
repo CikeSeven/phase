@@ -119,6 +119,20 @@ class WorkspaceActions extends _$WorkspaceActions {
     String relative, {
     String? workingDirectory,
   }) async {
+    final target = await previewTarget(
+      id,
+      relative,
+      workingDirectory: workingDirectory,
+    );
+    return target.attachment;
+  }
+
+  /// 解析工作区待预览文件及其所属本地根目录（供 HTML / Markdown 解析相对静态资源）。
+  Future<({Attachment attachment, String? baseDirectory})> previewTarget(
+    String id,
+    String relative, {
+    String? workingDirectory,
+  }) async {
     final repository = await ref.read(workspaceRepositoryProvider.future);
     if (workingDirectory != null && workingDirectory.isNotEmpty) {
       final hostRoot = await _resolveBrowseHostRoot(
@@ -126,14 +140,17 @@ class WorkspaceActions extends _$WorkspaceActions {
         workingDirectory,
       );
       final path = await workspacePath(hostRoot, relative);
-      return Attachment(
-        id: generateId(),
-        kind: AttachmentKind.file,
-        name: p.basename(relative),
-        mimeType: lookupMimeType(relative) ?? 'application/octet-stream',
-        size: await File(path).length(),
-        localPath: path,
-        createdAt: DateTime.now(),
+      return (
+        attachment: Attachment(
+          id: generateId(),
+          kind: AttachmentKind.file,
+          name: p.basename(relative),
+          mimeType: lookupMimeType(relative) ?? 'application/octet-stream',
+          size: await File(path).length(),
+          localPath: path,
+          createdAt: DateTime.now(),
+        ),
+        baseDirectory: hostRoot,
       );
     }
     final value = await repository.get(id);
@@ -153,25 +170,31 @@ class WorkspaceActions extends _$WorkspaceActions {
         final temp = await files.temporary();
         final local = p.join(temp.path, p.basename(relative));
         await files.exportPath(relative, local, cancel);
-        return Attachment(
+        return (
+          attachment: Attachment(
+            id: generateId(),
+            kind: AttachmentKind.artifact,
+            name: p.basename(relative),
+            mimeType: lookupMimeType(relative) ?? 'application/octet-stream',
+            size: await File(local).length(),
+            localPath: local,
+            createdAt: DateTime.now(),
+          ),
+          baseDirectory: null,
+        );
+      }
+      final path = await workspacePath(value.rootPath, relative);
+      return (
+        attachment: Attachment(
           id: generateId(),
           kind: AttachmentKind.artifact,
           name: p.basename(relative),
           mimeType: lookupMimeType(relative) ?? 'application/octet-stream',
-          size: await File(local).length(),
-          localPath: local,
+          size: await File(path).length(),
+          localPath: path,
           createdAt: DateTime.now(),
-        );
-      }
-      final path = await workspacePath(value.rootPath, relative);
-      return Attachment(
-        id: generateId(),
-        kind: AttachmentKind.artifact,
-        name: p.basename(relative),
-        mimeType: lookupMimeType(relative) ?? 'application/octet-stream',
-        size: await File(path).length(),
-        localPath: path,
-        createdAt: DateTime.now(),
+        ),
+        baseDirectory: value.rootPath,
       );
     } finally {
       lease.close();

@@ -584,15 +584,19 @@ class _WorkspaceFilesBrowserState extends ConsumerState<WorkspaceFilesBrowser> {
                                   final actions = ref.read(
                                     workspaceActionsProvider.notifier,
                                   );
-                                  final attachment = await actions.perform(
-                                    () => actions.preview(
+                                  final target = await actions.perform(
+                                    () => actions.previewTarget(
                                       widget.id,
                                       file.path,
                                       workingDirectory: widget.workingDirectory,
                                     ),
                                   );
-                                  if (attachment != null && context.mounted) {
-                                    await showToolArtifact(context, attachment);
+                                  if (target != null && context.mounted) {
+                                    await showToolArtifact(
+                                      context,
+                                      target.attachment,
+                                      baseDirectory: target.baseDirectory,
+                                    );
                                   }
                                 }
 

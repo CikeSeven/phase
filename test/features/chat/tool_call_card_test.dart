@@ -804,10 +804,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('产物 chip 打开文本内容', (tester) async {
-    final file = File(p.join(tempDir.path, 'summary.md'));
-    file.writeAsStringSync('# 摘要\n第一条');
-    final stored = artifact(name: 'summary.md', path: file.path);
+  testWidgets('产物 chip 打开纯文本内容', (tester) async {
+    final file = File(p.join(tempDir.path, 'summary.txt'));
+    file.writeAsStringSync('摘要\n第一条');
+    final stored = artifact(
+      name: 'summary.txt',
+      path: file.path,
+      mimeType: 'text/plain',
+    );
     await pumpCard(
       tester,
       stored: record(artifacts: [stored.id]),
@@ -830,7 +834,53 @@ void main() {
       matching: find.byType(SelectableText),
     );
     expect(content, findsOneWidget);
-    expect(tester.widget<SelectableText>(content).data, '# 摘要\n第一条');
+    expect(tester.widget<SelectableText>(content).data, '摘要\n第一条');
+  });
+
+  testWidgets('Markdown 产物 chip 直接进入渲染预览并可切换源码', (tester) async {
+    final file = File(p.join(tempDir.path, 'summary.md'));
+    file.writeAsStringSync('# 摘要\n第一条');
+    final stored = artifact(name: 'summary.md', path: file.path);
+    await pumpCard(
+      tester,
+      stored: record(artifacts: [stored.id]),
+      attachments: {stored.id: stored},
+      expanded: true,
+    );
+
+    await tester.tap(find.byKey(ValueKey('tool-artifact-${stored.id}')));
+    await pumpUntil(
+      tester,
+      () => find
+          .byKey(const ValueKey('markdown-rendered-scroll'))
+          .evaluate()
+          .isNotEmpty,
+      reason: 'Markdown 预览面板未打开',
+    );
+    await _settle(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('markdown-rendered-scroll')),
+        matching: find.textContaining('摘要'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('markdown-preview-toggle-mode')),
+    );
+    await _settle(tester);
+    expect(
+      find.byKey(const ValueKey('markdown-source-viewer')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('markdown-source-viewer')),
+        matching: find.textContaining('# 摘要\n第一条'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('图片产物显示缩略图', (tester) async {

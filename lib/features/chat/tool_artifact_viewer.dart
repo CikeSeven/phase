@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
-import 'package:path/path.dart' as p;
 
 import '../../core/media/media_file_types.dart';
 import '../../core/theme/app_control_style.dart';
@@ -18,19 +16,29 @@ import '../../core/widgets/icons/icons.dart';
 import '../../data/models/attachment.dart';
 import '../content/attachment_image_frame.dart';
 import '../content/content_toolbox.dart';
+import '../content/csv_file_preview_page.dart';
 import '../content/external_file_opener.dart';
+import '../content/file_code_viewer.dart';
+import '../content/file_preview_kind.dart';
 import '../content/gallery_image_saver.dart';
+import '../content/html_file_preview_page.dart';
+import '../content/markdown_file_preview_page.dart';
+import '../content/mermaid_file_preview_page.dart';
+import '../content/svg_file_preview_page.dart';
 import '../content/video_artifact_preview.dart';
 import 'artifact_text_sheet.dart';
 
-/// 查看本地产物或文件：图片与视频直接在应用内预览/播放，文本在应用内分页阅读，
+/// 查看本地产物或文件：图片、SVG、视频、HTML、Markdown、Mermaid 与 CSV/TSV
+/// 直接在应用内渲染预览效果（支持切换源码），代码与纯文本在应用内分页/高亮阅读，
 /// 其他格式展示文件信息并提供「用其他应用打开」与保存导出。
 ///
-/// 文件不在磁盘上时给出明确文案，不假装内容为空。
+/// [baseDirectory] 可选提供当前文件所属的工作区或宿主根目录，供 HTML 预览加载相对静态资源
+/// 与 Markdown 解析相对路径媒体。文件不在磁盘上时给出明确文案，不假装内容为空。
 Future<void> showToolArtifact(
   BuildContext context,
   Attachment attachment, {
   Object? heroTag,
+  String? baseDirectory,
 }) {
   final file = File(attachment.localPath);
   if (!file.existsSync()) {
@@ -52,23 +60,46 @@ Future<void> showToolArtifact(
       ),
     );
   }
-  if (attachment.isImage ||
-      isImageMedia(attachment.mimeType, attachment.localPath)) {
-    return showAppMediaPreview<void>(
+
+  final kind = resolveFilePreviewKind(attachment, file: file);
+  return switch (kind) {
+    FilePreviewKind.image => showAppMediaPreview<void>(
       context: context,
       builder: (_) =>
           _ImageArtifactPreviewPage(attachment: attachment, file: file),
-    );
-  }
-  if (attachment.isVideo ||
-      isVideoMedia(attachment.mimeType, attachment.localPath)) {
-    return showAppMediaPreview<void>(
+    ),
+    FilePreviewKind.svg => showAppMediaPreview<void>(
+      context: context,
+      builder: (_) => SvgFilePreviewPage(attachment: attachment),
+    ),
+    FilePreviewKind.video => showAppMediaPreview<void>(
       context: context,
       builder: (_) => VideoArtifactPreviewPage(attachment: attachment),
-    );
-  }
-  if (attachment.isPathReference || !attachment.mimeType.startsWith('text/')) {
-    return showAppDialog<void>(
+    ),
+    FilePreviewKind.html => showAppMediaPreview<void>(
+      context: context,
+      builder: (_) => HtmlFilePreviewPage(
+        attachment: attachment,
+        baseDirectory: baseDirectory,
+      ),
+    ),
+    FilePreviewKind.markdown => showAppMediaPreview<void>(
+      context: context,
+      builder: (_) => MarkdownFilePreviewPage(
+        attachment: attachment,
+        baseDirectory: baseDirectory,
+      ),
+    ),
+    FilePreviewKind.mermaid => showAppMediaPreview<void>(
+      context: context,
+      builder: (_) => MermaidFilePreviewPage(attachment: attachment),
+    ),
+    FilePreviewKind.csv => showAppMediaPreview<void>(
+      context: context,
+      builder: (_) => CsvFilePreviewPage(attachment: attachment),
+    ),
+    FilePreviewKind.text => _showTextPreview(context, attachment, file),
+    FilePreviewKind.unsupported => showAppDialog<void>(
       context: context,
       builder: (dialogContext) => AppDialog(
         title: attachment.name,
@@ -99,9 +130,8 @@ Future<void> showToolArtifact(
           ),
         ],
       ),
-    );
-  }
-  return _showTextPreview(context, attachment, file);
+    ),
+  };
 }
 
 class _ImageArtifactPreviewPage extends StatefulWidget {
@@ -155,28 +185,15 @@ class _ImageArtifactPreviewPageState extends State<_ImageArtifactPreviewPage> {
     }
   }
 
-  Future<bool> _saveToGallery(BuildContext panelContext, QiaoyueColors qy) {
+  Future<bool> _saveToGallery(BuildContext panelContext) {
     final attachment = widget.attachment;
-    final svg = isSvgMedia(attachment.mimeType, attachment.localPath);
     return saveImageToGalleryWithFeedback(
       panelContext,
-      save: () async {
-        if (svg) {
-          final source = await widget.file.readAsString();
-          final pngBytes = await rasterizeSvgToPng(
-            source,
-            backgroundColor: qy.bg,
-          );
-          final stem = p.basenameWithoutExtension(attachment.name);
-          final name = '${stem.isEmpty ? 'image' : stem}.png';
-          return saveBytesToGallery(bytes: pngBytes, fileName: name);
-        }
-        return saveFileToGallery(
-          file: widget.file,
-          fileName: attachment.name,
-          mimeType: attachment.mimeType,
-        );
-      },
+      save: () => saveFileToGallery(
+        file: widget.file,
+        fileName: attachment.name,
+        mimeType: attachment.mimeType,
+      ),
     );
   }
 
@@ -184,30 +201,20 @@ class _ImageArtifactPreviewPageState extends State<_ImageArtifactPreviewPage> {
   Widget build(BuildContext context) {
     final qy = context.qy;
     final attachment = widget.attachment;
-    final svg = isSvgMedia(attachment.mimeType, attachment.localPath);
-    final image = svg
-        ? SvgPicture.file(
-            widget.file,
-            width: double.infinity,
-            height: double.infinity,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) =>
-                Text('图片文件无法预览', style: TextStyle(color: qy.ink2)),
-          )
-        : Image.file(
-            widget.file,
-            frameBuilder: attachmentImageFrame,
-            width: double.infinity,
-            height: double.infinity,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) =>
-                Text('图片文件已丢失', style: TextStyle(color: qy.ink2)),
-          );
+    final image = Image.file(
+      widget.file,
+      frameBuilder: attachmentImageFrame,
+      width: double.infinity,
+      height: double.infinity,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) =>
+          Text('图片文件已丢失', style: TextStyle(color: qy.ink2)),
+    );
 
     return AppMediaPreviewPanel(
       title: attachment.name,
-      subtitle: _sizeLabel(attachment.size),
-      onSaveImage: (panelContext) => _saveToGallery(panelContext, qy),
+      subtitle: formatPreviewFileSize(attachment.size),
+      onSaveImage: _saveToGallery,
       actions: [
         Builder(
           builder: (panelContext) => IconButton(
@@ -315,7 +322,7 @@ class _FileFacts extends StatelessWidget {
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
-          '${resolveMediaMimeType(attachment.mimeType, attachment.localPath)} · ${_sizeLabel(attachment.size)}',
+          '${resolveMediaMimeType(attachment.mimeType, attachment.localPath)} · ${formatPreviewFileSize(attachment.size)}',
           style: TextStyle(
             fontSize: 12.5,
             height: 18 / 12.5,
@@ -338,13 +345,4 @@ class _FileFacts extends StatelessWidget {
       ],
     );
   }
-}
-
-String _sizeLabel(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
 }

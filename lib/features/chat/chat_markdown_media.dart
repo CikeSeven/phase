@@ -559,8 +559,8 @@ class ChatMarkdownVideoCard extends StatelessWidget {
   }
 }
 
-/// 统一执行 Markdown 链接打开逻辑：视频/图片应用内打开，其他本地文件弹出外部打开操作，
-/// 网页链接交由外部浏览器校验。
+/// 统一执行 Markdown 链接打开逻辑：图片、视频、HTML、Markdown、SVG、Mermaid、CSV/TSV
+/// 与文本/源码直接在应用内预览，其他格式提供外部应用打开，网页链接交由外部浏览器校验。
 Future<void> openMarkdownLinkTarget(BuildContext context, String url) async {
   final scope = ChatMarkdownMediaScope.maybeOf(context);
   final resolved = resolveMarkdownLink(
@@ -573,7 +573,11 @@ Future<void> openMarkdownLinkTarget(BuildContext context, String url) async {
   );
   switch (resolved) {
     case AttachmentMarkdownLink(:final attachment):
-      await showToolArtifact(context, attachment);
+      await showToolArtifact(
+        context,
+        attachment,
+        baseDirectory: scope?.workingDirectory,
+      );
     case MissingAttachmentMarkdownLink():
       ScaffoldMessenger.maybeOf(context)
         ?..hideCurrentSnackBar()
