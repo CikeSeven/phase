@@ -34,6 +34,12 @@ val rustlsPlatformVerifierVersion = providers.of(RustlsPlatformVerifierVersion::
     parameters.lockFile.set(layout.projectDirectory.file("../../native/phase_core/Cargo.lock"))
 }
 
+val rustlsPlatformVerifierAar by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
 repositories {
     maven {
         url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
@@ -96,13 +102,18 @@ flutter {
 }
 
 dependencies {
+    val rustlsPlatformVerifierCoord =
+        "org.rustls:rustls-platform-verifier:${rustlsPlatformVerifierVersion.get()}"
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("com.github.topjohnwu.libsu:service:6.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("org.rustls:rustls-platform-verifier:${rustlsPlatformVerifierVersion.get()}")
+    implementation(rustlsPlatformVerifierCoord)
+    rustlsPlatformVerifierAar(rustlsPlatformVerifierCoord)
     testImplementation("junit:junit:4.13.2")
 }
+
+apply(from = "network_security_config.gradle.kts")
 
 val buildLinuxNative by tasks.registering(Exec::class) {
     workingDir(rootProject.projectDir.parentFile)
