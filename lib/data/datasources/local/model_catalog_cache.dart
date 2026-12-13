@@ -52,14 +52,9 @@ class ModelCatalogCache {
   }
 
   static CachedModelCatalog? _parseCached(String text) {
-    final catalog = ModelCatalog.tryParse(text);
-    if (catalog == null) return null;
-    final decoded = jsonDecode(text);
-    final etag = decoded is Map ? decoded['etag'] : null;
-    return CachedModelCatalog(
-      catalog: catalog,
-      etag: etag is String ? etag : null,
-    );
+    final snapshot = ModelCatalog.tryParseEnvelope(text);
+    if (snapshot == null) return null;
+    return CachedModelCatalog(catalog: snapshot.catalog, etag: snapshot.etag);
   }
 
   /// 先写临时文件再 rename，避免半截文件被当成有效缓存。
