@@ -84,7 +84,14 @@ class UsageChunk extends ChatChunk {
 
 /// 响应收口；传输结束不一定代表协议正常完成。
 class ResponseEnd extends ChatChunk {
-  const ResponseEnd({this.hasVisibleContent = true, this.complete = true});
+  const ResponseEnd({
+    this.hasVisibleContent = true,
+    this.complete = true,
+    this.cacheComparison,
+  });
+
+  /// 仅供同一运行内的缓存比较使用，不写入消息或用量。
+  final Map<String, dynamic>? cacheComparison;
 
   /// 仅正常协议终态可以调度工具；EOF、输出截断等不能授予执行资格。
   final bool complete;

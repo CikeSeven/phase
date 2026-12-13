@@ -5,7 +5,6 @@ import '../../data/models/token_usage.dart';
 import 'dart:convert';
 
 import '../../data/models/chat_chunk.dart';
-import '../../data/models/chat_message.dart';
 import '../../data/models/chat_request.dart';
 import '../../data/models/provider_gateway.dart';
 import '../../data/models/reasoning_effort.dart';
@@ -13,7 +12,7 @@ import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
 import '../part_assembler.dart';
 import '../sse_transport.dart';
-import '../tool_result_images.dart';
+import 'responses_replay.dart';
 
 /// 构造 Responses API（POST /responses）请求体。
 ///
@@ -35,7 +34,7 @@ Future<Map<String, dynamic>> buildResponsesPayload(
       {'role': 'developer', 'content': request.systemPrompt},
   ];
   for (final message in request.messages) {
-    input.addAll(await _responsesItems(message, attachments));
+    input.addAll(await responsesItems(message, attachments));
   }
 
   final payload = <String, dynamic>{
@@ -69,116 +68,6 @@ Future<Map<String, dynamic>> buildResponsesPayload(
       ],
   };
   return mergeExtraBody(payload, request.extraBody);
-}
-
-Future<List<Map<String, dynamic>>> _responsesItems(
-  ResolvedMessage message,
-  RequestAttachmentEncoder attachments,
-) async {
-  final blocks = <Map<String, dynamic>>[];
-  final reasoning = <Map<String, dynamic>>[];
-  for (final part in message.parts) {
-    switch (part) {
-      case ResolvedText(:final text):
-        if (text.isEmpty) break;
-        blocks.add({
-          'type': message.role == ChatRole.assistant
-              ? 'output_text'
-              : 'input_text',
-          'text': text,
-        });
-      case ResolvedImage(:final attachment):
-        final payload = await attachments.encode(attachment);
-        if (payload.isImage) {
-          blocks.add({'type': 'input_image', 'image_url': payload.dataUri});
-        } else if (payload.text case final text?) {
-          blocks.add({'type': 'input_text', 'text': text});
-        }
-      case ResolvedReasoning(:final text, :final providerData):
-        if (!message.sameModel) {
-          // 跨模型的思考就地降级成正文（pi 的 transform-messages 规则 2）：
-          // 协议状态不能再回传，内容本身不必丢。
-          if (text.trim().isNotEmpty) {
-            blocks.add({
-              'type': message.role == ChatRole.assistant
-                  ? 'output_text'
-                  : 'input_text',
-              'text': text,
-            });
-          }
-          break;
-        }
-        // 推理 item 原样回放（顶层 item），位次在这一轮的正文与调用之前。
-        final item = providerData?['item'];
-        if (item is Map<String, dynamic>) {
-          reasoning.add(item);
-        } else if (item is Map) {
-          reasoning.add(Map<String, dynamic>.from(item));
-        }
-      case ResolvedToolCall():
-      case ResolvedToolResult():
-        // 函数调用与结果在下面按顶层 item 组织。
-        break;
-    }
-  }
-
-  final items = <Map<String, dynamic>>[...reasoning];
-  if (message.role == ChatRole.system) {
-    if (blocks.isEmpty) return items;
-    return [
-      ...reasoning,
-      {'role': 'developer', 'content': blocks},
-    ];
-  }
-  // 工具消息没有 message 形态：结果只作为顶层 function_call_output item
-  // （Responses 的角色只有 user/assistant/system/developer）。
-  if (blocks.isNotEmpty && message.role != ChatRole.tool) {
-    items.add({'role': message.role.name, 'content': blocks});
-  }
-  for (final part in message.parts) {
-    switch (part) {
-      case ResolvedToolCall(:final callId, :final toolName, :final arguments):
-        // 函数调用是顶层 item，不嵌在 message 里。
-        items.add({
-          'type': 'function_call',
-          'call_id': callId,
-          'name': toolName,
-          'arguments': jsonEncode(arguments),
-        });
-      case ResolvedToolResult(:final callId):
-        items.add({
-          'type': 'function_call_output',
-          'call_id': callId,
-          'output': await _responsesToolOutput(part, attachments),
-        });
-      default:
-        break;
-    }
-  }
-  return items;
-}
-
-Future<Object> _responsesToolOutput(
-  ResolvedToolResult result,
-  RequestAttachmentEncoder attachments,
-) async {
-  final content = toolResultTextWithOmittedImages(result);
-  if (result.images.isEmpty) return content;
-
-  // Responses 原生支持多模态工具结果；图片与元数据归属同一个 call_id，
-  // 不把工具图片拆成额外的 user 消息。
-  final output = <Map<String, dynamic>>[
-    {'type': 'input_text', 'text': content},
-  ];
-  for (final image in result.images) {
-    final payload = await attachments.encode(image);
-    if (payload.isImage) {
-      output.add({'type': 'input_image', 'image_url': payload.dataUri});
-    } else if (payload.text case final text?) {
-      output.add({'type': 'input_text', 'text': text});
-    }
-  }
-  return output;
 }
 
 /// Responses API 的 SSE 事件解析。
@@ -322,6 +211,26 @@ class _ResponsesStreamDecoder {
         _normalFinish = type == 'response.completed';
         final response = decoded['response'];
         if (response is Map<String, dynamic>) {
+          if (_normalFinish == true) {
+            final result = response['prompt_cache_diagnostics'];
+            final changes = response['input_transformations'];
+            _comparison = {
+              'id': response['id'],
+              'type': result is Map ? result['type'] : null,
+              'reason': result is Map ? result['reason'] : null,
+              'removed': changes is List
+                  ? changes
+                        .where(
+                          (item) =>
+                              item is Map &&
+                              item['type'] == 'reasoning' &&
+                              item['action'] == 'removed' &&
+                              item['reason'] == 'prefix_mismatch',
+                        )
+                        .length
+                  : 0,
+            };
+          }
           final output = response['output'];
           if (output is List) {
             for (var index = 0; index < output.length; index++) {
@@ -359,12 +268,41 @@ class _ResponsesStreamDecoder {
 
   /// 响应收口：补齐未结束的块，产出 usage 与 ResponseEnd。
   bool? _normalFinish;
+  Map<String, dynamic>? _comparison;
 
   List<ChatChunk> finish({TokenUsage? usage, bool? complete}) {
     if (isDone) return const [];
     _finished = true;
     _flush(finish: true);
-    _parts.finish(usage: usage, complete: _normalFinish ?? complete ?? false);
+    // 完整响应有时只在 completed.output 补齐阶段和索引。
+    // 在结束块前统一标注，不把展示换行写回协议正文。
+    for (final item in _items) {
+      final position = {'outputIndex': item.outputIndex ?? item.order};
+      _parts.annotate(item, PartKind.reasoning, position);
+      _parts.annotate(item, PartKind.toolCall, {...position, ...item.metadata});
+      for (final entry in item.parts.entries) {
+        if (entry.key.$1 != _ResponseChannel.content) continue;
+        final part = entry.value;
+        _parts.annotate(
+          part,
+          PartKind.text,
+          {
+            ...position,
+            ...item.metadata,
+            'contentIndex': entry.key.$2,
+            if (part.prefix.isNotEmpty) 'displaySeparator': true,
+          },
+          snapshot: part.finalText == null
+              ? null
+              : '${part.prefix}${part.finalText}',
+        );
+      }
+    }
+    _parts.finish(
+      cacheComparison: _comparison,
+      usage: usage,
+      complete: _normalFinish ?? complete ?? false,
+    );
     return _drain();
   }
 
@@ -391,6 +329,7 @@ class _ResponsesStreamDecoder {
           if (identical(_lastContentPart, entry.value)) _lastContentPart = part;
         }
       }
+      target.metadata.addAll(source.metadata);
       target.complete |= source.complete;
       target.separateParts |= source.separateParts;
       _byId.updateAll((_, value) => identical(value, source) ? target : value);
@@ -406,7 +345,22 @@ class _ResponsesStreamDecoder {
       _items.add(item);
     }
     if (id == null && index == null) _anonymousItem = item;
-    if (id != null) _byId[id] = item;
+    if (id != null) {
+      _byId[id] = item;
+      if (id.length <= 64) item.metadata['itemId'] = id;
+    }
+    if (value is Map) {
+      final phase = value['phase'];
+      if (phase == 'commentary' || phase == 'final_answer') {
+        item.metadata['phase'] = phase;
+      }
+      final status = value['status'];
+      if (status == 'completed' ||
+          status == 'incomplete' ||
+          status == 'in_progress') {
+        item.metadata['status'] = status;
+      }
+    }
     if (index != null) {
       _byIndex[index] = item;
       item.outputIndex = index;
@@ -635,6 +589,7 @@ class _ResponseItem {
 
   final int order;
   int? outputIndex;
+  final metadata = <String, dynamic>{};
   var separateParts = false;
   var complete = false;
   final parts = <(_ResponseChannel, int), _ResponsePart>{};
@@ -651,9 +606,7 @@ class _ResponseItem {
     final part = parts.putIfAbsent((channel, index), _ResponsePart.new);
     if (snapshot) {
       part.applySnapshot(value);
-      if (authoritative &&
-          channel != _ResponseChannel.content &&
-          value.isNotEmpty) {
+      if (authoritative && value.isNotEmpty) {
         part.finalText = value;
       }
       part.complete = true;

@@ -21,6 +21,7 @@ import '../models/provider_gateway.dart';
 import '../models/provider_profile.dart';
 import '../models/token_usage.dart';
 import '../models/tool_call_record.dart';
+import '../models/tool_arguments_json.dart';
 import '../models/tool_source.dart';
 
 /// drift 行与业务模型之间的映射；JSON 列在此处集中编解码。
@@ -110,6 +111,10 @@ ToolCallRecord toolCallFromRow(ToolCallRow row) => ToolCallRecord(
       ? null
       : ToolPermissionDecision.fromJson(_decodeMap(row.permissionJson!)),
   arguments: freezeJson(_decodeMap(row.argumentsJson)),
+  originalArgumentsJson:
+      row.providerDataJson != null && row.argumentsJson.length <= 65536
+      ? row.argumentsJson
+      : null,
   providerData: row.providerDataJson == null
       ? null
       : _decodeMap(row.providerDataJson!),
@@ -296,7 +301,9 @@ ToolCallsCompanion toolCallCompanion(ToolCallRecord record) =>
             ? null
             : jsonEncode(record.permission!.toJson()),
       ),
-      argumentsJson: Value(jsonEncode(record.arguments)),
+      argumentsJson: Value(
+        encodeToolArguments(record.arguments, record.originalArgumentsJson),
+      ),
       providerDataJson: Value(
         record.providerData == null ? null : jsonEncode(record.providerData),
       ),

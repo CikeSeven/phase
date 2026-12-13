@@ -31,6 +31,8 @@ pub struct TokenUsageData {
     pub cache_read_tokens: Option<i64>,
     pub cache_write_tokens: Option<i64>,
     pub cache_write_1h_tokens: Option<i64>,
+    pub cache_write_30m_tokens: Option<i64>,
+    pub cache_write_12h_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
     pub reasoning_tokens: Option<i64>,
     pub total_tokens: Option<i64>,
@@ -119,6 +121,7 @@ impl UsageDecoder {
         };
 
         use UsageField::*;
+        let mut write_split = None;
         let mut exact_total = true;
         let mut cache_write_1h_tokens: Option<i64> = None;
 
@@ -126,6 +129,7 @@ impl UsageDecoder {
             ApiProtocol::OpenaiCompletions => {
                 put_val(&mut counts, &mut sources, &mut invalid, PromptTokens, self.raw.get("prompt_tokens"), false);
                 put_val(&mut counts, &mut sources, &mut invalid, OutputTokens, self.raw.get("completion_tokens"), false);
+                put_val(&mut counts, &mut sources, &mut invalid, CacheWriteTokens, detail("prompt_tokens_details", "cache_write_tokens"), false);
                 let cached = detail("prompt_tokens_details", "cached_tokens")
                     .filter(|v| !v.is_null())
                     .or_else(|| self.raw.get("prompt_cache_hit_tokens"));
@@ -138,6 +142,15 @@ impl UsageDecoder {
                 put_val(&mut counts, &mut sources, &mut invalid, PromptTokens, self.raw.get("input_tokens"), false);
                 put_val(&mut counts, &mut sources, &mut invalid, OutputTokens, self.raw.get("output_tokens"), false);
                 put_val(&mut counts, &mut sources, &mut invalid, CacheReadTokens, detail("input_tokens_details", "cached_tokens"), false);
+                put_val(&mut counts, &mut sources, &mut invalid, CacheWriteTokens, detail("input_tokens_details", "cache_write_tokens"), false);
+                if let Some(split) = detail("input_tokens_details", "cache_write_tokens_details") {
+                    let bucket = |name: &str| split.get(name).and_then(json_exact_i64).filter(|n| (0..=MAX_COUNT).contains(n));
+                    if let (Some(short), Some(long)) = (bucket("ttl_30m_tokens"), bucket("ttl_12h_tokens")) {
+                        if counts.get(&CacheWriteTokens) == Some(&(short + long)) {
+                            write_split = Some((short, long));
+                        }
+                    }
+                }
                 put_val(&mut counts, &mut sources, &mut invalid, ReasoningTokens, detail("output_tokens_details", "reasoning_tokens"), false);
                 put_val(&mut counts, &mut sources, &mut invalid, TotalTokens, self.raw.get("total_tokens"), false);
             }
@@ -208,14 +221,23 @@ impl UsageDecoder {
             }
         }
         if self.protocol != ApiProtocol::AnthropicMessages {
-            if let (Some(&p), Some(&r)) = (counts.get(&PromptTokens), counts.get(&CacheReadTokens)) {
+            let w = counts.get(&CacheWriteTokens).copied().unwrap_or(0);
+            let read = counts.get(&CacheReadTokens).copied().unwrap_or(0);
+            if counts.get(&PromptTokens).is_some_and(|p| w + read > *p) {
+                reject(&mut counts, &mut sources, &mut invalid, CacheWriteTokens);
+                write_split = None;
+            }
+            if invalid.contains(&CacheWriteTokens) {
+                counts.remove(&UncachedInputTokens);
+                sources.remove(&UncachedInputTokens);
+            } else if let (Some(&p), Some(&r)) = (counts.get(&PromptTokens), counts.get(&CacheReadTokens)) {
                 if let Some(&u) = counts.get(&UncachedInputTokens) {
-                    if u + r != p {
+                    if u + r + w != p {
                         reject(&mut counts, &mut sources, &mut invalid, UncachedInputTokens);
                         reject(&mut counts, &mut sources, &mut invalid, CacheReadTokens);
                     }
                 } else if !invalid.contains(&UncachedInputTokens) {
-                    put_int(&mut counts, &mut sources, &mut invalid, UncachedInputTokens, p - r, true);
+                    put_int(&mut counts, &mut sources, &mut invalid, UncachedInputTokens, p - r - w, true);
                 }
             }
         }
@@ -243,6 +265,8 @@ impl UsageDecoder {
             cache_read_tokens: counts.get(&CacheReadTokens).copied(),
             cache_write_tokens: counts.get(&CacheWriteTokens).copied(),
             cache_write_1h_tokens,
+            cache_write_30m_tokens: write_split.map(|(short, _)| short),
+            cache_write_12h_tokens: write_split.map(|(_, long)| long),
             output_tokens: counts.get(&OutputTokens).copied(),
             reasoning_tokens: counts.get(&ReasoningTokens).copied(),
             total_tokens: counts.get(&TotalTokens).copied(),

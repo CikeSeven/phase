@@ -397,6 +397,7 @@ class SideAskController extends _$SideAskController {
           .where((m) => m.id == selection.model)
           .firstOrNull;
       final request = ChatRequest(
+        cacheScope: 'side:${thread.id}',
         modelId: selection.model,
         systemPrompt: systemPrompt,
         messages: requestMessages,

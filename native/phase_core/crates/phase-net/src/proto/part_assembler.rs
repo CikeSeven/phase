@@ -63,6 +63,25 @@ impl PartAssembler {
         });
     }
 
+    // Final item metadata can arrive after text/tool deltas. Amend PartEnd only.
+    pub fn annotate(
+        &mut self,
+        key: u64,
+        kind: PartKind,
+        metadata: Map<String, Value>,
+        snapshot: Option<String>,
+    ) {
+        if let Some(&idx) = self.blocks.get(&(kind, key)) {
+            let block = &mut self.order[idx];
+            if !block.ended {
+                block.provider_data.get_or_insert_with(Map::new).extend(metadata);
+                if let Some(text) = snapshot {
+                    block.text = text;
+                }
+            }
+        }
+    }
+
     pub fn reasoning(
         &mut self,
         key: u64,
@@ -176,6 +195,7 @@ impl PartAssembler {
             out.push(ProtoEvent::Usage(u));
         }
         out.push(ProtoEvent::ResponseEnd {
+            cache_comparison: None,
             has_visible_content: self.visible,
             complete,
         });
@@ -242,6 +262,7 @@ impl PartAssembler {
             PartKind::Text => CompletedPart::Text {
                 part_id: b.part_id.clone(),
                 text: b.text.clone(),
+                provider_data: b.provider_data.clone(),
             },
             PartKind::Reasoning => CompletedPart::Reasoning {
                 part_id: b.part_id.clone(),

@@ -1666,6 +1666,8 @@ impl SseDecode for crate::api::net_api::FfiTokenUsage {
         let mut var_cacheReadTokens = <Option<i64>>::sse_decode(deserializer);
         let mut var_cacheWriteTokens = <Option<i64>>::sse_decode(deserializer);
         let mut var_cacheWrite1HTokens = <Option<i64>>::sse_decode(deserializer);
+        let mut var_cacheWrite30MTokens = <Option<i64>>::sse_decode(deserializer);
+        let mut var_cacheWrite12HTokens = <Option<i64>>::sse_decode(deserializer);
         let mut var_outputTokens = <Option<i64>>::sse_decode(deserializer);
         let mut var_reasoningTokens = <Option<i64>>::sse_decode(deserializer);
         let mut var_totalTokens = <Option<i64>>::sse_decode(deserializer);
@@ -1678,6 +1680,8 @@ impl SseDecode for crate::api::net_api::FfiTokenUsage {
             cache_read_tokens: var_cacheReadTokens,
             cache_write_tokens: var_cacheWriteTokens,
             cache_write_1h_tokens: var_cacheWrite1HTokens,
+            cache_write_30m_tokens: var_cacheWrite30MTokens,
+            cache_write_12h_tokens: var_cacheWrite12HTokens,
             output_tokens: var_outputTokens,
             reasoning_tokens: var_reasoningTokens,
             total_tokens: var_totalTokens,
@@ -3209,6 +3213,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::net_api::FfiTokenUsage {
             self.cache_read_tokens.into_into_dart().into_dart(),
             self.cache_write_tokens.into_into_dart().into_dart(),
             self.cache_write_1h_tokens.into_into_dart().into_dart(),
+            self.cache_write_30m_tokens.into_into_dart().into_dart(),
+            self.cache_write_12h_tokens.into_into_dart().into_dart(),
             self.output_tokens.into_into_dart().into_dart(),
             self.reasoning_tokens.into_into_dart().into_dart(),
             self.total_tokens.into_into_dart().into_dart(),
@@ -3917,6 +3923,8 @@ impl SseEncode for crate::api::net_api::FfiTokenUsage {
         <Option<i64>>::sse_encode(self.cache_read_tokens, serializer);
         <Option<i64>>::sse_encode(self.cache_write_tokens, serializer);
         <Option<i64>>::sse_encode(self.cache_write_1h_tokens, serializer);
+        <Option<i64>>::sse_encode(self.cache_write_30m_tokens, serializer);
+        <Option<i64>>::sse_encode(self.cache_write_12h_tokens, serializer);
         <Option<i64>>::sse_encode(self.output_tokens, serializer);
         <Option<i64>>::sse_encode(self.reasoning_tokens, serializer);
         <Option<i64>>::sse_encode(self.total_tokens, serializer);

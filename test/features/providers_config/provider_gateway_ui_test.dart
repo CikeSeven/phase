@@ -61,6 +61,42 @@ void main() {
   for (final dark in [false, true]) {
     final themeLabel = dark ? '深色' : '浅色';
 
+    testWidgets('$themeLabel 320dp 下选择并保存会话缓存路由', (tester) async {
+      final harness = ProviderTestHarness();
+      addTearDown(harness.dispose);
+      await harness.seed(
+        tester,
+        id: 'cache',
+        name: 'Responses 网关',
+        baseUrl: 'https://gateway.example/v1',
+        presetId: 'openai',
+        protocol: ApiProtocol.openaiResponses,
+        models: const [ProfileModel(id: 'gpt-6.3-astra')],
+        defaultModel: 'gpt-6.3-astra',
+        apiKey: 'test',
+      );
+      await harness.pump(
+        tester,
+        theme: dark ? AppTheme.dark() : AppTheme.light(),
+        size: const Size(320, 760),
+      );
+      await tapProviderControl(tester, find.text('Responses 网关'));
+      await tapProviderControl(
+        tester,
+        keyed('provider-cache-routing-dropdown'),
+      );
+      expect(keyed('provider-anthropic-cache-dropdown'), findsNothing);
+      await tester.tap(find.text('会话键 · prompt_cache_key').last);
+      await settleProviderAutoSave(tester);
+      final profile = await tester.runAsync(
+        () => harness.repository.getProfile('cache'),
+      );
+      expect(
+        profile!.gatewayConfig.promptCacheRouting,
+        PromptCacheRouting.bodyKey,
+      );
+    });
+
     testWidgets('$themeLabel 320dp 宽下完成多 Key、加密请求头、SOCKS5 代理与 Anthropic 缓存配置', (
       tester,
     ) async {

@@ -221,6 +221,8 @@ pub struct FfiTokenUsage {
     pub cache_read_tokens: Option<i64>,
     pub cache_write_tokens: Option<i64>,
     pub cache_write_1h_tokens: Option<i64>,
+    pub cache_write_30m_tokens: Option<i64>,
+    pub cache_write_12h_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
     pub reasoning_tokens: Option<i64>,
     pub total_tokens: Option<i64>,
@@ -254,6 +256,8 @@ impl From<TokenUsageData> for FfiTokenUsage {
             cache_read_tokens: u.cache_read_tokens,
             cache_write_tokens: u.cache_write_tokens,
             cache_write_1h_tokens: u.cache_write_1h_tokens,
+            cache_write_30m_tokens: u.cache_write_30m_tokens,
+            cache_write_12h_tokens: u.cache_write_12h_tokens,
             output_tokens: u.output_tokens,
             reasoning_tokens: u.reasoning_tokens,
             total_tokens: u.total_tokens,
@@ -331,7 +335,9 @@ impl From<ProtoEvent> for FfiProtoEvent {
                 base.kind = FfiProtoEventKind::PartEnd;
                 base.part_id = part_id;
                 match part {
-                    CompletedPart::Text { text, .. } => {
+                    CompletedPart::Text { text, provider_data, .. } => {
+                        base.provider_data_json = provider_data
+                            .and_then(|m| serde_json::to_string(&m).ok());
                         base.part_kind = FfiPartKind::Text;
                         base.text = text;
                     }
@@ -361,10 +367,13 @@ impl From<ProtoEvent> for FfiProtoEvent {
                 base.usage = Some(u.into());
             }
             ProtoEvent::ResponseEnd {
+                cache_comparison,
                 has_visible_content,
                 complete,
             } => {
                 base.kind = FfiProtoEventKind::ResponseEnd;
+                base.provider_data_json = cache_comparison
+                    .and_then(|m| serde_json::to_string(&m).ok());
                 base.has_visible_content = has_visible_content;
                 base.complete = complete;
             }

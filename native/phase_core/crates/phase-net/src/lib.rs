@@ -113,7 +113,7 @@ mod tests {
         assert!(evs.iter().any(|e| matches!(e, ProtoEvent::PartEnd { part: CompletedPart::Text { text, .. }, .. } if text == "答案")));
         assert!(evs.iter().any(|e| matches!(e, ProtoEvent::PartEnd { part: CompletedPart::ToolCall { tool_call_id, .. }, .. } if tool_call_id == "call_1")));
         assert!(evs.iter().any(|e| matches!(e, ProtoEvent::Usage(u) if u.prompt_tokens == Some(100) && u.cache_read_tokens == Some(40) && u.uncached_input_tokens == Some(60))));
-        assert!(evs.iter().any(|e| matches!(e, ProtoEvent::ResponseEnd { complete: true, has_visible_content: true })));
+        assert!(evs.iter().any(|e| matches!(e, ProtoEvent::ResponseEnd { complete: true, has_visible_content: true, .. })));
 
         // 2. Anthropic Messages with thinking + signature + redacted_thinking + tool_use + cache usage
         let anthropic_sse = concat!(

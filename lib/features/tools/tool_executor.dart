@@ -33,6 +33,7 @@ class ToolExecutionRequest {
     required this.enabledTools,
     required this.toolPolicies,
     this.providerCallId,
+    this.originalArgumentsJson,
     this.providerData,
     this.target,
     this.recordId,
@@ -55,6 +56,7 @@ class ToolExecutionRequest {
 
   /// 模型协议自己的调用 id，用于结果回填。
   final String? providerCallId;
+  final String? originalArgumentsJson;
 
   /// 需要随结果回传给模型的协议状态。
   final Map<String, dynamic>? providerData;
@@ -849,6 +851,7 @@ class ToolExecutor {
         source: tool.source,
         permission: permission,
         arguments: arguments ?? freezeJson(request.arguments),
+        originalArgumentsJson: request.originalArgumentsJson,
         providerData: request.providerData,
         target: request.target ?? tool.describeAction(request.arguments),
         channel: request.channel,

@@ -33,6 +33,7 @@ pub enum CompletedPart {
     Text {
         part_id: String,
         text: String,
+        provider_data: Option<Map<String, Value>>,
     },
     Reasoning {
         part_id: String,
@@ -73,6 +74,7 @@ pub enum ProtoEvent {
     },
     Usage(TokenUsageData),
     ResponseEnd {
+        cache_comparison: Option<Map<String, Value>>,
         has_visible_content: bool,
         complete: bool,
     },

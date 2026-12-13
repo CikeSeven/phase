@@ -103,7 +103,10 @@ Map<String, dynamic> messageEvidence(
   'parts': [
     for (final p in m.parts)
       switch (p) {
-        ResolvedText(:final text) => {'text': text},
+        ResolvedText(:final text, :final providerData) => {
+          'text': text,
+          if (includeState && providerData != null) 'state': providerData,
+        },
         ResolvedReasoning(:final text, :final providerData) => {
           'reasoning': text,
           if (includeState) 'state': providerData,

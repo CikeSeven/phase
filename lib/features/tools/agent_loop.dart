@@ -63,6 +63,7 @@ class ToolCall {
     required this.callId,
     required this.toolName,
     required this.arguments,
+    this.originalArgumentsJson,
     this.argumentsError,
     this.providerData,
     this.recordId,
@@ -72,6 +73,7 @@ class ToolCall {
   final String callId;
   final String toolName;
   final Map<String, dynamic> arguments;
+  final String? originalArgumentsJson;
 
   /// 参数 JSON 不完整或格式错误时的原因：如实反馈给模型，不从文本猜命令。
   final String? argumentsError;

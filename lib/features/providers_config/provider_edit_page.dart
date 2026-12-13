@@ -297,6 +297,18 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                             onEditApiKeys: _editApiKeys,
                             onEditProxy: _editProxy,
                             onEditHeaders: _editHeaders,
+                            onPromptCacheRoutingChanged: (routing) {
+                              if (_busy ||
+                                  routing ==
+                                      _gatewayDraft.config.promptCacheRouting) {
+                                return;
+                              }
+                              setState(() {
+                                _gatewayDraft.config = _gatewayDraft.config
+                                    .copyWith(promptCacheRouting: routing);
+                              });
+                              _scheduleAutoSave();
+                            },
                             onAnthropicCacheChanged: (retention) {
                               if (_busy ||
                                   retention ==

@@ -103,6 +103,7 @@ class RequestUsageTotals {
     );
   }
 
+  /// 覆盖统计包含明确报告 0/0 的请求。它与未提供用量在界面上需要区分。
   List<ModelRequestRecord> get cacheRequests => requests
       .where(
         (r) =>
@@ -111,7 +112,7 @@ class RequestUsageTotals {
       )
       .toList();
   double? get cacheHitRate {
-    final paired = cacheRequests;
+    final paired = cacheRequests.where((r) => r.usage!.promptTokens! > 0);
     final input = paired.fold(0, (n, r) => n + r.usage!.promptTokens!);
     if (input == 0) return null;
     return paired.fold(0, (n, r) => n + r.usage!.cacheReadTokens!) / input;

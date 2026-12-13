@@ -45,6 +45,24 @@ class PartAssembler {
     _emit(TextDelta(partId: block.partId, text: delta));
   }
 
+  /// Responses 的完整 item 常在增量之后到达。只修订已开始的块，
+  /// 在 PartEnd 统一交付，避免为快照再发一次正文或工具调用。
+  void annotate(
+    Object key,
+    PartKind kind,
+    Map<String, dynamic> metadata, {
+    String? snapshot,
+  }) {
+    final block = _blocks[(kind, key)];
+    if (block == null || block.ended) return;
+    block.providerData = {...?block.providerData, ...metadata};
+    if (snapshot != null) {
+      block.text
+        ..clear()
+        ..write(snapshot);
+    }
+  }
+
   /// 公开思考增量；[providerData] 为该块要随响应一起保存的协议状态（如签名）。
   ///
   /// 只有协议状态、没有公开文本的块（如 Anthropic 的 redacted thinking）也能成立：
@@ -129,14 +147,24 @@ class PartAssembler {
   }
 
   /// 响应收口：补齐未结束的块 → Usage → ResponseEnd（一次响应只发一次）。
-  void finish({TokenUsage? usage, bool complete = true}) {
+  void finish({
+    TokenUsage? usage,
+    bool complete = true,
+    Map<String, dynamic>? cacheComparison,
+  }) {
     if (_finished) return;
     _finished = true;
     for (final block in _order) {
       _end(block);
     }
     if (usage != null) _emit(UsageChunk(usage: usage));
-    _emit(ResponseEnd(hasVisibleContent: _visible, complete: complete));
+    _emit(
+      ResponseEnd(
+        hasVisibleContent: _visible,
+        complete: complete,
+        cacheComparison: cacheComparison,
+      ),
+    );
   }
 
   _Block _block(Object key, PartKind kind) {
@@ -174,6 +202,7 @@ class PartAssembler {
     PartKind.text => TextPart(
       partId: block.partId,
       text: block.text.toString(),
+      providerData: block.providerData,
     ),
     PartKind.reasoning => ReasoningPart(
       partId: block.partId,

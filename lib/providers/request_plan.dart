@@ -79,6 +79,24 @@ class RequestPlan {
     inputFingerprint = contextHash(input);
     final params = Map<String, dynamic>.of(payload)
       ..removeWhere((k, _) => input.containsKey(k));
+    // 只移除已知不改变上下文的 OpenAI 缓存控制参数；比较 ID 也不应进入持久化快照。
+    if (profile.protocol == ApiProtocol.openaiResponses ||
+        profile.protocol == ApiProtocol.openaiCompletions) {
+      params
+        ..remove('prompt_cache_key')
+        ..remove('prompt_cache_retention');
+      if (params['prompt_cache_options'] case final Map options) {
+        final rest = Map.of(options)
+          ..remove('mode')
+          ..remove('ttl')
+          ..remove('comparison_response_id');
+        if (rest.isEmpty) {
+          params.remove('prompt_cache_options');
+        } else {
+          params['prompt_cache_options'] = rest;
+        }
+      }
+    }
     configurationFingerprint = contextHash({
       'profile': profile.id,
       'protocol': profile.protocol.name,
