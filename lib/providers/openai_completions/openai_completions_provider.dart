@@ -19,6 +19,7 @@ import '../attachment_encoder.dart';
 import '../tool_result_images.dart';
 import '../dio_failure_mapper.dart';
 import '../provider_headers.dart';
+import '../openai_cache_routing.dart';
 import '../sse_transport.dart';
 import 'sse_decoder.dart';
 
@@ -320,23 +321,29 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
           supportsReasoning: modelSupportsReasoning(_profile, request.modelId),
         );
     final uri = resolveEndpoint(_profile.baseUrl, 'chat/completions');
-    if (_useRustDirect) {
-      yield* PhaseNetClient.streamChat(
-        protocol: protocol,
-        uri: uri,
-        payload: payload,
-        headers: _headers,
-        proxy: _proxy,
-      );
-      return;
-    }
-    yield* postSseStream(
-      dio: _dio,
-      uri: uri,
-      payload: payload,
-      headers: _headers,
-      decode: OpenAiSseDecoder.decode,
+    final routed = await routePromptCache(
+      _profile,
+      request,
+      uri,
+      payload,
+      _headers,
     );
+    final stream = _useRustDirect
+        ? PhaseNetClient.streamChat(
+            protocol: protocol,
+            uri: uri,
+            payload: routed.payload,
+            headers: routed.headers,
+            proxy: _proxy,
+          )
+        : postSseStream(
+            dio: _dio,
+            uri: uri,
+            payload: routed.payload,
+            headers: routed.headers,
+            decode: OpenAiSseDecoder.decode,
+          );
+    yield* normalizeOpenAiUsage(stream, request.modelId);
   }
 
   @override

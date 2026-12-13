@@ -19,6 +19,9 @@ enum AnthropicCacheRetention {
   }
 }
 
+/// 仅控制 Phase 自动注入的路由信息，不更改服务端缓存时长。
+enum PromptCacheRouting { auto, bodyKey, sessionHeader, omit }
+
 /// 多 API Key 模式下的选钥策略。
 enum ApiKeyRotationMode {
   /// 显式选中一把主 Key；重试遇到鉴权/限流/配额错误时仍可按需故障切换。
@@ -301,6 +304,7 @@ class ProviderHeaderMeta {
 /// 服务商级网关增强配置（全部为非敏感元数据与安全存储引用）。
 class ProviderGatewayConfig {
   const ProviderGatewayConfig({
+    this.promptCacheRouting = PromptCacheRouting.auto,
     this.anthropicCacheRetention = AnthropicCacheRetention.short,
     this.proxy = const ProviderProxyConfig(),
     this.customHeaders = const [],
@@ -309,6 +313,7 @@ class ProviderGatewayConfig {
     this.apiKeyRotationMode = ApiKeyRotationMode.manual,
   });
 
+  final PromptCacheRouting promptCacheRouting;
   final AnthropicCacheRetention anthropicCacheRetention;
   final ProviderProxyConfig proxy;
   final List<ProviderHeaderMeta> customHeaders;
@@ -317,6 +322,7 @@ class ProviderGatewayConfig {
   final ApiKeyRotationMode apiKeyRotationMode;
 
   bool get isDefault =>
+      promptCacheRouting == PromptCacheRouting.auto &&
       anthropicCacheRetention == AnthropicCacheRetention.short &&
       proxy.isDefault &&
       customHeaders.isEmpty &&
@@ -330,6 +336,7 @@ class ProviderGatewayConfig {
   ];
 
   ProviderGatewayConfig copyWith({
+    PromptCacheRouting? promptCacheRouting,
     AnthropicCacheRetention? anthropicCacheRetention,
     ProviderProxyConfig? proxy,
     List<ProviderHeaderMeta>? customHeaders,
@@ -338,6 +345,7 @@ class ProviderGatewayConfig {
     bool clearActiveApiKeyId = false,
     ApiKeyRotationMode? apiKeyRotationMode,
   }) => ProviderGatewayConfig(
+    promptCacheRouting: promptCacheRouting ?? this.promptCacheRouting,
     anthropicCacheRetention:
         anthropicCacheRetention ?? this.anthropicCacheRetention,
     proxy: proxy ?? this.proxy,
@@ -350,6 +358,8 @@ class ProviderGatewayConfig {
   );
 
   Map<String, dynamic> toJson() => {
+    if (promptCacheRouting != PromptCacheRouting.auto)
+      'promptCacheRouting': promptCacheRouting.name,
     'anthropicCacheRetention': anthropicCacheRetention.name,
     if (!proxy.isDefault) 'proxy': proxy.toJson(),
     if (customHeaders.isNotEmpty)
@@ -365,6 +375,9 @@ class ProviderGatewayConfig {
     final rawHeaders = json['customHeaders'];
     final rawKeys = json['apiKeys'];
     return ProviderGatewayConfig(
+      promptCacheRouting:
+          PromptCacheRouting.values.asNameMap()[json['promptCacheRouting']] ??
+          PromptCacheRouting.auto,
       anthropicCacheRetention: AnthropicCacheRetention.fromName(
         json['anthropicCacheRetention'] as String?,
       ),

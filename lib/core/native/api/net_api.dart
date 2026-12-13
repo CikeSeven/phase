@@ -391,6 +391,8 @@ class FfiTokenUsage {
   final PlatformInt64? cacheReadTokens;
   final PlatformInt64? cacheWriteTokens;
   final PlatformInt64? cacheWrite1HTokens;
+  final PlatformInt64? cacheWrite30MTokens;
+  final PlatformInt64? cacheWrite12HTokens;
   final PlatformInt64? outputTokens;
   final PlatformInt64? reasoningTokens;
   final PlatformInt64? totalTokens;
@@ -410,6 +412,8 @@ class FfiTokenUsage {
     this.cacheReadTokens,
     this.cacheWriteTokens,
     this.cacheWrite1HTokens,
+    this.cacheWrite30MTokens,
+    this.cacheWrite12HTokens,
     this.outputTokens,
     this.reasoningTokens,
     this.totalTokens,
@@ -425,6 +429,8 @@ class FfiTokenUsage {
       cacheReadTokens.hashCode ^
       cacheWriteTokens.hashCode ^
       cacheWrite1HTokens.hashCode ^
+      cacheWrite30MTokens.hashCode ^
+      cacheWrite12HTokens.hashCode ^
       outputTokens.hashCode ^
       reasoningTokens.hashCode ^
       totalTokens.hashCode ^
@@ -442,6 +448,8 @@ class FfiTokenUsage {
           cacheReadTokens == other.cacheReadTokens &&
           cacheWriteTokens == other.cacheWriteTokens &&
           cacheWrite1HTokens == other.cacheWrite1HTokens &&
+          cacheWrite30MTokens == other.cacheWrite30MTokens &&
+          cacheWrite12HTokens == other.cacheWrite12HTokens &&
           outputTokens == other.outputTokens &&
           reasoningTokens == other.reasoningTokens &&
           totalTokens == other.totalTokens &&

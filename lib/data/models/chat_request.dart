@@ -36,7 +36,9 @@ sealed class ResolvedPart {
 }
 
 class ResolvedText extends ResolvedPart {
-  const ResolvedText(this.text);
+  const ResolvedText(this.text, {this.providerData});
+
+  final Map<String, dynamic>? providerData;
 
   final String text;
 }
@@ -63,6 +65,7 @@ class ResolvedToolCall extends ResolvedPart {
     required this.callId,
     required this.toolName,
     required this.arguments,
+    this.originalArgumentsJson,
     this.providerData,
     this.recordId,
     this.historyReadOnly = false,
@@ -75,6 +78,7 @@ class ResolvedToolCall extends ResolvedPart {
   final String callId;
   final String toolName;
   final Map<String, dynamic> arguments;
+  final String? originalArgumentsJson;
   final Map<String, dynamic>? providerData;
 }
 
@@ -128,8 +132,11 @@ class ChatRequest {
     this.maxOutputTokens,
     this.extraBody,
     this.preparedPayload,
+    this.cacheScope,
   });
 
+  /// 仅驻留内存的本地作用域；协议层不得将原始标识发送给服务商。
+  final String? cacheScope;
   final String modelId;
   final List<ResolvedMessage> messages;
   final String systemPrompt;
@@ -162,6 +169,7 @@ class ChatRequest {
     maxOutputTokens: maxOutputTokens,
     extraBody: extraBody,
     preparedPayload: preparedPayload,
+    cacheScope: cacheScope,
   );
 }
 

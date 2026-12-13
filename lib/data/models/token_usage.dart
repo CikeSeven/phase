@@ -18,6 +18,8 @@ class TokenUsage {
     this.cacheReadTokens,
     this.cacheWriteTokens,
     this.cacheWrite1hTokens,
+    this.cacheWrite30mTokens,
+    this.cacheWrite12hTokens,
     this.outputTokens,
     this.reasoningTokens,
     this.totalTokens,
@@ -32,6 +34,10 @@ class TokenUsage {
 
   /// Anthropic 1 小时提示缓存写入子项（包含在 [cacheWriteTokens] 内），用于区分 2x 写入费率。
   final int? cacheWrite1hTokens;
+
+  /// Responses 写入时间分桶，仅在两项完整且与总写入一致时保留。
+  final int? cacheWrite30mTokens;
+  final int? cacheWrite12hTokens;
 
   /// 包含 reasoningTokens，不可再与推理相加。
   final int? outputTokens;
@@ -71,6 +77,8 @@ class TokenUsage {
   Map<String, dynamic> toJson() => {
     for (final field in UsageField.values) field.name: ?value(field),
     if (cacheWrite1hTokens != null) 'cacheWrite1hTokens': cacheWrite1hTokens,
+    'cacheWrite30mTokens': ?cacheWrite30mTokens,
+    'cacheWrite12hTokens': ?cacheWrite12hTokens,
     'sources': {
       for (final field in UsageField.values)
         if (source(field) case final origin?) field.name: origin.name,
@@ -84,6 +92,8 @@ class TokenUsage {
     cacheReadTokens: json['cacheReadTokens'] as int?,
     cacheWriteTokens: json['cacheWriteTokens'] as int?,
     cacheWrite1hTokens: json['cacheWrite1hTokens'] as int?,
+    cacheWrite30mTokens: json['cacheWrite30mTokens'] as int?,
+    cacheWrite12hTokens: json['cacheWrite12hTokens'] as int?,
     outputTokens: json['outputTokens'] as int?,
     reasoningTokens: json['reasoningTokens'] as int?,
     totalTokens: json['totalTokens'] as int?,

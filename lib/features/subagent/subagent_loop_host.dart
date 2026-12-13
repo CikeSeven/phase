@@ -347,6 +347,7 @@ class SubAgentLoopHost implements AgentLoopHost {
         enabledTools: enabledTools,
         toolPolicies: toolPolicies,
         providerCallId: call.callId,
+        originalArgumentsJson: call.originalArgumentsJson,
         providerData: call.providerData,
       ),
       cancellation,
@@ -531,6 +532,7 @@ class SubAgentLoopHost implements AgentLoopHost {
         _requestCount++;
 
         final request = ChatRequest(
+          cacheScope: 'sub:${childRun.id}',
           modelId: selection.model,
           systemPrompt: systemPrompt,
           messages: List<ResolvedMessage>.unmodifiable(_history),
@@ -749,6 +751,9 @@ class SubAgentLoopHost implements AgentLoopHost {
                     });
                   });
                   buf.finalPart = part;
+                  if (part is ToolCallPart) {
+                    buf.providerData = part.providerData ?? buf.providerData;
+                  }
                 case UsageChunk(usage: final chunkUsage):
                   usage = chunkUsage;
                   usageRevision++;
@@ -802,7 +807,9 @@ class SubAgentLoopHost implements AgentLoopHost {
       if (finished is TextPart) {
         finalTextBuffer.write(finished.text);
         if (finished.text.isNotEmpty) {
-          resolvedParts.add(ResolvedText(finished.text));
+          resolvedParts.add(
+            ResolvedText(finished.text, providerData: finished.providerData),
+          );
           messageParts.add(finished);
         }
         continue;
@@ -843,12 +850,20 @@ class SubAgentLoopHost implements AgentLoopHost {
           final callId = (buf.callId != null && buf.callId!.isNotEmpty)
               ? buf.callId!
               : 'sub_${generateId()}';
-          final parsed = _parseToolArguments(buf.text.toString());
+          final raw = buf.text.toString();
+          final parsed = _parseToolArguments(raw);
+          final original =
+              buf.providerData?['itemOrder'] is int &&
+                  parsed.error == null &&
+                  raw.length <= 65536
+              ? raw
+              : null;
           resolvedParts.add(
             ResolvedToolCall(
               callId: callId,
               toolName: toolName,
               arguments: parsed.arguments,
+              originalArgumentsJson: original,
               providerData: buf.providerData,
             ),
           );
@@ -860,6 +875,7 @@ class SubAgentLoopHost implements AgentLoopHost {
               callId: callId,
               toolName: toolName,
               arguments: parsed.arguments,
+              originalArgumentsJson: original,
               argumentsError: parsed.error,
               providerData: buf.providerData,
             ),

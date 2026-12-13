@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::error::map_protocol_error;
 use crate::proto::part_assembler::PartAssembler;
-use crate::proto::{ApiProtocol, ProtoEvent, ProtocolStreamDecoder};
+use crate::proto::{ApiProtocol, PartKind, ProtoEvent, ProtocolStreamDecoder};
 use crate::usage::UsageDecoder;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -104,6 +104,7 @@ struct ResponseItem {
     uid: u64,
     order: usize,
     output_index: Option<usize>,
+    metadata: Map<String, Value>,
     separate_parts: bool,
     complete: bool,
     parts: BTreeMap<(ResponseChannel, usize), ResponsePart>,
@@ -116,6 +117,7 @@ impl ResponseItem {
             uid,
             order,
             output_index: None,
+            metadata: Map::new(),
             separate_parts: false,
             complete: false,
             parts: BTreeMap::new(),
@@ -142,7 +144,7 @@ impl ResponseItem {
         });
         if snapshot {
             part.apply_snapshot(text);
-            if authoritative && channel != ResponseChannel::Content && !text.is_empty() {
+            if authoritative && !text.is_empty() {
                 part.final_text = Some(text.to_string());
             }
             part.complete = true;
@@ -242,6 +244,7 @@ impl OpenAiResponsesDecoder {
                             target.parts.insert(key, src_part);
                         }
                     }
+                    target.metadata.extend(source.metadata);
                     target.complete |= source.complete;
                     target.separate_parts |= source.separate_parts;
                     for v in self.by_id.values_mut() {
@@ -279,6 +282,9 @@ impl OpenAiResponsesDecoder {
             self.anonymous_item = Some(uid);
         }
         if let Some(id_str) = id {
+            if id_str.len() <= 64 {
+                self.items.get_mut(&uid).unwrap().metadata.insert("itemId".into(), id_str.clone().into());
+            }
             self.by_id.insert(id_str, uid);
         }
         let separate = event.contains_key("item_id")
@@ -300,6 +306,14 @@ impl OpenAiResponsesDecoder {
         }
         if let Some(it) = self.items.get_mut(&uid) {
             it.separate_parts |= separate;
+            if let Some(obj) = item_val {
+                if let Some(phase @ ("commentary" | "final_answer")) = obj.get("phase").and_then(Value::as_str) {
+                    it.metadata.insert("phase".into(), phase.into());
+                }
+                if let Some(status @ ("completed" | "incomplete" | "in_progress")) = obj.get("status").and_then(Value::as_str) {
+                    it.metadata.insert("status".into(), status.into());
+                }
+            }
         }
         uid
     }
@@ -444,10 +458,12 @@ impl OpenAiResponsesDecoder {
     }
 
     fn flush(&mut self, finish: bool, out: &mut Vec<ProtoEvent>) {
-        let mut sorted_uids: Vec<(usize, usize, u64)> = self
+        // Never mix local arrival order with server indices in a single sort.
+        let indexed = self.items.values().all(|item| item.output_index.is_some());
+        let mut sorted_uids: Vec<_> = self
             .items
             .values()
-            .map(|it| (it.output_index.unwrap_or(it.order), it.order, it.uid))
+            .map(|it| (if indexed { it.output_index } else { None }, it.order, it.uid))
             .collect();
         sorted_uids.sort_unstable();
 
@@ -540,6 +556,29 @@ impl OpenAiResponsesDecoder {
         let mut out = Vec::new();
         self.flush(true, &mut out);
         let resolved_complete = self.normal_finish.or(complete).unwrap_or(false);
+        // Metadata can arrive only in the final response snapshot.
+        for item in self.items.values() {
+            let mut data = Map::new();
+            data.insert("itemOrder".into(), item.order.into());
+            if let Some(index) = item.output_index {
+                data.insert("outputIndex".into(), index.into());
+            }
+            self.parts.annotate(item.uid, PartKind::Reasoning, data.clone(), None);
+            data.extend(item.metadata.clone());
+            self.parts.annotate(item.uid, PartKind::ToolCall, data.clone(), None);
+            for (&(channel, index), part) in &item.parts {
+                if channel != ResponseChannel::Content {
+                    continue;
+                }
+                let mut meta = data.clone();
+                meta.insert("contentIndex".into(), index.into());
+                if !part.prefix.is_empty() {
+                    meta.insert("displaySeparator".into(), true.into());
+                }
+                let snapshot = part.final_text.as_ref().map(|text| format!("{}{text}", part.prefix));
+                self.parts.annotate(part.uid, PartKind::Text, meta, snapshot);
+            }
+        }
         self.parts.finish(None, resolved_complete, &mut out);
         out
     }
@@ -700,6 +739,22 @@ impl ProtocolStreamDecoder for OpenAiResponsesDecoder {
         if done {
             let complete = Some(self.normal_finish == Some(true));
             out.extend(self.finish_with(complete));
+            if self.normal_finish == Some(true) {
+                if let (Some(response), Some(ProtoEvent::ResponseEnd { cache_comparison, .. })) =
+                    (obj.get("response"), out.last_mut())
+                {
+                    let result = &response["prompt_cache_diagnostics"];
+                    let removed = response["input_transformations"].as_array().into_iter().flatten()
+                        .filter(|item| item["type"] == "reasoning" && item["action"] == "removed"
+                            && item["reason"] == "prefix_mismatch").count();
+                    *cache_comparison = Some(Map::from_iter([
+                        ("id".into(), response["id"].clone()),
+                        ("type".into(), result["type"].clone()),
+                        ("reason".into(), result["reason"].clone()),
+                        ("removed".into(), removed.into()),
+                    ]));
+                }
+            }
         }
         out
     }

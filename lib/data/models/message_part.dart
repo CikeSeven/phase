@@ -15,7 +15,10 @@ sealed class MessagePart {
 
 /// 助手可见正文。
 class TextPart extends MessagePart {
-  const TextPart({required this.text, this.partId});
+  const TextPart({required this.text, this.partId, this.providerData});
+
+  /// 仅供同源协议回放的消息边界与阶段，不含正文副本。
+  final Map<String, dynamic>? providerData;
 
   final String? partId;
   final String text;
@@ -28,11 +31,13 @@ class TextPart extends MessagePart {
     'type': type,
     if (partId != null) 'partId': partId,
     'text': text,
+    'providerData': ?providerData,
   };
 
   factory TextPart.fromJson(Map<String, dynamic> json) => TextPart(
     partId: json['partId'] as String?,
     text: json['text'] as String? ?? '',
+    providerData: json['providerData'] as Map<String, dynamic>?,
   );
 }
 

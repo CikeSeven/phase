@@ -1,13 +1,13 @@
 # 上下文管理、Token 用量与缓存统计设计
 
-更新：2026-12-09｜数据基线：Drift `schemaVersion = 22`
+更新：2026-12-12｜数据基线：Drift `schemaVersion = 22`
 
 本文记录相月上下文预算、Token 用量归一化、请求级统计、缓存命中率、models.dev 目录与滚动压缩的现行契约。总架构见 [产品与技术设计](./product_and_technical_design.md)，工程与界面规范见 [AGENTS.md](../AGENTS.md)、[DESIGN.md](../DESIGN.md)。
 
 ## 1. 范围与边界
 
 - **覆盖能力**：四协议统一服务端用量归一化；基于实际请求投影与有效 usage 基准的下一请求占用估算；按请求 / 运行 / 会话汇总用量与缓存命中率；支持单次长任务的累计滚动压缩、超窗单次恢复与有界 `read_history` 回读。
-- **不在范围**：不接入计费账单或价格表（Token 消耗不等同于扣费金额）；不为了提高缓存命中率改写用户消息、降低推理等级或强制注入缓存字段；不自动将摘要提升为长期记忆。
+- **边界**　目录单价只用于估算，不接入计费账单。缓存优化保留用户消息、工具权限和推理等级。摘要不会自动提升为长期记忆。
 - **本地计量说明**：当前 `RequestPlan` 对未锚定或增量负载使用 UTF-8 字节保守估算（Rust `phase-tools` 已提供分词器原语，尚未替换主预算计量路径），不宣称本地估算等同于各服务商精确分词。
 
 ## 2. 主要实现入口
@@ -52,10 +52,16 @@ sessionCacheHitRate = ΣR / ΣP  # 仅对同时具备有效 P 与 R 的请求加
 
 | 协议 | 输入与缓存 | 输出与推理 | 总量与边界 |
 |---|---|---|---|
-| OpenAI Completions | `prompt_tokens` → `P`；`prompt_tokens_details.cached_tokens` → `R`；明确支持的缓存写字段映射 `Wc` | `completion_tokens` → `O`；`reasoning_tokens` 为子集 | 与 `P + O` 一致性校验；DeepSeek 兼容字段在适配层处理 |
-| OpenAI Responses | `input_tokens` → `P`；`input_tokens_details.cached_tokens` → `R` | `output_tokens` → `O`；`output_tokens_details.reasoning_tokens` 为子集 | 优先有效 `total_tokens` 或 `P + O`；加密 reasoning 不转公开思考 |
+| OpenAI Completions | `prompt_tokens` → `P`；`prompt_tokens_details.cached_tokens` → `R`；同一明细中的 `cache_write_tokens` → `Wc` | `completion_tokens` → `O`；`reasoning_tokens` 为子集 | 与 `P + O` 一致性校验；DeepSeek 兼容字段在适配层处理 |
+| OpenAI Responses | `input_tokens` → `P`；`input_tokens_details.cached_tokens` → `R`，同一明细中的 `cache_write_tokens` → `Wc` | `output_tokens` → `O`；`output_tokens_details.reasoning_tokens` 为子集 | 优先有效 `total_tokens` 或 `P + O`；加密 reasoning 不转公开思考 |
 | Anthropic Messages | `input_tokens` 为未缓存普通输入；`cache_read_input_tokens` / `cache_creation_input_tokens` 分别映射 `R` / `Wc` | `output_tokens` → `O`；无公开推理计数时 `reasoning` 为 `null` | `P` 依赖普通输入与缓存分桶完整口径，业务层不臆测补零 |
 | Google Generative AI | `promptTokenCount` → `P`；`cachedContentTokenCount` → `R` | 归一化 candidates 与 thoughts，避免漏计或重复相加 | 优先 `totalTokenCount`；分项不足解释总量时标细分不完整 |
+
+### 4.3 OpenAI 缓存读写与估算
+
+- 读取与写入都包含在总输入里。已报告读写时，普通输入为 `U = P − R − Wc`。当读写两项单独合法、合计超过输入总量时，保留总输入，同时作废读取、写入、写入时长明细与普通输入推导。该快照不计入命中率或报告覆盖。后续事件可只修订一项，解码器按本次请求的最新计数重新校验。已知单独计费写入的模型漏报写入时，不把差值当普通输入估价。
+- Responses 在 `input_tokens_details.cache_write_tokens_details` 下报告 `ttl_30m_tokens` 与 `ttl_12h_tokens`。仅在二者非负且合计等于写入总量时保留。按官方模型目录匹配的输入档位估算，两种写入分别按普通输入单价的 1.25 和 2.5 倍计算。缺必要分桶或单价时标记不完整。Chat Completions 沿用目录写入单价，Anthropic 的 1h 字段单独处理。
+- 按报告有效输入与读取的实际请求计算覆盖率。明确报告 `0/0` 的请求计入覆盖，计算加权比例时只纳入 `P > 0` 的请求。全部为零分母时显示“不适用”，缺少报告显示“未提供”。
 
 ## 5. 请求级统计事实来源
 
@@ -90,6 +96,32 @@ nextInputEstimate = max(0, P0 + E1 - E0)
 - 固定 `systemPrompt` 保持稳定前缀；动态变化的工具说明、权限模式、工作区/通道环境与已启用 Skill 列表按 `tools` / `permissions` / `environment` / `skills` 分区形成 `RuntimeContextPart`，仅在内容与当前分支最近一次同类分区不同时作为历史消息追加落库，不改写旧消息。
 - 宿主状态消息在聊天阅读区隐藏，在 JSON 导出与 `read_history` 中保留；压缩不得淘汰各分区最新一条状态原文。
 - 协议投影上，OpenAI Completions 沿用 system/developer，Responses 使用原位 developer，Anthropic 与 Google 原位发送带明确宿主标记的 user 文本，不提升至顶层 system 字段以免破坏前缀缓存。
+
+### 6.3 Responses 工具轮回放
+
+[解码器](../lib/providers/openai_responses/responses_decoder.dart) 和 [Rust 实现](../native/phase_core/crates/phase-net/src/proto/openai_responses.rs) 在响应收口时以最终快照补齐块内容与索引。本地首现序号 `itemOrder` 与服务端索引 `outputIndex` 分开保存。只有同一助手消息的所有可回放输出项都有服务端索引时，才按索引重排。正文的来源信息随现有消息 JSON 写入，加密推理沿用原有协议状态。旧记录不做迁移。
+
+[历史回放](../lib/providers/openai_responses/responses_replay.dart) 在相同来源和模型下按输出项与内容索引还原顺序，保留已识别的阶段和项目标识，排除仅用于界面分段的换行。推理、独立消息、工具调用各自保持边界。工具结果仍按真实历史追加并使用 `call_id` 配对。缺少可靠索引时沿用历史顺序，跨模型使用公开内容。工具参数仅在与实际参数编码的差别限于 JSON 结构符号旁的空白、且不超过 64 KiB 时保留排版。原串与规范编码共用一个参数列。
+
+### 6.4 提示缓存路由与排查
+
+在服务商编辑页的“高级连接”中设置“提示缓存路由”。[路由策略](../lib/providers/openai_cache_routing.dart) 仅在 OpenAI 两种聊天协议最终发送时应用，主聊天、子运行、浏览器侧问分开分组。标题、压缩和模型列表不自动附加。客户端保持 `store: false`，不自动延长缓存时长。
+
+| 选项 | 实际行为 |
+|---|---|
+| 自动（已知端点） | 标准 HTTPS 路径下，列明的旧 OpenAI 模型与 xAI 使用 `prompt_cache_key`，OpenRouter 使用 `x-session-id`。官方 GPT-5.6 起沿用服务端默认路由。未识别的中转不增加字段。 |
+| 会话键 / 会话头 | 按网关明确支持的方式选择一种。用户已设置的会话或路由字段优先。 |
+| 不自动添加 | 停止自动注入，不影响手动字段及服务端默认缓存。 |
+
+[路由标识](../lib/data/datasources/local/prompt_cache_key.dart) 用独立的本机随机密钥对配置 ID、端点与会话作用域做 HMAC。安全存储失败时跳过自动路由，不发送本地 ID。用户选择的密钥轮换和故障切换策略保持不变。
+
+**验证方法**
+
+1. 在同一服务商、模型和工具集上连续执行多轮相同类型的任务。分别记录首轮与后续各请求的输入、读取、写入和费用覆盖。对比整体 `ΣR/ΣP`、累计费用与耗时。压缩、截图淘汰和权限变更可能缩短可复用前缀。
+2. 需要定位时用 `flutter run --dart-define=PHASE_CACHE_DIAGNOSTICS=true` 启动调试构建。[比较器](../lib/providers/openai_responses/cache_diagnostics.dart) 在同一次主运行中比较相邻请求的完整输入项、工具和参数。仅对受支持的官方 Responses 模型自动携带上次完成响应的比较 ID。切换身份或结束运行时清理基线。日志只输出差异类别和计数。
+3. 调试关闭后不会自动发送比较 ID。出现网关兼容问题时选择“不自动添加”，再检查自定义字段。比较时以服务端 usage 为准，不能从本地前缀相同推断实际命中。
+
+参考 [OpenAI 价格表](https://developers.openai.com/api/docs/pricing)、[OpenAI 提示缓存](https://developers.openai.com/api/docs/guides/prompt-caching)、[比较诊断](https://developers.openai.com/api/docs/guides/prompt-caching/diagnostics)、[前缀保持](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged)、[OpenRouter](https://openrouter.ai/docs/guides/best-practices/prompt-caching) 与 [xAI](https://docs.grok.com/developers/advanced-api-usage/prompt-caching/maximizing-cache-hits)。
 
 ## 7. 预算参数与 models.dev 模型目录
 

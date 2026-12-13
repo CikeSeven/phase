@@ -205,6 +205,7 @@ class ChatContextCoordinator {
         return previewRuntimeContext(resolved, latest.branch, configuration);
       },
       request: ChatRequest(
+        cacheScope: 'chat:${thread.conversation.id}',
         modelId: selection.model,
         messages: messages,
         systemPrompt: contextSystemPrompt(configuration),
@@ -322,6 +323,7 @@ class ChatContextCoordinator {
         profile: selection.profile,
         provider: provider,
         request: ChatRequest(
+          cacheScope: 'chat:${run.conversationId}',
           modelId: selection.model,
           messages: messages,
           systemPrompt: contextSystemPrompt(config),

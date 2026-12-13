@@ -113,7 +113,12 @@ class HistoryResolver {
         switch (part) {
           case TextPart(:final text):
             if (message.role != ChatRole.tool && text.isNotEmpty) {
-              parts.add(ResolvedText(text));
+              parts.add(
+                ResolvedText(
+                  text,
+                  providerData: interrupted ? null : part.providerData,
+                ),
+              );
             }
           case RuntimeContextPart(:final text):
             if (message.role == ChatRole.system) parts.add(ResolvedText(text));
@@ -150,6 +155,7 @@ class HistoryResolver {
               callId: callId,
               toolName: record.toolName,
               arguments: record.arguments,
+              originalArgumentsJson: record.originalArgumentsJson,
               providerData: record.providerData,
             );
             parts.add(call);

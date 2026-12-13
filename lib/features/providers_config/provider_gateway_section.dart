@@ -24,6 +24,7 @@ class ProviderGatewaySection extends StatelessWidget {
     required this.onEditProxy,
     required this.onEditHeaders,
     required this.onAnthropicCacheChanged,
+    required this.onPromptCacheRoutingChanged,
     super.key,
   });
 
@@ -34,6 +35,7 @@ class ProviderGatewaySection extends StatelessWidget {
   final VoidCallback onEditApiKeys;
   final VoidCallback onEditProxy;
   final VoidCallback onEditHeaders;
+  final ValueChanged<PromptCacheRouting> onPromptCacheRoutingChanged;
   final ValueChanged<AnthropicCacheRetention> onAnthropicCacheChanged;
 
   String _apiKeysSubtitle() {
@@ -85,6 +87,29 @@ class ProviderGatewaySection extends StatelessWidget {
               subtitle: _headersSubtitle(),
               onTap: enabled ? onEditHeaders : null,
             ),
+            if (protocol == ApiProtocol.openaiResponses ||
+                protocol == ApiProtocol.openaiCompletions)
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const QiaoyueFieldLabel('提示缓存路由'),
+                    AppDropdown<PromptCacheRouting>(
+                      key: const ValueKey('provider-cache-routing-dropdown'),
+                      label: '提示缓存路由',
+                      value: gatewayConfig.promptCacheRouting,
+                      options: const {
+                        PromptCacheRouting.auto: '自动（已知端点）',
+                        PromptCacheRouting.bodyKey: '会话键 · prompt_cache_key',
+                        PromptCacheRouting.sessionHeader: '会话头 · x-session-id',
+                        PromptCacheRouting.omit: '不自动添加',
+                      },
+                      onChanged: enabled ? onPromptCacheRoutingChanged : null,
+                    ),
+                  ],
+                ),
+              ),
             if (protocol == ApiProtocol.anthropicMessages)
               Padding(
                 key: const ValueKey('provider-anthropic-cache-row'),

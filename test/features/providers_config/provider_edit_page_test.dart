@@ -70,6 +70,7 @@ void main() {
     await searchModels(tester, 'remote-chat');
     // 新拉到的模型自动取消勾选，能力（工具/图片）默认开启。
     expect(modelEnabledValue(tester, 'remote-chat'), isFalse);
+    await revealProviderControl(tester, keyed('tools-remote-chat'));
     expect(modelCapabilitySelected(tester, 'tools-remote-chat'), isTrue);
     expect(modelCapabilitySelected(tester, 'images-remote-chat'), isTrue);
     // 勾选后才会出现在聊天模型列表；大小写重复项保持未勾选。

@@ -429,6 +429,7 @@ abstract final class PhaseNetClient {
           frb_net.FfiPartKind.text => TextPart(
             partId: ev.partId,
             text: ev.text,
+            providerData: decodeProviderData(ev.providerDataJson),
           ),
           frb_net.FfiPartKind.reasoning => ReasoningPart(
             partId: ev.partId,
@@ -446,6 +447,7 @@ abstract final class PhaseNetClient {
       frb_net.FfiProtoEventKind.responseEnd => ResponseEnd(
         hasVisibleContent: ev.hasVisibleContent,
         complete: ev.complete,
+        cacheComparison: decodeProviderData(ev.providerDataJson),
       ),
       frb_net.FfiProtoEventKind.responseError =>
         ev.error == null
@@ -485,6 +487,8 @@ abstract final class PhaseNetClient {
       cacheReadTokens: u.cacheReadTokens?.toInt(),
       cacheWriteTokens: u.cacheWriteTokens?.toInt(),
       cacheWrite1hTokens: u.cacheWrite1HTokens?.toInt(),
+      cacheWrite30mTokens: u.cacheWrite30MTokens?.toInt(),
+      cacheWrite12hTokens: u.cacheWrite12HTokens?.toInt(),
       outputTokens: u.outputTokens?.toInt(),
       reasoningTokens: u.reasoningTokens?.toInt(),
       totalTokens: u.totalTokens?.toInt(),

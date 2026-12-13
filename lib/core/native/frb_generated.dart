@@ -1486,20 +1486,22 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   FfiTokenUsage dco_decode_ffi_token_usage(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return FfiTokenUsage(
       promptTokens: dco_decode_opt_box_autoadd_i_64(arr[0]),
       uncachedInputTokens: dco_decode_opt_box_autoadd_i_64(arr[1]),
       cacheReadTokens: dco_decode_opt_box_autoadd_i_64(arr[2]),
       cacheWriteTokens: dco_decode_opt_box_autoadd_i_64(arr[3]),
       cacheWrite1HTokens: dco_decode_opt_box_autoadd_i_64(arr[4]),
-      outputTokens: dco_decode_opt_box_autoadd_i_64(arr[5]),
-      reasoningTokens: dco_decode_opt_box_autoadd_i_64(arr[6]),
-      totalTokens: dco_decode_opt_box_autoadd_i_64(arr[7]),
-      derivedMask: dco_decode_u_32(arr[8]),
-      reportedMask: dco_decode_u_32(arr[9]),
-      invalidMask: dco_decode_u_32(arr[10]),
+      cacheWrite30MTokens: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      cacheWrite12HTokens: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      outputTokens: dco_decode_opt_box_autoadd_i_64(arr[7]),
+      reasoningTokens: dco_decode_opt_box_autoadd_i_64(arr[8]),
+      totalTokens: dco_decode_opt_box_autoadd_i_64(arr[9]),
+      derivedMask: dco_decode_u_32(arr[10]),
+      reportedMask: dco_decode_u_32(arr[11]),
+      invalidMask: dco_decode_u_32(arr[12]),
     );
   }
 
@@ -2444,6 +2446,8 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     var var_cacheReadTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_cacheWriteTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_cacheWrite1HTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_cacheWrite30MTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_cacheWrite12HTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_outputTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_reasoningTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_totalTokens = sse_decode_opt_box_autoadd_i_64(deserializer);
@@ -2456,6 +2460,8 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
       cacheReadTokens: var_cacheReadTokens,
       cacheWriteTokens: var_cacheWriteTokens,
       cacheWrite1HTokens: var_cacheWrite1HTokens,
+      cacheWrite30MTokens: var_cacheWrite30MTokens,
+      cacheWrite12HTokens: var_cacheWrite12HTokens,
       outputTokens: var_outputTokens,
       reasoningTokens: var_reasoningTokens,
       totalTokens: var_totalTokens,
@@ -3499,6 +3505,8 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     sse_encode_opt_box_autoadd_i_64(self.cacheReadTokens, serializer);
     sse_encode_opt_box_autoadd_i_64(self.cacheWriteTokens, serializer);
     sse_encode_opt_box_autoadd_i_64(self.cacheWrite1HTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.cacheWrite30MTokens, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.cacheWrite12HTokens, serializer);
     sse_encode_opt_box_autoadd_i_64(self.outputTokens, serializer);
     sse_encode_opt_box_autoadd_i_64(self.reasoningTokens, serializer);
     sse_encode_opt_box_autoadd_i_64(self.totalTokens, serializer);

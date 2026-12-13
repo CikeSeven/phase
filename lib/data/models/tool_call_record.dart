@@ -34,6 +34,7 @@ class ToolCallRecord {
     required this.assistantMessageId,
     required this.toolName,
     required this.arguments,
+    this.originalArgumentsJson,
     required this.channel,
     required this.defaultPolicy,
     required this.createdAt,
@@ -72,6 +73,7 @@ class ToolCallRecord {
   final ToolSource? source;
   final ToolPermissionDecision? permission;
   final Map<String, dynamic> arguments;
+  final String? originalArgumentsJson;
 
   /// 该调用需要回传给模型的协议状态（如 Anthropic 的 tool_use 块结构）。
   final Map<String, dynamic>? providerData;
@@ -123,6 +125,7 @@ class ToolCallRecord {
       source: source,
       permission: permission ?? this.permission,
       arguments: arguments,
+      originalArgumentsJson: originalArgumentsJson,
       providerData: providerData,
       target: target,
       channel: channel,

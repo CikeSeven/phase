@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
+import 'api_protocol.dart';
 import 'model_catalog.dart';
 import 'model_request_record.dart';
+import 'openai_cache.dart';
 import 'token_usage.dart';
 
 double? _nonNegativeFiniteDouble(Object? value) {
@@ -313,7 +315,17 @@ RequestCostEstimate estimateRequestCost(
   }
 
   final outputTokens = usage.value(UsageField.outputTokens);
-  if (outputTokens == null) {
+  final responses = record.protocol == ApiProtocol.openaiResponses.name;
+  final openAi =
+      responses || record.protocol == ApiProtocol.openaiCompletions.name;
+  final expectsWrites =
+      openAi && openAiCacheWriteModels.contains(matched.modelId);
+  // 缺少新模型的必要计数时，旧记录也不能把全部输入按普通价估算。
+  if (outputTokens == null ||
+      usage.invalidFields.contains(UsageField.cacheReadTokens) ||
+      usage.invalidFields.contains(UsageField.cacheWriteTokens) ||
+      (expectsWrites &&
+          (usage.cacheWriteTokens == null || usage.cacheReadTokens == null))) {
     return RequestCostEstimate.missingUsage(
       matchedProviderId: matched.providerId,
       matchedModelId: matched.modelId,
@@ -354,12 +366,31 @@ RequestCostEstimate estimateRequestCost(
     return const RequestCostEstimate.unknownPrice();
   }
 
+  // Responses 的两个 TTL 是互斥写入分桶。缺少拆分或非官方目录
+  // 时不把 12h 写入按短时单价估算，也不复用 Anthropic 的 1h 规则。
+  final short = usage.cacheWrite30mTokens;
+  final extended = usage.cacheWrite12hTokens;
+  if (responses && effectiveCacheWrite > 0) {
+    if (short == null ||
+        extended == null ||
+        short < 0 ||
+        extended < 0 ||
+        short + extended != effectiveCacheWrite) {
+      return RequestCostEstimate.missingUsage(
+        matchedProviderId: matched.providerId,
+        matchedModelId: matched.modelId,
+      );
+    }
+    if (matched.providerId != 'openai' || !expectsWrites) {
+      return const RequestCostEstimate.unknownPrice();
+    }
+  }
   final longWrite = math.min(
     usage.cacheWrite1hTokens ?? 0,
     effectiveCacheWrite,
   );
   final shortWrite = effectiveCacheWrite - longWrite;
-  if (shortWrite > 0 && rates.cacheWrite == null) {
+  if (!responses && shortWrite > 0 && rates.cacheWrite == null) {
     return const RequestCostEstimate.unknownPrice();
   }
 
@@ -369,11 +400,13 @@ RequestCostEstimate estimateRequestCost(
       ? 0.0
       : (effectiveCacheRead * rates.cacheRead!) / _tokensPerMillion;
   // Anthropic 1h 提示缓存写入按 2 倍基础输入单价计费，5m 写入使用目录 cache_write 单价。
-  final shortWriteUsd = shortWrite == 0
+  final shortWriteUsd = responses || shortWrite == 0
       ? 0.0
       : (shortWrite * rates.cacheWrite!) / _tokensPerMillion;
   final longWriteUsd = (longWrite * rates.input * 2.0) / _tokensPerMillion;
-  final cacheWriteUsd = shortWriteUsd + longWriteUsd;
+  final cacheWriteUsd = responses && effectiveCacheWrite > 0
+      ? (short! * 1.25 + extended! * 2.5) * rates.input / _tokensPerMillion
+      : shortWriteUsd + longWriteUsd;
   final totalUsd = inputUsd + outputUsd + cacheReadUsd + cacheWriteUsd;
 
   return RequestCostEstimate.estimated(

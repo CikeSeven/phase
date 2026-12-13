@@ -26,6 +26,7 @@ import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
 import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../providers/ai_provider.dart';
+import '../../../providers/openai_responses/cache_diagnostics.dart';
 import '../../../providers/dio_failure_mapper.dart';
 import '../../../providers/provider_factory.dart';
 import '../../../providers/tool_result_images.dart';
@@ -178,6 +179,9 @@ class ModelTurnRunner {
   String? _turnTailId;
   RunFinishReason? _turnFailure;
   bool _responseComplete = false;
+  final _cacheDiagnostics = CacheDiagnostics.enabled
+      ? CacheDiagnostics()
+      : null;
   Future<void> _pendingFlush = Future.value();
   Failure? _flushFailure;
   int _logicalTurn = 0;
@@ -274,6 +278,7 @@ class ModelTurnRunner {
   );
 
   Future<void> close(ChatOperation operation) async {
+    _cacheDiagnostics?.clear();
     _acceptingChunks = false;
     _flushTimer?.cancel();
     _publishTimer?.cancel();
@@ -362,6 +367,13 @@ class ModelTurnRunner {
     try {
       try {
         if (!_isTurnStopped) {
+          request =
+              _cacheDiagnostics?.prepare(
+                selection.profile,
+                request,
+                credentials.apiKeyId,
+              ) ??
+              request;
           await _consume(provider, request);
           // 0 字节建连/首包前失败（网络切换/瞬时丢包）先静默 500ms 快速重连一次，
           // 复用当前助手消息不刷屏报错、不消耗常规重试配额。
@@ -545,6 +557,7 @@ class ModelTurnRunner {
             toolName: call.toolName,
             source: _tools.registry.byName(call.toolName)?.source,
             arguments: call.arguments,
+            originalArgumentsJson: call.originalArgumentsJson,
             providerData: call.providerData,
             target: _tools.registry
                 .byName(call.toolName)
@@ -741,6 +754,7 @@ class ModelTurnRunner {
       var request =
           context.preparedRequest ??
           ChatRequest(
+            cacheScope: 'chat:${_run.conversationId}',
             modelId: selection.model,
             systemPrompt: systemPrompt,
             messages: context.messages,
@@ -1084,6 +1098,12 @@ class ModelTurnRunner {
           callId: part.callId ?? part.partId,
           toolName: part.toolName ?? '',
           arguments: parsed.arguments,
+          originalArgumentsJson:
+              part.providerData?['itemOrder'] is int &&
+                  parsed.error == null &&
+                  part.buffer.length <= 65536
+              ? part.buffer.toString()
+              : null,
           argumentsError: parsed.error,
           providerData: part.providerData,
           recordId: part.recordId ?? generateId(),
@@ -1170,7 +1190,8 @@ class ModelTurnRunner {
         if (part.isEmpty) break;
         // 完整块以协议收口结果为准。
         switch (chunk.part) {
-          case TextPart(:final text):
+          case TextPart(:final text, :final providerData):
+            part.first.providerData = providerData;
             part.first.buffer
               ..clear()
               ..write(text);
@@ -1199,6 +1220,9 @@ class ModelTurnRunner {
         _responseModelId = modelId;
         _usageRevision++;
       case ResponseEnd(:final complete):
+        if (!_isTurnStopped) {
+          _cacheDiagnostics?.finish(chunk, usage: _turnUsage);
+        }
         _finishThinking();
         _responseComplete = complete;
         if (!complete) {
@@ -1527,7 +1551,11 @@ class _LivePart {
   MessagePart toPart() {
     final text = buffer.toString();
     return switch (kind) {
-      PartKind.text => TextPart(text: text, partId: partId),
+      PartKind.text => TextPart(
+        text: text,
+        partId: partId,
+        providerData: providerData,
+      ),
       PartKind.reasoning => ReasoningPart(
         publicText: text,
         partId: partId,

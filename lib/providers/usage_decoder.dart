@@ -37,6 +37,8 @@ class UsageDecoder {
     const t = UsageField.totalTokens;
     var exactTotal = true;
     int? cacheWrite1hTokens;
+    int? shortWrite;
+    int? longWrite;
     switch (protocol) {
       case ApiProtocol.openaiCompletions:
         put(p, _raw['prompt_tokens']);
@@ -46,6 +48,7 @@ class UsageDecoder {
           detail('prompt_tokens_details', 'cached_tokens') ??
               _raw['prompt_cache_hit_tokens'],
         );
+        put(w, detail('prompt_tokens_details', 'cache_write_tokens'));
         put(u, _raw['prompt_cache_miss_tokens']);
         put(q, detail('completion_tokens_details', 'reasoning_tokens'));
         put(t, _raw['total_tokens']);
@@ -53,6 +56,21 @@ class UsageDecoder {
         put(p, _raw['input_tokens']);
         put(o, _raw['output_tokens']);
         put(r, detail('input_tokens_details', 'cached_tokens'));
+        put(w, detail('input_tokens_details', 'cache_write_tokens'));
+        final split = detail(
+          'input_tokens_details',
+          'cache_write_tokens_details',
+        );
+        if (split
+            case {'ttl_30m_tokens': final int a, 'ttl_12h_tokens': final int b}
+            when a >= 0 &&
+                b >= 0 &&
+                a <= maxCount &&
+                b <= maxCount &&
+                a + b == counts[w]) {
+          shortWrite = a;
+          longWrite = b;
+        }
         put(q, detail('output_tokens_details', 'reasoning_tokens'));
         put(t, _raw['total_tokens']);
       case ApiProtocol.anthropicMessages:
@@ -104,14 +122,31 @@ class UsageDecoder {
     if (counts[o] != null && counts[q] != null && counts[q]! > counts[o]!) {
       reject(q);
     }
+    final written = counts[w] ?? 0;
     if (protocol != ApiProtocol.anthropicMessages &&
         counts[p] != null &&
+        written + (counts[r] ?? 0) > counts[p]!) {
+      // 两个分桶单独合法但合计越界，无法判定哪个有误。只作废本次快照，
+      // 保留原始计数，允许后续事件仅修订其中一项。
+      if (counts[r] != null && written <= counts[p]!) reject(r);
+      reject(w);
+      shortWrite = longWrite = null;
+    }
+    if (protocol != ApiProtocol.anthropicMessages && invalid.contains(w)) {
+      counts.remove(u);
+      sources.remove(u);
+    } else if (protocol != ApiProtocol.anthropicMessages &&
+        counts[p] != null &&
         counts[r] != null) {
-      if (counts[u] != null && counts[u]! + counts[r]! != counts[p]) {
+      if (counts[u] != null && counts[u]! + counts[r]! + written != counts[p]) {
         reject(u);
         reject(r);
       } else if (!invalid.contains(u)) {
-        put(u, counts[p]! - counts[r]!, derived: !counts.containsKey(u));
+        put(
+          u,
+          counts[p]! - counts[r]! - written,
+          derived: !counts.containsKey(u),
+        );
       }
     }
     if (counts[p] != null && counts[o] != null) {
@@ -134,6 +169,8 @@ class UsageDecoder {
       cacheReadTokens: counts[r],
       cacheWriteTokens: counts[w],
       cacheWrite1hTokens: cacheWrite1hTokens,
+      cacheWrite30mTokens: shortWrite,
+      cacheWrite12hTokens: longWrite,
       outputTokens: counts[o],
       reasoningTokens: counts[q],
       totalTokens: counts[t],
