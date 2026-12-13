@@ -458,10 +458,12 @@ impl OpenAiResponsesDecoder {
     }
 
     fn flush(&mut self, finish: bool, out: &mut Vec<ProtoEvent>) {
-        let mut sorted_uids: Vec<(usize, usize, u64)> = self
+        // Never mix local arrival order with server indices in a single sort.
+        let indexed = self.items.values().all(|item| item.output_index.is_some());
+        let mut sorted_uids: Vec<_> = self
             .items
             .values()
-            .map(|it| (it.output_index.unwrap_or(it.order), it.order, it.uid))
+            .map(|it| (if indexed { it.output_index } else { None }, it.order, it.uid))
             .collect();
         sorted_uids.sort_unstable();
 
@@ -557,7 +559,10 @@ impl OpenAiResponsesDecoder {
         // Metadata can arrive only in the final response snapshot.
         for item in self.items.values() {
             let mut data = Map::new();
-            data.insert("outputIndex".into(), item.output_index.unwrap_or(item.order).into());
+            data.insert("itemOrder".into(), item.order.into());
+            if let Some(index) = item.output_index {
+                data.insert("outputIndex".into(), index.into());
+            }
             self.parts.annotate(item.uid, PartKind::Reasoning, data.clone(), None);
             data.extend(item.metadata.clone());
             self.parts.annotate(item.uid, PartKind::ToolCall, data.clone(), None);

@@ -853,7 +853,7 @@ class SubAgentLoopHost implements AgentLoopHost {
           final raw = buf.text.toString();
           final parsed = _parseToolArguments(raw);
           final original =
-              buf.providerData?['outputIndex'] is int &&
+              buf.providerData?['itemOrder'] is int &&
                   parsed.error == null &&
                   raw.length <= 65536
               ? raw

@@ -223,9 +223,16 @@ impl UsageDecoder {
         if self.protocol != ApiProtocol::AnthropicMessages {
             let w = counts.get(&CacheWriteTokens).copied().unwrap_or(0);
             let read = counts.get(&CacheReadTokens).copied().unwrap_or(0);
-            if counts.get(&PromptTokens).is_some_and(|p| w + read > *p) {
-                reject(&mut counts, &mut sources, &mut invalid, CacheWriteTokens);
-                write_split = None;
+            if let Some(&p) = counts.get(&PromptTokens) {
+                if w + read > p {
+                    // If both buckets fit individually, neither is trustworthy.
+                    // Keep the raw snapshot for a later partial correction.
+                    if w <= p && counts.contains_key(&CacheReadTokens) {
+                        reject(&mut counts, &mut sources, &mut invalid, CacheReadTokens);
+                    }
+                    reject(&mut counts, &mut sources, &mut invalid, CacheWriteTokens);
+                    write_split = None;
+                }
             }
             if invalid.contains(&CacheWriteTokens) {
                 counts.remove(&UncachedInputTokens);

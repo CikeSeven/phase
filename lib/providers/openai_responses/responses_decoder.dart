@@ -277,7 +277,11 @@ class _ResponsesStreamDecoder {
     // 完整响应有时只在 completed.output 补齐阶段和索引。
     // 在结束块前统一标注，不把展示换行写回协议正文。
     for (final item in _items) {
-      final position = {'outputIndex': item.outputIndex ?? item.order};
+      // 本地首现顺序只用于辨别输出项，不能补作服务端索引参与排序。
+      final position = {
+        'itemOrder': item.order,
+        'outputIndex': ?item.outputIndex,
+      };
       _parts.annotate(item, PartKind.reasoning, position);
       _parts.annotate(item, PartKind.toolCall, {...position, ...item.metadata});
       for (final entry in item.parts.entries) {
@@ -493,13 +497,13 @@ class _ResponsesStreamDecoder {
 
   /// 流式只追加一致后缀；收口时完整摘要替换对应块，不重复追加。
   void _flush({bool finish = false, bool done = false, TokenUsage? usage}) {
-    final items = [..._items]
-      ..sort((a, b) {
-        final order = (a.outputIndex ?? a.order).compareTo(
-          b.outputIndex ?? b.order,
-        );
+    final items = [..._items];
+    if (items.every((item) => item.outputIndex != null)) {
+      items.sort((a, b) {
+        final order = a.outputIndex!.compareTo(b.outputIndex!);
         return order == 0 ? a.order.compareTo(b.order) : order;
       });
+    }
     for (final item in items) {
       for (final channel in _ResponseChannel.values) {
         final parts =

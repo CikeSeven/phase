@@ -59,7 +59,7 @@ sessionCacheHitRate = ΣR / ΣP  # 仅对同时具备有效 P 与 R 的请求加
 
 ### 4.3 OpenAI 缓存读写与估算
 
-- 读取与写入都包含在总输入里。已报告读写时，普通输入为 `U = P − R − Wc`。读写合计越界则保留独立有效的总量，放弃冲突分桶与相关推导。已知单独计费写入的模型漏报写入时，不把差值当普通输入估价。
+- 读取与写入都包含在总输入里。已报告读写时，普通输入为 `U = P − R − Wc`。当读写两项单独合法、合计超过输入总量时，保留总输入，同时作废读取、写入、写入时长明细与普通输入推导。该快照不计入命中率或报告覆盖。后续事件可只修订一项，解码器按本次请求的最新计数重新校验。已知单独计费写入的模型漏报写入时，不把差值当普通输入估价。
 - Responses 在 `input_tokens_details.cache_write_tokens_details` 下报告 `ttl_30m_tokens` 与 `ttl_12h_tokens`。仅在二者非负且合计等于写入总量时保留。按官方模型目录匹配的输入档位估算，两种写入分别按普通输入单价的 1.25 和 2.5 倍计算。缺必要分桶或单价时标记不完整。Chat Completions 沿用目录写入单价，Anthropic 的 1h 字段单独处理。
 - 按报告有效输入与读取的实际请求计算覆盖率。明确报告 `0/0` 的请求计入覆盖，计算加权比例时只纳入 `P > 0` 的请求。全部为零分母时显示“不适用”，缺少报告显示“未提供”。
 
@@ -99,7 +99,7 @@ nextInputEstimate = max(0, P0 + E1 - E0)
 
 ### 6.3 Responses 工具轮回放
 
-[解码器](../lib/providers/openai_responses/responses_decoder.dart) 和 [Rust 实现](../native/phase_core/crates/phase-net/src/proto/openai_responses.rs) 在响应收口时以最终快照补齐块内容与索引。正文的来源信息随现有消息 JSON 写入，加密推理沿用原有协议状态。旧记录不做迁移。
+[解码器](../lib/providers/openai_responses/responses_decoder.dart) 和 [Rust 实现](../native/phase_core/crates/phase-net/src/proto/openai_responses.rs) 在响应收口时以最终快照补齐块内容与索引。本地首现序号 `itemOrder` 与服务端索引 `outputIndex` 分开保存。只有同一助手消息的所有可回放输出项都有服务端索引时，才按索引重排。正文的来源信息随现有消息 JSON 写入，加密推理沿用原有协议状态。旧记录不做迁移。
 
 [历史回放](../lib/providers/openai_responses/responses_replay.dart) 在相同来源和模型下按输出项与内容索引还原顺序，保留已识别的阶段和项目标识，排除仅用于界面分段的换行。推理、独立消息、工具调用各自保持边界。工具结果仍按真实历史追加并使用 `call_id` 配对。缺少可靠索引时沿用历史顺序，跨模型使用公开内容。工具参数仅在与实际参数编码的差别限于 JSON 结构符号旁的空白、且不超过 64 KiB 时保留排版。原串与规范编码共用一个参数列。
 
@@ -121,7 +121,7 @@ nextInputEstimate = max(0, P0 + E1 - E0)
 2. 需要定位时用 `flutter run --dart-define=PHASE_CACHE_DIAGNOSTICS=true` 启动调试构建。[比较器](../lib/providers/openai_responses/cache_diagnostics.dart) 在同一次主运行中比较相邻请求的完整输入项、工具和参数。仅对受支持的官方 Responses 模型自动携带上次完成响应的比较 ID。切换身份或结束运行时清理基线。日志只输出差异类别和计数。
 3. 调试关闭后不会自动发送比较 ID。出现网关兼容问题时选择“不自动添加”，再检查自定义字段。比较时以服务端 usage 为准，不能从本地前缀相同推断实际命中。
 
-参考 [OpenAI 提示缓存](https://developers.openai.com/api/docs/guides/prompt-caching)、[比较诊断](https://developers.openai.com/api/docs/guides/prompt-caching/diagnostics)、[前缀保持](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged)、[OpenRouter](https://openrouter.ai/docs/guides/best-practices/prompt-caching) 与 [xAI](https://docs.grok.com/developers/advanced-api-usage/prompt-caching/maximizing-cache-hits)。
+参考 [OpenAI 价格表](https://developers.openai.com/api/docs/pricing)、[OpenAI 提示缓存](https://developers.openai.com/api/docs/guides/prompt-caching)、[比较诊断](https://developers.openai.com/api/docs/guides/prompt-caching/diagnostics)、[前缀保持](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged)、[OpenRouter](https://openrouter.ai/docs/guides/best-practices/prompt-caching) 与 [xAI](https://docs.grok.com/developers/advanced-api-usage/prompt-caching/maximizing-cache-hits)。
 
 ## 7. 预算参数与 models.dev 模型目录
 

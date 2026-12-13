@@ -41,7 +41,8 @@ Future<List<Map<String, dynamic>>> responsesItems(
       case ResolvedText(:final text, :final providerData):
         if (text.isEmpty || role == ChatRole.tool) continue;
         final meta = replay ? providerData : null;
-        if (current?['outputIndex'] != meta?['outputIndex'] ||
+        if (current?['itemOrder'] != meta?['itemOrder'] ||
+            current?['outputIndex'] != meta?['outputIndex'] ||
             current?['itemId'] != meta?['itemId']) {
           flush();
         }

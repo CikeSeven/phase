@@ -1099,7 +1099,7 @@ class ModelTurnRunner {
           toolName: part.toolName ?? '',
           arguments: parsed.arguments,
           originalArgumentsJson:
-              part.providerData?['outputIndex'] is int &&
+              part.providerData?['itemOrder'] is int &&
                   parsed.error == null &&
                   part.buffer.length <= 65536
               ? part.buffer.toString()

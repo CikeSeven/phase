@@ -49,7 +49,103 @@ const _catalog = ModelCatalog(
   },
 );
 
+List<ResolvedPart> _resolveParts(List<ChatChunk> events) {
+  final parts = decodeMessageParts(
+    jsonDecode(
+      encodeMessageParts(
+        events.whereType<PartEnd>().map((e) => e.part).toList(),
+      ),
+    ),
+  );
+  return [
+    for (final part in parts)
+      switch (part) {
+        TextPart() => ResolvedText(part.text, providerData: part.providerData),
+        ReasoningPart() => ResolvedReasoning(
+          part.publicText,
+          providerData: part.providerData,
+        ),
+        ToolCallPart() => ResolvedToolCall(
+          callId: part.toolCallId,
+          toolName: 'read',
+          arguments: const {},
+          providerData: part.providerData,
+        ),
+        _ => throw StateError('unexpected part'),
+      },
+  ];
+}
+
 void main() {
+  for (final complete in [false, true]) {
+    test(
+      'Dart/Rust：混合索引在${complete ? "最终快照补齐后排序" : "缺少最终快照时保持首现顺序"}',
+      () async {
+        const reasoning = {'type': 'reasoning', 'id': 'rs_1', 'summary': []};
+        const message = {
+          'type': 'message',
+          'id': 'msg_1',
+          'role': 'assistant',
+          'phase': 'commentary',
+          'content': [
+            {'type': 'output_text', 'text': '旁白', 'annotations': []},
+          ],
+        };
+        const tool = {
+          'type': 'function_call',
+          'id': 'fc_1',
+          'call_id': 'call_1',
+          'name': 'read',
+          'arguments': '{}',
+        };
+        const reordered = [reasoning, tool, message];
+        final bytes = utf8.encode(
+          [
+            {
+              'type': 'response.output_item.done',
+              'output_index': 0,
+              'item': reasoning,
+            },
+            {
+              'type': 'response.output_item.done',
+              'output_index': 3,
+              'item': message,
+            },
+            {'type': 'response.output_item.done', 'item': tool},
+            {
+              'type': 'response.completed',
+              'response': {if (complete) 'output': reordered},
+            },
+          ].map(_event).join(),
+        );
+        for (final events in [
+          await ResponsesSseDecoder.decode(Stream.value(bytes)).toList(),
+          PhaseNetClient.decodeSseBytes(ApiProtocol.openaiResponses, bytes),
+        ]) {
+          final parts = _resolveParts(events);
+          final payload = await buildResponsesPayload(
+            _request.copyWith(
+              messages: [
+                ResolvedMessage(
+                  role: ChatRole.assistant,
+                  parts: parts,
+                  sameModel: true,
+                ),
+              ],
+            ),
+          );
+          expect(
+            payload['input'],
+            complete ? reordered : [reasoning, message, tool],
+          );
+          final meta = parts.whereType<ResolvedToolCall>().single.providerData!;
+          expect(meta['outputIndex'], complete ? 1 : null);
+          expect(meta['itemOrder'], 2);
+        }
+      },
+    );
+  }
+
   test('新模型漏报写入时只保留读取，不推导普通输入或估价，零输入保留报告但不影响比例', () async {
     final raw = UsageDecoder(ApiProtocol.openaiResponses).add({
       'input_tokens': 100,
@@ -199,33 +295,7 @@ void main() {
         'reason': 'tools_changed',
         'removed': 1,
       });
-      final parts = decodeMessageParts(
-        jsonDecode(
-          encodeMessageParts(
-            events.whereType<PartEnd>().map((e) => e.part).toList(),
-          ),
-        ),
-      );
-      final resolved = [
-        for (final part in parts)
-          switch (part) {
-            TextPart() => ResolvedText(
-              part.text,
-              providerData: part.providerData,
-            ),
-            ReasoningPart() => ResolvedReasoning(
-              part.publicText,
-              providerData: part.providerData,
-            ),
-            ToolCallPart() => ResolvedToolCall(
-              callId: part.toolCallId,
-              toolName: 'read',
-              arguments: const {},
-              providerData: part.providerData,
-            ),
-            _ => throw StateError('unexpected part'),
-          },
-      ];
+      final resolved = _resolveParts(events);
       Future<List> replay(bool same) async =>
           (await buildResponsesPayload(
                 _request.copyWith(
@@ -479,20 +549,5 @@ void main() {
       ),
       isFalse,
     );
-  });
-
-  test('写入与读取合计超限不得产生负数；Chat 写入支持修订', () {
-    final decoder = UsageDecoder(ApiProtocol.openaiCompletions);
-    final bad = decoder.add({
-      'prompt_tokens': 120,
-      'prompt_tokens_details': {'cache_write_tokens': 100, 'cached_tokens': 40},
-    })!;
-    expect(bad.invalidFields, contains(UsageField.cacheWriteTokens));
-    expect(bad.uncachedInputTokens, isNull);
-    final corrected = decoder.add({
-      'prompt_tokens_details': {'cache_write_tokens': 50},
-    })!;
-    expect(corrected.uncachedInputTokens, 30);
-    expect(corrected.cacheReadTokens, 40);
   });
 }

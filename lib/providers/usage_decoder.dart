@@ -126,6 +126,9 @@ class UsageDecoder {
     if (protocol != ApiProtocol.anthropicMessages &&
         counts[p] != null &&
         written + (counts[r] ?? 0) > counts[p]!) {
+      // 两个分桶单独合法但合计越界，无法判定哪个有误。只作废本次快照，
+      // 保留原始计数，允许后续事件仅修订其中一项。
+      if (counts[r] != null && written <= counts[p]!) reject(r);
       reject(w);
       shortWrite = longWrite = null;
     }
