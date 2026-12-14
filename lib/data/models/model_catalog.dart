@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'model_cost.dart';
@@ -59,9 +60,47 @@ enum ContextWindowSource { user, catalog, localDefault }
 /// 输出预留的来源：协议请求实际参数 / 目录上限 / 本地保守预留。
 enum OutputReserveSource { protocol, catalog, localDefault }
 
+typedef _Candidate = ({
+  String providerId,
+  String modelId,
+  ModelCatalogEntry entry,
+});
+typedef _SegmentIndex = Map<String, List<_Candidate>>;
+
+String _lastSegment(String id) => id.substring(id.lastIndexOf('/') + 1);
+
+_SegmentIndex _indexBySegment(
+  Map<String, Map<String, ModelCatalogEntry>> providers,
+) {
+  final index = <String, List<_Candidate>>{};
+  providers.forEach((providerId, models) {
+    models.forEach((modelId, entry) {
+      (index[_lastSegment(modelId)] ??= []).add((
+        providerId: providerId,
+        modelId: modelId,
+        entry: entry,
+      ));
+    });
+  });
+  return index;
+}
+
 /// 按 models.dev providerId 组织的瘦身目录。
 class ModelCatalog {
-  const ModelCatalog({required this.providers, this.fetchedAt});
+  /// 手动构造的目录也视为只读快照，更新时替换整个实例。
+  const ModelCatalog({required this.providers, this.fetchedAt}) : _index = null;
+
+  // 在解析快照的 isolate 内建好索引，首行绘制无需承担一次全量扫描。
+  ModelCatalog._snapshot(
+    Map<String, Map<String, ModelCatalogEntry>> source,
+    this.fetchedAt,
+  ) : providers = UnmodifiableMapView(source),
+      _index = _indexBySegment(source);
+
+  final _SegmentIndex? _index;
+
+  // 保留 const 构造能力。手动构造时按需建立，旧快照释放时同时释放索引。
+  static final _manualIndexes = Expando<_SegmentIndex>();
 
   /// models.dev providerId → modelId → 上限。
   final Map<String, Map<String, ModelCatalogEntry>> providers;
@@ -143,40 +182,42 @@ class ModelCatalog {
     );
   }
 
-  ({String providerId, String modelId, ModelCatalogEntry entry})? _match(
+  _Candidate? _match(
     String presetId,
     String modelId, {
     bool requireCost = false,
   }) {
     final id = modelId.trim();
-    final segment = id.split('/').last;
+    final segment = _lastSegment(id);
     if (segment.isEmpty) return null;
+    final index =
+        _index ?? (_manualIndexes[this] ??= _indexBySegment(providers));
+    final candidates = index[segment];
+    if (candidates == null) return null;
+
+    // 完整 ID 命中也必定在同一末段中。单价查询跳过无价项后再按原规则择优。
     final preferredProvider = presetToModelsDev[presetId];
-    ModelCatalogEntry? matched;
-    var matchedRank = 4;
-    String? matchedKey;
-    String? matchedProvider;
-    for (final MapEntry(key: providerId, value: models) in providers.entries) {
-      for (final MapEntry(:key, :value) in models.entries) {
-        if (requireCost && value.cost == null) continue;
-        if (key != id && key.split('/').last != segment) continue;
-        final rank =
-            (key == id ? 0 : 2) + (providerId == preferredProvider ? 0 : 1);
-        final keyOrder = matchedKey == null ? -1 : key.compareTo(matchedKey);
-        if (rank < matchedRank ||
-            (rank == matchedRank &&
-                (keyOrder < 0 ||
-                    (keyOrder == 0 &&
-                        providerId.compareTo(matchedProvider!) < 0)))) {
-          matched = value;
-          matchedRank = rank;
-          matchedKey = key;
-          matchedProvider = providerId;
+    _Candidate? best;
+    var bestRank = 4;
+    for (final candidate in candidates) {
+      if (requireCost && candidate.entry.cost == null) continue;
+      final rank =
+          (candidate.modelId == id ? 0 : 2) +
+          (candidate.providerId == preferredProvider ? 0 : 1);
+      if (rank == 0) return candidate;
+      if (rank > bestRank) continue;
+      if (rank == bestRank && best != null) {
+        final order = candidate.modelId.compareTo(best.modelId);
+        if (order > 0 ||
+            (order == 0 &&
+                candidate.providerId.compareTo(best.providerId) >= 0)) {
+          continue;
         }
       }
+      best = candidate;
+      bestRank = rank;
     }
-    if (matched == null) return null;
-    return (providerId: matchedProvider!, modelId: matchedKey!, entry: matched);
+    return best;
   }
 
   /// 完整的 models.dev api.json → 瘦身目录；保留所有服务商的有效模型上限与单价。
@@ -201,9 +242,11 @@ class ModelCatalog {
         );
         if (!entry.isEmpty) slimmed[key] = entry;
       }
-      if (slimmed.isNotEmpty) providers[providerId] = slimmed;
+      if (slimmed.isNotEmpty) {
+        providers[providerId] = UnmodifiableMapView(slimmed);
+      }
     }
-    return ModelCatalog(providers: providers, fetchedAt: fetchedAt);
+    return ModelCatalog._snapshot(providers, fetchedAt);
   }
 
   Map<String, dynamic> toJson() => {
@@ -219,7 +262,13 @@ class ModelCatalog {
   };
 
   /// 解析内置快照或缓存文件；任何损坏都返回 null，由调用方决定回退。
-  static ModelCatalog? tryParse(String jsonText) {
+  static ModelCatalog? tryParse(String jsonText) =>
+      tryParseEnvelope(jsonText)?.catalog;
+
+  /// 目录和 ETag 共用一次 JSON 解码，避免读取缓存时重复解析整份快照。
+  static ({ModelCatalog catalog, String? etag})? tryParseEnvelope(
+    String jsonText,
+  ) {
     try {
       final decoded = jsonDecode(jsonText);
       if (decoded is! Map<String, dynamic>) return null;
@@ -237,7 +286,7 @@ class ModelCatalog {
           final limits = ModelCatalogEntry.fromJson(entry);
           if (!limits.isEmpty) models[modelId] = limits;
         }
-        if (models.isNotEmpty) providers[key] = models;
+        if (models.isNotEmpty) providers[key] = UnmodifiableMapView(models);
       }
       if (providers.isEmpty) return null;
       final fetchedAtText = decoded['fetchedAt'];
@@ -245,7 +294,11 @@ class ModelCatalog {
           ? DateTime.tryParse(fetchedAtText)
           : null;
       if (fetchedAtText != null && fetchedAt == null) return null;
-      return ModelCatalog(providers: providers, fetchedAt: fetchedAt);
+      final etag = decoded['etag'];
+      return (
+        catalog: ModelCatalog._snapshot(providers, fetchedAt),
+        etag: etag is String ? etag : null,
+      );
     } on Object {
       // 快照/缓存损坏时静默回退，不阻塞启动。
       return null;

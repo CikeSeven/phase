@@ -59,7 +59,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
   ApiProtocol _protocol = ApiProtocol.openaiCompletions;
   OpenAiCompat? _compatOverrides;
   final ProviderGatewayDraft _gatewayDraft = ProviderGatewayDraft();
-  List<ProfileModel> _models = const [];
+  final _modelList = ValueNotifier<List<ProfileModel>>(const []);
   String? _defaultModel;
   bool _apiKeyVisible = false;
   bool _loading = true;
@@ -83,6 +83,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
   bool _deleting = false;
   bool _deletePending = false;
 
+  List<ProfileModel> get _models => _modelList.value;
   ProviderPreset get _preset => presetById(_presetId);
   bool get _editing => widget.profileId != null;
   bool get _busy => (!_editing && _saving) || _modalOpen || _deletePending;
@@ -143,7 +144,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
             models.every((model) => model.id != fallback)) {
           models.insert(0, ProfileModel(id: fallback));
         }
-        _models = models;
+        _modelList.value = models;
         _defaultModel = profile.defaultModel;
         _loading = false;
       });
@@ -165,6 +166,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     if (_dirty && _pendingSave == null && !_saving && !_deletePending) {
       _showSaveFailure(_saveError ?? '更改未保存，需修正表单中的错误。');
     }
+    _modelList.dispose();
     _nameController.dispose();
     _baseUrlController.dispose();
     _apiKeyController.dispose();
@@ -329,21 +331,16 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                       ),
                     ),
                   ),
-                  ProviderModelEditor(
-                    presetId: _presetId,
-                    models: _models,
-                    enabled: !_busy,
-                    onAdd: _addModel,
-                    onModelChanged: (model) {
-                      setState(() {
-                        _models = [
-                          for (final entry in _models)
-                            if (entry.id == model.id) model else entry,
-                        ];
-                      });
-                      _scheduleAutoSave();
-                    },
-                    onRemove: _removeModel,
+                  ValueListenableBuilder(
+                    valueListenable: _modelList,
+                    builder: (context, models, _) => ProviderModelEditor(
+                      presetId: _presetId,
+                      models: models,
+                      enabled: !_busy,
+                      onAdd: _addModel,
+                      onModelChanged: _changeModel,
+                      onRemove: _removeModel,
+                    ),
                   ),
                   if (_editing)
                     SliverToBoxAdapter(
@@ -432,6 +429,16 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     _scheduleAutoSave();
   }
 
+  void _changeModel(ProfileModel model) {
+    // 新增页只通知列表，避免每次切换能力都重建连接表单和网关设置。
+    // 替换快照使正在进行的自动保存仍看到对应版本的内容。
+    _modelList.value = [
+      for (final entry in _models)
+        if (entry.id == model.id) model else entry,
+    ];
+    _scheduleAutoSave();
+  }
+
   Future<void> _addModel() async {
     final model = await _showEditorModal(
       () => showAppDialog<ProfileModel>(
@@ -442,12 +449,10 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       ),
     );
     if (model == null || !mounted) return;
-    setState(() {
-      if (_models.every((entry) => entry.id != model.id)) {
-        _models = [..._models, model];
-      }
-      _defaultModel ??= model.id;
-    });
+    if (_models.every((entry) => entry.id != model.id)) {
+      _modelList.value = [..._models, model];
+    }
+    _defaultModel ??= model.id;
     _scheduleAutoSave();
   }
 
@@ -489,10 +494,8 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       ),
     );
     if (remove != true || !mounted) return;
-    setState(() {
-      _models = _models.where((entry) => entry.id != model.id).toList();
-      if (_defaultModel == model.id) _defaultModel = null;
-    });
+    _modelList.value = _models.where((entry) => entry.id != model.id).toList();
+    if (_defaultModel == model.id) _defaultModel = null;
     _scheduleAutoSave();
   }
 
@@ -621,7 +624,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
             ),
           );
         }
-        _models = merged.values.toList();
+        _modelList.value = merged.values.toList();
         _testing = false;
         _testedModelCount = ids.length;
       });
