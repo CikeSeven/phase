@@ -71,6 +71,15 @@ void main() {
     final restRect = tester.getRect(find.byType(SettingsPage));
     expect(restRect, const Rect.fromLTWH(0, 0, 390, 844));
 
+    final search = find.byKey(const ValueKey('settings-search-field'));
+    final fieldRect = tester.getRect(search);
+    await tester.enterText(
+      find.descendant(of: search, matching: find.byType(TextField)),
+      'theme',
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(search), fieldRect);
+
     expect(
       await _backEvent(
         tester,
@@ -115,6 +124,8 @@ void main() {
     expect(route.popGestureInProgress, isFalse);
     expect(route.animation!.value, 1);
     expect(find.byType(SettingsPage), findsOneWidget);
+    expect(find.text('theme'), findsOneWidget);
+    expect(tester.getRect(search), fieldRect);
     final restoredRect = tester.getRect(find.byType(SettingsPage));
     expect(restoredRect.width, closeTo(screenSize.width, 0.5));
     expect(restoredRect.left, closeTo(0, 0.5));

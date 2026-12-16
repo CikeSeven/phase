@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../tools/tool_loop_harness.dart';
 import '../../support/qiaoyue_icon_finders.dart';
+import 'settings_test_helpers.dart';
 
 Future<void> _pumpSettings(
   WidgetTester tester,
@@ -48,12 +49,7 @@ void main() {
       final row = find.byKey(
         const ValueKey('settings-default-permission-mode'),
       );
-      await tester.scrollUntilVisible(
-        row,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
+      await scrollSettingsTo(tester, row);
       expect(row, findsOneWidget);
       expect(
         find.descendant(
