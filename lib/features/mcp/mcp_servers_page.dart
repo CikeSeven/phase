@@ -8,7 +8,7 @@ import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_empty_state.dart';
-import '../../../core/widgets/app_list_skeleton.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
@@ -65,7 +65,7 @@ class _McpServerList extends ConsumerWidget {
         .watch(mcpServersProvider)
         .when(
           skipLoadingOnReload: true,
-          loading: () => const AppListSkeleton(label: '正在读取 MCP 服务'),
+          loading: () => const SettingsLoading('正在读取 MCP 服务'),
           error: (error, _) => AppEmptyState(
             icon: QiaoyueIcons.error,
             title: '无法读取 MCP 服务',
@@ -104,7 +104,7 @@ class _McpServerList extends ConsumerWidget {
                     ],
                   ),
                 )
-              : ListView(
+              : settingsListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                   children: [
                     QiaoyueGroupedCard(

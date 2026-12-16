@@ -9,7 +9,7 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_bottom_bar.dart';
 import '../../../core/widgets/app_empty_state.dart';
-import '../../../core/widgets/app_list_skeleton.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
@@ -150,7 +150,7 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                 ),
               )
             : _buildProfiles(profiles, catalog),
-        loading: () => const AppListSkeleton(label: '正在读取服务商'),
+        loading: () => const SettingsLoading('正在读取服务商'),
         error: (error, _) => AppEmptyState(
           icon: QiaoyueIcons.offline,
           title: '无法读取服务商',
@@ -196,7 +196,7 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
               : 0),
     );
 
-    return ListView(
+    return settingsListView(
       key: const ValueKey('providers-scroll'),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_motion.dart';
 import '../theme/qiaoyue_colors.dart';
+import 'app_scrim_motion.dart';
 
 /// 巧月底部弹出面板路由与 Android 预测性返回手势过渡。
 ///
@@ -19,6 +20,7 @@ Future<T?> showAppOptionSheet<T>({
   required WidgetBuilder builder,
   Color? backgroundColor,
   bool? showDragHandle,
+  Duration openDuration = AppMotion.sheetOpen,
 }) {
   final navigator = Navigator.of(context);
   final labels = MaterialLocalizations.of(context);
@@ -34,14 +36,18 @@ Future<T?> showAppOptionSheet<T>({
       modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
       backgroundColor: backgroundColor,
       showDragHandle: showDragHandle,
-      sheetAnimationStyle: AppMotion.sheetStyle(context),
+      sheetAnimationStyle: AppMotion.sheetStyle(
+        context,
+        openDuration: openDuration,
+      ),
     ),
   );
 }
 
-/// 巧月底部面板路由：380ms 标准弹簧上滑入场、280ms 临界阻尼退场（不回弹）、200ms 遮罩淡入，
+/// 巧月底部面板路由：380ms 标准弹簧上滑入场、280ms 临界阻尼退场（不回弹）、遮罩随路由渐显，
 /// 并支持向下缩小预览与顺滑下滑离场的预测性返回手势。
-class AppOptionSheetRoute<T> extends ModalBottomSheetRoute<T> {
+class AppOptionSheetRoute<T> extends ModalBottomSheetRoute<T>
+    with AppScrimMotion<T> {
   // ModalBottomSheetRoute 的 CurvedAnimation 在反向退场 (1.0 -> 0.0) 时直接按
   // reverseCurve.transform(t) 求值，必须传入翻转后的减速曲线才能实现“起手即滑、末尾缓停”。
   static AnimationStyle? _resolveAnimationStyle(AnimationStyle? style) {
@@ -93,9 +99,6 @@ class AppOptionSheetRoute<T> extends ModalBottomSheetRoute<T> {
   final ValueNotifier<double> _predictiveBarrierOpacity = ValueNotifier<double>(
     1,
   );
-
-  @override
-  Curve get barrierCurve => const Interval(0, 200 / 380, curve: Curves.easeOut);
 
   @override
   void dispose() {
@@ -172,7 +175,6 @@ class _PredictiveBackSheetTransitionState
   _SheetBackPhase _phase = _SheetBackPhase.idle;
   double _commitScale = 1;
   double _commitDy = 0;
-  double _commitStartBarrier = 1;
 
   // 缓存手势发起时的 Navigator 引用，避免路由中途被外部 removeRoute 后无法成对释放计数。
   NavigatorState? _gestureNavigator;
@@ -188,7 +190,6 @@ class _PredictiveBackSheetTransitionState
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _dragController.addListener(_syncBarrierOpacity);
-    widget.animation.addListener(_syncCommitBarrierOpacity);
     widget.animation.addStatusListener(_handleRouteAnimationStatus);
   }
 
@@ -196,9 +197,7 @@ class _PredictiveBackSheetTransitionState
   void didUpdateWidget(_PredictiveBackSheetTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.animation != widget.animation) {
-      oldWidget.animation.removeListener(_syncCommitBarrierOpacity);
       oldWidget.animation.removeStatusListener(_handleRouteAnimationStatus);
-      widget.animation.addListener(_syncCommitBarrierOpacity);
       widget.animation.addStatusListener(_handleRouteAnimationStatus);
     }
   }
@@ -206,7 +205,6 @@ class _PredictiveBackSheetTransitionState
   @override
   void dispose() {
     _stopUserGesture();
-    widget.animation.removeListener(_syncCommitBarrierOpacity);
     widget.animation.removeStatusListener(_handleRouteAnimationStatus);
     _dragController.removeListener(_syncBarrierOpacity);
     _dragController.dispose();
@@ -242,13 +240,6 @@ class _PredictiveBackSheetTransitionState
     if (_phase == _SheetBackPhase.committing) return;
     final eased = _dragCurve.transform(_dragController.value);
     widget.barrierOpacity.value = lerpDouble(1.0, _minBarrierOpacity, eased)!;
-  }
-
-  void _syncCommitBarrierOpacity() {
-    if (_phase != _SheetBackPhase.committing) return;
-    final commitRaw = clampDouble(1.0 - widget.animation.value, 0, 1);
-    final fade = 1.0 - Curves.easeOut.transform(commitRaw);
-    widget.barrierOpacity.value = _commitStartBarrier * fade;
   }
 
   // WidgetsBindingObserver: 系统预测性返回手势回调。
@@ -319,10 +310,8 @@ class _PredictiveBackSheetTransitionState
     setState(() {
       _commitScale = lerpDouble(1.0, _minScale, eased)!;
       _commitDy = lerpDouble(0.0, _maxDownShift, eased)!;
-      _commitStartBarrier = lerpDouble(1.0, _minBarrierOpacity, eased)!;
       _phase = _SheetBackPhase.committing;
     });
-    _syncCommitBarrierOpacity();
 
     widget.route.navigator?.pop();
     if (widget.animation.isDismissed) {

@@ -6,19 +6,17 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
-import '../../../core/widgets/app_dialog.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/generating_send_mode.dart';
-import '../../data/models/media_generation.dart';
 import '../../data/models/model_routing.dart';
 import '../../data/models/permission_mode.dart';
 import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/mcp_server_repository.dart';
-import '../../data/repositories/media_generation_repository.dart';
 import '../../data/repositories/memory_repository.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/skill_repository.dart';
@@ -28,7 +26,7 @@ import '../chat/chat_providers.dart';
 import '../commands/command_channels_controller.dart';
 import '../execution/execution_api.g.dart';
 import '../execution/execution_setup_controller.dart';
-import '../media_generation/media_generation_settings_dialog.dart';
+import '../media_generation/media_settings_card.dart';
 import '../tools/tool_permission_rules_controller.dart';
 import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
@@ -84,41 +82,19 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
   }
 
   Future<void> _openMediaSheet() async {
-    final imageRepo = ref.read(imageGenerationRepositoryProvider);
-    final videoRepo = ref.read(videoGenerationRepositoryProvider);
-    final selected = await showAppOptionSheet<MediaGenerationRepository>(
+    final repositories = [
+      ref.read(imageGenerationRepositoryProvider),
+      ref.read(videoGenerationRepositoryProvider),
+    ];
+    await showAppOptionSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        final imageModel = imageRepo.read()?.target.modelId;
-        final videoModel = videoRepo.read()?.target.modelId;
-        return AppSheet(
-          title: '图像与视频',
-          scrollableChild: false,
-          fitContent: true,
-          child: QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: QiaoyueIcons.image,
-                title: MediaGenerationKind.image.label,
-                subtitle: imageModel == null ? '未设置' : '当前：$imageModel',
-                onTap: () => Navigator.of(sheetContext).pop(imageRepo),
-              ),
-              QiaoyueSettingsRow(
-                icon: QiaoyueIcons.video,
-                title: MediaGenerationKind.video.label,
-                subtitle: videoModel == null ? '未设置' : '当前：$videoModel',
-                onTap: () => Navigator.of(sheetContext).pop(videoRepo),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-    if (selected == null || !mounted) return;
-    await showAppDialog<void>(
-      context: context,
-      builder: (_) => MediaGenerationSettingsDialog(repository: selected),
+      builder: (_) => AppSheet(
+        title: '图像与视频',
+        scrollableChild: false,
+        fitContent: true,
+        child: MediaSettingsCard(repositories: repositories),
+      ),
     );
     if (mounted) setState(() {});
   }
@@ -276,7 +252,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         ? '暂无长期记忆'
         : '${memories.length} 条 · 全局 $globalMemories 条';
 
-    return ListView(
+    return settingsListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
         const QiaoyueSectionHeader(title: '模型与助手'),

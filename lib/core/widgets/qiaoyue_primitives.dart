@@ -395,29 +395,38 @@ class QiaoyueSegmentedControl<T> extends StatelessWidget {
         builder: (context, constraints) {
           final count = math.max(1, options.length);
           final itemW = constraints.maxWidth / count;
+          final rtl = Directionality.of(context) == TextDirection.rtl;
           return Stack(
             children: [
-              AnimatedPositioned(
-                duration: reduced ? Duration.zero : AppMotion.snapDuration,
-                curve: AppMotion.snapCurve,
-                left: selectedIndex * itemW,
+              // 每格宽度只在布局变化时计算。选中态按格宽平移，不让整排文字逐帧布局。
+              PositionedDirectional(
+                start: 0,
                 top: 0,
                 bottom: 0,
                 width: itemW,
-                child: AnimatedOpacity(
-                  duration: colorDuration,
-                  opacity: disabled ? 0 : 1,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: qy.surface,
-                      borderRadius: BorderRadius.circular(9),
-                      boxShadow: [
-                        BoxShadow(
-                          color: qy.shadow,
-                          blurRadius: 3,
-                          offset: const Offset(0, 1),
-                        ),
-                      ],
+                child: AnimatedSlide(
+                  duration: reduced ? Duration.zero : AppMotion.snapDuration,
+                  curve: AppMotion.snapCurve,
+                  offset: Offset(
+                    (rtl ? -selectedIndex : selectedIndex).toDouble(),
+                    0,
+                  ),
+                  child: AnimatedOpacity(
+                    duration: colorDuration,
+                    curve: Curves.easeOut,
+                    opacity: disabled ? 0 : 1,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: qy.surface,
+                        borderRadius: BorderRadius.circular(9),
+                        boxShadow: [
+                          BoxShadow(
+                            color: qy.shadow,
+                            blurRadius: 3,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

@@ -9,8 +9,10 @@ import 'package:phase/app.dart';
 import 'package:phase/core/router/app_router.dart';
 import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/app_dialog_reveal.dart';
 import 'package:phase/core/widgets/app_option_sheet.dart';
 import 'package:phase/core/widgets/app_sheet.dart';
+import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/conversation.dart';
@@ -22,6 +24,7 @@ import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/features/execution/execution_setup_controller.dart';
+import 'package:phase/features/settings/settings_appearance_page.dart';
 import 'package:phase/features/settings/settings_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -50,7 +53,7 @@ void main() {
     }
   });
 
-  testWidgets('左侧触发预测性返回时页面缩小并向右移，可取消，松手后向右滑出', (tester) async {
+  testWidgets('设置页拖动和取消保持原位，松手后才全宽向右滑出', (tester) async {
     const screenSize = Size(390, 844);
     tester.view.physicalSize = screenSize;
     tester.view.devicePixelRatio = 1;
@@ -68,7 +71,6 @@ void main() {
     final restRect = tester.getRect(find.byType(SettingsPage));
     expect(restRect, const Rect.fromLTWH(0, 0, 390, 844));
 
-    // 左侧边缘触发并大幅上下拖动手指：整页缩小并向右侧（手势对侧）偏移，且纵轴严格固定不动。
     expect(
       await _backEvent(
         tester,
@@ -88,19 +90,9 @@ void main() {
     );
     await tester.pump();
 
-    expect(route.popGestureInProgress, isTrue);
-    expect(route.animation!.value, lessThan(1));
-    expect(route.animation!.value, greaterThan(0));
-
-    final draggedRect = tester.getRect(find.byType(SettingsPage));
-    expect(draggedRect.width, lessThan(screenSize.width * 0.95));
-    expect(draggedRect.height, lessThan(screenSize.height * 0.95));
-    // 纵轴保持严格居中，不随手指上下漂移。
-    expect(draggedRect.center.dy, closeTo(screenSize.height / 2, 0.5));
-    // 左侧触发时向屏幕右侧偏移：中心右移且左侧露出宽于右侧留白。
-    expect(draggedRect.center.dx, greaterThan(screenSize.width / 2 + 4));
-    expect(draggedRect.left, greaterThan(screenSize.width - draggedRect.right));
-    expect(draggedRect.right, lessThan(screenSize.width));
+    expect(route.popGestureInProgress, isFalse);
+    expect(route.animation!.value, 1);
+    expect(tester.getRect(find.byType(SettingsPage)), restRect);
 
     // 手指继续向上剧烈滑动，纵轴依然固定不变。
     await _backEvent(
@@ -117,7 +109,7 @@ void main() {
       closeTo(screenSize.height / 2, 0.5),
     );
 
-    // 取消手势后平滑复原至全屏且页面不退出。
+    // 取消手势后仍在本页。
     await _backEvent(tester, 'cancelBackGesture');
     await tester.pumpAndSettle();
     expect(route.popGestureInProgress, isFalse);
@@ -143,9 +135,11 @@ void main() {
 
     await _backEvent(tester, 'commitBackGesture');
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 90));
+    await tester.pump(AppMotion.pageClose ~/ 5);
     final midCommitRect = tester.getRect(find.byType(SettingsPage));
-    expect(midCommitRect.left, greaterThan(beforeCommitRect.left + 40));
+    expect(midCommitRect.left, greaterThan(beforeCommitRect.width * .4));
+    expect(midCommitRect.top, 0);
+    expect(midCommitRect.size, restRect.size);
 
     await tester.pump(const Duration(milliseconds: 90));
     final lateCommitRect = tester.getRect(find.byType(SettingsPage));
@@ -157,14 +151,163 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('右侧触发预测性返回时页面缩小并向左移，松手后仍向右滑出屏幕', (tester) async {
+  testWidgets('设置子页只做水平转场，快速返回连续，右侧手势松手才退出', (tester) async {
+    final router = await _pumpPhaseApp(tester);
+    router.push('/settings');
+    await tester.pumpAndSettle();
+    final page = find.byType(SettingsAppearancePage);
+    router.push('/settings/appearance');
+    await tester.pump();
+    await tester.pump(AppMotion.pageOpen ~/ 4);
+    final before = tester.getRect(page);
+    expect(before.left, inExclusiveRange(0, before.width));
+    expect(before.top, 0);
+    router.pop();
+    await tester.pump();
+    expect(tester.getRect(page), before);
+    await tester.pumpAndSettle();
+
+    router.push('/settings/appearance');
+    await tester.pumpAndSettle();
+    final rest = tester.getRect(page);
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 1),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 1,
+      swipeEdge: 1,
+    );
+    await tester.pump();
+    expect(tester.getRect(page), rest);
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pump();
+    await tester.pump(AppMotion.pageClose ~/ 5);
+    expect(tester.getRect(page).left, greaterThan(rest.width * .4));
+    expect(tester.getRect(page).top, 0);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+  });
+
+  testWidgets('图像与视频从各自入口展开，点遮罩可原路收回，提前关闭位置连续', (tester) async {
+    final router = await _pumpPhaseApp(tester);
+    router.push('/settings/extensions');
+    await tester.pumpAndSettle();
+    final reveal = find.byType(AppDialogReveal);
+    final face = find
+        .descendant(of: reveal, matching: find.byType(FadeTransition))
+        .first;
+    for (final label in ['图像生成', '视频生成']) {
+      final row = find.text(label);
+      final entry = tester.getCenter(row);
+      await tester.tap(row);
+      await tester.pump();
+      final source = tester.widget<AppDialogReveal>(reveal).origin;
+      final origin = source.bounds;
+      expect(origin.contains(entry), isTrue);
+      final preview = find.descendant(
+        of: reveal,
+        matching: find.byType(QiaoyueSettingsRow),
+      );
+      final title = find.descendant(of: preview, matching: find.text(label));
+      expect(tester.getCenter(title), entry);
+      expect(tester.getRect(preview), origin);
+      expect(tester.widget<FadeTransition>(face).opacity.value, 0);
+      final dialog = tester.widget<Dialog>(find.byType(Dialog));
+      expect((dialog.shape! as RoundedRectangleBorder).side, BorderSide.none);
+      final start = source.corners.toRRect(
+        origin.shift(-tester.getTopLeft(reveal)),
+      );
+      expect(
+        reveal,
+        paints
+          ..rrect(rrect: start)
+          ..drrect(outer: start, inner: start.deflate(1)),
+      );
+      await tester.pump(AppMotion.cardBounce ~/ 5);
+      final opening = (tester.getTopLeft(face) - origin.topLeft).distance;
+      final mask = find.byType(AnimatedModalBarrier).last;
+      double alpha() =>
+          tester.widget<AnimatedModalBarrier>(mask).color.value!.a;
+      final earlyAlpha = alpha();
+      final opacity = tester.widget<FadeTransition>(face).opacity.value;
+      expect(opacity, inExclusiveRange(0, 1));
+      expect(tester.getCenter(title), isNot(entry));
+      await tester.pumpAndSettle();
+      final distance = (tester.getTopLeft(face) - origin.topLeft).distance;
+      final fullAlpha = alpha();
+      expect(earlyAlpha, inExclusiveRange(fullAlpha * .2, fullAlpha));
+      await tester.tapAt(const Offset(4, 44));
+      await tester.pump();
+      await tester.pump(AppMotion.menuClose ~/ 5);
+      expect(alpha(), inExclusiveRange(0, fullAlpha * .8));
+      final closing =
+          distance - (tester.getTopLeft(face) - origin.topLeft).distance;
+      expect(closing, greaterThan(distance * .4));
+      expect(closing, closeTo(opening, .5));
+      expect(
+        tester.widget<FadeTransition>(face).opacity.value,
+        closeTo(1 - opacity, .01),
+      );
+      await tester.pumpAndSettle();
+      expect(reveal, findsNothing);
+      expect(tester.getCenter(row), entry);
+
+      await tester.tap(row);
+      await tester.pump();
+      await tester.pump(AppMotion.cardBounce ~/ 4);
+      final before = tester.getCenter(face);
+      final beforeAlpha = alpha();
+      await tester.tapAt(const Offset(4, 44));
+      await tester.pump();
+      expect(tester.getCenter(face), before);
+      expect(alpha(), closeTo(beforeAlpha, .001));
+      await tester.pumpAndSettle();
+      expect(reveal, findsNothing);
+    }
+  });
+
+  testWidgets('深色主题下从底部图像与视频面板展开，收回仍停在原入口', (tester) async {
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    final router = await _pumpPhaseApp(tester);
+    router.push('/settings');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('图像与视频'));
+    await tester.pumpAndSettle();
+    final entry = find.text('视频生成');
+    final before = tester.getRect(entry);
+    await tester.tap(entry);
+    await tester.pump();
+    final reveal = find.byType(AppDialogReveal);
+    final preview = find.descendant(
+      of: reveal,
+      matching: find.byType(QiaoyueSettingsRow),
+    );
+    expect(
+      tester.getRect(find.descendant(of: preview, matching: entry)),
+      before,
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(4, 44));
+    await tester.pumpAndSettle();
+    expect(reveal, findsNothing);
+    expect(tester.getRect(entry), before);
+    expect(find.byType(AppSheet), findsOneWidget);
+  });
+
+  testWidgets('从设置进入助手，右侧返回保持原尺寸，松手才水平退出到设置', (tester) async {
     const screenSize = Size(390, 844);
     tester.view.physicalSize = screenSize;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
     final router = await _pumpPhaseApp(tester);
-    router.push('/assistants');
+    router.push('/settings');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('助手'));
     await tester.pumpAndSettle();
 
     final pageFinder = find.byType(AssistantsPage);
@@ -182,23 +325,20 @@ void main() {
     );
     await tester.pump();
 
-    final draggedRect = tester.getRect(pageFinder);
-    expect(draggedRect.width, lessThan(screenSize.width * 0.95));
-    // 右侧触发时向屏幕左侧（对侧）偏移：中心左移且右侧露出宽于左侧留白。
-    expect(draggedRect.center.dx, lessThan(screenSize.width / 2 - 4));
-    expect(screenSize.width - draggedRect.right, greaterThan(draggedRect.left));
-    expect(draggedRect.left, greaterThan(0));
+    expect(tester.getRect(pageFinder), Offset.zero & screenSize);
 
-    // 松手后依然丝滑向右滑出。
     await _backEvent(tester, 'commitBackGesture');
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(AppMotion.pageClose ~/ 5);
     final midRect = tester.getRect(pageFinder);
-    expect(midRect.left, greaterThan(draggedRect.left + 50));
+    expect(midRect.left, greaterThan(screenSize.width * .4));
+    expect(midRect.top, 0);
+    expect(midRect.size, screenSize);
+    expect(tester.getRect(find.byType(SettingsPage)), Offset.zero & screenSize);
 
     await tester.pumpAndSettle();
     expect(find.byType(AssistantsPage), findsNothing);
-    expect(find.text('向相月提问'), findsOneWidget);
+    expect(find.byType(SettingsPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -461,12 +601,20 @@ void main() {
     );
     await tester.pump();
     final beforeCommitRect = tester.getRect(find.byType(AppSheet));
+    final mask = find.byType(AnimatedModalBarrier);
+    double alpha() => tester.widget<AnimatedModalBarrier>(mask).color.value!.a;
+    final beforeAlpha = alpha();
 
     await _backEvent(tester, 'commitBackGesture');
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
+    expect(alpha(), closeTo(beforeAlpha, .001));
+    await tester.pump(AppMotion.sheetClose ~/ 5);
+    expect(alpha(), inExclusiveRange(0, beforeAlpha * .8));
     final midCommitRect = tester.getRect(find.byType(AppSheet));
-    expect(midCommitRect.top, greaterThan(beforeCommitRect.top + 40));
+    expect(
+      midCommitRect.top,
+      greaterThan(beforeCommitRect.top + beforeCommitRect.height * .4),
+    );
     expect(midCommitRect.center.dx, closeTo(screenSize.width / 2, 0.5));
 
     await tester.pump(const Duration(milliseconds: 80));

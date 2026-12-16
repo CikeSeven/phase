@@ -1376,7 +1376,10 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
       loading: () => ValueListenableBuilder<double>(
         valueListenable: widget.runBannerExtent,
         child: const Center(
-          child: AppLoadingIndicator(semanticsLabel: '正在读取会话'),
+          child: AppDelayedLoadingIndicator(
+            loading: true,
+            semanticsLabel: '正在读取会话',
+          ),
         ),
         builder: (_, extraTop, child) => Padding(
           padding: EdgeInsets.only(top: widget.baseTopPadding + extraTop),

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_motion.dart';
 import '../theme/qiaoyue_colors.dart';
+import 'app_scrim_motion.dart';
 
 /// 以「底部面板样式」向上滑入、向下滑出的大图预览页面路由（不使用 BottomSheet 布局）。
 ///
@@ -59,7 +60,7 @@ class AppMediaPreviewRouteScope extends InheritedWidget {
       onDismissImmediately != oldWidget.onDismissImmediately;
 }
 
-class AppMediaPreviewRoute<T> extends PageRoute<T> {
+class AppMediaPreviewRoute<T> extends PageRoute<T> with AppScrimMotion<T> {
   AppMediaPreviewRoute({
     required this.builder,
     required this.reducedMotion,
@@ -89,9 +90,6 @@ class AppMediaPreviewRoute<T> extends PageRoute<T> {
 
   @override
   Color get barrierColor => scrimColor;
-
-  @override
-  Curve get barrierCurve => const Interval(0, 200 / 380, curve: Curves.easeOut);
 
   @override
   Duration get transitionDuration =>
@@ -199,7 +197,6 @@ class _MediaPreviewSlideTransitionState
   _PreviewBackPhase _phase = _PreviewBackPhase.idle;
   double _commitScale = 1;
   double _commitDy = 0;
-  double _commitStartBarrier = 1;
   NavigatorState? _gestureNavigator;
 
   bool get _canStartBackGesture {
@@ -214,7 +211,6 @@ class _MediaPreviewSlideTransitionState
     _slideCurve = _createSlideCurve(widget.animation);
     WidgetsBinding.instance.addObserver(this);
     _backDragController.addListener(_syncBackBarrierOpacity);
-    widget.animation.addListener(_syncCommitBarrierOpacity);
     widget.animation.addStatusListener(_handleRouteAnimationStatus);
   }
 
@@ -230,11 +226,9 @@ class _MediaPreviewSlideTransitionState
   void didUpdateWidget(_MediaPreviewSlideTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.animation != widget.animation) {
-      oldWidget.animation.removeListener(_syncCommitBarrierOpacity);
       oldWidget.animation.removeStatusListener(_handleRouteAnimationStatus);
       _slideCurve.dispose();
       _slideCurve = _createSlideCurve(widget.animation);
-      widget.animation.addListener(_syncCommitBarrierOpacity);
       widget.animation.addStatusListener(_handleRouteAnimationStatus);
     }
   }
@@ -242,7 +236,6 @@ class _MediaPreviewSlideTransitionState
   @override
   void dispose() {
     _stopUserGesture();
-    widget.animation.removeListener(_syncCommitBarrierOpacity);
     widget.animation.removeStatusListener(_handleRouteAnimationStatus);
     _backDragController.removeListener(_syncBackBarrierOpacity);
     _backDragController.dispose();
@@ -283,13 +276,6 @@ class _MediaPreviewSlideTransitionState
       _minBarrierOpacity,
       eased,
     )!;
-  }
-
-  void _syncCommitBarrierOpacity() {
-    if (_phase != _PreviewBackPhase.committing) return;
-    final commitRaw = clampDouble(1.0 - widget.animation.value, 0, 1);
-    final fade = 1.0 - Curves.easeOut.transform(commitRaw);
-    widget.barrierOpacityFactor.value = _commitStartBarrier * fade;
   }
 
   @override
@@ -355,10 +341,8 @@ class _MediaPreviewSlideTransitionState
     setState(() {
       _commitScale = lerpDouble(1.0, _minScale, eased)!;
       _commitDy = lerpDouble(0.0, _maxDownShift, eased)!;
-      _commitStartBarrier = lerpDouble(1.0, _minBarrierOpacity, eased)!;
       _phase = _PreviewBackPhase.committing;
     });
-    _syncCommitBarrierOpacity();
     widget.route.navigator?.pop();
     if (widget.animation.isDismissed) {
       _stopUserGesture();

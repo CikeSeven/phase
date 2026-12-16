@@ -8,7 +8,7 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_bottom_bar.dart';
 import '../../../core/widgets/app_empty_state.dart';
-import '../../../core/widgets/app_list_skeleton.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
@@ -57,7 +57,7 @@ class AssistantsPage extends ConsumerWidget {
         skipLoadingOnReload: true,
         data: (assistants) =>
             _AssistantList(assistants: assistants, currentId: currentId),
-        loading: () => const AppListSkeleton(label: '正在读取助手'),
+        loading: () => const SettingsLoading('正在读取助手'),
         error: (error, _) => AppEmptyState(
           icon: QiaoyueIcons.error,
           title: '无法读取助手',
@@ -88,7 +88,7 @@ class _AssistantList extends StatelessWidget {
         message: '新建一个助手，为它写系统提示词并选定默认模型。',
       );
     }
-    return ListView(
+    return settingsListView(
       key: const ValueKey('assistants-list'),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [

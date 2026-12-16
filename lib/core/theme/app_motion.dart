@@ -11,6 +11,7 @@ abstract final class AppMotion {
   static const drawerOpen = Duration(milliseconds: 360);
   static const drawerClose = Duration(milliseconds: 280);
   static const sheetOpen = Duration(milliseconds: 380);
+  static const modelPickerOpen = Duration(milliseconds: 420);
   static const sheetClose = Duration(milliseconds: 280);
   static const menuOpen = Duration(milliseconds: 420);
   static const menuClose = Duration(milliseconds: 240);
@@ -24,8 +25,8 @@ abstract final class AppMotion {
   static const chevronBounce = Duration(milliseconds: 280);
   static const toggleBounce = Duration(milliseconds: 420);
   static const snapDuration = Duration(milliseconds: 280);
-  static const pageOpen = Duration(milliseconds: 340);
-  static const pageClose = Duration(milliseconds: 280);
+  static const pageOpen = Duration(milliseconds: 420);
+  static const pageClose = Duration(milliseconds: 320);
 
   // 消息编排专用时长（对齐相月消息编排交互原型）。
   static const userMsgIn = Duration(milliseconds: 420);
@@ -74,6 +75,9 @@ abstract final class AppMotion {
   static const contentRise = Duration(milliseconds: 300);
   static const emptyRise = Duration(milliseconds: 360);
   static const cardBounce = Duration(milliseconds: 420);
+  // 留给入口图标和标题一段可见的移动距离，避免第一帧就跳到屏幕中间。
+  static const Curve cardRevealCurve = Cubic(.30, .62, .40, 1);
+  static final Curve cardRevealReverseCurve = cardRevealCurve.flipped;
   static const knotPop = Duration(milliseconds: 420);
   static const knotPopDelay = Duration(milliseconds: 130);
   static const contentRiseDelay = Duration(milliseconds: 30);
@@ -222,8 +226,9 @@ abstract final class AppMotion {
 
   /// 页面与展开收起曲线（水平整页入场/滑出采用零起手迟滞、零超调的顺滑减速曲线）。
   static final Curve pageCurve = standardCurve;
-  static const Curve pageEnterCurve = Cubic(0.20, 0.84, 0.25, 1.0);
+  static const Curve pageEnterCurve = Cubic(0.23, 0.72, 0.32, 1.0);
   static const Curve pageExitCurve = Cubic(0.20, 0.78, 0.28, 1.0);
+  static final Curve pageReverseCurve = pageExitCurve.flipped;
 
   /// 底板退场反向曲线：起手即滑、末尾缓停。
   static final Curve sheetCloseReverseCurve = pageExitCurve.flipped;
@@ -239,10 +244,13 @@ abstract final class AppMotion {
       MediaQuery.disableAnimationsOf(context);
 
   /// 底部面板过渡：380ms 标准弹簧打开、280ms 起手即滑的减速退场（不回弹）。
-  static AnimationStyle sheetStyle(BuildContext context) => reduce(context)
+  static AnimationStyle sheetStyle(
+    BuildContext context, {
+    Duration openDuration = sheetOpen,
+  }) => reduce(context)
       ? AnimationStyle.noAnimation
       : AnimationStyle(
-          duration: sheetOpen,
+          duration: openDuration,
           reverseDuration: sheetClose,
           curve: sheetOpenCurve,
           reverseCurve: sheetCloseReverseCurve,
