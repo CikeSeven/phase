@@ -8,31 +8,39 @@ import '../theme/app_spacing.dart';
 import '../theme/frosted_surface.dart';
 import '../theme/qiaoyue_colors.dart';
 import 'app_card_dialog.dart';
+import 'app_dialog_reveal.dart';
 import 'app_icon_badge.dart';
 import 'app_popup_transition.dart';
+import 'app_scrim_motion.dart';
 import 'icons/icons.dart';
 
 Future<T?> showAppDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  AppDialogOrigin? origin,
   bool barrierDismissible = true,
 }) {
   final navigator = Navigator.of(context, rootNavigator: true);
-  return navigator.push(
-    _AppDialogRoute<T>(
-      context: context,
-      builder: builder,
-      barrierDismissible: barrierDismissible,
-      themes: InheritedTheme.capture(from: context, to: navigator.context),
-      barrierColor: context.qy.scrim,
-      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
-      reduced: AppMotion.reduce(context),
-    ),
+  final route = _AppDialogRoute<T>(
+    origin: origin,
+    context: context,
+    builder: builder,
+    barrierDismissible: barrierDismissible,
+    themes: InheritedTheme.capture(from: context, to: navigator.context),
+    barrierColor: context.qy.scrim,
+    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+    reduced: AppMotion.reduce(context),
   );
+  final result = navigator.push(route);
+  if (origin == null || route.reduced) return result;
+  // pop 返回时收起动画才刚开始，等浮层真正移除后再交还入口。
+  origin.onTransition(route.revealProgress);
+  return route.completed;
 }
 
-class _AppDialogRoute<T> extends DialogRoute<T> {
+class _AppDialogRoute<T> extends DialogRoute<T> with AppScrimMotion<T> {
   _AppDialogRoute({
+    required this.origin,
     required super.context,
     required super.builder,
     required super.barrierDismissible,
@@ -42,14 +50,30 @@ class _AppDialogRoute<T> extends DialogRoute<T> {
     required this.reduced,
   });
   final bool reduced;
+  final AppDialogOrigin? origin;
+  CurvedAnimation? _reveal;
+
+  // 入口与浮层共享同一条曲线，提前收回时也沿着相同位置交接。
+  Animation<double> get revealProgress => _reveal ??= CurvedAnimation(
+    parent: animation!,
+    curve: AppMotion.cardRevealCurve,
+    reverseCurve: AppMotion.cardRevealReverseCurve,
+  );
+
   @override
   Duration get transitionDuration =>
       reduced ? Duration.zero : AppMotion.cardBounce;
+
   @override
   Duration get reverseTransitionDuration =>
       reduced ? Duration.zero : AppMotion.menuClose;
+
   @override
-  Curve get barrierCurve => const Interval(0, 0.5, curve: Curves.easeOut);
+  void dispose() {
+    _reveal?.dispose();
+    super.dispose();
+  }
+
   @override
   Widget buildTransitions(
     BuildContext context,
@@ -67,6 +91,13 @@ class _DialogSurfaceTransition extends StatelessWidget {
   Widget build(BuildContext context) {
     final route = ModalRoute.of(context);
     final qy = context.qy;
+    if (route is _AppDialogRoute && !route.reduced && route.origin != null) {
+      return AppDialogReveal(
+        origin: route.origin!,
+        progress: route.revealProgress,
+        child: Material(type: MaterialType.transparency, child: child),
+      );
+    }
     if (route is AppCardDialogRoute) {
       return AppCardDialogHero(
         tag: route.tag,
@@ -216,9 +247,9 @@ class AppDialog extends StatelessWidget {
 
     final fromCard = ModalRoute.of(context) is AppCardDialogRoute;
     return Dialog(
-      shape: fromCard
-          ? const RoundedRectangleBorder(borderRadius: AppRadius.sheetAll)
-          : null,
+      // 外层只定位。继承 DialogTheme 的描边会在卡片展开前画出终点轮廓。
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.sheetAll),
+      clipBehavior: Clip.none,
       constraints: const BoxConstraints(maxWidth: 440),
       insetPadding: fromCard
           ? const EdgeInsets.symmetric(

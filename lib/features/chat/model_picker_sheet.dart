@@ -37,6 +37,7 @@ Future<void> showModelPickerSheet(BuildContext context) async {
   final dismissed = Completer<void>();
   final openAssistantPicker = await showAppOptionSheet<bool>(
     context: context,
+    openDuration: AppMotion.modelPickerOpen,
     backgroundColor: Colors.transparent,
     builder: (context) {
       final route = ModalRoute.of(context);

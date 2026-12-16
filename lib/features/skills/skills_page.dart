@@ -9,7 +9,7 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_empty_state.dart';
-import '../../../core/widgets/app_list_skeleton.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
@@ -84,7 +84,7 @@ class _SkillsList extends ConsumerWidget {
         .watch(skillInstallationsProvider)
         .when(
           skipLoadingOnReload: true,
-          loading: () => const AppListSkeleton(label: '正在读取 Skills'),
+          loading: () => const SettingsLoading('正在读取 Skills'),
           error: (error, _) => AppEmptyState(
             icon: QiaoyueIcons.error,
             title: '无法读取 Skills',
@@ -108,7 +108,7 @@ class _SkillsList extends ConsumerWidget {
                     label: const Text('新建 / 导入 Skill'),
                   ),
                 )
-              : ListView(
+              : settingsListView(
                   key: const PageStorageKey('skills-list'),
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                   children: [

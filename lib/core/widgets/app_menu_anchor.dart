@@ -68,11 +68,11 @@ class _AppMenuAnchorState extends State<AppMenuAnchor>
     curve: AppMotion.menuCurve,
     reverseCurve: AppMotion.menuReverseCurve,
   );
-  // 120ms 淡入 / 120ms 淡出，夹紧 [0, 1] 避免回弹超调触发 Opacity 断言。
+  // 保留一段可见的收拢过程，避免菜单尚未回到锚点便消失。
   late final _opacity = CurvedAnimation(
     parent: _animation,
-    curve: const Interval(0, 120 / 420, curve: Curves.easeOut),
-    reverseCurve: const Interval(0.5, 1.0, curve: Curves.easeIn),
+    curve: const Interval(0, .50, curve: Curves.easeOut),
+    reverseCurve: const Interval(.12, 1, curve: Curves.easeIn),
   );
   final _menuFocus = FocusScopeNode();
   final _scroll = ScrollController();
@@ -473,7 +473,7 @@ class _MenuLayout extends FlowDelegate {
     final origin = resolved.origin;
     final pivot = position == null ? anchor.center : anchor.topLeft + position!;
     final t = progress.value;
-    final scale = 0.92 + 0.08 * t;
+    final scale = 0.82 + 0.18 * t;
     final slideY = (resolved.openedAbove ? 10.0 : -10.0) * (1 - t);
     final translated =
         origin + (pivot - origin) * (1 - scale) + Offset(0, slideY);

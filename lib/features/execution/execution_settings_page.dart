@@ -10,6 +10,7 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_option_sheet.dart';
@@ -486,7 +487,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
               _ => 'Android · 应用权限（默认兜底）',
             };
 
-            return ListView(
+            return settingsListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
                 if (accessibilityGranted == false && !hasPrivileged) ...[

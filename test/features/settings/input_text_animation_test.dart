@@ -13,6 +13,7 @@ import 'package:phase/features/tools/tool.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../tools/tool_loop_harness.dart';
+import 'settings_test_helpers.dart';
 
 class _FailingInputAnimationStorage extends SettingsStorage {
   _FailingInputAnimationStorage(super.prefs);
@@ -61,12 +62,7 @@ void main() {
       await _pumpPage(tester, h.container, const SettingsPage(), dark: dark);
 
       final row = find.byKey(const ValueKey('settings-input-text-animation'));
-      await tester.scrollUntilVisible(
-        row,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
+      await scrollSettingsTo(tester, row);
       expect(row, findsOneWidget);
       expect(
         find.descendant(of: row, matching: find.text('输入框文字动画')),
@@ -202,12 +198,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final row = find.byKey(const ValueKey('settings-input-text-animation'));
-    await tester.scrollUntilVisible(
-      row,
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
+    await scrollSettingsTo(tester, row);
 
     await tester.tap(row);
     await tester.pump();

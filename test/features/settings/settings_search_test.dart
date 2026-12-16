@@ -1,16 +1,24 @@
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:phase/core/router/settings_material_page.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_top_bar.dart';
-import 'package:phase/features/settings/settings_page.dart';
-import 'package:phase/features/tools/tool.dart';
-
-import '../tools/tool_loop_harness.dart';
-
 import 'package:phase/core/widgets/icons/icons.dart';
+import 'package:phase/data/datasources/local/app_database.dart';
+import 'package:phase/data/datasources/local/settings_storage.dart';
+import 'package:phase/features/commands/command_channel_driver.dart';
+import 'package:phase/features/execution/channel_driver.dart';
+import 'package:phase/features/settings/settings_page.dart';
+import 'package:phase/features/workspace/workspace_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/async_test_helpers.dart';
+import '../../support/fake_channel_driver.dart';
+import '../../support/fake_command_channel_driver.dart';
 import '../../support/qiaoyue_icon_finders.dart';
 
 class _PushCounter extends NavigatorObserver {
@@ -33,38 +41,60 @@ Future<_PushCounter> _openSettings(
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 844);
   addTearDown(tester.view.reset);
-  late ToolLoopHarness h;
-  await tester.runAsync(() async {
-    h = await ToolLoopHarness.create(registry: ToolRegistry([]));
-  });
+  SharedPreferences.setMockInitialValues({});
+  final preferences = await SharedPreferences.getInstance();
+  final database = AppDatabase(NativeDatabase.memory());
   final observer = _PushCounter();
-  await tester.pumpWidget(
-    UncontrolledProviderScope(
-      container: h.container,
-      child: MaterialApp(
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
-        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-        navigatorObservers: [observer],
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: Center(
-              child: TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
-                ),
-                child: const Text('打开设置'),
-              ),
+  final router = GoRouter(
+    observers: [observer],
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, _) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => context.push('/settings'),
+              child: const Text('打开设置'),
             ),
           ),
         ),
       ),
+      GoRoute(
+        path: '/settings',
+        pageBuilder: (_, state) => SettingsMaterialPage(
+          key: state.pageKey,
+          child: const SettingsPage(),
+        ),
+      ),
+    ],
+  );
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    router.dispose();
+    await closeDatabaseInWidgetTest(tester, database);
+  });
+  await tester.pumpWidget(
+    ProviderScope(
+      retry: (_, _) => null,
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(preferences),
+        appDatabaseProvider.overrideWith((ref) => database),
+        runtimeEnvironmentProvider.overrideWith((_) => const Stream.empty()),
+        commandChannelDriverProvider.overrideWith(
+          (ref) => FakeCommandChannelDriver(),
+        ),
+        channelDriverProvider.overrideWith((ref) => FakeChannelDriver()),
+      ],
+      child: MaterialApp.router(
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        routerConfig: router,
+      ),
     ),
   );
   await tester.tap(find.text('打开设置'));
-  await tester.runAsync(
-    () => Future<void>.delayed(const Duration(milliseconds: 30)),
-  );
   await tester.pumpAndSettle();
   return observer;
 }
@@ -108,11 +138,10 @@ void main() {
       expect(tester.getRect(_searchField), fieldRect);
       expect(_searchField.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
     });
   }
 
-  testWidgets('点按搜索框原位进入搜索态：搜索框移入顶栏、标题淡出，不推入新页面', (tester) async {
+  testWidgets('搜索时标题与输入框固定在原位，清除后恢复设置列表', (tester) async {
     final observer = await _openSettings(tester);
     final pushesBefore = observer.pushes;
     final fieldRect = tester.getRect(_searchField);
@@ -125,21 +154,12 @@ void main() {
     // 分组列表离屏保留，搜索态下不可见。
     expect(find.text('模型与助手'), findsNothing);
 
-    // 搜索框移入顶栏、排在返回键之后，右缘仍与正文边距对齐；标题完全淡出。
-    final barRect = tester.getRect(find.byType(AppTopBar));
-    final searchRect = tester.getRect(_searchField);
-    expect(searchRect.top, greaterThanOrEqualTo(barRect.top));
-    expect(searchRect.bottom, lessThanOrEqualTo(barRect.bottom));
+    expect(tester.getRect(_searchField), fieldRect);
+    expect(find.text('设置').hitTestable(), findsOneWidget);
     expect(
-      searchRect.left,
-      greaterThanOrEqualTo(
-        tester.getRect(find.byQiaoyueIcon(QiaoyueIcons.back)).right,
-      ),
+      tester.getRect(find.text('常用入口')).top,
+      greaterThanOrEqualTo(fieldRect.bottom),
     );
-    expect(searchRect.right, fieldRect.right);
-    expect(_titleOpacity(tester), 0);
-    // 正文占位随之收起，结果区紧贴顶栏。
-    expect(tester.getRect(find.text('常用入口')).top, lessThan(fieldRect.bottom));
     expect(_searchField.hitTestable(), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), '放行');
@@ -152,50 +172,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('未找到「不存在的设置项」相关设置'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('搜索态下返回先退出搜索并清空关键词，再次返回才离开设置页', (tester) async {
-    await _openSettings(tester);
-    final fieldRect = tester.getRect(_searchField);
-
-    await tester.tap(_searchField);
+    FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    // 同义词命中：标题不含关键词，结果行保持纯文本便于断言。
-    await tester.enterText(find.byType(TextField), 'theme');
+    expect(find.text('未找到「不存在的设置项」相关设置'), findsOneWidget);
+    await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.close));
     await tester.pumpAndSettle();
-    expect(find.text('外观与主题'), findsOneWidget);
-
-    // 系统返回（含预测性返回提交）只退出搜索态。
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsPage), findsOneWidget);
     expect(find.text('模型与助手'), findsOneWidget);
-    expect(find.text('外观与主题'), findsNothing);
-    expect(find.text('设置').hitTestable(), findsOneWidget);
-    expect(_titleOpacity(tester), 1);
     expect(tester.getRect(_searchField), fieldRect);
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller?.text,
-      '',
-    );
-
-    // 顶栏返回按钮同样先退出搜索态。
-    await tester.tap(_searchField);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.back));
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsPage), findsOneWidget);
-    expect(find.text('模型与助手'), findsOneWidget);
-
-    // 非搜索态返回离开设置页。
-    await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.back));
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsPage), findsNothing);
-    expect(find.text('打开设置'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final systemBack in [true, false]) {
+    testWidgets('搜索时${systemBack ? '系统' : '顶栏'}返回一次直接离开设置', (tester) async {
+      await _openSettings(tester, dark: systemBack);
+      final fieldRect = tester.getRect(_searchField);
+      await tester.tap(_searchField);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.getRect(_searchField), fieldRect);
+      await tester.enterText(find.byType(TextField), 'theme');
+      await tester.pumpAndSettle();
+      expect(find.text('外观与主题'), findsOneWidget);
+      expect(tester.getRect(_searchField), fieldRect);
+      if (systemBack) {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.byQiaoyueIcon(QiaoyueIcons.back));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(find.text('打开设置'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
 
 double _contrast(Color foreground, Color background) {
@@ -203,9 +211,3 @@ double _contrast(Color foreground, Color background) {
   final b = background.computeLuminance();
   return (a > b ? a + 0.05 : b + 0.05) / (a > b ? b + 0.05 : a + 0.05);
 }
-
-double _titleOpacity(WidgetTester tester) => tester
-    .widget<Opacity>(
-      find.ancestor(of: find.text('设置'), matching: find.byType(Opacity)).first,
-    )
-    .opacity;

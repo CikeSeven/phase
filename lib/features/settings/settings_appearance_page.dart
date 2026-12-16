@@ -6,6 +6,7 @@ import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_scaffold.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import 'theme_mode_controller.dart';
@@ -54,7 +55,7 @@ class _SettingsAppearancePageState
 
     return AppScaffold(
       title: '外观',
-      body: ListView(
+      body: settingsListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           const QiaoyueSectionHeader(title: '主题'),

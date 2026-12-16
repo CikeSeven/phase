@@ -1,10 +1,61 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/app_option_sheet.dart';
 import 'package:phase/core/widgets/icons/icons.dart';
 import 'package:phase/core/widgets/app_dialog.dart';
 
 void main() {
+  testWidgets('从面板关闭参数卡片时外层遮罩不变，内层从第一段起连续淡出', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAppOptionSheet<void>(
+              context: context,
+              builder: (sheet) => TextButton(
+                onPressed: () => showAppDialog<void>(
+                  context: sheet,
+                  barrierDismissible: false,
+                  builder: (_) =>
+                      const AppDialog(title: '模型参数', content: Text('上下文')),
+                ),
+                child: const Text('参数'),
+              ),
+            ),
+            child: const Text('打开'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    final barriers = find.byType(AnimatedModalBarrier);
+    double alpha(Finder finder) =>
+        tester.widget<AnimatedModalBarrier>(finder).color.value!.a;
+    final base = alpha(barriers.first);
+    await tester.tap(find.text('参数'));
+    await tester.pumpAndSettle();
+    expect(barriers, findsNWidgets(2));
+    final full = alpha(barriers.last);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    var previous = full;
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(AppMotion.menuClose ~/ 5);
+      final current = alpha(barriers.last);
+      expect(current, inExclusiveRange(0, previous));
+      expect(alpha(barriers.first), base);
+      previous = current;
+    }
+    expect(previous, lessThan(full * .2));
+    await tester.pumpAndSettle();
+    expect(barriers, findsOneWidget);
+    expect(alpha(barriers), base);
+  });
+
   testWidgets('弹窗打开和返回都有中间帧，淡入只覆盖卡片', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

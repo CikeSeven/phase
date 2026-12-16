@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phase/core/error/failure.dart';
+import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/frosted_surface.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
@@ -60,6 +61,9 @@ void main() {
     final host = await _pumpHost(tester);
     await _openPicker(tester);
     expect(find.text('选择助手和模型'), findsOneWidget);
+    final route = ModalRoute.of(tester.element(find.byType(ModelPickerSheet)))!;
+    expect(route.transitionDuration, AppMotion.modelPickerOpen);
+    expect(route.reverseTransitionDuration, AppMotion.sheetClose);
     expect(find.text('取消'), findsNothing);
     expect(find.text('确认选择'), findsNothing);
     expect(_confirm, findsNothing);

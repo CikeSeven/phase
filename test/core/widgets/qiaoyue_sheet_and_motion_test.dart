@@ -704,28 +704,34 @@ void main() {
       final tabsElementBefore = tester.element(tabsFinder);
       final thumbFinder = find.descendant(
         of: tabsFinder,
-        matching: find.byType(Positioned),
+        matching: find.byType(AnimatedOpacity),
       );
-      final startLeft = tester.widget<Positioned>(thumbFinder).left!;
-      expect(startLeft, closeTo(0, 0.5));
+      // 滑块使用绘制阶段的位移，检查屏幕上的实际位置，覆盖快速反向的交接帧。
+      double thumbX() => tester.getCenter(thumbFinder).dx;
+      final start = tester.getCenter(find.text('聊天')).dx;
+      final end = tester.getCenter(find.text('项目')).dx;
+      expect(thumbX(), closeTo(start, .5));
 
       await tester.tap(find.text('项目'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(AppMotion.snapDuration ~/ 5);
 
       // 分段控件未销毁重建，滑块正处于中间帧过渡位置。
       expect(identical(tester.element(tabsFinder), tabsElementBefore), isTrue);
-      final midLeft = tester.widget<Positioned>(thumbFinder).left!;
-      expect(midLeft, greaterThan(startLeft + 1));
+      final mid = thumbX();
+      expect(mid, inExclusiveRange(start + (end - start) * .4, end));
+      expect(tester.getCenter(find.text('项目')).dx, end);
 
       // 快速切回聊天再切项目，验证无 ScrollController 冲突。
       await tester.tap(find.text('聊天'));
+      await tester.pump();
+      expect(thumbX(), closeTo(mid, .5));
       await tester.pump(const Duration(milliseconds: 50));
+      expect(thumbX(), lessThan(mid));
       await tester.tap(find.text('项目'));
       await tester.pumpAndSettle();
 
-      final endLeft = tester.widget<Positioned>(thumbFinder).left!;
-      expect(endLeft, greaterThan(midLeft));
+      expect(thumbX(), closeTo(end, .5));
       expect(
         find.byKey(const ValueKey('project-drawer-scroll')),
         findsOneWidget,

@@ -2,61 +2,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_scaffold.dart';
-import '../../core/widgets/qiaoyue_primitives.dart';
-import '../../data/models/media_generation.dart';
-import '../../data/repositories/image_generation_repository.dart';
-import '../../data/repositories/media_generation_repository.dart';
-import '../../data/repositories/video_generation_repository.dart';
-import '../media_generation/media_generation_settings_dialog.dart';
 import '../../core/widgets/icons/icons.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
+import '../../core/widgets/settings_list_motion.dart';
+import '../../data/repositories/image_generation_repository.dart';
+import '../../data/repositories/video_generation_repository.dart';
+import '../media_generation/media_settings_card.dart';
 
 /// 扩展与媒体生成设置页（兼容旧入口并保持巧月分组卡片外观）。
-class ExtensionsPage extends ConsumerStatefulWidget {
+class ExtensionsPage extends ConsumerWidget {
   const ExtensionsPage({super.key});
 
   @override
-  ConsumerState<ExtensionsPage> createState() => _ExtensionsPageState();
-}
-
-class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
-  Future<void> _openMedia(MediaGenerationRepository repository) async {
-    await showAppDialog<void>(
-      context: context,
-      builder: (_) => MediaGenerationSettingsDialog(repository: repository),
-    );
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final imageRepo = ref.watch(imageGenerationRepositoryProvider);
-    final videoRepo = ref.watch(videoGenerationRepositoryProvider);
-    final imageModel = imageRepo.read()?.target.modelId;
-    final videoModel = videoRepo.read()?.target.modelId;
-
+  Widget build(BuildContext context, WidgetRef ref) {
     return AppScaffold(
       title: '扩展',
-      body: ListView(
+      body: settingsListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           const QiaoyueSectionHeader(title: '图像与视频'),
           const SizedBox(height: 8),
-          QiaoyueGroupedCard(
-            children: [
-              QiaoyueSettingsRow(
-                icon: QiaoyueIcons.image,
-                title: MediaGenerationKind.image.label,
-                subtitle: imageModel == null ? '未设置' : '当前：$imageModel',
-                onTap: () => _openMedia(imageRepo),
-              ),
-              QiaoyueSettingsRow(
-                icon: QiaoyueIcons.video,
-                title: MediaGenerationKind.video.label,
-                subtitle: videoModel == null ? '未设置' : '当前：$videoModel',
-                onTap: () => _openMedia(videoRepo),
-              ),
+          MediaSettingsCard(
+            repositories: [
+              ref.watch(imageGenerationRepositoryProvider),
+              ref.watch(videoGenerationRepositoryProvider),
             ],
           ),
           const SizedBox(height: 20),

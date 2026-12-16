@@ -48,7 +48,13 @@ part 'app_router.g.dart';
 GoRouter appRouter(Ref ref) {
   MaterialPage<void> materialPage(GoRouterState state, Widget child) {
     final path = state.matchedLocation;
-    return path == '/settings' || path.startsWith('/settings/')
+    // 助手保留独立的深链路径，但列表和编辑页与设置共用松手返回的转场。
+    final settingsSection =
+        path == '/settings' ||
+        path.startsWith('/settings/') ||
+        path == '/assistants' ||
+        path.startsWith('/assistants/');
+    return settingsSection
         ? SettingsMaterialPage(key: state.pageKey, child: child)
         : MaterialPage(key: state.pageKey, child: child);
   }

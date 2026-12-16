@@ -7,6 +7,7 @@ import '../../core/theme/app_control_style.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_empty_state.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/app_scaffold.dart';
 import '../../core/widgets/app_snack_bar.dart';
@@ -127,7 +128,7 @@ class _WebSearchSettingsViewState
 
     return AppScaffold(
       title: '网页搜索',
-      body: ListView(
+      body: settingsListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
         children: [
           const QiaoyueSectionHeader(title: '默认搜索服务'),

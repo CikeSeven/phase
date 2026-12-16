@@ -7,6 +7,7 @@ import '../../core/error/failure.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_option_sheet.dart';
+import '../../core/widgets/settings_list_motion.dart';
 import '../../core/widgets/app_scaffold.dart';
 import '../../core/widgets/app_sheet.dart';
 import '../../core/widgets/app_snack_bar.dart';
@@ -192,7 +193,7 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
 
     return AppScaffold(
       title: '模型路由',
-      body: ListView(
+      body: settingsListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           const QiaoyueSectionHeader(title: '摘要与标题'),

@@ -31,6 +31,7 @@ import '../../support/fake_secure_storage.dart';
 import 'package:phase/core/widgets/icons/icons.dart';
 
 import '../../support/qiaoyue_icon_finders.dart';
+import 'settings_test_helpers.dart';
 
 void main() {
   testWidgets('设置首页采用巧月六组分组卡片，可进入外观页切换并持久化主题', (tester) async {
@@ -42,9 +43,9 @@ void main() {
     expect(find.text('服务商与模型'), findsOneWidget);
     expect(find.text('执行与权限'), findsOneWidget);
     expect(find.text('默认权限'), findsOneWidget);
-    await _scrollSettingsTo(tester, find.text('长期记忆'));
+    await scrollSettingsTo(tester, find.text('长期记忆'));
     expect(find.text('长期记忆'), findsOneWidget);
-    await _scrollSettingsTo(tester, find.text('关于相月'));
+    await scrollSettingsTo(tester, find.text('关于相月'));
     expect(find.text('外观'), findsOneWidget);
     expect(find.text('跟随系统'), findsOneWidget);
     expect(find.text('1.0.0 预览版'), findsOneWidget);
@@ -201,7 +202,7 @@ void main() {
 
     host.router.pop();
     await tester.pumpAndSettle();
-    await _scrollSettingsTo(tester, find.text('关于相月'));
+    await scrollSettingsTo(tester, find.text('关于相月'));
     expect(find.text('关于相月'), findsOneWidget);
     expect(find.text('1.0.0 预览版'), findsOneWidget);
     expect(find.textContaining('0.1.0'), findsNothing);
@@ -245,20 +246,6 @@ void main() {
 
 Finder _option(ThemeMode mode) =>
     find.byKey(ValueKey('theme-option-${mode.name}'));
-
-Future<void> _scrollSettingsTo(WidgetTester tester, Finder finder) async {
-  await tester.scrollUntilVisible(
-    finder,
-    180,
-    scrollable: find
-        .descendant(
-          of: find.byType(SettingsPage),
-          matching: find.byType(Scrollable),
-        )
-        .first,
-  );
-  await tester.pumpAndSettle();
-}
 
 Future<void> _openThemeDialog(WidgetTester tester) async {
   final context = tester.element(find.byType(SettingsPage));
