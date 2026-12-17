@@ -48,6 +48,18 @@ enum QiaoyueKnotKind {
   /// 重试卡片（12dp 虚线圆结）。
   retryDashed,
 
+  /// 已完成生成式 UI（8dp 实心丝线圆角方结，r=2）。
+  uiDone,
+
+  /// 构建中生成式 UI（10dp 实心茜色圆角方结 + 呼吸晕，r=2）。
+  uiStreaming,
+
+  /// 界面内工具动作待确认（14dp 茜色粗环 + 呼吸晕）。
+  uiConfirming,
+
+  /// 已被新版取代的旧版 UI（8dp 空心丝线圆角方结，r=2）。
+  uiSuperseded,
+
   /// 轮次结尾操作栏（8dp 实心丝线圆）。
   endDone,
 }
@@ -251,6 +263,54 @@ class _KnotVisual {
           dashedOpacity: 1,
           visible: true,
         ),
+        QiaoyueKnotKind.uiDone => _KnotVisual(
+          size: 8,
+          radius: 2,
+          angle: 0,
+          fill: qy.thread,
+          stroke: Colors.transparent,
+          strokeWidth: 0,
+          haloStrength: 0,
+          crossOpacity: 0,
+          dashedOpacity: 0,
+          visible: true,
+        ),
+        QiaoyueKnotKind.uiStreaming => _KnotVisual(
+          size: 10,
+          radius: 2,
+          angle: 0,
+          fill: qy.accent,
+          stroke: Colors.transparent,
+          strokeWidth: 0,
+          haloStrength: 1,
+          crossOpacity: 0,
+          dashedOpacity: 0,
+          visible: true,
+        ),
+        QiaoyueKnotKind.uiConfirming => _KnotVisual(
+          size: 14,
+          radius: 7,
+          angle: 0,
+          fill: qy.bg,
+          stroke: qy.accent,
+          strokeWidth: 3,
+          haloStrength: 1,
+          crossOpacity: 0,
+          dashedOpacity: 0,
+          visible: true,
+        ),
+        QiaoyueKnotKind.uiSuperseded => _KnotVisual(
+          size: 8,
+          radius: 2,
+          angle: 0,
+          fill: qy.bg,
+          stroke: qy.thread,
+          strokeWidth: 2,
+          haloStrength: 0,
+          crossOpacity: 0,
+          dashedOpacity: 0,
+          visible: true,
+        ),
       };
 
   static _KnotVisual lerp(
@@ -346,7 +406,9 @@ class QiaoyueThreadRow extends StatefulWidget {
   bool get _breathes =>
       knot == QiaoyueKnotKind.thinkingLive ||
       knot == QiaoyueKnotKind.toolRunning ||
-      knot == QiaoyueKnotKind.toolConfirming;
+      knot == QiaoyueKnotKind.toolConfirming ||
+      knot == QiaoyueKnotKind.uiStreaming ||
+      knot == QiaoyueKnotKind.uiConfirming;
 
   double get _effectiveKnotY => stacked ? knotY - 4 : knotY;
 

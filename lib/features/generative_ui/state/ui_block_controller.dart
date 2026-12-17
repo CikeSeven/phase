@@ -1,0 +1,993 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../../data/models/message_part.dart';
+import '../../../data/models/tool_call_record.dart';
+import '../../../data/repositories/generated_ui_repository.dart';
+import '../engine/ui_expression_engine.dart';
+import '../engine/ui_tool_data_resolver.dart';
+import '../engine/ui_version_migrator.dart';
+import '../models/ui_action.dart';
+import '../models/ui_document.dart';
+import '../models/ui_node.dart';
+import '../models/ui_state_record.dart';
+
+/// 界面内组件上报的字段校验规则（与 `<state>` 声明合并生效）。
+class UiFieldValidationRule {
+  const UiFieldValidationRule({
+    required this.name,
+    this.label,
+    this.requiredField = false,
+    this.pattern,
+    this.validationMessage,
+    this.minLength,
+    this.maxLength,
+  });
+
+  final String name;
+  final String? label;
+  final bool requiredField;
+  final String? pattern;
+  final String? validationMessage;
+  final int? minLength;
+  final int? maxLength;
+}
+
+/// 界面内受控工具调用请求。
+class UiToolInvocationRequest {
+  const UiToolInvocationRequest({
+    required this.conversationId,
+    required this.branchScopeKey,
+    required this.messageId,
+    required this.blockId,
+    required this.uiId,
+    required this.uiTitle,
+    required this.revision,
+    required this.actionId,
+    required this.attempt,
+    required this.idempotencyKey,
+    required this.toolName,
+    required this.arguments,
+  });
+
+  final String conversationId;
+  final String branchScopeKey;
+  final String messageId;
+  final String blockId;
+  final String uiId;
+  final String uiTitle;
+  final int revision;
+  final String actionId;
+  final int attempt;
+  final String idempotencyKey;
+  final String toolName;
+  final Map<String, Object?> arguments;
+}
+
+/// 界面内受控工具调用结算结果。
+class UiToolInvocationResult {
+  const UiToolInvocationResult({
+    required this.phase,
+    this.summary = '',
+    this.resultText,
+    this.errorMessage,
+    this.items = const [],
+    this.toolCallId,
+  });
+
+  final UiToolActionPhase phase;
+  final String summary;
+  final String? resultText;
+  final String? errorMessage;
+  final List<UiToolItemState> items;
+  final String? toolCallId;
+}
+
+/// 宿主注入的工具调用执行器回调（经由统一 ToolExecutor 与 ToolConfirmationHost）。
+typedef UiToolExecutionCallback = Future<UiToolInvocationResult> Function(
+  UiToolInvocationRequest request, {
+  required void Function(
+    UiToolActionPhase phase, {
+    String? summary,
+    List<UiToolItemState>? items,
+  })
+  onProgress,
+  required void Function(VoidCallback cancel) registerCancel,
+});
+
+/// 单个生成式 UI 块的运行时状态与动作控制器。
+///
+/// 职责边界：
+/// - 输入：解析并校验后的 [UiDocument]、持久化状态快照、当前分支工具记录与宿主回调
+/// - 输出：字段值、派生计算、校验错误、表格/标签局部态、受控工具动作阶段
+/// - 副作用：160ms 节流持久化状态到仓储、管理局部播放与确认倒计时定时器
+class UiBlockController extends ChangeNotifier {
+  UiBlockController({
+    required UiDocument doc,
+    required this.conversationId,
+    required this.messageId,
+    required this.branchScopeKey,
+    required this.blockId,
+    GeneratedUiStateRecord? initialRecord,
+    UiDocument? replacesDoc,
+    String? replacesBlockId,
+    Map<String, Object?>? replacesState,
+    Map<String, ToolCallRecord> branchToolCalls = const {},
+    this.onPersist,
+    UiExpressionEngine? exprEngine,
+  }) : _doc = doc,
+       _expr = exprEngine ?? UiExpressionEngine() {
+    _values = Map<String, Object?>.of(doc.initialStateMap());
+    if (initialRecord != null) {
+      _values.addAll(initialRecord.values);
+      _submitted = initialRecord.submitted;
+      _submittedValues = initialRecord.submittedValues == null
+          ? null
+          : Map<String, Object?>.of(initialRecord.submittedValues!);
+      _actionStates = {
+        for (final e in initialRecord.actionStates.entries)
+          e.key: e.value.settleForRestart(),
+      };
+      _dataSnapshots = Map<String, UiDataSnapshot>.of(
+        initialRecord.dataSnapshots,
+      );
+      _migratedFromBlockId = initialRecord.migratedFromBlockId;
+      _migrationSummary = initialRecord.migrationSummary;
+    } else if (replacesDoc != null && replacesState != null) {
+      final migrated = UiVersionMigrator.migrate(
+        previousDoc: replacesDoc,
+        previousState: replacesState,
+        nextDoc: doc,
+      );
+      _values = Map<String, Object?>.of(migrated.state);
+      _migratedFromBlockId = replacesBlockId;
+      _migrationSummary = migrated.summary;
+      _needsInitialPersist = true;
+    }
+
+    if (doc.dataSources.isNotEmpty) {
+      final resolved = UiToolDataResolver.resolveAll(
+        doc: doc,
+        branchToolCalls: branchToolCalls,
+        existingSnapshots: _dataSnapshots,
+      );
+      if (resolved.isNotEmpty) {
+        _dataSnapshots = resolved;
+        if (initialRecord == null || initialRecord.dataSnapshots.isEmpty) {
+          _needsInitialPersist = true;
+        }
+      }
+    }
+
+    _recomputeDerived();
+    if (_needsInitialPersist) {
+      scheduleMicrotask(() {
+        if (!_disposed) _persistNow();
+      });
+    }
+  }
+
+  final String conversationId;
+  final String messageId;
+  final String branchScopeKey;
+  final String blockId;
+  final Future<void> Function(GeneratedUiStateRecord record)? onPersist;
+  final UiExpressionEngine _expr;
+
+  UiDocument _doc;
+  late Map<String, Object?> _values;
+  Map<String, Object?> _computed = const {};
+  final Map<String, String> _fieldErrors = {};
+  final Map<String, UiFieldValidationRule> _registeredRules = {};
+
+  bool _submitted = false;
+  Map<String, Object?>? _submittedValues;
+  Map<String, UiToolActionState> _actionStates = {};
+  Map<String, UiDataSnapshot> _dataSnapshots = {};
+  String? _migratedFromBlockId;
+  UiMigrationSummary? _migrationSummary;
+  bool _modifiedAfterMigration = false;
+  bool _needsInitialPersist = false;
+  bool _disposed = false;
+  bool _dirtyPending = false;
+
+  // 局部非持久化视图态（Tab、手风琴、表格筛选/排序/分页、Canvas 交互激活）
+  final Map<String, int> _tabIndices = {};
+  final Map<String, bool> _accordionOpen = {};
+  final Map<String, String> _tableFilters = {};
+  final Map<String, String?> _tableSortCol = {};
+  final Map<String, bool> _tableSortAsc = {};
+  final Map<String, int> _tablePages = {};
+  final Set<String> _engagedCanvases = {};
+
+  // 局部播放定时器（场景 ⑦ 单位圆动画等）
+  Timer? _playTimer;
+  String? _playingField;
+  Timer? _persistTimer;
+  final Map<String, Timer> _countdownTimers = {};
+  final Map<String, VoidCallback> _cancelCallbacks = {};
+
+  UiDocument get doc => _doc;
+  Map<String, Object?> get values => Map.unmodifiable(_values);
+  Map<String, Object?> get computed => Map.unmodifiable(_computed);
+  Map<String, String> get fieldErrors => Map.unmodifiable(_fieldErrors);
+  bool get submitted => _submitted;
+  Map<String, Object?>? get submittedValues =>
+      _submittedValues == null ? null : Map.unmodifiable(_submittedValues!);
+  Map<String, UiToolActionState> get actionStates =>
+      Map.unmodifiable(_actionStates);
+  Map<String, UiDataSnapshot> get dataSnapshots =>
+      Map.unmodifiable(_dataSnapshots);
+  UiMigrationSummary? get migrationSummary => _migrationSummary;
+  bool get modifiedAfterMigration => _modifiedAfterMigration;
+  bool get isPlaying => _playTimer != null && _playTimer!.isActive;
+  String? get playingField => _playingField;
+
+  bool get hasAnyConfirmingAction => _actionStates.values.any(
+    (a) => a.phase == UiToolActionPhase.awaitingConfirmation,
+  );
+
+  bool get hasAnyRunningAction =>
+      _actionStates.values.any((a) => a.phase == UiToolActionPhase.running);
+
+  /// 当前被用户调整过的状态字段名集合。
+  Set<String> get adjustedFieldNames {
+    final result = <String>{};
+    for (final decl in _doc.states) {
+      final cur = _values[decl.name];
+      if (!_valuesEqual(cur, decl.initial)) {
+        result.add(decl.name);
+      }
+    }
+    return result;
+  }
+
+  int get adjustedCount => adjustedFieldNames.length;
+
+  /// 流式构建阶段增量更新 AST：补入新声明的默认字段，不覆盖用户已改值。
+  void updateDocument(
+    UiDocument nextDoc, {
+    Map<String, ToolCallRecord> branchToolCalls = const {},
+  }) {
+    _doc = nextDoc;
+    for (final decl in nextDoc.states) {
+      _values.putIfAbsent(decl.name, () => decl.initial);
+    }
+    if (nextDoc.dataSources.isNotEmpty) {
+      _dataSnapshots = UiToolDataResolver.resolveAll(
+        doc: nextDoc,
+        branchToolCalls: branchToolCalls,
+        existingSnapshots: _dataSnapshots,
+      );
+    }
+    _recomputeDerived();
+    notifyListeners();
+  }
+
+  /// 从外部仓储变更同步（例如跨区域同步），正在本地拖动防抖时不覆盖。
+  void syncExternalRecord(GeneratedUiStateRecord record) {
+    if (_dirtyPending) return;
+    var changed = false;
+    if (record.submitted != _submitted) {
+      _submitted = record.submitted;
+      _submittedValues = record.submittedValues == null
+          ? null
+          : Map<String, Object?>.of(record.submittedValues!);
+      changed = true;
+    }
+    for (final entry in record.values.entries) {
+      if (!_valuesEqual(_values[entry.key], entry.value)) {
+        _values[entry.key] = entry.value;
+        changed = true;
+      }
+    }
+    if (changed) {
+      _recomputeDerived();
+      notifyListeners();
+    }
+  }
+
+  /// 构造求值作用域：状态值 + 派生计算 + 只读数据快照 + 局部循环变量。
+  Map<String, Object?> buildScope([Map<String, Object?> extra = const {}]) => {
+    ..._values,
+    ..._computed,
+    for (final e in _dataSnapshots.entries) e.key: e.value.data,
+    ...extra,
+  };
+
+  /// 安全求值节点属性；出错时抛 [UiExprException] 供调用方做子树错误隔离。
+  Object? evalAttr(UiAttrValue? attr, {Map<String, Object?> extra = const {}}) {
+    if (attr == null) return null;
+    switch (attr) {
+      case UiLiteralValue(:final value):
+        return value;
+      case UiExprValue(:final expr):
+        return _expr.evaluate(expr, buildScope(extra));
+      case UiTemplateValue(:final parts):
+        final scope = buildScope(extra);
+        final buf = StringBuffer();
+        for (final part in parts) {
+          switch (part) {
+            case UiTemplateText(:final text):
+              buf.write(text);
+            case UiTemplateExpr(:final expr):
+              final val = _expr.evaluate(expr, scope);
+              buf.write(formatValue(val));
+          }
+        }
+        return buf.toString();
+    }
+  }
+
+  String evalString(
+    UiAttrValue? attr, {
+    String fallback = '',
+    Map<String, Object?> extra = const {},
+  }) {
+    final val = evalAttr(attr, extra: extra);
+    if (val == null) return fallback;
+    return formatValue(val);
+  }
+
+  double? evalNum(UiAttrValue? attr, {Map<String, Object?> extra = const {}}) {
+    final val = evalAttr(attr, extra: extra);
+    if (val is num) return val.toDouble();
+    if (val is String) return double.tryParse(val.trim());
+    return null;
+  }
+
+  bool evalBool(
+    UiAttrValue? attr, {
+    bool fallback = false,
+    Map<String, Object?> extra = const {},
+  }) {
+    final val = evalAttr(attr, extra: extra);
+    if (val == null) return fallback;
+    if (val is bool) return val;
+    if (val is num) return val != 0 && val.isFinite;
+    if (val is String) {
+      final low = val.trim().toLowerCase();
+      if (low == 'true' || low == '1') return true;
+      if (low == 'false' || low == '0' || low.isEmpty) return false;
+      return true;
+    }
+    if (val is List) return val.isNotEmpty;
+    if (val is Map) return val.isNotEmpty;
+    return fallback;
+  }
+
+  /// 更新单个局部状态字段并节流落库。
+  void setField(
+    String name,
+    Object? value, {
+    bool clampNumeric = true,
+    bool persist = true,
+  }) {
+    if (_submitted) return;
+    final decl = _doc.stateByName(name);
+    var next = value;
+    if (clampNumeric && decl != null && decl.type == UiStateType.number) {
+      final numVal = value is num
+          ? value.toDouble()
+          : double.tryParse(value?.toString().trim() ?? '');
+      if (numVal != null && numVal.isFinite) {
+        var clamped = numVal;
+        if (decl.min != null && clamped < decl.min!) clamped = decl.min!;
+        if (decl.max != null && clamped > decl.max!) clamped = decl.max!;
+        if (decl.step != null && decl.step! > 0) {
+          final base = decl.min ?? 0.0;
+          final steps = ((clamped - base) / decl.step!).round();
+          clamped = base + steps * decl.step!;
+          // 规避 IEEE 754 浮点尾数漂移（如 3.2000000000000002）
+          clamped = double.parse(clamped.toStringAsPrecision(10));
+          if (decl.min != null && clamped < decl.min!) clamped = decl.min!;
+          if (decl.max != null && clamped > decl.max!) clamped = decl.max!;
+        }
+        next = clamped;
+      }
+    }
+
+    if (_valuesEqual(_values[name], next)) return;
+    _values[name] = next;
+    _fieldErrors.remove(name);
+    if (_migrationSummary != null) {
+      _modifiedAfterMigration = true;
+    }
+    _recomputeDerived();
+    notifyListeners();
+    if (persist) _schedulePersist();
+  }
+
+  /// 恢复所有局部字段到当前版本默认值。
+  void resetToInitial() {
+    if (_submitted) return;
+    pausePlayback();
+    _values = Map<String, Object?>.of(_doc.initialStateMap());
+    _fieldErrors.clear();
+    _modifiedAfterMigration = false;
+    _recomputeDerived();
+    notifyListeners();
+    _persistNow();
+  }
+
+  /// 注册表单字段的额外校验规则（由输入框组件在构建时同步）。
+  void registerValidationRule(UiFieldValidationRule rule) {
+    _registeredRules[rule.name] = rule;
+  }
+
+  /// 校验所有必填与格式约束；返回是否通过。
+  bool validateForSubmit() {
+    _fieldErrors.clear();
+    final checked = <String>{};
+
+    for (final decl in _doc.states) {
+      checked.add(decl.name);
+      final extra = _registeredRules[decl.name];
+      final err = _validateSingleField(
+        value: _values[decl.name],
+        requiredField: decl.requiredField || (extra?.requiredField ?? false),
+        pattern: extra?.pattern ?? decl.pattern,
+        validationMessage: extra?.validationMessage ?? decl.validationMessage,
+        minLength: extra?.minLength,
+        maxLength: extra?.maxLength,
+      );
+      if (err != null) _fieldErrors[decl.name] = err;
+    }
+
+    for (final entry in _registeredRules.entries) {
+      if (checked.contains(entry.key)) continue;
+      final rule = entry.value;
+      final err = _validateSingleField(
+        value: _values[rule.name],
+        requiredField: rule.requiredField,
+        pattern: rule.pattern,
+        validationMessage: rule.validationMessage,
+        minLength: rule.minLength,
+        maxLength: rule.maxLength,
+      );
+      if (err != null) _fieldErrors[rule.name] = err;
+    }
+
+    notifyListeners();
+    return _fieldErrors.isEmpty;
+  }
+
+  /// 提交表单并冻结为只读键值回执，返回可供 [UiEventPart] 使用的结构化字段列表。
+  List<UiEventField> markSubmitted() {
+    pausePlayback();
+    _submitted = true;
+    _submittedValues = Map<String, Object?>.of(_values);
+    _fieldErrors.clear();
+    notifyListeners();
+    _persistNow();
+    return buildSubmittedFields();
+  }
+
+  /// 组装当前表单字段的结构化键值列表（供冻结视图与用户消息回显）。
+  List<UiEventField> buildSubmittedFields() {
+    final source = _submittedValues ?? _values;
+    final fields = <UiEventField>[];
+    for (final decl in _doc.states) {
+      final raw = source[decl.name];
+      if (raw == null) continue;
+      final text = _formatWithUnit(raw, decl.unit);
+      if (text.isEmpty) continue;
+      final rule = _registeredRules[decl.name];
+      final label = decl.perceive ?? rule?.label ?? decl.name;
+      fields.add(UiEventField(label: label, value: text));
+    }
+    return fields;
+  }
+
+  /// 刷新绑定工具数据快照（如点按「刷新数据」）。
+  void refreshDataSources(Map<String, ToolCallRecord> branchToolCalls) {
+    if (_doc.dataSources.isEmpty) return;
+    _dataSnapshots = UiToolDataResolver.resolveAll(
+      doc: _doc,
+      branchToolCalls: branchToolCalls,
+    );
+    _recomputeDerived();
+    notifyListeners();
+    _persistNow();
+  }
+
+  // ── 局部播放（Canvas 动画 / 单位圆等）──
+
+  void togglePlay({
+    required String stateName,
+    double step = 2,
+    double? min,
+    double? max,
+    int intervalMs = 33,
+    bool disableAnimations = false,
+  }) {
+    if (isPlaying && _playingField == stateName) {
+      pausePlayback();
+      return;
+    }
+    if (disableAnimations) {
+      // 降低动效模式不启动持续轮询动画，改为单步推进
+      stepField(stateName, delta: step * 5, min: min, max: max);
+      return;
+    }
+    pausePlayback();
+    final decl = _doc.stateByName(stateName);
+    final lo = min ?? decl?.min ?? 0;
+    final hi = max ?? decl?.max ?? 360;
+    _playingField = stateName;
+    _playTimer = Timer.periodic(
+      Duration(milliseconds: intervalMs.clamp(16, 1000)),
+      (_) {
+        if (_disposed) {
+          pausePlayback();
+          return;
+        }
+        final cur = (_values[stateName] as num?)?.toDouble() ?? lo;
+        var next = cur + step;
+        if (next > hi) next = lo + (next - hi);
+        if (next < lo) next = hi - (lo - next);
+        setField(stateName, next, clampNumeric: false, persist: false);
+      },
+    );
+    notifyListeners();
+  }
+
+  void pausePlayback() {
+    if (_playTimer != null) {
+      _playTimer!.cancel();
+      _playTimer = null;
+      _playingField = null;
+      if (!_disposed) {
+        notifyListeners();
+        _schedulePersist();
+      }
+    }
+  }
+
+  void stepField(
+    String stateName, {
+    required double delta,
+    double? min,
+    double? max,
+  }) {
+    final decl = _doc.stateByName(stateName);
+    final lo = min ?? decl?.min ?? 0;
+    final hi = max ?? decl?.max ?? 360;
+    final cur = (_values[stateName] as num?)?.toDouble() ?? lo;
+    var next = cur + delta;
+    if (next > hi) next = lo + (next - hi);
+    if (next < lo) next = hi - (lo - next);
+    setField(stateName, next, clampNumeric: false);
+  }
+
+  // ── 界面内受控工具调用生命周期（严格对齐规范 07）──
+
+  UiToolActionState actionStateOf(String actionId, String toolName) =>
+      _actionStates[actionId] ??
+      UiToolActionState(actionId: actionId, toolName: toolName);
+
+  /// 触发一次受控工具调用（同动作在等待确认/执行中禁止重复提交）。
+  Future<void> triggerToolAction({
+    required String actionId,
+    required String toolName,
+    required Map<String, Object?> arguments,
+    required UiToolExecutionCallback executor,
+    List<UiToolItemState> initialItems = const [],
+    bool requiresConfirmation = true,
+  }) async {
+    final prev = actionStateOf(actionId, toolName);
+    if (prev.isBusy) return;
+
+    final nextAttempt = prev.attempt + 1;
+    final idempotencyKey =
+        '$conversationId:$branchScopeKey:$blockId:$actionId:r${_doc.revision}:a$nextAttempt';
+    final expectedRevision = _doc.revision;
+    final expectedBranch = branchScopeKey;
+
+    var state = UiToolActionState(
+      actionId: actionId,
+      toolName: toolName,
+      attempt: nextAttempt,
+      idempotencyKey: idempotencyKey,
+      phase: requiresConfirmation
+          ? UiToolActionPhase.awaitingConfirmation
+          : UiToolActionPhase.running,
+      confirmationLeftSeconds: requiresConfirmation ? 60 : null,
+      summary: requiresConfirmation ? '待确认' : '执行中',
+      items: initialItems,
+      updatedAt: DateTime.now(),
+    );
+    _actionStates[actionId] = state;
+    notifyListeners();
+    _persistNow();
+
+    if (requiresConfirmation) {
+      _startConfirmationCountdown(actionId, nextAttempt);
+    }
+
+    final request = UiToolInvocationRequest(
+      conversationId: conversationId,
+      branchScopeKey: branchScopeKey,
+      messageId: messageId,
+      blockId: blockId,
+      uiId: _doc.id,
+      uiTitle: _doc.title?.trim().isNotEmpty == true
+          ? _doc.title!.trim()
+          : _doc.id,
+      revision: _doc.revision,
+      actionId: actionId,
+      attempt: nextAttempt,
+      idempotencyKey: idempotencyKey,
+      toolName: toolName,
+      arguments: arguments,
+    );
+
+    try {
+      final result = await executor(
+        request,
+        onProgress: (phase, {summary, items}) {
+          if (!_isAttemptValid(
+            actionId: actionId,
+            attempt: nextAttempt,
+            expectedRevision: expectedRevision,
+            expectedBranch: expectedBranch,
+          )) {
+            return;
+          }
+          if (phase != UiToolActionPhase.awaitingConfirmation) {
+            _stopConfirmationCountdown(actionId);
+          }
+          final cur = _actionStates[actionId]!;
+          _actionStates[actionId] = cur.copyWith(
+            phase: phase,
+            clearCountdown: phase != UiToolActionPhase.awaitingConfirmation,
+            summary: summary ?? cur.summary,
+            items: items ?? cur.items,
+            updatedAt: DateTime.now(),
+          );
+          notifyListeners();
+        },
+        registerCancel: (cancel) {
+          _cancelCallbacks[actionId] = cancel;
+        },
+      );
+
+      _stopConfirmationCountdown(actionId);
+      _cancelCallbacks.remove(actionId);
+      if (!_isAttemptValid(
+        actionId: actionId,
+        attempt: nextAttempt,
+        expectedRevision: expectedRevision,
+        expectedBranch: expectedBranch,
+      )) {
+        return;
+      }
+
+      final cur = _actionStates[actionId]!;
+      _actionStates[actionId] = cur.copyWith(
+        phase: result.phase,
+        clearCountdown: true,
+        summary: result.summary,
+        resultText: result.resultText,
+        errorMessage: result.errorMessage,
+        clearError: result.errorMessage == null,
+        items: result.items.isNotEmpty ? result.items : cur.items,
+        updatedAt: DateTime.now(),
+      );
+      notifyListeners();
+      _persistNow();
+    } on Exception catch (e) {
+      _stopConfirmationCountdown(actionId);
+      _cancelCallbacks.remove(actionId);
+      if (!_isAttemptValid(
+        actionId: actionId,
+        attempt: nextAttempt,
+        expectedRevision: expectedRevision,
+        expectedBranch: expectedBranch,
+      )) {
+        return;
+      }
+      final cur = _actionStates[actionId]!;
+      _actionStates[actionId] = cur.copyWith(
+        phase: UiToolActionPhase.failed,
+        clearCountdown: true,
+        summary: '执行失败',
+        errorMessage: e.toString(),
+        updatedAt: DateTime.now(),
+      );
+      notifyListeners();
+      _persistNow();
+    }
+  }
+
+  /// 取消当前待确认或执行中的界面内工具动作。
+  void cancelToolAction(String actionId) {
+    final cur = _actionStates[actionId];
+    if (cur == null || !cur.isBusy) return;
+    _stopConfirmationCountdown(actionId);
+    final cancel = _cancelCallbacks.remove(actionId);
+    cancel?.call();
+    _actionStates[actionId] = cur.copyWith(
+      phase: UiToolActionPhase.cancelled,
+      clearCountdown: true,
+      summary: '已取消',
+      items: [
+        for (final item in cur.items)
+          if (item.outcome == UiToolItemOutcome.running ||
+              item.outcome == UiToolItemOutcome.queued)
+            item.copyWith(outcome: UiToolItemOutcome.cancelled, note: '已取消')
+          else
+            item,
+      ],
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    _persistNow();
+  }
+
+  /// 标记该工具结果已通过「让相月看看」同步给模型，持久化防止重复发送。
+  void markToolActionContinued(String actionId) {
+    final cur = _actionStates[actionId];
+    if (cur == null || cur.continued) return;
+    _actionStates[actionId] = cur.copyWith(
+      continued: true,
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+    _persistNow();
+  }
+
+  // ── 局部复合控件状态 ──
+
+  int tabIndexOf(String key, {int fallback = 0}) =>
+      _tabIndices[key] ?? fallback;
+
+  void setTabIndex(String key, int index) {
+    if (_tabIndices[key] == index) return;
+    _tabIndices[key] = index;
+    notifyListeners();
+  }
+
+  bool accordionOpenOf(String key, {bool fallback = false}) =>
+      _accordionOpen[key] ?? fallback;
+
+  void toggleAccordion(String key, {bool fallback = false}) {
+    _accordionOpen[key] = !accordionOpenOf(key, fallback: fallback);
+    notifyListeners();
+  }
+
+  String tableFilterOf(String key) => _tableFilters[key] ?? '';
+  void setTableFilter(String key, String value) {
+    _tableFilters[key] = value;
+    _tablePages[key] = 0;
+    notifyListeners();
+  }
+
+  String? tableSortColOf(String key) => _tableSortCol[key];
+  bool tableSortAscOf(String key) => _tableSortAsc[key] ?? true;
+  void toggleTableSort(String key, String column) {
+    if (_tableSortCol[key] == column) {
+      _tableSortAsc[key] = !(_tableSortAsc[key] ?? true);
+    } else {
+      _tableSortCol[key] = column;
+      _tableSortAsc[key] = true;
+    }
+    notifyListeners();
+  }
+
+  int tablePageOf(String key) => _tablePages[key] ?? 0;
+  void setTablePage(String key, int page) {
+    _tablePages[key] = page;
+    notifyListeners();
+  }
+
+  bool isCanvasEngaged(String key) => _engagedCanvases.contains(key);
+  void setCanvasEngaged(String key, bool engaged) {
+    final changed = engaged
+        ? _engagedCanvases.add(key)
+        : _engagedCanvases.remove(key);
+    if (changed) notifyListeners();
+  }
+
+  // ── 内部工具方法 ──
+
+  bool _isAttemptValid({
+    required String actionId,
+    required int attempt,
+    required int expectedRevision,
+    required String expectedBranch,
+  }) {
+    if (_disposed) return false;
+    if (_doc.revision != expectedRevision) return false;
+    if (branchScopeKey != expectedBranch) return false;
+    return _actionStates[actionId]?.attempt == attempt;
+  }
+
+  void _startConfirmationCountdown(String actionId, int attempt) {
+    _stopConfirmationCountdown(actionId);
+    _countdownTimers[actionId] = Timer.periodic(const Duration(seconds: 1), (
+      timer,
+    ) {
+      if (_disposed) {
+        timer.cancel();
+        return;
+      }
+      final cur = _actionStates[actionId];
+      if (cur == null ||
+          cur.attempt != attempt ||
+          cur.phase != UiToolActionPhase.awaitingConfirmation) {
+        timer.cancel();
+        return;
+      }
+      final left = (cur.confirmationLeftSeconds ?? 1) - 1;
+      if (left <= 0) {
+        timer.cancel();
+        _actionStates[actionId] = cur.copyWith(
+          phase: UiToolActionPhase.timedOut,
+          clearCountdown: true,
+          summary: '确认超时',
+          updatedAt: DateTime.now(),
+        );
+        notifyListeners();
+        _persistNow();
+      } else {
+        _actionStates[actionId] = cur.copyWith(confirmationLeftSeconds: left);
+        notifyListeners();
+      }
+    });
+  }
+
+  void _stopConfirmationCountdown(String actionId) {
+    _countdownTimers.remove(actionId)?.cancel();
+  }
+
+  void _recomputeDerived() {
+    if (_doc.computeds.isEmpty) {
+      _computed = const {};
+      return;
+    }
+    final next = <String, Object?>{};
+    final scope = <String, Object?>{
+      ..._values,
+      for (final e in _dataSnapshots.entries) e.key: e.value.data,
+    };
+    for (final comp in _doc.computeds) {
+      try {
+        final val = _expr.evaluate(comp.expr, scope);
+        next[comp.name] = val;
+        scope[comp.name] = val;
+      } on UiExprException {
+        next[comp.name] = null;
+      }
+    }
+    _computed = next;
+  }
+
+  void _schedulePersist() {
+    _dirtyPending = true;
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 160), () {
+      _dirtyPending = false;
+      if (!_disposed) _persistNow();
+    });
+  }
+
+  void _persistNow() {
+    _persistTimer?.cancel();
+    _dirtyPending = false;
+    final persist = onPersist;
+    if (persist == null) return;
+    final record = GeneratedUiStateRecord(
+      id: GeneratedUiRepository.recordId(
+        conversationId: conversationId,
+        branchScopeKey: branchScopeKey,
+        blockId: blockId,
+      ),
+      conversationId: conversationId,
+      messageId: messageId,
+      branchScopeKey: branchScopeKey,
+      uiId: _doc.id,
+      blockId: blockId,
+      revision: _doc.revision,
+      values: Map<String, Object?>.of(_values),
+      submitted: _submitted,
+      submittedValues: _submittedValues == null
+          ? null
+          : Map<String, Object?>.of(_submittedValues!),
+      actionStates: Map<String, UiToolActionState>.of(_actionStates),
+      dataSnapshots: Map<String, UiDataSnapshot>.of(_dataSnapshots),
+      migratedFromBlockId: _migratedFromBlockId,
+      migrationSummary: _migrationSummary,
+      updatedAt: DateTime.now(),
+    );
+    unawaited(persist(record));
+  }
+
+  static String? _validateSingleField({
+    required Object? value,
+    required bool requiredField,
+    String? pattern,
+    String? validationMessage,
+    int? minLength,
+    int? maxLength,
+  }) {
+    final isEmpty =
+        value == null ||
+        (value is String && value.trim().isEmpty) ||
+        (value is List && value.isEmpty);
+    if (requiredField && isEmpty) {
+      return validationMessage ?? '必填项';
+    }
+    if (isEmpty) return null;
+    final text = value.toString().trim();
+    if (minLength != null && text.length < minLength) {
+      return validationMessage ?? '至少 $minLength 个字符';
+    }
+    if (maxLength != null && text.length > maxLength) {
+      return validationMessage ?? '不超过 $maxLength 个字符';
+    }
+    if (pattern != null && pattern.isNotEmpty) {
+      try {
+        if (!RegExp(pattern).hasMatch(text)) {
+          return validationMessage ?? '格式不符';
+        }
+      } on FormatException {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  static String formatValue(Object? value) {
+    if (value == null) return '';
+    if (value is bool) return value ? '是' : '否';
+    if (value is num) {
+      if (!value.isFinite) return '—';
+      if (value is int) return value.toString();
+      if (value == value.truncateToDouble() && value.abs() < 1e12) {
+        return value.truncate().toString();
+      }
+      return value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    }
+    if (value is List) return value.map(formatValue).join('、');
+    return value.toString();
+  }
+
+  static String _formatWithUnit(Object? value, String? unit) {
+    final base = formatValue(value);
+    if (unit == null || unit.isEmpty || base.isEmpty) return base;
+    if (base.endsWith(unit)) return base;
+    final sep = unit == '%' || unit == '°' ? '' : ' ';
+    return '$base$sep$unit';
+  }
+
+  static bool _valuesEqual(Object? a, Object? b) {
+    if (a == b) return true;
+    if (a is num && b is num) return (a - b).abs() < 1e-9;
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_valuesEqual(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a?.toString() == b?.toString();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _playTimer?.cancel();
+    for (final t in _countdownTimers.values) {
+      t.cancel();
+    }
+    _countdownTimers.clear();
+    if (_dirtyPending) {
+      _persistNow();
+    } else {
+      _persistTimer?.cancel();
+    }
+    super.dispose();
+  }
+}

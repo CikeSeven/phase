@@ -43,6 +43,7 @@ import '../../execution/channel_driver.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/platform_tools.dart';
+import '../../generative_ui/engine/ui_prompt_spec.dart';
 import '../../execution/shizuku_display_tool.dart';
 import '../../execution/task_activity.dart';
 import '../../execution/visual_tools.dart';
@@ -277,10 +278,12 @@ class ChatToolRuntimeFactory {
     required String? assistantId,
     required MemoryScope scope,
     required String inputMessageId,
+    bool generativeUiEnabled = true,
     RequestMcpSecrets? requestMcpSecrets,
     void Function()? onExtensionsMutated,
   }) => [
     ReadHistoryTool(conversations, calls),
+    if (generativeUiEnabled) const ReadUiSpecTool(),
     if (_includeExtensionManagement) ...[
       ManageSkillTool(
         loadRepository: loadSkills,
@@ -422,6 +425,7 @@ class ChatToolRuntimeFactory {
     required List<SkillSnapshot> skillSnapshots,
     required WorkspaceSnapshot? workspace,
     required List<CommandChannelSnapshot> channels,
+    bool generativeUiEnabled = true,
   }) async {
     final webSettings = supportsTools ? web?.read() : null;
     final generationTools = supportsTools
@@ -502,6 +506,7 @@ class ChatToolRuntimeFactory {
           assistantId: assistantId,
           scope: memoryScope,
           inputMessageId: inputMessageId,
+          generativeUiEnabled: generativeUiEnabled,
         ),
       if (supportsTools) ..._channelTools(channels, workspace: workspace),
       ...generationTools,
@@ -724,6 +729,7 @@ class ChatToolRuntimeFactory {
           assistantId: run.assistantId,
           scope: config.memoryScope,
           inputMessageId: run.inputMessageId,
+          generativeUiEnabled: config.generativeUiEnabled,
           requestMcpSecrets: requestMcpSecrets,
           onExtensionsMutated: markDirty,
         ),

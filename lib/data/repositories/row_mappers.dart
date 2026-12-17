@@ -77,6 +77,7 @@ Assistant assistantFromRow(AssistantRow row) => Assistant(
   mcpServerIds: _decodeStringList(row.mcpServerIdsJson).toSet(),
   memoryScope: MemoryScope.values.byName(row.memoryScope),
   skillIds: (jsonDecode(row.skillIdsJson) as List).cast<String>().toSet(),
+  generativeUiEnabled: row.generativeUiEnabled,
   createdAt: row.createdAt,
 );
 
@@ -262,6 +263,7 @@ AssistantsCompanion assistantCompanion(Assistant assistant) =>
       mcpServerIdsJson: Value(jsonEncode(assistant.mcpServerIds.toList())),
       memoryScope: Value(assistant.memoryScope.name),
       skillIdsJson: Value(jsonEncode(assistant.skillIds.toList())),
+      generativeUiEnabled: Value(assistant.generativeUiEnabled),
       createdAt: Value(assistant.createdAt),
     );
 

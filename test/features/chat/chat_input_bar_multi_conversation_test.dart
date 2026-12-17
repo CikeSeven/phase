@@ -130,6 +130,7 @@ class _StagedSendController extends ChatController {
   Future<void> send(
     String text, {
     List<Attachment> attachments = const [],
+    List<UiEventPart> uiEvents = const [],
     void Function()? onAccepted,
   }) async {
     final failure = _recorder.nextFailureBeforeAccept;

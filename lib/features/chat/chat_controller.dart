@@ -368,6 +368,7 @@ class ChatController extends _$ChatController {
     Set<String> mcpServerIds = const {},
     Set<String> skillIds = const {},
     MemoryScope memoryScope = MemoryScope.disabled,
+    bool generativeUiEnabled = true,
   }) {
     return _guardAssistant('创建助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -379,6 +380,7 @@ class ChatController extends _$ChatController {
         mcpServerIds: mcpServerIds,
         skillIds: skillIds,
         memoryScope: memoryScope,
+        generativeUiEnabled: generativeUiEnabled,
         createdAt: DateTime.now(),
       );
       await repository.save(assistant);
@@ -398,6 +400,7 @@ class ChatController extends _$ChatController {
     Set<String>? mcpServerIds,
     Set<String>? skillIds,
     MemoryScope? memoryScope,
+    bool? generativeUiEnabled,
   }) {
     return _guardAssistant('保存助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -415,6 +418,8 @@ class ChatController extends _$ChatController {
         mcpServerIds: mcpServerIds ?? existing.mcpServerIds,
         skillIds: skillIds ?? existing.skillIds,
         memoryScope: memoryScope ?? existing.memoryScope,
+        generativeUiEnabled:
+            generativeUiEnabled ?? existing.generativeUiEnabled,
         createdAt: existing.createdAt,
       );
       await repository.save(updated);
@@ -455,6 +460,7 @@ class ChatController extends _$ChatController {
   Future<void> send(
     String text, {
     List<Attachment> attachments = const [],
+    List<UiEventPart> uiEvents = const [],
     void Function()? onAccepted,
   }) async {
     _checkPermissionSave();
@@ -473,6 +479,7 @@ class ChatController extends _$ChatController {
         text,
         operation: operation,
         attachments: attachments,
+        uiEvents: uiEvents,
         onAccepted: onAccepted,
       );
     } finally {
@@ -701,6 +708,7 @@ class ChatController extends _$ChatController {
     String text, {
     required ChatOperation operation,
     List<Attachment> attachments = const [],
+    List<UiEventPart> uiEvents = const [],
     void Function()? onAccepted,
     RunCancellation? panelCancellation,
     void Function()? onPanelAccepted,
@@ -708,7 +716,7 @@ class ChatController extends _$ChatController {
     final trimmed = text.trim();
     final activeId = ref.read(activeConversationProvider).conversationId;
     final owner = activeId == null ? null : _conversationOperations[activeId];
-    if ((trimmed.isEmpty && attachments.isEmpty) ||
+    if ((trimmed.isEmpty && attachments.isEmpty && uiEvents.isEmpty) ||
         (owner != null && !identical(owner, operation))) {
       return;
     }
@@ -811,6 +819,7 @@ class ChatController extends _$ChatController {
           else
             DocumentPart(attachmentId: attachment.id),
         if (trimmed.isNotEmpty) TextPart(text: trimmed),
+        ...uiEvents,
       ],
       createdAt: DateTime.now(),
     );

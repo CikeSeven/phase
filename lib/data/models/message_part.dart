@@ -294,6 +294,244 @@ class ProviderPart extends MessagePart {
   );
 }
 
+/// 生成式 UI 块的解析与生命周期状态。
+enum GeneratedUiStatus {
+  streaming,
+  ready,
+  incomplete,
+  cancelled,
+  invalid,
+  unsupportedVersion,
+}
+
+/// 生成式 UI 内容块：保存不可变原始描述与元数据，交互状态独立持久化。
+class GeneratedUiPart extends MessagePart {
+  const GeneratedUiPart({
+    required this.uiId,
+    required this.blockId,
+    required this.rawSource,
+    this.protocolVersion = 1,
+    this.revision = 1,
+    this.baseRevision,
+    this.form = 'card',
+    this.title,
+    this.summary = '',
+    this.status = GeneratedUiStatus.ready,
+    this.nodeCount = 0,
+    this.partId,
+    this.errorMessage,
+  });
+
+  final String uiId;
+  final String blockId;
+  final int protocolVersion;
+  final int revision;
+  final int? baseRevision;
+  final String form;
+  final String? title;
+  final String summary;
+  final String rawSource;
+  final GeneratedUiStatus status;
+  final int nodeCount;
+  final String? partId;
+  final String? errorMessage;
+
+  @override
+  String get type => 'generatedUi';
+
+  GeneratedUiPart copyWith({
+    String? uiId,
+    String? blockId,
+    int? protocolVersion,
+    int? revision,
+    int? baseRevision,
+    String? form,
+    String? title,
+    String? summary,
+    String? rawSource,
+    GeneratedUiStatus? status,
+    int? nodeCount,
+    String? partId,
+    String? errorMessage,
+  }) => GeneratedUiPart(
+    uiId: uiId ?? this.uiId,
+    blockId: blockId ?? this.blockId,
+    protocolVersion: protocolVersion ?? this.protocolVersion,
+    revision: revision ?? this.revision,
+    baseRevision: baseRevision ?? this.baseRevision,
+    form: form ?? this.form,
+    title: title ?? this.title,
+    summary: summary ?? this.summary,
+    rawSource: rawSource ?? this.rawSource,
+    status: status ?? this.status,
+    nodeCount: nodeCount ?? this.nodeCount,
+    partId: partId ?? this.partId,
+    errorMessage: errorMessage ?? this.errorMessage,
+  );
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'uiId': uiId,
+    'blockId': blockId,
+    'protocolVersion': protocolVersion,
+    'revision': revision,
+    if (baseRevision != null) 'baseRevision': baseRevision,
+    'form': form,
+    if (title != null) 'title': title,
+    'summary': summary,
+    'rawSource': rawSource,
+    'status': status.name,
+    if (nodeCount > 0) 'nodeCount': nodeCount,
+    if (partId != null) 'partId': partId,
+    if (errorMessage != null) 'errorMessage': errorMessage,
+  };
+
+  factory GeneratedUiPart.fromJson(Map<String, dynamic> json) =>
+      GeneratedUiPart(
+        uiId: json['uiId'] as String? ?? 'ui',
+        blockId: json['blockId'] as String? ?? (json['uiId'] as String? ?? ''),
+        protocolVersion: (json['protocolVersion'] as num?)?.toInt() ?? 1,
+        revision: (json['revision'] as num?)?.toInt() ?? 1,
+        baseRevision: (json['baseRevision'] as num?)?.toInt(),
+        form: json['form'] as String? ?? 'card',
+        title: json['title'] as String?,
+        summary: json['summary'] as String? ?? '',
+        rawSource: json['rawSource'] as String? ?? '',
+        status: GeneratedUiStatus.values.firstWhere(
+          (v) => v.name == json['status'],
+          orElse: () => GeneratedUiStatus.ready,
+        ),
+        nodeCount: (json['nodeCount'] as num?)?.toInt() ?? 0,
+        partId: json['partId'] as String?,
+        errorMessage: json['errorMessage'] as String?,
+      );
+}
+
+/// 生成式 UI 结构化用户事件类型。
+enum UiEventKind { submit, followup, toolFeedback, stateSnapshot }
+
+/// 结构化用户事件字段项。
+class UiEventField {
+  const UiEventField({
+    required this.label,
+    required this.value,
+    this.shortValue,
+    this.initialValue,
+    this.uiTitle,
+    this.uiId,
+    this.revision,
+    this.derived = false,
+  });
+
+  final String label;
+  final String value;
+  final String? shortValue;
+  final String? initialValue;
+  final String? uiTitle;
+  final String? uiId;
+  final int? revision;
+  final bool derived;
+
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'value': value,
+    if (shortValue != null) 'shortValue': shortValue,
+    if (initialValue != null) 'initialValue': initialValue,
+    if (uiTitle != null) 'uiTitle': uiTitle,
+    if (uiId != null) 'uiId': uiId,
+    if (revision != null) 'revision': revision,
+    if (derived) 'derived': true,
+  };
+
+  factory UiEventField.fromJson(Map<String, dynamic> json) => UiEventField(
+    label: json['label'] as String? ?? '',
+    value: json['value'] as String? ?? '',
+    shortValue: json['shortValue'] as String?,
+    initialValue: json['initialValue'] as String?,
+    uiTitle: json['uiTitle'] as String?,
+    uiId: json['uiId'] as String?,
+    revision: (json['revision'] as num?)?.toInt(),
+    derived: json['derived'] as bool? ?? false,
+  );
+}
+
+/// 用户由生成式 UI 触发的结构化事件或发送时冻结的界面状态观察快照。
+class UiEventPart extends MessagePart {
+  const UiEventPart({
+    required this.kind,
+    required this.uiId,
+    required this.title,
+    this.blockId,
+    this.revision = 1,
+    this.actionId,
+    this.summary = '',
+    this.fields = const [],
+    this.observationText,
+    this.frozenAt,
+    this.uiCount = 1,
+    this.fieldCount = 0,
+  });
+
+  final UiEventKind kind;
+  final String uiId;
+  final String? blockId;
+  final String title;
+  final int revision;
+  final String? actionId;
+  final String summary;
+  final List<UiEventField> fields;
+
+  /// 发送时冻结的 `<host_observation>` 文本，避免推理中本地状态变动改写快照。
+  final String? observationText;
+  final DateTime? frozenAt;
+  final int uiCount;
+  final int fieldCount;
+
+  @override
+  String get type => 'uiEvent';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'kind': kind.name,
+    'uiId': uiId,
+    if (blockId != null) 'blockId': blockId,
+    'title': title,
+    'revision': revision,
+    if (actionId != null) 'actionId': actionId,
+    'summary': summary,
+    if (fields.isNotEmpty) 'fields': [for (final f in fields) f.toJson()],
+    if (observationText != null) 'observationText': observationText,
+    if (frozenAt != null) 'frozenAt': frozenAt!.toIso8601String(),
+    if (uiCount > 1) 'uiCount': uiCount,
+    if (fieldCount > 0) 'fieldCount': fieldCount,
+  };
+
+  factory UiEventPart.fromJson(Map<String, dynamic> json) => UiEventPart(
+    kind: UiEventKind.values.firstWhere(
+      (v) => v.name == json['kind'],
+      orElse: () => UiEventKind.submit,
+    ),
+    uiId: json['uiId'] as String? ?? '',
+    blockId: json['blockId'] as String?,
+    title: json['title'] as String? ?? '',
+    revision: (json['revision'] as num?)?.toInt() ?? 1,
+    actionId: json['actionId'] as String?,
+    summary: json['summary'] as String? ?? '',
+    fields: [
+      for (final item in (json['fields'] as List? ?? const []))
+        if (item is Map<String, dynamic>) UiEventField.fromJson(item),
+    ],
+    observationText: json['observationText'] as String?,
+    frozenAt: json['frozenAt'] is String
+        ? DateTime.tryParse(json['frozenAt'] as String)
+        : null,
+    uiCount: (json['uiCount'] as num?)?.toInt() ?? 1,
+    fieldCount: (json['fieldCount'] as num?)?.toInt() ?? 0,
+  );
+}
+
 /// 解码消息的 parts_json 列。
 ///
 /// 未定义的 Part 类型是明确的协议/数据错误，不静默丢弃（避免正文悄悄缺失）。
@@ -318,6 +556,8 @@ MessagePart _partFromJson(Map<String, dynamic> json) {
     'toolCall' => ToolCallPart.fromJson(json),
     'toolResult' => ToolResultPart.fromJson(json),
     'incompleteToolCall' => IncompleteToolCallPart.fromJson(json),
+    'generatedUi' => GeneratedUiPart.fromJson(json),
+    'uiEvent' => UiEventPart.fromJson(json),
     'provider' => ProviderPart.fromJson(json),
     final unknown => throw FormatException('未定义的内容块类型：$unknown'),
   };

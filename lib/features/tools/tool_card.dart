@@ -49,6 +49,7 @@ import 'tool_search_panel.dart';
 import 'tool_skill_panel.dart';
 import 'tool_subagent_panel.dart';
 import 'tool_terminal_panel.dart';
+import 'tool_ui_spec_panel.dart';
 import '../../core/widgets/icons/icons.dart';
 
 /// 工具卡片所处的编排渲染模式。
@@ -471,6 +472,9 @@ class _ToolCardState extends State<ToolCard>
             return summary;
           }
           if (extensionToolRightSummary(record) case final String summary) {
+            return summary;
+          }
+          if (uiSpecToolRightSummary(record) case final String summary) {
             return summary;
           }
           if (askQuestionToolRightSummary(record) case final String summary) {
@@ -1289,10 +1293,21 @@ class _ToolCardState extends State<ToolCard>
       );
     }
 
-    // 12. 扩展管理与按需代理（read_skill / manage_skill / manage_mcp / mcp_search / mcp_call）
+    // 12. 扩展管理与按需代理（read_skill / read_ui_spec / manage_skill / manage_mcp / mcp_search / mcp_call）
     if (record.toolName == 'read_skill') {
       return wrapWithExtras(
         ToolReadSkillPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+    if (record.toolName == 'read_ui_spec') {
+      return wrapWithExtras(
+        ToolReadUiSpecPanel(
           record: record,
           output: display.output ?? '',
           runningPlaceholder: _buildRunningPlaceholder(record),

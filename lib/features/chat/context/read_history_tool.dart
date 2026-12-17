@@ -8,6 +8,7 @@ import '../../../providers/request_plan.dart';
 import '../../tools/tool.dart';
 import '../../tools/file_tools.dart';
 import '../../tools/search_tools.dart';
+import '../../generative_ui/engine/ui_prompt_spec.dart';
 import '../../mcp/mcp_proxy_tools.dart';
 import '../../skills/read_skill_tool.dart';
 import '../../memory/memory_tools.dart';
@@ -22,6 +23,7 @@ bool historyReadOnlyTool(Tool? tool) =>
     tool is WebSearchTool ||
     tool is WebFetchTool ||
     tool is ReadSkillTool ||
+    tool is ReadUiSpecTool ||
     tool is McpSearchTool ||
     tool is ReadHistoryTool ||
     (tool is MemoryTool && !tool.write);
@@ -33,7 +35,7 @@ class ReadHistoryTool extends Tool {
   @override
   String get name => 'read_history';
   @override
-  String get description => '按 sourceId 读取当前会话历史中的原始消息或工具调用记录。';
+  String get description => '按 sourceId 读取当前会话历史中的原始消息、生成界面描述或工具调用记录。';
   @override
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',
@@ -97,37 +99,93 @@ class ReadHistoryTool extends Tool {
                   'description': ?description,
                   'target': ?target,
                 },
+              GeneratedUiPart(
+                :final uiId,
+                :final blockId,
+                :final revision,
+                :final title,
+                :final form,
+                :final rawSource,
+              ) =>
+                {
+                  'generatedUi': uiId,
+                  'sourceRef': blockId,
+                  'revision': revision,
+                  'title': ?title,
+                  'form': form,
+                  'rawSource': rawSource,
+                },
+              UiEventPart(
+                :final kind,
+                :final uiId,
+                :final title,
+                :final summary,
+              ) =>
+                {
+                  'uiEvent': kind.name,
+                  'uiId': uiId,
+                  'title': title,
+                  if (summary.isNotEmpty) 'summary': summary,
+                },
               ProviderPart() => const <String, dynamic>{},
             },
         ],
       };
     } else {
-      // 先验证当前分支的引用，再查记录；不能凭任意 ID 读取其他会话。
-      final referenced = branch
-          .expand((m) => m.parts)
-          .any((p) => p is ToolCallPart && p.toolCallId == sourceId);
-      if (!referenced) {
-        return const ToolOutcome.failure(
-          '来源不在当前会话分支，无法读取',
-          errorCode: 'historyScope',
-        );
+      // 优先检查是否为当前分支中生成式 UI 块的 sourceRef（blockId）
+      GeneratedUiPart? matchedUi;
+      String? matchedUiMsgId;
+      for (final m in branch) {
+        for (final p in m.parts) {
+          if (p is GeneratedUiPart && p.blockId == sourceId) {
+            matchedUi = p;
+            matchedUiMsgId = m.id;
+            break;
+          }
+        }
+        if (matchedUi != null) break;
       }
-      final record = await calls.getById(sourceId);
-      if (!branch.any((m) => m.id == record.assistantMessageId)) {
-        return const ToolOutcome.failure('来源归属不匹配');
+
+      if (matchedUi != null) {
+        evidence = {
+          'type': 'generated_ui',
+          'messageId': matchedUiMsgId,
+          'uiId': matchedUi.uiId,
+          'blockId': matchedUi.blockId,
+          'revision': matchedUi.revision,
+          'form': matchedUi.form,
+          if (matchedUi.title != null) 'title': matchedUi.title,
+          'status': matchedUi.status.name,
+          'rawSource': matchedUi.rawSource,
+        };
+      } else {
+        // 先验证当前分支的引用，再查记录；不能凭任意 ID 读取其他会话。
+        final referenced = branch
+            .expand((m) => m.parts)
+            .any((p) => p is ToolCallPart && p.toolCallId == sourceId);
+        if (!referenced) {
+          return const ToolOutcome.failure(
+            '来源不在当前会话分支，无法读取',
+            errorCode: 'historyScope',
+          );
+        }
+        final record = await calls.getById(sourceId);
+        if (!branch.any((m) => m.id == record.assistantMessageId)) {
+          return const ToolOutcome.failure('来源归属不匹配');
+        }
+        evidence = {
+          'tool': record.toolName,
+          'status': record.status.name,
+          'target': record.target,
+          'arguments': record.arguments,
+          'result': record.result,
+          'errorCode': record.errorCode,
+          'artifacts': record.artifacts,
+          'decision': record.decision?.name,
+          if (record.permission != null)
+            'permission': record.permission!.toJson(),
+        };
       }
-      evidence = {
-        'tool': record.toolName,
-        'status': record.status.name,
-        'target': record.target,
-        'arguments': record.arguments,
-        'result': record.result,
-        'errorCode': record.errorCode,
-        'artifacts': record.artifacts,
-        'decision': record.decision?.name,
-        if (record.permission != null)
-          'permission': record.permission!.toJson(),
-      };
     }
     cancellation.throwIfCancelled();
     return historyPage(

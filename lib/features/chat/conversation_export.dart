@@ -241,6 +241,44 @@ String conversationMarkdown(
           _writeToolCall(buffer, toolCalls[toolCallId], attachmentsById);
         case IncompleteToolCallPart():
           _writeIncompleteToolCall(buffer, part);
+        case GeneratedUiPart(:final title, :final summary, :final rawSource):
+          final heading = (title != null && title.trim().isNotEmpty)
+              ? title.trim()
+              : '生成界面';
+          buffer
+            ..writeln('### $heading')
+            ..writeln();
+          if (summary.trim().isNotEmpty) {
+            buffer
+              ..writeln(summary.trim())
+              ..writeln();
+          } else if (rawSource.trim().isNotEmpty) {
+            buffer
+              ..writeln('```xml')
+              ..writeln(rawSource.trim())
+              ..writeln('```')
+              ..writeln();
+          }
+        case UiEventPart(
+          :final kind,
+          :final title,
+          :final summary,
+          :final fields,
+        ):
+          if (kind == UiEventKind.stateSnapshot) break;
+          if (title.trim().isNotEmpty) {
+            buffer.writeln('**$title**');
+          }
+          if (fields.isNotEmpty) {
+            for (final f in fields) {
+              buffer.writeln('- ${f.label}：${f.value}');
+            }
+            buffer.writeln();
+          } else if (summary.trim().isNotEmpty) {
+            buffer
+              ..writeln(summary.trim())
+              ..writeln();
+          }
         case ToolResultPart() || ProviderPart() || RuntimeContextPart():
           break;
       }
