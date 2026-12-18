@@ -155,17 +155,23 @@ String presentManageMcpText(
   ].join('\n');
 }
 
-String presentMcpSearchText(Map<String, dynamic> decoded) {
+String presentMcpSearchText(
+  Map<String, dynamic> decoded, {
+  bool unified = false,
+}) {
   final total = (decoded['totalMatches'] as num?)?.toInt() ?? 0;
   final hasMore = decoded['hasMore'] == true;
+  final activated = stringListFrom(decoded['activatedBuiltInTools']);
+  final kindLabel = unified ? '可用工具' : 'MCP 工具';
   final rawTools = decoded['tools'];
   if (rawTools is! List || rawTools.isEmpty) {
-    return total == 0 ? '未找到匹配的 MCP 工具' : '共匹配 $total 个 MCP 工具';
+    return total == 0 ? '未找到匹配的$kindLabel' : '共匹配 $total 个$kindLabel';
   }
   final lines = <String>[
     hasMore
-        ? '共匹配 $total 个 MCP 工具（当前展示 ${rawTools.length} 个，还有更多）'
-        : '共匹配 $total 个 MCP 工具',
+        ? '共匹配 $total 个$kindLabel（当前展示 ${rawTools.length} 个，还有更多）'
+        : '共匹配 $total 个$kindLabel',
+    if (activated.isNotEmpty) '已激活原生调用：${activated.join('、')}',
   ];
   for (final raw in rawTools) {
     final map = mapOrNull(raw);
@@ -668,7 +674,7 @@ List<String> _peekImportedServerNames(String rawJson) {
   }
 }
 
-/// `mcp_search` 单条命中工具展示数据（仅提取精简参数名，不倾倒 inputSchema JSON 或内部协议键）。
+/// `mcp_search` / `tool_search` 单条命中工具展示数据（仅提取精简参数名，不倾倒 inputSchema JSON 或内部协议键）。
 class McpSearchToolViewItem {
   const McpSearchToolViewItem({
     required this.serverName,
@@ -676,6 +682,8 @@ class McpSearchToolViewItem {
     required this.description,
     this.params = const [],
     this.schemaTag,
+    this.activationLabel,
+    this.isBuiltIn = false,
   });
 
   final String serverName;
@@ -685,22 +693,31 @@ class McpSearchToolViewItem {
 
   /// 面向用户的中文结构化提示（如「参数较大 · 分段读取」「已展开属性」），绝不暴露内部枚举。
   final String? schemaTag;
+
+  /// 面向用户的激活状态标牌（如「已激活」「已启用」）。
+  final String? activationLabel;
+  final bool isBuiltIn;
 }
 
-/// `mcp_search` 卡片视图数据。
+/// `mcp_search` / `tool_search` 卡片视图数据。
 class McpSearchViewData {
   const McpSearchViewData({
     required this.totalMatches,
     required this.hasResult,
+    this.isUnifiedToolSearch = false,
+    this.categoryLabel,
     this.query,
     this.exactTool,
     this.serverFilter,
     this.propertyPath,
     this.hasMore = false,
+    this.activatedBuiltInTools = const [],
     this.servers = const [],
     this.tools = const [],
   });
 
+  final bool isUnifiedToolSearch;
+  final String? categoryLabel;
   final String? query;
   final String? exactTool;
   final String? serverFilter;
@@ -708,12 +725,23 @@ class McpSearchViewData {
   final int totalMatches;
   final bool hasResult;
   final bool hasMore;
+  final List<String> activatedBuiltInTools;
   final List<({String name, int toolCount})> servers;
   final List<McpSearchToolViewItem> tools;
 
   factory McpSearchViewData.fromRecord(ToolCallRecord record) {
+    final isUnified = record.toolName == 'tool_search';
     final args = record.arguments;
     final decoded = tryDecodeJsonMap(record.result);
+    final categoryLabel = switch (stringOrNull(args['category'])
+        ?.toLowerCase()) {
+      'builtin' => '内置工具',
+      'mcp' => 'MCP 工具',
+      _ => null,
+    };
+    final activatedBuiltInTools = stringListFrom(
+      decoded?['activatedBuiltInTools'],
+    );
     final servers = <({String name, int toolCount})>[];
     final rawServers = decoded?['servers'];
     if (rawServers is List) {
@@ -734,6 +762,7 @@ class McpSearchViewData {
       for (final item in rawTools) {
         final m = mapOrNull(item);
         if (m == null) continue;
+        final isBuiltIn = stringOrNull(m['sourceKind']) == 'builtIn';
         final status = stringOrNull(m['schemaStatus']);
         final schemaTag = switch (status) {
           'oversized_requires_scoped_read' => '参数定义较大 · 支持按属性展开',
@@ -741,21 +770,32 @@ class McpSearchViewData {
           'property_not_found' => '未找到指定属性',
           _ => m['oversizedSingleEntry'] == true ? '已单条完整展开' : null,
         };
+        final activationLabel = switch (stringOrNull(m['activationMode'])) {
+          'activated' => '已激活',
+          'already_active' => '已启用',
+          'native' when isBuiltIn => '可激活',
+          _ => null,
+        };
         tools.add(
           McpSearchToolViewItem(
-            serverName:
-                stringOrNull(m['serverName']) ??
-                stringOrNull(m['sourceName']) ??
-                'MCP',
+            serverName: isBuiltIn
+                ? '内置'
+                : (stringOrNull(m['serverName']) ??
+                      stringOrNull(m['sourceName']) ??
+                      'MCP'),
             toolName: stringOrNull(m['toolName']) ?? '',
             description: stringOrNull(m['description']) ?? '',
             params: _extractCatalogItemParams(m),
             schemaTag: schemaTag,
+            activationLabel: activationLabel,
+            isBuiltIn: isBuiltIn,
           ),
         );
       }
     }
     return McpSearchViewData(
+      isUnifiedToolSearch: isUnified,
+      categoryLabel: categoryLabel,
       query: stringOrNull(args['query']),
       exactTool: stringOrNull(args['tool']),
       serverFilter: stringOrNull(args['server']),
@@ -763,6 +803,7 @@ class McpSearchViewData {
       totalMatches: (decoded?['totalMatches'] as num?)?.toInt() ?? tools.length,
       hasResult: decoded != null,
       hasMore: decoded?['hasMore'] == true,
+      activatedBuiltInTools: activatedBuiltInTools,
       servers: servers,
       tools: tools,
     );

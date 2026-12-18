@@ -1361,7 +1361,7 @@ class _ToolCardState extends State<ToolCard>
         extraArtifacts: artifacts,
       );
     }
-    if (record.toolName == 'mcp_search') {
+    if (record.toolName == 'mcp_search' || record.toolName == 'tool_search') {
       return wrapWithExtras(
         ToolMcpSearchPanel(
           record: record,

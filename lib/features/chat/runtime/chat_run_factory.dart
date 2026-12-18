@@ -123,6 +123,7 @@ class ChatRunFactory {
       projectId: projectId,
       effectivePolicy: effectivePolicy,
       generativeUiEnabled: generativeUiEnabled,
+      contextWindow: limits.contextWindow,
     );
     return ChatRunPreview(
       RunConfiguration(
@@ -168,6 +169,9 @@ class ChatRunFactory {
         generativeUiEnabled: generativeUiEnabled,
         writingBlockEnabled: writingBlockEnabled,
         promptAssemblyMetadata: assembledPrompt.toMetadataJson(),
+        toolDiscoveryStrategy: catalog.effectiveStrategy,
+        deferredTools: catalog.deferredTools,
+        capabilityIndexPrompt: catalog.capabilityIndexPrompt,
         compatOverrides: selection.profile.compatOverrides,
       ),
       catalog,

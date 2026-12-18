@@ -166,6 +166,7 @@ String presentToolOutput(ToolCallRecord record, String result) {
       case 'read_skill' ||
           'manage_skill' ||
           'manage_mcp' ||
+          'tool_search' ||
           'mcp_search' ||
           'mcp_resource' ||
           'mcp_prompt':

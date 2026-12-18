@@ -64,7 +64,9 @@ List<RuntimeContextPart> contextRuntimeParts(
   String? capabilityIndexPrompt,
 }) {
   final skills = [...config.skills]..sort((a, b) => a.id.compareTo(b.id));
-  final hasTools = config.supportsTools && config.enabledTools.isNotEmpty;
+  final hasTools = config.supportsTools && config.exposedTools.isNotEmpty;
+  final effectiveCapabilityIndex =
+      capabilityIndexPrompt ?? config.capabilityIndexPrompt;
   final parts = <RuntimeContextPart>[];
 
   RuntimeContextPart section(String name, String text) => RuntimeContextPart(
@@ -77,7 +79,7 @@ List<RuntimeContextPart> contextRuntimeParts(
   if (hasTools) {
     final toolText = toolUsagePrompt(
       config,
-      capabilityIndexPrompt: capabilityIndexPrompt,
+      capabilityIndexPrompt: effectiveCapabilityIndex,
     );
     if (toolText.isNotEmpty) {
       parts.add(section('tools', toolText));
@@ -156,26 +158,23 @@ String? _environmentRuntimePrompt(
           workspace.storageMounts.isNotEmpty);
 
   final chunks = <String>[];
+  final exposedTools = config.exposedTools;
   if (hasTools) {
     // Chat 模式下，未绑定项目/自定义目录/SSH/挂载的默认空白工作区省略长段环境说明，降低闲聊噪音。
     if (workspace != null && (!isChat || hasExplicitWorkspace)) {
       chunks.add(workspacePrompt(workspace));
     }
-    final androidShell = _androidShellContext(config);
+    final androidShell = _androidShellContext(config, exposedTools);
     if (androidShell.isNotEmpty) {
       chunks.add(androidShell);
     }
-    if (config.enabledTools.contains('root_display')) {
+    if (exposedTools.contains('root_display')) {
       chunks.add('已启用 Root 虚拟屏控制（root_display，可在独立虚拟屏操作，与主屏应用操作共存）。');
-    } else if (config.enabledTools.contains('shizuku_display')) {
+    } else if (exposedTools.contains('shizuku_display')) {
       chunks.add('已启用 Shizuku 虚拟屏控制（shizuku_display，可在独立虚拟屏操作，与主屏应用操作共存）。');
     }
-    final hasAppOps = config.enabledTools.any(
-      applicationOperationTools.contains,
-    );
-    final hasVirtualDisplay = config.enabledTools.any(
-      virtualDisplayTools.contains,
-    );
+    final hasAppOps = exposedTools.any(applicationOperationTools.contains);
+    final hasVirtualDisplay = exposedTools.any(virtualDisplayTools.contains);
     if (!isChat || hasAppOps || hasVirtualDisplay) {
       final scopeNote = executionScopePrompt(
         config.executionScope,
@@ -195,8 +194,8 @@ String? _environmentRuntimePrompt(
   return null;
 }
 
-String _androidShellContext(RunConfiguration config) {
-  if (!config.enabledTools.contains('android_shell')) return '';
+String _androidShellContext(RunConfiguration config, Set<String> exposedTools) {
+  if (!exposedTools.contains('android_shell')) return '';
   final channel = config.commandChannels.firstOrNull;
   final identity = switch (channel?.channel) {
     ExecutionChannel.root => 'Root（UID 0）',
@@ -218,12 +217,14 @@ String toolUsagePrompt(
   RunConfiguration config, {
   String? capabilityIndexPrompt,
 }) {
+  final exposed = config.exposedTools;
   final tools = [
     for (final tool in config.toolSnapshots)
-      if (config.enabledTools.contains(tool.name)) tool,
+      if (exposed.contains(tool.name)) tool,
   ]..sort((a, b) => a.name.compareTo(b.name));
   final guidelines = {for (final tool in tools) ...tool.promptGuidelines};
-  final indexLine = capabilityIndexPrompt?.trim() ?? '';
+  final indexLine =
+      (capabilityIndexPrompt ?? config.capabilityIndexPrompt)?.trim() ?? '';
 
   if (config.conversationMode == ConversationMode.chat) {
     final chatGuidelines = [

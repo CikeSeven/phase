@@ -88,6 +88,7 @@ enum InspectKind {
   history,
   skill,
   uiSpec,
+  toolSearch,
   mcpSearch,
   mcpResource,
   mcpPrompt,
@@ -1888,6 +1889,7 @@ InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
   'read_conversation' => InspectKind.history,
   'read_skill' => InspectKind.skill,
   'read_ui_spec' => InspectKind.uiSpec,
+  'tool_search' => InspectKind.toolSearch,
   'mcp_search' => InspectKind.mcpSearch,
   'mcp_resource' => InspectKind.mcpResource,
   'mcp_prompt' => InspectKind.mcpPrompt,
@@ -1929,6 +1931,7 @@ String _inspectTarget(
     'read_ui_spec' => uiSpecTopicLabel(
       args['topic'] is String ? args['topic'] as String : null,
     ),
+    'tool_search' => _inspectFirstStringArg(args, 'tool', 'query'),
     'mcp_search' => _inspectFirstStringArg(args, 'query', 'server'),
     'mcp_resource' => _inspectFirstStringArg(args, 'uri', 'server'),
     'mcp_prompt' => _inspectFirstStringArg(args, 'name', 'server'),
@@ -1977,6 +1980,7 @@ String _inspectLabel(
     },
     InspectKind.skill => target.isEmpty ? '读取 Skill' : '读取 Skill $target',
     InspectKind.uiSpec => target.isEmpty ? '读取界面规范' : '读取$target规范',
+    InspectKind.toolSearch => target.isEmpty ? '发现工具' : '发现工具「$target」',
     InspectKind.mcpSearch => target.isEmpty ? '搜索 MCP 工具' : '搜索 MCP「$target」',
     InspectKind.mcpResource => target.isEmpty ? '查看 MCP 资源' : '读取资源 $target',
     InspectKind.mcpPrompt => target.isEmpty ? '查看 MCP 提示词' : '获取提示词 $target',
@@ -2111,6 +2115,20 @@ String? _computeInspectMetric(ToolCallRecord record) {
       return null;
     case 'read_ui_spec':
       return uiSpecToolRightSummary(record);
+    case 'tool_search':
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic> && decoded['totalMatches'] is num) {
+          final count = (decoded['totalMatches'] as num).toInt();
+          final activated =
+              (decoded['activatedBuiltInTools'] as List?)?.length ?? 0;
+          if (count == 0) return '无匹配';
+          return activated > 0 ? '$count 项 · 激活 $activated' : '$count 个';
+        }
+      } on FormatException {
+        // 忽略
+      }
+      return null;
     case 'mcp_search':
       try {
         final decoded = jsonDecode(raw);
@@ -2199,6 +2217,9 @@ String buildClusterSummary(List<InspectClusterItem> items) {
   if (source.any((it) => it.kind == InspectKind.uiSpec)) {
     parts.add('读取界面规范');
   }
+  if (source.any((it) => it.kind == InspectKind.toolSearch)) {
+    parts.add('发现工具');
+  }
   if (source.any((it) => it.kind == InspectKind.mcpSearch)) {
     parts.add('搜索 MCP');
   }
@@ -2273,7 +2294,7 @@ String buildClusterSummary(List<InspectClusterItem> items) {
         dirsListed++;
       case 'read_file':
         filesRead++;
-      case 'grep' || 'find' || 'web_search' || 'mcp_search':
+      case 'grep' || 'find' || 'web_search' || 'mcp_search' || 'tool_search':
         searches++;
       case 'shell' || 'android_shell' || 'root_device':
         commands++;

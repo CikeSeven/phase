@@ -251,7 +251,7 @@ class McpRunRuntime {
     if (resolved == null) {
       throw McpFailure(
         'toolNotFound',
-        '未在已启用 MCP 服务中找到「$serverQuery / $originalToolName」，请先用 mcp_search 确认名称',
+        '未在已启用 MCP 服务中找到「$serverQuery / $originalToolName」，请先用 tool_search 或 mcp_search 确认名称',
       );
     }
     final (entry, snapshot) = resolved;

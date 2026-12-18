@@ -75,6 +75,7 @@ const _otherTools = [
   'read_ui_spec',
   'manage_skill',
   'manage_mcp',
+  'tool_search',
   'mcp_search',
   'mcp_call',
   'read_history',

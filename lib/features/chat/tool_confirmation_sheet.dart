@@ -352,6 +352,8 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         record: record,
         onCopy: (text, label) => _copyText(context, text, label),
       ),
+      'tool_search' ||
+      'mcp_search' => ToolMcpSearchPanel(record: record, output: ''),
       'mcp_call' => ToolMcpCallPanel(
         record: record,
         output: '',

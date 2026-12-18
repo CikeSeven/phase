@@ -198,6 +198,7 @@ class StreamingToolArgumentScanner {
         action == null ? null : manageMcpActionShortLabel(action),
         name ?? server,
       ),
+      'tool_search' => tool ?? query ?? server,
       'mcp_search' => tool ?? query ?? server,
       'mcp_call' => switch ((server, tool)) {
         (final String s, final String t) => '$s · $t',

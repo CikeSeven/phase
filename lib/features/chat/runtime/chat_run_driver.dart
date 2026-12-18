@@ -497,7 +497,7 @@ class ChatRunDriver implements AgentLoopHost {
     final emittedNow = emittedRuntimeSections(thread.branch);
     final hasTools =
         _run.configuration.supportsTools &&
-        _run.configuration.enabledTools.isNotEmpty;
+        _run.configuration.exposedTools.isNotEmpty;
     final runtimeChanges = RuntimeContextPart.changes(
       thread.branch
           .where((message) => message.role == ChatRole.system)

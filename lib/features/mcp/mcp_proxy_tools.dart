@@ -175,7 +175,7 @@ class McpCallTool extends Tool {
 
   @override
   String get description =>
-      '调用已启用 MCP 服务的指定工具；先通过 mcp_search 获取 server 与 tool 名称及参数格式。';
+      '调用已启用 MCP 服务的指定工具；先通过 tool_search 或 mcp_search 获取 server 与 tool 名称及参数格式。';
 
   @override
   String get promptSnippet => '按需调用 MCP 工具';
@@ -242,7 +242,7 @@ class McpCallTool extends Tool {
     }
     final resolved = resolveTarget(arguments);
     if (resolved == null) {
-      return '未在已启用 MCP 服务中找到「$server / $toolName」，请先用 mcp_search 确认名称';
+      return '未在已启用 MCP 服务中找到「$server / $toolName」，请先用 tool_search 或 mcp_search 确认名称';
     }
     final targetArgs = rawArgs is Map
         ? Map<String, dynamic>.from(rawArgs)
