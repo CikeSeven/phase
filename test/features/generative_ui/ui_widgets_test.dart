@@ -284,6 +284,46 @@ void main() {
       );
     }
 
+    testWidgets('数字 state 绑定字符串选项 Segmented 正常高亮切换，反引号模板复制按钮正常渲染', (
+      tester,
+    ) async {
+      const xml = r'''
+<phase-ui version="1" id="num_seg" form="card" title="初始角选择">
+  <state name="a1" type="number" initial="120" min="30" max="170" step="1" unit="°"/>
+  <Column gap="2">
+    <Stat label="当前角" value={fixed(a1, 0)} unit="°"/>
+    <Segmented bind="a1" label="常见初始角" options={[{label: "90°", value: "90"}, {label: "120°", value: "120"}, {label: "150°", value: "150"}]}/>
+    <Action kind="copy" label="复制当前参数" value={`a1=${a1}°`} footer/>
+  </Column>
+</phase-ui>''';
+      await tester.pumpWidget(
+        _harness(
+          child: const UiBlockHost(
+            part: GeneratedUiPart(
+              partId: 'p-num-seg',
+              blockId: 'blk-num-seg',
+              uiId: 'num_seg',
+              title: '初始角选择',
+              form: 'card',
+              rawSource: xml,
+            ),
+            conversationId: 'c1',
+            messageId: 'm1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('部分内容暂未能渲染'), findsNothing);
+      expect(find.text('复制当前参数'), findsOneWidget);
+      expect(find.text('120'), findsOneWidget);
+
+      await tester.tap(find.text('150°'));
+      await tester.pumpAndSettle();
+      expect(find.text('150'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('运行期画布错误在卡片内脱敏展示，点「查看描述 -> 诊断」可见具体原因', (tester) async {
       const brokenCanvas = '''
 <phase-ui version="1" id="bad_path" form="card" title="异常画布">

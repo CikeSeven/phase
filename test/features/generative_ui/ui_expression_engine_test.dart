@@ -138,6 +138,30 @@ void main() {
       expect(engine.validateSyntax('a + ”'), isNotNull);
     });
 
+    test('支持 JS 风格反引号模板字符串与嵌套插值，并校验白名单与闭合边界', () {
+      expect(
+        engine.evaluate(
+          r'`a1=${a1}° a2=${a2}° damp=${damp} mass=${mass}kg`',
+          const {'a1': 120.0, 'a2': -10.0, 'damp': 0.0, 'mass': 1.0},
+        ),
+        'a1=120° a2=-10° damp=0 mass=1kg',
+      );
+      expect(
+        engine.evaluate(
+          r'`状态=${x > 0 ? "正" : "负"}，比例=${fixed(x / 3, 2)}`',
+          const {'x': 10.0},
+        ),
+        '状态=正，比例=3.33',
+      );
+      expect(engine.evaluate(r'`纯文本 \`\$`', const {}), r'纯文本 `$');
+      expect(engine.evaluate('``', const {}), '');
+
+      // 异常与安全边界
+      expect(engine.validateSyntax('`未闭合'), isNotNull);
+      expect(engine.validateSyntax(r'`${}`'), isNotNull);
+      expect(engine.validateSyntax(r'`${evilEval(1)}`'), isNotNull);
+    });
+
     test('三角与角度换算精确', () {
       expect(
         engine.evaluate('sin(rad(30))', const {}) as num,

@@ -155,6 +155,10 @@ class UiExpressionEngine {
         }
       case _LambdaExpr(:final body):
         _validateAllowedCalls(body);
+      case _TemplateExpr(:final parts):
+        for (final part in parts) {
+          _validateAllowedCalls(part);
+        }
       case _LitExpr() || _VarExpr():
         break;
     }
@@ -178,6 +182,7 @@ class UiExpressionEngine {
 enum _TokType {
   number,
   string,
+  template,
   ident,
   plus,
   minus,
@@ -236,6 +241,10 @@ class _Lexer {
       final closingQuote = _closingQuoteFor(ch);
       if (closingQuote != null) {
         out.add(_readString(closingQuote));
+        continue;
+      }
+      if (ch == '`') {
+        out.add(_readTemplate());
         continue;
       }
       if (_isIdentStart(ch)) {
@@ -412,6 +421,89 @@ class _Lexer {
     return _Tok(_TokType.string, s, s);
   }
 
+  _Tok _readTemplate() {
+    _pos++; // skip opening `
+    final segments = <({bool isExpr, String text})>[];
+    final buf = StringBuffer();
+    while (_pos < src.length && src[_pos] != '`') {
+      final c = src[_pos];
+      if (c == r'\' && _pos + 1 < src.length) {
+        _pos++;
+        final next = src[_pos++];
+        switch (next) {
+          case 'n':
+            buf.write('\n');
+          case 't':
+            buf.write('\t');
+          case 'r':
+            buf.write('\r');
+          default:
+            buf.write(next);
+        }
+        continue;
+      }
+      if (c == r'$' && _pos + 1 < src.length && src[_pos + 1] == '{') {
+        if (buf.isNotEmpty) {
+          segments.add((isExpr: false, text: buf.toString()));
+          buf.clear();
+        }
+        _pos += 2; // skip ${
+        final exprStart = _pos;
+        var depth = 1;
+        String? innerCloseQuote;
+        while (_pos < src.length && depth > 0) {
+          final ic = src[_pos];
+          if (innerCloseQuote != null) {
+            if (ic == r'\' && _pos + 1 < src.length) {
+              _pos += 2;
+              continue;
+            }
+            if (ic == innerCloseQuote) innerCloseQuote = null;
+            _pos++;
+            continue;
+          }
+          final q = _closingQuoteFor(ic);
+          if (q != null) {
+            innerCloseQuote = q;
+            _pos++;
+            continue;
+          }
+          if (ic == '`') {
+            // 嵌套模板字面量：递归跳过至匹配反引号
+            _readTemplate();
+            continue;
+          }
+          if (ic == '{') {
+            depth++;
+          } else if (ic == '}') {
+            depth--;
+            if (depth == 0) break;
+          }
+          _pos++;
+        }
+        if (depth != 0) throw const UiExprException('模板插值未闭合');
+        final exprText = src.substring(exprStart, _pos).trim();
+        if (exprText.isEmpty) throw const UiExprException('模板插值不能为空');
+        segments.add((isExpr: true, text: exprText));
+        _pos++; // skip }
+        continue;
+      }
+      buf.write(c);
+      _pos++;
+    }
+    if (_pos >= src.length) throw const UiExprException('模板字符串未闭合');
+    _pos++; // skip closing `
+    if (buf.isNotEmpty) {
+      segments.add((isExpr: false, text: buf.toString()));
+    }
+    if (segments.isEmpty) return const _Tok(_TokType.string, '', '');
+    if (segments.length == 1 && !segments.first.isExpr) {
+      final s = segments.first.text;
+      return _Tok(_TokType.string, s, s);
+    }
+    return _Tok(_TokType.template, '`...`', segments);
+  }
+
   _Tok _readIdent() {
     final start = _pos;
     while (_pos < src.length && _isIdentPart(src[_pos])) {
@@ -488,6 +580,11 @@ class _ListExpr extends _ExprNode {
 class _MapExpr extends _ExprNode {
   const _MapExpr(this.entries);
   final List<(String, _ExprNode)> entries;
+}
+
+class _TemplateExpr extends _ExprNode {
+  const _TemplateExpr(this.parts);
+  final List<_ExprNode> parts;
 }
 
 class _Parser {
@@ -676,6 +773,29 @@ class _Parser {
       _advance();
       return _LitExpr(t.literal);
     }
+    if (t.type == _TokType.template) {
+      _advance();
+      final segments = t.literal! as List<({bool isExpr, String text})>;
+      final parts = <_ExprNode>[];
+      final remainingDepth = maxDepth - _depth;
+      for (final seg in segments) {
+        if (!seg.isExpr) {
+          parts.add(_LitExpr(seg.text));
+        } else {
+          if (remainingDepth <= 0) {
+            throw const UiExprException('表达式嵌套过深');
+          }
+          final subTokens = _Lexer(seg.text).tokenize();
+          final subParser = _Parser(subTokens, maxDepth: remainingDepth);
+          final expr = subParser.parseExpression();
+          if (!subParser.isAtEnd) {
+            throw UiExprException('模板插值末尾存在多余符号：${subParser.peek.lexeme}');
+          }
+          parts.add(expr);
+        }
+      }
+      return _TemplateExpr(parts);
+    }
     if (t.type == _TokType.ident) {
       _advance();
       if (t.lexeme == 'true') return const _LitExpr(true);
@@ -783,6 +903,9 @@ class _EvalContext {
       _MapExpr(:final entries) => {
         for (final (k, v) in entries) k: eval(v, depth + 1, env),
       },
+      _TemplateExpr(:final parts) => [
+        for (final part in parts) _stringify(eval(part, depth + 1, env)),
+      ].join(),
       _LambdaExpr() => node,
       _CallExpr(:final name, :final args) => _evalCall(
         name,

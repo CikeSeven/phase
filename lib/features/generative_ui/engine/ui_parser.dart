@@ -552,6 +552,8 @@ abstract final class UiParser {
         final close = _closingQuoteFor(ch);
         if (close != null) {
           closingQuote = close;
+        } else if (ch == '`' && braceDepth > 0) {
+          i = _skipTemplateLiteral(src, i);
         } else if (ch == '{') {
           braceDepth++;
         } else if (ch == '}' && braceDepth > 0) {
@@ -713,6 +715,8 @@ abstract final class UiParser {
         final close = _closingQuoteFor(c);
         if (close != null) {
           closingQuote = close;
+        } else if (c == '`') {
+          i = _skipTemplateLiteral(src, i);
         } else if (c == '{') {
           depth++;
         } else if (c == '}') {
@@ -722,6 +726,27 @@ abstract final class UiParser {
       }
     }
     return -1;
+  }
+
+  /// 跳过表达式内的反引号模板字符串 `` `...${expr}...` ``，返回闭合反引号下标。
+  static int _skipTemplateLiteral(String src, int start) {
+    var i = start + 1;
+    while (i < src.length) {
+      final c = src[i];
+      if (c == r'\' && i + 1 < src.length) {
+        i += 2;
+        continue;
+      }
+      if (c == '`') return i;
+      if (c == r'$' && i + 1 < src.length && src[i + 1] == '{') {
+        final closeBrace = _findMatchingBrace(src, i + 1);
+        if (closeBrace == -1) return src.length - 1;
+        i = closeBrace + 1;
+        continue;
+      }
+      i++;
+    }
+    return src.length - 1;
   }
 
   /// 兼容 ASCII 引号与模型在中文语境下偶发输出的配对弯引号，防止属性值在空白处被截断为脏裸值。
@@ -1003,6 +1028,8 @@ class _XmlBodyParser {
         final close = UiParser._closingQuoteFor(c);
         if (close != null) {
           closingQuote = close;
+        } else if (c == '`' && braceDepth > 0) {
+          i = UiParser._skipTemplateLiteral(src, i);
         } else if (c == '{') {
           braceDepth++;
         } else if (c == '}' && braceDepth > 0) {

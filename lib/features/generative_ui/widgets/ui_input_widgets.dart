@@ -45,6 +45,29 @@ class _UiOption {
   final String? subtitle;
 }
 
+/// 统一归一化选项值与状态值键（避免数字状态 `120.0` 与字符串选项 `"120"` 比对失配）。
+String _optionKey(Object? raw) {
+  if (raw == null) return '';
+  if (raw is num) {
+    if (!raw.isFinite) return raw.toString();
+    if (raw == raw.truncateToDouble() && raw.abs() < 1e15) {
+      return raw.truncate().toString();
+    }
+    return raw.toString();
+  }
+  final s = raw.toString().trim();
+  if (s.contains('.')) {
+    final parsed = double.tryParse(s);
+    if (parsed != null &&
+        parsed.isFinite &&
+        parsed == parsed.truncateToDouble() &&
+        parsed.abs() < 1e15) {
+      return parsed.truncate().toString();
+    }
+  }
+  return s;
+}
+
 /// 交互与表单控件渲染器：`Slider`、`Button`/`Action`、`Segmented`、`Choice`/`Chips`、
 /// `Select`、`Input`、`Textarea`、`Checkbox`、`Switch`、`RadioGroup`。
 ///
@@ -378,7 +401,7 @@ class UiInputNodeWidget extends StatelessWidget {
     final bind = node.literalString('bind') ?? '';
     final options = _parseOptions();
     if (options.isEmpty) return const SizedBox.shrink();
-    final cur = (controller.values[bind] ?? options.first.value).toString();
+    final cur = _optionKey(controller.values[bind] ?? options.first.value);
     final compact = node.literalString('size')?.toLowerCase() == 'sm';
     final label = controller.evalString(node.attr('label'), extra: extraScope);
 
@@ -423,9 +446,9 @@ class UiInputNodeWidget extends StatelessWidget {
     final curRaw = bind.isEmpty ? null : controller.values[bind];
     final selectedSet = <String>{
       if (curRaw is List)
-        for (final x in curRaw) x.toString()
+        for (final x in curRaw) _optionKey(x)
       else if (curRaw != null)
-        curRaw.toString(),
+        _optionKey(curRaw),
     };
 
     final chips = Wrap(
@@ -639,7 +662,9 @@ class UiInputNodeWidget extends StatelessWidget {
       );
     }
     final options = _parseOptions();
-    final cur = controller.values[bind]?.toString();
+    final cur = controller.values[bind] == null
+        ? null
+        : _optionKey(controller.values[bind]);
     final err = controller.fieldErrors[bind];
 
     return Column(
@@ -750,10 +775,14 @@ class UiInputNodeWidget extends StatelessWidget {
     if (raw is List) {
       for (final item in raw) {
         if (item is String && item.trim().isNotEmpty) {
-          result.add(_UiOption(value: item.trim(), label: item.trim()));
+          final v = _optionKey(item);
+          result.add(_UiOption(value: v, label: item.trim()));
+        } else if (item is num && item.isFinite) {
+          final v = _optionKey(item);
+          result.add(_UiOption(value: v, label: v));
         } else if (item is Map) {
-          final v = (item['value'] ?? item['id'] ?? item['label'] ?? '')
-              .toString();
+          final rawVal = item['value'] ?? item['id'] ?? item['label'];
+          final v = _optionKey(rawVal);
           final l = (item['label'] ?? item['title'] ?? v).toString();
           final sub = (item['subtitle'] ?? item['description'])?.toString();
           if (v.isNotEmpty) {
@@ -764,7 +793,7 @@ class UiInputNodeWidget extends StatelessWidget {
     } else if (raw is String && raw.trim().isNotEmpty) {
       for (final s in raw.split(',')) {
         final t = s.trim();
-        if (t.isNotEmpty) result.add(_UiOption(value: t, label: t));
+        if (t.isNotEmpty) result.add(_UiOption(value: _optionKey(t), label: t));
       }
     }
     if (result.isEmpty) {
@@ -772,7 +801,7 @@ class UiInputNodeWidget extends StatelessWidget {
       final decl = bind == null ? null : controller.doc.stateByName(bind);
       if (decl != null) {
         for (final opt in decl.options) {
-          result.add(_UiOption(value: opt, label: opt));
+          result.add(_UiOption(value: _optionKey(opt), label: opt));
         }
       }
     }
@@ -821,7 +850,9 @@ class _UiSelectControlState extends State<_UiSelectControl> {
         UiFieldValidationRule(name: bind, label: label, requiredField: true),
       );
     }
-    final curVal = widget.controller.values[bind]?.toString();
+    final curVal = widget.controller.values[bind] == null
+        ? null
+        : _optionKey(widget.controller.values[bind]);
     final curOpt = widget.options.cast<_UiOption?>().firstWhere(
       (o) => o?.value == curVal,
       orElse: () => null,
