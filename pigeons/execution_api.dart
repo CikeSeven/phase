@@ -144,10 +144,29 @@ class ExecutionSession {
     required this.runId,
     required this.deviceTask,
     required this.fileUris,
+    this.conversationId,
   });
   String runId;
   bool deviceTask;
   List<String> fileUris;
+  String? conversationId;
+}
+
+enum MessageNotificationKind { completed, retrying, failed }
+
+class MessageNotificationPayload {
+  MessageNotificationPayload({
+    required this.runId,
+    required this.conversationId,
+    required this.title,
+    required this.body,
+    required this.kind,
+  });
+  String runId;
+  String conversationId;
+  String title;
+  String body;
+  MessageNotificationKind kind;
 }
 
 class InstalledApplication {
@@ -389,6 +408,10 @@ abstract class ExecutionHostApi {
   @async
   HostReply startRun(ExecutionSession session);
   void endRun(String runId);
+  void updateRunNotification(String runId, String? previewText);
+  void notifyMessageEvent(MessageNotificationPayload payload);
+  void clearConversationNotification(String conversationId);
+  String? takePendingOpenConversation();
   void setConfirmation(ExecutionConfirmation? confirmation);
   void setTaskPanel(TaskPanelSnapshot snapshot);
 }
@@ -478,4 +501,5 @@ abstract class ExecutionFlutterApi {
   void continueRequested(String runId, String toolCallId);
   @async
   String? messageRequested(String runId, String text);
+  void openConversationRequested(String conversationId);
 }

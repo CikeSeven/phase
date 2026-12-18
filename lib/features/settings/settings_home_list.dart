@@ -406,7 +406,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               iconMotion: QiaoyueMotions.bell,
               iconTrigger: notificationsOk ? true : null,
               title: '任务通知',
-              subtitle: '后台完成或需确认时提醒',
+              subtitle: '后台回复完成或失败时提醒',
               showChevron: false,
               trailing: AppElasticSwitch(
                 value: notificationsOk,

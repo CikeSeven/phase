@@ -16,6 +16,7 @@ import '../tools/tool_executor.dart';
 import '../tools/tool_presentation.dart';
 import 'channel_driver.dart';
 import 'execution_api.g.dart';
+import 'message_notification_formatter.dart';
 import 'task_activity.dart';
 
 part 'execution_controller.g.dart';
@@ -99,6 +100,11 @@ class ExecutionController extends _$ExecutionController {
   final _nativeRuns = <String>{};
   final _deviceRuns = <String>{};
   final _scopes = <String, ExecutionScope>{};
+  final _runConversations = <String, String>{};
+  final _lastNotificationPreview = <String, String?>{};
+  final _pendingNotificationPreview = <String, String?>{};
+  final _notificationTimers = <String, Timer>{};
+  static const _notificationThrottle = Duration(milliseconds: 600);
   final _stoppedRuns = <String>{};
   final _nativeStopReasons = <String, (String title, String detail)>{};
   int? _pausedAtMs;
@@ -152,6 +158,13 @@ class ExecutionController extends _$ExecutionController {
     ref.onDispose(() {
       _expiry?.cancel();
       _panelTimer?.cancel();
+      for (final timer in _notificationTimers.values) {
+        timer.cancel();
+      }
+      _notificationTimers.clear();
+      _pendingNotificationPreview.clear();
+      _lastNotificationPreview.clear();
+      _runConversations.clear();
       _completeContinue(false);
       for (final stop in _stops.values) {
         stop();
@@ -176,6 +189,7 @@ class ExecutionController extends _$ExecutionController {
     String runId, {
     required void Function() stop,
     String? parentRunId,
+    String? conversationId,
     ExecutionScope scope = const ExecutionScope(),
     bool? darkTheme,
     String? taskTitle,
@@ -191,6 +205,8 @@ class ExecutionController extends _$ExecutionController {
       if (taskTitle != null && taskTitle.trim().isNotEmpty) {
         _childTaskTitles[runId] = panelSingleLine(taskTitle, limit: 80);
       }
+    } else if (conversationId != null && conversationId.isNotEmpty) {
+      _runConversations[runId] = conversationId;
     }
     _scopes[runId] = scope;
     if (onPanelMessage != null) _runMessageHandlers[runId] = onPanelMessage;
@@ -252,6 +268,7 @@ class ExecutionController extends _$ExecutionController {
         runId,
         scope: _scopes[runId] ?? const ExecutionScope(),
         deviceTask: deviceTask,
+        conversationId: _runConversations[runId],
       );
       if (!ref.mounted ||
           !state.activeRunIds.contains(runId) ||
@@ -260,6 +277,10 @@ class ExecutionController extends _$ExecutionController {
         throw const ExecutionFailure(ExecutionFailureCode.cancelled);
       }
       _nativeRuns.add(runId);
+      final cachedPreview = _pendingNotificationPreview.remove(runId);
+      if (cachedPreview != null && cachedPreview.isNotEmpty) {
+        _dispatchNotificationPreview(runId, cachedPreview);
+      }
       if (deviceTask) {
         _deviceRuns.add(runId);
         state = state.copyWith(runId: runId, activity: activityFor(runId));
@@ -354,6 +375,10 @@ class ExecutionController extends _$ExecutionController {
     _childTaskTitles.remove(runId);
     _runMessageHandlers.remove(runId);
     _scopes.remove(runId);
+    _notificationTimers.remove(runId)?.cancel();
+    _pendingNotificationPreview.remove(runId);
+    _lastNotificationPreview.remove(runId);
+    _runConversations.remove(runId);
     try {
       if (_nativeRuns.contains(runId)) {
         await _nativeUpdates;
@@ -879,6 +904,9 @@ class ExecutionController extends _$ExecutionController {
         continueRun(runId, toolCallId);
       case NativePanelMessage():
         unawaited(_receivePanelMessage(event));
+      case NativeOpenConversation():
+        // 会话跳转由应用根组件统一订阅并执行路由导航。
+        break;
       case NativeCapabilities():
         // 能力变更（含切回前台或网络恢复）不授予工具权限，也不自动继续已停止的任务；
         // 但立即驱逐底层连接池失效句柄并唤醒正处于网络/超时退避中的模型重试。
@@ -914,6 +942,108 @@ class ExecutionController extends _$ExecutionController {
 
   void reportPanelFailure(Failure failure) {
     if (ref.mounted) state = state.copyWith(failure: failure);
+  }
+
+  /// 更新进行中常驻通知的单行正文预览（首段立即刷新，后续按节流合并）。
+  void updateNotificationPreview(String runId, String? rawText) {
+    if (!ref.mounted ||
+        !state.activeRunIds.contains(runId) ||
+        _stoppedRuns.contains(runId) ||
+        isChildRun(runId)) {
+      return;
+    }
+    final preview = rawText == null
+        ? null
+        : MessageNotificationFormatter.ongoingSingleLine(rawText);
+    if (preview == null) return;
+    if (preview == _lastNotificationPreview[runId]) {
+      _pendingNotificationPreview.remove(runId);
+      return;
+    }
+    if (!_nativeRuns.contains(runId)) {
+      _pendingNotificationPreview[runId] = preview;
+      return;
+    }
+    if (!_notificationTimers.containsKey(runId)) {
+      _dispatchNotificationPreview(runId, preview);
+      _startNotificationThrottle(runId);
+    } else {
+      _pendingNotificationPreview[runId] = preview;
+    }
+  }
+
+  void _startNotificationThrottle(String runId) {
+    _notificationTimers[runId] = Timer(_notificationThrottle, () {
+      _notificationTimers.remove(runId);
+      if (!ref.mounted ||
+          !state.activeRunIds.contains(runId) ||
+          _stoppedRuns.contains(runId) ||
+          !_nativeRuns.contains(runId)) {
+        _pendingNotificationPreview.remove(runId);
+        return;
+      }
+      final pending = _pendingNotificationPreview.remove(runId);
+      if (pending != null && pending != _lastNotificationPreview[runId]) {
+        _dispatchNotificationPreview(runId, pending);
+        _startNotificationThrottle(runId);
+      }
+    });
+  }
+
+  void _dispatchNotificationPreview(String runId, String preview) {
+    _lastNotificationPreview[runId] = preview;
+    _nativeUpdates = _nativeUpdates.then((_) async {
+      if (!ref.mounted || !_nativeRuns.contains(runId)) return;
+      try {
+        await ref
+            .read(channelDriverProvider)
+            .updateRunNotification(runId, preview);
+      } on Object catch (error) {
+        AppLogger.warning('同步进行中通知预览异常 (${error.runtimeType})');
+      }
+    });
+  }
+
+  /// 通知原生在应用处于后台时按会话弹出回复完成 / 失败提醒。
+  Future<void> notifyMessageEvent({
+    required String runId,
+    required String conversationId,
+    required String title,
+    required String body,
+    required MessageNotificationKind kind,
+  }) {
+    if (!ref.mounted || isChildRun(runId) || !_nativeRuns.contains(runId)) {
+      return Future.value();
+    }
+    final payload = MessageNotificationPayload(
+      runId: runId,
+      conversationId: conversationId,
+      title: title,
+      body: body,
+      kind: kind,
+    );
+    final task = _nativeUpdates.then((_) async {
+      if (!ref.mounted) return;
+      try {
+        await ref.read(channelDriverProvider).notifyMessageEvent(payload);
+      } on Object catch (error) {
+        AppLogger.warning('同步后台消息通知异常 (${error.runtimeType})');
+      }
+    });
+    _nativeUpdates = task;
+    return task;
+  }
+
+  /// 清除指定会话在系统通知栏中残留的回复完成 / 失败通知。
+  void clearConversationNotification(String conversationId) {
+    if (!ref.mounted || conversationId.isEmpty) return;
+    final driver = ref.read(channelDriverProvider);
+    if (!Platform.isAndroid && driver is PigeonChannelDriver) return;
+    unawaited(
+      driver
+          .clearConversationNotification(conversationId)
+          .catchError((Object _) {}),
+    );
   }
 
   void updateActivity(String runId, TaskActivity activity) {

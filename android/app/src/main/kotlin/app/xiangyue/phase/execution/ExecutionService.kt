@@ -22,23 +22,25 @@ import kotlinx.coroutines.*
  * privacy-safe phase status and one-tap stop control.
  */
 class ExecutionService : Service() {
+    internal data class RunEntry(
+        val deviceTask: Boolean,
+        val isChat: Boolean,
+        var previewText: String? = null,
+        var updatedAtMs: Long = 0L,
+    )
+
     private lateinit var runtime: ExecutionRuntime
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val runOwners = linkedMapOf<String, Boolean>()
+    private val runOwners = linkedMapOf<String, RunEntry>()
     private val processOwners = linkedMapOf<String, String>()
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var keepAliveJob: Job? = null
-    private var activePhaseLabel: String? = null
 
     override fun onCreate() {
         super.onCreate()
         runtime = (application as PhaseApplication).runtime
-        if (Build.VERSION.SDK_INT >= 26) {
-            getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "任务执行", NotificationManager.IMPORTANCE_LOW),
-            )
-        }
+        MessageNotificationCenter.ensureChannels(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -89,7 +91,11 @@ class ExecutionService : Service() {
             stopSafelyIfIdle(startId)
             return START_NOT_STICKY
         }
-        runOwners[id] = intent.getBooleanExtra(DEVICE_TASK, false)
+        val existing = runOwners[id]
+        val deviceTask = intent.getBooleanExtra(DEVICE_TASK, false) || existing?.deviceTask == true
+        val isChat = intent.getBooleanExtra(IS_CHAT, false) || existing?.isChat == true
+        runOwners[id] = existing?.copy(deviceTask = deviceTask, isChat = isChat)
+            ?: RunEntry(deviceTask = deviceTask, isChat = isChat)
         try {
             updateForeground()
             if (!runtime.coordinator.serviceStarted(this, id)) finishTask(id)
@@ -101,10 +107,13 @@ class ExecutionService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Updates the ongoing notification with a generic privacy-safe phase label. */
-    fun updatePhase(phaseLabel: String?) {
-        if (activePhaseLabel == phaseLabel) return
-        activePhaseLabel = phaseLabel
+    /** Updates the ongoing single-line preview for an active run. */
+    fun updateRunNotification(runId: String, previewText: String?) {
+        val entry = runOwners[runId] ?: return
+        val normalized = previewText?.trim()?.takeIf { it.isNotEmpty() }
+        if (entry.previewText == normalized) return
+        entry.previewText = normalized
+        entry.updatedAtMs = System.currentTimeMillis()
         if (runOwners.isNotEmpty() || processOwners.isNotEmpty()) {
             runCatching {
                 getSystemService(NotificationManager::class.java)
@@ -128,7 +137,6 @@ class ExecutionService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
-        val count = runOwners.size + processOwners.size
         val stopIntent = Intent(this, ExecutionService::class.java)
             .setAction(ACTION_STOP_ALL)
             .setData(Uri.Builder().scheme("phase-task").authority("stop-all").build())
@@ -138,17 +146,13 @@ class ExecutionService : Service() {
             stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val bodyText = when {
-            count > 1 -> "${count} 个会话任务正在运行"
-            !activePhaseLabel.isNullOrBlank() -> "${activePhaseLabel} · 点按返回相月"
-            else -> "点按返回相月，可随时停止任务"
-        }
+        val bodyText = formatOngoingBody(runOwners.values, processOwners.values)
         builder.addAction(Notification.Action.Builder(null, "停止所有任务", stop).build())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         return builder.setSmallIcon(R.drawable.ic_execution_notification)
-            .setContentTitle("相月任务执行中")
+            .setContentTitle(ONGOING_TITLE)
             .setContentText(bodyText)
             .setContentIntent(open)
             .setOngoing(true)
@@ -160,7 +164,6 @@ class ExecutionService : Service() {
 
     fun finishTask(id: String) {
         runOwners.remove(id)
-        if (runOwners.isEmpty()) activePhaseLabel = null
         refreshOrStop()
     }
 
@@ -192,7 +195,6 @@ class ExecutionService : Service() {
 
     private fun refreshOrStop(startId: Int? = null) {
         if (runOwners.isEmpty() && processOwners.isEmpty()) {
-            activePhaseLabel = null
             stopKeepAliveLoop()
             if (startId != null) {
                 stopSafelyIfIdle(startId)
@@ -281,13 +283,40 @@ class ExecutionService : Service() {
         private const val TAG = "ExecutionService"
         private const val WAKELOCK_LEASE_MS = 10L * 60L * 1000L
         private const val LOCK_RENEWAL_INTERVAL_MS = 60L * 1000L
-        const val CHANNEL_ID = "phase_execution"
+        const val ONGOING_TITLE = "相月"
+        const val ONGOING_GENERATING_TEXT = "消息生成中"
+        const val CHANNEL_ID = MessageNotificationCenter.EXECUTION_CHANNEL_ID
         const val RUN_ID = "runId"
         const val DEVICE_TASK = "deviceTask"
+        const val IS_CHAT = "isChat"
         const val PROCESS_OWNER = "processOwner"
         const val TASK_LABEL = "taskLabel"
         private const val ACTION_STOP = "app.xiangyue.phase.STOP_EXECUTION"
         private const val ACTION_STOP_ALL = "app.xiangyue.phase.STOP_ALL_EXECUTION"
         private const val NOTIFICATION_ID = 4102
+
+        internal fun formatOngoingBody(
+            runs: Collection<RunEntry>,
+            processes: Collection<String>,
+        ): String {
+            val chatRuns = runs.filter { it.isChat }
+            if (chatRuns.isNotEmpty()) {
+                val latestPreview = chatRuns
+                    .filter { !it.previewText.isNullOrBlank() }
+                    .maxByOrNull { it.updatedAtMs }
+                    ?.previewText
+                return when {
+                    !latestPreview.isNullOrBlank() -> latestPreview
+                    chatRuns.size > 1 -> "${chatRuns.size} 条消息生成中"
+                    else -> ONGOING_GENERATING_TEXT
+                }
+            }
+            val total = runs.size + processes.size
+            return when {
+                processes.size == 1 && runs.isEmpty() -> processes.first()
+                total > 1 -> "${total} 个后台任务运行中"
+                else -> "后台任务运行中"
+            }
+        }
     }
 }
