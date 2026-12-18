@@ -113,7 +113,12 @@ void main() {
     await controller.send('第二轮');
     final allRuns = await runs.listByConversation(convId);
     expect(allRuns, hasLength(2));
-    expect(allRuns.first.configuration.conversationMode, ConversationMode.chat);
-    expect(allRuns.last.configuration.conversationMode, ConversationMode.agent);
+    final persistedFirst = allRuns.singleWhere((r) => r.id == firstRun.id);
+    final secondRun = allRuns.singleWhere((r) => r.id != firstRun.id);
+    expect(
+      persistedFirst.configuration.conversationMode,
+      ConversationMode.chat,
+    );
+    expect(secondRun.configuration.conversationMode, ConversationMode.agent);
   });
 }
