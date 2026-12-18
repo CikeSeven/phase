@@ -16,16 +16,9 @@ import '../../../core/widgets/app_interactive_surface.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
-import '../../../data/models/chat_message.dart';
 import '../../../data/models/generating_send_mode.dart';
 import '../../../data/models/message_part.dart';
-import '../../../data/models/personalization.dart';
-import '../../../data/repositories/conversation_repository.dart';
-import '../../../data/repositories/generated_ui_repository.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
-import '../../../data/repositories/personalization_repository.dart';
-import '../generative_ui/engine/ui_branch_topology.dart';
-import '../generative_ui/state/ui_perception_controller.dart';
 import '../mcp/mcp_prompt_picker_sheet.dart';
 import '../settings/generating_send_mode_controller.dart';
 import '../settings/input_text_animation_controller.dart';
@@ -44,6 +37,7 @@ import 'context/context_usage_indicator.dart';
 import 'extensions_picker_sheet.dart';
 import 'model_selection.dart';
 import 'permission_mode_menu.dart';
+import 'ui_perception_send_helper.dart';
 import 'workspace_picker_sheet.dart';
 import '../../core/widgets/icons/icons.dart';
 
@@ -832,7 +826,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         if (editingTarget != null) _cancelEditing();
         final uiEvents = activeId == null
             ? const <UiEventPart>[]
-            : _freezePerceptionForSend(activeId);
+            : freezeUiPerceptionEventsForSend(ref, activeId);
         await ref
             .read(chatControllerProvider.notifier)
             .send(
@@ -954,102 +948,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
 
   bool _modelSupportsImages() {
     return ref.read(modelSelectionProvider).value?.supportsImages ?? true;
-  }
-
-  bool _isUiPerceptionEnabled(
-    ConversationThread thread, {
-    required bool watch,
-  }) {
-    final global = watch
-        ? ref.watch(personalizationSettingsProvider).value
-        : ref.read(personalizationSettingsProvider).value;
-    final active = watch
-        ? ref.watch(activeConversationProvider)
-        : ref.read(activeConversationProvider);
-    final assistant = watch
-        ? ref.watch(currentAssistantProvider(active))
-        : ref.read(currentAssistantProvider(active));
-    return resolveEffectiveContextPolicy(
-      global: global ?? const GlobalPersonalizationSettings(),
-      assistantPolicy: assistant?.contextPolicy,
-      legacyAssistantMemoryScope: assistant?.memoryScope,
-      isTemporarySession: thread.conversation.isTemporary,
-      sessionPolicy: thread.conversation.sessionContextPolicy,
-      hasProject: thread.conversation.projectId != null,
-    ).uiPerceptionEnabled;
-  }
-
-  List<UiEventPart> _freezePerceptionForSend(String conversationId) {
-    final thread = ref.read(conversationThreadProvider(conversationId)).value;
-    if (thread == null) return const [];
-    final hasAnyUi = thread.branch.any(
-      (m) => m.parts.any((p) => p is GeneratedUiPart),
-    );
-    if (!hasAnyUi) return const [];
-    if (!_isUiPerceptionEnabled(thread, watch: false)) return const [];
-    final uiStates =
-        ref.read(conversationUiStatesProvider(conversationId)).value ??
-        const {};
-    final topology = UiBranchTopology.build(
-      branchMessages: thread.branch,
-      stateRecords: uiStates,
-    );
-    if (topology.perceptionCandidates.isEmpty) return const [];
-    final lastUserAt = _latestUserTimestamp(thread.branch);
-    final frozen = ref
-        .read(uiPerceptionControllerProvider(conversationId).notifier)
-        .freezeUpdatesAndReset(
-          topology.perceptionCandidates,
-          updatedAfter: lastUserAt,
-        );
-    if (frozen.isEmpty) return const [];
-    final label = frozen.uiCount == 1
-        ? '${frozen.blocks.first.title} · ${frozen.fieldCount} 项'
-        : '${frozen.uiCount} 个界面 · ${frozen.fieldCount} 项';
-    return [
-      UiEventPart(
-        kind: UiEventKind.stateSnapshot,
-        uiId: frozen.blocks.first.uiId,
-        title: label,
-        fields: [
-          for (final b in frozen.blocks)
-            for (final f in b.fields)
-              if (!f.excluded)
-                UiEventField(
-                  label: frozen.uiCount > 1
-                      ? '${b.title} · ${f.label}'
-                      : f.label,
-                  value: f.currentText,
-                  initialValue: f.initialText,
-                  uiTitle: b.title,
-                  uiId: b.uiId,
-                  revision: b.revision,
-                  derived: f.derived,
-                ),
-        ],
-        observationText: frozen.observationText,
-        frozenAt: frozen.frozenAt,
-        uiCount: frozen.uiCount,
-        fieldCount: frozen.fieldCount,
-      ),
-    ];
-  }
-
-  static DateTime? _latestUserTimestamp(List<ChatMessage> branch) {
-    DateTime? latest;
-    for (final message in branch) {
-      if (message.role != ChatRole.user) continue;
-      if (latest == null || message.createdAt.isAfter(latest)) {
-        latest = message.createdAt;
-      }
-      for (final part in message.parts.whereType<UiEventPart>()) {
-        final frozenAt = part.frozenAt;
-        if (frozenAt != null && (latest == null || frozenAt.isAfter(latest))) {
-          latest = frozenAt;
-        }
-      }
-    }
-    return latest;
   }
 
   static String _shortWorkspaceLabel(String path) {

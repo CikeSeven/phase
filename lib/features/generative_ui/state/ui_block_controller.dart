@@ -113,12 +113,15 @@ class UiBlockController extends ChangeNotifier {
     UiDocument? replacesDoc,
     String? replacesBlockId,
     Map<String, Object?>? replacesState,
+    DateTime? replacesUpdatedAt,
     Map<String, ToolCallRecord> branchToolCalls = const {},
     bool isToolDataLoading = false,
     this.onPersist,
+    this.onLiveStateChanged,
     UiExpressionEngine? exprEngine,
   }) : _doc = doc,
-       _expr = exprEngine ?? UiExpressionEngine() {
+       _expr = exprEngine ?? UiExpressionEngine(),
+       _lastStateUpdatedAt = initialRecord?.updatedAt ?? replacesUpdatedAt {
     _values = Map<String, Object?>.of(doc.initialStateMap());
     if (initialRecord != null) {
       _values.addAll(initialRecord.values);
@@ -180,6 +183,7 @@ class UiBlockController extends ChangeNotifier {
   final String branchScopeKey;
   final String blockId;
   final Future<void> Function(GeneratedUiStateRecord record)? onPersist;
+  final void Function(GeneratedUiStateRecord record)? onLiveStateChanged;
   final UiExpressionEngine _expr;
 
   UiDocument _doc;
@@ -198,6 +202,7 @@ class UiBlockController extends ChangeNotifier {
   bool _needsInitialPersist = false;
   bool _disposed = false;
   bool _dirtyPending = false;
+  DateTime? _lastStateUpdatedAt;
 
   // 局部非持久化视图态（Tab、手风琴、表格筛选/排序/分页、Canvas 交互激活）
   final Map<String, int> _tabIndices = {};
@@ -451,7 +456,11 @@ class UiBlockController extends ChangeNotifier {
     }
     _recomputeDerived();
     notifyListeners();
-    if (persist) _schedulePersist();
+    if (persist) {
+      _lastStateUpdatedAt = DateTime.now();
+      onLiveStateChanged?.call(buildStateRecord());
+      _schedulePersist();
+    }
   }
 
   /// 恢复所有局部字段到当前版本默认值。
@@ -461,8 +470,10 @@ class UiBlockController extends ChangeNotifier {
     _values = Map<String, Object?>.of(_doc.initialStateMap());
     _fieldErrors.clear();
     _modifiedAfterMigration = false;
+    _lastStateUpdatedAt = DateTime.now();
     _recomputeDerived();
     notifyListeners();
+    onLiveStateChanged?.call(buildStateRecord());
     _persistNow();
   }
 
@@ -514,7 +525,9 @@ class UiBlockController extends ChangeNotifier {
     _submitted = true;
     _submittedValues = Map<String, Object?>.of(_values);
     _fieldErrors.clear();
+    _lastStateUpdatedAt = DateTime.now();
     notifyListeners();
+    onLiveStateChanged?.call(buildStateRecord());
     _persistNow();
     return buildSubmittedFields();
   }
@@ -1003,6 +1016,43 @@ class UiBlockController extends ChangeNotifier {
     _computed = next;
   }
 
+  /// 构造当前内存中的状态快照记录，保留最后一次真实编辑时间戳，避免延迟落库伪造新改动。
+  GeneratedUiStateRecord buildStateRecord() => GeneratedUiStateRecord(
+    id: GeneratedUiRepository.recordId(
+      conversationId: conversationId,
+      branchScopeKey: branchScopeKey,
+      blockId: blockId,
+    ),
+    conversationId: conversationId,
+    messageId: messageId,
+    branchScopeKey: branchScopeKey,
+    uiId: _doc.id,
+    blockId: blockId,
+    revision: _doc.revision,
+    values: Map<String, Object?>.of(_values),
+    submitted: _submitted,
+    submittedValues: _submittedValues == null
+        ? null
+        : Map<String, Object?>.of(_submittedValues!),
+    actionStates: Map<String, UiToolActionState>.of(_actionStates),
+    dataSnapshots: {
+      for (final entry in _dataSnapshots.entries)
+        if (!entry.value.loading) entry.key: entry.value,
+    },
+    migratedFromBlockId: _migratedFromBlockId,
+    migrationSummary: _migrationSummary,
+    updatedAt: _lastStateUpdatedAt ?? DateTime.now(),
+  );
+
+  /// 立即刷出尚未落库的节流变更（用于拖动条刚结束即点选项/发送按钮时避免防抖竞态）。
+  GeneratedUiStateRecord flushPendingPersist() {
+    final record = buildStateRecord();
+    if (_dirtyPending) {
+      _persistNow();
+    }
+    return record;
+  }
+
   void _schedulePersist() {
     _dirtyPending = true;
     _persistTimer?.cancel();
@@ -1017,32 +1067,7 @@ class UiBlockController extends ChangeNotifier {
     _dirtyPending = false;
     final persist = onPersist;
     if (persist == null) return;
-    final record = GeneratedUiStateRecord(
-      id: GeneratedUiRepository.recordId(
-        conversationId: conversationId,
-        branchScopeKey: branchScopeKey,
-        blockId: blockId,
-      ),
-      conversationId: conversationId,
-      messageId: messageId,
-      branchScopeKey: branchScopeKey,
-      uiId: _doc.id,
-      blockId: blockId,
-      revision: _doc.revision,
-      values: Map<String, Object?>.of(_values),
-      submitted: _submitted,
-      submittedValues: _submittedValues == null
-          ? null
-          : Map<String, Object?>.of(_submittedValues!),
-      actionStates: Map<String, UiToolActionState>.of(_actionStates),
-      dataSnapshots: {
-        for (final entry in _dataSnapshots.entries)
-          if (!entry.value.loading) entry.key: entry.value,
-      },
-      migratedFromBlockId: _migratedFromBlockId,
-      migrationSummary: _migrationSummary,
-      updatedAt: DateTime.now(),
-    );
+    final record = buildStateRecord();
     unawaited(persist(record));
   }
 

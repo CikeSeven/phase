@@ -22,6 +22,7 @@ class GenerativeUiChatScope extends InheritedWidget {
     this.isToolDataLoading = false,
     required this.attachments,
     this.onPersistState,
+    this.onLiveStateChanged,
     this.onSubmitEvent,
     this.onFollowup,
     this.onReferenceUi,
@@ -41,6 +42,7 @@ class GenerativeUiChatScope extends InheritedWidget {
   final bool isToolDataLoading;
   final Map<String, Attachment> attachments;
   final Future<void> Function(GeneratedUiStateRecord record)? onPersistState;
+  final void Function(GeneratedUiStateRecord record)? onLiveStateChanged;
   final void Function(UiEventPart event)? onSubmitEvent;
   final void Function(String prompt)? onFollowup;
   final void Function(String uiId)? onReferenceUi;
@@ -124,9 +126,11 @@ class GenerativeUiRailRow extends StatelessWidget {
     final scope = GenerativeUiChatScope.maybeOf(context);
     final entry = scope?.topology.entryForBlock(part.blockId);
     final record = scope?.stateRecords[part.blockId];
-    final prevState = entry?.replacesBlockId != null
-        ? scope?.stateRecords[entry!.replacesBlockId!]?.values
+    final prevRecord = entry?.replacesBlockId != null
+        ? scope?.stateRecords[entry!.replacesBlockId!]
         : null;
+    final prevState = prevRecord?.values;
+    final prevUpdatedAt = prevRecord?.updatedAt;
     final knot = resolveKnotKind(part: part, topology: entry, record: record);
 
     return QiaoyueThreadRow(
@@ -149,10 +153,12 @@ class GenerativeUiRailRow extends StatelessWidget {
           topologyEntry: entry,
           persistedRecord: record,
           previousVersionState: prevState,
+          previousVersionUpdatedAt: prevUpdatedAt,
           attachments: scope?.attachments ?? const {},
           branchToolCalls: scope?.branchToolCalls ?? const {},
           isToolDataLoading: scope?.isToolDataLoading ?? false,
           onPersistState: scope?.onPersistState,
+          onLiveStateChanged: scope?.onLiveStateChanged,
           onSubmitEvent: scope?.onSubmitEvent,
           onFollowup: scope?.onFollowup,
           onReferenceUi: scope?.onReferenceUi,

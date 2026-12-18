@@ -16,6 +16,7 @@ import 'package:phase/features/generative_ui/engine/ui_tool_data_resolver.dart';
 import 'package:phase/features/generative_ui/engine/ui_version_migrator.dart';
 import 'package:phase/features/generative_ui/models/ui_action.dart';
 import 'package:phase/features/generative_ui/models/ui_state_record.dart';
+import 'package:phase/features/generative_ui/state/ui_block_controller.dart';
 
 void main() {
   const loanV1 = '''
@@ -346,6 +347,65 @@ void main() {
         now: DateTime(2026, 12, 18, 12, 3),
       );
       expect(migratedEval.single.included, isFalse);
+    });
+
+    test('拖动滑块后立即触发发送（防抖 160ms 内）仍携带实时最新值，且延迟落库不伪造新时间戳', () async {
+      final doc = UiParser.parseDocument(loanV1);
+      final persisted = <GeneratedUiStateRecord>[];
+      final live = <GeneratedUiStateRecord>[];
+      final ctrl = UiBlockController(
+        doc: doc,
+        conversationId: 'c-slider',
+        messageId: 'm-slider',
+        branchScopeKey: '',
+        blockId: 'blk-slider',
+        onPersist: (r) async => persisted.add(r),
+        onLiveStateChanged: live.add,
+      );
+      addTearDown(ctrl.dispose);
+
+      // 模拟拖动滑块：尚在 160ms 防抖窗口内，persisted 为空，但 live 已同步拿到最新值
+      ctrl.setField('principal', 260);
+      expect(persisted, isEmpty);
+      expect(live, hasLength(1));
+      expect(live.single.values['principal'], 260);
+      final editAt = live.single.updatedAt;
+
+      // 模拟拖动后立刻点击直接发送选项触发 flushPendingPersist
+      final flushed = ctrl.flushPendingPersist();
+      expect(persisted, hasLength(1));
+      expect(flushed.values['principal'], 260);
+      expect(flushed.updatedAt, editAt);
+
+      // 合并持久化与实时状态，并用评估器验证本次发送携带、发送后下一轮不重复携带
+      final engine = UiStatePerceptionEngine();
+      final candidate = UiPerceptionCandidate(
+        doc: doc,
+        blockId: 'blk-slider',
+        messageId: 'm-slider',
+        currentState: flushed.values,
+        updatedAt: flushed.updatedAt,
+      );
+      final beforeSend = engine.evaluateUpdatesForSend(
+        candidates: [candidate],
+        updatedAfter: editAt.subtract(const Duration(seconds: 5)),
+        now: editAt.add(const Duration(milliseconds: 5)),
+      );
+      expect(beforeSend.single.included, isTrue);
+      final frozen = engine.freeze(
+        beforeSend,
+        now: editAt.add(const Duration(milliseconds: 5)),
+      );
+      expect(frozen.observationText, contains('260 万'));
+
+      // 模拟再次拖动但在防抖落库前就点输入框发送：延迟落库后的 updatedAt 仍为真实编辑时间，不误触发下一轮
+      ctrl.setField('principal', 300);
+      final secondEditAt = live.last.updatedAt;
+      final sentAt = secondEditAt.add(const Duration(milliseconds: 20));
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      expect(persisted.last.values['principal'], 300);
+      expect(persisted.last.updatedAt, secondEditAt);
+      expect(persisted.last.updatedAt.isAfter(sentAt), isFalse);
     });
   });
 

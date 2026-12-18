@@ -38,10 +38,12 @@ class UiBlockHost extends StatefulWidget {
     this.topologyEntry,
     this.persistedRecord,
     this.previousVersionState,
+    this.previousVersionUpdatedAt,
     this.attachments = const {},
     this.branchToolCalls = const {},
     this.isToolDataLoading = false,
     this.onPersistState,
+    this.onLiveStateChanged,
     this.onSubmitEvent,
     this.onFollowup,
     this.onReferenceUi,
@@ -59,10 +61,12 @@ class UiBlockHost extends StatefulWidget {
   final UiBlockTopologyEntry? topologyEntry;
   final GeneratedUiStateRecord? persistedRecord;
   final Map<String, Object?>? previousVersionState;
+  final DateTime? previousVersionUpdatedAt;
   final Map<String, Attachment> attachments;
   final Map<String, ToolCallRecord> branchToolCalls;
   final bool isToolDataLoading;
   final Future<void> Function(GeneratedUiStateRecord record)? onPersistState;
+  final void Function(GeneratedUiStateRecord record)? onLiveStateChanged;
   final void Function(UiEventPart event)? onSubmitEvent;
   final void Function(String prompt)? onFollowup;
   final void Function(String uiId)? onReferenceUi;
@@ -109,9 +113,11 @@ class _UiBlockHostState extends State<UiBlockHost> {
       replacesDoc: widget.topologyEntry?.replacesDoc,
       replacesBlockId: widget.topologyEntry?.replacesBlockId,
       replacesState: widget.previousVersionState,
+      replacesUpdatedAt: widget.previousVersionUpdatedAt,
       branchToolCalls: widget.branchToolCalls,
       isToolDataLoading: widget.isToolDataLoading,
       onPersist: widget.onPersistState,
+      onLiveStateChanged: widget.onLiveStateChanged,
     );
     _controller.addListener(_onControllerChanged);
   }
@@ -135,9 +141,11 @@ class _UiBlockHostState extends State<UiBlockHost> {
         replacesDoc: widget.topologyEntry?.replacesDoc,
         replacesBlockId: widget.topologyEntry?.replacesBlockId,
         replacesState: widget.previousVersionState,
+        replacesUpdatedAt: widget.previousVersionUpdatedAt,
         branchToolCalls: widget.branchToolCalls,
         isToolDataLoading: widget.isToolDataLoading,
         onPersist: widget.onPersistState,
+        onLiveStateChanged: widget.onLiveStateChanged,
       );
       _controller.addListener(_onControllerChanged);
       return;
@@ -561,7 +569,7 @@ class _UiBlockHostState extends State<UiBlockHost> {
   }) {
     final callbacks = UiActionCallbacks(
       onSubmit: readOnly ? null : _handleSubmit,
-      onFollowup: readOnly ? null : widget.onFollowup,
+      onFollowup: readOnly ? null : _handleFollowup,
       onToolCall: readOnly ? null : _handleToolCall,
       onRefreshData: readOnly
           ? null
@@ -942,6 +950,12 @@ class _UiBlockHostState extends State<UiBlockHost> {
         ],
       ),
     );
+  }
+
+  void _handleFollowup(String prompt) {
+    final live = _controller.flushPendingPersist();
+    widget.onLiveStateChanged?.call(live);
+    widget.onFollowup?.call(prompt);
   }
 
   void _handleSubmit() {

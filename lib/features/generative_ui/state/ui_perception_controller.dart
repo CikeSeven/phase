@@ -14,6 +14,7 @@ class UiPerceptionDraftState {
     this.droppedAll = false,
     this.previousOverridesBeforeDropAll = const {},
     this.previousExcludedBeforeDropAll = const {},
+    this.liveStateRecords = const {},
   });
 
   final String draftText;
@@ -30,6 +31,9 @@ class UiPerceptionDraftState {
   final Map<String, bool> previousOverridesBeforeDropAll;
   final Set<String> previousExcludedBeforeDropAll;
 
+  /// 内存中的实时最新 UI 状态（消除 160ms 防抖落库窗口，确保拖完滑块立刻发送也能读取最新值）。
+  final Map<String, GeneratedUiStateRecord> liveStateRecords;
+
   UiPerceptionDraftState copyWith({
     String? draftText,
     Map<String, bool>? manualOverrides,
@@ -37,6 +41,7 @@ class UiPerceptionDraftState {
     bool? droppedAll,
     Map<String, bool>? previousOverridesBeforeDropAll,
     Set<String>? previousExcludedBeforeDropAll,
+    Map<String, GeneratedUiStateRecord>? liveStateRecords,
   }) => UiPerceptionDraftState(
     draftText: draftText ?? this.draftText,
     manualOverrides: manualOverrides ?? this.manualOverrides,
@@ -46,6 +51,7 @@ class UiPerceptionDraftState {
         previousOverridesBeforeDropAll ?? this.previousOverridesBeforeDropAll,
     previousExcludedBeforeDropAll:
         previousExcludedBeforeDropAll ?? this.previousExcludedBeforeDropAll,
+    liveStateRecords: liveStateRecords ?? this.liveStateRecords,
   );
 }
 
@@ -109,9 +115,32 @@ class UiPerceptionController extends _$UiPerceptionController {
     );
   }
 
-  /// 用户点击发送并冻结快照后清空本次手动覆盖（保留默认感知能力给下一轮）。
+  /// 同步记录某个 UI 块的最新交互状态，确保未完成防抖落库前点发送也能读取实时值。
+  void recordLiveState(GeneratedUiStateRecord record) {
+    final next = Map<String, GeneratedUiStateRecord>.of(state.liveStateRecords);
+    next[record.blockId] = record;
+    state = state.copyWith(liveStateRecords: next);
+  }
+
+  /// 将数据库持久化状态与内存实时状态合并（同 blockId 取更新更晚者）。
+  Map<String, GeneratedUiStateRecord> mergeStateRecords(
+    Map<String, GeneratedUiStateRecord> persisted,
+  ) {
+    if (state.liveStateRecords.isEmpty) return persisted;
+    final merged = Map<String, GeneratedUiStateRecord>.of(persisted);
+    for (final entry in state.liveStateRecords.entries) {
+      final existing = merged[entry.key];
+      if (existing == null ||
+          !entry.value.updatedAt.isBefore(existing.updatedAt)) {
+        merged[entry.key] = entry.value;
+      }
+    }
+    return merged;
+  }
+
+  /// 用户点击发送并冻结快照后清空本次手动覆盖（保留实时状态缓存与默认感知能力给下一轮）。
   void resetAfterSend() {
-    state = const UiPerceptionDraftState();
+    state = UiPerceptionDraftState(liveStateRecords: state.liveStateRecords);
   }
 
   /// 基于当前候选集评估全部界面状态列表。

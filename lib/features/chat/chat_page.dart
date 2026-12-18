@@ -55,6 +55,7 @@ import 'chat_editing_banner.dart';
 import 'chat_empty_state.dart';
 import 'chat_horizontal_drag_priority.dart';
 import 'chat_input_bar.dart';
+import 'ui_perception_send_helper.dart';
 import 'chat_markdown_media_context.dart';
 import 'chat_run_banner.dart';
 import 'chat_selection_area.dart';
@@ -1374,7 +1375,13 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
   Future<void> _handleUiFollowupSend(String prompt) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await ref.read(chatControllerProvider.notifier).send(prompt);
+      final uiEvents = freezeUiPerceptionEventsForSend(
+        ref,
+        widget.conversationId,
+      );
+      await ref
+          .read(chatControllerProvider.notifier)
+          .send(prompt, uiEvents: uiEvents);
     } on Failure catch (error) {
       if (!messenger.mounted) return;
       messenger.showSnackBar(
@@ -1502,6 +1509,14 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           onPersistState: (record) async {
             final repo = await ref.read(generatedUiRepositoryProvider.future);
             await repo.upsert(record);
+          },
+          onLiveStateChanged: (record) {
+            ref
+                .read(
+                  uiPerceptionControllerProvider(widget.conversationId)
+                      .notifier,
+                )
+                .recordLiveState(record);
           },
           onSubmitEvent: (event) => _handleUiEventSend(event),
           onFollowup: (prompt) => _handleUiFollowupSend(prompt),
