@@ -6,6 +6,7 @@ import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_scaffold.dart';
 import '../../core/widgets/icons/icons.dart';
+import '../../data/models/memory_entry.dart';
 import '../../data/repositories/memory_consolidation_repository.dart';
 import '../../data/repositories/memory_repository.dart';
 import 'dreaming/dreaming_scheduler.dart';
@@ -38,13 +39,20 @@ enum MemoryHubTab {
 /// 巧月长期记忆统一管理枢纽：整合记忆条目、待确认建议、历史与撤销、不再记住、后台活动及全作用域摘要与导入导出。
 ///
 /// 职责边界：
-/// - 输入：可选初始标签 [initialTab]；
-/// - 输出：切换呈现 6 大记忆治理视图并提供新增记忆入口；
+/// - 输入：可选初始标签 [initialTab] 与初始作用域筛选 [initialScopeType] / [initialOwnerId]；
+/// - 输出：切换呈现 6 大记忆治理视图并提供默认跟随当前作用域的新增记忆入口；
 /// - 副作用：委托各子视图读写记忆库并同步向量与调试状态。
 class MemoriesPage extends ConsumerStatefulWidget {
-  const MemoriesPage({super.key, this.initialTab});
+  const MemoriesPage({
+    super.key,
+    this.initialTab,
+    this.initialScopeType,
+    this.initialOwnerId,
+  });
 
   final MemoryHubTab? initialTab;
+  final MemoryScopeType? initialScopeType;
+  final String? initialOwnerId;
 
   @override
   ConsumerState<MemoriesPage> createState() => _MemoriesPageState();
@@ -52,6 +60,8 @@ class MemoriesPage extends ConsumerStatefulWidget {
 
 class _MemoriesPageState extends ConsumerState<MemoriesPage> {
   late MemoryHubTab _activeTab = widget.initialTab ?? MemoryHubTab.entries;
+  late MemoryScopeType? _activeScopeType = widget.initialScopeType;
+  late String? _activeOwnerId = widget.initialOwnerId;
 
   @override
   void didUpdateWidget(MemoriesPage oldWidget) {
@@ -59,6 +69,11 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
     if (widget.initialTab != null &&
         widget.initialTab != oldWidget.initialTab) {
       _activeTab = widget.initialTab!;
+    }
+    if (widget.initialScopeType != oldWidget.initialScopeType ||
+        widget.initialOwnerId != oldWidget.initialOwnerId) {
+      _activeScopeType = widget.initialScopeType;
+      _activeOwnerId = widget.initialOwnerId;
     }
   }
 
@@ -79,7 +94,10 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
           icon: const QiaoyueIcon(QiaoyueIcons.add),
           onPressed: () => showAppDialog<void>(
             context: context,
-            builder: (_) => const MemoryEditor(),
+            builder: (_) => MemoryEditor(
+              initialScopeType: _activeScopeType,
+              initialOwnerId: _activeOwnerId,
+            ),
           ),
         ),
       ],
@@ -125,6 +143,12 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
                 pendingApprovals: pendingApprovals,
                 dreamingRunning: dreamingRunning,
                 queuedJobs: stats?.queuedJobs ?? 0,
+                initialScopeType: widget.initialScopeType,
+                initialOwnerId: widget.initialOwnerId,
+                onActiveScopeChanged: (selection) {
+                  _activeScopeType = selection.scopeType;
+                  _activeOwnerId = selection.ownerId;
+                },
                 onOpenPending: () =>
                     setState(() => _activeTab = MemoryHubTab.pending),
                 onOpenActivity: () =>

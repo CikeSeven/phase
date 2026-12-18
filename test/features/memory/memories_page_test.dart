@@ -974,4 +974,80 @@ void main() {
       await _unmountAndFlush(tester);
     });
   }
+
+  testWidgets('全局管理记忆按助手筛选列出全部助手（含单助手与 0 条助手），且新建记忆自动预选当前助手', (tester) async {
+    late ToolLoopHarness h;
+    late Assistant defaultAssistant;
+    late Assistant emptyAssistant;
+    await tester.runAsync(() async {
+      h = await ToolLoopHarness.create(registry: ToolRegistry([]));
+      final asstRepo = AssistantRepository(h.database);
+      defaultAssistant = await asstRepo.ensureDefault();
+      emptyAssistant = Assistant(
+        id: 'a-zero-mem',
+        name: '空记忆助手',
+        systemPrompt: '',
+        createdAt: DateTime(2026, 12, 18),
+      );
+      await asstRepo.save(emptyAssistant);
+      await MemoryRepository(h.database).add(
+        content: '默认助手专属：记住测试偏好',
+        scopeType: MemoryScopeType.assistant,
+        ownerId: defaultAssistant.id,
+        assistantId: defaultAssistant.id,
+      );
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+
+    await _pumpPage(tester, h, const MemoriesPage(), 1.0, false);
+
+    // 切到「助手」作用域：即便只有 1 个助手有记忆，也必须展示全部助手芯片（含 0 条的助手）。
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('memory-scope-segmented')),
+        matching: find.text('助手'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('memory-owner-filter-strip')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('memory-owner-${defaultAssistant.id}')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('memory-owner-${emptyAssistant.id}')),
+      findsOneWidget,
+    );
+
+    // 选中「空记忆助手」后列表显示暂无匹配，再点右上角 + 新增记忆默认预选该助手。
+    await tester.tap(find.byKey(ValueKey('memory-owner-${emptyAssistant.id}')));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无匹配的记忆'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('添加记忆'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, '写入长期偏好或项目事实'),
+      '空记忆助手第一条专属记忆',
+    );
+    await tester.ensureVisible(find.text('保存'));
+    await tester.tap(find.text('保存'));
+    await _settleDb(tester);
+
+    final stored = await tester.runAsync(
+      () => MemoryRepository(h.database).listAll(),
+    );
+    final added = stored!.firstWhere((e) => e.content == '空记忆助手第一条专属记忆');
+    expect(added.scopeType, MemoryScopeType.assistant);
+    expect(added.ownerId, emptyAssistant.id);
+    expect(find.text('空记忆助手第一条专属记忆'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _unmountAndFlush(tester);
+  });
 }

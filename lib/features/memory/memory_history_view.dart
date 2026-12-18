@@ -43,9 +43,16 @@ class _HistoryOperationEntry {
 
 /// 记忆历史视图：审计日志、前后差异、冲突明细、单次与批次撤销、以及彻底清除可恢复副本。
 class MemoryHistoryView extends ConsumerStatefulWidget {
-  const MemoryHistoryView({super.key, this.inSheet = false});
+  const MemoryHistoryView({
+    super.key,
+    this.inSheet = false,
+    this.filterScopeType,
+    this.filterOwnerId,
+  });
 
   final bool inSheet;
+  final MemoryScopeType? filterScopeType;
+  final String? filterOwnerId;
 
   @override
   ConsumerState<MemoryHistoryView> createState() => _MemoryHistoryViewState();
@@ -264,7 +271,16 @@ class _MemoryHistoryViewState extends ConsumerState<MemoryHistoryView> {
               message: err is Failure ? err.userMessage : '读取失败',
             );
           }
-          final logs = snapshot.data ?? const <MemoryChangeLog>[];
+          final rawLogs = snapshot.data ?? const <MemoryChangeLog>[];
+          final logs = widget.filterScopeType == null
+              ? rawLogs
+              : [
+                  for (final l in rawLogs)
+                    if (l.scopeType == widget.filterScopeType &&
+                        (widget.filterOwnerId == null ||
+                            l.ownerId == widget.filterOwnerId))
+                      l,
+                ];
           final now = DateTime.now();
           final operations = _groupLogs(logs);
           final hasRecoverableSnapshots = logs.any(
@@ -303,48 +319,49 @@ class _MemoryHistoryViewState extends ConsumerState<MemoryHistoryView> {
               AppSpacing.xl,
             ),
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: qy.surface,
-                  borderRadius: AppRadius.panelAll,
-                  border: Border.all(color: qy.line),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '可撤销副本保留 ${MemoryRepository.defaultUndoRetention.inDays} 天',
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 18 / 13,
-                          color: qy.ink2,
-                          fontFeatures: QiaoyueTypography.tabularFeatures,
+              if (widget.filterScopeType == null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: qy.surface,
+                    borderRadius: AppRadius.panelAll,
+                    border: Border.all(color: qy.line),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '可撤销副本保留 ${MemoryRepository.defaultUndoRetention.inDays} 天',
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 18 / 13,
+                            color: qy.ink2,
+                            fontFeatures: QiaoyueTypography.tabularFeatures,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      key: const ValueKey('memory-purge-snapshots'),
-                      style: AppControlStyle.secondaryOutlined(
-                        context,
-                        danger: true,
-                        compact: true,
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        key: const ValueKey('memory-purge-snapshots'),
+                        style: AppControlStyle.secondaryOutlined(
+                          context,
+                          danger: true,
+                          compact: true,
+                        ),
+                        onPressed: _purging || !hasRecoverableSnapshots
+                            ? null
+                            : _confirmPurgeSnapshots,
+                        icon: _purging
+                            ? const AppLoadingIndicator.small()
+                            : const QiaoyueIcon(QiaoyueIcons.eraser, size: 14),
+                        label: const Text('彻底清除副本'),
                       ),
-                      onPressed: _purging || !hasRecoverableSnapshots
-                          ? null
-                          : _confirmPurgeSnapshots,
-                      icon: _purging
-                          ? const AppLoadingIndicator.small()
-                          : const QiaoyueIcon(QiaoyueIcons.eraser, size: 14),
-                      label: const Text('彻底清除副本'),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               if (_conflictNotice != null) ...[
                 const SizedBox(height: 10),
                 QiaoyueStatusBanner(
@@ -354,7 +371,8 @@ class _MemoryHistoryViewState extends ConsumerState<MemoryHistoryView> {
                   tone: QiaoyuePillTone.warning,
                 ),
               ],
-              const SizedBox(height: 12),
+              if (widget.filterScopeType == null || _conflictNotice != null)
+                const SizedBox(height: 12),
               for (var i = 0; i < operations.length; i++) ...[
                 if (i > 0) const SizedBox(height: 10),
                 if (operations[i].batchId != null &&

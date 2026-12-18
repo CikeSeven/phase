@@ -332,14 +332,28 @@ class SettingsSearchResults extends ConsumerWidget {
             keywords: [profile.name, '密钥', '凭证', 'key', '搜索', '网页搜索'],
             route: '/settings/web-search/${profile.id}',
           ),
-      for (final assistant in assistants)
+      for (final assistant in assistants) ...[
         _SearchEntry(
           icon: QiaoyueIcons.assistant,
           title: assistant.name,
           breadcrumb: '模型与助手 › 助手',
-          keywords: [assistant.name, '助手', '提示词'],
+          keywords: [
+            assistant.name,
+            if (assistant.bio.trim().isNotEmpty) assistant.bio.trim(),
+            '助手',
+            '提示词',
+            '人设',
+          ],
           route: '/assistants/${assistant.id}',
         ),
+        _SearchEntry(
+          icon: QiaoyueIcons.memory,
+          title: '${assistant.name} · 专属记忆',
+          breadcrumb: '助手 › ${assistant.name} › 记忆',
+          keywords: [assistant.name, '专属记忆', '助手记忆', '记忆', 'memory'],
+          route: '/assistants/${assistant.id}/memories',
+        ),
+      ],
       for (final skill in skills)
         _SearchEntry(
           icon: QiaoyueIcons.skill,

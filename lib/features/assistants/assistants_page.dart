@@ -2,20 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/error/failure.dart';
-import '../../../core/theme/app_control_style.dart';
-import '../../../core/widgets/app_bottom_bar.dart';
-import '../../../core/widgets/app_empty_state.dart';
-import '../../../core/widgets/app_scaffold.dart';
-import '../../../core/widgets/icons/icons.dart';
-import '../../../core/widgets/qiaoyue_primitives.dart';
-import '../../../core/widgets/settings_list_motion.dart';
-import '../../../data/models/assistant.dart';
+import '../../core/error/failure.dart';
+import '../../core/theme/app_control_style.dart';
+import '../../core/widgets/app_empty_state.dart';
+import '../../core/widgets/app_scaffold.dart';
+import '../../core/widgets/icons/icons.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
+import '../../core/widgets/settings_list_motion.dart';
+import '../../data/models/assistant.dart';
+import '../../data/models/memory_entry.dart';
+import '../../data/repositories/memory_repository.dart';
 import '../chat/chat_controller.dart';
 import '../chat/context/prompt_assembly.dart';
 import 'assistant_display_helpers.dart';
 
-/// 巧月助手列表：标识徽章、简介与实时配置摘要以及「当前」茜色状态徽章。
+/// 巧月助手列表：标识徽章、简介与实时配置/专属记忆摘要以及「当前」茜色状态徽章。
 class AssistantsPage extends ConsumerWidget {
   const AssistantsPage({super.key});
 
@@ -25,38 +26,38 @@ class AssistantsPage extends ConsumerWidget {
     final currentId = ref
         .watch(currentAssistantProvider(ref.watch(activeConversationProvider)))
         ?.id;
+    final memories = ref.watch(memoriesProvider).value ?? const [];
+    final now = DateTime.now();
+    final memoryCountByAssistant = <String, int>{};
+    for (final entry in memories) {
+      if (entry.scopeType != MemoryScopeType.assistant ||
+          !entry.enabled ||
+          entry.isExpiredAt(now)) {
+        continue;
+      }
+      final ownerId = entry.ownerId ?? entry.assistantId;
+      if (ownerId == null || ownerId.isEmpty) continue;
+      memoryCountByAssistant[ownerId] =
+          (memoryCountByAssistant[ownerId] ?? 0) + 1;
+    }
 
     return AppScaffold(
       title: '助手',
       actions: [
         IconButton(
+          key: const ValueKey('add-assistant'),
           tooltip: '新建助手',
           onPressed: () => context.push('/assistants/new'),
           icon: const QiaoyueIcon(QiaoyueIcons.add),
         ),
       ],
-      bottomBar: AppBottomBar(
-        child: Center(
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 688),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                key: const ValueKey('add-assistant'),
-                style: AppControlStyle.inkPrimary(context),
-                onPressed: () => context.push('/assistants/new'),
-                icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
-                label: const Text('新建助手'),
-              ),
-            ),
-          ),
-        ),
-      ),
       body: assistantsAsync.when(
         skipLoadingOnReload: true,
-        data: (assistants) =>
-            _AssistantList(assistants: assistants, currentId: currentId),
+        data: (assistants) => _AssistantList(
+          assistants: assistants,
+          currentId: currentId,
+          memoryCountByAssistant: memoryCountByAssistant,
+        ),
         loading: () => const SettingsLoading('正在读取助手'),
         error: (error, _) => AppEmptyState(
           icon: QiaoyueIcons.error,
@@ -75,17 +76,29 @@ class AssistantsPage extends ConsumerWidget {
 }
 
 class _AssistantList extends StatelessWidget {
-  const _AssistantList({required this.assistants, this.currentId});
+  const _AssistantList({
+    required this.assistants,
+    required this.memoryCountByAssistant,
+    this.currentId,
+  });
 
   final List<Assistant> assistants;
+  final Map<String, int> memoryCountByAssistant;
   final String? currentId;
 
   @override
   Widget build(BuildContext context) {
     if (assistants.isEmpty) {
-      return const AppEmptyState(
+      return AppEmptyState(
+        icon: QiaoyueIcons.assistant,
         title: '还没有助手',
         message: '新建一个助手，为它设定身份、默认模型与能力。',
+        action: FilledButton.icon(
+          style: AppControlStyle.inkPrimary(context),
+          onPressed: () => context.push('/assistants/new'),
+          icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
+          label: const Text('新建助手'),
+        ),
       );
     }
     return settingsListView(
@@ -98,6 +111,7 @@ class _AssistantList extends StatelessWidget {
               _AssistantRow(
                 assistant: assistant,
                 current: assistant.id == currentId,
+                memoryCount: memoryCountByAssistant[assistant.id] ?? 0,
               ),
           ],
         ),
@@ -107,10 +121,15 @@ class _AssistantList extends StatelessWidget {
 }
 
 class _AssistantRow extends StatelessWidget {
-  const _AssistantRow({required this.assistant, required this.current});
+  const _AssistantRow({
+    required this.assistant,
+    required this.current,
+    required this.memoryCount,
+  });
 
   final Assistant assistant;
   final bool current;
+  final int memoryCount;
 
   String _subtitle() {
     final bio = assistant.bio.trim();
@@ -120,25 +139,27 @@ class _AssistantRow extends StatelessWidget {
       assistant.persona,
     );
     final selection = assistant.defaultModelSelection;
-    if (bio.isEmpty &&
-        prompt.isEmpty &&
-        mergedPersona.isEmpty &&
-        selection == null &&
-        assistant.mcpServerIds.isEmpty &&
-        assistant.skillIds.isEmpty) {
-      return '还没有系统提示词';
-    }
     final summaryBio = bio.isNotEmpty
         ? bio
         : deriveAssistantBioFromPersona(mergedPersona);
     final parts = <String>[
       if (summaryBio.isNotEmpty) summaryBio,
-      selection == null ? '默认模型：跟随当前选择' : '默认模型：${selection.modelId}',
+      if (selection != null)
+        '默认模型：${selection.modelId}'
+      else if (summaryBio.isEmpty &&
+          prompt.isNotEmpty &&
+          memoryCount == 0 &&
+          assistant.mcpServerIds.isEmpty &&
+          assistant.skillIds.isEmpty)
+        '默认模型：跟随当前选择',
+      if (memoryCount > 0) '$memoryCount 条记忆',
+      if (assistant.skillIds.isNotEmpty) '${assistant.skillIds.length} 个 Skill',
       if (assistant.mcpServerIds.isNotEmpty)
         '${assistant.mcpServerIds.length} 个 MCP',
-      if (assistant.skillIds.isNotEmpty)
-        '${assistant.skillIds.length} 个 Skills',
     ];
+    if (parts.isEmpty) {
+      return '默认配置 · 跟随当前模型';
+    }
     return parts.join(' · ');
   }
 
@@ -162,7 +183,7 @@ class _AssistantRow extends StatelessWidget {
               tone: QiaoyuePillTone.progress,
             )
           : null,
-      showChevron: !current,
+      showChevron: true,
       onTap: () => context.push('/assistants/${assistant.id}'),
     );
   }

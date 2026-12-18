@@ -13,21 +13,26 @@ import '../../../data/models/reasoning_effort.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 
 /// 选择助手的默认模型（含服务商与推理等级）；返回 null 表示取消。
+///
+/// 传入 [onClear] 且当前已设默认模型时，顶栏右侧提供「跟随当前」快捷清除入口。
 Future<ModelSelection?> showAssistantModelSheet(
   BuildContext context, {
   required ModelSelection? current,
+  VoidCallback? onClear,
 }) {
   return showAppOptionSheet<ModelSelection>(
     context: context,
     backgroundColor: Colors.transparent,
-    builder: (context) => _AssistantModelSheet(current: current),
+    builder: (context) =>
+        _AssistantModelSheet(current: current, onClear: onClear),
   );
 }
 
 class _AssistantModelSheet extends ConsumerStatefulWidget {
-  const _AssistantModelSheet({this.current});
+  const _AssistantModelSheet({this.current, this.onClear});
 
   final ModelSelection? current;
+  final VoidCallback? onClear;
 
   @override
   ConsumerState<_AssistantModelSheet> createState() =>
@@ -70,6 +75,21 @@ class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
     return AppSheet(
       title: '默认模型',
       subtitle: '会话未单独选择模型时使用它',
+      titleTrailing: widget.current != null && widget.onClear != null
+          ? TextButton(
+              key: const ValueKey('clear-default-model'),
+              onPressed: () {
+                Navigator.of(context).pop();
+                widget.onClear!();
+              },
+              style: TextButton.styleFrom(
+                foregroundColor: qy.accent,
+                minimumSize: const Size(44, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('跟随当前'),
+            )
+          : null,
       footer: _EffortRow(
         effort: _effort,
         onChanged: (effort) => setState(() => _effort = effort),
