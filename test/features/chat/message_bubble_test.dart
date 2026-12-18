@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/core/theme/app_motion.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/features/chat/chat_markdown.dart';
@@ -582,16 +584,29 @@ void main() {
     );
 
     await tester.tap(copyFinder);
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(copied, ['需要复制的正文']);
-    expect(find.text('已复制'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(
+      tester
+          .widget<QiaoyueAnimatedIcon>(
+            find.descendant(
+              of: copyFinder,
+              matching: find.byType(QiaoyueAnimatedIcon),
+            ),
+          )
+          .trigger,
+      isNotNull,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
 
     await tester.tap(regenFinder);
     await tester.pumpAndSettle();
     expect(regenerated, 1);
   });
 
-  testWidgets('用户消息长按选中正文而非直接复制，点按在左侧展开编辑与复制按钮', (tester) async {
+  testWidgets('用户消息长按选中正文而非直接复制，点按在左侧顶部对齐展开编辑与复制按钮并播放复制动效', (tester) async {
     final copied = <String>[];
     var edited = 0;
     final selectionController = ChatSelectionController();
@@ -611,11 +626,12 @@ void main() {
         null,
       ),
     );
+    const multiLineText = '第一行用户输入正文用于选区测试\n第二行正文\n第三行正文\n第四行正文';
     final userMsg = ChatMessage(
       id: 'u1',
       conversationId: 'c1',
       role: ChatRole.user,
-      parts: const [TextPart(text: '用户输入正文用于长按选区测试')],
+      parts: const [TextPart(text: multiLineText)],
       createdAt: DateTime(2026),
     );
     await tester.pumpWidget(
@@ -638,12 +654,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 默认隐藏左侧按钮。
+    // 默认隐藏左侧按钮；4 行未超过 6 行不显示展开按钮与渐隐遮罩。
     expect(find.byKey(const ValueKey('edit-user-message-u1')), findsNothing);
     expect(find.byKey(const ValueKey('copy-user-message-u1')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('user-message-expand-toggle-u1')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('user-message-fade-u1')), findsNothing);
 
     // 长按选中文本，不触发直接复制。
-    await tester.longPress(find.text('用户输入正文用于长按选区测试'));
+    await tester.longPress(find.text(multiLineText));
     await tester.pumpAndSettle();
     expect(copied, isEmpty);
     expect(selectionController.hasSelection, isTrue);
@@ -654,7 +675,7 @@ void main() {
     expect(selectionController.hasSelection, isFalse);
     expect(find.byKey(const ValueKey('edit-user-message-u1')), findsNothing);
 
-    // 再次点按用户消息，在气泡左侧展开编辑与复制按钮。
+    // 再次点按用户消息，在气泡左侧顶部对齐展开编辑与复制按钮（而非垂直居中或贴底）。
     await tester.tap(find.byKey(const ValueKey('user-message-bubble-u1')));
     await tester.pumpAndSettle();
     final editFinder = find.byKey(const ValueKey('edit-user-message-u1'));
@@ -668,12 +689,34 @@ void main() {
     final bubbleRect = tester.getRect(bubbleFinder);
     expect(editRect.right, lessThanOrEqualTo(copyRect.left + 0.5));
     expect(copyRect.right, lessThan(bubbleRect.left));
+    expect(copyRect.top, closeTo(bubbleRect.top + 2, 1.0));
+    expect(editRect.top, closeTo(bubbleRect.top + 2, 1.0));
+    expect(copyRect.center.dy, lessThan(bubbleRect.center.dy - 10));
 
-    // 点按复制按钮复制正文并收起左侧按钮。
+    // 点按复制按钮：写入剪贴板、不弹「已复制」Toast、原位播放复制动效期间按钮保持可见，
+    // 动效完成后自动收起。
     await tester.tap(copyFinder);
+    await tester.pump();
+    expect(copied, [multiLineText]);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(copyFinder, findsOneWidget);
+    final animatedCopy = tester.widget<QiaoyueAnimatedIcon>(
+      find.descendant(
+        of: copyFinder,
+        matching: find.byType(QiaoyueAnimatedIcon),
+      ),
+    );
+    expect(animatedCopy.motion, same(QiaoyueMotions.copy));
+    expect(animatedCopy.trigger, isNotNull);
+    expect(animatedCopy.restIcon, same(QiaoyueIcons.confirm));
+
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(copyFinder, findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+
     await tester.pumpAndSettle();
-    expect(copied, ['用户输入正文用于长按选区测试']);
     expect(find.byKey(const ValueKey('copy-user-message-u1')), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
 
     // 再次点按并点击编辑按钮触发编辑回调并收起左侧按钮。
     await tester.tap(bubbleFinder);
@@ -683,6 +726,258 @@ void main() {
     expect(edited, 1);
     expect(find.byKey(const ValueKey('edit-user-message-u1')), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('超过 6 行的用户消息默认折叠并末行渐隐，靠左展开收起、与正文操作互不冲突且收起起手即动', (tester) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    final sixLinesText = List.generate(6, (i) => '正好第 ${i + 1} 行').join('\n');
+    final tenLinesText = List.generate(
+      10,
+      (i) => '第 ${i + 1} 行较长的用户消息正文用于验证折叠展开',
+    ).join('\n');
+
+    final sixLineMsg = ChatMessage(
+      id: 'u-six',
+      conversationId: 'c1',
+      role: ChatRole.user,
+      parts: [TextPart(text: sixLinesText)],
+      createdAt: DateTime(2026),
+    );
+    final longMsg = ChatMessage(
+      id: 'u-ten',
+      conversationId: 'c1',
+      role: ChatRole.user,
+      parts: [TextPart(text: tenLinesText)],
+      createdAt: DateTime(2026),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ListView(
+            children: [
+              MessageBubble(message: sixLineMsg, onEditUserMessage: () {}),
+              MessageBubble(message: longMsg, onEditUserMessage: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 恰好 6 行不折叠。
+    expect(
+      find.byKey(const ValueKey('user-message-expand-toggle-u-six')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('user-message-fade-u-six')), findsNothing);
+
+    // 10 行默认折叠为 6 行，末行采用纯透明度渐隐（无玻璃模糊）且底部靠左显示「展开」。
+    final bodyFinder = find.byKey(
+      const ValueKey('user-message-text-body-u-ten'),
+    );
+    final toggleFinder = find.byKey(
+      const ValueKey('user-message-expand-toggle-u-ten'),
+    );
+    final fadeFinder = find.byKey(const ValueKey('user-message-fade-u-ten'));
+    expect(bodyFinder, findsOneWidget);
+    expect(toggleFinder, findsOneWidget);
+    expect(fadeFinder, findsOneWidget);
+    expect(find.byType(ImageFiltered), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.text('展开'), findsOneWidget);
+    expect(find.text(tenLinesText), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('展开')).dx,
+      closeTo(tester.getTopLeft(find.text(tenLinesText)).dx, 0.5),
+    );
+
+    final collapsedHeight = tester.getSize(bodyFinder).height;
+
+    // 折叠态点按正文呼出左上角编辑/复制按钮（不触发展开），复制仍写入完整 10 行原文。
+    await tester.tap(bodyFinder);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('edit-user-message-u-ten')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('copy-user-message-u-ten')),
+      findsOneWidget,
+    );
+    expect(find.text('展开'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('copy-user-message-u-ten')));
+    await tester.pumpAndSettle();
+    expect(copied, [tenLinesText]);
+    expect(find.byKey(const ValueKey('copy-user-message-u-ten')), findsNothing);
+
+    // 点按底部「展开」按钮：展开至完整高度、移除渐隐遮罩、切为靠左「收起」，不误触编辑/复制栏。
+    await tester.tap(toggleFinder);
+    await tester.pumpAndSettle();
+    final expandedHeight = tester.getSize(bodyFinder).height;
+    expect(expandedHeight, greaterThan(collapsedHeight + 60));
+    expect(fadeFinder, findsNothing);
+    expect(find.text('收起'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('收起')).dx,
+      closeTo(tester.getTopLeft(find.text(tenLinesText)).dx, 0.5),
+    );
+    expect(find.byKey(const ValueKey('edit-user-message-u-ten')), findsNothing);
+
+    // 收起动效（docs/rules/motion.md §2）：约 20% 时长内高度变化已完成 40% 以上。
+    final totalDelta = expandedHeight - collapsedHeight;
+    await tester.tap(toggleFinder);
+    await tester.pump();
+    await tester.pump(
+      Duration(
+        milliseconds: (AppMotion.expansionClose.inMilliseconds * 0.2).round(),
+      ),
+    );
+    final earlyCollapseHeight = tester.getSize(bodyFinder).height;
+    final collapsedFraction =
+        (expandedHeight - earlyCollapseHeight) / totalDelta;
+    expect(collapsedFraction, greaterThan(0.4));
+
+    // 中途反向再次点按「展开」：下一帧高度连续不跳变。
+    await tester.tap(toggleFinder);
+    await tester.pump();
+    expect(
+      tester.getSize(bodyFinder).height,
+      closeTo(earlyCollapseHeight, 1.0),
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getSize(bodyFinder).height, greaterThan(earlyCollapseHeight));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(bodyFinder).height, closeTo(expandedHeight, 0.5));
+
+    // 完整收起后回到 6 行并恢复末行渐隐遮罩。
+    await tester.tap(toggleFinder);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(bodyFinder).height, closeTo(collapsedHeight, 0.5));
+    expect(fadeFinder, findsOneWidget);
+    expect(find.text('展开'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('浅深色主题与窄屏大字号下折叠用户消息（含窄多行文本）与减少动画均无溢出', (tester) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final narrowLinesMsg = ChatMessage(
+      id: 'u-narrow',
+      conversationId: 'c1',
+      role: ChatRole.user,
+      parts: const [TextPart(text: 'a\nb\nc\nd\ne\nf\ng')],
+      createdAt: DateTime(2026),
+    );
+    final longWrapMsg = ChatMessage(
+      id: 'u-wrap',
+      conversationId: 'c1',
+      role: ChatRole.user,
+      parts: [
+        TextPart(
+          text: List.generate(8, (i) => '第${i + 1}段较长正文内容用于窄屏大字号验收').join('\n'),
+        ),
+      ],
+      createdAt: DateTime(2026),
+    );
+
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2.0),
+              disableAnimations: true,
+            ),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: ListView(
+              key: ValueKey(theme.brightness),
+              children: [
+                MessageBubble(
+                  message: narrowLinesMsg,
+                  onEditUserMessage: () {},
+                ),
+                MessageBubble(message: longWrapMsg, onEditUserMessage: () {}),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('user-message-expand-toggle-u-narrow')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('user-message-fade-u-narrow')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('user-message-expand-toggle-u-wrap')),
+        findsOneWidget,
+      );
+
+      final collapsedHeight = tester
+          .getSize(
+            find.byKey(const ValueKey('user-message-text-body-u-narrow')),
+          )
+          .height;
+      await tester.tap(
+        find.byKey(const ValueKey('user-message-expand-toggle-u-narrow')),
+      );
+      await tester.pump();
+      // 减少动画时首帧即一步到位，无需等待动画时长。
+      expect(
+        tester
+            .getSize(
+              find.byKey(const ValueKey('user-message-text-body-u-narrow')),
+            )
+            .height,
+        greaterThan(collapsedHeight),
+      );
+      expect(
+        find.byKey(const ValueKey('user-message-fade-u-narrow')),
+        findsNothing,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('user-message-text-body-u-wrap')),
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('edit-user-message-u-wrap')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('copy-user-message-u-wrap')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('代码块复制仍调用剪贴板并保留原始代码', (tester) async {
