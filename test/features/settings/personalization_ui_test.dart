@@ -31,7 +31,10 @@ import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/context/awareness/context_awareness_models.dart';
 import 'package:phase/features/chat/context/awareness/context_orchestrator.dart';
+import 'package:phase/features/chat/context/chat_context_coordinator.dart';
+import 'package:phase/features/chat/context/context_budget_governance.dart';
 import 'package:phase/features/chat/context/context_debug_sheet.dart';
+import 'package:phase/features/chat/context/context_preview.dart';
 import 'package:phase/features/memory/dreaming/dreaming_scheduler.dart';
 import 'package:phase/features/memory/memory_embedding_service.dart';
 import 'package:phase/features/settings/model_routing_controller.dart';
@@ -340,57 +343,68 @@ void main() {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
 
-    final container = ProviderContainer(
-      overrides: [appDatabaseProvider.overrideWith((ref) => db)],
+    final previewDiagnostics = ContextAssemblyDiagnostics(
+      assembledAt: DateTime(2026, 6, 1),
+      snapshotVersion: 'abc123def456',
+      authorizationFingerprint: 'fp-1',
+      isTemporarySession: false,
+      personalizationEnabled: true,
+      isOrdinaryQa: false,
+      explicitRecallCue: true,
+      isLocalEstimate: true,
+      cacheHits: 1,
+      budget: const ContextBudgetAllocation(
+        effectiveInputWindow: 64000,
+        availableRemainingTokens: 32000,
+        totalBudgetTokens: 6400,
+        usedTokens: 480,
+        bucketBudgets: {
+          ContextBudgetBucket.profileAndSummary: 1600,
+          ContextBudgetBucket.longTermMemory: 2560,
+          ContextBudgetBucket.recentConversations: 1280,
+          ContextBudgetBucket.projectAndEnvironment: 960,
+        },
+        bucketUsed: {
+          ContextBudgetBucket.profileAndSummary: 120,
+          ContextBudgetBucket.longTermMemory: 360,
+          ContextBudgetBucket.recentConversations: 0,
+          ContextBudgetBucket.projectAndEnvironment: 0,
+        },
+        borrowedTokens: 0,
+      ),
+      traces: const [
+        ContextTraceItem(
+          candidateId: 'memory:m1',
+          sourceKind: ContextSourceKind.longTermMemory,
+          bucket: ContextBudgetBucket.longTermMemory,
+          title: '全局记忆（偏好）',
+          version: 'm:m1:v2',
+          estimatedTokens: 360,
+          relevance: 0.91,
+          selected: true,
+          reason: '中文全文索引命中',
+        ),
+      ],
+      sourceErrors: const {},
+      durationMs: 14,
     );
-    container
-        .read(contextDiagnosticsStoreProvider.notifier)
-        .record(
-          'conv-debug',
-          ContextAssemblyDiagnostics(
-            assembledAt: DateTime(2026, 6, 1),
-            snapshotVersion: 'abc123def456',
-            authorizationFingerprint: 'fp-1',
-            isTemporarySession: false,
-            personalizationEnabled: true,
-            isOrdinaryQa: false,
-            explicitRecallCue: true,
-            budget: const ContextBudgetAllocation(
-              effectiveInputWindow: 64000,
-              availableRemainingTokens: 32000,
-              totalBudgetTokens: 6400,
-              usedTokens: 480,
-              bucketBudgets: {
-                ContextBudgetBucket.profileAndSummary: 1600,
-                ContextBudgetBucket.longTermMemory: 2560,
-                ContextBudgetBucket.recentConversations: 1280,
-                ContextBudgetBucket.projectAndEnvironment: 960,
-              },
-              bucketUsed: {
-                ContextBudgetBucket.profileAndSummary: 120,
-                ContextBudgetBucket.longTermMemory: 360,
-                ContextBudgetBucket.recentConversations: 0,
-                ContextBudgetBucket.projectAndEnvironment: 0,
-              },
-              borrowedTokens: 0,
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWith((ref) => db),
+        nextTurnContextPreviewProvider('conv-debug').overrideWith(
+          (ref) async => NextTurnContextPreview(
+            conversationId: 'conv-debug',
+            assembledPrompt: null,
+            breakdown: const ContextTokenBreakdown(
+              dynamicMemoryAndRecallTokens: 480,
+              outputAndReasoningReserveTokens: 4096,
             ),
-            traces: const [
-              ContextTraceItem(
-                candidateId: 'memory:m1',
-                sourceKind: ContextSourceKind.longTermMemory,
-                bucket: ContextBudgetBucket.longTermMemory,
-                title: '全局记忆（偏好）',
-                version: 'm:m1:v2',
-                estimatedTokens: 360,
-                relevance: 0.91,
-                selected: true,
-                reason: '中文全文索引命中',
-              ),
-            ],
-            sourceErrors: const {},
-            durationMs: 14,
+            moduleOrder: const ['system_prompt', 'personalization_snapshot'],
+            personalizationDiagnostics: previewDiagnostics,
           ),
-        );
+        ),
+      ],
+    );
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -408,7 +422,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('本轮装配概览'), findsOneWidget);
+    expect(find.text('下一轮个性化预览'), findsOneWidget);
     expect(find.text('480 / 6400 token'), findsOneWidget);
     expect(find.textContaining('全局记忆（偏好）'), findsOneWidget);
     expect(find.text('中文全文索引命中'), findsOneWidget);

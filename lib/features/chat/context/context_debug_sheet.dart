@@ -15,7 +15,6 @@ import '../../../data/repositories/model_request_repository.dart';
 import '../../memory/dreaming/dreaming_scheduler.dart';
 import '../../memory/memory_consolidation_records_sheet.dart';
 import 'awareness/context_awareness_models.dart';
-import 'awareness/context_orchestrator.dart';
 import 'chat_context_coordinator.dart';
 import 'context_debug_tabs.dart';
 import 'context_preview.dart';
@@ -40,7 +39,11 @@ Future<void> showContextDebugSheet(
 
 enum _ContextDebugTab { preview, dispatched, budget, body }
 
-/// 四标签上下文装配诊断视图（保留全部个性化追踪与 Dreaming 整理统计）。
+/// 四标签上下文装配诊断视图：
+/// - Tab 1 严格只读下一轮只读预览诊断（零远端请求，不借用上一轮实际发送记录）；
+/// - Tab 2 按所选实际请求与快照版本展示个性化装配明细、10 类轨迹状态与记忆 ID 排查；
+/// - Tab 3 对比本地 10 类估算与服务端真实 Usage；
+/// - Tab 4 提供默认关闭、纯内存有上限的脱敏正文检查。
 class ContextDebugPanel extends ConsumerStatefulWidget {
   const ContextDebugPanel({required this.conversationId, super.key});
 
@@ -57,13 +60,9 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
   Widget build(BuildContext context) {
     final qy = context.qy;
     final conversationId = widget.conversationId;
-    final live = ref.watch(
-      contextDiagnosticsStoreProvider.select((m) => m[conversationId]),
-    );
     final requests =
         ref.watch(conversationRequestsProvider(conversationId)).value ??
         const <ModelRequestRecord>[];
-    final persistedMeta = _latestPersistedMetadata(requests);
     final statsAsync = ref.watch(memoryConsolidationStatsProvider);
     final previewAsync = ref.watch(
       nextTurnContextPreviewProvider(conversationId),
@@ -99,12 +98,11 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
             qy: qy,
             conversationId: conversationId,
             previewAsync: previewAsync,
-            live: live,
-            persistedMeta: persistedMeta,
             statsAsync: statsAsync,
             dreamingRunning: dreamingRunning,
           ),
           _ContextDebugTab.dispatched => DispatchedRequestsTab(
+            key: ValueKey('dispatched-$conversationId'),
             history: dispatchedHistory,
           ),
           _ContextDebugTab.budget => BudgetAndCacheTab(
@@ -147,8 +145,6 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
     required QiaoyueColors qy,
     required String conversationId,
     required AsyncValue<NextTurnContextPreview?> previewAsync,
-    required ContextAssemblyDiagnostics? live,
-    required Map<String, dynamic>? persistedMeta,
     required AsyncValue<MemoryConsolidationStats> statsAsync,
     required bool dreamingRunning,
   }) {
@@ -160,10 +156,9 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
           error: (_, _) => const DebugMutedCard(text: '暂时无法计算下一轮预览'),
           data: (preview) {
             if (preview == null) {
-              return const DebugMutedCard(
-                text: '新会话或尚未配置模型时暂无下一轮预览。发送一条消息后可查看完整分项预算。',
-              );
+              return const DebugMutedCard(text: '暂无下一轮预览诊断');
             }
+            final diag = preview.personalizationDiagnostics;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -201,19 +196,14 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
                   ),
                 ],
                 const SizedBox(height: 16),
+                if (diag == null)
+                  const DebugMutedCard(text: '暂无下一轮预览诊断')
+                else
+                  _PreviewPersonalizationSection(diagnostics: diag),
               ],
             );
           },
         ),
-        if (live != null) ...[
-          _LiveDiagnosticsSection(diagnostics: live),
-        ] else if (persistedMeta != null) ...[
-          _PersistedMetadataSection(metadata: persistedMeta),
-        ] else ...[
-          const DebugMutedCard(
-            text: '本会话尚无个性化上下文装配记录。发送一条消息后可在此查看本轮命中来源与预算占比。',
-          ),
-        ],
         const SizedBox(height: 18),
         const QiaoyueSectionHeader(title: '自动记忆整理'),
         const SizedBox(height: 8),
@@ -232,21 +222,11 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
       ],
     );
   }
-
-  static Map<String, dynamic>? _latestPersistedMetadata(
-    List<ModelRequestRecord> records,
-  ) {
-    for (final record in records) {
-      final raw = record.contextSnapshot['personalization'];
-      if (raw is Map<String, dynamic>) return raw;
-      if (raw is Map) return Map<String, dynamic>.from(raw);
-    }
-    return null;
-  }
 }
 
-class _LiveDiagnosticsSection extends StatelessWidget {
-  const _LiveDiagnosticsSection({required this.diagnostics});
+/// Tab 1 专用下一轮个性化只读预览诊断区（严格绑定 `preview.personalizationDiagnostics`）。
+class _PreviewPersonalizationSection extends StatelessWidget {
+  const _PreviewPersonalizationSection({required this.diagnostics});
 
   final ContextAssemblyDiagnostics diagnostics;
 
@@ -256,14 +236,29 @@ class _LiveDiagnosticsSection extends StatelessWidget {
     final budget = diagnostics.budget;
     final selected = diagnostics.selectedTraces;
     final skipped = diagnostics.skippedTraces;
+    final hasBucketBreakdown =
+        budget.bucketBudgets.isNotEmpty || budget.bucketUsed.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const QiaoyueSectionHeader(title: '本轮装配概览'),
+        const QiaoyueSectionHeader(title: '下一轮个性化预览'),
         const SizedBox(height: 8),
         QiaoyueGroupedCard(
           children: [
+            DebugKeyValueRow(
+              label: '预估口径',
+              value: '本地估算（零远端请求）',
+              pill: QiaoyueStatusPill(
+                label: diagnostics.isLocalEstimate ? '本地估算' : '只读预览',
+                tone: QiaoyuePillTone.progress,
+                showDot: false,
+              ),
+            ),
+            DebugKeyValueRow(
+              label: '缓存命中',
+              value: '${diagnostics.cacheHits} 项',
+            ),
             DebugKeyValueRow(
               label: '状态',
               value: diagnostics.isTemporarySession
@@ -300,10 +295,46 @@ class _LiveDiagnosticsSection extends StatelessWidget {
               value:
                   '${diagnostics.snapshotVersion} · ${diagnostics.durationMs} ms',
             ),
+            if (diagnostics.retrievalPath != null)
+              DebugKeyValueRow(
+                label: '检索路径',
+                value: formatRetrievalPath(diagnostics.retrievalPath!),
+              ),
+            if (diagnostics.vectorFallbackReason != null)
+              DebugKeyValueRow(
+                label: '向量状态',
+                value: formatVectorFallbackReason(
+                  diagnostics.vectorFallbackReason!,
+                ),
+              ),
           ],
         ),
+        const SizedBox(height: 12),
+        const QiaoyueSectionHeader(title: '查询分类'),
+        const SizedBox(height: 8),
+        DebugQueryFlagsCard(
+          isOrdinaryQa: diagnostics.isOrdinaryQa,
+          isSelfInfoQuery: diagnostics.isSelfInfoQuery,
+          isPureChitChat: diagnostics.isPureChitChat,
+          explicitRecallCue: diagnostics.explicitRecallCue,
+        ),
+        if (hasBucketBreakdown) ...[
+          const SizedBox(height: 12),
+          const QiaoyueSectionHeader(title: '分桶预算'),
+          const SizedBox(height: 8),
+          QiaoyueGroupedCard(
+            children: [
+              for (final bucket in ContextBudgetBucket.values)
+                DebugKeyValueRow(
+                  label: bucket.label,
+                  value:
+                      '${budget.bucketUsed[bucket] ?? 0} / ${budget.bucketBudgets[bucket] ?? 0} token',
+                ),
+            ],
+          ),
+        ],
         if (diagnostics.sourceErrors.isNotEmpty) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           const QiaoyueSectionHeader(title: '降级与超时'),
           const SizedBox(height: 8),
           QiaoyueGroupedCard(
@@ -317,21 +348,27 @@ class _LiveDiagnosticsSection extends StatelessWidget {
             ],
           ),
         ],
-        const SizedBox(height: 16),
-        QiaoyueSectionHeader(title: '已注入来源（${selected.length}）'),
+        const SizedBox(height: 14),
+        QiaoyueSectionHeader(title: '预计注入来源（${selected.length}）'),
         const SizedBox(height: 8),
         if (selected.isEmpty)
-          const DebugMutedCard(text: '本轮未注入额外动态上下文片段。')
+          const DebugMutedCard(text: '下一轮预计不注入额外动态上下文片段。')
         else
           QiaoyueGroupedCard(
-            children: [for (final item in selected) _TraceRow(item: item)],
+            children: [
+              for (final item in selected)
+                DebugTraceRow(trace: DebugTraceViewData.fromTraceItem(item)),
+            ],
           ),
         if (skipped.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          QiaoyueSectionHeader(title: '未入选或被裁减（${skipped.length}）'),
+          const SizedBox(height: 14),
+          QiaoyueSectionHeader(title: '预计跳过或裁剪（${skipped.length}）'),
           const SizedBox(height: 8),
           QiaoyueGroupedCard(
-            children: [for (final item in skipped) _TraceRow(item: item)],
+            children: [
+              for (final item in skipped)
+                DebugTraceRow(trace: DebugTraceViewData.fromTraceItem(item)),
+            ],
           ),
         ],
         const SizedBox(height: 6),
@@ -342,46 +379,6 @@ class _LiveDiagnosticsSection extends StatelessWidget {
             height: 17,
             color: qy.ink2,
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PersistedMetadataSection extends StatelessWidget {
-  const _PersistedMetadataSection({required this.metadata});
-
-  final Map<String, dynamic> metadata;
-
-  @override
-  Widget build(BuildContext context) {
-    final version = metadata['snapshotVersion'] as String? ?? '—';
-    final budgetMap = metadata['budget'] is Map
-        ? Map<String, dynamic>.from(metadata['budget'] as Map)
-        : const <String, dynamic>{};
-    final used = (budgetMap['usedTokens'] as num?)?.toInt() ?? 0;
-    final budget = (budgetMap['totalBudgetTokens'] as num?)?.toInt() ?? 0;
-    final selectedCount = (metadata['selectedCount'] as num?)?.toInt() ?? 0;
-    final skippedCount = (metadata['skippedCount'] as num?)?.toInt() ?? 0;
-    final durationMs = (metadata['durationMs'] as num?)?.toInt() ?? 0;
-    final isTemp = metadata['isTemporarySession'] as bool? ?? false;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const QiaoyueSectionHeader(title: '最近持久化的装配记录'),
-        const SizedBox(height: 8),
-        QiaoyueGroupedCard(
-          children: [
-            DebugKeyValueRow(label: '快照版本', value: version),
-            DebugKeyValueRow(label: '会话隔离', value: isTemp ? '临时会话' : '常规会话'),
-            DebugKeyValueRow(label: '预算占用', value: '$used / $budget token'),
-            DebugKeyValueRow(
-              label: '候选结果',
-              value: '注入 $selectedCount 项 · 略过 $skippedCount 项',
-            ),
-            DebugKeyValueRow(label: '装配耗时', value: '$durationMs ms'),
-          ],
         ),
       ],
     );
@@ -444,82 +441,6 @@ class _DreamingStatsCard extends StatelessWidget {
           onTap: onOpenRecords,
         ),
       ],
-    );
-  }
-}
-
-class _TraceRow extends StatelessWidget {
-  const _TraceRow({required this.item});
-
-  final ContextTraceItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              QiaoyueIcon(
-                item.selected ? QiaoyueIcons.confirm : QiaoyueIcons.hide,
-                size: 14,
-                color: item.selected ? qy.ready : qy.ink2,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '${item.sourceKind.label} · ${item.title}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    height: 19 / 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: qy.ink,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '≈ ${item.estimatedTokens} t',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: qy.ink2,
-                  fontFeatures: QiaoyueTypography.tabularFeatures,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 3),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              Text(
-                item.reason,
-                style: TextStyle(fontSize: 12, height: 17 / 12, color: qy.ink2),
-              ),
-              if (item.truncated)
-                const QiaoyueStatusPill(
-                  label: '已截断',
-                  tone: QiaoyuePillTone.warning,
-                  showDot: false,
-                ),
-              Text(
-                'v${item.version}',
-                style: QiaoyueTypography.mono(
-                  fontSize: 11,
-                  height: 16,
-                  color: qy.ink2,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }

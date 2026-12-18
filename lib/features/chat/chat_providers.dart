@@ -290,6 +290,10 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
           required breakdown,
           secretHeaderNames = const {},
           extraSecrets = const [],
+          personalization,
+          snapshotVersion,
+          attemptNumber,
+          isSteerRebuilt = false,
         }) => ref
             .read(requestDebugStoreProvider.notifier)
             .recordDispatched(
@@ -301,6 +305,10 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
               breakdown: breakdown,
               secretHeaderNames: secretHeaderNames,
               extraSecrets: extraSecrets,
+              personalization: personalization,
+              snapshotVersion: snapshotVersion,
+              attemptNumber: attemptNumber,
+              isSteerRebuilt: isSteerRebuilt,
             ),
     onRequestUsageRecorded:
         ({required conversationId, required requestId, required usage}) => ref

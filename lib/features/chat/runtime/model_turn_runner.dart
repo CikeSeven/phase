@@ -90,6 +90,10 @@ class ModelTurnRunnerFactory {
     required ContextTokenBreakdown breakdown,
     Set<String> secretHeaderNames,
     Iterable<String> extraSecrets,
+    Map<String, dynamic>? personalization,
+    String? snapshotVersion,
+    int? attemptNumber,
+    bool isSteerRebuilt,
   })?
   onRequestDispatched;
   final void Function({
@@ -188,6 +192,10 @@ class ModelTurnRunner {
     required ContextTokenBreakdown breakdown,
     Set<String> secretHeaderNames,
     Iterable<String> extraSecrets,
+    Map<String, dynamic>? personalization,
+    String? snapshotVersion,
+    int? attemptNumber,
+    bool isSteerRebuilt,
   })?
   _onRequestDispatched;
   final void Function({
@@ -226,6 +234,9 @@ class ModelTurnRunner {
   ProviderRuntimeCredentials? _currentCredentials;
   bool _currentIsTemporarySession = false;
   Map<String, dynamic> _currentContextSnapshot = const {};
+  Map<String, dynamic>? _currentPersonalizationSnapshot;
+  String? _currentSnapshotVersion;
+  bool _currentIsSteerRebuilt = false;
   int _usageRevision = 0;
   String? _responseModelId;
   int? _turnThinkingDurationMs;
@@ -355,6 +366,9 @@ class ModelTurnRunner {
     _doneCompleter = null;
     _pendingFlush = Future.value();
     _requestId = null;
+    _currentPersonalizationSnapshot = null;
+    _currentSnapshotVersion = null;
+    _currentIsSteerRebuilt = false;
     _turnParts = const [];
     _attachments = const {};
     _liveParts.clear();
@@ -371,6 +385,7 @@ class ModelTurnRunner {
     required ContextMeasurement? inputMeasurement,
     required ProviderRuntimeCredentials credentials,
     Map<String, dynamic>? personalizationSnapshot,
+    bool isSteerRebuilt = false,
   }) async {
     final run = _run;
     final repository = _repository;
@@ -389,18 +404,30 @@ class ModelTurnRunner {
     _requestId = generateId();
     _usageRevision = 0;
     _responseModelId = null;
+    final toolReadbacks = extractRecallToolReadbacks(request.messages);
+    final enrichedPersonalization =
+        (personalizationSnapshot == null && toolReadbacks.isEmpty)
+        ? null
+        : <String, dynamic>{
+            ...?personalizationSnapshot,
+            if (toolReadbacks.isNotEmpty) 'toolReadbacks': toolReadbacks,
+          };
     final isTemporarySession =
-        personalizationSnapshot?['isTemporarySession'] == true;
+        enrichedPersonalization?['isTemporarySession'] == true;
     final initialContextSnapshot = isTemporarySession
         ? const <String, dynamic>{}
         : <String, dynamic>{
             ...?inputMeasurement?.toSnapshot(),
-            'personalization': ?personalizationSnapshot,
+            'personalization': ?enrichedPersonalization,
           };
     _currentInputMeasurement = inputMeasurement;
     _currentCredentials = credentials;
     _currentIsTemporarySession = isTemporarySession;
     _currentContextSnapshot = initialContextSnapshot;
+    _currentPersonalizationSnapshot = enrichedPersonalization;
+    _currentSnapshotVersion =
+        enrichedPersonalization?['snapshotVersion'] as String?;
+    _currentIsSteerRebuilt = isSteerRebuilt;
     await _requests.prepare(
       ModelRequestRecord(
         id: _requestId!,
@@ -815,6 +842,10 @@ class ModelTurnRunner {
           .firstOrNull;
       final systemPrompt = contextSystemPrompt(_run.configuration);
       final tools = _tools.definitions;
+      // 在 `_buildContext` 冻结快照清空标记前捕获是否由 Steer 话题切换触发重检。
+      final isSteerRebuilt =
+          _dynamicSession?.requiresRebuild == true &&
+          _dynamicSession?.rebuildReason == 'topic_shift';
       ContextBuild context;
       try {
         context = await _buildContext(provider, messages, tools);
@@ -912,6 +943,7 @@ class ModelTurnRunner {
           credentials: credentials,
           personalizationSnapshot: context.personalizationDiagnostics
               ?.toSafeMetadataJson(),
+          isSteerRebuilt: isSteerRebuilt,
         );
         if (isCancelled || turn.cancelled || turn.steered) return turn;
         final error = _streamError;
@@ -1170,6 +1202,10 @@ class ModelTurnRunner {
           breakdown: breakdown,
           secretHeaderNames: creds?.customHeaders.keys.toSet() ?? const {},
           extraSecrets: creds?.redactionSecrets ?? const [],
+          personalization: _currentPersonalizationSnapshot,
+          snapshotVersion: _currentSnapshotVersion,
+          attemptNumber: _attemptIndex,
+          isSteerRebuilt: _currentIsSteerRebuilt,
         );
         if (meta != null && !_currentIsTemporarySession) {
           unawaited(
