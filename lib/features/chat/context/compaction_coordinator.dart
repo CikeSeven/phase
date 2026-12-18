@@ -16,6 +16,7 @@ import '../../../data/repositories/model_request_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/request_plan.dart';
 import '../../tools/tool.dart';
+import 'context_budget_governance.dart';
 import 'context_builder.dart';
 import 'context_meter.dart';
 import 'prompt_assembly.dart';
@@ -148,7 +149,54 @@ class CompactionCoordinator {
     }
     var applied = active;
     String? notice;
-    final before = plan.estimatedInputTokens;
+    var before = plan.estimatedInputTokens;
+    // 在调用摘要模型之前先执行确定性阶梯裁剪（降级旧截图/进度/旧结构块/收缩动态记忆/归档旧工具检索），
+    // 若裁剪后经协议重测已回落到阈值以内，可避免无谓的摘要模型请求或无历史可摘要时的硬失败。
+    if (!measureOnly &&
+        !cancellation.isCancelled &&
+        ((!force &&
+                measurement.estimatedInputTokens >
+                    measurement.inputBudget * policy.trigger) ||
+            measurement.estimatedInputTokens > measurement.inputBudget)) {
+      final fixedPrefixTokens =
+          measurement.systemTokens + measurement.toolTokens;
+      final trimTargetBudget = !force
+          ? (measurement.inputBudget * policy.trigger).floor()
+          : measurement.inputBudget;
+      final trimResult = ContextBudgetGovernance.applyOverflowTrimming(
+        messages: selected,
+        fixedPrefixTokens: fixedPrefixTokens,
+        inputBudget: trimTargetBudget,
+        protectedMessageIds: protectedIds,
+      );
+      final didTrim = trimResult.appliedActions.any(
+        (action) =>
+            action != ContextTrimAction.requiresCompaction &&
+            action != ContextTrimAction.rejected,
+      );
+      if (didTrim) {
+        final trimmedPlan = await planRequest(
+          profile,
+          request.copyWith(messages: trimResult.messages),
+        );
+        if (trimmedPlan.estimatedInputTokens < before) {
+          selected = trimResult.messages;
+          plan = trimmedPlan;
+          before = trimmedPlan.estimatedInputTokens;
+          measurement = await meter.measure(
+            conversationId: conversationId,
+            plan: plan,
+            generation: sourceGeneration,
+            requests: const [],
+            contextWindow: contextWindow,
+            windowSource: windowSource,
+            catalogMaxOutputTokens: catalogMaxOutputTokens,
+            policy: policy,
+            assembledPrompt: assembledPrompt,
+          );
+        }
+      }
+    }
     if (!measureOnly &&
         !cancellation.isCancelled &&
         (force ||

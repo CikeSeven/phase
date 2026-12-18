@@ -190,7 +190,7 @@ void main() {
         isEmpty,
       );
 
-      // 4. 应用退后台（paused / hidden / detached）
+      // 4. 应用退后台（paused / hidden / detached）清零缓存并暂停后台采集，恢复前台后允许继续采集
       for (final lifecycle in [
         AppLifecycleState.paused,
         AppLifecycleState.hidden,
@@ -202,6 +202,7 @@ void main() {
           container.read(requestDebugStoreProvider).payloadsFor('c1'),
           isEmpty,
         );
+        store.onAppLifecycleChanged(AppLifecycleState.resumed);
       }
 
       // 5. 关闭正文调试开关

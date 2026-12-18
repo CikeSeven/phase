@@ -288,11 +288,15 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
   }
 
   /// 真正提交（发送 / Steer / 入队）瞬间：先刷防抖盘、校验目标有效、再冻结不可变草稿快照。
+  ///
+  /// 排队或运行中插话入队时应传 [registerPendingPolish] = `false`，避免尚未发出的队列条目
+  /// 提前覆盖当前运行中的会话对账槽；实际发送后由持久化用户消息上的快照元数据按轮精确对账。
   Future<WritingBlockFreezeResult> freezeTargetForSubmission({
     required String conversationId,
     required String activeBranchId,
     required List<ChatMessage> branchMessages,
     required String composerText,
+    bool registerPendingPolish = true,
   }) async {
     // 1. 先同步刷盘所有未落库的 160ms 防抖编辑
     await flushPendingDrafts(conversationId: conversationId);
@@ -350,11 +354,13 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
         composerState.copyWith(
           clearBoundTarget: true,
           dismissedKeys: const {},
-          pendingPolish: PendingWritingPolish(
-            snapshot: snapshot,
-            source: WritingBlockVersionSource.polish,
-            createdAt: DateTime.now(),
-          ),
+          pendingPolish: registerPendingPolish
+              ? PendingWritingPolish(
+                  snapshot: snapshot,
+                  source: WritingBlockVersionSource.polish,
+                  createdAt: DateTime.now(),
+                )
+              : null,
         ),
       );
       return WritingBlockFreezeSuccess(snapshot);
@@ -383,17 +389,21 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
       composerState.copyWith(
         clearBoundTarget: true,
         dismissedKeys: const {},
-        pendingPolish: PendingWritingPolish(
-          snapshot: snapshot,
-          source: WritingBlockVersionSource.polish,
-          createdAt: DateTime.now(),
-        ),
+        pendingPolish: registerPendingPolish
+            ? PendingWritingPolish(
+                snapshot: snapshot,
+                source: WritingBlockVersionSource.polish,
+                createdAt: DateTime.now(),
+              )
+            : null,
       ),
     );
     return WritingBlockFreezeSuccess(snapshot);
   }
 
   /// 将不可变草稿快照编码为附带给模型的 [UiEventPart]（绝不自动注入未关联的本地手改稿）。
+  ///
+  /// 同时在内部 `meta` 字段持久化完整冻结快照，支持排队出队、连续多条润色与应用重启后按真实发包消息精确对账。
   static UiEventPart buildSnapshotEventPart(
     FrozenWritingDraftSnapshot snapshot,
   ) {
@@ -414,17 +424,43 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
       summary: '基于 ${snapshot.baseVersionId} 版本润色',
       observationText: observation,
       frozenAt: snapshot.frozenAt,
+      meta: {'frozenDraftSnapshot': snapshot.toJson()},
     );
   }
 
-  /// 当助手输出新版本 `<phase-draft>` 时，与当前挂起润色目标对账，保护并发手改不丢失。
+  /// 从已落库的用户消息中提取附带的不可变冻结草稿快照（供当前运行结束时按轮精确对账）。
+  static FrozenWritingDraftSnapshot? extractSnapshotFromMessage(
+    ChatMessage userMessage,
+  ) {
+    for (final part in userMessage.parts) {
+      if (part is! UiEventPart || !part.uiId.startsWith('draft:')) continue;
+      final raw = part.meta?['frozenDraftSnapshot'];
+      if (raw is Map) {
+        final decoded = FrozenWritingDraftSnapshot.fromJson(
+          Map<String, dynamic>.from(raw),
+        );
+        if (decoded != null) return decoded;
+      }
+    }
+    return null;
+  }
+
+  /// 当助手输出新版本 `<phase-draft>` 时，与触发本轮的冻结快照对账，保护并发手改不丢失。
+  ///
+  /// 优先使用由已消费持久化用户消息恢复的 [snapshotOverride]；仅在测试或未传入覆盖时回退内存 `pendingPolish`。
   Future<void> reconcileIncomingDraft({
     required String conversationId,
     required WritingBlockPart incomingPart,
+    FrozenWritingDraftSnapshot? snapshotOverride,
+    WritingBlockVersionSource source = WritingBlockVersionSource.polish,
   }) async {
     final pending = forConversation(conversationId).pendingPolish;
-    if (pending == null) return;
-    final target = pending.snapshot.target;
+    final snapshot = snapshotOverride ?? pending?.snapshot;
+    if (snapshot == null) return;
+    final resolvedSource = snapshotOverride != null
+        ? source
+        : (pending?.source ?? source);
+    final target = snapshot.target;
     if (incomingPart.draftId != target.draftId &&
         incomingPart.title.trim() != target.title.trim()) {
       return;
@@ -441,14 +477,22 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
       messageId: target.messageId,
       blockId: target.blockId,
       draftId: target.draftId,
-      originalContent: pending.snapshot.frozenContent,
+      originalContent: snapshot.frozenContent,
       newContent: incomingPart.content,
-      source: pending.source,
-      frozenBaseContent: pending.snapshot.frozenContent,
-      parentVersionId: pending.snapshot.baseVersionId,
+      source: resolvedSource,
+      frozenBaseContent: snapshot.frozenContent,
+      parentVersionId: snapshot.baseVersionId,
     );
     final current = forConversation(conversationId);
-    _update(conversationId, current.copyWith(clearPendingPolish: true));
+    final pendingTarget = current.pendingPolish?.snapshot.target;
+    if (pendingTarget != null &&
+        pendingTarget.branchId == target.branchId &&
+        pendingTarget.messageId == target.messageId &&
+        pendingTarget.blockId == target.blockId &&
+        current.pendingPolish!.snapshot.contentDigest ==
+            snapshot.contentDigest) {
+      _update(conversationId, current.copyWith(clearPendingPolish: true));
+    }
   }
 
   void _update(String conversationId, WritingBlockComposerState next) {

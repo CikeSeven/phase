@@ -191,7 +191,6 @@ Map<String, dynamic> messageEvidence(
             'result': callId,
             'sourceId': p.recordId,
             'status': p.status,
-            'terminalCategory': toolResultTerminalCategory(p),
             'closed': p.closed,
             'content': content,
             'isError': isError,

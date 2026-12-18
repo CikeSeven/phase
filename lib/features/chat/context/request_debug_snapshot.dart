@@ -45,34 +45,57 @@ abstract final class RequestRedactor {
     r'(Bearer\s+[A-Za-z0-9._\-+/=]{8,}|sk-[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9\-]{10,})',
   );
 
-  static Map<String, String> redactHeaders(Map<String, String> headers) {
+  static Map<String, String> redactHeaders(
+    Map<String, String> headers, {
+    Set<String> secretHeaderNames = const {},
+    Iterable<String> extraSecrets = const [],
+  }) {
+    final lowerSecretNames = {
+      for (final name in secretHeaderNames) name.trim().toLowerCase(),
+    };
     return {
       for (final entry in headers.entries)
-        entry.key: _isSensitiveKey(entry.key)
+        entry.key:
+            (_isSensitiveKey(entry.key) ||
+                lowerSecretNames.contains(entry.key.trim().toLowerCase()))
             ? '[REDACTED]'
-            : redactString(entry.value),
+            : redactString(entry.value, extraSecrets: extraSecrets),
     };
   }
 
-  static Uri redactUri(Uri uri) {
+  static Uri redactUri(Uri uri, {Iterable<String> extraSecrets = const []}) {
     if (uri.queryParameters.isEmpty) return uri;
     final nextQuery = <String, dynamic>{};
     for (final entry in uri.queryParametersAll.entries) {
       if (_sensitiveQueryParams.contains(entry.key.toLowerCase())) {
         nextQuery[entry.key] = '[REDACTED]';
       } else {
-        nextQuery[entry.key] = entry.value.map(redactString).toList();
+        nextQuery[entry.key] = entry.value
+            .map((v) => redactString(v, extraSecrets: extraSecrets))
+            .toList();
       }
     }
     return uri.replace(queryParameters: nextQuery);
   }
 
-  static Map<String, dynamic> redactPayload(Map<String, dynamic> payload) {
-    final result = _redactValue(payload, parentKey: null);
+  static Map<String, dynamic> redactPayload(
+    Map<String, dynamic> payload, {
+    Iterable<String> extraSecrets = const [],
+  }) {
+    final normalizedSecrets = _normalizeSecrets(extraSecrets);
+    final result = _redactValue(
+      payload,
+      parentKey: null,
+      normalizedSecrets: normalizedSecrets,
+    );
     return result is Map<String, dynamic> ? result : const {};
   }
 
-  static Object? _redactValue(Object? value, {required String? parentKey}) {
+  static Object? _redactValue(
+    Object? value, {
+    required String? parentKey,
+    required List<String> normalizedSecrets,
+  }) {
     if (value == null || value is num || value is bool) return value;
     if (value is String) {
       if (parentKey != null && _isSensitiveKey(parentKey)) {
@@ -81,11 +104,16 @@ abstract final class RequestRedactor {
       if (_looksLikeLargeBase64(value)) {
         return '[REDACTED_BINARY:${value.length}B]';
       }
-      return redactString(value);
+      return _redactStringNormalized(value, normalizedSecrets);
     }
     if (value is List) {
       return [
-        for (final item in value) _redactValue(item, parentKey: parentKey),
+        for (final item in value)
+          _redactValue(
+            item,
+            parentKey: parentKey,
+            normalizedSecrets: normalizedSecrets,
+          ),
       ];
     }
     if (value is Map) {
@@ -99,22 +127,54 @@ abstract final class RequestRedactor {
             _looksLikeLargeBase64(entry.value as String)) {
           out[key] = '[REDACTED_BINARY:${(entry.value as String).length}B]';
         } else {
-          out[key] = _redactValue(entry.value, parentKey: key);
+          out[key] = _redactValue(
+            entry.value,
+            parentKey: key,
+            normalizedSecrets: normalizedSecrets,
+          );
         }
       }
       return out;
     }
-    return redactString(value.toString());
+    return _redactStringNormalized(value.toString(), normalizedSecrets);
   }
 
-  static String redactString(String input) {
-    var out = input.replaceAll(_inlineSecretPattern, '[REDACTED]');
+  static String redactString(
+    String input, {
+    Iterable<String> extraSecrets = const [],
+  }) => _redactStringNormalized(input, _normalizeSecrets(extraSecrets));
+
+  static List<String> _normalizeSecrets(Iterable<String> extraSecrets) {
+    final unique = <String>{};
+    for (final raw in extraSecrets) {
+      final trimmed = raw.trim();
+      if (trimmed.isNotEmpty) {
+        unique.add(raw);
+        if (trimmed != raw) unique.add(trimmed);
+      }
+    }
+    final sorted = unique.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    return sorted;
+  }
+
+  static String _redactStringNormalized(
+    String input,
+    List<String> normalizedSecrets,
+  ) {
+    var out = input;
+    for (final secret in normalizedSecrets) {
+      if (out.contains(secret)) {
+        out = out.replaceAll(secret, '[REDACTED]');
+      }
+    }
+    out = out.replaceAll(_inlineSecretPattern, '[REDACTED]');
     if (out.contains('http://') || out.contains('https://')) {
       out = out.replaceAllMapped(RegExp(r'https?://[^\s"\x27<>]+'), (m) {
         final raw = m.group(0)!;
         final uri = Uri.tryParse(raw);
         if (uri == null || uri.queryParameters.isEmpty) return raw;
-        return redactUri(uri).toString();
+        return redactUri(uri, extraSecrets: normalizedSecrets).toString();
       });
     }
     return out;

@@ -1292,11 +1292,13 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
     return _branchProjection;
   }
 
-  /// 重新生成最后一整轮回答；失败按统一文案提示，旧记录留在历史分支。
-  Future<void> _handleRegenerate() async {
+  /// 重新生成指定消息（或当前分支最后一整轮）的回答；失败按统一文案提示，旧记录留在历史分支。
+  Future<void> _handleRegenerate({String? targetMessageId}) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await ref.read(chatControllerProvider.notifier).regenerate();
+      await ref
+          .read(chatControllerProvider.notifier)
+          .regenerate(targetMessageId: targetMessageId);
     } on Failure catch (error) {
       if (!messenger.mounted) return;
       messenger.showSnackBar(
@@ -1610,7 +1612,8 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           },
           onRegenerateMessage: state.$5 || state.$3
               ? null
-              : (_) => unawaited(_handleRegenerate()),
+              : (messageId) =>
+                    unawaited(_handleRegenerate(targetMessageId: messageId)),
           child: GenerativeUiChatScope(
             conversationId: widget.conversationId,
             branchScopeKey: activeBranchId,

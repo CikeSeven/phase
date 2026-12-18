@@ -365,7 +365,8 @@ abstract final class ToolDiscoveryLayers {
         if (entry.tools.isNotEmpty) entry,
     ]..sort((a, b) => a.profile.id.compareTo(b.profile.id));
 
-    if (orderedDomainLabels.isEmpty && mcpEntriesWithTools.isEmpty) {
+    if (orderedDomainLabels.isEmpty &&
+        (!usesMcpProxy || mcpEntriesWithTools.isEmpty)) {
       return null;
     }
 

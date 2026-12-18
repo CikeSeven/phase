@@ -223,16 +223,24 @@ class McpCallTool extends Tool {
   (McpServerEntry, ToolSnapshot)? resolveTarget(
     Map<String, dynamic> arguments,
   ) {
-    final server = (arguments['server'] as String?)?.trim() ?? '';
-    final tool = (arguments['tool'] as String?)?.trim() ?? '';
+    final rawServer = arguments['server'];
+    final rawTool = arguments['tool'];
+    if (rawServer is! String || rawTool is! String) return null;
+    final server = rawServer.trim();
+    final tool = rawTool.trim();
     if (server.isEmpty || tool.isEmpty) return null;
     return runtime.resolveTool(server, tool);
   }
 
   @override
   String? validateArguments(Map<String, dynamic> arguments) {
-    final server = (arguments['server'] as String?)?.trim() ?? '';
-    final toolName = (arguments['tool'] as String?)?.trim() ?? '';
+    final rawServer = arguments['server'];
+    final rawTool = arguments['tool'];
+    if (rawServer is! String || rawTool is! String) {
+      return 'server 与 tool 必须为非空字符串';
+    }
+    final server = rawServer.trim();
+    final toolName = rawTool.trim();
     if (server.isEmpty || toolName.isEmpty) {
       return '请提供 server 与 tool 名称';
     }

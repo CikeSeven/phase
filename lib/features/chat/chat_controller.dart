@@ -109,7 +109,6 @@ class ChatController extends _$ChatController {
   final _completionTimers = <String, Timer>{};
   final _queueDrainTimers = <String, Timer>{};
   final _queuePersistChains = <String, Future<void>>{};
-  final _resumedBranchBypass = <String>{};
   final _messageQueues = ChatMessageQueueStore();
   final _blockedCompletions = <String>{};
   final _pausedCompletions = <String>{};
@@ -600,10 +599,15 @@ class ChatController extends _$ChatController {
     String text, {
     List<Attachment> attachments = const [],
     List<UiEventPart> uiEvents = const [],
+    String? expectedConversationId,
+    String? expectedBranchId,
     void Function()? onAccepted,
   }) async {
     _checkPermissionSave();
     final activeId = ref.read(activeConversationProvider).conversationId;
+    if (expectedConversationId != null && activeId != expectedConversationId) {
+      throw const OperationFailure('会话已切换，请重新发送');
+    }
     final isBusy = activeId == null
         ? (_operations.any((op) => op.conversationId == null) ||
               (state.activeConversationId == null && state.isGenerating))
@@ -619,6 +623,7 @@ class ChatController extends _$ChatController {
         operation: operation,
         attachments: attachments,
         uiEvents: uiEvents,
+        expectedBranchId: expectedBranchId,
         onAccepted: onAccepted,
       );
     } finally {
@@ -848,6 +853,7 @@ class ChatController extends _$ChatController {
     required ChatOperation operation,
     List<Attachment> attachments = const [],
     List<UiEventPart> uiEvents = const [],
+    String? expectedBranchId,
     void Function()? onAccepted,
     RunCancellation? panelCancellation,
     void Function()? onPanelAccepted,
@@ -937,6 +943,9 @@ class ChatController extends _$ChatController {
     if (thread == null) {
       throw const UnknownFailure('会话不存在或已删除');
     }
+    if (expectedBranchId != null && thread.activeBranchId != expectedBranchId) {
+      throw const OperationFailure('当前分支已切换，请重新确认后再发送');
+    }
     final claimed = [
       for (final attachment in attachments)
         attachment.withConversation(conversationId),
@@ -996,18 +1005,18 @@ class ChatController extends _$ChatController {
     );
   }
 
-  /// 从最近一条用户消息重新生成整轮回答。
+  /// 从指定消息（[targetMessageId]）对应的原始用户消息，或当前分支最近一条用户消息重新生成整轮回答。
   ///
   /// 原运行的所有回答、思考、调用与结果退出当前分支，保留在历史消息树；
   /// 新运行不继承这些内容，也不重放旧调用，工具仍由模型重新提出并授权。
-  Future<void> regenerate() async {
+  Future<void> regenerate({String? targetMessageId}) async {
     _checkPermissionSave();
     final conversationId = ref.read(activeConversationProvider).conversationId;
     if (conversationId == null || _busyFor(conversationId)) return;
     final operation = _beginOperation(conversationId);
     try {
       await ref.read(runRecoveryControllerProvider.notifier).initialize();
-      await _regenerate(operation);
+      await _regenerate(operation, targetMessageId: targetMessageId);
     } finally {
       _releaseOperation(operation);
     }
@@ -1181,7 +1190,10 @@ class ChatController extends _$ChatController {
     );
   }
 
-  Future<void> _regenerate(ChatOperation operation) async {
+  Future<void> _regenerate(
+    ChatOperation operation, {
+    String? targetMessageId,
+  }) async {
     final revision = _viewRevision;
     final conversationId = operation.conversationId;
     if (conversationId == null) return;
@@ -1192,9 +1204,20 @@ class ChatController extends _$ChatController {
     if (thread == null || thread.branch.isEmpty) return;
     final permissions = thread.conversation.permissions;
 
-    // 找到最近一条用户消息：它就是本轮要重新回答的输入。
+    // 指定消息时按该消息定位对应原始用户输入；否则取当前分支最近一条用户消息。
+    var searchEnd = thread.branch.length - 1;
+    if (targetMessageId != null) {
+      final targetIndex = thread.branch.indexWhere(
+        (message) => message.id == targetMessageId,
+      );
+      if (targetIndex < 0) {
+        throw const OperationFailure('目标消息不在当前分支中，无法重新生成');
+      }
+      searchEnd = targetIndex;
+    }
     final index = thread.branch.lastIndexWhere(
       (message) => message.role == ChatRole.user,
+      searchEnd,
     );
     if (index < 0) return;
     final userMessage = thread.branch[index];
@@ -1302,7 +1325,6 @@ class ChatController extends _$ChatController {
       targetLeaf,
       touchUpdatedAt: false,
     );
-    _resumedBranchBypass.remove(conversationId);
     await _refreshTailAnswerToolCallIdsIfNeeded(conversationId, repository);
     _syncAwaitingBackgroundTasks();
   }
@@ -1566,36 +1588,57 @@ class ChatController extends _$ChatController {
         panelCancellation: panelCancellation,
         onPanelAccepted: onPanelAccepted,
       );
-      await _reconcilePendingWritingDraft(repository, run.conversationId);
+      await _reconcilePendingWritingDraft(repository, run);
       _scheduleConversationTitle(run: run, selection: selection, runs: runs);
     } finally {
       if (identical(_drivers[operation], driver)) _drivers.remove(operation);
     }
   }
 
+  /// 按当前实际完成的 [run] 从已落库用户消息恢复冻结快照并逐条对账，
+  /// 避免尚未发出的排队润色与当前运行串台，同时支持多条排队与应用重启恢复。
   Future<void> _reconcilePendingWritingDraft(
     ConversationRepository repository,
-    String conversationId,
+    AgentRun run,
   ) async {
     if (!ref.mounted) return;
-    final session = ref.read(writingBlockSessionControllerProvider.notifier);
-    if (session.forConversation(conversationId).pendingPolish == null) return;
-    final thread = await repository.getThread(conversationId);
+    final thread = await repository.getThread(run.conversationId);
     if (thread == null || thread.branch.isEmpty) return;
+    final session = ref.read(writingBlockSessionControllerProvider.notifier);
+    final reconciledUserIds = <String>{};
     for (var i = thread.branch.length - 1; i >= 0; i--) {
       final msg = thread.branch[i];
-      if (msg.role != ChatRole.assistant) continue;
-      for (final part in msg.parts) {
-        if (part is WritingBlockPart &&
-            part.status == WritingBlockStatus.ready) {
-          await session.reconcileIncomingDraft(
-            conversationId: conversationId,
-            incomingPart: part,
-          );
-          return;
+      if (msg.role != ChatRole.assistant || msg.runId != run.id) continue;
+      final readyDrafts = [
+        for (final part in msg.parts)
+          if (part is WritingBlockPart &&
+              part.status == WritingBlockStatus.ready &&
+              part.content.trim().isNotEmpty)
+            part,
+      ];
+      if (readyDrafts.isEmpty) continue;
+      // 查找直接触发这条助手回复的用户消息（含 Steer 插入的新用户消息或本轮初始输入）。
+      ChatMessage? triggerUser;
+      for (var j = i - 1; j >= 0; j--) {
+        if (thread.branch[j].role == ChatRole.user) {
+          triggerUser = thread.branch[j];
+          break;
         }
       }
-      break;
+      if (triggerUser == null || !reconciledUserIds.add(triggerUser.id)) {
+        continue;
+      }
+      final snapshot = WritingBlockSessionController.extractSnapshotFromMessage(
+        triggerUser,
+      );
+      if (snapshot == null) continue;
+      for (final part in readyDrafts) {
+        await session.reconcileIncomingDraft(
+          conversationId: run.conversationId,
+          incomingPart: part,
+          snapshotOverride: snapshot,
+        );
+      }
     }
   }
 
@@ -1951,9 +1994,8 @@ class ChatController extends _$ChatController {
     }
   }
 
-  /// 解除暂停状态并继续逐条发送待发队列中的消息。
+  /// 解除暂停状态并继续逐条发送待发队列中的消息（出队与落库仍严格校验消息所属持久分支）。
   void resumeMessageQueue(String conversationId) {
-    _resumedBranchBypass.add(conversationId);
     _messageQueues.resume(conversationId);
     _syncMessageQueue(conversationId);
     if (_canAutoDrainQueue(conversationId)) {
@@ -2049,23 +2091,18 @@ class ChatController extends _$ChatController {
       _scheduleTaskReply(conversationId);
       return;
     }
-    // 自动出队前校验目标持久分支；若用户已切分支则退回队头并暂停，禁止误发到错误分支。
-    final bypassed = _resumedBranchBypass.remove(conversationId);
-    if (!bypassed) {
-      try {
-        final repository = await ref.read(
-          conversationRepositoryProvider.future,
-        );
-        final thread = await repository.getThread(conversationId);
-        if (thread != null && thread.activeBranchId != next.branchId) {
-          _messageQueues.restore(next, index: 0);
-          _messageQueues.pauseAfterInterruption(conversationId);
-          _syncMessageQueue(conversationId);
-          return;
-        }
-      } on Object {
-        // 读取分支异常时交由后续发送流程统一兜底处理。
+    // 出队前始终校验目标持久分支；若用户已切至其他分支则退回队头并保持暂停，禁止误发到错误分支。
+    try {
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      final thread = await repository.getThread(conversationId);
+      if (thread != null && thread.activeBranchId != next.branchId) {
+        _messageQueues.restore(next, index: 0);
+        _messageQueues.pauseAfterInterruption(conversationId);
+        _syncMessageQueue(conversationId);
+        return;
       }
+    } on Object {
+      // 读取分支异常时交由消费事务内的 verifyBranch 兜底拦截。
     }
     _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
@@ -2312,7 +2349,6 @@ class ChatController extends _$ChatController {
           .deleteConversation(conversationId);
       _queueDrainTimers.remove(conversationId)?.cancel();
       _queuePersistChains.remove(conversationId);
-      _resumedBranchBypass.remove(conversationId);
       _messageQueues.clearConversation(conversationId);
       _tailAnswerToolCallIds.remove(conversationId);
       _tailRefreshInFlight.remove(conversationId);

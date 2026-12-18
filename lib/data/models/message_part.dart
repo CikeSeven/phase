@@ -486,6 +486,7 @@ class UiEventPart extends MessagePart {
     this.frozenAt,
     this.uiCount = 1,
     this.fieldCount = 0,
+    this.meta,
   });
 
   final UiEventKind kind;
@@ -502,6 +503,9 @@ class UiEventPart extends MessagePart {
   final DateTime? frozenAt;
   final int uiCount;
   final int fieldCount;
+
+  /// 仅供宿主内部对账的持久化结构化元数据（如冻结文案快照），不渲染气泡也不拼接进模型正文。
+  final Map<String, dynamic>? meta;
 
   @override
   String get type => 'uiEvent';
@@ -521,6 +525,7 @@ class UiEventPart extends MessagePart {
     if (frozenAt != null) 'frozenAt': frozenAt!.toIso8601String(),
     if (uiCount > 1) 'uiCount': uiCount,
     if (fieldCount > 0) 'fieldCount': fieldCount,
+    if (meta != null && meta!.isNotEmpty) 'meta': meta,
   };
 
   factory UiEventPart.fromJson(Map<String, dynamic> json) => UiEventPart(
@@ -544,6 +549,9 @@ class UiEventPart extends MessagePart {
         : null,
     uiCount: (json['uiCount'] as num?)?.toInt() ?? 1,
     fieldCount: (json['fieldCount'] as num?)?.toInt() ?? 0,
+    meta: json['meta'] is Map
+        ? Map<String, dynamic>.from(json['meta'] as Map)
+        : null,
   );
 }
 

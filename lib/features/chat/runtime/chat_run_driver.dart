@@ -784,6 +784,7 @@ class ChatRunDriver implements AgentLoopHost {
         providerCallId: call.callId,
         providerData: call.providerData,
         recordId: call.recordId,
+        remainingContextBudgetBytes: _models?.lastRemainingContextBudgetBytes,
       ),
       cancellation,
       onProgress: (message) {

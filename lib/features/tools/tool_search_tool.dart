@@ -19,6 +19,7 @@ class ToolSearchTool extends Tool {
     required this.loadAuthorizedBuiltIns,
     required this.loadExposedBuiltInNames,
     this.loadMcpRuntime,
+    this.isMcpProxied,
     this.onActivateBuiltIns,
   });
 
@@ -32,6 +33,9 @@ class ToolSearchTool extends Tool {
 
   /// 当前运行绑定的 MCP 运行时（无 MCP 时返回 null）。
   final McpRunRuntime? Function()? loadMcpRuntime;
+
+  /// 当前运行是否通过 `mcp_call` 代理执行 MCP 工具；为 false 时 MCP 工具已直接注册为原生调用名。
+  final bool Function()? isMcpProxied;
 
   /// 将命中的低频内置工具标记为本运行已激活，供下一轮原生下发。
   final void Function(Set<String> toolNames)? onActivateBuiltIns;
@@ -163,10 +167,18 @@ class ToolSearchTool extends Tool {
         : const <Tool>[];
 
     final mcp = includeMcp ? loadMcpRuntime?.call() : null;
+    final mcpProxied = isMcpProxied?.call() ?? true;
     final sortedMcpEntries = mcp == null
         ? const <McpServerEntry>[]
         : ([...mcp.activeEntries]
             ..sort((a, b) => a.profile.id.compareTo(b.profile.id)));
+    final directMcpTools = (!mcpProxied && mcp != null)
+        ? (mcp.tools()..sort((a, b) => a.name.compareTo(b.name)))
+        : const <Tool>[];
+    final serverNameById = {
+      for (final entry in sortedMcpEntries)
+        entry.profile.id: entry.profile.name,
+    };
 
     final catalogEntries = <ToolCatalogEntry>[
       for (final tool in authorizedBuiltIns)
@@ -174,18 +186,32 @@ class ToolSearchTool extends Tool {
           tool,
           isAlreadyActive: exposedBuiltIns.contains(tool.name),
         ),
-      for (final entry in sortedMcpEntries)
-        for (final tool in entry.tools)
+      if (mcpProxied)
+        for (final entry in sortedMcpEntries)
+          for (final tool in entry.tools)
+            ToolCatalogEntry(
+              sourceKind: 'mcp',
+              sourceId: entry.profile.id,
+              sourceName: entry.profile.name,
+              domain: 'mcp',
+              toolName: tool.source.originalName,
+              description: tool.description,
+              inputSchema: tool.inputSchema,
+              definitionRevision: tool.source.definitionRevision,
+              activationMode: 'mcp_proxy',
+            )
+      else
+        for (final tool in directMcpTools)
           ToolCatalogEntry(
             sourceKind: 'mcp',
-            sourceId: entry.profile.id,
-            sourceName: entry.profile.name,
+            sourceId: tool.source.id,
+            sourceName: serverNameById[tool.source.id] ?? tool.source.id,
             domain: 'mcp',
-            toolName: tool.source.originalName,
+            toolName: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema,
             definitionRevision: tool.source.definitionRevision,
-            activationMode: 'mcp_proxy',
+            activationMode: 'already_active',
           ),
     ];
 

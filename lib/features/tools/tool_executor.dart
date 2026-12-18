@@ -40,6 +40,7 @@ class ToolExecutionRequest {
     this.recordId,
     this.originUiTitle,
     this.forceSingleUseConfirmation = false,
+    this.remainingContextBudgetBytes,
   });
 
   final String runId;
@@ -71,6 +72,9 @@ class ToolExecutionRequest {
 
   /// 强制经由用户单次确认执行（不得被 fullAccess 自动放行，也不得复用或签发本轮授权）。
   final bool forceSingleUseConfirmation;
+
+  /// 当前子轮剩余可用上下文预算（字节）；供工具目录按预算裁剪超大 Schema。
+  final int? remainingContextBudgetBytes;
 }
 
 /// 等待用户确认的请求：界面据此展示确认面板。
@@ -536,6 +540,7 @@ class ToolExecutor {
       fileAccess: request.fileAccess,
       confirmed: grant != null,
       permissionGrant: grant,
+      remainingContextBudgetBytes: request.remainingContextBudgetBytes,
       checkPermission: () async {
         cancellation.throwIfCancelled();
         final (latest, revision) = await _permissionFor(

@@ -270,19 +270,27 @@ class _McpSearchToolRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: qy.tag,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  item.serverName,
-                  style: TextStyle(
-                    fontSize: 11,
-                    height: 14 / 11,
-                    fontWeight: FontWeight.w600,
-                    color: qy.ink3,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 112),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: qy.tag,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    item.serverName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 14 / 11,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink3,
+                    ),
                   ),
                 ),
               ),

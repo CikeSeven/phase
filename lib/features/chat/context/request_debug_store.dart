@@ -51,6 +51,9 @@ class RequestDebugStore extends _$RequestDebugStore {
   final LinkedHashMap<String, RedactedRequestPayloadRecord> _payloadLru =
       LinkedHashMap<String, RedactedRequestPayloadRecord>();
 
+  /// 应用退至后台期间暂停写入内存正文缓存，恢复前台后继续按开关采集。
+  bool _isAppBackgrounded = false;
+
   @override
   RequestDebugStoreState build() {
     ref.listen(activeConversationProvider, (prev, next) {
@@ -82,7 +85,7 @@ class RequestDebugStore extends _$RequestDebugStore {
     );
   }
 
-  /// 在四协议发送边界记录发包元数据（及仅在开启正文调试时记录脱敏正文）。
+  /// 在四协议发送边界记录发包元数据（及仅在前台开启正文调试时记录脱敏正文）。
   DispatchedRequestMetadataView recordDispatched({
     required String requestId,
     required String conversationId,
@@ -90,6 +93,8 @@ class RequestDebugStore extends _$RequestDebugStore {
     required bool isTemporarySession,
     required DispatchedRequestEvent event,
     required ContextTokenBreakdown breakdown,
+    Set<String> secretHeaderNames = const {},
+    Iterable<String> extraSecrets = const [],
   }) {
     final modules = DispatchedRequestMetadataView.extractModuleHashes(
       event.protocol,
@@ -124,13 +129,15 @@ class RequestDebugStore extends _$RequestDebugStore {
       state.metadataByConversation,
     )..[conversationId] = List.unmodifiable(nextMetaList);
 
-    if (state.bodyCaptureEnabled) {
+    if (state.bodyCaptureEnabled && !_isAppBackgrounded) {
       _insertRedactedPayload(
         requestId: requestId,
         conversationId: conversationId,
         modelId: modelId,
         event: event,
         rawPayloadSha256: rawSha,
+        secretHeaderNames: secretHeaderNames,
+        extraSecrets: extraSecrets,
       );
     }
 
@@ -192,12 +199,16 @@ class RequestDebugStore extends _$RequestDebugStore {
     _publish(state.metadataByConversation);
   }
 
-  /// 钩子 5：应用进入后台（`paused` / `hidden` / `detached`）立即清零内存正文缓存。
+  /// 钩子 5：应用进入后台（`paused` / `hidden` / `detached`）立即清零内存正文缓存并暂停后台采集；
+  /// 恢复至前台（`resumed`）后重新允许按当前开关采集。
   void onAppLifecycleChanged(AppLifecycleState lifecycleState) {
     if (lifecycleState == AppLifecycleState.paused ||
         lifecycleState == AppLifecycleState.hidden ||
         lifecycleState == AppLifecycleState.detached) {
+      _isAppBackgrounded = true;
       clearAllPayloads();
+    } else if (lifecycleState == AppLifecycleState.resumed) {
+      _isAppBackgrounded = false;
     }
   }
 
@@ -222,10 +233,22 @@ class RequestDebugStore extends _$RequestDebugStore {
     required String modelId,
     required DispatchedRequestEvent event,
     required String rawPayloadSha256,
+    Set<String> secretHeaderNames = const {},
+    Iterable<String> extraSecrets = const [],
   }) {
-    final redactedHeaders = RequestRedactor.redactHeaders(event.headers);
-    final redactedUri = RequestRedactor.redactUri(event.uri).toString();
-    var redactedPayload = RequestRedactor.redactPayload(event.payload);
+    final redactedHeaders = RequestRedactor.redactHeaders(
+      event.headers,
+      secretHeaderNames: secretHeaderNames,
+      extraSecrets: extraSecrets,
+    );
+    final redactedUri = RequestRedactor.redactUri(
+      event.uri,
+      extraSecrets: extraSecrets,
+    ).toString();
+    var redactedPayload = RequestRedactor.redactPayload(
+      event.payload,
+      extraSecrets: extraSecrets,
+    );
     var estimatedBytes = _estimateRecordBytes(
       redactedUri,
       redactedHeaders,

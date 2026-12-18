@@ -77,7 +77,6 @@ class McpRunRuntime {
         final prompts = client.capabilities.prompts
             ? await client.listPrompts(cancellation)
             : existing.prompts;
-        _catalogGenerations[serverId] = genBefore;
         final version =
             client.protocolVersion ?? existing.protocolVersion ?? '2025-11-25';
         await repository.saveCatalog(
@@ -89,6 +88,8 @@ class McpRunRuntime {
           resourceTemplates: templates,
           prompts: prompts,
         );
+        // 仅在目录成功落库后再推进代次确认，避免持久化失败时漏掉下次重拉。
+        _catalogGenerations[serverId] = genBefore;
         nextById[serverId] = McpServerEntry(
           profile: existing.profile,
           tools: tools,

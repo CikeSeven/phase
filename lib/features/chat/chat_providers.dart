@@ -279,6 +279,8 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
           required isTemporarySession,
           required event,
           required breakdown,
+          secretHeaderNames = const {},
+          extraSecrets = const [],
         }) => ref
             .read(requestDebugStoreProvider.notifier)
             .recordDispatched(
@@ -288,6 +290,8 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
               isTemporarySession: isTemporarySession,
               event: event,
               breakdown: breakdown,
+              secretHeaderNames: secretHeaderNames,
+              extraSecrets: extraSecrets,
             ),
     onRequestUsageRecorded:
         ({required conversationId, required requestId, required usage}) => ref

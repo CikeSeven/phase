@@ -727,6 +727,7 @@ class ChatToolRuntimeFactory {
           ],
           loadExposedBuiltInNames: () => partition.exposedNames,
           loadMcpRuntime: () => proxyPreviewRuntime,
+          isMcpProxied: () => useMcpProxy,
         ),
       if (proxyPreviewRuntime != null && !needsUnifiedSearch)
         McpSearchTool(proxyPreviewRuntime),
@@ -1029,6 +1030,9 @@ class ChatToolRuntimeFactory {
             loadExposedBuiltInNames: () =>
                 runtime.run.configuration.exposedTools,
             loadMcpRuntime: () => runtime.mcp,
+            isMcpProxied: () => runtime.run.configuration.enabledTools.contains(
+              McpCallTool.toolName,
+            ),
             onActivateBuiltIns: (names) =>
                 runtime.activateDeferredBuiltIns(names),
           )
@@ -1315,6 +1319,9 @@ class ChatToolRuntime {
                 },
                 loadExposedBuiltInNames: () => run.configuration.exposedTools,
                 loadMcpRuntime: () => mcp,
+                isMcpProxied: () => run.configuration.enabledTools.contains(
+                  McpCallTool.toolName,
+                ),
                 onActivateBuiltIns: activateDeferredBuiltIns,
               ))
         : null;

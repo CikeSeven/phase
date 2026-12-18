@@ -88,6 +88,8 @@ class ModelTurnRunnerFactory {
     required bool isTemporarySession,
     required DispatchedRequestEvent event,
     required ContextTokenBreakdown breakdown,
+    Set<String> secretHeaderNames,
+    Iterable<String> extraSecrets,
   })?
   onRequestDispatched;
   final void Function({
@@ -184,6 +186,8 @@ class ModelTurnRunner {
     required bool isTemporarySession,
     required DispatchedRequestEvent event,
     required ContextTokenBreakdown breakdown,
+    Set<String> secretHeaderNames,
+    Iterable<String> extraSecrets,
   })?
   _onRequestDispatched;
   final void Function({
@@ -219,6 +223,7 @@ class ModelTurnRunner {
   TokenUsage? _turnUsage;
   String? _requestId;
   ContextMeasurement? _currentInputMeasurement;
+  ProviderRuntimeCredentials? _currentCredentials;
   bool _currentIsTemporarySession = false;
   Map<String, dynamic> _currentContextSnapshot = const {};
   int _usageRevision = 0;
@@ -239,6 +244,15 @@ class ModelTurnRunner {
       isCancelled || _stoppedManually || _steerInterrupted;
   RunCancellation get _activeCancellation => _turnCancellation ?? _cancellation;
   String? get tailId => _turnTailId;
+
+  /// 最近一次上下文测算估算出的剩余可用上下文空间（字节，供工具目录大 Schema 降级判定）。
+  int? get lastRemainingContextBudgetBytes {
+    final m = _currentInputMeasurement;
+    if (m == null) return null;
+    final remainingTokens = m.inputBudget - m.estimatedInputTokens;
+    if (remainingTokens <= 0) return 0;
+    return remainingTokens * 3;
+  }
 
   Future<ModelTurnResult> runTurn({
     required int logicalTurn,
@@ -384,6 +398,7 @@ class ModelTurnRunner {
             'personalization': ?personalizationSnapshot,
           };
     _currentInputMeasurement = inputMeasurement;
+    _currentCredentials = credentials;
     _currentIsTemporarySession = isTemporarySession;
     _currentContextSnapshot = initialContextSnapshot;
     await _requests.prepare(
@@ -1144,6 +1159,7 @@ class ModelTurnRunner {
                   _currentInputMeasurement?.outputReserveTokens ?? 4096,
               marginTokens: _currentInputMeasurement?.marginTokens ?? 1024,
             );
+        final creds = _currentCredentials;
         final meta = onDispatched(
           requestId: reqId,
           conversationId: _run.conversationId,
@@ -1151,6 +1167,8 @@ class ModelTurnRunner {
           isTemporarySession: _currentIsTemporarySession,
           event: event,
           breakdown: breakdown,
+          secretHeaderNames: creds?.customHeaders.keys.toSet() ?? const {},
+          extraSecrets: creds?.redactionSecrets ?? const [],
         );
         if (meta != null && !_currentIsTemporarySession) {
           unawaited(

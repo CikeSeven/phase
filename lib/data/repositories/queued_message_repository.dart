@@ -7,6 +7,7 @@ import '../../core/error/failure.dart';
 import '../../core/utils/logger.dart';
 import '../../features/chat/chat_message_queue.dart';
 import '../datasources/local/app_database.dart';
+import '../datasources/local/conversation_search_fts.dart';
 import '../models/attachment.dart';
 import '../models/chat_message.dart';
 import '../models/conversation_branch.dart';
@@ -185,6 +186,7 @@ class QueuedMessageRepository {
     required String? parentId,
     required List<MessagePart> parts,
     String? runId,
+    bool verifyBranch = true,
   }) {
     return _guard('原子消费排队消息失败', () async {
       return _db.transaction(() async {
@@ -198,15 +200,20 @@ class QueuedMessageRepository {
           return (message: messageFromRow(existing), inserted: false);
         }
 
-        // 继承父消息持久分支 ID（若为首条则回退根分支 ''）
+        // 校验并继承父消息持久分支 ID（禁止将原分支的排队消息与冻结草稿误投到已切换的分支）。
         var resolvedBranchId = queued.branchId;
         if (parentId != null) {
           final parentRow = await (_db.select(
             _db.messages,
           )..where((t) => t.id.equals(parentId))).getSingleOrNull();
           if (parentRow != null) {
+            if (verifyBranch && parentRow.branchId != queued.branchId) {
+              throw const OperationFailure('当前分支与待发送消息所属分支不一致，已暂停发送');
+            }
             resolvedBranchId = parentRow.branchId;
           }
+        } else if (verifyBranch && queued.branchId != kRootBranchId) {
+          throw const OperationFailure('当前分支与待发送消息所属分支不一致，已暂停发送');
         }
         final now = DateTime.now();
         final message = ChatMessage(
@@ -220,6 +227,14 @@ class QueuedMessageRepository {
           createdAt: now,
         );
         await _db.into(_db.messages).insert(messageCompanion(message));
+        await upsertMessageSearchFts(
+          _db,
+          messageId: message.id,
+          conversationId: message.conversationId,
+          role: message.role,
+          status: message.status,
+          parts: message.parts,
+        );
         await (_db.update(
           _db.conversations,
         )..where((t) => t.id.equals(queued.conversationId))).write(
