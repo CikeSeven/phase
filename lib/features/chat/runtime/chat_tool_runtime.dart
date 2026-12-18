@@ -63,6 +63,8 @@ import '../../mcp/mcp_management_service.dart';
 import '../../mcp/mcp_proxy_tools.dart';
 import '../../mcp/mcp_resource_prompt_tools.dart';
 import '../../mcp/mcp_runtime.dart';
+import '../../memory/memory_embedding_service.dart';
+import '../../memory/memory_retrieval_service.dart';
 import '../../memory/memory_tools.dart';
 import '../../skills/manage_skill_tool.dart';
 import '../../skills/read_skill_tool.dart';
@@ -263,6 +265,8 @@ class ChatToolRuntimeFactory {
     this.loadModelCatalog,
     this.subagentLiveTracker,
     this.personalization,
+    this.retrievalService,
+    this.embeddingService,
   });
 
   final ToolRegistry builtIns;
@@ -275,6 +279,8 @@ class ChatToolRuntimeFactory {
   final AssistantRepository assistants;
   final MemoryRepository memories;
   final PersonalizationRepository? personalization;
+  final MemoryRetrievalService? retrievalService;
+  final MemoryEmbeddingService? embeddingService;
   final Future<WorkspaceRepository> Function() loadWorkspaces;
   final Future<SkillRepository> Function() loadSkills;
   final Future<McpServerRepository> Function() loadMcpServers;
@@ -333,7 +339,7 @@ class ChatToolRuntimeFactory {
     final canWriteMemory = effectivePolicy != null
         ? (!effectivePolicy.isTemporarySession &&
               effectivePolicy.personalizationEnabled &&
-              effectivePolicy.canWriteMemory)
+              effectivePolicy.canWriteMemoryByTool)
         : scope != MemoryScope.disabled;
     final canCrossSearch =
         effectivePolicy != null &&
@@ -343,6 +349,13 @@ class ChatToolRuntimeFactory {
         await hasOtherRecallableConversation(
           memories.db,
           excludeConversationId: conversationId,
+          currentAssistantId: assistantId,
+          currentProjectId: projectId,
+          accessScope: effectivePolicy.memoryReadScope,
+          allowCrossAssistant:
+              effectivePolicy.memoryReadScope !=
+              MemoryAccessScope.assistantOnly,
+          lookbackDays: effectivePolicy.lookbackDays,
         );
     return [
       ReadHistoryTool(conversations, calls, auth: memoryAuth, db: memories.db),
@@ -382,6 +395,8 @@ class ChatToolRuntimeFactory {
           effectivePolicy: effectivePolicy,
           sourceMessageId: inputMessageId,
           write: false,
+          retrievalService: retrievalService,
+          embeddingService: embeddingService,
         ),
       if (canWriteMemory) ...[
         MemoryTool(
@@ -397,17 +412,21 @@ class ChatToolRuntimeFactory {
           sourceMessageId: inputMessageId,
           write: true,
           onMutated: onMemoryMutated,
+          retrievalService: retrievalService,
+          embeddingService: embeddingService,
         ),
         UpdateMemoryTool(
           repository: memories,
           auth: memoryAuth,
           sourceMessageId: inputMessageId,
           onMutated: onMemoryMutated,
+          embeddingService: embeddingService,
         ),
         DeleteMemoryTool(
           repository: memories,
           auth: memoryAuth,
           onMutated: onMemoryMutated,
+          embeddingService: embeddingService,
         ),
       ],
     ];

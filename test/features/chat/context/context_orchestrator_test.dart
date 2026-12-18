@@ -14,6 +14,7 @@ import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/context_policy.dart';
 import 'package:phase/data/models/context_summary.dart';
+import 'package:phase/data/models/conversation_mode.dart';
 import 'package:phase/data/models/memory_entry.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/model_selection.dart';
@@ -36,10 +37,13 @@ import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/chat_model_selection.dart';
 import 'package:phase/features/chat/context/awareness/context_awareness_models.dart';
 import 'package:phase/features/chat/context/awareness/context_orchestrator.dart';
+import 'package:phase/features/chat/context/awareness/context_query_builder.dart';
 import 'package:phase/features/chat/context/awareness/context_sources.dart';
 import 'package:phase/features/chat/context/awareness/ui_perception_port.dart';
+import 'package:phase/features/chat/context/builtin_behavior_templates.dart';
 import 'package:phase/features/chat/context/chat_context_coordinator.dart';
 import 'package:phase/features/chat/context/context_builder.dart';
+import 'package:phase/features/chat/context/prompt_assembly.dart';
 import 'package:phase/features/generative_ui/models/ui_state_record.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/providers/ai_provider.dart';
@@ -100,6 +104,21 @@ class _SlowFailingSource implements ContextSource {
     await Future<void>.delayed(delay);
     return const [];
   }
+}
+
+class _StaticCandidatesSource implements ContextSource {
+  const _StaticCandidatesSource(this.kind, this.candidates);
+
+  @override
+  final ContextSourceKind kind;
+  final List<ContextCandidate> candidates;
+
+  @override
+  bool isEnabled(EffectiveContextPolicy policy) => true;
+
+  @override
+  Future<List<ContextCandidate>> gather(ContextGatherRequest request) async =>
+      candidates;
 }
 
 void main() {
@@ -928,6 +947,849 @@ void main() {
         ),
         isTrue,
       );
+    },
+  );
+
+  test('短自指问句与普通问答不再漏注入：称呼与核心事实在全新会话成功注入', () async {
+    // 1. 保存「以后叫我小林」记忆与数据库选型普通记忆（均不依赖 pinned/locked）。
+    await memories.add(
+      content: '以后叫我小林',
+      topic: '称呼',
+      category: MemoryCategory.fact,
+      sourceType: MemorySourceType.userExplicit,
+    );
+    await memories.add(
+      content: '职业：移动端客户端工程师',
+      category: MemoryCategory.fact,
+      sourceType: MemorySourceType.userExplicit,
+    );
+    await memories.add(
+      content: '本地持久化数据库首选 SQLite + Drift 并开启加密',
+      category: MemoryCategory.preference,
+      sourceType: MemorySourceType.userExplicit,
+    );
+
+    final freshConv = await conversations.createConversation(title: '全新会话');
+    const global = GlobalPersonalizationSettings();
+    final policy = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: const AssistantContextPolicy(),
+    );
+    final orchestrator = ContextOrchestrator(
+      sources: [
+        UserProfileAndSummarySource(memories),
+        LongTermMemorySource(memories),
+      ],
+    );
+
+    // 2. 全新会话短自指问句（<= 14 字）：「我叫什么名字？」
+    const selfQuery = '我叫什么名字？';
+    expect(selfQuery.runes.length, lessThanOrEqualTo(14));
+    final selfPlan = buildContextQueryPlan(currentInput: selfQuery);
+    expect(selfPlan.isSelfInfoQuery, isTrue);
+    expect(selfPlan.isOrdinaryQa, isFalse);
+    expect(selfPlan.isPureChitChat, isFalse);
+
+    final selfSnap = await orchestrator.assemble(
+      conversationId: freshConv.id,
+      policy: policy,
+      globalSettings: global,
+      currentInput: selfQuery,
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+      now: DateTime(2026, 12, 18, 12, 0),
+    );
+    expect(selfSnap.diagnostics.isSelfInfoQuery, isTrue);
+    expect(selfSnap.dynamicMessage, isNotNull);
+    final selfSnapText =
+        (selfSnap.dynamicMessage!.parts.single as ResolvedText).text;
+    expect(selfSnapText, contains('小林'));
+    expect(selfSnapText, contains('移动端客户端工程师'));
+    expect(
+      selfSnap.diagnostics.selectedTraces.any(
+        (t) => t.candidateId == 'profile:user',
+      ),
+      isTrue,
+    );
+
+    // 3. 非通用概念的短问句（<= 14 字，如「数据库怎么选？」）不再按字数粗暴跳过检索。
+    const shortTopicQuery = '数据库怎么选？';
+    expect(shortTopicQuery.runes.length, lessThanOrEqualTo(14));
+    final shortSnap = await orchestrator.assemble(
+      conversationId: freshConv.id,
+      policy: policy,
+      globalSettings: global,
+      currentInput: shortTopicQuery,
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+      now: DateTime(2026, 12, 18, 12, 1),
+    );
+    expect(shortSnap.diagnostics.isOrdinaryQa, isFalse);
+    expect(shortSnap.dynamicMessage, isNotNull);
+    final shortSnapText =
+        (shortSnap.dynamicMessage!.parts.single as ResolvedText).text;
+    expect(shortSnapText, contains('SQLite + Drift'));
+    expect(shortSnapText, contains('小林'));
+
+    // 4. 普通通用知识问答（「什么是快速排序？」）仍保留核心信息，不漏注入称呼。
+    final qaSnap = await orchestrator.assemble(
+      conversationId: freshConv.id,
+      policy: policy,
+      globalSettings: global,
+      currentInput: '什么是快速排序？',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+      now: DateTime(2026, 12, 18, 12, 2),
+    );
+    expect(qaSnap.diagnostics.isOrdinaryQa, isTrue);
+    expect(qaSnap.dynamicMessage, isNotNull);
+    final qaSnapText =
+        (qaSnap.dynamicMessage!.parts.single as ResolvedText).text;
+    expect(qaSnapText, contains('小林'));
+    expect(
+      qaSnap.diagnostics.selectedTraces.any(
+        (t) => t.candidateId == 'profile:user',
+      ),
+      isTrue,
+    );
+  });
+
+  test('稳定偏好保留与层间去重：新增多条无关记忆不挤出核心偏好，摘要层跳过核心同源条目', () async {
+    final nickname = await memories.add(
+      content: '称呼：小林',
+      topic: '称呼',
+      category: MemoryCategory.fact,
+      sourceType: MemorySourceType.userExplicit,
+    );
+    final lockedPref = await memories.add(
+      content: '沟通原则：方案评审先给结论再列边界与风险',
+      topic: '沟通风格',
+      category: MemoryCategory.preference,
+      locked: true,
+      sourceType: MemorySourceType.userExplicit,
+    );
+    await memories.add(
+      content: '团队协作：每周四下午固定同步版本发布节奏',
+      topic: '协作节奏',
+      category: MemoryCategory.project,
+      sourceType: MemorySourceType.modelExplicitTool,
+      confirmedAt: DateTime(2026, 12, 16),
+    );
+    // 追加 12 条无关低优先级记忆，模拟长期积累后记忆条数远超摘要容量上限。
+    for (var i = 0; i < 12; i++) {
+      await memories.add(
+        content: '临时随手记录 #$i：某次无关日常备忘事项',
+        category: MemoryCategory.other,
+        sourceType: MemorySourceType.modelInferred,
+      );
+    }
+
+    await memories.rebuildDeterministicSummary(
+      scopeType: MemoryScopeType.global,
+    );
+
+    const global = GlobalPersonalizationSettings();
+    final policy = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: const AssistantContextPolicy(),
+    );
+    final source = UserProfileAndSummarySource(memories);
+    final detailed = await source.gatherDetailed(
+      ContextGatherRequest(
+        conversationId: 'c-dedup',
+        policy: policy,
+        globalSettings: global,
+        queryText: '帮我安排下周评审议程',
+        retrievalQuery: '安排下周评审议程',
+        entities: const {},
+        isOrdinaryQa: false,
+        explicitRecallCue: false,
+        now: DateTime(2026, 12, 18, 12, 0),
+      ),
+    );
+
+    final coreCandidate = detailed.candidates.firstWhere(
+      (c) => c.id == 'profile:user',
+    );
+    expect(coreCandidate.content, contains('小林'));
+    expect(coreCandidate.content, contains('方案评审先给结论再列边界与风险'));
+
+    final summaryCandidate = detailed.candidates.firstWhere(
+      (c) => c.id == 'summary:global:global',
+    );
+    // 摘要层自动跳过已在核心信息层出现的同源条目，同时保留尚未在核心层出现的普通条目。
+    expect(summaryCandidate.content, contains('每周四下午固定同步版本发布节奏'));
+    expect(summaryCandidate.content, isNot(contains('小林')));
+    expect(summaryCandidate.content, isNot(contains('方案评审先给结论再列边界与风险')));
+
+    // 若摘要全部要点均已包含在核心信息层，则整段摘要被跳过并在诊断中记为 deduplicated。
+    await memories.saveSummary(
+      scopeType: MemoryScopeType.global,
+      content: '- [称呼] 称呼：小林\n- [沟通风格] 沟通原则：方案评审先给结论再列边界与风险',
+      sourceEntries: [nickname, lockedPref],
+      structuredItems: [
+        MemorySummaryItem(
+          id: nickname.id,
+          topic: '称呼',
+          text: nickname.content,
+          sourceEntryIds: [nickname.id],
+          sourceRevisions: {nickname.id: nickname.revision},
+        ),
+        MemorySummaryItem(
+          id: lockedPref.id,
+          topic: '沟通风格',
+          text: lockedPref.content,
+          sourceEntryIds: [lockedPref.id],
+          sourceRevisions: {lockedPref.id: lockedPref.revision},
+        ),
+      ],
+    );
+    final orchestrator = ContextOrchestrator(sources: [source]);
+    final snap = await orchestrator.assemble(
+      conversationId: 'c-dedup-all',
+      policy: policy,
+      globalSettings: global,
+      currentInput: '帮我准备评审',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+      now: DateTime(2026, 12, 18, 12, 5),
+    );
+    expect(
+      snap.diagnostics.selectedTraces.any(
+        (t) => t.candidateId == 'summary:global:global',
+      ),
+      isFalse,
+    );
+    final dedupTrace = snap.diagnostics.traces.firstWhere(
+      (t) =>
+          t.candidateId == 'summary:global:global' &&
+          t.status == ContextTraceStatus.deduplicated,
+    );
+    expect(dedupTrace.winnerId, 'profile:user');
+  });
+
+  test('统一消歧覆盖来源层与编排层：不同适用条件共存，同条件单值冲突按权威链裁决并记 winnerId', () async {
+    // 1. 不同适用条件的详略偏好：来源层与编排层两道消歧后均完整保留。
+    final conciseDefault = await memories.add(
+      content: '通常喜欢简短回答',
+      category: MemoryCategory.preference,
+      sourceType: MemorySourceType.userExplicit,
+      pinned: true,
+    );
+    final detailedReview = await memories.add(
+      content: '架构评审时要详细展开',
+      category: MemoryCategory.preference,
+      sourceType: MemorySourceType.userExplicit,
+      pinned: true,
+    );
+
+    const global = GlobalPersonalizationSettings();
+    final policy = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: const AssistantContextPolicy(),
+    );
+    final longTermSource = LongTermMemorySource(memories);
+    final sourceRes = await longTermSource.gatherDetailed(
+      ContextGatherRequest(
+        conversationId: 'c-cond',
+        policy: policy,
+        globalSettings: global,
+        queryText: '架构评审时我通常喜欢简短回答还是详细展开？',
+        retrievalQuery: '架构评审 通常 简短回答 详细展开',
+        entities: const {},
+        isOrdinaryQa: false,
+        explicitRecallCue: true,
+        now: DateTime(2026, 12, 18, 12, 0),
+      ),
+    );
+    final sourceIds = {for (final c in sourceRes.candidates) c.id};
+    expect(sourceIds, contains('memory:${conciseDefault.id}'));
+    expect(sourceIds, contains('memory:${detailedReview.id}'));
+    expect(
+      sourceRes.earlyTraces.where(
+        (t) =>
+            t.candidateId == 'memory:${conciseDefault.id}' ||
+            t.candidateId == 'memory:${detailedReview.id}',
+      ),
+      isEmpty,
+    );
+
+    final condOrchestrator = ContextOrchestrator(sources: [longTermSource]);
+    final condSnap = await condOrchestrator.assemble(
+      conversationId: 'c-cond',
+      policy: policy,
+      globalSettings: global,
+      currentInput: '架构评审时我通常喜欢简短回答还是详细展开？',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+      now: DateTime(2026, 12, 18, 12, 0),
+    );
+    final condSelected = {
+      for (final t in condSnap.diagnostics.selectedTraces) t.candidateId,
+    };
+    expect(condSelected, contains('memory:${conciseDefault.id}'));
+    expect(condSelected, contains('memory:${detailedReview.id}'));
+    final condText =
+        (condSnap.dynamicMessage!.parts.single as ResolvedText).text;
+    expect(condText, contains('通常喜欢简短回答'));
+    expect(condText, contains('架构评审时要详细展开'));
+
+    // 2. 同作用域同条件单值冲突严格按 locked > userExplicit > 较新 confirmedAt > modelInferred 裁决（pinned 不能压过 locked）。
+    await memories.delete(conciseDefault.id);
+    await memories.delete(detailedReview.id);
+
+    // 2a. locked 压过 pinned + userExplicit
+    final lockedName = await memories.add(
+      content: '称呼：林深',
+      topic: '称呼',
+      locked: true,
+      pinned: false,
+      sourceType: MemorySourceType.modelInferred,
+    );
+    final pinnedExplicitName = await memories.add(
+      content: '称呼：阿明',
+      topic: '称呼',
+      locked: false,
+      pinned: true,
+      sourceType: MemorySourceType.userExplicit,
+    );
+
+    // 2b. userExplicit 压过较新 confirmedAt 的 modelExplicitTool
+    final explicitOccupation = await memories.add(
+      content: '职业：系统架构师',
+      topic: '职业',
+      sourceType: MemorySourceType.userExplicit,
+      confirmedAt: DateTime(2026, 12, 1),
+    );
+    final confirmedToolOccupation = await memories.add(
+      content: '职业：前端工程师',
+      topic: '职业',
+      sourceType: MemorySourceType.modelExplicitTool,
+      confirmedAt: DateTime(2026, 12, 18),
+    );
+
+    // 2c. 较新 confirmedAt 压过较旧 confirmedAt
+    final olderConfirmedLoc = await memories.add(
+      content: '所在地：北京',
+      topic: '所在地',
+      sourceType: MemorySourceType.modelExplicitTool,
+      confirmedAt: DateTime(2026, 12, 1),
+    );
+    final newerConfirmedLoc = await memories.add(
+      content: '所在地：上海',
+      topic: '所在地',
+      sourceType: MemorySourceType.modelExplicitTool,
+      confirmedAt: DateTime(2026, 12, 15),
+    );
+
+    // 2d. 较新 confirmedAt 压过 pinned + modelInferred
+    final confirmedVerbosity = await memories.add(
+      content: '回答请尽量简短直接',
+      topic: '回复详略',
+      category: MemoryCategory.preference,
+      sourceType: MemorySourceType.modelExplicitTool,
+      confirmedAt: DateTime(2026, 12, 10),
+    );
+    final inferredPinnedVerbosity = await memories.add(
+      content: '回答必须非常详细展开说明',
+      topic: '回复详略',
+      category: MemoryCategory.preference,
+      sourceType: MemorySourceType.modelInferred,
+      pinned: true,
+    );
+
+    final conflictSnap = await condOrchestrator.assemble(
+      conversationId: 'c-conflict',
+      policy: policy,
+      globalSettings: global,
+      currentInput: '我叫什么名字？顺便核对我的职业、所在地以及回答简短还是详细偏好',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+      now: DateTime(2026, 12, 18, 12, 10),
+    );
+    final selectedIds = {
+      for (final t in conflictSnap.diagnostics.selectedTraces) t.candidateId,
+    };
+    expect(selectedIds, contains('memory:${lockedName.id}'));
+    expect(selectedIds, isNot(contains('memory:${pinnedExplicitName.id}')));
+    expect(selectedIds, contains('memory:${explicitOccupation.id}'));
+    expect(
+      selectedIds,
+      isNot(contains('memory:${confirmedToolOccupation.id}')),
+    );
+    expect(selectedIds, contains('memory:${newerConfirmedLoc.id}'));
+    expect(selectedIds, isNot(contains('memory:${olderConfirmedLoc.id}')));
+    expect(selectedIds, contains('memory:${confirmedVerbosity.id}'));
+    expect(
+      selectedIds,
+      isNot(contains('memory:${inferredPinnedVerbosity.id}')),
+    );
+
+    void expectConflictWinner(
+      ContextAssemblyDiagnostics diag, {
+      required String loserId,
+      required String winnerId,
+    }) {
+      final trace = diag.traces.firstWhere(
+        (t) =>
+            t.candidateId == loserId && t.status == ContextTraceStatus.conflict,
+      );
+      expect(trace.selected, isFalse);
+      expect(trace.winnerId, winnerId);
+    }
+
+    expectConflictWinner(
+      conflictSnap.diagnostics,
+      loserId: 'memory:${pinnedExplicitName.id}',
+      winnerId: 'memory:${lockedName.id}',
+    );
+    expectConflictWinner(
+      conflictSnap.diagnostics,
+      loserId: 'memory:${confirmedToolOccupation.id}',
+      winnerId: 'memory:${explicitOccupation.id}',
+    );
+    expectConflictWinner(
+      conflictSnap.diagnostics,
+      loserId: 'memory:${olderConfirmedLoc.id}',
+      winnerId: 'memory:${newerConfirmedLoc.id}',
+    );
+    expectConflictWinner(
+      conflictSnap.diagnostics,
+      loserId: 'memory:${inferredPinnedVerbosity.id}',
+      winnerId: 'memory:${confirmedVerbosity.id}',
+    );
+
+    // 3. 编排层独立消歧验证：直接向 ContextOrchestrator 注入未经来源层消歧的多条件共存与冲突候选。
+    final directOrchestrator = ContextOrchestrator(
+      sources: [
+        _StaticCandidatesSource(ContextSourceKind.longTermMemory, [
+          const ContextCandidate(
+            id: 'memory:orch-concise',
+            sourceKind: ContextSourceKind.longTermMemory,
+            bucket: ContextBudgetBucket.longTermMemory,
+            title: '全局记忆（偏好）',
+            content: '- [全局·偏好习惯·#orch-concise·v1] 通常喜欢简短回答',
+            relevance: 0.90,
+            version: 'v1',
+            selectionReason: '直接候选',
+            estimatedTokens: 20,
+            memoryEntryId: 'orch-concise',
+            memoryScopeType: MemoryScopeType.global,
+            memorySourcePriority: 500,
+            isUserConfirmed: true,
+          ),
+          const ContextCandidate(
+            id: 'memory:orch-review',
+            sourceKind: ContextSourceKind.longTermMemory,
+            bucket: ContextBudgetBucket.longTermMemory,
+            title: '全局记忆（偏好）',
+            content: '- [全局·偏好习惯·#orch-review·v1] 架构评审时要详细展开',
+            relevance: 0.88,
+            version: 'v1',
+            selectionReason: '直接候选',
+            estimatedTokens: 20,
+            memoryEntryId: 'orch-review',
+            memoryScopeType: MemoryScopeType.global,
+            memorySourcePriority: 500,
+            isUserConfirmed: true,
+          ),
+          const ContextCandidate(
+            id: 'memory:orch-pinned-loser',
+            sourceKind: ContextSourceKind.longTermMemory,
+            bucket: ContextBudgetBucket.longTermMemory,
+            title: '全局记忆（长期事实）',
+            content: '- [全局·长期事实·置顶·#orch-pinned-loser·v2] 称呼：旧名',
+            relevance: 0.99,
+            priority: 95,
+            version: 'v2',
+            selectionReason: '置顶候选',
+            estimatedTokens: 16,
+            memoryEntryId: 'orch-pinned-loser',
+            memoryTopic: '称呼',
+            memoryScopeType: MemoryScopeType.global,
+            memorySourcePriority: 500,
+            isLocked: false,
+            isUserConfirmed: true,
+          ),
+          const ContextCandidate(
+            id: 'memory:orch-locked-winner',
+            sourceKind: ContextSourceKind.longTermMemory,
+            bucket: ContextBudgetBucket.longTermMemory,
+            title: '全局记忆（长期事实）',
+            content: '- [全局·长期事实·锁定·#orch-locked-winner·v1] 称呼：锁定名',
+            relevance: 0.70,
+            priority: 60,
+            version: 'v1',
+            selectionReason: '锁定候选',
+            estimatedTokens: 16,
+            memoryEntryId: 'orch-locked-winner',
+            memoryTopic: '称呼',
+            memoryScopeType: MemoryScopeType.global,
+            memorySourcePriority: 600,
+            isLocked: true,
+            isUserConfirmed: true,
+          ),
+        ]),
+      ],
+    );
+    final orchSnap = await directOrchestrator.assemble(
+      conversationId: 'c-orch-direct',
+      policy: policy,
+      globalSettings: global,
+      currentInput: '架构评审',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+    );
+    final orchSelected = {
+      for (final t in orchSnap.diagnostics.selectedTraces) t.candidateId,
+    };
+    expect(orchSelected, contains('memory:orch-concise'));
+    expect(orchSelected, contains('memory:orch-review'));
+    expect(orchSelected, contains('memory:orch-locked-winner'));
+    expect(orchSelected, isNot(contains('memory:orch-pinned-loser')));
+    expectConflictWinner(
+      orchSnap.diagnostics,
+      loserId: 'memory:orch-pinned-loser',
+      winnerId: 'memory:orch-locked-winner',
+    );
+  });
+
+  test('纯闲聊节流：「你好」「好的」「1+1」跳过详细检索并记 notSearched，按开关保留轻量核心信息', () async {
+    await memories.add(
+      content: '称呼：小林',
+      topic: '称呼',
+      category: MemoryCategory.fact,
+      sourceType: MemorySourceType.userExplicit,
+    );
+    // 额外写入 5 条核心置顶约束（总计 6 条核心记忆），验证纯闲聊仅保留最多 4 条轻量核心信息。
+    for (var i = 1; i <= 5; i++) {
+      await memories.add(
+        content: '核心约束 #$i：保持清晰克制',
+        category: MemoryCategory.preference,
+        pinned: true,
+        sourceType: MemorySourceType.userExplicit,
+      );
+    }
+    await memories.add(
+      content: '详细历史笔记：关于你好与 1+1 的测试讨论记录',
+      category: MemoryCategory.other,
+      sourceType: MemorySourceType.modelInferred,
+    );
+
+    const global = GlobalPersonalizationSettings();
+    final enabledPolicy = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: const AssistantContextPolicy(),
+    );
+    final orchestrator = ContextOrchestrator(
+      sources: [
+        UserProfileAndSummarySource(memories),
+        LongTermMemorySource(memories),
+      ],
+    );
+
+    for (final input in const ['你好', '好的', '1+1']) {
+      final plan = buildContextQueryPlan(currentInput: input);
+      expect(plan.isPureChitChat, isTrue, reason: '输入「$input」应判定为纯闲聊');
+
+      final snap = await orchestrator.assemble(
+        conversationId: 'c-chitchat',
+        policy: enabledPolicy,
+        globalSettings: global,
+        currentInput: input,
+        effectiveInputWindow: 32000,
+        availableRemainingTokens: 16000,
+        now: DateTime(2026, 12, 18, 12, 0),
+      );
+      expect(snap.diagnostics.isPureChitChat, isTrue);
+      // 详细记忆来源跳过检索，明确记为 notSearched，且不产出入选详细记忆。
+      expect(
+        snap.diagnostics.selectedTraces.where(
+          (t) => t.sourceKind == ContextSourceKind.longTermMemory,
+        ),
+        isEmpty,
+      );
+      expect(
+        snap.diagnostics.traces.any(
+          (t) =>
+              t.sourceKind == ContextSourceKind.longTermMemory &&
+              t.status == ContextTraceStatus.notSearched,
+        ),
+        isTrue,
+      );
+      // 开关允许时仍保留轻量核心信息（最多 4 条条目，且不夹带未搜索的详细记忆正文）。
+      expect(snap.dynamicMessage, isNotNull);
+      final text = (snap.dynamicMessage!.parts.single as ResolvedText).text;
+      expect(text, contains('小林'));
+      expect(text, isNot(contains('关于你好与 1+1 的测试讨论记录')));
+      final bulletCount = RegExp(
+        r'^- \[',
+        multiLine: true,
+      ).allMatches(text).length;
+      expect(bulletCount, lessThanOrEqualTo(4));
+    }
+
+    // 停用个性化开关时，纯闲聊同样不注入核心信息。
+    final disabledPolicy = resolveEffectiveContextPolicy(
+      global: const GlobalPersonalizationSettings(
+        personalizationEnabled: false,
+      ),
+      assistantPolicy: const AssistantContextPolicy(),
+    );
+    final offSnap = await orchestrator.assemble(
+      conversationId: 'c-chitchat-off',
+      policy: disabledPolicy,
+      globalSettings: const GlobalPersonalizationSettings(
+        personalizationEnabled: false,
+      ),
+      currentInput: '你好',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+      now: DateTime(2026, 12, 18, 12, 0),
+    );
+    expect(offSnap.dynamicMessage, isNull);
+  });
+
+  test(
+    'HostEnvironmentSource 仅在 userProfileEnabled 为真时应用个人常用时区覆盖，停用或遗忘后立即停止',
+    () async {
+      final tzEntry = await memories.add(
+        content: '常用时区：Asia/Tokyo',
+        topic: '常用时区',
+        legacyProfileField: 'timezone',
+        category: MemoryCategory.fact,
+        sourceType: MemorySourceType.userExplicit,
+        locked: true,
+      );
+      final migratedGlobal = GlobalPersonalizationSettings(
+        profileMigratedToMemory: true,
+        // 故意保留不同旧值，验证迁移后绝不从旧 UserProfile 回填。
+        profile: const UserProfile(timezone: 'Europe/London'),
+        profileCompatEntryIds: {'timezone': tzEntry.id},
+      );
+      final source = HostEnvironmentSource(memories: memories);
+
+      Future<String> gatherHostText(EffectiveContextPolicy policy) async {
+        final items = await source.gather(
+          ContextGatherRequest(
+            conversationId: 'c-tz',
+            policy: policy,
+            globalSettings: migratedGlobal,
+            queryText: '现在几点？',
+            retrievalQuery: '现在几点',
+            entities: const {},
+            isOrdinaryQa: false,
+            explicitRecallCue: false,
+            mentionsEnvironment: true,
+            now: DateTime(2026, 12, 18, 10, 30),
+          ),
+        );
+        expect(items, hasLength(1));
+        return items.single.content;
+      }
+
+      // 1. userProfileEnabled == true 时应用受控时区记忆覆盖。
+      final enabledPolicy = resolveEffectiveContextPolicy(
+        global: migratedGlobal,
+      );
+      expect(enabledPolicy.userProfileEnabled, isTrue);
+      final enabledText = await gatherHostText(enabledPolicy);
+      expect(enabledText, contains('用户常用时区：Asia/Tokyo'));
+      expect(enabledText, isNot(contains('Europe/London')));
+
+      // 2. userProfileEnabled == false（会话禁用个人资料）时立即停止覆盖，仅保留设备本地时区。
+      final profileOffPolicy = resolveEffectiveContextPolicy(
+        global: migratedGlobal,
+        sessionPolicy: const SessionContextPolicy(disableUserProfile: true),
+      );
+      expect(profileOffPolicy.userProfileEnabled, isFalse);
+      expect(profileOffPolicy.environmentContextEnabled, isTrue);
+      final profileOffText = await gatherHostText(profileOffPolicy);
+      expect(profileOffText, contains('当前设备日期：2026-12-18'));
+      expect(profileOffText, isNot(contains('用户常用时区')));
+      expect(profileOffText, isNot(contains('Asia/Tokyo')));
+      expect(profileOffText, isNot(contains('Europe/London')));
+
+      // 3. 停用该时区记忆后，即使 userProfileEnabled == true 也立即停止覆盖。
+      await memories.update(tzEntry.id, enabled: false);
+      final afterDisableText = await gatherHostText(enabledPolicy);
+      expect(afterDisableText, isNot(contains('用户常用时区')));
+      expect(afterDisableText, isNot(contains('Asia/Tokyo')));
+      expect(afterDisableText, isNot(contains('Europe/London')));
+
+      // 4. 恢复启用后再遗忘删除，立即停止覆盖且绝不回读旧 profile。
+      await memories.update(tzEntry.id, enabled: true);
+      expect(
+        await gatherHostText(enabledPolicy),
+        contains('用户常用时区：Asia/Tokyo'),
+      );
+      await memories.delete(tzEntry.id, suppress: true);
+      final afterForgetText = await gatherHostText(enabledPolicy);
+      expect(afterForgetText, isNot(contains('用户常用时区')));
+      expect(afterForgetText, isNot(contains('Asia/Tokyo')));
+      expect(afterForgetText, isNot(contains('Europe/London')));
+    },
+  );
+
+  test(
+    'ChatContextCoordinator 在 assistant == null 时因权限收紧重建提示词不重复拼接内置行为模板',
+    () async {
+      final personalization = PersonalizationRepository(db);
+      final assistants = AssistantRepository(db);
+      final runs = AgentRunRepository(db);
+      final summaries = AgentContextRepository(db);
+      final requests = ModelRequestRepository(db);
+      final keys = SecureKeyStorage(FakeSecureStorage());
+
+      final profile = ProviderProfile(
+        id: 'p-no-assistant',
+        name: 'Test',
+        protocol: ApiProtocol.openaiCompletions,
+        baseUrl: 'https://example.com/v1',
+        defaultModel: 'm-test',
+        models: const [ProfileModel(id: 'm-test', enabled: true)],
+        createdAt: DateTime(2026, 12, 18),
+      );
+      final selection = ChatModelSelection(
+        profile: profile,
+        model: 'm-test',
+        supportsReasoning: false,
+        supportsImages: false,
+        supportsTools: false,
+        effort: ReasoningEffort.off,
+      );
+      final dummyProvider = _TestSummaryProvider((_) async => '');
+      final coordinator = ChatContextCoordinator(
+        conversations: conversations,
+        runs: runs,
+        summaries: summaries,
+        requests: requests,
+        keys: keys,
+        buildProvider: (_, _) => dummyProvider,
+        personalization: personalization,
+        assistants: assistants,
+        memories: memories,
+      );
+
+      int countOccurrences(String haystack, String needle) =>
+          RegExp(RegExp.escape(needle)).allMatches(haystack).length;
+
+      for (final (mode, fallbackText) in const [
+        (ConversationMode.agent, '无助手额外回退规范_AGENT'),
+        (ConversationMode.chat, ''),
+      ]) {
+        const initialGlobal = GlobalPersonalizationSettings(
+          personalizationEnabled: true,
+          memoryEnabled: true,
+          preferences: UserPreferences(
+            customInstructions: '绝密个人指令_NO_ASSISTANT',
+          ),
+        );
+        await personalization.save(initialGlobal);
+        final initialPolicy = resolveEffectiveContextPolicy(
+          global: initialGlobal,
+          legacyAssistantMemoryScope: MemoryScope.assistantAndGlobal,
+        );
+        final initialPrompt = PromptAssembler.assemble(
+          conversationMode: mode,
+          assistant: null,
+          globalSettings: initialGlobal,
+          policy: initialPolicy,
+          fallbackSystemPrompt: fallbackText,
+        ).text;
+        expect(initialPrompt, contains('绝密个人指令_NO_ASSISTANT'));
+
+        final conv = await conversations.createConversation(
+          title: '无助手权限收紧-${mode.name}',
+        );
+        final u1 = ChatMessage(
+          id: 'na-u1-${mode.name}',
+          conversationId: conv.id,
+          role: ChatRole.user,
+          status: MessageStatus.completed,
+          parts: const [TextPart(text: '帮我看下下一步计划')],
+          createdAt: DateTime(2026, 12, 18, 12, 0),
+        );
+        await conversations.appendMessage(u1);
+
+        final run = AgentRun(
+          id: 'run-na-${mode.name}',
+          conversationId: conv.id,
+          assistantId: null,
+          inputMessageId: u1.id,
+          createdAt: DateTime(2026, 12, 18, 12, 0),
+          status: RunStatus.running,
+          configuration: RunConfiguration(
+            connection: const RunConnection(
+              profileId: 'p-no-assistant',
+              protocol: 'openaiCompletions',
+              baseUrl: 'https://example.com/v1',
+              requiresKey: false,
+            ),
+            modelSelection: const ModelSelection(
+              profileId: 'p-no-assistant',
+              modelId: 'm-test',
+              maxOutputTokens: 512,
+            ),
+            conversationMode: mode,
+            systemPrompt: initialPrompt,
+            memoryScope: MemoryScope.assistantAndGlobal,
+            effectiveContextPolicy: initialPolicy,
+            contextWindow: 16000,
+            catalogMaxOutputTokens: 512,
+          ),
+        );
+        await runs.create(run);
+
+        // 运行中收紧个性化权限，触发无助手分支的稳定前缀重建。
+        await personalization.save(
+          const GlobalPersonalizationSettings(
+            personalizationEnabled: false,
+            memoryEnabled: false,
+            preferences: UserPreferences(
+              customInstructions: '绝密个人指令_NO_ASSISTANT',
+            ),
+          ),
+        );
+
+        final resolved = await coordinator.resolve(
+          messages: (await conversations.getThread(conv.id))!.branch,
+          attachments: const {},
+          selection: selection,
+          registry: ToolRegistry(const []),
+        );
+        final built = await coordinator.buildForRun(
+          run: run,
+          selection: selection,
+          registry: ToolRegistry(const []),
+          tools: const [],
+          provider: dummyProvider,
+          messages: resolved,
+          attachments: const {},
+          cancellation: RunCancellation(),
+        );
+        final rebuiltPrompt = built.preparedRequest!.systemPrompt;
+        expect(rebuiltPrompt, isNot(contains('绝密个人指令_NO_ASSISTANT')));
+        expect(
+          countOccurrences(
+            rebuiltPrompt,
+            BuiltinBehaviorTemplates.sharedDialoguePrompt,
+          ),
+          1,
+          reason: '${mode.name} 模式下共享行为模板不得重复拼接',
+        );
+        expect(
+          countOccurrences(
+            rebuiltPrompt,
+            BuiltinBehaviorTemplates.modePromptFor(mode),
+          ),
+          1,
+          reason: '${mode.name} 模式下当前模式行为模板不得重复拼接',
+        );
+        if (fallbackText.isNotEmpty) {
+          expect(countOccurrences(rebuiltPrompt, fallbackText), 1);
+        }
+      }
     },
   );
 }

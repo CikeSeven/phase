@@ -129,18 +129,32 @@ class AssembledSystemPrompt {
   };
 }
 
+/// 无损合并旧版 `identity` 与 `persona`（先 `identity` 后 `persona`，两者相同只保留一份）。
+String mergeAssistantIdentityAndPersona(String identity, String persona) {
+  final idText = identity.trim();
+  final personaText = persona.trim();
+  if (idText.isEmpty) return personaText;
+  if (personaText.isEmpty) return idText;
+  if (idText == personaText) return idText;
+  return '$idText\n\n$personaText';
+}
+
 /// 统一稳定提示词装配器（实际发送、助手预览与上下文调试唯一事实来源）。
 ///
-/// 冲突仲裁与装配顺序（D5）：
-/// 1. 共享对话规范（内置 v0.5 / 补充 / 替换，只注入一次）；
+/// 冲突仲裁与装配顺序：
+/// 1. 共享对话规范（内置 / 补充 / 替换，只注入一次）；
 /// 2. 当前模式差异文案（仅加载 Chat 或 Agent 其一，不重复共享段）；
-/// 3. 助手身份、人格、风格覆盖与自定义 systemPrompt（设置人格/提示词不隐式替换 1–2；
-///    `styleOverride` 仅覆盖用户全局交流风格，不屏蔽用户全局自定义指令）；
-/// 4. 用户全局自定义指令与交流风格偏好（仅在 `policy.userInstructionsEnabled` 时拼接，
-///    临时会话或停用个性化自动剥离）。
+/// 3. 助手身份、人格与风格覆盖（有名称即注入身份段；`avatar` 与 `bio` 仅展示不入词；
+///    结构化 `AssistantStyleOverride` 仅覆盖指定维度，未指定维度继续继承全局；
+///    旧版自由文本原样保留并屏蔽全局风格偏好，但绝不屏蔽已授权的全局自定义指令）；
+/// 4. 助手高级自定义系统提示词（原文独立追加，不隐式替换 1–3）；
+/// 5. 用户全局自定义指令（受 `policy.userInstructionsEnabled` 独立控制）；
+/// 6. 用户交流风格偏好（受 `policy.userInstructionsEnabled` 控制，并按助手分项覆盖裁去已覆盖维度）。
 ///
 /// 宿主权限、审批与数据隔离由代码强制执行，绝不可被可编辑模板替换。
 abstract final class PromptAssembler {
+  static const _stylePrecedencePrinciple = '默认风格仅作常规参考；用户本轮明确指定的语言、格式与读者优先。';
+
   static AssembledSystemPrompt assemble({
     required ConversationMode conversationMode,
     required Assistant? assistant,
@@ -191,22 +205,37 @@ abstract final class PromptAssembler {
       traces.add(resolved.trace);
     }
 
-    // 3. 助手身份、人格、风格覆盖（影响日常交流方式，不覆盖具体交付任务的读者要求）
-    final identity = assistant?.identity.trim() ?? '';
-    final persona = assistant?.persona.trim() ?? '';
-    final styleOverride = assistant?.styleOverride?.trim() ?? '';
-    if (identity.isNotEmpty || persona.isNotEmpty || styleOverride.isNotEmpty) {
+    // 3. 助手身份、人格与风格覆盖（名称始终进入身份段；avatar 与 bio 仅展示不拼入）
+    final assistantName = assistant?.name.trim() ?? '';
+    final mergedPersona = assistant == null
+        ? ''
+        : mergeAssistantIdentityAndPersona(
+            assistant.identity,
+            assistant.persona,
+          );
+    final parsedStyle = AssistantStyleOverride.parse(assistant?.styleOverride);
+    final assistantStyleSummary = parsedStyle.assistantSummary().trim();
+    if (assistantName.isNotEmpty ||
+        mergedPersona.isNotEmpty ||
+        assistantStyleSummary.isNotEmpty) {
       final lines = <String>[
-        if (assistant != null && assistant.name.trim().isNotEmpty)
-          '助手名称：${assistant.name.trim()}',
-        if (identity.isNotEmpty) '身份角色：$identity',
-        if (persona.isNotEmpty) '人格特征：$persona',
-        if (styleOverride.isNotEmpty) '交流风格：$styleOverride',
+        '[助手身份与人格]',
+        if (assistantName.isNotEmpty) '你的名字是「$assistantName」。',
+        if (mergedPersona.isNotEmpty) mergedPersona,
+        if (assistantStyleSummary.isNotEmpty) ...[
+          '助手交流风格：$assistantStyleSummary',
+          _stylePrecedencePrinciple,
+        ],
       ];
       final block = lines.join('\n');
       final tokens = ContextBudget.estimateText(block);
       sections.add(block);
       assistantTokens += tokens;
+      final detail = parsedStyle.isLegacyFreeTextOnly
+          ? '已使用旧版自由文本覆盖交流风格'
+          : parsedStyle.hasStructuredOverride
+          ? '已分项覆盖交流风格'
+          : (mergedPersona.isEmpty ? '仅含助手名称' : null);
       traces.add(
         PromptModuleTrace(
           id: 'assistant_identity',
@@ -214,7 +243,7 @@ abstract final class PromptAssembler {
           source: PromptModuleSource.assistantIdentity,
           status: PromptModuleStatus.active,
           estimatedTokens: tokens,
-          detail: styleOverride.isNotEmpty ? '已覆盖默认交流风格' : null,
+          detail: detail,
         ),
       );
     } else {
@@ -229,7 +258,7 @@ abstract final class PromptAssembler {
       );
     }
 
-    // 助手高级自定义系统提示词（存在时不隐式替换行为模板）
+    // 4. 助手高级自定义系统提示词（原文独立追加，不隐式替换行为模板）
     final customSystem = (assistant?.systemPrompt ?? fallbackSystemPrompt)
         .trim();
     if (customSystem.isNotEmpty) {
@@ -257,7 +286,7 @@ abstract final class PromptAssembler {
       );
     }
 
-    // 4. 用户全局显式指令与交流风格偏好（受隐私/临时会话门控）
+    // 5. 用户全局显式指令（独立受隐私/临时会话门控，不受助手风格覆盖影响）
     final customInstructions = globalSettings.preferences.customInstructions
         .trim();
     if (customInstructions.isNotEmpty) {
@@ -289,11 +318,12 @@ abstract final class PromptAssembler {
       }
     }
 
+    // 6. 用户交流风格偏好（结构化覆盖仅屏蔽助手指定维度，未覆盖维度继续继承）
     final hasGlobalStyle = globalSettings.preferences.hasStylePreference;
-    final styleText = hasGlobalStyle
+    final fullGlobalStyle = hasGlobalStyle
         ? globalSettings.preferences.styleSummary().trim()
         : '';
-    if (styleText.isNotEmpty) {
+    if (fullGlobalStyle.isNotEmpty) {
       if (!policy.userInstructionsEnabled) {
         traces.add(
           PromptModuleTrace(
@@ -305,7 +335,7 @@ abstract final class PromptAssembler {
             detail: policy.isTemporarySession ? '临时会话已隔离' : '已停用个性化',
           ),
         );
-      } else if (styleOverride.isNotEmpty) {
+      } else if (parsedStyle.isLegacyFreeTextOnly) {
         traces.add(
           const PromptModuleTrace(
             id: 'user_style_preference',
@@ -313,23 +343,42 @@ abstract final class PromptAssembler {
             source: PromptModuleSource.userStylePreference,
             status: PromptModuleStatus.overridden,
             estimatedTokens: 0,
-            detail: '已被助手交流风格覆盖',
+            detail: '已被助手自由文本交流风格覆盖',
           ),
         );
       } else {
-        final block = '[用户交流风格偏好]\n$styleText';
-        final tokens = ContextBudget.estimateText(block);
-        sections.add(block);
-        userTokens += tokens;
-        traces.add(
-          PromptModuleTrace(
-            id: 'user_style_preference',
-            label: '用户交流风格偏好',
-            source: PromptModuleSource.userStylePreference,
-            status: PromptModuleStatus.active,
-            estimatedTokens: tokens,
-          ),
-        );
+        final remainingStyle = parsedStyle
+            .remainingGlobalStyleSummary(globalSettings.preferences)
+            .trim();
+        if (remainingStyle.isEmpty) {
+          traces.add(
+            const PromptModuleTrace(
+              id: 'user_style_preference',
+              label: '用户交流风格偏好',
+              source: PromptModuleSource.userStylePreference,
+              status: PromptModuleStatus.overridden,
+              estimatedTokens: 0,
+              detail: '已全部由助手分项风格覆盖',
+            ),
+          );
+        } else {
+          final block = assistantStyleSummary.isEmpty
+              ? '[用户交流风格偏好]\n$remainingStyle\n$_stylePrecedencePrinciple'
+              : '[用户交流风格偏好]\n$remainingStyle';
+          final tokens = ContextBudget.estimateText(block);
+          sections.add(block);
+          userTokens += tokens;
+          traces.add(
+            PromptModuleTrace(
+              id: 'user_style_preference',
+              label: '用户交流风格偏好',
+              source: PromptModuleSource.userStylePreference,
+              status: PromptModuleStatus.active,
+              estimatedTokens: tokens,
+              detail: parsedStyle.hasStructuredOverride ? '继承助手未覆盖维度' : null,
+            ),
+          );
+        }
       }
     }
 

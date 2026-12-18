@@ -1,24 +1,35 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
 import 'package:phase/core/router/settings_material_page.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/theme/qiaoyue_colors.dart';
+import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/core/widgets/app_top_bar.dart';
 import 'package:phase/core/widgets/icons/icons.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
+import 'package:phase/data/datasources/local/attachment_storage.dart';
+import 'package:phase/data/datasources/local/secure_key_storage.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
+import 'package:phase/data/repositories/personalization_repository.dart';
+import 'package:phase/data/repositories/skill_repository.dart';
+import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/settings/settings_page.dart';
+import 'package:phase/features/settings/settings_search_results.dart';
 import 'package:phase/features/workspace/workspace_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/async_test_helpers.dart';
 import '../../support/fake_channel_driver.dart';
 import '../../support/fake_command_channel_driver.dart';
+import '../../support/fake_secure_storage.dart';
 import '../../support/qiaoyue_icon_finders.dart';
 
 class _PushCounter extends NavigatorObserver {
@@ -32,19 +43,32 @@ class _PushCounter extends NavigatorObserver {
 
 final _searchField = find.byKey(const ValueKey('settings-search-field'));
 
+typedef _SettingsSearchHost = ({
+  _PushCounter observer,
+  GoRouter router,
+  AppDatabase db,
+});
+
 /// 从根页推入设置首页，使顶栏带返回按钮，贴近应用内真实入口。
-Future<_PushCounter> _openSettings(
+Future<_SettingsSearchHost> _openSettings(
   WidgetTester tester, {
   bool dark = false,
+  Size size = const Size(390, 844),
 }) async {
   // 手机视口：正文未触发 720dp 限宽，顶栏与正文的左右边距可直接比较。
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = const Size(390, 844);
+  tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({});
   final preferences = await SharedPreferences.getInstance();
+  final tempDir = Directory.systemTemp.createTempSync('phase_settings_search');
+  addTearDown(() => tempDir.deleteSync(recursive: true));
   final database = AppDatabase(NativeDatabase.memory());
   final observer = _PushCounter();
+
+  Widget routeStub(String path) =>
+      Scaffold(body: Center(child: Text('目标路由:$path')));
+
   final router = GoRouter(
     observers: [observer],
     routes: [
@@ -66,6 +90,15 @@ Future<_PushCounter> _openSettings(
           child: const SettingsPage(),
         ),
       ),
+      for (final path in [
+        '/settings/personalization',
+        '/settings/memories',
+        '/settings/model-routing',
+        '/settings/workspaces',
+        '/settings/extensions',
+        '/settings/execution',
+      ])
+        GoRoute(path: path, builder: (_, _) => routeStub(path)),
     ],
   );
   addTearDown(() async {
@@ -80,6 +113,24 @@ Future<_PushCounter> _openSettings(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(preferences),
         appDatabaseProvider.overrideWith((ref) => database),
+        secureKeyStorageProvider.overrideWith(
+          (ref) => SecureKeyStorage(FakeSecureStorage()),
+        ),
+        attachmentStorageProvider.overrideWith(
+          (ref) => AttachmentStorage(Directory(p.join(tempDir.path, 'files'))),
+        ),
+        workspaceRepositoryProvider.overrideWith(
+          (ref) => WorkspaceRepository(
+            database,
+            Directory(p.join(tempDir.path, 'linux')),
+          ),
+        ),
+        skillRepositoryProvider.overrideWith(
+          (ref) => SkillRepository(
+            database,
+            Directory(p.join(tempDir.path, 'skills')),
+          ),
+        ),
         runtimeEnvironmentProvider.overrideWith((_) => const Stream.empty()),
         commandChannelDriverProvider.overrideWith(
           (ref) => FakeCommandChannelDriver(),
@@ -96,7 +147,7 @@ Future<_PushCounter> _openSettings(
   );
   await tester.tap(find.text('打开设置'));
   await tester.pumpAndSettle();
-  return observer;
+  return (observer: observer, router: router, db: database);
 }
 
 void main() {
@@ -142,7 +193,8 @@ void main() {
   }
 
   testWidgets('搜索时标题与输入框固定在原位，清除后恢复设置列表', (tester) async {
-    final observer = await _openSettings(tester);
+    final host = await _openSettings(tester);
+    final observer = host.observer;
     final pushesBefore = observer.pushes;
     final fieldRect = tester.getRect(_searchField);
 
@@ -204,6 +256,165 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  for (final dark in [false, true]) {
+    final themeLabel = dark ? '深色（墨纸）' : '浅色（素绢）';
+
+    testWidgets('个性化、记忆、模型路由、感知与任务通知全部关键搜索词准确命中并跳转（$themeLabel · 320dp）', (
+      tester,
+    ) async {
+      final host = await _openSettings(
+        tester,
+        dark: dark,
+        size: const Size(320, 800),
+      );
+      await tester.tap(_searchField);
+      await tester.pumpAndSettle();
+
+      const routeCases = <({String query, String title, String route})>[
+        (query: '个性化', title: '个性化与记忆', route: '/settings/personalization'),
+        (query: '记忆', title: '管理记忆', route: '/settings/memories'),
+        (query: '关于你', title: '个性化与记忆', route: '/settings/personalization'),
+        (query: '自定义指令', title: '个性化与记忆', route: '/settings/personalization'),
+        (query: '遗忘', title: '管理记忆', route: '/settings/memories'),
+        (query: '自动整理', title: '个性化与记忆', route: '/settings/personalization'),
+        (query: '模型路由', title: '模型路由', route: '/settings/model-routing'),
+        (query: '记忆整理', title: '记忆整理模型', route: '/settings/model-routing'),
+        (query: '记忆向量', title: '记忆向量与索引', route: '/settings/model-routing'),
+        (query: '向量索引', title: '记忆向量与索引', route: '/settings/model-routing'),
+        (query: '语义检索', title: '记忆向量与索引', route: '/settings/model-routing'),
+        (query: '设备环境', title: '设备环境感知', route: '/settings/workspaces'),
+        (query: '界面感知', title: '界面状态感知', route: '/settings/extensions'),
+        (query: '任务通知', title: '执行与权限', route: '/settings/execution'),
+      ];
+
+      for (final item in routeCases) {
+        await tester.enterText(find.byType(TextField), item.query);
+        await tester.pumpAndSettle();
+
+        final resultFinder = _searchResultTitle(item.title);
+        await _scrollSearchResultsTo(tester, resultFinder);
+        expect(
+          resultFinder,
+          findsOneWidget,
+          reason: '搜索「${item.query}」应命中「${item.title}」',
+        );
+
+        await tester.tap(resultFinder);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('目标路由:${item.route}'),
+          findsOneWidget,
+          reason: '搜索「${item.query}」点击「${item.title}」应跳转 ${item.route}',
+        );
+        expect(
+          GoRouterState.of(tester.element(find.text('目标路由:${item.route}')))
+              .uri
+              .path,
+          item.route,
+        );
+
+        host.router.pop();
+        await tester.pumpAndSettle();
+      }
+
+      // 「后台整理」命中「整理记录」并打开整理记录底板。
+      await tester.enterText(find.byType(TextField), '后台整理');
+      await tester.pumpAndSettle();
+      final recordsFinder = _searchResultTitle('整理记录');
+      await _scrollSearchResultsTo(tester, recordsFinder);
+      expect(recordsFinder, findsOneWidget);
+      await tester.tap(recordsFinder);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppSheet), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppSheet), matching: find.text('整理记录')),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(AppSheet), findsNothing);
+
+      // 「项目感知」命中「项目资料感知」并支持行内切换持久化。
+      await tester.enterText(find.byType(TextField), '项目感知');
+      await tester.pumpAndSettle();
+      final projectCtxFinder = _searchResultTitle('项目资料感知');
+      await _scrollSearchResultsTo(tester, projectCtxFinder);
+      expect(projectCtxFinder, findsOneWidget);
+      await tester.tap(projectCtxFinder);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pumpAndSettle();
+      late bool enabledAfterFirstTap;
+      await tester.runAsync(() async {
+        final repo = PersonalizationRepository(host.db);
+        enabledAfterFirstTap = (await repo.load()).projectContextEnabled;
+      });
+      expect(enabledAfterFirstTap, isFalse);
+
+      await tester.tap(projectCtxFinder);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pumpAndSettle();
+      late bool enabledAfterSecondTap;
+      await tester.runAsync(() async {
+        final repo = PersonalizationRepository(host.db);
+        enabledAfterSecondTap = (await repo.load()).projectContextEnabled;
+      });
+      expect(enabledAfterSecondTap, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+Finder _searchResultTitle(String expectedTitle) => find.descendant(
+  of: find.byType(SettingsSearchResults),
+  matching: find.byWidgetPredicate((widget) {
+    if (widget is! Text) return false;
+    // 排除高亮芯片内部嵌套的加粗子 Text，只匹配行标题本身（w500 或其外层 Text.rich）。
+    if (widget.data != null) {
+      return widget.style?.fontWeight == FontWeight.w500 &&
+          widget.data == expectedTitle;
+    }
+    final span = widget.textSpan;
+    if (span == null) return false;
+    return span.style?.fontWeight == FontWeight.w500 &&
+        _flattenInlineSpan(span) == expectedTitle;
+  }),
+);
+
+String _flattenInlineSpan(InlineSpan span) {
+  final buffer = StringBuffer();
+  span.visitChildren((child) {
+    if (child is TextSpan && child.text != null) {
+      buffer.write(child.text);
+    } else if (child is WidgetSpan) {
+      final w = child.child;
+      if (w is Text && w.data != null) {
+        buffer.write(w.data);
+      } else if (w is Container && w.child is Text) {
+        buffer.write((w.child! as Text).data ?? '');
+      }
+    }
+    return true;
+  });
+  return buffer.toString();
+}
+
+Future<void> _scrollSearchResultsTo(WidgetTester tester, Finder target) async {
+  await tester.scrollUntilVisible(
+    target,
+    180,
+    scrollable: find
+        .descendant(
+          of: find.byType(SettingsSearchResults),
+          matching: find.byType(Scrollable),
+        )
+        .first,
+  );
+  await tester.pumpAndSettle();
 }
 
 double _contrast(Color foreground, Color background) {

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_control_style.dart';
@@ -10,23 +11,47 @@ import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../core/widgets/icons/icons.dart';
+import '../../data/models/assistant.dart';
+import 'active_conversation.dart';
+import 'chat_providers.dart';
 
-/// 巧月聊天空状态：左对齐 40dp 留白、丝线与结描边图形、Serif 28/38 标题与描边助手入口（错峰 360ms 标准弹簧入场）。
-class ChatEmptyState extends StatelessWidget {
+/// 巧月聊天空状态：左对齐 40dp 留白、丝线与结描边图形、Serif 28/38 动态助手标题与描边助手入口（错峰 360ms 标准弹簧入场）。
+class ChatEmptyState extends ConsumerWidget {
   const ChatEmptyState({
     super.key,
     this.topPadding = 0,
     this.bottomPadding = 0,
     this.projectName,
+    this.assistantName,
   });
 
   final double topPadding;
   final double bottomPadding;
   final String? projectName;
 
+  /// 可选显式助手名称；留空时按当前生效助手名称动态生成，无助手时回退默认名称。
+  final String? assistantName;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final qy = context.qy;
+    final explicitName = assistantName?.trim();
+    String displayAssistantName = defaultAssistantName;
+    if (projectName == null) {
+      if (explicitName != null && explicitName.isNotEmpty) {
+        displayAssistantName = explicitName;
+      } else {
+        final active = ref.watch(activeConversationProvider);
+        final resolved = ref.watch(
+          currentAssistantProvider(active)
+              .select((assistant) => assistant?.name.trim()),
+        );
+        if (resolved != null && resolved.isNotEmpty) {
+          displayAssistantName = resolved;
+        }
+      }
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         key: const ValueKey('chat-empty-scroll'),
@@ -77,7 +102,7 @@ class ChatEmptyState extends StatelessWidget {
                           header: true,
                           child: Text(
                             projectName == null
-                                ? '向相月提问'
+                                ? '向$displayAssistantName提问'
                                 : '在「$projectName」中开始',
                             style: QiaoyueTypography.serif(
                               fontSize: 28,

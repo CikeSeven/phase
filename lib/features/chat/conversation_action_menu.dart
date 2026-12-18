@@ -16,8 +16,11 @@ import '../../data/models/personalization.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../execution/execution_api.g.dart';
 import '../execution/execution_setup_controller.dart';
+import '../memory/memory_embedding_service.dart';
 import 'chat_controller.dart';
+import 'context/awareness/context_orchestrator.dart';
 import 'context/context_debug_sheet.dart';
+import 'context/request_debug_store.dart';
 import 'conversation_export.dart';
 import 'conversation_export_sheet.dart';
 import '../../core/widgets/icons/icons.dart';
@@ -198,6 +201,25 @@ class _ConversationActionMenuState
               conversationRepositoryProvider.future,
             );
             await repository.setTemporary(conversation.id, isTemporary: next);
+            ref
+                .read(requestDebugStoreProvider.notifier)
+                .onPermissionOrPrivacyRevoked(conversationId: conversation.id);
+            if (ref.exists(contextDiagnosticsStoreProvider)) {
+              ref
+                  .read(contextDiagnosticsStoreProvider.notifier)
+                  .clear(conversation.id);
+            }
+            if (ref.exists(memoryEmbeddingServiceProvider)) {
+              ref
+                  .read(memoryEmbeddingServiceProvider)
+                  .asData
+                  ?.value
+                  .invalidateCacheAndCancelPending(
+                    reason: next
+                        ? 'temporary_session_enabled'
+                        : 'temporary_session_disabled',
+                  );
+            }
             if (!context.mounted) return;
             ScaffoldMessenger.of(context).showSnackBar(
               buildAppSnackBar(
@@ -223,6 +245,27 @@ class _ConversationActionMenuState
                   ? const SessionContextPolicy()
                   : const SessionContextPolicy(personalizationDisabled: true),
             );
+            if (!paused) {
+              ref
+                  .read(requestDebugStoreProvider.notifier)
+                  .onPermissionOrPrivacyRevoked(
+                    conversationId: conversation.id,
+                  );
+              if (ref.exists(contextDiagnosticsStoreProvider)) {
+                ref
+                    .read(contextDiagnosticsStoreProvider.notifier)
+                    .clear(conversation.id);
+              }
+              if (ref.exists(memoryEmbeddingServiceProvider)) {
+                ref
+                    .read(memoryEmbeddingServiceProvider)
+                    .asData
+                    ?.value
+                    .invalidateCacheAndCancelPending(
+                      reason: 'session_personalization_paused',
+                    );
+              }
+            }
             if (!context.mounted) return;
             ScaffoldMessenger.of(context).showSnackBar(
               buildAppSnackBar(

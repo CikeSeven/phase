@@ -447,7 +447,7 @@ class ChatController extends _$ChatController {
     ref.invalidate(modelSelectionProvider);
   }
 
-  /// 新建助手（名称必填，其余留空表示未设置）。
+  /// 新建助手（名称必填，默认落库空覆盖 [AssistantContextPolicy] 以继承全局策略）。
   Future<Assistant> createAssistant({
     required String name,
     String? avatar,
@@ -459,8 +459,8 @@ class ChatController extends _$ChatController {
     model.ModelSelection? defaultModelSelection,
     Set<String> mcpServerIds = const {},
     Set<String> skillIds = const {},
-    MemoryScope memoryScope = MemoryScope.disabled,
-    AssistantContextPolicy? contextPolicy,
+    MemoryScope? memoryScope,
+    AssistantContextPolicy? contextPolicy = const AssistantContextPolicy(),
     bool generativeUiEnabled = true,
     AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
     bool writingBlockEnabled = true,
@@ -468,6 +468,10 @@ class ChatController extends _$ChatController {
     return _guardAssistant('创建助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
       final normalizedStyle = styleOverride?.trim();
+      final resolvedMemoryScope =
+          memoryScope ??
+          contextPolicy?.memoryReadScope?.toLegacy() ??
+          MemoryScope.disabled;
       final assistant = Assistant(
         id: generateId(),
         name: name.trim(),
@@ -482,7 +486,7 @@ class ChatController extends _$ChatController {
         defaultModelSelection: defaultModelSelection,
         mcpServerIds: mcpServerIds,
         skillIds: skillIds,
-        memoryScope: memoryScope,
+        memoryScope: resolvedMemoryScope,
         contextPolicy: contextPolicy,
         generativeUiEnabled: generativeUiEnabled,
         behaviorTemplateConfig:
@@ -1586,6 +1590,13 @@ class ChatController extends _$ChatController {
         ThemeMode.light => false,
         ThemeMode.dark => true,
         ThemeMode.system => null,
+      },
+      onMemoryMutated: (event) {
+        if (ref.mounted) {
+          ref
+              .read(chatMemoryFeedbackProvider.notifier)
+              .notify(run.conversationId, event);
+        }
       },
       hasPendingSteering: () =>
           ref.mounted && _messageQueues.hasPendingSteers(run.conversationId),

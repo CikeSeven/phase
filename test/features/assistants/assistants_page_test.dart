@@ -16,9 +16,13 @@ import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/memory_entry.dart';
 import 'package:phase/data/models/personalization.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
+import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/skill_repository.dart';
 import 'package:phase/features/assistants/assistant_edit_page.dart';
+import 'package:phase/features/assistants/assistant_picker_sheet.dart';
 import 'package:phase/features/assistants/assistants_page.dart';
+import 'package:phase/features/chat/active_conversation.dart';
+import 'package:phase/features/chat/chat_empty_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/async_test_helpers.dart';
@@ -49,16 +53,29 @@ void main() {
 
   /// 预置一个带系统提示词与默认模型的助手。
   Future<Assistant> seedAssistant({
+    String? id,
     String name = '代码助手',
+    String? avatar,
+    String bio = '',
+    String identity = '',
+    String persona = '',
     String prompt = '只回答与代码有关的问题。',
     ModelSelection? selection,
+    MemoryScope memoryScope = MemoryScope.disabled,
+    AssistantContextPolicy? contextPolicy,
   }) async {
     final repository = AssistantRepository(db);
     final assistant = Assistant(
-      id: 'a-$name',
+      id: id ?? 'a-$name',
       name: name,
+      avatar: avatar,
+      bio: bio,
+      identity: identity,
+      persona: persona,
       systemPrompt: prompt,
       defaultModelSelection: selection,
+      memoryScope: memoryScope,
+      contextPolicy: contextPolicy,
       createdAt: DateTime(2026),
     );
     await repository.save(assistant);
@@ -69,6 +86,8 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(390, 844),
     double scale = 1,
+    ThemeMode themeMode = ThemeMode.light,
+    ValueNotifier<ThemeMode>? themeModeListenable,
     String initialLocation = '/assistants',
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -108,23 +127,51 @@ void main() {
             ),
           ],
         ),
+        GoRoute(
+          path: '/picker',
+          builder: (context, state) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                key: const ValueKey('open-assistant-picker'),
+                onPressed: () => showAssistantPickerSheet(context),
+                child: const Text('打开助手选择器'),
+              ),
+            ),
+          ),
+        ),
+        GoRoute(
+          path: '/empty',
+          builder: (context, state) => Scaffold(
+            body: ChatEmptyState(
+              assistantName: state.uri.queryParameters['name'],
+            ),
+          ),
+        ),
       ],
     );
     addTearDown(router.dispose);
 
+    Widget buildApp(ThemeMode mode) => MaterialApp.router(
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: mode,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      routerConfig: router,
+    );
+
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(textScaler: TextScaler.linear(scale)),
-            child: child!,
-          ),
-          routerConfig: router,
-        ),
+        child: themeModeListenable == null
+            ? buildApp(themeMode)
+            : ValueListenableBuilder<ThemeMode>(
+                valueListenable: themeModeListenable,
+                builder: (_, mode, _) => buildApp(mode),
+              ),
       ),
     );
     await tester.pumpAndSettle();
@@ -148,6 +195,14 @@ void main() {
   }
 
   Future<void> scrollEditTo(WidgetTester tester, Finder finder) async {
+    if (finder.evaluate().isNotEmpty) {
+      await Scrollable.ensureVisible(
+        tester.element(finder.first),
+        alignment: 0.4,
+      );
+      await tester.pumpAndSettle();
+      return;
+    }
     await tester.scrollUntilVisible(
       finder,
       160,
@@ -305,14 +360,67 @@ void main() {
     await closeHost(tester, host.container);
   });
 
-  Future<void> changeMemoryScope(WidgetTester tester, String label) async {
-    final field = find.byType(AppDropdown<MemoryAccessScope>);
-    await scrollEditTo(tester, field);
-    await tester.tap(field);
+  Future<void> ensureMemorySectionExpanded(WidgetTester tester) async {
+    if (find
+        .byKey(const ValueKey('assistant-memory-access-scope'))
+        .evaluate()
+        .isEmpty) {
+      final header = find.byKey(const ValueKey('assistant-section-memory'));
+      await scrollEditTo(tester, header);
+      await tester.tap(header);
+      await tester.pumpAndSettle();
+    }
+  }
+
+  Future<void> ensureCapabilitiesSectionExpanded(WidgetTester tester) async {
+    if (find
+        .byKey(const ValueKey('assistant-ui-perception-override'))
+        .evaluate()
+        .isEmpty) {
+      final header = find.byKey(
+        const ValueKey('assistant-section-capabilities'),
+      );
+      await scrollEditTo(tester, header);
+      await tester.tap(header);
+      await tester.pumpAndSettle();
+    }
+  }
+
+  Future<void> ensureAdvancedSectionExpanded(WidgetTester tester) async {
+    if (find.byKey(const ValueKey('assistant-prompt')).evaluate().isEmpty) {
+      final header = find.byKey(const ValueKey('assistant-section-advanced'));
+      await scrollEditTo(tester, header);
+      await tester.tap(header);
+      await tester.pumpAndSettle();
+    }
+  }
+
+  Future<void> selectDropdownOption(
+    WidgetTester tester,
+    Finder dropdown,
+    String label,
+  ) async {
+    await scrollEditTo(tester, dropdown);
+    await tester.tap(dropdown);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(MenuItemButton, label));
+    await tester.tap(find.widgetWithText(MenuItemButton, label).last);
     await tester.pumpAndSettle();
   }
+
+  Future<void> changeMemoryScope(WidgetTester tester, String label) async {
+    await ensureMemorySectionExpanded(tester);
+    await selectDropdownOption(
+      tester,
+      find.byKey(const ValueKey('assistant-memory-access-scope')),
+      label,
+    );
+  }
+
+  String currentMemoryReadScopeValue(WidgetTester tester) => tester
+      .widget<AppDropdown<String>>(
+        find.byKey(const ValueKey('assistant-memory-access-scope')),
+      )
+      .value;
 
   testWidgets('助手记忆范围编辑取消不保存，确认后保存且支持启用项目记忆范围', (tester) async {
     final assistant = await seedAssistant();
@@ -337,14 +445,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<AppDropdown<MemoryAccessScope>>(
-            find.byType(AppDropdown<MemoryAccessScope>),
-          )
-          .value,
-      MemoryAccessScope.none,
-    );
+    await ensureMemorySectionExpanded(tester);
+    expect(currentMemoryReadScopeValue(tester), MemoryAccessScope.none.name);
     expect(find.byKey(const ValueKey('tool-policy-write_file')), findsNothing);
     expect(find.text('历史详情读取'), findsNothing);
     expect(find.text('记忆写入'), findsNothing);
@@ -363,13 +465,10 @@ void main() {
     );
     await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
     await tester.pumpAndSettle();
+    await ensureMemorySectionExpanded(tester);
     expect(
-      tester
-          .widget<AppDropdown<MemoryAccessScope>>(
-            find.byType(AppDropdown<MemoryAccessScope>),
-          )
-          .value,
-      MemoryAccessScope.assistantProjectAndGlobal,
+      currentMemoryReadScopeValue(tester),
+      MemoryAccessScope.assistantProjectAndGlobal.name,
     );
     await closeHost(tester, host.container);
   });
@@ -387,12 +486,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AssistantEditPage), findsOneWidget);
     expect(
-      tester
-          .widget<AppDropdown<MemoryAccessScope>>(
-            find.byType(AppDropdown<MemoryAccessScope>),
-          )
-          .value,
-      MemoryAccessScope.assistantAndGlobal,
+      currentMemoryReadScopeValue(tester),
+      MemoryAccessScope.assistantAndGlobal.name,
     );
     expect(
       (await AssistantRepository(db).getById(assistant.id))!.memoryScope,
@@ -477,6 +572,458 @@ void main() {
       MemoryAccessScope.assistantAndGlobal,
     );
     expect(savedLegacy.contextPolicy?.autoConsolidationEnabled, isNull);
+
+    await closeHost(tester, host.container);
+  });
+
+  testWidgets('仅填名称新建助手默认落库空覆盖并继承全局策略', (tester) async {
+    final host = await pumpHost(tester);
+
+    await tester.tap(find.byKey(const ValueKey('add-assistant')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('assistant-name')),
+      '纯名新建助手',
+    );
+    await tester.pumpAndSettle();
+
+    await ensureMemorySectionExpanded(tester);
+    expect(currentMemoryReadScopeValue(tester), '__inherit__');
+    expect(
+      find.byKey(const ValueKey('reset-assistant-context-policy')),
+      findsNothing,
+    );
+    expect(find.text('读取：助手、项目与全局 · 写入：助手、项目与全局'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('save-assistant')));
+    await tester.pumpAndSettle();
+
+    final assistants = await AssistantRepository(db).getAssistants();
+    final created = assistants.firstWhere((item) => item.name == '纯名新建助手');
+    expect(created.contextPolicy, const AssistantContextPolicy());
+    expect(created.contextPolicy!.hasAnyOverride, isFalse);
+    final effective = resolveEffectiveContextPolicy(
+      global: const GlobalPersonalizationSettings(),
+      assistantPolicy: created.contextPolicy,
+      legacyAssistantMemoryScope: created.memoryScope,
+      hasProject: true,
+    );
+    expect(
+      effective.memoryReadScope,
+      MemoryAccessScope.assistantProjectAndGlobal,
+    );
+    expect(
+      effective.memoryWriteScope,
+      MemoryAccessScope.assistantProjectAndGlobal,
+    );
+
+    await closeHost(tester, host.container);
+  });
+
+  testWidgets('覆写后点击恢复继承真正清空覆盖，随后修改全局配置实时同步生效（深色墨纸）', (tester) async {
+    final personalizationRepo = PersonalizationRepository(db);
+    await personalizationRepo.save(
+      const GlobalPersonalizationSettings(
+        memoryReadScope: MemoryAccessScope.assistantProjectAndGlobal,
+        memoryWriteScope: MemoryAccessScope.assistantProjectAndGlobal,
+        dreaming: DreamingConfig(
+          updateMode: MemoryUpdateMode.confirmBeforeUpdate,
+        ),
+      ),
+    );
+    final assistant = await seedAssistant(
+      id: 'a-inherit-sync',
+      name: '同步测试助手',
+      prompt: '',
+      contextPolicy: const AssistantContextPolicy(),
+    );
+
+    final host = await pumpHost(tester, themeMode: ThemeMode.dark);
+    await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
+    await tester.pumpAndSettle();
+
+    // 1. 覆写读取范围与后台更新方式。
+    await changeMemoryScope(tester, '仅当前助手');
+    await selectDropdownOption(
+      tester,
+      find.byKey(const ValueKey('assistant-background-update-mode')),
+      '仅按明确要求记住',
+    );
+    expect(find.text('读取：仅当前助手 · 写入：仅当前助手'), findsOneWidget);
+    expect(find.text('后台更新：仅按明确要求记住 · 主会话：写入前确认'), findsOneWidget);
+
+    // 2. 点击「恢复继承」，确认真正清空全部覆盖而非写死默认值。
+    final resetButton = find.byKey(
+      const ValueKey('reset-assistant-context-policy'),
+    );
+    await scrollEditTo(tester, resetButton);
+    await tester.tap(resetButton);
+    await tester.pumpAndSettle();
+
+    expect(resetButton, findsNothing);
+    expect(currentMemoryReadScopeValue(tester), '__inherit__');
+    expect(
+      tester
+          .widget<AppDropdown<String>>(
+            find.byKey(const ValueKey('assistant-background-update-mode')),
+          )
+          .value,
+      '__inherit__',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('save-assistant')));
+    await tester.pumpAndSettle();
+    final saved = (await AssistantRepository(db).getById(assistant.id))!;
+    expect(saved.contextPolicy, const AssistantContextPolicy());
+    expect(saved.contextPolicy!.hasAnyOverride, isFalse);
+
+    // 3. 重新打开并修改全局配置，验证继承状态实时同步生效。
+    await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
+    await tester.pumpAndSettle();
+    await ensureMemorySectionExpanded(tester);
+    await personalizationRepo.update(
+      (current) => current.copyWith(
+        memoryReadScope: MemoryAccessScope.assistantAndGlobal,
+        memoryWriteScope: MemoryAccessScope.assistantOnly,
+        dreaming: current.dreaming.copyWith(
+          updateMode: MemoryUpdateMode.autoUpdate,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('读取：当前助手与全局 · 写入：仅当前助手'), findsOneWidget);
+    expect(find.text('后台更新：自动更新 · 主会话：写入前确认'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await closeHost(tester, host.container);
+  });
+
+  testWidgets('旧禁用助手保持禁用不扩权，仅编辑其他字段保存后仍保持关闭', (tester) async {
+    await PersonalizationRepository(db).save(
+      const GlobalPersonalizationSettings(
+        memoryEnabled: true,
+        memoryReadScope: MemoryAccessScope.assistantProjectAndGlobal,
+        memoryWriteScope: MemoryAccessScope.assistantProjectAndGlobal,
+        dreaming: DreamingConfig(updateMode: MemoryUpdateMode.autoUpdate),
+      ),
+    );
+    final legacy = await seedAssistant(
+      id: 'a-legacy-keep-off',
+      name: '旧版禁用助手',
+      prompt: '',
+      memoryScope: MemoryScope.disabled,
+      contextPolicy: null,
+    );
+
+    final beforePolicy = resolveEffectiveContextPolicy(
+      global: await PersonalizationRepository(db).load(),
+      assistantPolicy: legacy.contextPolicy,
+      legacyAssistantMemoryScope: legacy.memoryScope,
+      hasProject: true,
+    );
+    expect(beforePolicy.memoryReadScope, MemoryAccessScope.none);
+    expect(beforePolicy.memoryWriteScope, MemoryAccessScope.none);
+    expect(beforePolicy.memoryWriteDisabled, isTrue);
+    expect(beforePolicy.proactiveInjectionEnabled, isFalse);
+    expect(beforePolicy.backgroundUpdateMode, MemoryUpdateMode.explicitOnly);
+
+    final host = await pumpHost(tester);
+    await tester.tap(find.byKey(ValueKey('assistant-${legacy.id}')));
+    await tester.pumpAndSettle();
+    await ensureMemorySectionExpanded(tester);
+
+    expect(currentMemoryReadScopeValue(tester), MemoryAccessScope.none.name);
+    expect(find.text('读取：关闭 · 写入：关闭'), findsOneWidget);
+    expect(find.text('后台更新：仅按明确要求记住 · 主会话：禁止模型写入'), findsOneWidget);
+
+    // 仅修改名称并保存，不应把旧禁用助手静默扩权为继承全局。
+    final nameField = find.byKey(const ValueKey('assistant-name'));
+    await scrollEditTo(tester, nameField);
+    await tester.enterText(nameField, '旧版禁用助手已改名');
+    await tester.tap(find.byKey(const ValueKey('save-assistant')));
+    await tester.pumpAndSettle();
+
+    final saved = (await AssistantRepository(db).getById(legacy.id))!;
+    final afterPolicy = resolveEffectiveContextPolicy(
+      global: await PersonalizationRepository(db).load(),
+      assistantPolicy: saved.contextPolicy,
+      legacyAssistantMemoryScope: saved.memoryScope,
+      hasProject: true,
+    );
+    expect(afterPolicy.memoryReadScope, MemoryAccessScope.none);
+    expect(afterPolicy.memoryWriteScope, MemoryAccessScope.none);
+    expect(afterPolicy.memoryWriteDisabled, isTrue);
+    expect(afterPolicy.proactiveInjectionEnabled, isFalse);
+    expect(afterPolicy.backgroundUpdateMode, MemoryUpdateMode.explicitOnly);
+
+    await closeHost(tester, host.container);
+  });
+
+  testWidgets('工具与能力分区内界面状态感知开关独立于暂停个性化', (tester) async {
+    final personalizationRepo = PersonalizationRepository(db);
+    await personalizationRepo.save(
+      const GlobalPersonalizationSettings(
+        personalizationEnabled: false,
+        uiPerceptionEnabled: true,
+      ),
+    );
+    final assistant = await seedAssistant(
+      id: 'a-ui-perception',
+      name: '感知独立助手',
+      prompt: '',
+      contextPolicy: const AssistantContextPolicy(),
+    );
+
+    final host = await pumpHost(tester);
+    await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
+    await tester.pumpAndSettle();
+
+    // 1. 全局暂停个性化时，「工具与能力」内的界面状态感知仍继承全局开启且无受限提示。
+    await ensureCapabilitiesSectionExpanded(tester);
+    final uiDropdown = find.byKey(
+      const ValueKey('assistant-ui-perception-override'),
+    );
+    expect(uiDropdown, findsOneWidget);
+    expect(
+      find.descendant(of: uiDropdown, matching: find.text('继承全局（开启）')),
+      findsOneWidget,
+    );
+    expect(find.text('受全局扩展设置关闭限制'), findsNothing);
+
+    final pausedGlobalPolicy = resolveEffectiveContextPolicy(
+      global: await personalizationRepo.load(),
+      assistantPolicy: assistant.contextPolicy,
+      legacyAssistantMemoryScope: assistant.memoryScope,
+    );
+    expect(pausedGlobalPolicy.personalizationEnabled, isFalse);
+    expect(pausedGlobalPolicy.uiPerceptionEnabled, isTrue);
+
+    // 2. 助手级暂停个性化同时显式开启界面状态感知：两者相互独立。
+    await selectDropdownOption(tester, uiDropdown, '此助手开启');
+    await ensureMemorySectionExpanded(tester);
+    final moreRow = find.byKey(
+      const ValueKey('toggle-assistant-policy-advanced'),
+    );
+    await scrollEditTo(tester, moreRow);
+    await tester.tap(moreRow);
+    await tester.pumpAndSettle();
+    await selectDropdownOption(
+      tester,
+      find.byKey(const ValueKey('assistant-personalization-override')),
+      '暂停此助手个性化',
+    );
+    await tester.tap(find.byKey(const ValueKey('save-assistant')));
+    await tester.pumpAndSettle();
+
+    final saved = (await AssistantRepository(db).getById(assistant.id))!;
+    expect(saved.contextPolicy?.personalizationEnabled, isFalse);
+    expect(saved.contextPolicy?.uiPerceptionEnabled, isTrue);
+
+    await personalizationRepo.save(
+      const GlobalPersonalizationSettings(
+        personalizationEnabled: true,
+        uiPerceptionEnabled: true,
+      ),
+    );
+    final resolved = resolveEffectiveContextPolicy(
+      global: await personalizationRepo.load(),
+      assistantPolicy: saved.contextPolicy,
+      legacyAssistantMemoryScope: saved.memoryScope,
+    );
+    expect(resolved.personalizationEnabled, isFalse);
+    expect(resolved.uiPerceptionEnabled, isTrue);
+
+    await closeHost(tester, host.container);
+  });
+
+  testWidgets(
+    'AssistantsPage 与 AssistantPickerSheet 展示自定义 avatar 与 bio（含深色墨纸与 320dp 窄屏）',
+    (tester) async {
+      final custom = await seedAssistant(
+        id: 'a-custom-display',
+        name: '星衡',
+        avatar: '星印',
+        bio: '专注源码架构与边界审阅',
+        persona: '这段人格正文不会盖掉手写简介。',
+        prompt: '',
+        contextPolicy: const AssistantContextPolicy(),
+      );
+      final derived = await seedAssistant(
+        id: 'a-derived-display',
+        name: '数据专家',
+        avatar: null,
+        bio: '',
+        persona: '你是资深数据库调优专家。擅长分析慢查询。',
+        prompt: '',
+        contextPolicy: const AssistantContextPolicy(),
+      );
+
+      final themeMode = ValueNotifier<ThemeMode>(ThemeMode.light);
+      addTearDown(themeMode.dispose);
+      final host = await pumpHost(
+        tester,
+        size: const Size(320, 760),
+        themeModeListenable: themeMode,
+      );
+
+      // 1. AssistantsPage 浅色素绢 320dp 下展示自定义 avatar/bio 及自动归纳 bio。
+      final customRow = find.byKey(ValueKey('assistant-${custom.id}'));
+      final derivedRow = find.byKey(ValueKey('assistant-${derived.id}'));
+      expect(
+        find.descendant(of: customRow, matching: find.text('星印')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: customRow,
+          matching: find.textContaining('专注源码架构与边界审阅'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: derivedRow, matching: find.text('数')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: derivedRow,
+          matching: find.textContaining('资深数据库调优专家'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      // 2. 切换深色墨纸并打开 AssistantPickerSheet 验证 avatar 与 bio 展示无溢出。
+      themeMode.value = ThemeMode.dark;
+      host.router.go('/picker');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-assistant-picker')));
+      await tester.pumpAndSettle();
+
+      final customOption = find.byKey(
+        ValueKey('assistant-option-${custom.id}'),
+      );
+      final derivedOption = find.byKey(
+        ValueKey('assistant-option-${derived.id}'),
+      );
+      expect(
+        find.descendant(of: customOption, matching: find.text('星印')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: customOption, matching: find.text('专注源码架构与边界审阅')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: derivedOption, matching: find.text('数')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: derivedOption, matching: find.text('资深数据库调优专家')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      await closeHost(tester, host.container);
+    },
+  );
+
+  testWidgets('ChatEmptyState 按当前助手名称动态显示「向<助手名>提问」（浅/深色 + 320dp 窄屏无溢出）', (
+    tester,
+  ) async {
+    final custom = await seedAssistant(
+      id: 'a-star-river',
+      name: '星河',
+      prompt: '',
+      contextPolicy: const AssistantContextPolicy(),
+    );
+    final themeMode = ValueNotifier<ThemeMode>(ThemeMode.light);
+    addTearDown(themeMode.dispose);
+    final host = await pumpHost(
+      tester,
+      size: const Size(320, 760),
+      initialLocation: '/empty',
+      themeModeListenable: themeMode,
+    );
+
+    // 1. 初始默认助手「相月」。
+    expect(find.text('向相月提问'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 2. 切换到自定义助手「星河」并在深色墨纸下验证动态更新（无硬编码「向相月提问」）。
+    themeMode.value = ThemeMode.dark;
+    host.container
+        .read(activeConversationProvider.notifier)
+        .draftAssistant(custom.id);
+    await tester.pumpAndSettle();
+    expect(find.text('向星河提问'), findsOneWidget);
+    expect(find.text('向相月提问'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // 3. 改名内置助手并切回，验证不再出现旧硬编码名称。
+    final defaultAssistant = (await AssistantRepository(db)
+        .getById(defaultAssistantId))!;
+    await AssistantRepository(db).save(defaultAssistant.copyWith(name: '清川'));
+    host.container
+        .read(activeConversationProvider.notifier)
+        .draftAssistant(defaultAssistantId);
+    await tester.pumpAndSettle();
+    expect(find.text('向清川提问'), findsOneWidget);
+    expect(find.text('向相月提问'), findsNothing);
+
+    // 4. 显式传入 assistantName 时直接生效。
+    host.router.go('/empty?name=临渊');
+    await tester.pumpAndSettle();
+    expect(find.text('向临渊提问'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await closeHost(tester, host.container);
+  });
+
+  testWidgets('浅色素绢与深色墨纸 320dp 窄屏下编辑页全部分组展开与交流风格底板无溢出', (tester) async {
+    final assistant = await seedAssistant(
+      id: 'a-narrow-theme',
+      name: '全量布局校验助手',
+      avatar: '校',
+      bio: '用于核验浅深双主题与窄屏布局',
+      persona: '保持简洁清晰，关注边界情况。',
+      prompt: '附加规则示例。',
+      contextPolicy: const AssistantContextPolicy(),
+    );
+    final themeMode = ValueNotifier<ThemeMode>(ThemeMode.light);
+    addTearDown(themeMode.dispose);
+    final host = await pumpHost(
+      tester,
+      size: const Size(320, 760),
+      initialLocation: '/assistants/${assistant.id}',
+      themeModeListenable: themeMode,
+    );
+
+    await ensureCapabilitiesSectionExpanded(tester);
+    await ensureMemorySectionExpanded(tester);
+    final moreRow = find.byKey(
+      const ValueKey('toggle-assistant-policy-advanced'),
+    );
+    await scrollEditTo(tester, moreRow);
+    await tester.tap(moreRow);
+    await tester.pumpAndSettle();
+    await ensureAdvancedSectionExpanded(tester);
+    expect(tester.takeException(), isNull);
+
+    // 切换深色墨纸并打开「交流风格覆盖」底板验证无溢出。
+    themeMode.value = ThemeMode.dark;
+    await tester.pumpAndSettle();
+    final styleRow = find.byKey(const ValueKey('assistant-style-override-row'));
+    await scrollEditTo(tester, styleRow);
+    await tester.tap(styleRow);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('style-override-done')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const ValueKey('style-override-done')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
 
     await closeHost(tester, host.container);
   });

@@ -34,26 +34,39 @@ class QueuedMessageRepository {
     bool paused = false,
   }) {
     return _guard('保存排队消息失败', () async {
-      await _db
-          .into(_db.queuedChatMessages)
-          .insertOnConflictUpdate(
-            QueuedChatMessagesCompanion(
-              id: Value(item.id),
-              conversationId: Value(item.conversationId),
-              branchId: Value(item.branchId),
-              kind: Value(item.kind.name),
-              content: Value(item.text),
-              attachmentIdsJson: Value(_encodeAttachments(item.attachments)),
-              frozenDraftSnapshotJson: Value(
-                FrozenWritingDraftSnapshot.encodeNullable(
-                  item.frozenDraftSnapshot,
+      await _db.transaction(() async {
+        final convRow = await (_db.select(
+          _db.conversations,
+        )..where((t) => t.id.equals(item.conversationId))).getSingleOrNull();
+        final existing = await (_db.select(
+          _db.queuedChatMessages,
+        )..where((t) => t.id.equals(item.id))).getSingleOrNull();
+        final effectiveWasTemporary =
+            item.wasTemporary ||
+            (existing?.wasTemporary ?? false) ||
+            (convRow?.isTemporary ?? false);
+        await _db
+            .into(_db.queuedChatMessages)
+            .insertOnConflictUpdate(
+              QueuedChatMessagesCompanion(
+                id: Value(item.id),
+                conversationId: Value(item.conversationId),
+                branchId: Value(item.branchId),
+                kind: Value(item.kind.name),
+                content: Value(item.text),
+                attachmentIdsJson: Value(_encodeAttachments(item.attachments)),
+                frozenDraftSnapshotJson: Value(
+                  FrozenWritingDraftSnapshot.encodeNullable(
+                    item.frozenDraftSnapshot,
+                  ),
                 ),
+                position: Value(position),
+                paused: Value(paused),
+                wasTemporary: Value(effectiveWasTemporary),
+                createdAt: Value(item.createdAt),
               ),
-              position: Value(position),
-              paused: Value(paused),
-              createdAt: Value(item.createdAt),
-            ),
-          );
+            );
+      });
     });
   }
 
@@ -68,6 +81,18 @@ class QueuedMessageRepository {
   }) {
     return _guard('同步会话队列失败', () async {
       await _db.transaction(() async {
+        final convRow = await (_db.select(
+          _db.conversations,
+        )..where((t) => t.id.equals(conversationId))).getSingleOrNull();
+        final convIsTemporary = convRow?.isTemporary ?? false;
+        // 保留既有库中已标记的 wasTemporary，防止开启后关闭临时模式时内存队列覆写回 false。
+        final existingRows = await (_db.select(
+          _db.queuedChatMessages,
+        )..where((t) => t.conversationId.equals(conversationId))).get();
+        final persistedTempIds = {
+          for (final row in existingRows)
+            if (row.wasTemporary) row.id,
+        };
         await (_db.delete(_db.queuedChatMessages)..where(
               (t) => preserveIds.isEmpty
                   ? t.conversationId.equals(conversationId)
@@ -77,6 +102,10 @@ class QueuedMessageRepository {
             .go();
         var pos = 0;
         for (final item in state.pendingSteers) {
+          final effectiveWasTemporary =
+              item.wasTemporary ||
+              convIsTemporary ||
+              persistedTempIds.contains(item.id);
           await _db
               .into(_db.queuedChatMessages)
               .insert(
@@ -96,12 +125,17 @@ class QueuedMessageRepository {
                   ),
                   position: Value(pos++),
                   paused: Value(state.paused),
+                  wasTemporary: Value(effectiveWasTemporary),
                   createdAt: Value(item.createdAt),
                 ),
                 mode: InsertMode.insertOrReplace,
               );
         }
         for (final item in state.queuedMessages) {
+          final effectiveWasTemporary =
+              item.wasTemporary ||
+              convIsTemporary ||
+              persistedTempIds.contains(item.id);
           await _db
               .into(_db.queuedChatMessages)
               .insert(
@@ -121,6 +155,7 @@ class QueuedMessageRepository {
                   ),
                   position: Value(pos++),
                   paused: Value(state.paused),
+                  wasTemporary: Value(effectiveWasTemporary),
                   createdAt: Value(item.createdAt),
                 ),
                 mode: InsertMode.insertOrReplace,
@@ -229,6 +264,16 @@ class QueuedMessageRepository {
             resolvedBranchId = parentRow.branchId;
           }
         }
+        final queuedRow = await (_db.select(
+          _db.queuedChatMessages,
+        )..where((t) => t.id.equals(queued.id))).getSingleOrNull();
+        final convRow = await (_db.select(
+          _db.conversations,
+        )..where((t) => t.id.equals(queued.conversationId))).getSingleOrNull();
+        final effectiveWasTemporary =
+            queued.wasTemporary ||
+            (queuedRow?.wasTemporary ?? false) ||
+            (convRow?.isTemporary ?? false);
         final now = DateTime.now();
         final message = ChatMessage(
           id: queued.id,
@@ -238,6 +283,7 @@ class QueuedMessageRepository {
           role: ChatRole.user,
           status: MessageStatus.completed,
           parts: parts,
+          wasTemporary: effectiveWasTemporary,
           createdAt: now,
         );
         await _db.into(_db.messages).insert(messageCompanion(message));
@@ -248,15 +294,21 @@ class QueuedMessageRepository {
           role: message.role,
           status: message.status,
           parts: message.parts,
+          wasTemporary: effectiveWasTemporary,
         );
         await (_db.update(
           _db.conversations,
         )..where((t) => t.id.equals(queued.conversationId))).write(
-          ConversationsCompanion(
-            currentMessageId: Value(message.id),
-            updatedAt: Value(now),
+          ConversationsCompanion.custom(
+            currentMessageId: Variable<String>(message.id),
+            updatedAt: Variable<DateTime>(now),
+            digestSourceVersion:
+                _db.conversations.digestSourceVersion + const Constant(1),
           ),
         );
+        await (_db.delete(
+          _db.conversationDigests,
+        )..where((t) => t.conversationId.equals(queued.conversationId))).go();
         if (runId != null) {
           await (_db.update(_db.agentRuns)..where((t) => t.id.equals(runId)))
               .write(AgentRunsCompanion(currentMessageId: Value(message.id)));
@@ -287,6 +339,7 @@ class QueuedMessageRepository {
       frozenDraftSnapshot: FrozenWritingDraftSnapshot.decodeNullable(
         row.frozenDraftSnapshotJson,
       ),
+      wasTemporary: row.wasTemporary,
     );
   }
 

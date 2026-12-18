@@ -3,6 +3,7 @@ import '../../../core/utils/id.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../data/models/assistant.dart';
+import '../../../data/models/chat_message.dart';
 import '../../../data/models/command_channel.dart';
 import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/memory_entry.dart';
@@ -18,10 +19,50 @@ import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
+import '../../tools/tool_discovery_layers.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
 import '../context/prompt_assembly.dart';
 import 'chat_tool_runtime.dart';
+
+final _memoryManagementCuePattern = RegExp(
+  r'(记住|记一下|重新记|恢复记|再记(?:住|一下|下|录)|忘掉|忘记|别再记|不要再记|不要记|不再记'
+  r'|更新记忆|修改记忆|更正记忆|改一下记忆|删除记忆|删掉记忆|清除记忆|清理记忆|删掉.{0,6}记忆'
+  r'|以后(?:请|都)?叫我|改叫我|改(?:一下|个|成)?称呼|换(?:个|一下)?称呼|称呼改(?:成|为)'
+  r'|(?:更新|修改|更正|改一下).{0,6}(?:称呼|偏好|习惯|记忆|个人资料|时区|职业|所在地)'
+  r'|\b(?:re-?remember|unforget|remember\s+(?:that|this|my|to\s+call\s+me)'
+  r'|forget\s+(?:that|this|about|my)'
+  r'|(?:update|edit|modify|change|delete|remove|clear)\s+(?:my\s+|the\s+|that\s+)?memor(?:y|ies)'
+  r'|call\s+me)\b)',
+  caseSensitive: false,
+);
+
+/// 本地确定性检测用户最新发言是否带有记忆管理意图，用于 hybrid 模式下首轮晋升 `update_memory` / `delete_memory`。
+bool detectMemoryManagementCue(String? userText) {
+  if (userText == null) return false;
+  final trimmed = userText.trim();
+  if (trimmed.isEmpty) return false;
+  return _memoryManagementCuePattern.hasMatch(trimmed);
+}
+
+String? _latestUserMessageText(
+  ConversationThread thread, {
+  String? inputMessageId,
+}) {
+  if (inputMessageId != null) {
+    for (final msg in thread.branch.reversed) {
+      if (msg.id == inputMessageId && msg.role == ChatRole.user) {
+        return msg.text;
+      }
+    }
+  }
+  for (final msg in thread.branch.reversed) {
+    if (msg.role == ChatRole.user) {
+      return msg.text;
+    }
+  }
+  return null;
+}
 
 /// 创建成功后租约交给调用者，覆盖整个驱动及其完整收尾。
 class PreparedChatRun {
@@ -73,6 +114,7 @@ class ChatRunFactory {
     String? projectId,
     bool isTemporarySession = false,
     SessionContextPolicy? sessionContextPolicy,
+    String? latestUserMessageText,
     bool allowTaskRecovery = true,
   }) async {
     final config = selection.profile.models
@@ -125,6 +167,9 @@ class ChatRunFactory {
       effectivePolicy: effectivePolicy,
       generativeUiEnabled: generativeUiEnabled,
       contextWindow: limits.contextWindow,
+      promotion: ToolPromotionContext(
+        memoryManagementCue: detectMemoryManagementCue(latestUserMessageText),
+      ),
       allowTaskRecovery: allowTaskRecovery,
       providerProfile: selection.profile,
       modelId: selection.model,
@@ -227,6 +272,10 @@ class ChatRunFactory {
         projectId: thread.conversation.projectId,
         isTemporarySession: thread.conversation.isTemporary,
         sessionContextPolicy: thread.conversation.sessionContextPolicy,
+        latestUserMessageText: _latestUserMessageText(
+          thread,
+          inputMessageId: inputMessageId,
+        ),
       );
       checkCurrent?.call();
       final candidate = AgentRun(
@@ -280,6 +329,10 @@ class ChatRunFactory {
       projectId: thread.conversation.projectId,
       isTemporarySession: thread.conversation.isTemporary,
       sessionContextPolicy: thread.conversation.sessionContextPolicy,
+      latestUserMessageText: _latestUserMessageText(
+        thread,
+        inputMessageId: thread.currentMessageId,
+      ),
       allowTaskRecovery: false,
     );
   }

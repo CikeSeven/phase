@@ -95,6 +95,10 @@ class RequestDebugStore extends _$RequestDebugStore {
     required ContextTokenBreakdown breakdown,
     Set<String> secretHeaderNames = const {},
     Iterable<String> extraSecrets = const [],
+    Map<String, dynamic>? personalization,
+    String? snapshotVersion,
+    int? attemptNumber,
+    bool isSteerRebuilt = false,
   }) {
     final modules = DispatchedRequestMetadataView.extractModuleHashes(
       event.protocol,
@@ -108,6 +112,11 @@ class RequestDebugStore extends _$RequestDebugStore {
             previous: existingMeta.first,
             currentModules: modules,
           );
+    final safePersonalization = personalization == null
+        ? null
+        : Map<String, dynamic>.unmodifiable(personalization);
+    final resolvedSnapshotVersion =
+        snapshotVersion ?? (safePersonalization?['snapshotVersion'] as String?);
     final meta = DispatchedRequestMetadataView(
       requestId: requestId,
       conversationId: conversationId,
@@ -119,6 +128,10 @@ class RequestDebugStore extends _$RequestDebugStore {
       breakdown: breakdown,
       prefixDiff: prefixDiff,
       rawPayloadSha256: rawSha,
+      personalization: safePersonalization,
+      snapshotVersion: resolvedSnapshotVersion,
+      attemptNumber: attemptNumber,
+      isSteerRebuilt: isSteerRebuilt,
     );
 
     final nextMetaList = [meta, ...existingMeta];

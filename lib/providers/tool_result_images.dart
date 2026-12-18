@@ -130,6 +130,8 @@ List<ResolvedMessage> projectVisualToolImages(
         sameModel: message.sameModel,
         sourceMessageId: message.sourceMessageId,
         runtimeContextSections: message.runtimeContextSections,
+        isDynamicContext: message.isDynamicContext,
+        snapshotVersion: message.snapshotVersion,
       ),
   ];
 }

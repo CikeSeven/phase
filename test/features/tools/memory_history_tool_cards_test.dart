@@ -274,7 +274,7 @@ void main() {
     expect(find.textContaining('mem-target-rep'), findsWidgets);
     expect(find.textContaining('记忆内容或范围无效'), findsOneWidget);
     expect(find.textContaining('第一页可独立解析的消息正文'), findsOneWidget);
-    expect(find.textContaining('仍有后续分页'), findsOneWidget);
+    expect(find.textContaining('有后续消息'), findsOneWidget);
     expect(find.textContaining('0 条消息'), findsNothing);
     expect(tester.takeException(), isNull);
   });

@@ -411,6 +411,7 @@ class ToolPresentation {
       'conversationId': '目标会话',
       'messageId': '定位消息',
       'window': '消息窗口',
+      'direction': '读取方向',
       'cursor': '续读位置',
       'maxBytes': '返回上限（字节）',
     },

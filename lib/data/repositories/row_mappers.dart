@@ -41,6 +41,8 @@ Conversation conversationFromRow(ConversationRow row) => Conversation(
   modelSelectionOverride: _decodeSelection(row.selectionJson),
   pinned: row.pinned,
   isTemporary: row.isTemporary,
+  assistantVisibilityRestricted: row.assistantVisibilityRestricted,
+  digestSourceVersion: row.digestSourceVersion,
   sessionContextPolicy: _decodeSessionContextPolicy(
     row.sessionContextPolicyJson,
   ),
@@ -74,6 +76,7 @@ ChatMessage messageFromRowWithUsage(
   requestId: requestId,
   usage: usageJson == null ? null : TokenUsage.fromJson(_decodeMap(usageJson)),
   thinkingDurationMs: row.thinkingDurationMs,
+  wasTemporary: row.wasTemporary,
   createdAt: row.createdAt,
 );
 
@@ -253,6 +256,10 @@ ConversationsCompanion conversationCompanion(Conversation conversation) =>
       ),
       pinned: Value(conversation.pinned),
       isTemporary: Value(conversation.isTemporary),
+      assistantVisibilityRestricted: Value(
+        conversation.assistantVisibilityRestricted,
+      ),
+      digestSourceVersion: Value(conversation.digestSourceVersion),
       sessionContextPolicyJson: Value(
         conversation.sessionContextPolicy == null ||
                 conversation.sessionContextPolicy!.isDefault
@@ -276,6 +283,7 @@ MessagesCompanion messageCompanion(ChatMessage message) => MessagesCompanion(
   partsJson: Value(encodeMessageParts(message.parts)),
   modelLabel: Value(message.modelLabel),
   thinkingDurationMs: Value(message.thinkingDurationMs),
+  wasTemporary: Value(message.wasTemporary),
   createdAt: Value(message.createdAt),
 );
 

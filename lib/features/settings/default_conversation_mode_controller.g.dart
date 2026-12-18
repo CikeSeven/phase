@@ -8,7 +8,7 @@ part of 'default_conversation_mode_controller.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// 普通新会话的默认对话模式：默认 Chat，修改后持久化到 shared_preferences。
+/// 普通新会话的默认对话模式：默认 Agent，修改后持久化到 shared_preferences。
 ///
 /// 项目内新建会话独立默认 Agent；已有会话保留各自持久化的模式。
 
@@ -16,13 +16,13 @@ part of 'default_conversation_mode_controller.dart';
 final defaultConversationModeControllerProvider =
     DefaultConversationModeControllerProvider._();
 
-/// 普通新会话的默认对话模式：默认 Chat，修改后持久化到 shared_preferences。
+/// 普通新会话的默认对话模式：默认 Agent，修改后持久化到 shared_preferences。
 ///
 /// 项目内新建会话独立默认 Agent；已有会话保留各自持久化的模式。
 final class DefaultConversationModeControllerProvider
     extends
         $NotifierProvider<DefaultConversationModeController, ConversationMode> {
-  /// 普通新会话的默认对话模式：默认 Chat，修改后持久化到 shared_preferences。
+  /// 普通新会话的默认对话模式：默认 Agent，修改后持久化到 shared_preferences。
   ///
   /// 项目内新建会话独立默认 Agent；已有会话保留各自持久化的模式。
   DefaultConversationModeControllerProvider._()
@@ -64,7 +64,7 @@ final class DefaultConversationModeControllerProvider
 String _$defaultConversationModeControllerHash() =>
     r'4122d66e07bea6125f9da68553d759a344f0bcb4';
 
-/// 普通新会话的默认对话模式：默认 Chat，修改后持久化到 shared_preferences。
+/// 普通新会话的默认对话模式：默认 Agent，修改后持久化到 shared_preferences。
 ///
 /// 项目内新建会话独立默认 Agent；已有会话保留各自持久化的模式。
 

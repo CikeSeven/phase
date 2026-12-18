@@ -1,8 +1,10 @@
 import '../../../../data/models/assistant.dart';
 import '../../../../data/models/chat_message.dart';
 import '../../../../data/models/chat_request.dart';
+import '../../../../data/models/memory_entry.dart';
 import '../../../../data/models/personalization.dart';
 import '../../../../data/models/workspace.dart';
+import '../../../memory/memory_retrieval_service.dart';
 
 /// 主动上下文感知的 9 类统一来源（对应设计方案 §4）。
 enum ContextSourceKind {
@@ -31,7 +33,24 @@ enum ContextBudgetBucket {
   final String label;
 }
 
-/// 单个上下文候选片段：携带稳定去重 ID、版本、相关度与估算 Token。
+/// 单条候选或来源的装配决策状态（供调试面板清晰区分入选、过滤、冲突与复用）。
+enum ContextTraceStatus {
+  selected('已入选'),
+  disabled('未启用'),
+  notSearched('未检索'),
+  belowThreshold('低于阈值'),
+  scopeMismatch('作用域不符'),
+  conflict('冲突淘汰'),
+  deduplicated('重复去重'),
+  timeout('超时跳过'),
+  budgetTrimmed('预算裁剪'),
+  snapshotReused('复用快照');
+
+  const ContextTraceStatus(this.label);
+  final String label;
+}
+
+/// 单个上下文候选片段：携带稳定去重 ID、版本、相关度、消歧元数据与估算 Token。
 class ContextCandidate {
   const ContextCandidate({
     required this.id,
@@ -45,6 +64,22 @@ class ContextCandidate {
     required this.estimatedTokens,
     this.priority = 0,
     this.isSensitive = true,
+    this.memoryEntryId,
+    this.memoryTopic,
+    this.memoryCondition,
+    this.memoryScopeType,
+    this.memoryOwnerId,
+    this.memorySourcePriority,
+    this.isLocked = false,
+    this.isUserConfirmed = false,
+    this.memoryConfirmedAt,
+    this.memoryRevision,
+    this.memoryUpdatedAt,
+    this.digestSegment,
+    this.coverageLabel,
+    this.sourceRef,
+    this.usedCache = false,
+    this.traceMetadata = const {},
   });
 
   final String id;
@@ -65,26 +100,67 @@ class ContextCandidate {
   final String selectionReason;
   final int estimatedTokens;
 
-  /// 同分打破权重（如用户档案、当前项目指令、置顶记忆）。
+  /// 同分打破权重（如用户档案、当前项目指令、置顶记忆；不作为冲突覆写规则）。
   final int priority;
   final bool isSensitive;
+
+  /// 长期记忆统一消歧元数据（仅记忆来源填充）。
+  final String? memoryEntryId;
+  final String? memoryTopic;
+  final String? memoryCondition;
+  final MemoryScopeType? memoryScopeType;
+  final String? memoryOwnerId;
+  final int? memorySourcePriority;
+  final bool isLocked;
+  final bool isUserConfirmed;
+  final DateTime? memoryConfirmedAt;
+  final int? memoryRevision;
+  final DateTime? memoryUpdatedAt;
+
+  /// 近期会话与溯源脱敏元数据（`'overview'` / `'verbatim'` / `'mixed'`）。
+  final String? digestSegment;
+  final String? coverageLabel;
+  final String? sourceRef;
+  final bool usedCache;
+
+  /// 附加脱敏诊断字段（绝不含用户正文、向量或密钥）。
+  final Map<String, dynamic> traceMetadata;
 
   ContextCandidate copyWith({
     String? content,
     int? estimatedTokens,
     String? selectionReason,
+    double? relevance,
+    int? priority,
+    Map<String, dynamic>? traceMetadata,
   }) => ContextCandidate(
     id: id,
     sourceKind: sourceKind,
     bucket: bucket,
     title: title,
     content: content ?? this.content,
-    relevance: relevance,
+    relevance: relevance ?? this.relevance,
     version: version,
     selectionReason: selectionReason ?? this.selectionReason,
     estimatedTokens: estimatedTokens ?? this.estimatedTokens,
-    priority: priority,
+    priority: priority ?? this.priority,
     isSensitive: isSensitive,
+    memoryEntryId: memoryEntryId,
+    memoryTopic: memoryTopic,
+    memoryCondition: memoryCondition,
+    memoryScopeType: memoryScopeType,
+    memoryOwnerId: memoryOwnerId,
+    memorySourcePriority: memorySourcePriority,
+    isLocked: isLocked,
+    isUserConfirmed: isUserConfirmed,
+    memoryConfirmedAt: memoryConfirmedAt,
+    memoryRevision: memoryRevision,
+    memoryUpdatedAt: memoryUpdatedAt,
+    digestSegment: digestSegment,
+    coverageLabel: coverageLabel,
+    sourceRef: sourceRef,
+    usedCache: usedCache,
+    traceMetadata: traceMetadata ?? this.traceMetadata,
   );
 }
 
@@ -101,7 +177,14 @@ class ContextTraceItem {
     required this.selected,
     required this.reason,
     this.truncated = false,
-  });
+    ContextTraceStatus? status,
+    this.winnerId,
+    this.metadata = const {},
+  }) : status =
+           status ??
+           (selected
+               ? ContextTraceStatus.selected
+               : ContextTraceStatus.budgetTrimmed);
 
   final String candidateId;
   final ContextSourceKind sourceKind;
@@ -113,6 +196,36 @@ class ContextTraceItem {
   final bool selected;
   final bool truncated;
   final String reason;
+  final ContextTraceStatus status;
+
+  /// 冲突或去重淘汰时指向获选条目 ID。
+  final String? winnerId;
+
+  /// 仅存脱敏统计元数据（如 `digestSegment`、`coverageLabel`、`scoringPath`、`fallbackReason`）。
+  final Map<String, dynamic> metadata;
+
+  ContextTraceItem copyWith({
+    bool? selected,
+    bool? truncated,
+    String? reason,
+    ContextTraceStatus? status,
+    String? winnerId,
+    Map<String, dynamic>? metadata,
+  }) => ContextTraceItem(
+    candidateId: candidateId,
+    sourceKind: sourceKind,
+    bucket: bucket,
+    title: title,
+    version: version,
+    estimatedTokens: estimatedTokens,
+    relevance: relevance,
+    selected: selected ?? this.selected,
+    truncated: truncated ?? this.truncated,
+    reason: reason ?? this.reason,
+    status: status ?? this.status,
+    winnerId: winnerId ?? this.winnerId,
+    metadata: metadata ?? this.metadata,
+  );
 
   Map<String, dynamic> toSafeJson() => {
     'id': candidateId,
@@ -122,8 +235,11 @@ class ContextTraceItem {
     'tokens': estimatedTokens,
     'relevance': double.parse(relevance.toStringAsFixed(3)),
     'selected': selected,
+    'status': status.name,
     if (truncated) 'truncated': true,
+    if (winnerId != null && winnerId!.isNotEmpty) 'winnerId': winnerId,
     'reason': reason,
+    if (metadata.isNotEmpty) 'metadata': metadata,
   };
 }
 
@@ -183,6 +299,14 @@ class ContextAssemblyDiagnostics {
     required this.traces,
     required this.sourceErrors,
     required this.durationMs,
+    this.isSelfInfoQuery = false,
+    this.isPureChitChat = false,
+    this.snapshotReused = false,
+    this.executionIntent = 'actualSend',
+    this.isLocalEstimate = false,
+    this.retrievalPath,
+    this.vectorFallbackReason,
+    this.cacheHits = 0,
   });
 
   final DateTime assembledAt;
@@ -191,7 +315,15 @@ class ContextAssemblyDiagnostics {
   final bool isTemporarySession;
   final bool personalizationEnabled;
   final bool isOrdinaryQa;
+  final bool isSelfInfoQuery;
+  final bool isPureChitChat;
   final bool explicitRecallCue;
+  final bool snapshotReused;
+  final String executionIntent;
+  final bool isLocalEstimate;
+  final String? retrievalPath;
+  final String? vectorFallbackReason;
+  final int cacheHits;
   final ContextBudgetAllocation budget;
   final List<ContextTraceItem> traces;
   final Map<ContextSourceKind, String> sourceErrors;
@@ -203,6 +335,35 @@ class ContextAssemblyDiagnostics {
   List<ContextTraceItem> get skippedTraces =>
       traces.where((t) => !t.selected).toList();
 
+  ContextAssemblyDiagnostics copyWith({
+    DateTime? assembledAt,
+    bool? snapshotReused,
+    String? executionIntent,
+    bool? isLocalEstimate,
+    List<ContextTraceItem>? traces,
+    int? durationMs,
+  }) => ContextAssemblyDiagnostics(
+    assembledAt: assembledAt ?? this.assembledAt,
+    snapshotVersion: snapshotVersion,
+    authorizationFingerprint: authorizationFingerprint,
+    isTemporarySession: isTemporarySession,
+    personalizationEnabled: personalizationEnabled,
+    isOrdinaryQa: isOrdinaryQa,
+    isSelfInfoQuery: isSelfInfoQuery,
+    isPureChitChat: isPureChitChat,
+    explicitRecallCue: explicitRecallCue,
+    snapshotReused: snapshotReused ?? this.snapshotReused,
+    executionIntent: executionIntent ?? this.executionIntent,
+    isLocalEstimate: isLocalEstimate ?? this.isLocalEstimate,
+    retrievalPath: retrievalPath,
+    vectorFallbackReason: vectorFallbackReason,
+    cacheHits: cacheHits,
+    budget: budget,
+    traces: traces ?? this.traces,
+    sourceErrors: sourceErrors,
+    durationMs: durationMs ?? this.durationMs,
+  );
+
   /// 生成仅含来源类型、版本、Token 估算与决策原因的脱敏元数据（绝不含用户正文）。
   Map<String, dynamic> toSafeMetadataJson() => {
     'snapshotVersion': snapshotVersion,
@@ -210,7 +371,16 @@ class ContextAssemblyDiagnostics {
     'isTemporarySession': isTemporarySession,
     'personalizationEnabled': personalizationEnabled,
     'isOrdinaryQa': isOrdinaryQa,
+    'isSelfInfoQuery': isSelfInfoQuery,
+    'isPureChitChat': isPureChitChat,
     'explicitRecallCue': explicitRecallCue,
+    'snapshotReused': snapshotReused,
+    'executionIntent': executionIntent,
+    'isLocalEstimate': isLocalEstimate,
+    if (retrievalPath != null) 'retrievalPath': retrievalPath,
+    if (vectorFallbackReason != null)
+      'vectorFallbackReason': vectorFallbackReason,
+    'cacheHits': cacheHits,
     'durationMs': durationMs,
     'budget': budget.toJson(),
     'selectedCount': selectedTraces.length,
@@ -255,6 +425,13 @@ class ContextGatherRequest {
     this.projectName,
     this.workspace,
     this.recentMessages = const [],
+    this.executionIntent = RetrievalExecutionIntent.actualSend,
+    this.minimalUserQuery = '',
+    this.isSelfInfoQuery = false,
+    this.isPureChitChat = false,
+    this.hasTopicShift = false,
+    this.mentionsEnvironment = false,
+    this.deadline,
   });
 
   final String conversationId;
@@ -267,10 +444,43 @@ class ContextGatherRequest {
   final List<ChatMessage> recentMessages;
   final String queryText;
   final String retrievalQuery;
+  final String minimalUserQuery;
   final Set<String> entities;
   final bool isOrdinaryQa;
+  final bool isSelfInfoQuery;
+  final bool isPureChitChat;
   final bool explicitRecallCue;
+  final bool hasTopicShift;
+  final bool mentionsEnvironment;
+  final RetrievalExecutionIntent executionIntent;
+  final DateTime? deadline;
   final DateTime now;
+
+  /// 仅含当前用户原话的最小查询文本（用于获准的远端向量查询，不拼项目名与历史提示）。
+  String get effectiveMinimalQuery => minimalUserQuery.trim().isNotEmpty
+      ? minimalUserQuery.trim()
+      : queryText.trim();
+}
+
+/// 单一上下文来源的详细采集结果：包含入选候选、早期过滤轨迹与脱敏检索统计。
+class ContextSourceResult {
+  const ContextSourceResult({
+    this.candidates = const [],
+    this.earlyTraces = const [],
+    this.retrievalPath,
+    this.vectorFallbackReason,
+    this.cacheHits = 0,
+    this.isLocalEstimate = false,
+  });
+
+  static const empty = ContextSourceResult();
+
+  final List<ContextCandidate> candidates;
+  final List<ContextTraceItem> earlyTraces;
+  final String? retrievalPath;
+  final String? vectorFallbackReason;
+  final int cacheHits;
+  final bool isLocalEstimate;
 }
 
 /// 统一上下文来源接口：可插拔注册进 `ContextOrchestrator`。
@@ -282,4 +492,23 @@ abstract interface class ContextSource {
 
   /// 采集当前轮次的候选片段（失败或超时由编排器统一捕获回退，不阻塞主聊天）。
   Future<List<ContextCandidate>> gather(ContextGatherRequest request);
+}
+
+/// 支持上报早期过滤原因与检索统计的扩展上下文来源接口（与旧 [ContextSource] 完全兼容）。
+abstract interface class DetailedContextSource implements ContextSource {
+  Future<ContextSourceResult> gatherDetailed(ContextGatherRequest request);
+}
+
+extension ContextSourceGatherDetailed on ContextSource {
+  /// 统一详细采集入口：实现 [DetailedContextSource] 时直接返回详细结果，否则兼容包装 [gather]。
+  Future<ContextSourceResult> gatherDetailed(
+    ContextGatherRequest request,
+  ) async {
+    final self = this;
+    if (self is DetailedContextSource) {
+      return self.gatherDetailed(request);
+    }
+    final candidates = await gather(request);
+    return ContextSourceResult(candidates: candidates);
+  }
 }

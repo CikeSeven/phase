@@ -366,6 +366,8 @@ final class ChatToolRuntimeFactoryProvider
           webSearchRepositoryProvider,
           imageGenerationRepositoryProvider,
           videoGenerationRepositoryProvider,
+          memoryEmbeddingServiceProvider,
+          memoryRetrievalServiceProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies0,
@@ -377,6 +379,8 @@ final class ChatToolRuntimeFactoryProvider
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies6,
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies7,
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies8,
+          ChatToolRuntimeFactoryProvider.$allTransitiveDependencies9,
+          ChatToolRuntimeFactoryProvider.$allTransitiveDependencies10,
         },
       );
 
@@ -391,6 +395,8 @@ final class ChatToolRuntimeFactoryProvider
   static final $allTransitiveDependencies6 = webSearchRepositoryProvider;
   static final $allTransitiveDependencies7 = imageGenerationRepositoryProvider;
   static final $allTransitiveDependencies8 = videoGenerationRepositoryProvider;
+  static final $allTransitiveDependencies9 = memoryEmbeddingServiceProvider;
+  static final $allTransitiveDependencies10 = memoryRetrievalServiceProvider;
 
   @override
   String debugGetCreateSourceHash() => _$chatToolRuntimeFactoryHash();
@@ -408,7 +414,7 @@ final class ChatToolRuntimeFactoryProvider
 }
 
 String _$chatToolRuntimeFactoryHash() =>
-    r'5f336742bdc88e6037f85ca96280f7c67e88a94f';
+    r'd1cdc1da5b216026ae5948e37785735fd9bb9809';
 
 @ProviderFor(chatRunFactory)
 final chatRunFactoryProvider = ChatRunFactoryProvider._();
@@ -443,6 +449,8 @@ final class ChatRunFactoryProvider
           ChatRunFactoryProvider.$allTransitiveDependencies7,
           ChatRunFactoryProvider.$allTransitiveDependencies8,
           ChatRunFactoryProvider.$allTransitiveDependencies9,
+          ChatRunFactoryProvider.$allTransitiveDependencies10,
+          ChatRunFactoryProvider.$allTransitiveDependencies11,
         },
       );
 
@@ -465,6 +473,10 @@ final class ChatRunFactoryProvider
       ChatToolRuntimeFactoryProvider.$allTransitiveDependencies7;
   static final $allTransitiveDependencies9 =
       ChatToolRuntimeFactoryProvider.$allTransitiveDependencies8;
+  static final $allTransitiveDependencies10 =
+      ChatToolRuntimeFactoryProvider.$allTransitiveDependencies9;
+  static final $allTransitiveDependencies11 =
+      ChatToolRuntimeFactoryProvider.$allTransitiveDependencies10;
 
   @override
   String debugGetCreateSourceHash() => _$chatRunFactoryHash();
@@ -508,6 +520,7 @@ final class ChatContextCoordinatorProvider
           secureKeyStorageProvider,
           aiProviderFactoryProvider,
           modelCatalogProvider,
+          memoryRetrievalServiceProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ChatContextCoordinatorProvider.$allTransitiveDependencies0,
@@ -516,6 +529,8 @@ final class ChatContextCoordinatorProvider
           ChatContextCoordinatorProvider.$allTransitiveDependencies3,
           ChatContextCoordinatorProvider.$allTransitiveDependencies4,
           ChatContextCoordinatorProvider.$allTransitiveDependencies5,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies6,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies7,
         },
       );
 
@@ -527,6 +542,9 @@ final class ChatContextCoordinatorProvider
   static final $allTransitiveDependencies4 = modelCatalogProvider;
   static final $allTransitiveDependencies5 =
       ModelCatalogProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies6 = memoryRetrievalServiceProvider;
+  static final $allTransitiveDependencies7 =
+      MemoryRetrievalServiceProvider.$allTransitiveDependencies0;
 
   @override
   String debugGetCreateSourceHash() => _$chatContextCoordinatorHash();
@@ -544,7 +562,7 @@ final class ChatContextCoordinatorProvider
 }
 
 String _$chatContextCoordinatorHash() =>
-    r'f375e4ede28f21851cb378600468fbc078d016c5';
+    r'20ee1526a42bca0996f1fc583f3d84ec571544e0';
 
 @ProviderFor(modelTurnRunnerFactory)
 final modelTurnRunnerFactoryProvider = ModelTurnRunnerFactoryProvider._();
@@ -579,6 +597,8 @@ final class ModelTurnRunnerFactoryProvider
           ModelTurnRunnerFactoryProvider.$allTransitiveDependencies4,
           ModelTurnRunnerFactoryProvider.$allTransitiveDependencies5,
           ModelTurnRunnerFactoryProvider.$allTransitiveDependencies6,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies7,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies8,
         },
       );
 
@@ -593,6 +613,10 @@ final class ModelTurnRunnerFactoryProvider
       ChatContextCoordinatorProvider.$allTransitiveDependencies4;
   static final $allTransitiveDependencies6 =
       ChatContextCoordinatorProvider.$allTransitiveDependencies5;
+  static final $allTransitiveDependencies7 =
+      ChatContextCoordinatorProvider.$allTransitiveDependencies6;
+  static final $allTransitiveDependencies8 =
+      ChatContextCoordinatorProvider.$allTransitiveDependencies7;
 
   @override
   String debugGetCreateSourceHash() => _$modelTurnRunnerFactoryHash();
@@ -610,7 +634,7 @@ final class ModelTurnRunnerFactoryProvider
 }
 
 String _$modelTurnRunnerFactoryHash() =>
-    r'374a58cb3e2c004f08d1f2c2e288c23ff157bc43';
+    r'a882780f8076d8d9ffdeb6864b1898ef6177957c';
 
 /// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
 
@@ -674,3 +698,83 @@ final class ConversationTitleGeneratorProvider
 
 String _$conversationTitleGeneratorHash() =>
     r'2df419c5aef91501cef8c9f5a6eac28a31839490';
+
+/// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+
+@ProviderFor(ChatMemoryFeedback)
+final chatMemoryFeedbackProvider = ChatMemoryFeedbackProvider._();
+
+/// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+final class ChatMemoryFeedbackProvider
+    extends
+        $NotifierProvider<
+          ChatMemoryFeedback,
+          ({String conversationId, MemoryMutationEvent event, int seq})?
+        > {
+  /// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+  ChatMemoryFeedbackProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'chatMemoryFeedbackProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$chatMemoryFeedbackHash();
+
+  @$internal
+  @override
+  ChatMemoryFeedback create() => ChatMemoryFeedback();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(
+    ({String conversationId, MemoryMutationEvent event, int seq})? value,
+  ) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride:
+          $SyncValueProvider<
+            ({String conversationId, MemoryMutationEvent event, int seq})?
+          >(value),
+    );
+  }
+}
+
+String _$chatMemoryFeedbackHash() =>
+    r'6ee25f7da31074ee08b5164c444dfaa65146a549';
+
+/// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+
+abstract class _$ChatMemoryFeedback
+    extends
+        $Notifier<
+          ({String conversationId, MemoryMutationEvent event, int seq})?
+        > {
+  ({String conversationId, MemoryMutationEvent event, int seq})? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref =
+        this.ref
+            as $Ref<
+              ({String conversationId, MemoryMutationEvent event, int seq})?,
+              ({String conversationId, MemoryMutationEvent event, int seq})?
+            >;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<
+                ({String conversationId, MemoryMutationEvent event, int seq})?,
+                ({String conversationId, MemoryMutationEvent event, int seq})?
+              >,
+              ({String conversationId, MemoryMutationEvent event, int seq})?,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
