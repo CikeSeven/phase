@@ -7,6 +7,8 @@ import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/mcp_server_repository.dart';
 import '../../data/repositories/memory_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
+import '../../data/repositories/personalization_repository.dart';
+import '../../data/repositories/project_repository.dart';
 import '../../data/repositories/provider_credential_resolver.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/skill_repository.dart';
@@ -20,6 +22,8 @@ import '../mcp/mcp_connections.dart';
 import '../subagent/subagent_live_tracker.dart';
 import '../workspace/process_driver.dart';
 import '../tasks/command_task_controller.dart';
+import 'context/awareness/context_orchestrator.dart';
+import 'context/awareness/ui_perception_port.dart';
 import 'context/chat_context_coordinator.dart';
 import 'runtime/chat_run_factory.dart';
 import 'runtime/chat_tool_runtime.dart';
@@ -184,6 +188,7 @@ Future<ChatToolRuntimeFactory> chatToolRuntimeFactory(Ref ref) async {
     calls: await ref.watch(toolCallRepositoryProvider.future),
     assistants: await ref.watch(assistantRepositoryProvider.future),
     memories: await ref.watch(memoryRepositoryProvider.future),
+    personalization: await ref.watch(personalizationRepositoryProvider.future),
     // 未启用的可选能力不初始化目录、清理安装状态或访问平台进程桥。
     loadWorkspaces: () => ref.read(workspaceRepositoryProvider.future),
     loadSkills: () => ref.read(skillRepositoryProvider.future),
@@ -212,6 +217,7 @@ Future<ChatRunFactory> chatRunFactory(Ref ref) async {
     runs: await ref.watch(agentRunRepositoryProvider.future),
     modelCatalog: await ref.watch(modelCatalogProvider.future),
     tools: await ref.watch(chatToolRuntimeFactoryProvider.future),
+    personalization: await ref.watch(personalizationRepositoryProvider.future),
   );
 }
 
@@ -236,6 +242,15 @@ Future<ChatContextCoordinator> chatContextCoordinator(Ref ref) async {
     profiles: await ref.watch(providerProfileRepositoryProvider.future),
     loadModelCatalog: () => ref.read(modelCatalogProvider.future),
     buildProvider: ref.watch(aiProviderFactoryProvider),
+    personalization: await ref.watch(personalizationRepositoryProvider.future),
+    assistants: await ref.watch(assistantRepositoryProvider.future),
+    memories: await ref.watch(memoryRepositoryProvider.future),
+    // 仅项目会话按需读取项目仓储，避免普通会话提前初始化工作区与原生进程桥。
+    loadProjects: () => ref.read(projectRepositoryProvider.future),
+    uiPerception: ref.watch(uiPerceptionContextProviderProvider),
+    onDiagnostics: (conversationId, diagnostics) => ref
+        .read(contextDiagnosticsStoreProvider.notifier)
+        .record(conversationId, diagnostics),
   );
 }
 

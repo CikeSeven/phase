@@ -408,7 +408,7 @@ final class ChatToolRuntimeFactoryProvider
 }
 
 String _$chatToolRuntimeFactoryHash() =>
-    r'95036cc19753e6ca176351c4b7ea7f0cf68bfaf2';
+    r'5f336742bdc88e6037f85ca96280f7c67e88a94f';
 
 @ProviderFor(chatRunFactory)
 final chatRunFactoryProvider = ChatRunFactoryProvider._();
@@ -481,7 +481,7 @@ final class ChatRunFactoryProvider
   }
 }
 
-String _$chatRunFactoryHash() => r'1c9cb5eb6a59f3686e933629d0731513f8682d4b';
+String _$chatRunFactoryHash() => r'8a1c0b968ace6ebee19f227c4cb06ed798d9ee88';
 
 @ProviderFor(chatContextCoordinator)
 final chatContextCoordinatorProvider = ChatContextCoordinatorProvider._();
@@ -544,7 +544,7 @@ final class ChatContextCoordinatorProvider
 }
 
 String _$chatContextCoordinatorHash() =>
-    r'6fb6593ca1ce6e06346f4aab7eab56ae9fc3cb82';
+    r'f375e4ede28f21851cb378600468fbc078d016c5';
 
 @ProviderFor(modelTurnRunnerFactory)
 final modelTurnRunnerFactoryProvider = ModelTurnRunnerFactoryProvider._();

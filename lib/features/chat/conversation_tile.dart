@@ -110,6 +110,13 @@ class _ConversationTileState extends ConsumerState<ConversationTile> {
                   size: compact ? 12.5 : 13,
                   color: qy.ink2,
                 )
+              : conversation.isTemporary
+              ? QiaoyueIcon(
+                  QiaoyueIcons.hide,
+                  key: const ValueKey('temporary'),
+                  size: compact ? 12.5 : 13,
+                  color: qy.ink2,
+                )
               : const SizedBox.shrink(key: ValueKey('empty')),
         ),
       ),

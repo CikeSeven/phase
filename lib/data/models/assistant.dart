@@ -1,53 +1,125 @@
-import 'memory_entry.dart';
-
 import 'dart:convert';
 
+import 'memory_entry.dart';
 import 'model_selection.dart';
+import 'personalization.dart';
 
-/// 一个助手：系统提示词、默认模型与扩展启用范围。
+/// 一个助手：身份、人格、系统提示词、默认模型、扩展与记忆/上下文策略覆盖。
 ///
-/// 删除助手不删除已有会话，会话之后可以重新选择助手。
+/// 删除助手不删除已有会话，会话之后可以重新选择助手；
+/// 切换底层模型不丢失助手身份与人格。
 class Assistant {
   const Assistant({
     required this.id,
     required this.name,
     required this.systemPrompt,
+    this.avatar,
+    this.bio = '',
+    this.identity = '',
+    this.persona = '',
+    this.styleOverride,
     this.defaultModelSelection,
     this.mcpServerIds = const {},
     this.skillIds = const {},
     this.memoryScope = MemoryScope.disabled,
+    this.contextPolicy,
     this.generativeUiEnabled = true,
     required this.createdAt,
   });
 
   final String id;
   final String name;
+
+  /// 可选头像标识（巧月色板/单字或本地路径）。
+  final String? avatar;
+
+  /// 助手简介（列表与选择底板展示，不强行拼入系统提示词）。
+  final String bio;
+
+  /// 助手身份描述（与模型实际身份分离，切换模型保持连续）。
+  final String identity;
+
+  /// 助手人格特征与角色边界。
+  final String persona;
+
+  /// 可选交流风格覆盖；null 表示继承全局交流风格。
+  final String? styleOverride;
+
+  /// 高级自定义系统提示词入口。
   final String systemPrompt;
   final ModelSelection? defaultModelSelection;
   final Set<String> mcpServerIds;
   final Set<String> skillIds;
+
+  /// 兼容旧版单枚举记忆范围；与 [contextPolicy] 保持同步。
   final MemoryScope memoryScope;
+
+  /// 助手级精细记忆与上下文策略覆盖；null 表示按 [memoryScope] 兼容映射并继承其余全局项。
+  final AssistantContextPolicy? contextPolicy;
   final bool generativeUiEnabled;
   final DateTime createdAt;
 
+  /// 解析当前助手的策略覆盖（兼容老数据仅设置 [memoryScope] 的场景）。
+  AssistantContextPolicy get resolvedContextPolicy =>
+      contextPolicy ?? AssistantContextPolicy.fromLegacyScope(memoryScope);
+
   Assistant copyWith({
     String? name,
+    String? avatar,
+    bool clearAvatar = false,
+    String? bio,
+    String? identity,
+    String? persona,
+    String? styleOverride,
+    bool clearStyleOverride = false,
     String? systemPrompt,
     ModelSelection? defaultModelSelection,
+    bool clearDefaultModel = false,
     Set<String>? mcpServerIds,
     Set<String>? skillIds,
     MemoryScope? memoryScope,
+    AssistantContextPolicy? contextPolicy,
+    bool clearContextPolicy = false,
     bool? generativeUiEnabled,
   }) {
+    final nextScope =
+        memoryScope ??
+        (contextPolicy?.memoryReadScope != null
+            ? contextPolicy!.memoryReadScope!.toLegacy()
+            : this.memoryScope);
+    final AssistantContextPolicy? nextPolicy;
+    if (clearContextPolicy) {
+      nextPolicy = null;
+    } else if (contextPolicy != null) {
+      nextPolicy = contextPolicy;
+    } else if (memoryScope != null && this.contextPolicy != null) {
+      final access = MemoryAccessScope.fromLegacy(memoryScope);
+      nextPolicy = this.contextPolicy!.copyWith(
+        memoryReadScope: access,
+        memoryWriteScope: access,
+        proactiveInjectionEnabled: memoryScope != MemoryScope.disabled,
+      );
+    } else {
+      nextPolicy = this.contextPolicy;
+    }
     return Assistant(
       id: id,
       name: name ?? this.name,
+      avatar: clearAvatar ? null : (avatar ?? this.avatar),
+      bio: bio ?? this.bio,
+      identity: identity ?? this.identity,
+      persona: persona ?? this.persona,
+      styleOverride: clearStyleOverride
+          ? null
+          : (styleOverride ?? this.styleOverride),
       systemPrompt: systemPrompt ?? this.systemPrompt,
-      defaultModelSelection:
-          defaultModelSelection ?? this.defaultModelSelection,
+      defaultModelSelection: clearDefaultModel
+          ? null
+          : (defaultModelSelection ?? this.defaultModelSelection),
       mcpServerIds: mcpServerIds ?? this.mcpServerIds,
       skillIds: skillIds ?? this.skillIds,
-      memoryScope: memoryScope ?? this.memoryScope,
+      memoryScope: nextScope,
+      contextPolicy: nextPolicy,
       generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
       createdAt: createdAt,
     );

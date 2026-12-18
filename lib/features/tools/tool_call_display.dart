@@ -15,6 +15,7 @@ import 'subagent_tool_presentation.dart';
 import 'tool.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_diff.dart';
+import 'tool_memory_history_panel.dart';
 import 'tool_presentation.dart';
 import 'tool_ui_spec_panel.dart';
 
@@ -46,8 +47,16 @@ class ToolCallDisplay {
       record.source?.kind != ToolSourceKind.mcp;
 
   /// 内置工具调用时模型提供的简短目的；MCP 工具不解释其业务参数。
-  static String? description(ToolCallRecord record) =>
-      isBuiltIn(record) ? readToolDescription(record.arguments) : null;
+  static String? description(ToolCallRecord record) {
+    if (!isBuiltIn(record)) return null;
+    final raw = readToolDescription(record.arguments);
+    if (raw == null) return null;
+    if (isMemoryHistoryToolName(record.toolName)) {
+      final redacted = redactMemoryHistoryText(raw);
+      return redacted.isEmpty ? null : redacted;
+    }
+    return raw;
+  }
 
   static String title(ToolCallRecord record) =>
       ApplicationToolDisplay.supports(record)
@@ -95,6 +104,12 @@ class ToolCallDisplay {
         args['url'] is String
             ? sanitizeHttpUrlForDisplay(args['url'] as String)
             : null,
+      'read_memory' ||
+      'write_memory' ||
+      'update_memory' ||
+      'delete_memory' ||
+      'search_history' ||
+      'read_conversation' => memoryHistoryToolDetail(record),
       'browser' => browserToolDetail(record),
       'delegate_task' => subagentToolDetail(record),
       _ => null,
@@ -296,17 +311,39 @@ class ToolCallDisplay {
           );
         case 'read_history':
           return ToolCallDisplay(output: output);
+        case 'search_history':
+          return ToolCallDisplay(
+            call: args['query'] is String
+                ? '搜索：${redactMemoryHistoryText(args['query'] as String)}'
+                : null,
+            output: redactMemoryHistoryText(output),
+          );
+        case 'read_conversation':
+          return ToolCallDisplay(output: redactMemoryHistoryText(output));
         case 'system_info':
           return ToolCallDisplay(output: output);
         case 'read_memory':
           return ToolCallDisplay(
-            call: args['query'] is String ? '检索：${args['query']}' : null,
-            output: output,
+            call: args['query'] is String
+                ? '检索：${redactMemoryHistoryText(args['query'] as String)}'
+                : null,
+            output: redactMemoryHistoryText(output),
           );
-        case 'write_memory':
+        case 'write_memory' || 'update_memory':
           return ToolCallDisplay(
-            call: args['content'] is String ? args['content'] as String : null,
-            output: output,
+            call: args['content'] is String
+                ? redactMemoryHistoryText(args['content'] as String)
+                : null,
+            output: redactMemoryHistoryText(output),
+          );
+        case 'delete_memory':
+          final targetId = args['id'] is String
+              ? (args['id'] as String).trim()
+              : '';
+          final prefix = targetId.isEmpty ? '删除指定记忆' : '删除记忆 $targetId';
+          return ToolCallDisplay(
+            call: args['suppress'] == true ? '$prefix 并记录遗忘抑制' : prefix,
+            output: redactMemoryHistoryText(output),
           );
         case 'http_request':
           final body = args['body'];

@@ -46,6 +46,8 @@ const subagentExploreAllowedTools = <String>{
   'read_skill',
   'read_memory',
   'read_history',
+  'search_history',
+  'read_conversation',
   'mcp_search',
   'system_info',
   'list_apps',

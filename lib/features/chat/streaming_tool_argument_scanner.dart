@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../browser/browser_tool.dart';
 import '../tools/browser_tool_presentation.dart';
 import '../tools/extension_tool_presentation.dart';
+import '../tools/memory_history_redaction.dart';
 import '../tools/subagent_tool_presentation.dart';
 import '../tools/tool_ui_spec_panel.dart';
 import 'streaming_tool_call.dart';
@@ -80,7 +81,18 @@ class StreamingToolArgumentScanner {
     required String toolName,
     required bool isMcp,
   }) {
-    final description = isMcp ? null : _normalizeSingleLine(_description);
+    final rawDescription = isMcp ? null : _normalizeSingleLine(_description);
+    final description =
+        rawDescription != null && isMemoryHistoryToolName(toolName)
+        ? (_inString &&
+                  _activeField == _TrackedField.description &&
+                  mayContainUnclosedSecret(rawDescription)
+              ? null
+              : switch (redactMemoryHistoryText(rawDescription)) {
+                  '' => null,
+                  final safe => safe,
+                })
+        : rawDescription;
     final isCommand = StreamingToolCall.isCommandTool(toolName);
     final isFileWrite = StreamingToolCall.isFileWriteTool(toolName);
     final isLongText = StreamingToolCall.isLongTextTool(toolName);
@@ -110,9 +122,10 @@ class StreamingToolArgumentScanner {
         }
       }
     } else if (isLongText) {
-      if (toolName == 'write_memory') {
+      if (toolName == 'write_memory' || toolName == 'update_memory') {
+        // 记忆正文在参数未收口前无法可靠脱敏跨片 URL 与凭据，流式阶段仅显示已接收字数。
         charCount = _contentChars;
-        previewText = _contentPreview.build();
+        previewText = '';
       } else {
         charCount = _promptChars;
         previewText = _promptPreview.build();
@@ -150,6 +163,7 @@ class StreamingToolArgumentScanner {
     return switch (toolName) {
       'write_file' || 'edit_file' || 'read_file' || 'list_files' => path,
       'grep' || 'find' => pattern,
+      'read_memory' || 'search_history' => _safeStreamingQueryTarget(query),
       'http_request' => switch ((method, url)) {
         (final String m, final String u) => '$m $u',
         (null, final String u) => u,
@@ -474,6 +488,17 @@ class StreamingToolArgumentScanner {
         if (codeUnit == 0x0A) _editOldLines++;
         _editOldPreview.writeCodeUnit(codeUnit);
     }
+  }
+
+  String? _safeStreamingQueryTarget(String? query) {
+    if (query == null) return null;
+    if (_inString &&
+        _activeField == _TrackedField.query &&
+        mayContainUnclosedSecret(query)) {
+      return null;
+    }
+    final redacted = redactMemoryHistoryText(query);
+    return redacted.isEmpty ? null : redacted;
   }
 
   static int _hexDigit(int codeUnit) {

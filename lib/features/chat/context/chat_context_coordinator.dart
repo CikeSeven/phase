@@ -8,24 +8,35 @@ import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_routing.dart';
+import '../../../data/models/personalization.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/repositories/agent_context_repository.dart';
 import '../../../data/repositories/agent_run_repository.dart';
+import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
+import '../../../data/repositories/memory_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
+import '../../../data/repositories/project_repository.dart';
 import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
+import '../../../providers/request_plan.dart';
 import '../../tools/tool.dart';
 import '../chat_model_selection.dart';
 import '../runtime/chat_run_factory.dart';
 import '../runtime/chat_run_update.dart';
+import 'awareness/context_awareness_models.dart';
+import 'awareness/context_orchestrator.dart';
+import 'awareness/context_sources.dart';
+import 'awareness/ui_perception_port.dart';
 import 'compaction_coordinator.dart';
 import 'context_builder.dart';
 import 'context_configuration.dart';
 import 'history_resolver.dart';
+import 'tool_history_authorization.dart';
 
 /// 上下文接线不持有页面状态，也不另建计量、摘要或历史事实来源。
 class ChatContextCoordinator {
@@ -41,6 +52,13 @@ class ChatContextCoordinator {
     this.profiles,
     this.modelCatalog,
     this.loadModelCatalog,
+    this.personalization,
+    this.assistants,
+    this.memories,
+    this.projects,
+    this.loadProjects,
+    this.uiPerception,
+    this.onDiagnostics,
   });
   final ConversationRepository conversations;
   final AgentRunRepository runs;
@@ -53,6 +71,289 @@ class ChatContextCoordinator {
   final ModelCatalog? modelCatalog;
   final Future<ModelCatalog> Function()? loadModelCatalog;
   final AiProvider Function(ProviderProfile, String) buildProvider;
+  final PersonalizationRepository? personalization;
+  final AssistantRepository? assistants;
+  final MemoryRepository? memories;
+  final ProjectRepository? projects;
+  final Future<ProjectRepository> Function()? loadProjects;
+  final UiPerceptionContextProvider? uiPerception;
+  final void Function(String conversationId, ContextAssemblyDiagnostics)?
+  onDiagnostics;
+
+  Future<
+    ({
+      String systemPrompt,
+      List<ResolvedMessage> messages,
+      ContextAssemblyDiagnostics? diagnostics,
+      EffectiveContextPolicy? policy,
+    })
+  >
+  _assembleDynamicContext({
+    required String conversationId,
+    required String? assistantId,
+    required RunConfiguration configuration,
+    required List<ResolvedMessage> messages,
+    required List<ToolDefinition> tools,
+    required ConversationThread? thread,
+    ProviderProfile? profile,
+    String? modelId,
+    Set<String> protectedIds = const {},
+    bool recordDiagnostics = true,
+  }) async {
+    final fallbackPrompt = contextSystemPrompt(configuration);
+    final memoriesRepo = memories;
+    final personalizationRepo = personalization;
+    final historyDb = memoriesRepo?.db ?? summaries.db;
+    if (memoriesRepo == null && personalizationRepo == null) {
+      final frozenOnly = configuration.effectiveContextPolicy;
+      final sanitized = frozenOnly == null
+          ? messages
+          : await filterRevokedToolHistory(
+              messages,
+              policy: frozenOnly,
+              conversationId: conversationId,
+              assistantId: assistantId,
+              projectId:
+                  thread?.conversation.projectId ?? configuration.projectId,
+              db: historyDb,
+            );
+      return (
+        systemPrompt: fallbackPrompt,
+        messages: sanitized,
+        diagnostics: null,
+        policy: frozenOnly,
+      );
+    }
+
+    final globalSettings = personalizationRepo != null
+        ? await personalizationRepo.load()
+        : const GlobalPersonalizationSettings();
+    final assistant = assistantId != null && assistants != null
+        ? await assistants!.getById(assistantId)
+        : null;
+    final conv = thread?.conversation;
+    final projectId = conv?.projectId ?? configuration.projectId;
+    final projectRepo = projectId != null
+        ? (projects ?? (loadProjects != null ? await loadProjects!() : null))
+        : null;
+    final project = projectId != null && projectRepo != null
+        ? await projectRepo.get(projectId)
+        : null;
+
+    final livePolicy = resolveEffectiveContextPolicy(
+      global: globalSettings,
+      assistantPolicy: assistant?.contextPolicy,
+      legacyAssistantMemoryScope:
+          assistant?.memoryScope ?? configuration.memoryScope,
+      isTemporarySession: conv?.isTemporary ?? false,
+      sessionPolicy: conv?.sessionContextPolicy,
+      hasProject: projectId != null,
+    );
+    final frozen = configuration.effectiveContextPolicy;
+    final effectivePolicy = frozen != null
+        ? frozen.intersect(livePolicy)
+        : livePolicy;
+
+    // 权限在运行中途收紧时立即重建稳定前缀，剥离不再授权的指令与偏好；未收紧则保持原稳定前缀利于缓存命中。
+    final tightened =
+        frozen != null && livePolicy.isTightenedComparedTo(frozen);
+    final sanitizedFallback = stripUserPersonalizationSections(
+      configuration.systemPrompt,
+    );
+    final stablePrompt = (tightened || !effectivePolicy.userInstructionsEnabled)
+        ? buildStablePersonalizationPrefix(
+            assistant: assistant,
+            globalSettings: globalSettings,
+            policy: effectivePolicy,
+            fallbackSystemPrompt: sanitizedFallback,
+          )
+        : fallbackPrompt;
+
+    // 权限撤销或收紧时在请求投影前过滤旧的记忆与跨会话工具回执，保持 tool_call/tool_result 配对完整。
+    final authorizedMessages = await filterRevokedToolHistory(
+      messages,
+      policy: effectivePolicy,
+      conversationId: conversationId,
+      assistantId: assistantId,
+      projectId: projectId,
+      db: historyDb,
+    );
+
+    // 先按已激活摘要确定实际发送历史窗口，再以协议计量口径（Token 而非 UTF-8 字节）计算剩余个性化预算。
+    const builder = ContextBuilder();
+    final existingSummaries = await summaries.list(conversationId);
+    final branchGroups = builder.groups(authorizedMessages);
+    final activeMatch = builder.activeWithCoverage(
+      existingSummaries,
+      authorizedMessages,
+      precomputedGroups: branchGroups,
+    );
+    final effectiveProtectedIds = protectedIds.isNotEmpty
+        ? protectedIds
+        : {
+            ?authorizedMessages
+                .where((m) => m.role == ChatRole.user && !m.isDynamicContext)
+                .lastOrNull
+                ?.sourceMessageId,
+          };
+    final windowMessages = builder.select(
+      messages: authorizedMessages,
+      summary: activeMatch?.summary,
+      summaries: existingSummaries,
+      protectedIds: effectiveProtectedIds,
+      canReadHistory: tools.any((tool) => tool.name == 'read_history'),
+      precomputedCoverage: activeMatch?.covered,
+      precomputedGroups: branchGroups,
+    );
+
+    final int effectiveInputWindow;
+    final int baseEstimate;
+    if (profile != null && modelId != null && modelId.isNotEmpty) {
+      final basePlan = await planRequest(
+        profile,
+        ChatRequest(
+          cacheScope: 'chat:$conversationId',
+          modelId: modelId,
+          messages: windowMessages,
+          systemPrompt: stablePrompt,
+          tools: tools,
+          reasoningEffort: configuration.supportsReasoning
+              ? configuration.modelSelection.reasoningEffort
+              : ReasoningEffort.off,
+          temperature: configuration.modelSelection.temperature,
+          topP: configuration.modelSelection.topP,
+          maxOutputTokens: configuration.modelSelection.maxOutputTokens,
+          extraBody: configuration.modelSelection.extraBody,
+        ),
+      );
+      final budget = ContextBudget(
+        contextWindow: configuration.contextWindow,
+        maxOutputTokens:
+            basePlan.effectiveOutputTokens ??
+            configuration.modelSelection.maxOutputTokens ??
+            configuration.catalogMaxOutputTokens,
+        margin: configuration.contextPolicy.margin,
+      );
+      effectiveInputWindow = budget.input;
+      baseEstimate = basePlan.estimatedInputTokens;
+    } else {
+      final budget = ContextBudget(
+        contextWindow: configuration.contextWindow,
+        maxOutputTokens:
+            configuration.modelSelection.maxOutputTokens ??
+            configuration.catalogMaxOutputTokens,
+        margin: configuration.contextPolicy.margin,
+      );
+      effectiveInputWindow = budget.input;
+      baseEstimate =
+          ContextBudget.estimateText(stablePrompt) +
+          ContextBudget.estimateTools(tools) +
+          windowMessages.fold<int>(
+            0,
+            (sum, m) => sum + (ContextBudget.estimateMessage(m) / 3.0).ceil(),
+          );
+    }
+    final availableRemaining = effectiveInputWindow - baseEstimate;
+
+    final currentInput = _latestUserInputText(
+      authorizedMessages,
+      thread?.branch,
+    );
+    final sources = <ContextSource>[
+      if (memoriesRepo != null) UserProfileAndSummarySource(memoriesRepo),
+      if (memoriesRepo != null) LongTermMemorySource(memoriesRepo),
+      if (memoriesRepo != null) RecentConversationsSource(memoriesRepo.db),
+      if (projectRepo != null)
+        ProjectContextSource(
+          projects: projectRepo,
+          conversations: conversations,
+        ),
+      const HostEnvironmentSource(),
+      if (uiPerception != null) GenerativeUiStateSource(uiPerception!),
+    ];
+    final orchestrator = ContextOrchestrator(sources: sources);
+    final snapshot = await orchestrator.assemble(
+      conversationId: conversationId,
+      policy: effectivePolicy,
+      globalSettings: globalSettings,
+      currentInput: currentInput,
+      effectiveInputWindow: effectiveInputWindow,
+      availableRemainingTokens: availableRemaining,
+      assistant: assistant,
+      projectId: projectId,
+      projectName: project?.name,
+      workspace: configuration.workspace,
+      recentMessages: thread?.branch ?? const [],
+      fallbackSystemPrompt: stablePrompt,
+    );
+
+    if (recordDiagnostics) {
+      onDiagnostics?.call(conversationId, snapshot.diagnostics);
+    }
+    return (
+      systemPrompt: stablePrompt,
+      messages: attachDynamicContextSnapshot(
+        authorizedMessages,
+        snapshot.dynamicMessage,
+      ),
+      diagnostics: snapshot.diagnostics,
+      policy: effectivePolicy,
+    );
+  }
+
+  Future<EffectiveContextPolicy?> _resolveLiveEffectivePolicy({
+    required RunConfiguration configuration,
+    required ConversationThread? thread,
+    required String? assistantId,
+  }) async {
+    if (memories == null && personalization == null) {
+      return configuration.effectiveContextPolicy;
+    }
+    final globalSettings = personalization != null
+        ? await personalization!.load()
+        : const GlobalPersonalizationSettings();
+    final assistant = assistantId != null && assistants != null
+        ? await assistants!.getById(assistantId)
+        : null;
+    final conv = thread?.conversation;
+    final projectId = conv?.projectId ?? configuration.projectId;
+    final livePolicy = resolveEffectiveContextPolicy(
+      global: globalSettings,
+      assistantPolicy: assistant?.contextPolicy,
+      legacyAssistantMemoryScope:
+          assistant?.memoryScope ?? configuration.memoryScope,
+      isTemporarySession: conv?.isTemporary ?? false,
+      sessionPolicy: conv?.sessionContextPolicy,
+      hasProject: projectId != null,
+    );
+    final frozen = configuration.effectiveContextPolicy;
+    return frozen != null ? frozen.intersect(livePolicy) : livePolicy;
+  }
+
+  static String _latestUserInputText(
+    List<ResolvedMessage> resolved,
+    List<ChatMessage>? branch,
+  ) {
+    for (var i = resolved.length - 1; i >= 0; i--) {
+      if (resolved[i].role == ChatRole.user && !resolved[i].isDynamicContext) {
+        final text = resolved[i].parts
+            .whereType<ResolvedText>()
+            .map((p) => p.text.trim())
+            .where((t) => t.isNotEmpty)
+            .join(' ');
+        if (text.isNotEmpty) return text;
+      }
+    }
+    if (branch != null) {
+      for (var i = branch.length - 1; i >= 0; i--) {
+        if (branch[i].role == ChatRole.user &&
+            branch[i].text.trim().isNotEmpty) {
+          return branch[i].text.trim();
+        }
+      }
+    }
+    return '';
+  }
 
   /// 解析「摘要与标题」分派模型；未配置时返回双 null（沿用主模型），失效时返回不可用说明。
   Future<
@@ -177,23 +478,52 @@ class ChatContextCoordinator {
       await attachments(thread.conversation.id),
       currentModelId: selection.model,
     );
-    final messages = previewRuntimeContext(
+    final baseMessages = previewRuntimeContext(
       resolved,
       thread.branch,
       configuration,
     );
+    final protectedIds = {
+      ?baseMessages
+          .where((m) => m.role == ChatRole.user && !m.isDynamicContext)
+          .lastOrNull
+          ?.sourceMessageId,
+    };
+    final assembled = await _assembleDynamicContext(
+      conversationId: thread.conversation.id,
+      assistantId: assistantId,
+      configuration: configuration,
+      messages: baseMessages,
+      tools: preview.catalog.definitions,
+      thread: thread,
+      profile: selection.profile,
+      modelId: selection.model,
+      protectedIds: protectedIds,
+      recordDiagnostics: false,
+    );
+    ChatRequest buildRequest(String systemPrompt, List<ResolvedMessage> msgs) =>
+        ChatRequest(
+          cacheScope: 'chat:${thread.conversation.id}',
+          modelId: selection.model,
+          messages: msgs,
+          systemPrompt: systemPrompt,
+          tools: preview.catalog.definitions,
+          reasoningEffort: selection.supportsReasoning
+              ? selection.effort
+              : ReasoningEffort.off,
+          temperature: configuration.modelSelection.temperature,
+          topP: configuration.modelSelection.topP,
+          maxOutputTokens: configuration.modelSelection.maxOutputTokens,
+          extraBody: configuration.modelSelection.extraBody,
+        );
     return PreparedContext(
       assistantId: assistantId,
       conversationId: thread.conversation.id,
       branchHeadId: thread.currentMessageId!,
       profile: selection.profile,
       configuration: configuration,
-      protectedIds: {
-        ?messages
-            .where((m) => m.role == ChatRole.user)
-            .lastOrNull
-            ?.sourceMessageId,
-      },
+      protectedIds: protectedIds,
+      authorizationFingerprint: assembled.policy?.authorizationFingerprint,
       reloadMessages: () async {
         final latest = await conversations.getThread(thread.conversation.id);
         if (latest == null) return const [];
@@ -202,22 +532,56 @@ class ChatContextCoordinator {
           await attachments(thread.conversation.id),
           currentModelId: selection.model,
         );
-        return previewRuntimeContext(resolved, latest.branch, configuration);
+        final next = previewRuntimeContext(
+          resolved,
+          latest.branch,
+          configuration,
+        );
+        return (await _assembleDynamicContext(
+          conversationId: thread.conversation.id,
+          assistantId: assistantId,
+          configuration: configuration,
+          messages: next,
+          tools: preview.catalog.definitions,
+          thread: latest,
+          profile: selection.profile,
+          modelId: selection.model,
+          protectedIds: protectedIds,
+          recordDiagnostics: false,
+        )).messages;
       },
-      request: ChatRequest(
-        cacheScope: 'chat:${thread.conversation.id}',
-        modelId: selection.model,
-        messages: messages,
-        systemPrompt: contextSystemPrompt(configuration),
-        tools: preview.catalog.definitions,
-        reasoningEffort: selection.supportsReasoning
-            ? selection.effort
-            : ReasoningEffort.off,
-        temperature: configuration.modelSelection.temperature,
-        topP: configuration.modelSelection.topP,
-        maxOutputTokens: configuration.modelSelection.maxOutputTokens,
-        extraBody: configuration.modelSelection.extraBody,
-      ),
+      reloadRequest: () async {
+        final latest = await conversations.getThread(thread.conversation.id);
+        if (latest == null || latest.currentMessageId == null) return null;
+        final resolved = await resolver.resolve(
+          latest.branch,
+          await attachments(thread.conversation.id),
+          currentModelId: selection.model,
+        );
+        final next = previewRuntimeContext(
+          resolved,
+          latest.branch,
+          configuration,
+        );
+        final refreshed = await _assembleDynamicContext(
+          conversationId: thread.conversation.id,
+          assistantId: assistantId,
+          configuration: configuration,
+          messages: next,
+          tools: preview.catalog.definitions,
+          thread: latest,
+          profile: selection.profile,
+          modelId: selection.model,
+          protectedIds: protectedIds,
+          recordDiagnostics: false,
+        );
+        return (
+          request: buildRequest(refreshed.systemPrompt, refreshed.messages),
+          authorizationFingerprint: refreshed.policy?.authorizationFingerprint,
+          branchHeadId: latest.currentMessageId!,
+        );
+      },
+      request: buildRequest(assembled.systemPrompt, assembled.messages),
     );
   }
 
@@ -280,7 +644,7 @@ class ChatContextCoordinator {
       resolved,
     );
     try {
-      return await _preparedBuild(
+      final built = await _preparedBuild(
         prepared,
         cancellation,
         provider,
@@ -288,6 +652,51 @@ class ChatContextCoordinator {
         summaryTarget: summary.target,
         summaryUnavailableNotice: summary.unavailableNotice,
       );
+      if (!cancellation.isCancelled && prepared.reloadRequest != null) {
+        final latestThread = await conversations.getThread(
+          prepared.conversationId,
+        );
+        final latestPolicy = await _resolveLiveEffectivePolicy(
+          configuration: prepared.configuration,
+          thread: latestThread,
+          assistantId: prepared.assistantId,
+        );
+        if (latestPolicy?.authorizationFingerprint !=
+            prepared.authorizationFingerprint) {
+          final refreshed = await prepared.reloadRequest!();
+          if (refreshed != null) {
+            final rebuilt =
+                await CompactionCoordinator(
+                  summaries: summaries,
+                  requests: requests,
+                ).build(
+                  conversationId: prepared.conversationId,
+                  runId: null,
+                  branchHeadId: refreshed.branchHeadId,
+                  profile: prepared.profile,
+                  provider: provider,
+                  request: refreshed.request,
+                  cancellation: cancellation,
+                  protectedIds: prepared.protectedIds,
+                  canReadHistory: prepared.canReadHistory,
+                  canReadHistoryNow: () async => prepared.canReadHistory,
+                  reloadMessages: prepared.reloadMessages,
+                  contextWindow: prepared.configuration.contextWindow,
+                  windowSource: prepared.configuration.resolvedWindowSource,
+                  catalogMaxOutputTokens:
+                      prepared.configuration.catalogMaxOutputTokens,
+                  policy: prepared.configuration.contextPolicy,
+                  force: false,
+                  measureOnly: true,
+                );
+            return rebuilt.withPersonalizationDiagnostics(
+              rebuilt.personalizationDiagnostics,
+              compactionNoticeOverride: built.compactionNotice,
+            );
+          }
+        }
+      }
+      return built;
     } finally {
       summary.dispose();
       closeAiProvider(provider);
@@ -308,66 +717,181 @@ class ChatContextCoordinator {
     void Function(bool)? onSummarizing,
   }) async {
     final config = run.configuration;
+    final thread = await conversations.getThread(run.conversationId);
+    final protectedIds = {
+      run.inputMessageId,
+      ?messages
+          .where((m) => m.role == ChatRole.user && !m.isDynamicContext)
+          .lastOrNull
+          ?.sourceMessageId,
+    };
+    final assembled = await _assembleDynamicContext(
+      conversationId: run.conversationId,
+      assistantId: run.assistantId,
+      configuration: config,
+      messages: messages,
+      tools: tools,
+      thread: thread,
+      profile: selection.profile,
+      modelId: selection.model,
+      protectedIds: protectedIds,
+      recordDiagnostics: !measureOnly,
+    );
+    ChatRequest buildRunRequest(
+      String systemPrompt,
+      List<ResolvedMessage> msgs,
+    ) => ChatRequest(
+      cacheScope: 'chat:${run.conversationId}',
+      modelId: selection.model,
+      messages: msgs,
+      systemPrompt: systemPrompt,
+      tools: tools,
+      reasoningEffort: config.supportsReasoning
+          ? config.modelSelection.reasoningEffort
+          : ReasoningEffort.off,
+      temperature: config.modelSelection.temperature,
+      topP: config.modelSelection.topP,
+      maxOutputTokens: config.modelSelection.maxOutputTokens,
+      extraBody: config.modelSelection.extraBody,
+    );
     final summary = measureOnly
         ? (target: null, unavailableNotice: null, dispose: () {})
         : await _resolveSummaryTarget();
     try {
-      return await CompactionCoordinator(
-        summaries: summaries,
-        requests: requests,
-      ).build(
-        conversationId: run.conversationId,
-        runId: run.id,
-        branchHeadId: (await conversations.getThread(run.conversationId))!
-            .currentMessageId!,
-        profile: selection.profile,
-        provider: provider,
-        request: ChatRequest(
-          cacheScope: 'chat:${run.conversationId}',
-          modelId: selection.model,
-          messages: messages,
-          systemPrompt: contextSystemPrompt(config),
-          tools: tools,
-          reasoningEffort: config.supportsReasoning
-              ? config.modelSelection.reasoningEffort
-              : ReasoningEffort.off,
-          temperature: config.modelSelection.temperature,
-          topP: config.modelSelection.topP,
-          maxOutputTokens: config.modelSelection.maxOutputTokens,
-          extraBody: config.modelSelection.extraBody,
-        ),
-        cancellation: cancellation,
-        protectedIds: {
-          run.inputMessageId,
-          ?messages
-              .where((m) => m.role == ChatRole.user)
-              .lastOrNull
-              ?.sourceMessageId,
-        },
-        canReadHistory: tools.any((tool) => tool.name == 'read_history'),
-        canReadHistoryNow: () async =>
-            tools.any((tool) => tool.name == 'read_history'),
-        reloadMessages: () async {
-          final thread = await conversations.getThread(run.conversationId);
-          return thread == null
-              ? const []
-              : resolve(
-                  messages: thread.branch,
+      final built =
+          await CompactionCoordinator(
+            summaries: summaries,
+            requests: requests,
+          ).build(
+            conversationId: run.conversationId,
+            runId: run.id,
+            branchHeadId: thread!.currentMessageId!,
+            profile: selection.profile,
+            provider: provider,
+            request: buildRunRequest(
+              assembled.systemPrompt,
+              assembled.messages,
+            ),
+            cancellation: cancellation,
+            protectedIds: protectedIds,
+            canReadHistory: tools.any((tool) => tool.name == 'read_history'),
+            canReadHistoryNow: () async =>
+                tools.any((tool) => tool.name == 'read_history'),
+            reloadMessages: () async {
+              final latestThread = await conversations.getThread(
+                run.conversationId,
+              );
+              if (latestThread == null) return const [];
+              final resolved = await resolve(
+                messages: latestThread.branch,
+                attachments: attachments,
+                selection: selection,
+                registry: registry,
+              );
+              return (await _assembleDynamicContext(
+                conversationId: run.conversationId,
+                assistantId: run.assistantId,
+                configuration: config,
+                messages: resolved,
+                tools: tools,
+                thread: latestThread,
+                profile: selection.profile,
+                modelId: selection.model,
+                protectedIds: protectedIds,
+                recordDiagnostics: false,
+              )).messages;
+            },
+            contextWindow: config.contextWindow,
+            windowSource: config.resolvedWindowSource,
+            catalogMaxOutputTokens: config.catalogMaxOutputTokens,
+            policy: config.contextPolicy,
+            force: force,
+            measureOnly: measureOnly,
+            summaryTarget: summary.target,
+            summaryUnavailableNotice: summary.unavailableNotice,
+            onSummarizing: onSummarizing,
+          );
+      // 压缩等待期间若实时个性化/记忆/临时会话授权发生变化，按最新授权重建并复测实际待发送请求。
+      if (!measureOnly &&
+          !cancellation.isCancelled &&
+          (memories != null || personalization != null)) {
+        final latestThread = await conversations.getThread(run.conversationId);
+        final latestPolicy = await _resolveLiveEffectivePolicy(
+          configuration: config,
+          thread: latestThread ?? thread,
+          assistantId: run.assistantId,
+        );
+        final authChanged =
+            latestPolicy?.authorizationFingerprint !=
+                assembled.policy?.authorizationFingerprint ||
+            (latestThread?.conversation.isTemporary ?? false) !=
+                thread.conversation.isTemporary;
+        if (authChanged) {
+          final latestResolved = latestThread == null
+              ? messages
+              : await resolve(
+                  messages: latestThread.branch,
                   attachments: attachments,
                   selection: selection,
                   registry: registry,
                 );
-        },
-        contextWindow: config.contextWindow,
-        windowSource: config.resolvedWindowSource,
-        catalogMaxOutputTokens: config.catalogMaxOutputTokens,
-        policy: config.contextPolicy,
-        force: force,
-        measureOnly: measureOnly,
-        summaryTarget: summary.target,
-        summaryUnavailableNotice: summary.unavailableNotice,
-        onSummarizing: onSummarizing,
-      );
+          final refreshed = await _assembleDynamicContext(
+            conversationId: run.conversationId,
+            assistantId: run.assistantId,
+            configuration: config,
+            messages: latestResolved,
+            tools: tools,
+            thread: latestThread ?? thread,
+            profile: selection.profile,
+            modelId: selection.model,
+            protectedIds: protectedIds,
+            recordDiagnostics: true,
+          );
+          final rebuilt =
+              await CompactionCoordinator(
+                summaries: summaries,
+                requests: requests,
+              ).build(
+                conversationId: run.conversationId,
+                runId: run.id,
+                branchHeadId:
+                    latestThread?.currentMessageId ?? thread.currentMessageId!,
+                profile: selection.profile,
+                provider: provider,
+                request: buildRunRequest(
+                  refreshed.systemPrompt,
+                  refreshed.messages,
+                ),
+                cancellation: cancellation,
+                protectedIds: protectedIds,
+                canReadHistory: tools.any(
+                  (tool) => tool.name == 'read_history',
+                ),
+                canReadHistoryNow: () async =>
+                    tools.any((tool) => tool.name == 'read_history'),
+                contextWindow: config.contextWindow,
+                windowSource: config.resolvedWindowSource,
+                catalogMaxOutputTokens: config.catalogMaxOutputTokens,
+                policy: config.contextPolicy,
+                force: false,
+                measureOnly: true,
+              );
+          final measurement = rebuilt.measurement;
+          if (measurement != null &&
+              (measurement.inputBudget <= 0 ||
+                  measurement.outputReserveTokens <= 0 ||
+                  measurement.estimatedInputTokens > measurement.inputBudget)) {
+            throw const OperationFailure(
+              '上下文超出本地预算，无法完整保留当前任务与工具结果。请减少输入或检查模型上下文窗口配置。',
+            );
+          }
+          return rebuilt.withPersonalizationDiagnostics(
+            refreshed.diagnostics,
+            compactionNoticeOverride: built.compactionNotice,
+          );
+        }
+      }
+      return built.withPersonalizationDiagnostics(assembled.diagnostics);
     } finally {
       summary.dispose();
     }

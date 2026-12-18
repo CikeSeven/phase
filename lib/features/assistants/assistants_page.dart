@@ -112,23 +112,34 @@ class _AssistantRow extends StatelessWidget {
   final Assistant assistant;
   final bool current;
 
-  String _monogram(String name) {
-    final trimmed = name.trim();
+  String _monogram(Assistant assistant) {
+    final avatar = assistant.avatar?.trim() ?? '';
+    if (avatar.isNotEmpty) {
+      return String.fromCharCode(avatar.runes.first).toUpperCase();
+    }
+    final trimmed = assistant.name.trim();
     if (trimmed.isEmpty) return '助';
     if (trimmed == '相月') return '月';
     return String.fromCharCode(trimmed.runes.first).toUpperCase();
   }
 
   String _subtitle() {
+    final bio = assistant.bio.trim();
     final prompt = assistant.systemPrompt.trim();
+    final identity = assistant.identity.trim();
+    final persona = assistant.persona.trim();
     final selection = assistant.defaultModelSelection;
-    if (prompt.isEmpty &&
+    if (bio.isEmpty &&
+        prompt.isEmpty &&
+        identity.isEmpty &&
+        persona.isEmpty &&
         selection == null &&
         assistant.mcpServerIds.isEmpty &&
         assistant.skillIds.isEmpty) {
       return '还没有系统提示词';
     }
     final parts = <String>[
+      if (bio.isNotEmpty) bio,
       selection == null ? '默认模型：跟随当前选择' : '默认模型：${selection.modelId}',
       if (assistant.mcpServerIds.isNotEmpty)
         '${assistant.mcpServerIds.length} 个 MCP',
@@ -153,7 +164,7 @@ class _AssistantRow extends StatelessWidget {
           ),
           alignment: Alignment.center,
           child: Text(
-            _monogram(assistant.name),
+            _monogram(assistant),
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w700,

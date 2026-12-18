@@ -67,7 +67,7 @@ final class VirtualDisplayPreviewControllerProvider
 }
 
 String _$virtualDisplayPreviewControllerHash() =>
-    r'181aadfef8c65f95dd71f4f502f4dc2ff849b8f9';
+    r'5be70f7646c1f8a6c9cef2578c92aa250dfa1a31';
 
 /// 管理虚拟屏实时预览状态、悬浮窗切换、应用启动、操作可视化叠加与触控节流直通。
 ///

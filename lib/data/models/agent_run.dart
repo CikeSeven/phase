@@ -1,6 +1,7 @@
 import 'command_channel.dart';
 import 'context_policy.dart';
 import 'permission_mode.dart';
+import 'personalization.dart';
 import 'memory_entry.dart';
 import 'model_catalog.dart';
 import 'workspace.dart';
@@ -100,6 +101,8 @@ class RunConfiguration {
     this.catalogMaxOutputTokens,
     this.contextPolicy = const ContextPolicy(),
     this.memoryScope = MemoryScope.disabled,
+    this.effectiveContextPolicy,
+    this.projectId,
     this.toolPolicies = const {},
     this.permissionRules = const [],
     this.supportsReasoning = false,
@@ -128,6 +131,12 @@ class RunConfiguration {
     contextWindow: contextWindow,
   );
   final MemoryScope memoryScope;
+
+  /// 请求开始时冻结的三级个性化与上下文授权快照；老运行记录可能为 null。
+  final EffectiveContextPolicy? effectiveContextPolicy;
+
+  /// 运行归属的项目 ID（仅当前项目会话设置）。
+  final String? projectId;
   final RunConnection connection;
   final ModelSelection modelSelection;
   final String systemPrompt;
@@ -158,6 +167,7 @@ class RunConfiguration {
     List<ToolSnapshot>? toolSnapshots,
     List<McpServerProfile>? mcpServers,
     List<SkillSnapshot>? skills,
+    EffectiveContextPolicy? effectiveContextPolicy,
     bool? generativeUiEnabled,
   }) => RunConfiguration(
     connection: connection,
@@ -175,6 +185,9 @@ class RunConfiguration {
     catalogMaxOutputTokens: catalogMaxOutputTokens,
     contextPolicy: contextPolicy,
     memoryScope: memoryScope,
+    effectiveContextPolicy:
+        effectiveContextPolicy ?? this.effectiveContextPolicy,
+    projectId: projectId,
     toolPolicies: toolPolicies ?? this.toolPolicies,
     permissionRules: permissionRules,
     supportsReasoning: supportsReasoning,
@@ -193,6 +206,9 @@ class RunConfiguration {
     'catalogMaxOutputTokens': catalogMaxOutputTokens,
     'contextPolicy': contextPolicy.toJson(),
     'memoryScope': memoryScope.name,
+    if (effectiveContextPolicy != null)
+      'effectiveContextPolicy': effectiveContextPolicy!.toJson(),
+    if (projectId != null) 'projectId': projectId,
     'connection': connection.toJson(),
     'modelSelection': modelSelection.toJson(),
     'systemPrompt': systemPrompt,
@@ -231,6 +247,13 @@ class RunConfiguration {
     memoryScope: MemoryScope.values.byName(
       json['memoryScope'] as String? ?? 'disabled',
     ),
+    effectiveContextPolicy:
+        json['effectiveContextPolicy'] is Map<String, dynamic>
+        ? EffectiveContextPolicy.fromJson(
+            json['effectiveContextPolicy'] as Map<String, dynamic>,
+          )
+        : null,
+    projectId: json['projectId'] as String?,
     commandChannels: [
       for (final value in json['commandChannels'] as List? ?? const [])
         if (const {

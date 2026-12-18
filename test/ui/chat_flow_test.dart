@@ -158,7 +158,10 @@ void main() {
     });
     expect(
       provider.requests.single.messages
-          .where((message) => message.role == ChatRole.user)
+          .where(
+            (message) =>
+                message.role == ChatRole.user && !message.isDynamicContext,
+          )
           .single
           .parts
           .whereType<ResolvedText>()
@@ -234,7 +237,10 @@ void main() {
     await tester.tap(find.byTooltip('发送'));
     await _until(tester, () => provider.requests.length == 2);
     final dialogueMessages = provider.requests.last.messages
-        .where((message) => message.role != ChatRole.system)
+        .where(
+          (message) =>
+              message.role != ChatRole.system && !message.isDynamicContext,
+        )
         .toList();
     expect(dialogueMessages.map((message) => message.role), [
       ChatRole.user,

@@ -69,7 +69,7 @@ final class WorkbenchControllerProvider
 }
 
 String _$workbenchControllerHash() =>
-    r'48ec5c85eaa3682293ee9ede74e645046b84e9da';
+    r'5cb4759df80438e67fc9795061bb7bc4bc46f2fe';
 
 /// 按 `ownerId` 隔离管理右侧工作台状态、原生浏览器标签同步、操作线卡与人工接管闸门。
 ///

@@ -18,6 +18,7 @@ import '../../data/models/permission_mode.dart';
 import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/mcp_server_repository.dart';
 import '../../data/repositories/memory_repository.dart';
+import '../../data/repositories/personalization_repository.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/skill_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
@@ -206,6 +207,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     final webSearch = ref.watch(webSearchControllerProvider).value?.settings;
     final memories = ref.watch(memoriesProvider).value ?? const [];
     final globalMemories = memories.where((m) => m.assistantId == null).length;
+    final personalization = ref.watch(personalizationSettingsProvider).value;
 
     final providerSubtitle = providers.isEmpty
         ? '尚未添加服务商'
@@ -251,6 +253,20 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     final memorySubtitle = memories.isEmpty
         ? '暂无长期记忆'
         : '${memories.length} 条 · 全局 $globalMemories 条';
+
+    final personalizationSubtitle = personalization == null
+        ? '用户资料、指令、记忆策略与自动整理'
+        : !personalization.personalizationEnabled
+        ? '已暂停使用，已有资料与记忆保留'
+        : [
+            if (personalization.profile.nickname.trim().isNotEmpty)
+              personalization.profile.nickname.trim(),
+            if (personalization.preferences.customInstructions
+                .trim()
+                .isNotEmpty)
+              '已设全局指令',
+            personalization.dreaming.enabled ? '自动整理已开启' : '自动整理未开启',
+          ].join(' · ');
 
     return settingsListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -407,10 +423,25 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
           ],
         ),
         const SizedBox(height: 20),
-        const QiaoyueSectionHeader(title: '记忆'),
+        const QiaoyueSectionHeader(title: '记忆与个性化'),
         const SizedBox(height: 8),
         QiaoyueGroupedCard(
           children: [
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-personalization'),
+              icon: QiaoyueIcons.assistant,
+              title: '个性化',
+              subtitle: personalizationSubtitle,
+              trailing:
+                  personalization != null &&
+                      !personalization.personalizationEnabled
+                  ? const QiaoyueStatusPill(
+                      label: '已暂停',
+                      tone: QiaoyuePillTone.neutral,
+                    )
+                  : null,
+              onTap: () => context.push('/settings/personalization'),
+            ),
             QiaoyueSettingsRow(
               icon: QiaoyueIcons.memory,
               title: '长期记忆',

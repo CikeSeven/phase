@@ -27,6 +27,7 @@ import '../tools/tool_executor.dart';
 import '../tools/tool_manage_mcp_panel.dart';
 import '../tools/tool_mcp_proxy_panel.dart';
 import '../tools/tool_mcp_resource_prompt_panel.dart';
+import '../tools/tool_memory_history_panel.dart';
 import '../tools/tool_presentation.dart';
 import '../tools/tool_question_panel.dart';
 import '../tools/tool_skill_panel.dart';
@@ -160,17 +161,28 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
     if (record.source?.kind == ToolSourceKind.mcp) {
       return 'MCP · ${record.source?.originalName ?? record.target ?? "远程工具"}';
     }
+    String? sanitize(String? value) {
+      if (value == null) return null;
+      if (isMemoryHistoryToolName(record.toolName)) {
+        final safe = redactMemoryHistoryText(value);
+        return safe.isEmpty ? null : safe;
+      }
+      return value;
+    }
+
     final description = ToolCallDisplay.description(record);
-    if (description != null) return description;
+    if (description != null) return sanitize(description);
     final label = ToolPresentation.recordLabel(record);
     final summary = request.summary.trim();
     if (summary.isEmpty || summary == label) return null;
     if (summary.startsWith('$label ') || summary.startsWith('$label：')) {
       final stripped = summary.substring(label.length + 1).trim();
-      return stripped.isNotEmpty ? stripped : null;
+      return stripped.isNotEmpty ? sanitize(stripped) : null;
     }
     final firstLine = summary.split('\n').first.trim();
-    return (firstLine.isNotEmpty && firstLine != label) ? firstLine : null;
+    return (firstLine.isNotEmpty && firstLine != label)
+        ? sanitize(firstLine)
+        : null;
   }
 
   @override
@@ -352,6 +364,19 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
       ),
       'delegate_task' => ToolSubagentPanel(
         record: record,
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'read_memory' ||
+      'write_memory' ||
+      'update_memory' ||
+      'delete_memory' => ToolMemoryPanel(
+        record: record,
+        output: '',
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'search_history' || 'read_conversation' => ToolCrossConversationPanel(
+        record: record,
+        output: '',
         onCopy: (text, label) => _copyText(context, text, label),
       ),
       'ask_question' => ToolQuestionPanel(

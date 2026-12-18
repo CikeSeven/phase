@@ -38,6 +38,7 @@ final class ChatControllerProvider
           chatContextCoordinatorProvider,
           modelTurnRunnerFactoryProvider,
           conversationTitleGeneratorProvider,
+          dreamingSchedulerProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ChatControllerProvider.$allTransitiveDependencies0,
@@ -62,6 +63,8 @@ final class ChatControllerProvider
           ChatControllerProvider.$allTransitiveDependencies19,
           ChatControllerProvider.$allTransitiveDependencies20,
           ChatControllerProvider.$allTransitiveDependencies21,
+          ChatControllerProvider.$allTransitiveDependencies22,
+          ChatControllerProvider.$allTransitiveDependencies23,
         },
       );
 
@@ -101,6 +104,9 @@ final class ChatControllerProvider
   static final $allTransitiveDependencies20 = modelTurnRunnerFactoryProvider;
   static final $allTransitiveDependencies21 =
       conversationTitleGeneratorProvider;
+  static final $allTransitiveDependencies22 = dreamingSchedulerProvider;
+  static final $allTransitiveDependencies23 =
+      DreamingSchedulerProvider.$allTransitiveDependencies0;
 
   @override
   String debugGetCreateSourceHash() => _$chatControllerHash();
@@ -118,7 +124,7 @@ final class ChatControllerProvider
   }
 }
 
-String _$chatControllerHash() => r'5f141c44daa74879fca95c971aee3f7265541f23';
+String _$chatControllerHash() => r'6a31dc171cceaca520cad5542b753badabc2de6c';
 
 /// 页面操作入口和展示投影；循环、流缓冲及资源生命周期由本次驱动持有。
 

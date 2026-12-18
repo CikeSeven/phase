@@ -6,10 +6,16 @@ import 'dart:convert';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
+import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/memory_entry.dart';
+import 'package:phase/data/models/personalization.dart';
 import 'package:phase/data/models/tool_call_record.dart';
+import 'package:phase/data/models/tool_permission.dart';
+import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
+import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/features/tools/tool.dart';
 
 import '../tools/tool_loop_harness.dart';
@@ -82,7 +88,7 @@ void main() {
   });
 
   for (final mode in PermissionMode.values) {
-    test('记忆写入服从 ${mode.name}，来源与下一轮检索完整', () async {
+    test('默认「写入前确认」在 ${mode.name} 与直接允许规则下均强制确认，来源与检索完整', () async {
       final h = await ToolLoopHarness.create(registry: ToolRegistry([]));
       final assistants = await h.container.read(
         assistantRepositoryProvider.future,
@@ -92,6 +98,19 @@ void main() {
         assistant.copyWith(memoryScope: MemoryScope.assistant),
       );
       await h.controller().setPermissionMode(mode);
+      if (mode == PermissionMode.fullAccess) {
+        // 即使同时配置了「直接允许」工具规则，也不得绕过记忆策略中的「写入前确认」。
+        await h.container
+            .read(settingsStorageProvider)
+            .writeToolPermissionRules(const [
+              ToolPermissionRule(
+                sourceKind: ToolSourceKind.builtIn,
+                sourceId: 'builtIn',
+                toolName: 'write_memory',
+                policy: ToolPolicy.allow,
+              ),
+            ]);
+      }
       h.provider.turns.addAll([
         toolTurn(
           callId: 'write',
@@ -111,7 +130,7 @@ void main() {
         return ToolDecision.approved;
       };
       await h.controller().send('记住我喜欢茶');
-      expect(asks, mode == PermissionMode.basic ? 1 : 0);
+      expect(asks, 1);
       final entries = await MemoryRepository(h.database).watch().first;
       expect(entries, hasLength(1));
       final run = await h.latestRun();
@@ -124,6 +143,49 @@ void main() {
       );
     });
   }
+
+  test('记忆写入审批设为自动允许时免确认直接写入', () async {
+    final h = await ToolLoopHarness.create(registry: ToolRegistry([]));
+    final personalization = await h.container.read(
+      personalizationRepositoryProvider.future,
+    );
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.allow,
+      ),
+    );
+    final assistants = await h.container.read(
+      assistantRepositoryProvider.future,
+    );
+    final assistant = await assistants.ensureDefault();
+    await assistants.save(
+      assistant.copyWith(
+        memoryScope: MemoryScope.assistant,
+        contextPolicy: const AssistantContextPolicy(
+          memoryReadScope: MemoryAccessScope.assistantOnly,
+          memoryWriteScope: MemoryAccessScope.assistantOnly,
+          memoryWriteApproval: ToolPolicy.allow,
+        ),
+      ),
+    );
+    h.provider.turns.addAll([
+      toolTurn(
+        callId: 'write',
+        toolName: 'write_memory',
+        arguments: '{"content":"自动允许写入测试","scope":"assistant"}',
+      ),
+      textTurn('完成'),
+    ]);
+    var asks = 0;
+    h.onConfirmation = (_) async {
+      asks++;
+      return ToolDecision.approved;
+    };
+    await h.controller().send('记住我喜欢自动允许');
+    expect(asks, 0);
+    final entries = await MemoryRepository(h.database).watch().first;
+    expect(entries, hasLength(1));
+  });
 
   test('中文记忆检索按条目预算，不被通用工具预览二次截断', () async {
     final h = await ToolLoopHarness.create(registry: ToolRegistry([]));

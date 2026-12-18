@@ -19,6 +19,7 @@ import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/app_top_bar.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/datasources/local/attachment_storage.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
@@ -440,9 +441,23 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               (thread) => (
                 workspaceId: thread.value?.conversation.workspaceId,
                 title: thread.value?.conversation.title,
+                isTemporary: thread.value?.conversation.isTemporary ?? false,
+                personalizationPaused:
+                    thread
+                        .value
+                        ?.conversation
+                        .sessionContextPolicy
+                        ?.personalizationDisabled ==
+                    true,
               ),
             ),
           );
+    final isTemporarySession = conversationId == null
+        ? active.draftTemporary
+        : (threadMeta?.isTemporary ?? false);
+    final sessionPersonalizationPaused = conversationId == null
+        ? active.draftSessionPolicy?.personalizationDisabled == true
+        : (threadMeta?.personalizationPaused ?? false);
     final workspaceId = conversationId == null
         ? project?.value?.workspaceId
         : threadMeta?.workspaceId;
@@ -568,6 +583,20 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                               style: titleStyle,
                                             ),
                                           ),
+                                          if (isTemporarySession ||
+                                              sessionPersonalizationPaused) ...[
+                                            const SizedBox(width: 6),
+                                            QiaoyueStatusPill(
+                                              key: const ValueKey(
+                                                'chat-session-privacy-pill',
+                                              ),
+                                              label: isTemporarySession
+                                                  ? '临时'
+                                                  : '无记忆',
+                                              tone: QiaoyuePillTone.neutral,
+                                              showDot: false,
+                                            ),
+                                          ],
                                         ],
                                       ),
                                       Row(

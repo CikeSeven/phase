@@ -14,6 +14,7 @@ import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/memory_entry.dart';
+import 'package:phase/data/models/personalization.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/skill_repository.dart';
 import 'package:phase/features/assistants/assistant_edit_page.dart';
@@ -305,7 +306,7 @@ void main() {
   });
 
   Future<void> changeMemoryScope(WidgetTester tester, String label) async {
-    final field = find.byType(AppDropdown<MemoryScope>);
+    final field = find.byType(AppDropdown<MemoryAccessScope>);
     await scrollEditTo(tester, field);
     await tester.tap(field);
     await tester.pumpAndSettle();
@@ -313,7 +314,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('助手记忆范围编辑取消不保存，确认后保存且重新打开一致', (tester) async {
+  testWidgets('助手记忆范围编辑取消不保存，确认后保存且支持启用项目记忆范围', (tester) async {
     final assistant = await seedAssistant();
     final host = await pumpHost(tester);
     await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
@@ -321,7 +322,7 @@ void main() {
     expect(find.byKey(const ValueKey('tool-policy-write_file')), findsNothing);
     expect(find.text('历史详情读取'), findsNothing);
     expect(find.text('记忆写入'), findsNothing);
-    await changeMemoryScope(tester, '仅此助手');
+    await changeMemoryScope(tester, '仅当前助手');
     expect(
       (await AssistantRepository(db).getById(assistant.id))!.memoryScope,
       MemoryScope.disabled,
@@ -338,31 +339,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<AppDropdown<MemoryScope>>(
-            find.byType(AppDropdown<MemoryScope>),
+          .widget<AppDropdown<MemoryAccessScope>>(
+            find.byType(AppDropdown<MemoryAccessScope>),
           )
           .value,
-      MemoryScope.disabled,
+      MemoryAccessScope.none,
     );
     expect(find.byKey(const ValueKey('tool-policy-write_file')), findsNothing);
     expect(find.text('历史详情读取'), findsNothing);
     expect(find.text('记忆写入'), findsNothing);
-    await changeMemoryScope(tester, '仅此助手');
+    await changeMemoryScope(tester, '助手、项目与全局');
     await tester.tap(find.byKey(const ValueKey('save-assistant')));
     await tester.pumpAndSettle();
+    final saved = (await AssistantRepository(db).getById(assistant.id))!;
+    expect(saved.memoryScope, MemoryScope.assistantAndGlobal);
     expect(
-      (await AssistantRepository(db).getById(assistant.id))!.memoryScope,
-      MemoryScope.assistant,
+      saved.contextPolicy?.memoryReadScope,
+      MemoryAccessScope.assistantProjectAndGlobal,
+    );
+    expect(
+      saved.contextPolicy?.memoryWriteScope,
+      MemoryAccessScope.assistantProjectAndGlobal,
     );
     await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<AppDropdown<MemoryScope>>(
-            find.byType(AppDropdown<MemoryScope>),
+          .widget<AppDropdown<MemoryAccessScope>>(
+            find.byType(AppDropdown<MemoryAccessScope>),
           )
           .value,
-      MemoryScope.assistant,
+      MemoryAccessScope.assistantProjectAndGlobal,
     );
     await closeHost(tester, host.container);
   });
@@ -372,7 +379,7 @@ void main() {
     final host = await pumpHost(tester);
     await tester.tap(find.byKey(ValueKey('assistant-${assistant.id}')));
     await tester.pumpAndSettle();
-    await changeMemoryScope(tester, '此助手与全局');
+    await changeMemoryScope(tester, '当前助手与全局');
     await db.customStatement(
       "CREATE TRIGGER reject_policy BEFORE UPDATE ON assistants BEGIN SELECT RAISE(ABORT, 'test failure'); END",
     );
@@ -381,11 +388,11 @@ void main() {
     expect(find.byType(AssistantEditPage), findsOneWidget);
     expect(
       tester
-          .widget<AppDropdown<MemoryScope>>(
-            find.byType(AppDropdown<MemoryScope>),
+          .widget<AppDropdown<MemoryAccessScope>>(
+            find.byType(AppDropdown<MemoryAccessScope>),
           )
           .value,
-      MemoryScope.assistantAndGlobal,
+      MemoryAccessScope.assistantAndGlobal,
     );
     expect(
       (await AssistantRepository(db).getById(assistant.id))!.memoryScope,
@@ -409,12 +416,68 @@ void main() {
     expect(find.byKey(const ValueKey('tool-policy-write_file')), findsNothing);
     expect(find.text('历史详情读取'), findsNothing);
     expect(find.text('记忆写入'), findsNothing);
-    await changeMemoryScope(tester, '仅此助手');
+    await changeMemoryScope(tester, '仅当前助手');
     expect(tester.takeException(), isNull);
     expect(
       find.byKey(const ValueKey('save-assistant')).hitTestable(),
       findsOneWidget,
     );
+    await closeHost(tester, host.container);
+  });
+
+  testWidgets('调整记忆范围时保留助手明确关闭的自动整理，同时仍兼容旧版默认关闭迁移', (tester) async {
+    final repo = AssistantRepository(db);
+    final explicitOff = Assistant(
+      id: 'a-explicit-off',
+      name: '显式关闭整理助手',
+      systemPrompt: '',
+      memoryScope: MemoryScope.disabled,
+      contextPolicy: const AssistantContextPolicy(
+        memoryReadScope: MemoryAccessScope.none,
+        memoryWriteScope: MemoryAccessScope.none,
+        proactiveInjectionEnabled: false,
+        autoConsolidationEnabled: false,
+      ),
+      createdAt: DateTime(2026, 6, 1),
+    );
+    final legacyDisabled = Assistant(
+      id: 'a-legacy-disabled',
+      name: '旧版禁用记忆助手',
+      systemPrompt: '',
+      memoryScope: MemoryScope.disabled,
+      createdAt: DateTime(2026, 6, 1),
+    );
+    await repo.save(explicitOff);
+    await repo.save(legacyDisabled);
+
+    final host = await pumpHost(tester);
+
+    // 1. 已保存显式关闭 autoConsolidationEnabled=false 的助手，放开记忆范围后仍保留显式关闭。
+    await tester.tap(find.byKey(const ValueKey('assistant-a-explicit-off')));
+    await tester.pumpAndSettle();
+    await changeMemoryScope(tester, '当前助手与全局');
+    await tester.tap(find.byKey(const ValueKey('save-assistant')));
+    await tester.pumpAndSettle();
+    final savedExplicit = (await repo.getById('a-explicit-off'))!;
+    expect(
+      savedExplicit.contextPolicy?.memoryReadScope,
+      MemoryAccessScope.assistantAndGlobal,
+    );
+    expect(savedExplicit.contextPolicy?.autoConsolidationEnabled, isFalse);
+
+    // 2. 旧版单列 disabled（contextPolicy == null）放开记忆范围后，解除旧默认值改为继承全局。
+    await tester.tap(find.byKey(const ValueKey('assistant-a-legacy-disabled')));
+    await tester.pumpAndSettle();
+    await changeMemoryScope(tester, '当前助手与全局');
+    await tester.tap(find.byKey(const ValueKey('save-assistant')));
+    await tester.pumpAndSettle();
+    final savedLegacy = (await repo.getById('a-legacy-disabled'))!;
+    expect(
+      savedLegacy.contextPolicy?.memoryReadScope,
+      MemoryAccessScope.assistantAndGlobal,
+    );
+    expect(savedLegacy.contextPolicy?.autoConsolidationEnabled, isNull);
+
     await closeHost(tester, host.container);
   });
 }

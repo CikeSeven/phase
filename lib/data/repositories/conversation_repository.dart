@@ -15,8 +15,10 @@ import '../models/chat_message.dart';
 import '../models/conversation.dart';
 import '../models/conversation_search_result.dart';
 import '../models/command_task.dart';
+import '../models/memory_consolidation.dart';
 import '../models/model_request_record.dart';
 import '../models/permission_mode.dart';
+import '../models/personalization.dart';
 import '../models/message_part.dart';
 import '../models/model_selection.dart';
 import '../models/tool_call_record.dart';
@@ -194,11 +196,15 @@ class ConversationRepository {
     PermissionSelection permissions = const PermissionSelection(),
     String? assistantId,
     ModelSelection? modelSelectionOverride,
+    bool isTemporary = false,
+    SessionContextPolicy sessionContextPolicy = const SessionContextPolicy(),
   }) => _createConversation(
     title: title,
     permissions: permissions,
     assistantId: assistantId,
     modelSelectionOverride: modelSelectionOverride,
+    isTemporary: isTemporary,
+    sessionContextPolicy: sessionContextPolicy,
   );
 
   Future<Conversation> _createConversation({
@@ -207,6 +213,8 @@ class ConversationRepository {
     String? assistantId,
     String? projectId,
     ModelSelection? modelSelectionOverride,
+    bool isTemporary = false,
+    SessionContextPolicy sessionContextPolicy = const SessionContextPolicy(),
   }) async {
     return _guardWorkspace('创建会话失败', () async {
       final now = DateTime.now();
@@ -222,6 +230,8 @@ class ConversationRepository {
         projectId: projectId,
         assistantId: assistantId,
         modelSelectionOverride: modelSelectionOverride,
+        isTemporary: isTemporary,
+        sessionContextPolicy: sessionContextPolicy,
         createdAt: now,
         updatedAt: now,
       );
@@ -268,6 +278,65 @@ class ConversationRepository {
                 .write(ConversationsCompanion(permissionMode: Value(mode)));
         if (changed == 0) throw const OperationFailure('会话已不存在');
       });
+
+  Future<void> setTemporary(String id, {required bool isTemporary}) => _guard(
+    '更新临时会话状态失败',
+    () async {
+      await _db.transaction(() async {
+        final changed =
+            await (_db.update(_db.conversations)..where((t) => t.id.equals(id)))
+                .write(ConversationsCompanion(isTemporary: Value(isTemporary)));
+        if (changed == 0) throw const OperationFailure('会话已不存在');
+        if (isTemporary) {
+          await _cancelPendingConsolidationJobsTx(id, '会话已切换为临时会话');
+        }
+      });
+    },
+  );
+
+  Future<void> setSessionContextPolicy(
+    String id,
+    SessionContextPolicy policy,
+  ) => _guard('保存会话上下文策略失败', () async {
+    await _db.transaction(() async {
+      final changed =
+          await (_db.update(
+            _db.conversations,
+          )..where((t) => t.id.equals(id))).write(
+            ConversationsCompanion(
+              sessionContextPolicyJson: Value(
+                policy.isDefault ? null : jsonEncode(policy.toJson()),
+              ),
+            ),
+          );
+      if (changed == 0) throw const OperationFailure('会话已不存在');
+      if (policy.personalizationDisabled || policy.disableMemory) {
+        await _cancelPendingConsolidationJobsTx(id, '会话已停用记忆与个性化');
+      }
+    });
+  });
+
+  Future<void> _cancelPendingConsolidationJobsTx(
+    String conversationId,
+    String reason,
+  ) async {
+    await (_db.update(_db.memoryConsolidationJobs)..where(
+          (t) =>
+              t.conversationId.equals(conversationId) &
+              t.status.isIn([
+                ConsolidationJobStatus.queued.name,
+                ConsolidationJobStatus.running.name,
+                ConsolidationJobStatus.awaitingApproval.name,
+              ]),
+        ))
+        .write(
+          MemoryConsolidationJobsCompanion(
+            status: Value(ConsolidationJobStatus.cancelled.name),
+            errorMessage: Value(reason),
+            finishedAt: Value(DateTime.now()),
+          ),
+        );
+  }
 
   Future<void> setAssistant(String id, String assistantId) =>
       _guard('保存会话助手失败', () async {
@@ -332,6 +401,8 @@ class ConversationRepository {
   }
 
   /// 普通会话清理独立文件；项目会话只解除资料关联并删除会话记录。
+  ///
+  /// 删除聊天仅清理该会话的未完成整理任务与检查点，不删除已形成的长期记忆。
   Future<void> deleteConversation(String id) {
     return _guard('删除会话失败', () async {
       final thread = await getThread(id);
@@ -351,6 +422,7 @@ class ConversationRepository {
       if (thread.conversation.projectId case final projectId?) {
         await _db.transaction(() async {
           await deleteConversationSearchFts(_db, id);
+          await _cancelPendingConsolidationJobsTx(id, '原会话已删除');
           await (_db.update(
             _db.attachments,
           )..where((t) => t.conversationId.equals(id))).write(
@@ -370,6 +442,7 @@ class ConversationRepository {
       )..where((t) => t.conversationId.equals(id))).get();
       Future<void> removeOwner() async {
         await deleteConversationSearchFts(_db, id);
+        await _cancelPendingConsolidationJobsTx(id, '原会话已删除');
         await attachments?.deleteConversationFiles(id, [
           for (final row in rows) ...[row.localPath, ?row.extractedTextPath],
         ]);
@@ -645,6 +718,8 @@ class ConversationRepository {
         workingDirectory: source.conversation.workingDirectory,
         projectId: projectId,
         modelSelectionOverride: source.conversation.modelSelectionOverride,
+        isTemporary: source.conversation.isTemporary,
+        sessionContextPolicy: source.conversation.sessionContextPolicy,
         createdAt: now,
         updatedAt: now,
       );
@@ -779,6 +854,10 @@ class ConversationRepository {
             _db.modelRequests,
           )..where((t) => t.conversationId.equals(id))).get();
           for (final request in requests) {
+            if (request.purpose ==
+                ModelRequestPurpose.memoryConsolidation.name) {
+              continue;
+            }
             if (isFork) {
               if (!runIds.containsKey(request.runId)) continue;
               if (request.purpose == ModelRequestPurpose.contextSummary.name ||
@@ -890,15 +969,34 @@ class ConversationRepository {
           final targetCurrentId = isFork
               ? untilMessageId
               : source.currentMessageId;
+          final mappedCurrentId = targetCurrentId == null
+              ? null
+              : idMap[targetCurrentId];
           await (_db.update(
             _db.conversations,
           )..where((t) => t.id.equals(copy.id))).write(
-            ConversationsCompanion(
-              currentMessageId: Value(
-                targetCurrentId == null ? null : idMap[targetCurrentId],
-              ),
-            ),
+            ConversationsCompanion(currentMessageId: Value(mappedCurrentId)),
           );
+          // 将克隆/分叉会话的增量整理检查点锚定在已有消息末尾，防止 Dreaming 重复整理被复制的历史。
+          if (!copy.isTemporary && selectedMessages.isNotEmpty) {
+            final lastCopied = selectedMessages.last;
+            await _db
+                .into(_db.memoryConsolidationCheckpoints)
+                .insertOnConflictUpdate(
+                  MemoryConsolidationCheckpointsCompanion(
+                    conversationId: Value(copy.id),
+                    lastMessageId: Value(
+                      mappedCurrentId ?? idMap[lastCopied.id],
+                    ),
+                    lastMessageAt: Value(lastCopied.createdAt),
+                    messageCount: Value(selectedMessages.length),
+                    versionHash: Value(
+                      'clone:${copy.id}:${selectedMessages.length}',
+                    ),
+                    updatedAt: Value(now),
+                  ),
+                );
+          }
 
           for (final attachment in copiedAttachments) {
             await _db
@@ -1396,12 +1494,16 @@ extension ProjectConversations on ConversationRepository {
     PermissionSelection permissions = const PermissionSelection(),
     String? assistantId,
     ModelSelection? modelSelectionOverride,
+    bool isTemporary = false,
+    SessionContextPolicy sessionContextPolicy = const SessionContextPolicy(),
   }) => _createConversation(
     projectId: projectId,
     title: title,
     permissions: permissions,
     assistantId: assistantId,
     modelSelectionOverride: modelSelectionOverride,
+    isTemporary: isTemporary,
+    sessionContextPolicy: sessionContextPolicy,
   );
 
   Future<List<Attachment>> availableAttachmentsFor(String conversationId) =>

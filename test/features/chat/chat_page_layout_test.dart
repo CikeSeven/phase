@@ -40,6 +40,7 @@ import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/conversation.dart';
+import 'package:phase/data/models/personalization.dart';
 import 'package:phase/data/models/conversation_search_result.dart';
 import 'package:phase/data/models/model_selection.dart' as model;
 import 'package:phase/data/models/profile_model.dart';
@@ -358,6 +359,8 @@ class _MemoryConversations implements ConversationRepository {
     PermissionSelection permissions = const PermissionSelection(),
     String? assistantId,
     model.ModelSelection? modelSelectionOverride,
+    bool isTemporary = false,
+    SessionContextPolicy sessionContextPolicy = const SessionContextPolicy(),
   }) async {
     createCalls++;
     await createGate?.future;
@@ -368,12 +371,43 @@ class _MemoryConversations implements ConversationRepository {
       permissions: permissions,
       assistantId: assistantId,
       modelSelectionOverride: modelSelectionOverride,
+      isTemporary: isTemporary,
+      sessionContextPolicy: sessionContextPolicy.isDefault
+          ? null
+          : sessionContextPolicy,
       createdAt: DateTime(2026, 9, 9),
       updatedAt: DateTime(2026, 9, 9),
     );
     items.add(conversation);
     _notify();
     return conversation;
+  }
+
+  @override
+  Future<void> setTemporary(
+    String conversationId, {
+    required bool isTemporary,
+  }) async {
+    final index = items.indexWhere((item) => item.id == conversationId);
+    if (index >= 0) {
+      items[index] = items[index].copyWith(isTemporary: isTemporary);
+      _notify();
+    }
+  }
+
+  @override
+  Future<void> setSessionContextPolicy(
+    String conversationId,
+    SessionContextPolicy policy,
+  ) async {
+    final index = items.indexWhere((item) => item.id == conversationId);
+    if (index >= 0) {
+      items[index] = items[index].copyWith(
+        sessionContextPolicy: policy.isDefault ? null : policy,
+        clearSessionContextPolicy: policy.isDefault,
+      );
+      _notify();
+    }
   }
 
   @override

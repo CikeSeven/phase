@@ -647,7 +647,9 @@ StitchKind stitchKindForTool(
   }
   if (toolName == 'edit_file' ||
       toolName == 'write_file' ||
-      toolName == 'write_memory') {
+      toolName == 'write_memory' ||
+      toolName == 'update_memory' ||
+      toolName == 'delete_memory') {
     return StitchKind.edit;
   }
   if (toolName == 'manage_skill') {
@@ -1871,7 +1873,9 @@ InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
   'find' => InspectKind.find,
   'system_info' => InspectKind.info,
   'read_memory' => InspectKind.memory,
-  'read_history' => InspectKind.history,
+  'read_history' ||
+  'search_history' ||
+  'read_conversation' => InspectKind.history,
   'read_skill' => InspectKind.skill,
   'read_ui_spec' => InspectKind.uiSpec,
   'mcp_search' => InspectKind.mcpSearch,
@@ -1882,6 +1886,22 @@ InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
   _ => null,
 };
 
+String _inspectStringArg(Map<String, dynamic> args, String key) {
+  final value = args[key];
+  return value is String ? value : '';
+}
+
+String _inspectFirstStringArg(
+  Map<String, dynamic> args,
+  String primary,
+  String fallback,
+) {
+  final first = args[primary];
+  if (first is String && first.isNotEmpty) return first;
+  final second = args[fallback];
+  return second is String ? second : '';
+}
+
 String _inspectTarget(
   String toolName,
   Map<String, dynamic> args,
@@ -1891,15 +1911,17 @@ String _inspectTarget(
     return target;
   }
   return switch (toolName) {
-    'read_file' => (args['path'] as String?) ?? '',
-    'list_files' => (args['path'] as String?) ?? '.',
-    'grep' || 'find' => (args['pattern'] as String?) ?? '',
-    'read_memory' => (args['query'] as String?) ?? '',
-    'read_skill' => ((args['name'] ?? args['skillId']) as String?) ?? '',
-    'read_ui_spec' => uiSpecTopicLabel(args['topic'] as String?),
-    'mcp_search' => ((args['query'] ?? args['server']) as String?) ?? '',
-    'mcp_resource' => ((args['uri'] ?? args['server']) as String?) ?? '',
-    'mcp_prompt' => ((args['name'] ?? args['server']) as String?) ?? '',
+    'read_file' => _inspectStringArg(args, 'path'),
+    'list_files' => args['path'] is String ? args['path'] as String : '.',
+    'grep' || 'find' => _inspectStringArg(args, 'pattern'),
+    'read_memory' || 'search_history' => _inspectStringArg(args, 'query'),
+    'read_skill' => _inspectFirstStringArg(args, 'name', 'skillId'),
+    'read_ui_spec' => uiSpecTopicLabel(
+      args['topic'] is String ? args['topic'] as String : null,
+    ),
+    'mcp_search' => _inspectFirstStringArg(args, 'query', 'server'),
+    'mcp_resource' => _inspectFirstStringArg(args, 'uri', 'server'),
+    'mcp_prompt' => _inspectFirstStringArg(args, 'name', 'server'),
     _ => '',
   };
 }
@@ -1938,7 +1960,11 @@ String _inspectLabel(
     InspectKind.find => target.isEmpty ? '查找文件' : '查找「$target」',
     InspectKind.info => '查看时间与时区',
     InspectKind.memory => target.isEmpty ? '检索记忆' : '检索「$target」',
-    InspectKind.history => '读取历史详情',
+    InspectKind.history => switch (toolName) {
+      'search_history' => target.isEmpty ? '搜索历史会话' : '搜索历史「$target」',
+      'read_conversation' => '回读历史会话',
+      _ => '读取历史详情',
+    },
     InspectKind.skill => target.isEmpty ? '读取 Skill' : '读取 Skill $target',
     InspectKind.uiSpec => target.isEmpty ? '读取界面规范' : '读取$target规范',
     InspectKind.mcpSearch => target.isEmpty ? '搜索 MCP 工具' : '搜索 MCP「$target」',

@@ -309,28 +309,60 @@ class _ConversationDrawerState extends ConsumerState<ConversationDrawer>
       children: [
         Padding(
           padding: const EdgeInsets.only(right: 4),
-          child: FilledButton.icon(
-            style: AppControlStyle.inkPrimary(context, compact: true),
-            onPressed: isChat
-                ? () {
-                    ref
-                        .read(chatControllerProvider.notifier)
-                        .startNewConversation();
-                    _close();
-                    widget.onNewConversation?.call();
-                  }
-                : _createProject,
-            icon: QiaoyueIcon(
-              isChat ? QiaoyueIcons.newChat : QiaoyueIcons.folderPlus,
-              size: 17,
-            ),
-            label: AnimatedSwitcher(
-              duration: reduced ? Duration.zero : AppMotion.effects,
-              child: Text(
-                isChat ? '新会话' : '新建项目',
-                key: ValueKey(isChat ? 'new-chat' : 'new-project'),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  style: AppControlStyle.inkPrimary(context, compact: true),
+                  onPressed: isChat
+                      ? () {
+                          ref
+                              .read(chatControllerProvider.notifier)
+                              .startNewConversation();
+                          _close();
+                          widget.onNewConversation?.call();
+                        }
+                      : _createProject,
+                  icon: QiaoyueIcon(
+                    isChat ? QiaoyueIcons.newChat : QiaoyueIcons.folderPlus,
+                    size: 17,
+                  ),
+                  label: AnimatedSwitcher(
+                    duration: reduced ? Duration.zero : AppMotion.effects,
+                    child: Text(
+                      isChat ? '新会话' : '新建项目',
+                      key: ValueKey(isChat ? 'new-chat' : 'new-project'),
+                    ),
+                  ),
+                ),
               ),
-            ),
+              if (isChat) ...[
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: '临时会话',
+                  child: OutlinedButton(
+                    key: const ValueKey('new-temporary-chat'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(44, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      foregroundColor: qy.ink,
+                      side: BorderSide(color: qy.line),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: AppRadius.controlAll,
+                      ),
+                    ),
+                    onPressed: () {
+                      ref
+                          .read(chatControllerProvider.notifier)
+                          .startNewConversation(isTemporary: true);
+                      _close();
+                      widget.onNewConversation?.call();
+                    },
+                    child: const QiaoyueIcon(QiaoyueIcons.hide, size: 17),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         const SizedBox(height: 12),

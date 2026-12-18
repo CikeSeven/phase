@@ -12,6 +12,7 @@ import 'features/tools/run_recovery_controller.dart';
 import 'features/chat/tool_confirmation_host.dart';
 import 'features/tasks/command_task_controller.dart';
 import 'features/chat/chat_controller.dart';
+import 'features/memory/dreaming/dreaming_scheduler.dart';
 
 /// 应用根组件：装配主题与路由。
 class PhaseApp extends ConsumerStatefulWidget {
@@ -21,10 +22,12 @@ class PhaseApp extends ConsumerStatefulWidget {
   ConsumerState<PhaseApp> createState() => _PhaseAppState();
 }
 
-class _PhaseAppState extends ConsumerState<PhaseApp> {
+class _PhaseAppState extends ConsumerState<PhaseApp>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // 错误保存在恢复控制器中，由聊天页提供重试入口。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -46,7 +49,30 @@ class _PhaseAppState extends ConsumerState<PhaseApp> {
             .initialize()
             .catchError((Object _) {}),
       );
+      unawaited(
+        ref
+            .read(dreamingSchedulerProvider.future)
+            .then((scheduler) => scheduler.recoverOnStartup())
+            .catchError((Object _) {}),
+      );
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    unawaited(
+      ref
+          .read(dreamingSchedulerProvider.future)
+          .then((scheduler) => scheduler.onAppLifecycleChanged(state))
+          .catchError((Object _) {}),
+    );
   }
 
   @override

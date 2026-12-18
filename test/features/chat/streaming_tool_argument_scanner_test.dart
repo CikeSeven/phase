@@ -171,5 +171,44 @@ void main() {
         scanner.snapshot(toolName: 'write_file', isMcp: false);
       }, returnsNormally);
     });
+
+    test('记忆与跨会话工具在流式阶段统一脱敏且不暴露未收口正文中的凭据', () {
+      final updateScanner = StreamingToolArgumentScanner()
+        ..addFragment(
+          '{"id":"m1","expectedRevision":1,"content":"调用 https://alice:s3cr3t@api.example.com/v1?token=tok_123456 与 Bearer raw_secret_token',
+        );
+      final updateSnap = updateScanner.snapshot(
+        toolName: 'update_memory',
+        isMcp: false,
+      );
+      expect(updateSnap.charCount, greaterThan(10));
+      expect(updateSnap.previewText, isEmpty);
+
+      final writeScanner = StreamingToolArgumentScanner()
+        ..addFragment('{"scope":"global","content":"sk-1234567890abcdef');
+      final writeSnap = writeScanner.snapshot(
+        toolName: 'write_memory',
+        isMcp: false,
+      );
+      expect(writeSnap.charCount, greaterThan(0));
+      expect(writeSnap.previewText, isEmpty);
+
+      final searchStreaming = StreamingToolArgumentScanner()
+        ..addFragment('{"query":"https://u:p@host.test/x?token=sec');
+      final unclosedTarget = searchStreaming.snapshot(
+        toolName: 'search_history',
+        isMcp: false,
+      );
+      expect(unclosedTarget.target, isNull);
+
+      searchStreaming.addFragment('ret_999"}');
+      final closedTarget = searchStreaming.snapshot(
+        toolName: 'search_history',
+        isMcp: false,
+      );
+      expect(closedTarget.target, isNotNull);
+      expect(closedTarget.target, isNot(contains('secret_999')));
+      expect(closedTarget.target, isNot(contains('u:p')));
+    });
   });
 }

@@ -12,6 +12,7 @@ import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_selection.dart';
 import '../../../data/models/permission_mode.dart';
+import '../../../data/models/personalization.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/models/tool_call_record.dart';
@@ -23,11 +24,13 @@ import '../../../data/models/workspace.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
+import '../../../data/repositories/cross_conversation_queries.dart';
 import '../../../data/repositories/image_generation_repository.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../../../data/repositories/media_generation_repository.dart';
 import '../../../data/repositories/memory_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
@@ -79,6 +82,7 @@ import '../../workspace/workspace_search.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
 import '../context/context_configuration.dart';
+import '../context/cross_conversation_tools.dart';
 import '../context/read_history_tool.dart';
 
 const _environmentTools = {'shell', 'install_packages', 'grep', 'find'};
@@ -235,6 +239,7 @@ class ChatToolRuntimeFactory {
     this.buildProvider,
     this.loadModelCatalog,
     this.subagentLiveTracker,
+    this.personalization,
   });
 
   final ToolRegistry builtIns;
@@ -246,6 +251,7 @@ class ChatToolRuntimeFactory {
   final ToolCallRepository calls;
   final AssistantRepository assistants;
   final MemoryRepository memories;
+  final PersonalizationRepository? personalization;
   final Future<WorkspaceRepository> Function() loadWorkspaces;
   final Future<SkillRepository> Function() loadSkills;
   final Future<McpServerRepository> Function() loadMcpServers;
@@ -274,41 +280,108 @@ class ChatToolRuntimeFactory {
   bool get _includeExtensionManagement =>
       builtIns.byName('system_info') != null;
 
-  List<Tool> _agentTools({
+  Future<List<Tool>> _agentTools({
     required String? assistantId,
     required MemoryScope scope,
     required String inputMessageId,
+    String? conversationId,
+    String? projectId,
+    EffectiveContextPolicy? effectivePolicy,
     bool generativeUiEnabled = true,
     RequestMcpSecrets? requestMcpSecrets,
     void Function()? onExtensionsMutated,
-  }) => [
-    ReadHistoryTool(conversations, calls),
-    if (generativeUiEnabled) const ReadUiSpecTool(),
-    if (_includeExtensionManagement) ...[
-      ManageSkillTool(
-        loadRepository: loadSkills,
-        assistants: assistants,
-        assistantId: assistantId,
-        onMutated: onExtensionsMutated,
-      ),
-      ManageMcpTool(
-        loadService: _loadMcpService,
-        assistantId: assistantId,
-        requestSecrets: requestMcpSecrets,
-        onMutated: onExtensionsMutated,
-      ),
-    ],
-    if (scope != MemoryScope.disabled)
-      for (final write in [false, true])
+  }) async {
+    final memoryAuth = MemoryToolAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: conversationId,
+      assistantId: assistantId,
+      projectId: projectId,
+      scope: scope,
+      effectivePolicy: effectivePolicy,
+    );
+    final canReadMemory = effectivePolicy != null
+        ? (!effectivePolicy.isTemporarySession &&
+              effectivePolicy.personalizationEnabled &&
+              effectivePolicy.canReadMemory)
+        : scope != MemoryScope.disabled;
+    final canWriteMemory = effectivePolicy != null
+        ? (!effectivePolicy.isTemporarySession &&
+              effectivePolicy.personalizationEnabled &&
+              effectivePolicy.canWriteMemory)
+        : scope != MemoryScope.disabled;
+    final canCrossSearch =
+        effectivePolicy != null &&
+        !effectivePolicy.isTemporarySession &&
+        effectivePolicy.personalizationEnabled &&
+        effectivePolicy.crossConversationSearchEnabled &&
+        await hasOtherRecallableConversation(
+          memories.db,
+          excludeConversationId: conversationId,
+        );
+    return [
+      ReadHistoryTool(conversations, calls, auth: memoryAuth, db: memories.db),
+      if (generativeUiEnabled) const ReadUiSpecTool(),
+      if (canCrossSearch) ...[
+        SearchHistoryTool(db: memories.db, auth: memoryAuth),
+        ReadConversationTool(
+          db: memories.db,
+          conversations: conversations,
+          auth: memoryAuth,
+        ),
+      ],
+      if (_includeExtensionManagement) ...[
+        ManageSkillTool(
+          loadRepository: loadSkills,
+          assistants: assistants,
+          assistantId: assistantId,
+          onMutated: onExtensionsMutated,
+        ),
+        ManageMcpTool(
+          loadService: _loadMcpService,
+          assistantId: assistantId,
+          requestSecrets: requestMcpSecrets,
+          onMutated: onExtensionsMutated,
+        ),
+      ],
+      if (canReadMemory)
         MemoryTool(
           repository: memories,
           assistants: assistants,
+          personalization: personalization,
+          conversations: conversations,
+          conversationId: conversationId,
           assistantId: assistantId,
+          projectId: projectId,
           scope: scope,
+          effectivePolicy: effectivePolicy,
           sourceMessageId: inputMessageId,
-          write: write,
+          write: false,
         ),
-  ];
+      if (canWriteMemory) ...[
+        MemoryTool(
+          repository: memories,
+          assistants: assistants,
+          personalization: personalization,
+          conversations: conversations,
+          conversationId: conversationId,
+          assistantId: assistantId,
+          projectId: projectId,
+          scope: scope,
+          effectivePolicy: effectivePolicy,
+          sourceMessageId: inputMessageId,
+          write: true,
+        ),
+        UpdateMemoryTool(
+          repository: memories,
+          auth: memoryAuth,
+          sourceMessageId: inputMessageId,
+        ),
+        DeleteMemoryTool(repository: memories, auth: memoryAuth),
+      ],
+    ];
+  }
 
   ReadSkillTool? _skillTool(
     List<SkillSnapshot> snapshots,
@@ -425,6 +498,9 @@ class ChatToolRuntimeFactory {
     required List<SkillSnapshot> skillSnapshots,
     required WorkspaceSnapshot? workspace,
     required List<CommandChannelSnapshot> channels,
+    String? conversationId,
+    String? projectId,
+    EffectiveContextPolicy? effectivePolicy,
     bool generativeUiEnabled = true,
   }) async {
     final webSettings = supportsTools ? web?.read() : null;
@@ -502,10 +578,13 @@ class ChatToolRuntimeFactory {
         : _dedupDirectMcpSnapshots(activeMcpEntries);
     final baseCatalogTools = <Tool>[
       if (supportsTools)
-        ..._agentTools(
+        ...await _agentTools(
           assistantId: assistantId,
           scope: memoryScope,
           inputMessageId: inputMessageId,
+          conversationId: conversationId,
+          projectId: projectId,
+          effectivePolicy: effectivePolicy,
           generativeUiEnabled: generativeUiEnabled,
         ),
       if (supportsTools) ..._channelTools(channels, workspace: workspace),
@@ -685,7 +764,21 @@ class ChatToolRuntimeFactory {
           !settings.readCommandChannels().enabled(tool.channel)) {
         return ToolPolicy.deny;
       }
-      if (tool is MemoryTool && await tool.currentPolicy() == ToolPolicy.deny) {
+      if (tool is MemoryTool) {
+        return tool.currentPolicy();
+      }
+      if (tool is UpdateMemoryTool) {
+        return tool.currentPolicy();
+      }
+      if (tool is DeleteMemoryTool) {
+        return tool.currentPolicy();
+      }
+      if (tool is SearchHistoryTool &&
+          await tool.currentPolicy() == ToolPolicy.deny) {
+        return ToolPolicy.deny;
+      }
+      if (tool is ReadConversationTool &&
+          await tool.currentPolicy() == ToolPolicy.deny) {
         return ToolPolicy.deny;
       }
       if (tool.source.kind != ToolSourceKind.mcp) {
@@ -729,10 +822,13 @@ class ChatToolRuntimeFactory {
 
     final baseTools = <Tool>[
       if (config.supportsTools)
-        ..._agentTools(
+        ...await _agentTools(
           assistantId: run.assistantId,
           scope: config.memoryScope,
           inputMessageId: run.inputMessageId,
+          conversationId: run.conversationId,
+          projectId: config.projectId,
+          effectivePolicy: config.effectiveContextPolicy,
           generativeUiEnabled: config.generativeUiEnabled,
           requestMcpSecrets: requestMcpSecrets,
           onExtensionsMutated: markDirty,

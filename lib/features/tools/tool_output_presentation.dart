@@ -7,6 +7,7 @@ import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
+import 'tool_memory_history_panel.dart';
 import 'tool_ui_spec_panel.dart';
 
 /// 只解释已知内置工具的结果封装；原始记录与模型回填内容保持不变。
@@ -111,7 +112,14 @@ String presentToolOutput(ToolCallRecord record, String result) {
         if (decoded['message'] case final String msg when msg.isNotEmpty) {
           return msg;
         }
-      case 'read_memory' || 'write_memory':
+      case 'read_memory' ||
+          'write_memory' ||
+          'update_memory' ||
+          'delete_memory' ||
+          'search_history' ||
+          'read_conversation':
+        final formatted = presentMemoryHistoryToolOutput(record, decoded);
+        if (formatted != null) return formatted;
         if (decoded['error'] case final String error when error.isNotEmpty) {
           return error;
         }
