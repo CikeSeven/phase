@@ -609,10 +609,24 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
             : Row(
                 children: [
                   moreButton,
-                  speedIndicator,
-                  // 模式与圆环之间不再加间隔：模式按钮收窄的尾内边距 + 圆环触区留白
-                  // 恰与圆环到发送按钮的可见间距（14 + s）相等。
-                  Expanded(child: mode),
+                  if (needsConfiguration)
+                    Expanded(child: mode)
+                  else ...[
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: AlignmentDirectional.centerStart,
+                          child: speedIndicator,
+                        ),
+                      ),
+                    ),
+                    // 模式与圆环之间不再加间隔：模式按钮收窄的尾内边距 + 圆环触区留白
+                    // 恰与圆环到发送按钮的可见间距（14 + s）相等。
+                    tasksChip,
+                    PermissionModeMenu(submitting: _accepting),
+                  ],
                   usage,
                   const SizedBox(width: AppSpacing.s),
                   send,

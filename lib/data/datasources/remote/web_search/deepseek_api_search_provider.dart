@@ -64,7 +64,7 @@ class DeepseekApiSearchProvider implements WebSearchProvider {
         'query': query,
         'count': maxResults.clamp(1, 50),
         'need_content': false,
-        if (bounded != null) 'ori_question': bounded,
+        'ori_question': ?bounded,
       },
     );
     final results = resultObjects(json['results']);

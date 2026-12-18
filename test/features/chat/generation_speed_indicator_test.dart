@@ -361,6 +361,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('75.0 tok/s'), findsOneWidget);
+
+      // 360dp 单行下宽数字速度读数按可用空档自适应，不挤压权限模式按钮导致溢出
+      h.chatController.setTestState(
+        h.chatController.state.copyWith(
+          generationSpeed: const GenerationSpeedSnapshot(
+            tokensPerSecond: 1234.0,
+            isStreaming: true,
+            tokenSource: OutputTokenSource.estimated,
+            durationBasis: GenerationDurationBasis.decode,
+            outputTokens: 1234,
+            firstTokenLatencyMs: 120,
+            decodeDurationMs: 1000,
+            effectiveDurationMs: 1000,
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        _wrapApp(h.container, const ChatInputBar(), width: 360, textScale: 1.0),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('1234.0 tok/s'), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat-agent-mode')), findsOneWidget);
     });
 
     testWidgets('关闭显示开关时退场起手即动（前约 20% 时长收缩超 40%），中途反向连续不跳变', (tester) async {
