@@ -112,6 +112,25 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
     }
   }
 
+  Future<void> _toggleWritingBlock(Assistant assistant, bool enabled) async {
+    if (_saving || assistant.writingBlockEnabled == enabled) return;
+    setState(() => _saving = true);
+    try {
+      final repo = await ref.read(assistantRepositoryProvider.future);
+      await repo.save(assistant.copyWith(writingBlockEnabled: enabled));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          buildAppSnackBar(
+            content: Text(error is Failure ? error.userMessage : '更新设置失败'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   void _openManagement(BuildContext context) {
     final route = _tab == _ExtensionsTab.skills
         ? '/settings/extensions/skills'
@@ -171,6 +190,25 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
                       : () => _toggleGenerativeUi(
                           assistant,
                           !assistant.generativeUiEnabled,
+                        ),
+                ),
+                QiaoyueSettingsRow(
+                  icon: QiaoyueIcons.writingBlock,
+                  title: '可编辑文案块',
+                  subtitle: assistant.writingBlockEnabled ? '已开启' : '已关闭',
+                  showChevron: false,
+                  trailing: AppElasticSwitch(
+                    key: const ValueKey('extensions-writing-block-switch'),
+                    value: assistant.writingBlockEnabled,
+                    onChanged: _saving
+                        ? null
+                        : (enabled) => _toggleWritingBlock(assistant, enabled),
+                  ),
+                  onTap: _saving
+                      ? null
+                      : () => _toggleWritingBlock(
+                          assistant,
+                          !assistant.writingBlockEnabled,
                         ),
                 ),
               ],

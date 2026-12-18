@@ -354,7 +354,7 @@ abstract final class PromptAssembler {
     final (
       String text,
       PromptModuleSource source,
-      String? detail,
+      String detail,
     ) = switch (slot.mode) {
       BehaviorTemplateMode.inherit => (
         builtin,

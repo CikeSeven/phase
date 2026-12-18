@@ -12,6 +12,7 @@ import '../../data/datasources/local/settings_storage.dart';
 import '../../data/models/agent_run.dart';
 import '../../data/models/assistant.dart';
 import '../../data/models/attachment.dart';
+import '../../data/models/behavior_template_config.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/memory_entry.dart';
 import '../../data/models/message_part.dart';
@@ -440,6 +441,8 @@ class ChatController extends _$ChatController {
     MemoryScope memoryScope = MemoryScope.disabled,
     AssistantContextPolicy? contextPolicy,
     bool generativeUiEnabled = true,
+    AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
+    bool writingBlockEnabled = true,
   }) {
     return _guardAssistant('创建助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -461,6 +464,11 @@ class ChatController extends _$ChatController {
         memoryScope: memoryScope,
         contextPolicy: contextPolicy,
         generativeUiEnabled: generativeUiEnabled,
+        behaviorTemplateConfig:
+            behaviorTemplateConfig?.hasAnyCustomization == true
+            ? behaviorTemplateConfig
+            : null,
+        writingBlockEnabled: writingBlockEnabled,
         createdAt: DateTime.now(),
       );
       await repository.save(assistant);
@@ -490,6 +498,9 @@ class ChatController extends _$ChatController {
     AssistantContextPolicy? contextPolicy,
     bool clearContextPolicy = false,
     bool? generativeUiEnabled,
+    AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
+    bool clearBehaviorTemplateConfig = false,
+    bool? writingBlockEnabled,
   }) {
     return _guardAssistant('保存助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -498,6 +509,10 @@ class ChatController extends _$ChatController {
         throw const UnknownFailure('助手已不存在');
       }
       final normalizedStyle = styleOverride?.trim();
+      final normalizedTemplates =
+          behaviorTemplateConfig?.hasAnyCustomization == true
+          ? behaviorTemplateConfig
+          : null;
       final updated = existing.copyWith(
         name: name.trim(),
         avatar: avatar?.trim().isEmpty == true ? null : avatar?.trim(),
@@ -520,6 +535,12 @@ class ChatController extends _$ChatController {
         contextPolicy: contextPolicy,
         clearContextPolicy: clearContextPolicy,
         generativeUiEnabled: generativeUiEnabled,
+        behaviorTemplateConfig: normalizedTemplates,
+        clearBehaviorTemplateConfig:
+            clearBehaviorTemplateConfig ||
+            (behaviorTemplateConfig != null &&
+                !behaviorTemplateConfig.hasAnyCustomization),
+        writingBlockEnabled: writingBlockEnabled,
       );
       await repository.save(updated);
       ref.invalidate(modelSelectionProvider);
