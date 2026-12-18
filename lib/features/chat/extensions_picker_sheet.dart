@@ -93,6 +93,25 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
     }
   }
 
+  Future<void> _toggleGenerativeUi(Assistant assistant, bool enabled) async {
+    if (_saving || assistant.generativeUiEnabled == enabled) return;
+    setState(() => _saving = true);
+    try {
+      final repo = await ref.read(assistantRepositoryProvider.future);
+      await repo.save(assistant.copyWith(generativeUiEnabled: enabled));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          buildAppSnackBar(
+            content: Text(error is Failure ? error.userMessage : '更新设置失败'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   void _openManagement(BuildContext context) {
     final route = _tab == _ExtensionsTab.skills
         ? '/settings/extensions/skills'
@@ -132,6 +151,32 @@ class _ExtensionsPickerSheetState extends ConsumerState<ExtensionsPickerSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (assistant != null) ...[
+            QiaoyueGroupedCard(
+              children: [
+                QiaoyueSettingsRow(
+                  icon: QiaoyueIcons.widget,
+                  title: '生成式 UI',
+                  subtitle: assistant.generativeUiEnabled ? '已开启' : '已关闭',
+                  showChevron: false,
+                  trailing: AppElasticSwitch(
+                    key: const ValueKey('extensions-generative-ui-switch'),
+                    value: assistant.generativeUiEnabled,
+                    onChanged: _saving
+                        ? null
+                        : (enabled) => _toggleGenerativeUi(assistant, enabled),
+                  ),
+                  onTap: _saving
+                      ? null
+                      : () => _toggleGenerativeUi(
+                          assistant,
+                          !assistant.generativeUiEnabled,
+                        ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.m),
+          ],
           QiaoyueSegmentedControl<_ExtensionsTab>(
             value: _tab,
             options: [

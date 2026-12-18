@@ -15,6 +15,7 @@ import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_source.dart';
 import '../tools/ask_question_tool.dart';
 import '../tools/tool_presentation.dart';
+import '../tools/tool_ui_spec_panel.dart';
 import 'live_thinking_window.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'streaming_tool_call.dart';
@@ -86,6 +87,7 @@ enum InspectKind {
   memory,
   history,
   skill,
+  uiSpec,
   mcpSearch,
   mcpResource,
   mcpPrompt,
@@ -1875,6 +1877,7 @@ InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
   'search_history' ||
   'read_conversation' => InspectKind.history,
   'read_skill' => InspectKind.skill,
+  'read_ui_spec' => InspectKind.uiSpec,
   'mcp_search' => InspectKind.mcpSearch,
   'mcp_resource' => InspectKind.mcpResource,
   'mcp_prompt' => InspectKind.mcpPrompt,
@@ -1897,6 +1900,7 @@ String _inspectTarget(
     'grep' || 'find' => (args['pattern'] as String?) ?? '',
     'read_memory' || 'search_history' => (args['query'] as String?) ?? '',
     'read_skill' => ((args['name'] ?? args['skillId']) as String?) ?? '',
+    'read_ui_spec' => uiSpecTopicLabel(args['topic'] as String?),
     'mcp_search' => ((args['query'] ?? args['server']) as String?) ?? '',
     'mcp_resource' => ((args['uri'] ?? args['server']) as String?) ?? '',
     'mcp_prompt' => ((args['name'] ?? args['server']) as String?) ?? '',
@@ -1944,6 +1948,7 @@ String _inspectLabel(
       _ => '读取历史详情',
     },
     InspectKind.skill => target.isEmpty ? '读取 Skill' : '读取 Skill $target',
+    InspectKind.uiSpec => target.isEmpty ? '读取界面规范' : '读取$target规范',
     InspectKind.mcpSearch => target.isEmpty ? '搜索 MCP 工具' : '搜索 MCP「$target」',
     InspectKind.mcpResource => target.isEmpty ? '查看 MCP 资源' : '读取资源 $target',
     InspectKind.mcpPrompt => target.isEmpty ? '查看 MCP 提示词' : '获取提示词 $target',
@@ -2076,6 +2081,8 @@ String? _computeInspectMetric(ToolCallRecord record) {
         // 忽略
       }
       return null;
+    case 'read_ui_spec':
+      return uiSpecToolRightSummary(record);
     case 'mcp_search':
       try {
         final decoded = jsonDecode(raw);
@@ -2160,6 +2167,9 @@ String buildClusterSummary(List<InspectClusterItem> items) {
   }
   if (source.any((it) => it.kind == InspectKind.skill)) {
     parts.add('读取 Skill');
+  }
+  if (source.any((it) => it.kind == InspectKind.uiSpec)) {
+    parts.add('读取界面规范');
   }
   if (source.any((it) => it.kind == InspectKind.mcpSearch)) {
     parts.add('搜索 MCP');

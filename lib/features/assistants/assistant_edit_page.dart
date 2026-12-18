@@ -10,6 +10,7 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
+import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
@@ -63,6 +64,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
   MemoryScope _initialMemoryScope = MemoryScope.disabled;
   AssistantContextPolicy _initialContextPolicy =
       AssistantContextPolicy.fromLegacyScope(MemoryScope.disabled);
+  bool _initialGenerativeUiEnabled = true;
 
   ModelSelection? _defaultModel;
   Set<String> _mcpServerIds = {};
@@ -70,6 +72,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
   MemoryScope _memoryScope = MemoryScope.disabled;
   AssistantContextPolicy _contextPolicy =
       AssistantContextPolicy.fromLegacyScope(MemoryScope.disabled);
+  bool _generativeUiEnabled = true;
   bool _clearDefaultModel = false;
   bool _loading = true;
   bool _saving = false;
@@ -92,6 +95,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
     if (!setEquals(_skillIds, _initialSkillIds)) count++;
     if (_memoryScope != _initialMemoryScope) count++;
     if (_contextPolicy != _initialContextPolicy) count++;
+    if (_generativeUiEnabled != _initialGenerativeUiEnabled) count++;
     return count;
   }
 
@@ -150,6 +154,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         _initialSkillIds = {...assistant.skillIds};
         _initialMemoryScope = assistant.memoryScope;
         _initialContextPolicy = assistant.resolvedContextPolicy;
+        _initialGenerativeUiEnabled = assistant.generativeUiEnabled;
 
         _nameController.text = _initialName;
         _avatarController.text = _initialAvatar;
@@ -163,6 +168,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         _skillIds = {..._initialSkillIds};
         _memoryScope = _initialMemoryScope;
         _contextPolicy = _initialContextPolicy;
+        _generativeUiEnabled = _initialGenerativeUiEnabled;
         _clearDefaultModel = false;
         _loading = false;
       });
@@ -189,6 +195,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       _skillIds = {..._initialSkillIds};
       _memoryScope = _initialMemoryScope;
       _contextPolicy = _initialContextPolicy;
+      _generativeUiEnabled = _initialGenerativeUiEnabled;
       _clearDefaultModel = false;
     });
   }
@@ -254,6 +261,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
           skillIds: _skillIds,
           memoryScope: _memoryScope,
           contextPolicy: _contextPolicy,
+          generativeUiEnabled: _generativeUiEnabled,
         );
       } else {
         await controller.updateAssistant(
@@ -273,6 +281,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
           skillIds: _skillIds,
           memoryScope: _memoryScope,
           contextPolicy: _contextPolicy,
+          generativeUiEnabled: _generativeUiEnabled,
         );
       }
       if (!mounted) return;
@@ -645,6 +654,29 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                               ],
                             ),
                             onTap: _saving ? null : _pickDefaultModel,
+                          ),
+                          QiaoyueSettingsRow(
+                            icon: QiaoyueIcons.widget,
+                            title: '生成式 UI',
+                            subtitle: _generativeUiEnabled ? '已开启' : '已关闭',
+                            showChevron: false,
+                            trailing: AppElasticSwitch(
+                              key: const ValueKey(
+                                'assistant-generative-ui-switch',
+                              ),
+                              value: _generativeUiEnabled,
+                              onChanged: _saving
+                                  ? null
+                                  : (v) => setState(
+                                      () => _generativeUiEnabled = v,
+                                    ),
+                            ),
+                            onTap: _saving
+                                ? null
+                                : () => setState(
+                                    () => _generativeUiEnabled =
+                                        !_generativeUiEnabled,
+                                  ),
                           ),
                         ],
                       ),

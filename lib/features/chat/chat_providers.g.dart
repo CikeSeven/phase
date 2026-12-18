@@ -544,7 +544,7 @@ final class ChatContextCoordinatorProvider
 }
 
 String _$chatContextCoordinatorHash() =>
-    r'f3a439f007af1e456cb212673653ec18de85806a';
+    r'f375e4ede28f21851cb378600468fbc078d016c5';
 
 @ProviderFor(modelTurnRunnerFactory)
 final modelTurnRunnerFactoryProvider = ModelTurnRunnerFactoryProvider._();

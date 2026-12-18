@@ -1003,6 +1003,27 @@ class ConversationRepository {
                 .into(_db.attachments)
                 .insert(attachmentCompanion(attachment));
           }
+
+          final uiStates = await (_db.select(
+            _db.generatedUiStates,
+          )..where((t) => t.conversationId.equals(id))).get();
+          for (final row in uiStates) {
+            final newMessageId = idMap[row.messageId];
+            if (newMessageId == null) continue;
+            await _db
+                .into(_db.generatedUiStates)
+                .insert(
+                  row
+                      .toCompanion(false)
+                      .copyWith(
+                        id: Value(generateId()),
+                        conversationId: Value(copy.id),
+                        messageId: Value(newMessageId),
+                        // 副本/分叉隔离交互状态，不重放或继承未终结的工具动作。
+                        actionStatesJson: const Value('{}'),
+                      ),
+                );
+          }
         });
       } catch (error, stack) {
         if (projectId != null) Error.throwWithStackTrace(error, stack);

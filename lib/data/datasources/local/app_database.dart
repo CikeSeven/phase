@@ -107,6 +107,8 @@ class Assistants extends Table {
   /// 助手级精细记忆与上下文策略覆盖（AssistantContextPolicy JSON）；为空时按 memoryScope 兼容解析。
   TextColumn get contextPolicyJson => text().nullable()();
   TextColumn get skillIdsJson => text().withDefault(const Constant('[]'))();
+  BoolColumn get generativeUiEnabled =>
+      boolean().withDefault(const Constant(true))();
   DateTimeColumn get createdAt => dateTime()();
 
   @override
@@ -626,6 +628,32 @@ class SideAskMessages extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// 生成式 UI 的独立交互状态；与不可变消息原文分离持久化，按分支隔离。
+@DataClassName('GeneratedUiStateRow')
+class GeneratedUiStates extends Table {
+  TextColumn get id => text()();
+  TextColumn get conversationId =>
+      text().references(Conversations, #id, onDelete: KeyAction.cascade)();
+  TextColumn get messageId =>
+      text().references(Messages, #id, onDelete: KeyAction.cascade)();
+  TextColumn get branchScopeKey => text().withDefault(const Constant(''))();
+  TextColumn get uiId => text()();
+  TextColumn get blockId => text()();
+  IntColumn get revision => integer().withDefault(const Constant(1))();
+  TextColumn get stateJson => text().withDefault(const Constant('{}'))();
+  BoolColumn get submitted => boolean().withDefault(const Constant(false))();
+  TextColumn get submittedValuesJson => text().nullable()();
+  TextColumn get actionStatesJson => text().withDefault(const Constant('{}'))();
+  TextColumn get dataSnapshotsJson =>
+      text().withDefault(const Constant('{}'))();
+  TextColumn get migratedFromBlockId => text().nullable()();
+  TextColumn get migrationSummaryJson => text().nullable()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 /// 当前初版业务库。
 ///
 /// 数据库从创建时加密；覆盖安装升级保留业务数据，失败回滚。
@@ -659,20 +687,21 @@ class SideAskMessages extends Table {
     CommandTasks,
     SideAskThreads,
     SideAskMessages,
+    GeneratedUiStates,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 生成式 UI 状态表与助手级开关列；24 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列。
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 22 || to != 23) {
+      if (from < 10 || from > 23 || to != 24) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -845,13 +874,36 @@ class AppDatabase extends _$AppDatabase {
             }
           }
           if (from < 23) {
+            final existingTables = {
+              for (final row in await customSelect(
+                "SELECT name FROM sqlite_master WHERE type = 'table'",
+              ).get())
+                row.read<String>('name'),
+            };
+            if (!existingTables.contains('generated_ui_states')) {
+              await migrator.createTable(generatedUiStates);
+            }
+            final assistantCols = {
+              for (final row in await customSelect(
+                'PRAGMA table_info("assistants")',
+              ).get())
+                row.read<String>('name'),
+            };
+            if (!assistantCols.contains('generative_ui_enabled')) {
+              await migrator.addColumn(
+                assistants,
+                assistants.generativeUiEnabled,
+              );
+            }
+          }
+          if (from < 24) {
             await upgradePersonalizationSchema(this, migrator);
           }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 23 保数据升级已提交');
+      AppLogger.info('数据库 $from → 24 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );
@@ -860,6 +912,14 @@ class AppDatabase extends _$AppDatabase {
   Future<void> _prepareDatabase(OpeningDetails details) async {
     await ensureMessageSearchFtsTables(this);
     await ensureMemorySearchFtsTables(this);
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_generated_ui_states_conv '
+      'ON generated_ui_states (conversation_id, branch_scope_key, updated_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_generated_ui_states_msg '
+      'ON generated_ui_states (message_id, block_id)',
+    );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_workspaces_ssh_profile '
       'ON workspaces (ssh_profile_id)',

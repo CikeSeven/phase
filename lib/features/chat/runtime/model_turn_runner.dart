@@ -33,6 +33,7 @@ import '../../../providers/tool_result_images.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/task_activity.dart';
+import '../../generative_ui/engine/ui_parser.dart';
 import '../../tools/agent_loop.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_presentation.dart';
@@ -440,9 +441,14 @@ class ModelTurnRunner {
 
       if (_stoppedManually || isCancelled) {
         // 停止保留已收内容与未完成工具提示；未执行的调用不落入 tool_calls 表也不调度。
-        final cancelledParts = _incompletePartsFromLive(
-          _liveParts,
-          IncompleteToolCallReason.cancelled,
+        final cancelledParts = _expandUiParts(
+          _incompletePartsFromLive(
+            _liveParts,
+            IncompleteToolCallReason.cancelled,
+          ),
+          messageId: assistantMessage.id,
+          isStreaming: false,
+          incompleteStatus: GeneratedUiStatus.cancelled,
         );
         _turnParts = cancelledParts;
         await _settleAttempt(ModelRequestStatus.cancelled, () async {
@@ -463,9 +469,14 @@ class ModelTurnRunner {
 
       if (_steerInterrupted) {
         // 软打断引导：已有可见输出保留为 cancelled；尚未吐出任何内容则移除空占位并回退分支指针。
-        final cancelledParts = _incompletePartsFromLive(
-          _liveParts,
-          IncompleteToolCallReason.cancelled,
+        final cancelledParts = _expandUiParts(
+          _incompletePartsFromLive(
+            _liveParts,
+            IncompleteToolCallReason.cancelled,
+          ),
+          messageId: assistantMessage.id,
+          isStreaming: false,
+          incompleteStatus: GeneratedUiStatus.cancelled,
         );
         final hasVisible = cancelledParts.any(
           (part) => switch (part) {
@@ -475,7 +486,9 @@ class ModelTurnRunner {
             DocumentPart() ||
             ToolCallPart() ||
             ToolResultPart() ||
-            IncompleteToolCallPart() => true,
+            IncompleteToolCallPart() ||
+            GeneratedUiPart() ||
+            UiEventPart() => true,
             ProviderPart() || RuntimeContextPart() => false,
           },
         );
@@ -517,9 +530,14 @@ class ModelTurnRunner {
 
       if (failure != null) {
         // 流内错误与连接错误都保留已收内容与未完成工具提示，按失败收口。
-        final interruptedParts = _incompletePartsFromLive(
-          _liveParts,
-          IncompleteToolCallReason.interrupted,
+        final interruptedParts = _expandUiParts(
+          _incompletePartsFromLive(
+            _liveParts,
+            IncompleteToolCallReason.interrupted,
+          ),
+          messageId: assistantMessage.id,
+          isStreaming: false,
+          incompleteStatus: GeneratedUiStatus.incomplete,
         );
         _turnFailure = switch (failure.category) {
           ProviderErrorCategory.contextLimit => RunFinishReason.contextLimit,
@@ -580,17 +598,22 @@ class ModelTurnRunner {
           ),
       ];
       var callIndex = 0;
-      _turnParts = [
-        for (final part in _liveParts)
-          if (part.kind == PartKind.toolCall)
-            ToolCallPart(
-              toolCallId: records[callIndex++].id,
-              providerData: part.providerData,
-            )
-          else if (part.kind != PartKind.provider &&
-              (part.buffer.isNotEmpty || part.providerData != null))
-            part.toPart(),
-      ];
+      _turnParts = _expandUiParts(
+        [
+          for (final part in _liveParts)
+            if (part.kind == PartKind.toolCall)
+              ToolCallPart(
+                toolCallId: records[callIndex++].id,
+                providerData: part.providerData,
+              )
+            else if (part.kind != PartKind.provider &&
+                (part.buffer.isNotEmpty || part.providerData != null))
+              part.toPart(),
+        ],
+        messageId: assistantMessage.id,
+        isStreaming: false,
+        incompleteStatus: GeneratedUiStatus.incomplete,
+      );
       await _settleAttempt(ModelRequestStatus.completed, () async {
         await repository.completeToolTurn(
           messageId: assistantMessage.id,
@@ -1304,7 +1327,12 @@ class ModelTurnRunner {
     if (_liveParts.isEmpty) return;
     final streamingTools = _streamingToolCallsFromLive(_liveParts);
     if (_publishedPartsRevision != _displayPartsRevision) {
-      _cachedDisplayParts = _displayPartsFromLive(_liveParts);
+      final rawDisplay = _displayPartsFromLive(_liveParts);
+      _cachedDisplayParts = _expandUiParts(
+        rawDisplay,
+        messageId: _streamingMessageId ?? _run.id,
+        isStreaming: true,
+      );
       _publishedPartsRevision = _displayPartsRevision;
     }
     _observe(
@@ -1443,7 +1471,11 @@ class ModelTurnRunner {
     _flushTimer = null;
     final messageId = _streamingMessageId;
     if (messageId == null) return;
-    final parts = _persistablePartsFromLive(_liveParts);
+    final parts = _expandUiParts(
+      _persistablePartsFromLive(_liveParts),
+      messageId: messageId,
+      isStreaming: true,
+    );
     final thinkingDuration = _currentThinkingDurationMs;
     final requestId = _requestId;
     final usage = _turnUsage;
@@ -1472,6 +1504,46 @@ class ModelTurnRunner {
         _completeRequest();
       }
     });
+  }
+
+  List<MessagePart> _expandUiParts(
+    List<MessagePart> parts, {
+    required String messageId,
+    required bool isStreaming,
+    GeneratedUiStatus? incompleteStatus,
+  }) {
+    if (!_run.configuration.generativeUiEnabled) return parts;
+    final hasCandidate = parts.any(
+      (p) => p is TextPart && p.text.contains('<'),
+    );
+    if (!hasCandidate) return parts;
+    final expanded = <MessagePart>[];
+    for (var i = 0; i < parts.length; i++) {
+      final part = parts[i];
+      if (part is! TextPart || !part.text.contains('<')) {
+        expanded.add(part);
+        continue;
+      }
+      final split = UiParser.splitContentParts(
+        part.text,
+        basePartId: '${messageId}_${part.partId ?? i}',
+        isStreaming: isStreaming,
+        incompleteStatus: incompleteStatus,
+      );
+      if (split.length == 1 && split.first is TextPart) {
+        final only = split.first as TextPart;
+        expanded.add(
+          TextPart(
+            text: only.text,
+            partId: part.partId,
+            providerData: part.providerData,
+          ),
+        );
+      } else {
+        expanded.addAll(split);
+      }
+    }
+    return expanded;
   }
 }
 

@@ -12,6 +12,7 @@ import '../../../data/models/tool_policy.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../providers/tool_result_images.dart';
+import '../../generative_ui/engine/ui_history_projector.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_result_projection.dart';
 import 'read_history_tool.dart';
@@ -97,6 +98,24 @@ class HistoryResolver {
       }
     }
 
+    // 仅近期 2 条含生成式 UI 的助手消息保留完整源码（便于跨轮次修改），更早历史投影为精简 JSON + sourceRef。
+    final uiAssistantIds = [
+      for (final message in messages)
+        if (message.role == ChatRole.assistant &&
+            message.parts.any((p) => p is GeneratedUiPart))
+          message.id,
+    ];
+    final fullSourceUiMessageIds =
+        uiAssistantIds.length <=
+            UiHistoryProjector.defaultFullSourceTailAssistants
+        ? uiAssistantIds.toSet()
+        : uiAssistantIds
+              .sublist(
+                uiAssistantIds.length -
+                    UiHistoryProjector.defaultFullSourceTailAssistants,
+              )
+              .toSet();
+
     final resolved = <ResolvedMessage>[];
     for (final message in messages) {
       // 被中断（停止生成）或出错收场的那一轮：已经产出的正文、已经执行的调用与
@@ -164,6 +183,17 @@ class HistoryResolver {
             // 结果由所在消息自己回填（协议要求它与调用分属不同角色）。
             final result = results[toolCallId];
             if (result != null) parts.add(result);
+          case GeneratedUiPart():
+            if (message.role == ChatRole.tool) break;
+            final projected = UiHistoryProjector.projectPart(
+              part,
+              keepFullSource: fullSourceUiMessageIds.contains(message.id),
+            );
+            if (projected.isNotEmpty) parts.add(ResolvedText(projected));
+          case UiEventPart():
+            if (message.role == ChatRole.tool) break;
+            final projected = UiHistoryProjector.projectUserEvent(part);
+            if (projected.isNotEmpty) parts.add(ResolvedText(projected));
           case IncompleteToolCallPart():
           case ProviderPart():
             // 未完成流式调用与协议块均不进入请求。

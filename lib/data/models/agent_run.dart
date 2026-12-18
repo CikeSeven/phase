@@ -108,6 +108,7 @@ class RunConfiguration {
     this.supportsReasoning = false,
     this.supportsImages = true,
     this.supportsTools = true,
+    this.generativeUiEnabled = true,
     this.compatOverrides,
     this.executionScope = const ExecutionScope(),
     this.webSearch,
@@ -152,6 +153,7 @@ class RunConfiguration {
   final bool supportsReasoning;
   final bool supportsImages;
   final bool supportsTools;
+  final bool generativeUiEnabled;
   final OpenAiCompat? compatOverrides;
   final ExecutionScope executionScope;
 
@@ -166,6 +168,7 @@ class RunConfiguration {
     List<McpServerProfile>? mcpServers,
     List<SkillSnapshot>? skills,
     EffectiveContextPolicy? effectiveContextPolicy,
+    bool? generativeUiEnabled,
   }) => RunConfiguration(
     connection: connection,
     modelSelection: modelSelection,
@@ -190,6 +193,7 @@ class RunConfiguration {
     supportsReasoning: supportsReasoning,
     supportsImages: supportsImages,
     supportsTools: supportsTools,
+    generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
     compatOverrides: compatOverrides,
     executionScope: executionScope,
     webSearch: webSearch,
@@ -221,6 +225,7 @@ class RunConfiguration {
     'supportsReasoning': supportsReasoning,
     'supportsImages': supportsImages,
     'supportsTools': supportsTools,
+    'generativeUiEnabled': generativeUiEnabled,
     'compatOverrides': compatOverrides?.toJson(),
     'executionScope': executionScope.toJson(),
     if (webSearch != null) 'webSearch': webSearch!.toJson(),
@@ -273,6 +278,7 @@ class RunConfiguration {
     supportsReasoning: json['supportsReasoning'] as bool? ?? false,
     supportsImages: json['supportsImages'] as bool? ?? true,
     supportsTools: json['supportsTools'] as bool? ?? true,
+    generativeUiEnabled: json['generativeUiEnabled'] as bool? ?? true,
     compatOverrides: json['compatOverrides'] == null
         ? null
         : OpenAiCompat.fromJson(

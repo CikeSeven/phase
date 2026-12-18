@@ -5,6 +5,7 @@ import '../../../data/models/tool_source.dart';
 import '../browser/browser_tool.dart';
 import '../chat/context/cross_conversation_tools.dart';
 import '../chat/context/read_history_tool.dart';
+import '../generative_ui/engine/ui_prompt_spec.dart';
 import '../commands/android_shell_tool.dart';
 import '../execution/platform_tools.dart';
 import '../execution/shizuku_display_tool.dart';
@@ -108,6 +109,7 @@ ToolPermissionRequest permissionRequestFor(
     ReadHistoryTool() ||
     SearchHistoryTool() ||
     ReadConversationTool() ||
+    ReadUiSpecTool() ||
     DelegateTaskTool() => ToolEffect.informationRead,
     MemoryTool(:final write) =>
       write ? ToolEffect.stateWrite : ToolEffect.informationRead,

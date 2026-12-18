@@ -72,6 +72,7 @@ const _otherTools = [
   'system_info',
   'delegate_task',
   'read_skill',
+  'read_ui_spec',
   'manage_skill',
   'manage_mcp',
   'mcp_search',

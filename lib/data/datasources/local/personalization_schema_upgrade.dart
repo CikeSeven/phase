@@ -3,7 +3,7 @@ import 'package:drift/drift.dart';
 import 'app_database.dart';
 import 'memory_search_fts.dart';
 
-/// Schema 22 → 23 保数据升级：
+/// Schema 23 → 24 保数据升级：
 /// - 扩展 `assistants`（头像、简介、身份、人格、风格覆盖、精细上下文策略）；
 /// - 扩展 `conversations`（临时会话标记、会话级临时上下文收紧策略）；
 /// - 扩展 `projects`（项目描述与项目级上下文指令）；

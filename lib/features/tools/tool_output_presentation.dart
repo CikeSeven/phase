@@ -8,6 +8,7 @@ import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool_memory_history_panel.dart';
+import 'tool_ui_spec_panel.dart';
 
 /// 只解释已知内置工具的结果封装；原始记录与模型回填内容保持不变。
 String presentToolOutput(ToolCallRecord record, String result) {
@@ -169,6 +170,9 @@ String presentToolOutput(ToolCallRecord record, String result) {
           'mcp_resource' ||
           'mcp_prompt':
         final formatted = presentExtensionToolOutput(record, decoded);
+        if (formatted != null) return formatted;
+      case 'read_ui_spec':
+        final formatted = presentUiSpecToolOutput(record, decoded);
         if (formatted != null) return formatted;
       case 'browser':
         final formatted = presentBrowserToolOutput(record, decoded);

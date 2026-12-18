@@ -88,6 +88,7 @@ Assistant assistantFromRow(AssistantRow row) => Assistant(
   memoryScope: MemoryScope.values.byName(row.memoryScope),
   contextPolicy: _decodeAssistantContextPolicy(row.contextPolicyJson),
   skillIds: (jsonDecode(row.skillIdsJson) as List).cast<String>().toSet(),
+  generativeUiEnabled: row.generativeUiEnabled,
   createdAt: row.createdAt,
 );
 
@@ -290,6 +291,7 @@ AssistantsCompanion assistantCompanion(Assistant assistant) =>
             : jsonEncode(assistant.contextPolicy!.toJson()),
       ),
       skillIdsJson: Value(jsonEncode(assistant.skillIds.toList())),
+      generativeUiEnabled: Value(assistant.generativeUiEnabled),
       createdAt: Value(assistant.createdAt),
     );
 

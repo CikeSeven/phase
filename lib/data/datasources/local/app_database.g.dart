@@ -1568,6 +1568,20 @@ class $AssistantsTable extends Assistants
     requiredDuringInsert: false,
     defaultValue: const Constant('[]'),
   );
+  static const VerificationMeta _generativeUiEnabledMeta =
+      const VerificationMeta('generativeUiEnabled');
+  @override
+  late final GeneratedColumn<bool> generativeUiEnabled = GeneratedColumn<bool>(
+    'generative_ui_enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("generative_ui_enabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -1594,6 +1608,7 @@ class $AssistantsTable extends Assistants
     memoryScope,
     contextPolicyJson,
     skillIdsJson,
+    generativeUiEnabled,
     createdAt,
   ];
   @override
@@ -1708,6 +1723,15 @@ class $AssistantsTable extends Assistants
         ),
       );
     }
+    if (data.containsKey('generative_ui_enabled')) {
+      context.handle(
+        _generativeUiEnabledMeta,
+        generativeUiEnabled.isAcceptableOrUnknown(
+          data['generative_ui_enabled']!,
+          _generativeUiEnabledMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -1777,6 +1801,10 @@ class $AssistantsTable extends Assistants
         DriftSqlType.string,
         data['${effectivePrefix}skill_ids_json'],
       )!,
+      generativeUiEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}generative_ui_enabled'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -1810,6 +1838,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
   /// 助手级精细记忆与上下文策略覆盖（AssistantContextPolicy JSON）；为空时按 memoryScope 兼容解析。
   final String? contextPolicyJson;
   final String skillIdsJson;
+  final bool generativeUiEnabled;
   final DateTime createdAt;
   const AssistantRow({
     required this.id,
@@ -1825,6 +1854,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     required this.memoryScope,
     this.contextPolicyJson,
     required this.skillIdsJson,
+    required this.generativeUiEnabled,
     required this.createdAt,
   });
   @override
@@ -1851,6 +1881,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       map['context_policy_json'] = Variable<String>(contextPolicyJson);
     }
     map['skill_ids_json'] = Variable<String>(skillIdsJson);
+    map['generative_ui_enabled'] = Variable<bool>(generativeUiEnabled);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
   }
@@ -1878,6 +1909,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           ? const Value.absent()
           : Value(contextPolicyJson),
       skillIdsJson: Value(skillIdsJson),
+      generativeUiEnabled: Value(generativeUiEnabled),
       createdAt: Value(createdAt),
     );
   }
@@ -1905,6 +1937,9 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
         json['contextPolicyJson'],
       ),
       skillIdsJson: serializer.fromJson<String>(json['skillIdsJson']),
+      generativeUiEnabled: serializer.fromJson<bool>(
+        json['generativeUiEnabled'],
+      ),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -1925,6 +1960,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       'memoryScope': serializer.toJson<String>(memoryScope),
       'contextPolicyJson': serializer.toJson<String?>(contextPolicyJson),
       'skillIdsJson': serializer.toJson<String>(skillIdsJson),
+      'generativeUiEnabled': serializer.toJson<bool>(generativeUiEnabled),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -1943,6 +1979,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     String? memoryScope,
     Value<String?> contextPolicyJson = const Value.absent(),
     String? skillIdsJson,
+    bool? generativeUiEnabled,
     DateTime? createdAt,
   }) => AssistantRow(
     id: id ?? this.id,
@@ -1964,6 +2001,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
         ? contextPolicyJson.value
         : this.contextPolicyJson,
     skillIdsJson: skillIdsJson ?? this.skillIdsJson,
+    generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
     createdAt: createdAt ?? this.createdAt,
   );
   AssistantRow copyWithCompanion(AssistantsCompanion data) {
@@ -1995,6 +2033,9 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       skillIdsJson: data.skillIdsJson.present
           ? data.skillIdsJson.value
           : this.skillIdsJson,
+      generativeUiEnabled: data.generativeUiEnabled.present
+          ? data.generativeUiEnabled.value
+          : this.generativeUiEnabled,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -2015,6 +2056,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           ..write('memoryScope: $memoryScope, ')
           ..write('contextPolicyJson: $contextPolicyJson, ')
           ..write('skillIdsJson: $skillIdsJson, ')
+          ..write('generativeUiEnabled: $generativeUiEnabled, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -2035,6 +2077,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     memoryScope,
     contextPolicyJson,
     skillIdsJson,
+    generativeUiEnabled,
     createdAt,
   );
   @override
@@ -2054,6 +2097,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           other.memoryScope == this.memoryScope &&
           other.contextPolicyJson == this.contextPolicyJson &&
           other.skillIdsJson == this.skillIdsJson &&
+          other.generativeUiEnabled == this.generativeUiEnabled &&
           other.createdAt == this.createdAt);
 }
 
@@ -2071,6 +2115,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
   final Value<String> memoryScope;
   final Value<String?> contextPolicyJson;
   final Value<String> skillIdsJson;
+  final Value<bool> generativeUiEnabled;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const AssistantsCompanion({
@@ -2087,6 +2132,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     this.memoryScope = const Value.absent(),
     this.contextPolicyJson = const Value.absent(),
     this.skillIdsJson = const Value.absent(),
+    this.generativeUiEnabled = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -2104,6 +2150,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     this.memoryScope = const Value.absent(),
     this.contextPolicyJson = const Value.absent(),
     this.skillIdsJson = const Value.absent(),
+    this.generativeUiEnabled = const Value.absent(),
     required DateTime createdAt,
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -2123,6 +2170,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     Expression<String>? memoryScope,
     Expression<String>? contextPolicyJson,
     Expression<String>? skillIdsJson,
+    Expression<bool>? generativeUiEnabled,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
   }) {
@@ -2141,6 +2189,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
       if (memoryScope != null) 'memory_scope': memoryScope,
       if (contextPolicyJson != null) 'context_policy_json': contextPolicyJson,
       if (skillIdsJson != null) 'skill_ids_json': skillIdsJson,
+      if (generativeUiEnabled != null)
+        'generative_ui_enabled': generativeUiEnabled,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -2160,6 +2210,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     Value<String>? memoryScope,
     Value<String?>? contextPolicyJson,
     Value<String>? skillIdsJson,
+    Value<bool>? generativeUiEnabled,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
   }) {
@@ -2177,6 +2228,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
       memoryScope: memoryScope ?? this.memoryScope,
       contextPolicyJson: contextPolicyJson ?? this.contextPolicyJson,
       skillIdsJson: skillIdsJson ?? this.skillIdsJson,
+      generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
     );
@@ -2226,6 +2278,9 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     if (skillIdsJson.present) {
       map['skill_ids_json'] = Variable<String>(skillIdsJson.value);
     }
+    if (generativeUiEnabled.present) {
+      map['generative_ui_enabled'] = Variable<bool>(generativeUiEnabled.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -2251,6 +2306,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
           ..write('memoryScope: $memoryScope, ')
           ..write('contextPolicyJson: $contextPolicyJson, ')
           ..write('skillIdsJson: $skillIdsJson, ')
+          ..write('generativeUiEnabled: $generativeUiEnabled, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -18749,6 +18805,910 @@ class SideAskMessagesCompanion extends UpdateCompanion<SideAskMessageRow> {
   }
 }
 
+class $GeneratedUiStatesTable extends GeneratedUiStates
+    with TableInfo<$GeneratedUiStatesTable, GeneratedUiStateRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $GeneratedUiStatesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES conversations (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES messages (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _branchScopeKeyMeta = const VerificationMeta(
+    'branchScopeKey',
+  );
+  @override
+  late final GeneratedColumn<String> branchScopeKey = GeneratedColumn<String>(
+    'branch_scope_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _uiIdMeta = const VerificationMeta('uiId');
+  @override
+  late final GeneratedColumn<String> uiId = GeneratedColumn<String>(
+    'ui_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _blockIdMeta = const VerificationMeta(
+    'blockId',
+  );
+  @override
+  late final GeneratedColumn<String> blockId = GeneratedColumn<String>(
+    'block_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _revisionMeta = const VerificationMeta(
+    'revision',
+  );
+  @override
+  late final GeneratedColumn<int> revision = GeneratedColumn<int>(
+    'revision',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _stateJsonMeta = const VerificationMeta(
+    'stateJson',
+  );
+  @override
+  late final GeneratedColumn<String> stateJson = GeneratedColumn<String>(
+    'state_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _submittedMeta = const VerificationMeta(
+    'submitted',
+  );
+  @override
+  late final GeneratedColumn<bool> submitted = GeneratedColumn<bool>(
+    'submitted',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("submitted" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _submittedValuesJsonMeta =
+      const VerificationMeta('submittedValuesJson');
+  @override
+  late final GeneratedColumn<String> submittedValuesJson =
+      GeneratedColumn<String>(
+        'submitted_values_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _actionStatesJsonMeta = const VerificationMeta(
+    'actionStatesJson',
+  );
+  @override
+  late final GeneratedColumn<String> actionStatesJson = GeneratedColumn<String>(
+    'action_states_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _dataSnapshotsJsonMeta = const VerificationMeta(
+    'dataSnapshotsJson',
+  );
+  @override
+  late final GeneratedColumn<String> dataSnapshotsJson =
+      GeneratedColumn<String>(
+        'data_snapshots_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('{}'),
+      );
+  static const VerificationMeta _migratedFromBlockIdMeta =
+      const VerificationMeta('migratedFromBlockId');
+  @override
+  late final GeneratedColumn<String> migratedFromBlockId =
+      GeneratedColumn<String>(
+        'migrated_from_block_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _migrationSummaryJsonMeta =
+      const VerificationMeta('migrationSummaryJson');
+  @override
+  late final GeneratedColumn<String> migrationSummaryJson =
+      GeneratedColumn<String>(
+        'migration_summary_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    conversationId,
+    messageId,
+    branchScopeKey,
+    uiId,
+    blockId,
+    revision,
+    stateJson,
+    submitted,
+    submittedValuesJson,
+    actionStatesJson,
+    dataSnapshotsJson,
+    migratedFromBlockId,
+    migrationSummaryJson,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'generated_ui_states';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<GeneratedUiStateRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageIdMeta);
+    }
+    if (data.containsKey('branch_scope_key')) {
+      context.handle(
+        _branchScopeKeyMeta,
+        branchScopeKey.isAcceptableOrUnknown(
+          data['branch_scope_key']!,
+          _branchScopeKeyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('ui_id')) {
+      context.handle(
+        _uiIdMeta,
+        uiId.isAcceptableOrUnknown(data['ui_id']!, _uiIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uiIdMeta);
+    }
+    if (data.containsKey('block_id')) {
+      context.handle(
+        _blockIdMeta,
+        blockId.isAcceptableOrUnknown(data['block_id']!, _blockIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_blockIdMeta);
+    }
+    if (data.containsKey('revision')) {
+      context.handle(
+        _revisionMeta,
+        revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta),
+      );
+    }
+    if (data.containsKey('state_json')) {
+      context.handle(
+        _stateJsonMeta,
+        stateJson.isAcceptableOrUnknown(data['state_json']!, _stateJsonMeta),
+      );
+    }
+    if (data.containsKey('submitted')) {
+      context.handle(
+        _submittedMeta,
+        submitted.isAcceptableOrUnknown(data['submitted']!, _submittedMeta),
+      );
+    }
+    if (data.containsKey('submitted_values_json')) {
+      context.handle(
+        _submittedValuesJsonMeta,
+        submittedValuesJson.isAcceptableOrUnknown(
+          data['submitted_values_json']!,
+          _submittedValuesJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('action_states_json')) {
+      context.handle(
+        _actionStatesJsonMeta,
+        actionStatesJson.isAcceptableOrUnknown(
+          data['action_states_json']!,
+          _actionStatesJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('data_snapshots_json')) {
+      context.handle(
+        _dataSnapshotsJsonMeta,
+        dataSnapshotsJson.isAcceptableOrUnknown(
+          data['data_snapshots_json']!,
+          _dataSnapshotsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('migrated_from_block_id')) {
+      context.handle(
+        _migratedFromBlockIdMeta,
+        migratedFromBlockId.isAcceptableOrUnknown(
+          data['migrated_from_block_id']!,
+          _migratedFromBlockIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('migration_summary_json')) {
+      context.handle(
+        _migrationSummaryJsonMeta,
+        migrationSummaryJson.isAcceptableOrUnknown(
+          data['migration_summary_json']!,
+          _migrationSummaryJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  GeneratedUiStateRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return GeneratedUiStateRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      )!,
+      branchScopeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}branch_scope_key'],
+      )!,
+      uiId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ui_id'],
+      )!,
+      blockId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}block_id'],
+      )!,
+      revision: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}revision'],
+      )!,
+      stateJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}state_json'],
+      )!,
+      submitted: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}submitted'],
+      )!,
+      submittedValuesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}submitted_values_json'],
+      ),
+      actionStatesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}action_states_json'],
+      )!,
+      dataSnapshotsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}data_snapshots_json'],
+      )!,
+      migratedFromBlockId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}migrated_from_block_id'],
+      ),
+      migrationSummaryJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}migration_summary_json'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $GeneratedUiStatesTable createAlias(String alias) {
+    return $GeneratedUiStatesTable(attachedDatabase, alias);
+  }
+}
+
+class GeneratedUiStateRow extends DataClass
+    implements Insertable<GeneratedUiStateRow> {
+  final String id;
+  final String conversationId;
+  final String messageId;
+  final String branchScopeKey;
+  final String uiId;
+  final String blockId;
+  final int revision;
+  final String stateJson;
+  final bool submitted;
+  final String? submittedValuesJson;
+  final String actionStatesJson;
+  final String dataSnapshotsJson;
+  final String? migratedFromBlockId;
+  final String? migrationSummaryJson;
+  final DateTime updatedAt;
+  const GeneratedUiStateRow({
+    required this.id,
+    required this.conversationId,
+    required this.messageId,
+    required this.branchScopeKey,
+    required this.uiId,
+    required this.blockId,
+    required this.revision,
+    required this.stateJson,
+    required this.submitted,
+    this.submittedValuesJson,
+    required this.actionStatesJson,
+    required this.dataSnapshotsJson,
+    this.migratedFromBlockId,
+    this.migrationSummaryJson,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['message_id'] = Variable<String>(messageId);
+    map['branch_scope_key'] = Variable<String>(branchScopeKey);
+    map['ui_id'] = Variable<String>(uiId);
+    map['block_id'] = Variable<String>(blockId);
+    map['revision'] = Variable<int>(revision);
+    map['state_json'] = Variable<String>(stateJson);
+    map['submitted'] = Variable<bool>(submitted);
+    if (!nullToAbsent || submittedValuesJson != null) {
+      map['submitted_values_json'] = Variable<String>(submittedValuesJson);
+    }
+    map['action_states_json'] = Variable<String>(actionStatesJson);
+    map['data_snapshots_json'] = Variable<String>(dataSnapshotsJson);
+    if (!nullToAbsent || migratedFromBlockId != null) {
+      map['migrated_from_block_id'] = Variable<String>(migratedFromBlockId);
+    }
+    if (!nullToAbsent || migrationSummaryJson != null) {
+      map['migration_summary_json'] = Variable<String>(migrationSummaryJson);
+    }
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  GeneratedUiStatesCompanion toCompanion(bool nullToAbsent) {
+    return GeneratedUiStatesCompanion(
+      id: Value(id),
+      conversationId: Value(conversationId),
+      messageId: Value(messageId),
+      branchScopeKey: Value(branchScopeKey),
+      uiId: Value(uiId),
+      blockId: Value(blockId),
+      revision: Value(revision),
+      stateJson: Value(stateJson),
+      submitted: Value(submitted),
+      submittedValuesJson: submittedValuesJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(submittedValuesJson),
+      actionStatesJson: Value(actionStatesJson),
+      dataSnapshotsJson: Value(dataSnapshotsJson),
+      migratedFromBlockId: migratedFromBlockId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(migratedFromBlockId),
+      migrationSummaryJson: migrationSummaryJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(migrationSummaryJson),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory GeneratedUiStateRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return GeneratedUiStateRow(
+      id: serializer.fromJson<String>(json['id']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      messageId: serializer.fromJson<String>(json['messageId']),
+      branchScopeKey: serializer.fromJson<String>(json['branchScopeKey']),
+      uiId: serializer.fromJson<String>(json['uiId']),
+      blockId: serializer.fromJson<String>(json['blockId']),
+      revision: serializer.fromJson<int>(json['revision']),
+      stateJson: serializer.fromJson<String>(json['stateJson']),
+      submitted: serializer.fromJson<bool>(json['submitted']),
+      submittedValuesJson: serializer.fromJson<String?>(
+        json['submittedValuesJson'],
+      ),
+      actionStatesJson: serializer.fromJson<String>(json['actionStatesJson']),
+      dataSnapshotsJson: serializer.fromJson<String>(json['dataSnapshotsJson']),
+      migratedFromBlockId: serializer.fromJson<String?>(
+        json['migratedFromBlockId'],
+      ),
+      migrationSummaryJson: serializer.fromJson<String?>(
+        json['migrationSummaryJson'],
+      ),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'messageId': serializer.toJson<String>(messageId),
+      'branchScopeKey': serializer.toJson<String>(branchScopeKey),
+      'uiId': serializer.toJson<String>(uiId),
+      'blockId': serializer.toJson<String>(blockId),
+      'revision': serializer.toJson<int>(revision),
+      'stateJson': serializer.toJson<String>(stateJson),
+      'submitted': serializer.toJson<bool>(submitted),
+      'submittedValuesJson': serializer.toJson<String?>(submittedValuesJson),
+      'actionStatesJson': serializer.toJson<String>(actionStatesJson),
+      'dataSnapshotsJson': serializer.toJson<String>(dataSnapshotsJson),
+      'migratedFromBlockId': serializer.toJson<String?>(migratedFromBlockId),
+      'migrationSummaryJson': serializer.toJson<String?>(migrationSummaryJson),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  GeneratedUiStateRow copyWith({
+    String? id,
+    String? conversationId,
+    String? messageId,
+    String? branchScopeKey,
+    String? uiId,
+    String? blockId,
+    int? revision,
+    String? stateJson,
+    bool? submitted,
+    Value<String?> submittedValuesJson = const Value.absent(),
+    String? actionStatesJson,
+    String? dataSnapshotsJson,
+    Value<String?> migratedFromBlockId = const Value.absent(),
+    Value<String?> migrationSummaryJson = const Value.absent(),
+    DateTime? updatedAt,
+  }) => GeneratedUiStateRow(
+    id: id ?? this.id,
+    conversationId: conversationId ?? this.conversationId,
+    messageId: messageId ?? this.messageId,
+    branchScopeKey: branchScopeKey ?? this.branchScopeKey,
+    uiId: uiId ?? this.uiId,
+    blockId: blockId ?? this.blockId,
+    revision: revision ?? this.revision,
+    stateJson: stateJson ?? this.stateJson,
+    submitted: submitted ?? this.submitted,
+    submittedValuesJson: submittedValuesJson.present
+        ? submittedValuesJson.value
+        : this.submittedValuesJson,
+    actionStatesJson: actionStatesJson ?? this.actionStatesJson,
+    dataSnapshotsJson: dataSnapshotsJson ?? this.dataSnapshotsJson,
+    migratedFromBlockId: migratedFromBlockId.present
+        ? migratedFromBlockId.value
+        : this.migratedFromBlockId,
+    migrationSummaryJson: migrationSummaryJson.present
+        ? migrationSummaryJson.value
+        : this.migrationSummaryJson,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  GeneratedUiStateRow copyWithCompanion(GeneratedUiStatesCompanion data) {
+    return GeneratedUiStateRow(
+      id: data.id.present ? data.id.value : this.id,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      branchScopeKey: data.branchScopeKey.present
+          ? data.branchScopeKey.value
+          : this.branchScopeKey,
+      uiId: data.uiId.present ? data.uiId.value : this.uiId,
+      blockId: data.blockId.present ? data.blockId.value : this.blockId,
+      revision: data.revision.present ? data.revision.value : this.revision,
+      stateJson: data.stateJson.present ? data.stateJson.value : this.stateJson,
+      submitted: data.submitted.present ? data.submitted.value : this.submitted,
+      submittedValuesJson: data.submittedValuesJson.present
+          ? data.submittedValuesJson.value
+          : this.submittedValuesJson,
+      actionStatesJson: data.actionStatesJson.present
+          ? data.actionStatesJson.value
+          : this.actionStatesJson,
+      dataSnapshotsJson: data.dataSnapshotsJson.present
+          ? data.dataSnapshotsJson.value
+          : this.dataSnapshotsJson,
+      migratedFromBlockId: data.migratedFromBlockId.present
+          ? data.migratedFromBlockId.value
+          : this.migratedFromBlockId,
+      migrationSummaryJson: data.migrationSummaryJson.present
+          ? data.migrationSummaryJson.value
+          : this.migrationSummaryJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GeneratedUiStateRow(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('messageId: $messageId, ')
+          ..write('branchScopeKey: $branchScopeKey, ')
+          ..write('uiId: $uiId, ')
+          ..write('blockId: $blockId, ')
+          ..write('revision: $revision, ')
+          ..write('stateJson: $stateJson, ')
+          ..write('submitted: $submitted, ')
+          ..write('submittedValuesJson: $submittedValuesJson, ')
+          ..write('actionStatesJson: $actionStatesJson, ')
+          ..write('dataSnapshotsJson: $dataSnapshotsJson, ')
+          ..write('migratedFromBlockId: $migratedFromBlockId, ')
+          ..write('migrationSummaryJson: $migrationSummaryJson, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    conversationId,
+    messageId,
+    branchScopeKey,
+    uiId,
+    blockId,
+    revision,
+    stateJson,
+    submitted,
+    submittedValuesJson,
+    actionStatesJson,
+    dataSnapshotsJson,
+    migratedFromBlockId,
+    migrationSummaryJson,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is GeneratedUiStateRow &&
+          other.id == this.id &&
+          other.conversationId == this.conversationId &&
+          other.messageId == this.messageId &&
+          other.branchScopeKey == this.branchScopeKey &&
+          other.uiId == this.uiId &&
+          other.blockId == this.blockId &&
+          other.revision == this.revision &&
+          other.stateJson == this.stateJson &&
+          other.submitted == this.submitted &&
+          other.submittedValuesJson == this.submittedValuesJson &&
+          other.actionStatesJson == this.actionStatesJson &&
+          other.dataSnapshotsJson == this.dataSnapshotsJson &&
+          other.migratedFromBlockId == this.migratedFromBlockId &&
+          other.migrationSummaryJson == this.migrationSummaryJson &&
+          other.updatedAt == this.updatedAt);
+}
+
+class GeneratedUiStatesCompanion extends UpdateCompanion<GeneratedUiStateRow> {
+  final Value<String> id;
+  final Value<String> conversationId;
+  final Value<String> messageId;
+  final Value<String> branchScopeKey;
+  final Value<String> uiId;
+  final Value<String> blockId;
+  final Value<int> revision;
+  final Value<String> stateJson;
+  final Value<bool> submitted;
+  final Value<String?> submittedValuesJson;
+  final Value<String> actionStatesJson;
+  final Value<String> dataSnapshotsJson;
+  final Value<String?> migratedFromBlockId;
+  final Value<String?> migrationSummaryJson;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const GeneratedUiStatesCompanion({
+    this.id = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.branchScopeKey = const Value.absent(),
+    this.uiId = const Value.absent(),
+    this.blockId = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.stateJson = const Value.absent(),
+    this.submitted = const Value.absent(),
+    this.submittedValuesJson = const Value.absent(),
+    this.actionStatesJson = const Value.absent(),
+    this.dataSnapshotsJson = const Value.absent(),
+    this.migratedFromBlockId = const Value.absent(),
+    this.migrationSummaryJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  GeneratedUiStatesCompanion.insert({
+    required String id,
+    required String conversationId,
+    required String messageId,
+    this.branchScopeKey = const Value.absent(),
+    required String uiId,
+    required String blockId,
+    this.revision = const Value.absent(),
+    this.stateJson = const Value.absent(),
+    this.submitted = const Value.absent(),
+    this.submittedValuesJson = const Value.absent(),
+    this.actionStatesJson = const Value.absent(),
+    this.dataSnapshotsJson = const Value.absent(),
+    this.migratedFromBlockId = const Value.absent(),
+    this.migrationSummaryJson = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       conversationId = Value(conversationId),
+       messageId = Value(messageId),
+       uiId = Value(uiId),
+       blockId = Value(blockId),
+       updatedAt = Value(updatedAt);
+  static Insertable<GeneratedUiStateRow> custom({
+    Expression<String>? id,
+    Expression<String>? conversationId,
+    Expression<String>? messageId,
+    Expression<String>? branchScopeKey,
+    Expression<String>? uiId,
+    Expression<String>? blockId,
+    Expression<int>? revision,
+    Expression<String>? stateJson,
+    Expression<bool>? submitted,
+    Expression<String>? submittedValuesJson,
+    Expression<String>? actionStatesJson,
+    Expression<String>? dataSnapshotsJson,
+    Expression<String>? migratedFromBlockId,
+    Expression<String>? migrationSummaryJson,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (messageId != null) 'message_id': messageId,
+      if (branchScopeKey != null) 'branch_scope_key': branchScopeKey,
+      if (uiId != null) 'ui_id': uiId,
+      if (blockId != null) 'block_id': blockId,
+      if (revision != null) 'revision': revision,
+      if (stateJson != null) 'state_json': stateJson,
+      if (submitted != null) 'submitted': submitted,
+      if (submittedValuesJson != null)
+        'submitted_values_json': submittedValuesJson,
+      if (actionStatesJson != null) 'action_states_json': actionStatesJson,
+      if (dataSnapshotsJson != null) 'data_snapshots_json': dataSnapshotsJson,
+      if (migratedFromBlockId != null)
+        'migrated_from_block_id': migratedFromBlockId,
+      if (migrationSummaryJson != null)
+        'migration_summary_json': migrationSummaryJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  GeneratedUiStatesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? conversationId,
+    Value<String>? messageId,
+    Value<String>? branchScopeKey,
+    Value<String>? uiId,
+    Value<String>? blockId,
+    Value<int>? revision,
+    Value<String>? stateJson,
+    Value<bool>? submitted,
+    Value<String?>? submittedValuesJson,
+    Value<String>? actionStatesJson,
+    Value<String>? dataSnapshotsJson,
+    Value<String?>? migratedFromBlockId,
+    Value<String?>? migrationSummaryJson,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return GeneratedUiStatesCompanion(
+      id: id ?? this.id,
+      conversationId: conversationId ?? this.conversationId,
+      messageId: messageId ?? this.messageId,
+      branchScopeKey: branchScopeKey ?? this.branchScopeKey,
+      uiId: uiId ?? this.uiId,
+      blockId: blockId ?? this.blockId,
+      revision: revision ?? this.revision,
+      stateJson: stateJson ?? this.stateJson,
+      submitted: submitted ?? this.submitted,
+      submittedValuesJson: submittedValuesJson ?? this.submittedValuesJson,
+      actionStatesJson: actionStatesJson ?? this.actionStatesJson,
+      dataSnapshotsJson: dataSnapshotsJson ?? this.dataSnapshotsJson,
+      migratedFromBlockId: migratedFromBlockId ?? this.migratedFromBlockId,
+      migrationSummaryJson: migrationSummaryJson ?? this.migrationSummaryJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (branchScopeKey.present) {
+      map['branch_scope_key'] = Variable<String>(branchScopeKey.value);
+    }
+    if (uiId.present) {
+      map['ui_id'] = Variable<String>(uiId.value);
+    }
+    if (blockId.present) {
+      map['block_id'] = Variable<String>(blockId.value);
+    }
+    if (revision.present) {
+      map['revision'] = Variable<int>(revision.value);
+    }
+    if (stateJson.present) {
+      map['state_json'] = Variable<String>(stateJson.value);
+    }
+    if (submitted.present) {
+      map['submitted'] = Variable<bool>(submitted.value);
+    }
+    if (submittedValuesJson.present) {
+      map['submitted_values_json'] = Variable<String>(
+        submittedValuesJson.value,
+      );
+    }
+    if (actionStatesJson.present) {
+      map['action_states_json'] = Variable<String>(actionStatesJson.value);
+    }
+    if (dataSnapshotsJson.present) {
+      map['data_snapshots_json'] = Variable<String>(dataSnapshotsJson.value);
+    }
+    if (migratedFromBlockId.present) {
+      map['migrated_from_block_id'] = Variable<String>(
+        migratedFromBlockId.value,
+      );
+    }
+    if (migrationSummaryJson.present) {
+      map['migration_summary_json'] = Variable<String>(
+        migrationSummaryJson.value,
+      );
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GeneratedUiStatesCompanion(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('messageId: $messageId, ')
+          ..write('branchScopeKey: $branchScopeKey, ')
+          ..write('uiId: $uiId, ')
+          ..write('blockId: $blockId, ')
+          ..write('revision: $revision, ')
+          ..write('stateJson: $stateJson, ')
+          ..write('submitted: $submitted, ')
+          ..write('submittedValuesJson: $submittedValuesJson, ')
+          ..write('actionStatesJson: $actionStatesJson, ')
+          ..write('dataSnapshotsJson: $dataSnapshotsJson, ')
+          ..write('migratedFromBlockId: $migratedFromBlockId, ')
+          ..write('migrationSummaryJson: $migrationSummaryJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -18798,6 +19758,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SideAskMessagesTable sideAskMessages = $SideAskMessagesTable(
     this,
   );
+  late final $GeneratedUiStatesTable generatedUiStates =
+      $GeneratedUiStatesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -18831,6 +19793,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     commandTasks,
     sideAskThreads,
     sideAskMessages,
+    generatedUiStates,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -18950,6 +19913,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('side_ask_messages', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'conversations',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('generated_ui_states', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'messages',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('generated_ui_states', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -19849,6 +20826,7 @@ typedef $$AssistantsTableCreateCompanionBuilder = AssistantsCompanion Function({
   Value<String> memoryScope,
   Value<String?> contextPolicyJson,
   Value<String> skillIdsJson,
+  Value<bool> generativeUiEnabled,
   required DateTime createdAt,
   Value<int> rowid,
 });
@@ -19866,6 +20844,7 @@ typedef $$AssistantsTableUpdateCompanionBuilder = AssistantsCompanion Function({
   Value<String> memoryScope,
   Value<String?> contextPolicyJson,
   Value<String> skillIdsJson,
+  Value<bool> generativeUiEnabled,
   Value<DateTime> createdAt,
   Value<int> rowid,
 });
@@ -19941,6 +20920,11 @@ class $$AssistantsTableFilterComposer
 
   ColumnFilters<String> get skillIdsJson => $composableBuilder(
     column: $table.skillIdsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get generativeUiEnabled => $composableBuilder(
+    column: $table.generativeUiEnabled,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -20024,6 +21008,11 @@ class $$AssistantsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get generativeUiEnabled => $composableBuilder(
+    column: $table.generativeUiEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -20092,6 +21081,11 @@ class $$AssistantsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<bool> get generativeUiEnabled => $composableBuilder(
+    column: $table.generativeUiEnabled,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 }
@@ -20140,6 +21134,7 @@ class $$AssistantsTableTableManager
                 Value<String> memoryScope = const Value.absent(),
                 Value<String?> contextPolicyJson = const Value.absent(),
                 Value<String> skillIdsJson = const Value.absent(),
+                Value<bool> generativeUiEnabled = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssistantsCompanion(
@@ -20156,6 +21151,7 @@ class $$AssistantsTableTableManager
                 memoryScope: memoryScope,
                 contextPolicyJson: contextPolicyJson,
                 skillIdsJson: skillIdsJson,
+                generativeUiEnabled: generativeUiEnabled,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -20174,6 +21170,7 @@ class $$AssistantsTableTableManager
                 Value<String> memoryScope = const Value.absent(),
                 Value<String?> contextPolicyJson = const Value.absent(),
                 Value<String> skillIdsJson = const Value.absent(),
+                Value<bool> generativeUiEnabled = const Value.absent(),
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => AssistantsCompanion.insert(
@@ -20190,6 +21187,7 @@ class $$AssistantsTableTableManager
                 memoryScope: memoryScope,
                 contextPolicyJson: contextPolicyJson,
                 skillIdsJson: skillIdsJson,
+                generativeUiEnabled: generativeUiEnabled,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -22192,6 +23190,27 @@ final class $$ConversationsTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<$GeneratedUiStatesTable, List<GeneratedUiStateRow>>
+  _generatedUiStatesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.generatedUiStates,
+        aliasName: 'conversations__id__generated_ui_states__conversation_id',
+      );
+
+  $$GeneratedUiStatesTableProcessedTableManager get generatedUiStatesRefs {
+    final manager = $$GeneratedUiStatesTableTableManager(
+      $_db,
+      $_db.generatedUiStates,
+    ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _generatedUiStatesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$ConversationsTableFilterComposer
@@ -22530,6 +23549,31 @@ class $$ConversationsTableFilterComposer
           }) => $$SideAskThreadsTableFilterComposer(
             $db: $db,
             $table: $db.sideAskThreads,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> generatedUiStatesRefs(
+    Expression<bool> Function($$GeneratedUiStatesTableFilterComposer f) f,
+  ) {
+    final $$GeneratedUiStatesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.generatedUiStates,
+      getReferencedColumn: (t) => t.conversationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$GeneratedUiStatesTableFilterComposer(
+            $db: $db,
+            $table: $db.generatedUiStates,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -22990,6 +24034,32 @@ class $$ConversationsTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> generatedUiStatesRefs<T extends Object>(
+    Expression<T> Function($$GeneratedUiStatesTableAnnotationComposer a) f,
+  ) {
+    final $$GeneratedUiStatesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.generatedUiStates,
+          getReferencedColumn: (t) => t.conversationId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$GeneratedUiStatesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.generatedUiStates,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$ConversationsTableTableManager
@@ -23017,6 +24087,7 @@ class $$ConversationsTableTableManager
             bool memoryConsolidationCheckpointsRefs,
             bool commandTasksRefs,
             bool sideAskThreadsRefs,
+            bool generatedUiStatesRefs,
           })
         > {
   $$ConversationsTableTableManager(_$AppDatabase db, $ConversationsTable table)
@@ -23119,6 +24190,7 @@ class $$ConversationsTableTableManager
                 memoryConsolidationCheckpointsRefs = false,
                 commandTasksRefs = false,
                 sideAskThreadsRefs = false,
+                generatedUiStatesRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -23133,6 +24205,7 @@ class $$ConversationsTableTableManager
                       db.memoryConsolidationCheckpoints,
                     if (commandTasksRefs) db.commandTasks,
                     if (sideAskThreadsRefs) db.sideAskThreads,
+                    if (generatedUiStatesRefs) db.generatedUiStates,
                   ],
                   addJoins:
                       <
@@ -23366,6 +24439,27 @@ class $$ConversationsTableTableManager
                               ),
                           typedResults: items,
                         ),
+                      if (generatedUiStatesRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          GeneratedUiStateRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._generatedUiStatesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).generatedUiStatesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -23398,6 +24492,7 @@ typedef $$ConversationsTableProcessedTableManager =
         bool memoryConsolidationCheckpointsRefs,
         bool commandTasksRefs,
         bool sideAskThreadsRefs,
+        bool generatedUiStatesRefs,
       })
     >;
 typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
@@ -23446,6 +24541,27 @@ final class $$MessagesTableReferences
     if (item == null) return manager;
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$GeneratedUiStatesTable, List<GeneratedUiStateRow>>
+  _generatedUiStatesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.generatedUiStates,
+        aliasName: 'messages__id__generated_ui_states__message_id',
+      );
+
+  $$GeneratedUiStatesTableProcessedTableManager get generatedUiStatesRefs {
+    final manager = $$GeneratedUiStatesTableTableManager(
+      $_db,
+      $_db.generatedUiStates,
+    ).filter((f) => f.messageId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _generatedUiStatesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
     );
   }
 }
@@ -23527,6 +24643,31 @@ class $$MessagesTableFilterComposer
           ),
     );
     return composer;
+  }
+
+  Expression<bool> generatedUiStatesRefs(
+    Expression<bool> Function($$GeneratedUiStatesTableFilterComposer f) f,
+  ) {
+    final $$GeneratedUiStatesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.generatedUiStates,
+      getReferencedColumn: (t) => t.messageId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$GeneratedUiStatesTableFilterComposer(
+            $db: $db,
+            $table: $db.generatedUiStates,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
   }
 }
 
@@ -23670,6 +24811,32 @@ class $$MessagesTableAnnotationComposer
     );
     return composer;
   }
+
+  Expression<T> generatedUiStatesRefs<T extends Object>(
+    Expression<T> Function($$GeneratedUiStatesTableAnnotationComposer a) f,
+  ) {
+    final $$GeneratedUiStatesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.generatedUiStates,
+          getReferencedColumn: (t) => t.messageId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$GeneratedUiStatesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.generatedUiStates,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$MessagesTableTableManager
@@ -23685,7 +24852,10 @@ class $$MessagesTableTableManager
           $$MessagesTableUpdateCompanionBuilder,
           (MessageRow, $$MessagesTableReferences),
           MessageRow,
-          PrefetchHooks Function({bool conversationId})
+          PrefetchHooks Function({
+            bool conversationId,
+            bool generatedUiStatesRefs,
+          })
         > {
   $$MessagesTableTableManager(_$AppDatabase db, $MessagesTable table)
     : super(
@@ -23758,45 +24928,70 @@ class $$MessagesTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({conversationId = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [],
-              addJoins:
-                  <
-                    T extends TableManagerState<
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic
-                    >
-                  >(state) {
-                    if (conversationId) {
-                      state = state.withJoin(
-                        currentTable: table,
-                        currentColumn: table.conversationId,
-                        referencedTable: $$MessagesTableReferences
-                            ._conversationIdTable(db),
-                        referencedColumn: $$MessagesTableReferences
-                            ._conversationIdTable(db)
-                            .id,
-                      ) as T;
-                    }
+          prefetchHooksCallback:
+              ({conversationId = false, generatedUiStatesRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (generatedUiStatesRefs) db.generatedUiStates,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (conversationId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.conversationId,
+                            referencedTable: $$MessagesTableReferences
+                                ._conversationIdTable(db),
+                            referencedColumn: $$MessagesTableReferences
+                                ._conversationIdTable(db)
+                                .id,
+                          ) as T;
+                        }
 
-                    return state;
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (generatedUiStatesRefs)
+                        await $_getPrefetchedData<
+                          MessageRow,
+                          $MessagesTable,
+                          GeneratedUiStateRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$MessagesTableReferences
+                              ._generatedUiStatesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$MessagesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).generatedUiStatesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.messageId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                    ];
                   },
-              getPrefetchedDataCallback: (items) async {
-                return [];
+                );
               },
-            );
-          },
         ),
       );
 }
@@ -23813,7 +25008,7 @@ typedef $$MessagesTableProcessedTableManager =
       $$MessagesTableUpdateCompanionBuilder,
       (MessageRow, $$MessagesTableReferences),
       MessageRow,
-      PrefetchHooks Function({bool conversationId})
+      PrefetchHooks Function({bool conversationId, bool generatedUiStatesRefs})
     >;
 typedef $$AttachmentsTableCreateCompanionBuilder = AttachmentChanges Function({
   required String id,
@@ -31997,6 +33192,624 @@ typedef $$SideAskMessagesTableProcessedTableManager =
       SideAskMessageRow,
       PrefetchHooks Function({bool threadId})
     >;
+typedef $$GeneratedUiStatesTableCreateCompanionBuilder =
+    GeneratedUiStatesCompanion Function({
+      required String id,
+      required String conversationId,
+      required String messageId,
+      Value<String> branchScopeKey,
+      required String uiId,
+      required String blockId,
+      Value<int> revision,
+      Value<String> stateJson,
+      Value<bool> submitted,
+      Value<String?> submittedValuesJson,
+      Value<String> actionStatesJson,
+      Value<String> dataSnapshotsJson,
+      Value<String?> migratedFromBlockId,
+      Value<String?> migrationSummaryJson,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$GeneratedUiStatesTableUpdateCompanionBuilder =
+    GeneratedUiStatesCompanion Function({
+      Value<String> id,
+      Value<String> conversationId,
+      Value<String> messageId,
+      Value<String> branchScopeKey,
+      Value<String> uiId,
+      Value<String> blockId,
+      Value<int> revision,
+      Value<String> stateJson,
+      Value<bool> submitted,
+      Value<String?> submittedValuesJson,
+      Value<String> actionStatesJson,
+      Value<String> dataSnapshotsJson,
+      Value<String?> migratedFromBlockId,
+      Value<String?> migrationSummaryJson,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$GeneratedUiStatesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $GeneratedUiStatesTable,
+          GeneratedUiStateRow
+        > {
+  $$GeneratedUiStatesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ConversationsTable _conversationIdTable(_$AppDatabase db) => db
+      .conversations
+      .createAlias('generated_ui_states__conversation_id__conversations__id');
+
+  $$ConversationsTableProcessedTableManager get conversationId {
+    final $_column = $_itemColumn<String>('conversation_id')!;
+
+    final manager = $$ConversationsTableTableManager(
+      $_db,
+      $_db.conversations,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $MessagesTable _messageIdTable(_$AppDatabase db) =>
+      db.messages.createAlias('generated_ui_states__message_id__messages__id');
+
+  $$MessagesTableProcessedTableManager get messageId {
+    final $_column = $_itemColumn<String>('message_id')!;
+
+    final manager = $$MessagesTableTableManager(
+      $_db,
+      $_db.messages,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_messageIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$GeneratedUiStatesTableFilterComposer
+    extends Composer<_$AppDatabase, $GeneratedUiStatesTable> {
+  $$GeneratedUiStatesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get branchScopeKey => $composableBuilder(
+    column: $table.branchScopeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get uiId => $composableBuilder(
+    column: $table.uiId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get blockId => $composableBuilder(
+    column: $table.blockId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get stateJson => $composableBuilder(
+    column: $table.stateJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get submitted => $composableBuilder(
+    column: $table.submitted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get submittedValuesJson => $composableBuilder(
+    column: $table.submittedValuesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get actionStatesJson => $composableBuilder(
+    column: $table.actionStatesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get dataSnapshotsJson => $composableBuilder(
+    column: $table.dataSnapshotsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get migratedFromBlockId => $composableBuilder(
+    column: $table.migratedFromBlockId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get migrationSummaryJson => $composableBuilder(
+    column: $table.migrationSummaryJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ConversationsTableFilterComposer get conversationId {
+    final $$ConversationsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableFilterComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableFilterComposer get messageId {
+    final $$MessagesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableFilterComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$GeneratedUiStatesTableOrderingComposer
+    extends Composer<_$AppDatabase, $GeneratedUiStatesTable> {
+  $$GeneratedUiStatesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get branchScopeKey => $composableBuilder(
+    column: $table.branchScopeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get uiId => $composableBuilder(
+    column: $table.uiId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get blockId => $composableBuilder(
+    column: $table.blockId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get stateJson => $composableBuilder(
+    column: $table.stateJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get submitted => $composableBuilder(
+    column: $table.submitted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get submittedValuesJson => $composableBuilder(
+    column: $table.submittedValuesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get actionStatesJson => $composableBuilder(
+    column: $table.actionStatesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get dataSnapshotsJson => $composableBuilder(
+    column: $table.dataSnapshotsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get migratedFromBlockId => $composableBuilder(
+    column: $table.migratedFromBlockId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get migrationSummaryJson => $composableBuilder(
+    column: $table.migrationSummaryJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ConversationsTableOrderingComposer get conversationId {
+    final $$ConversationsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableOrderingComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableOrderingComposer get messageId {
+    final $$MessagesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableOrderingComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$GeneratedUiStatesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $GeneratedUiStatesTable> {
+  $$GeneratedUiStatesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get branchScopeKey => $composableBuilder(
+    column: $table.branchScopeKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get uiId =>
+      $composableBuilder(column: $table.uiId, builder: (column) => column);
+
+  GeneratedColumn<String> get blockId =>
+      $composableBuilder(column: $table.blockId, builder: (column) => column);
+
+  GeneratedColumn<int> get revision =>
+      $composableBuilder(column: $table.revision, builder: (column) => column);
+
+  GeneratedColumn<String> get stateJson =>
+      $composableBuilder(column: $table.stateJson, builder: (column) => column);
+
+  GeneratedColumn<bool> get submitted =>
+      $composableBuilder(column: $table.submitted, builder: (column) => column);
+
+  GeneratedColumn<String> get submittedValuesJson => $composableBuilder(
+    column: $table.submittedValuesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get actionStatesJson => $composableBuilder(
+    column: $table.actionStatesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get dataSnapshotsJson => $composableBuilder(
+    column: $table.dataSnapshotsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get migratedFromBlockId => $composableBuilder(
+    column: $table.migratedFromBlockId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get migrationSummaryJson => $composableBuilder(
+    column: $table.migrationSummaryJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$ConversationsTableAnnotationComposer get conversationId {
+    final $$ConversationsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableAnnotationComposer get messageId {
+    final $$MessagesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$GeneratedUiStatesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $GeneratedUiStatesTable,
+          GeneratedUiStateRow,
+          $$GeneratedUiStatesTableFilterComposer,
+          $$GeneratedUiStatesTableOrderingComposer,
+          $$GeneratedUiStatesTableAnnotationComposer,
+          $$GeneratedUiStatesTableCreateCompanionBuilder,
+          $$GeneratedUiStatesTableUpdateCompanionBuilder,
+          (GeneratedUiStateRow, $$GeneratedUiStatesTableReferences),
+          GeneratedUiStateRow,
+          PrefetchHooks Function({bool conversationId, bool messageId})
+        > {
+  $$GeneratedUiStatesTableTableManager(
+    _$AppDatabase db,
+    $GeneratedUiStatesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$GeneratedUiStatesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$GeneratedUiStatesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$GeneratedUiStatesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String> messageId = const Value.absent(),
+                Value<String> branchScopeKey = const Value.absent(),
+                Value<String> uiId = const Value.absent(),
+                Value<String> blockId = const Value.absent(),
+                Value<int> revision = const Value.absent(),
+                Value<String> stateJson = const Value.absent(),
+                Value<bool> submitted = const Value.absent(),
+                Value<String?> submittedValuesJson = const Value.absent(),
+                Value<String> actionStatesJson = const Value.absent(),
+                Value<String> dataSnapshotsJson = const Value.absent(),
+                Value<String?> migratedFromBlockId = const Value.absent(),
+                Value<String?> migrationSummaryJson = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => GeneratedUiStatesCompanion(
+                id: id,
+                conversationId: conversationId,
+                messageId: messageId,
+                branchScopeKey: branchScopeKey,
+                uiId: uiId,
+                blockId: blockId,
+                revision: revision,
+                stateJson: stateJson,
+                submitted: submitted,
+                submittedValuesJson: submittedValuesJson,
+                actionStatesJson: actionStatesJson,
+                dataSnapshotsJson: dataSnapshotsJson,
+                migratedFromBlockId: migratedFromBlockId,
+                migrationSummaryJson: migrationSummaryJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String conversationId,
+                required String messageId,
+                Value<String> branchScopeKey = const Value.absent(),
+                required String uiId,
+                required String blockId,
+                Value<int> revision = const Value.absent(),
+                Value<String> stateJson = const Value.absent(),
+                Value<bool> submitted = const Value.absent(),
+                Value<String?> submittedValuesJson = const Value.absent(),
+                Value<String> actionStatesJson = const Value.absent(),
+                Value<String> dataSnapshotsJson = const Value.absent(),
+                Value<String?> migratedFromBlockId = const Value.absent(),
+                Value<String?> migrationSummaryJson = const Value.absent(),
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => GeneratedUiStatesCompanion.insert(
+                id: id,
+                conversationId: conversationId,
+                messageId: messageId,
+                branchScopeKey: branchScopeKey,
+                uiId: uiId,
+                blockId: blockId,
+                revision: revision,
+                stateJson: stateJson,
+                submitted: submitted,
+                submittedValuesJson: submittedValuesJson,
+                actionStatesJson: actionStatesJson,
+                dataSnapshotsJson: dataSnapshotsJson,
+                migratedFromBlockId: migratedFromBlockId,
+                migrationSummaryJson: migrationSummaryJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$GeneratedUiStatesTable, GeneratedUiStateRow>(
+                    table,
+                  ),
+                  $$GeneratedUiStatesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({conversationId = false, messageId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (conversationId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.conversationId,
+                        referencedTable: $$GeneratedUiStatesTableReferences
+                            ._conversationIdTable(db),
+                        referencedColumn: $$GeneratedUiStatesTableReferences
+                            ._conversationIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+                    if (messageId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.messageId,
+                        referencedTable: $$GeneratedUiStatesTableReferences
+                            ._messageIdTable(db),
+                        referencedColumn: $$GeneratedUiStatesTableReferences
+                            ._messageIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$GeneratedUiStatesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $GeneratedUiStatesTable,
+      GeneratedUiStateRow,
+      $$GeneratedUiStatesTableFilterComposer,
+      $$GeneratedUiStatesTableOrderingComposer,
+      $$GeneratedUiStatesTableAnnotationComposer,
+      $$GeneratedUiStatesTableCreateCompanionBuilder,
+      $$GeneratedUiStatesTableUpdateCompanionBuilder,
+      (GeneratedUiStateRow, $$GeneratedUiStatesTableReferences),
+      GeneratedUiStateRow,
+      PrefetchHooks Function({bool conversationId, bool messageId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -32067,6 +33880,8 @@ class $AppDatabaseManager {
       $$SideAskThreadsTableTableManager(_db, _db.sideAskThreads);
   $$SideAskMessagesTableTableManager get sideAskMessages =>
       $$SideAskMessagesTableTableManager(_db, _db.sideAskMessages);
+  $$GeneratedUiStatesTableTableManager get generatedUiStates =>
+      $$GeneratedUiStatesTableTableManager(_db, _db.generatedUiStates);
 }
 
 // **************************************************************************

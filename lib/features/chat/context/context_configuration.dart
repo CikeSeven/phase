@@ -8,6 +8,7 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
 import '../../execution/platform_tools.dart';
+import '../../generative_ui/engine/ui_prompt_spec.dart';
 import '../../skills/read_skill_tool.dart';
 import '../../workspace/workspace_files.dart';
 
@@ -59,6 +60,12 @@ List<RuntimeContextPart> contextRuntimeParts(RunConfiguration config) {
               skills,
               linuxAvailable: config.workspace?.executable == true,
             ),
+    ),
+    section(
+      'generative_ui',
+      config.generativeUiEnabled
+          ? UiPromptSpec.corePrompt
+          : '当前未启用生成式 UI，仅以纯文本回答。',
     ),
   ];
 }

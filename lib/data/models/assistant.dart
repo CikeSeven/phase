@@ -23,6 +23,7 @@ class Assistant {
     this.skillIds = const {},
     this.memoryScope = MemoryScope.disabled,
     this.contextPolicy,
+    this.generativeUiEnabled = true,
     required this.createdAt,
   });
 
@@ -55,6 +56,7 @@ class Assistant {
 
   /// 助手级精细记忆与上下文策略覆盖；null 表示按 [memoryScope] 兼容映射并继承其余全局项。
   final AssistantContextPolicy? contextPolicy;
+  final bool generativeUiEnabled;
   final DateTime createdAt;
 
   /// 解析当前助手的策略覆盖（兼容老数据仅设置 [memoryScope] 的场景）。
@@ -78,6 +80,7 @@ class Assistant {
     MemoryScope? memoryScope,
     AssistantContextPolicy? contextPolicy,
     bool clearContextPolicy = false,
+    bool? generativeUiEnabled,
   }) {
     final nextScope =
         memoryScope ??
@@ -117,6 +120,7 @@ class Assistant {
       skillIds: skillIds ?? this.skillIds,
       memoryScope: nextScope,
       contextPolicy: nextPolicy,
+      generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
       createdAt: createdAt,
     );
   }

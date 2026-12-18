@@ -25,8 +25,12 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/conversation.dart';
 import '../../../data/models/conversation_search_result.dart';
+import '../../../data/models/message_part.dart';
 import '../../../data/models/reasoning_effort.dart';
+import '../../../data/models/tool_call_record.dart';
 import '../../../data/repositories/conversation_repository.dart';
+import '../../../data/repositories/generated_ui_repository.dart';
+import '../../../data/repositories/tool_call_repository.dart';
 import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../browser/workbench/workbench_drawer_overlay.dart';
@@ -36,6 +40,12 @@ import '../execution/execution_api.g.dart';
 import '../execution/execution_controller.dart';
 import '../execution/execution_setup_controller.dart';
 import '../execution/virtual_display_preview_controller.dart';
+import '../generative_ui/engine/ui_branch_topology.dart';
+import '../generative_ui/models/ui_state_record.dart';
+import '../generative_ui/state/branch_tool_calls_tracker.dart';
+import '../generative_ui/state/ui_perception_controller.dart';
+import '../generative_ui/state/ui_tool_action_runner.dart';
+import '../generative_ui/widgets/generative_ui_chat_scope.dart';
 import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
 import '../tasks/command_task_controller.dart';
@@ -1147,6 +1157,27 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
   ConversationBranchProjection _branchProjection =
       ConversationBranchProjection.empty;
   bool _forking = false;
+  late final BranchToolCallsTracker _toolCallsTracker;
+  List<ChatMessage>? _uiTopologyMessages;
+  Map<String, GeneratedUiStateRecord>? _uiTopologyStateRecords;
+  Map<String, ToolCallRecord>? _uiTopologyToolCalls;
+  bool _uiTopologyToolDataLoading = false;
+  UiBranchTopology _uiTopology = UiBranchTopology.empty;
+
+  @override
+  void initState() {
+    super.initState();
+    _toolCallsTracker = BranchToolCallsTracker(
+      watchByIds: (ids) async {
+        final repo = await ref.read(toolCallRepositoryProvider.future);
+        return repo.watchByIds(ids);
+      },
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    );
+    _settleStaleUiActions(widget.conversationId);
+  }
 
   @override
   void didUpdateWidget(covariant _ConversationMessages oldWidget) {
@@ -1157,7 +1188,56 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
       _branchSourceGenerating = false;
       _branchProjection = ConversationBranchProjection.empty;
       _forking = false;
+      _toolCallsTracker.reset();
+      _uiTopologyMessages = null;
+      _uiTopologyStateRecords = null;
+      _uiTopologyToolCalls = null;
+      _uiTopologyToolDataLoading = false;
+      _uiTopology = UiBranchTopology.empty;
+      _settleStaleUiActions(widget.conversationId);
     }
+  }
+
+  @override
+  void dispose() {
+    _toolCallsTracker.dispose();
+    super.dispose();
+  }
+
+  void _settleStaleUiActions(String conversationId) {
+    unawaited(() async {
+      try {
+        final repo = await ref.read(generatedUiRepositoryProvider.future);
+        await repo.settleInFlightActions(conversationId);
+      } on Object {
+        // 清理失败不影响会话渲染
+      }
+    }());
+  }
+
+  UiBranchTopology _resolveUiTopology({
+    required List<ChatMessage> messages,
+    required Map<String, GeneratedUiStateRecord> stateRecords,
+    required Map<String, ToolCallRecord> branchToolCalls,
+    required bool isToolDataLoading,
+  }) {
+    if (identical(_uiTopologyMessages, messages) &&
+        identical(_uiTopologyStateRecords, stateRecords) &&
+        identical(_uiTopologyToolCalls, branchToolCalls) &&
+        _uiTopologyToolDataLoading == isToolDataLoading) {
+      return _uiTopology;
+    }
+    _uiTopologyMessages = messages;
+    _uiTopologyStateRecords = stateRecords;
+    _uiTopologyToolCalls = branchToolCalls;
+    _uiTopologyToolDataLoading = isToolDataLoading;
+    _uiTopology = UiBranchTopology.build(
+      branchMessages: messages,
+      stateRecords: stateRecords,
+      branchToolCalls: branchToolCalls,
+      isToolDataLoading: isToolDataLoading,
+    );
+    return _uiTopology;
   }
 
   ConversationBranchProjection _resolveBranchProjection({
@@ -1277,6 +1357,32 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
     ref.read(chatJumpTargetControllerProvider.notifier).consume(nonce);
   }
 
+  Future<void> _handleUiEventSend(UiEventPart event) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref
+          .read(chatControllerProvider.notifier)
+          .send('', uiEvents: [event]);
+    } on Failure catch (error) {
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        buildAppSnackBar(content: Text(error.userMessage)),
+      );
+    }
+  }
+
+  Future<void> _handleUiFollowupSend(String prompt) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(chatControllerProvider.notifier).send(prompt);
+    } on Failure catch (error) {
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        buildAppSnackBar(content: Text(error.userMessage)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final thread = ref.watch(conversationThreadProvider(widget.conversationId));
@@ -1368,37 +1474,101 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           messages: messages,
           isGeneratingThisConversation: isRunningThisConv,
         );
-        return ValueListenableBuilder<ChatEditingTarget?>(
-          valueListenable: widget.editingTargetListenable,
-          builder: (_, editingTarget, _) => ChatTranscript(
-            key: ValueKey(widget.conversationId),
-            conversationId: widget.conversationId,
-            messages: messages,
-            attachments: state.$2,
-            workingDirectory: mediaContext.workingDirectory,
-            allowedLocalRoots: mediaContext.allowedLocalRoots,
-            guestPathMappings: mediaContext.guestPathMappings,
-            isGenerating: isRunningThisConv,
-            runningRunId: isRunningThisConv ? (state.$9 ?? '') : null,
-            awaitingBackgroundTasks: awaitingBackgroundTasks,
-            onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
-            onRetryFailure: state.$5 || state.$3 ? null : _handleRetryFailure,
-            onRetryNow: isRunningThisConv ? _handleRetryNow : null,
-            editingMessageId:
-                editingTarget?.message.conversationId == widget.conversationId
-                ? editingTarget?.message.id
-                : null,
-            onEditUserMessage: state.$5 || state.$3
-                ? null
-                : _handleEditUserMessage,
-            branchProjection: branchProjection,
-            onSwitchBranch: isBusyThisConv ? null : _handleSwitchBranch,
-            onForkMessage: isBusyThisConv ? null : _handleForkMessage,
-            jumpTarget: jumpTarget,
-            onJumpTargetConsumed: _handleJumpTargetConsumed,
-            topPadding: widget.baseTopPadding,
-            extraTopPaddingListenable: widget.runBannerExtent,
-            bottomPaddingListenable: widget.composerExtent,
+        final uiStateRecords =
+            ref
+                .watch(conversationUiStatesProvider(widget.conversationId))
+                .value ??
+            const <String, GeneratedUiStateRecord>{};
+        _toolCallsTracker.sync(
+          conversationId: widget.conversationId,
+          branch: messages,
+        );
+        final branchToolCalls = _toolCallsTracker.records;
+        final isToolDataLoading = _toolCallsTracker.isLoading;
+        final uiTopology = _resolveUiTopology(
+          messages: messages,
+          stateRecords: uiStateRecords,
+          branchToolCalls: branchToolCalls,
+          isToolDataLoading: isToolDataLoading,
+        );
+        return GenerativeUiChatScope(
+          conversationId: widget.conversationId,
+          branchScopeKey: '',
+          topology: uiTopology,
+          stateRecords: uiStateRecords,
+          branchToolCalls: branchToolCalls,
+          isToolDataLoading: isToolDataLoading,
+          attachments: state.$2,
+          onPersistState: (record) async {
+            final repo = await ref.read(generatedUiRepositoryProvider.future);
+            await repo.upsert(record);
+          },
+          onSubmitEvent: (event) => _handleUiEventSend(event),
+          onFollowup: (prompt) => _handleUiFollowupSend(prompt),
+          onReferenceUi: (uiId) {
+            ref
+                .read(
+                  uiPerceptionControllerProvider(widget.conversationId)
+                      .notifier,
+                )
+                .setUiIncluded(uiId, true);
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(buildAppSnackBar(content: const Text('已附带到本次发送')));
+          },
+          onExecuteToolAction:
+              (request, {required onProgress, required registerCancel}) =>
+                  executeGenerativeUiToolAction(
+                    context: context,
+                    ref: ref,
+                    request: request,
+                    onProgress: onProgress,
+                    registerCancel: registerCancel,
+                  ),
+          onSendToolFeedback: (event) => _handleUiEventSend(event),
+          onJumpToBlock: (targetBlockId) {
+            final entry = uiTopology.entryForBlock(targetBlockId);
+            if (entry != null) {
+              ref
+                  .read(chatJumpTargetControllerProvider.notifier)
+                  .request(
+                    conversationId: widget.conversationId,
+                    messageId: entry.messageId,
+                  );
+            }
+          },
+          child: ValueListenableBuilder<ChatEditingTarget?>(
+            valueListenable: widget.editingTargetListenable,
+            builder: (_, editingTarget, _) => ChatTranscript(
+              key: ValueKey(widget.conversationId),
+              conversationId: widget.conversationId,
+              messages: messages,
+              attachments: state.$2,
+              workingDirectory: mediaContext.workingDirectory,
+              allowedLocalRoots: mediaContext.allowedLocalRoots,
+              guestPathMappings: mediaContext.guestPathMappings,
+              isGenerating: isRunningThisConv,
+              runningRunId: isRunningThisConv ? (state.$9 ?? '') : null,
+              awaitingBackgroundTasks: awaitingBackgroundTasks,
+              onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
+              onRetryFailure: state.$5 || state.$3 ? null : _handleRetryFailure,
+              onRetryNow: isRunningThisConv ? _handleRetryNow : null,
+              editingMessageId:
+                  editingTarget?.message.conversationId == widget.conversationId
+                  ? editingTarget?.message.id
+                  : null,
+              onEditUserMessage: state.$5 || state.$3
+                  ? null
+                  : _handleEditUserMessage,
+              branchProjection: branchProjection,
+              onSwitchBranch: isBusyThisConv ? null : _handleSwitchBranch,
+              onForkMessage: isBusyThisConv ? null : _handleForkMessage,
+              jumpTarget: jumpTarget,
+              onJumpTargetConsumed: _handleJumpTargetConsumed,
+              topPadding: widget.baseTopPadding,
+              extraTopPaddingListenable: widget.runBannerExtent,
+              bottomPaddingListenable: widget.composerExtent,
+            ),
           ),
         );
       },

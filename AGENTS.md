@@ -18,7 +18,7 @@
 │  ├─ data/      # 共享数据契约与数据访问边界（models/ repositories/ datasources/）
 │  ├─ providers/ # 模型协议适配层（OpenAI/Anthropic/Google/SSE/附件编码，不作为 Riverpod 状态目录）
 │  └─ features/  # 按业务职责划分的功能模块
-│     ├─ chat|projects|assistants|memory|content/
+│     ├─ chat|projects|assistants|memory|content|generative_ui/
 │     ├─ workspace|execution|commands|tasks|tools|subagent|mcp|skills|web_search|browser/
 │     └─ providers_config|settings|media_generation|image_generation|video_generation/
 ├─ native/       # Rust 核心单二进制工作区（phase_core: phase-doc / phase-net / phase-tools / phase-ffi）

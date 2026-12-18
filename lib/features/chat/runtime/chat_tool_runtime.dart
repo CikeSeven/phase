@@ -46,6 +46,7 @@ import '../../execution/channel_driver.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/platform_tools.dart';
+import '../../generative_ui/engine/ui_prompt_spec.dart';
 import '../../execution/shizuku_display_tool.dart';
 import '../../execution/task_activity.dart';
 import '../../execution/visual_tools.dart';
@@ -286,6 +287,7 @@ class ChatToolRuntimeFactory {
     String? conversationId,
     String? projectId,
     EffectiveContextPolicy? effectivePolicy,
+    bool generativeUiEnabled = true,
     RequestMcpSecrets? requestMcpSecrets,
     void Function()? onExtensionsMutated,
   }) async {
@@ -320,6 +322,7 @@ class ChatToolRuntimeFactory {
         );
     return [
       ReadHistoryTool(conversations, calls),
+      if (generativeUiEnabled) const ReadUiSpecTool(),
       if (canCrossSearch) ...[
         SearchHistoryTool(db: memories.db, auth: memoryAuth),
         ReadConversationTool(
@@ -498,6 +501,7 @@ class ChatToolRuntimeFactory {
     String? conversationId,
     String? projectId,
     EffectiveContextPolicy? effectivePolicy,
+    bool generativeUiEnabled = true,
   }) async {
     final webSettings = supportsTools ? web?.read() : null;
     final generationTools = supportsTools
@@ -581,6 +585,7 @@ class ChatToolRuntimeFactory {
           conversationId: conversationId,
           projectId: projectId,
           effectivePolicy: effectivePolicy,
+          generativeUiEnabled: generativeUiEnabled,
         ),
       if (supportsTools) ..._channelTools(channels, workspace: workspace),
       ...generationTools,
@@ -669,6 +674,10 @@ class ChatToolRuntimeFactory {
     ChatModelSelection? selection,
     RequestMcpSecrets? requestMcpSecrets,
     void Function(String runId, String toolCallId)? onConfirmationRelaxed,
+    FutureOr<PermissionMode> Function()? currentPermissionMode,
+    void Function(Tool tool, Map<String, dynamic> arguments, String toolCallId)?
+    onToolExecuting,
+    bool manageRunLifecycle = true,
   }) async {
     final config = run.configuration;
     final generationRevisions = {
@@ -841,6 +850,7 @@ class ChatToolRuntimeFactory {
           conversationId: run.conversationId,
           projectId: config.projectId,
           effectivePolicy: config.effectiveContextPolicy,
+          generativeUiEnabled: config.generativeUiEnabled,
           requestMcpSecrets: requestMcpSecrets,
           onExtensionsMutated: markDirty,
         ),
@@ -908,15 +918,17 @@ class ChatToolRuntimeFactory {
 
     final executor = ToolExecutor(
       permissionMode: config.mode,
+      currentMode: currentPermissionMode,
       permissionRules: config.permissionRules,
       currentRules: settings.readToolPermissionRules,
       registry: registry,
       toolCalls: calls,
-      runs: runs,
+      runs: manageRunLifecycle ? runs : null,
       onConfirmationRequired: confirm,
       onConfirmationRelaxed: onConfirmationRelaxed,
       onExecuting: (tool, arguments, callId) {
         if (cancellation.isCancelled) return;
+        onToolExecuting?.call(tool, arguments, callId);
         final toolTitle = ToolPresentation.toolLabel(tool.name);
         final label = tool.name == 'task_output'
             ? ((arguments['waitMs'] as num? ?? 0) > 0 ? '正在等待后台任务' : '后台任务完成')

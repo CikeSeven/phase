@@ -50,23 +50,43 @@ class ChatMessage {
   final int? thinkingDurationMs;
   final DateTime createdAt;
 
-  /// 拼接正文 TextPart；工具消息的正文由工具记录承载（单段快路径零分配）。
+  /// 拼接正文 TextPart 与显式界面事件摘要；工具消息的正文由工具记录承载。
   String get text {
     if (parts.isEmpty) return '';
     if (parts.length == 1) {
       final first = parts.first;
-      return first is TextPart ? first.text : '';
+      if (first is TextPart) return first.text;
+      if (first is UiEventPart && first.kind != UiEventKind.stateSnapshot) {
+        return first.summary;
+      }
+      return '';
     }
     String? single;
     StringBuffer? buf;
     for (final part in parts) {
-      if (part is! TextPart) continue;
-      if (buf != null) {
-        buf.write(part.text);
-      } else if (single == null) {
-        single = part.text;
-      } else {
-        buf = StringBuffer(single)..write(part.text);
+      if (part is TextPart) {
+        if (buf != null) {
+          buf.write(part.text);
+        } else if (single == null) {
+          single = part.text;
+        } else {
+          buf = StringBuffer(single)..write(part.text);
+        }
+        continue;
+      }
+      if (part is UiEventPart &&
+          part.kind != UiEventKind.stateSnapshot &&
+          part.summary.isNotEmpty) {
+        if (buf != null) {
+          if (buf.isNotEmpty) buf.write('\n');
+          buf.write(part.summary);
+        } else if (single == null) {
+          single = part.summary;
+        } else {
+          buf = StringBuffer(single);
+          if (buf.isNotEmpty) buf.write('\n');
+          buf.write(part.summary);
+        }
       }
     }
     return buf != null ? buf.toString() : (single ?? '');
@@ -78,6 +98,8 @@ class ChatMessage {
       ReasoningPart() => part.publicText.isNotEmpty,
       ImagePart() || DocumentPart() => true,
       ToolCallPart() || ToolResultPart() || IncompleteToolCallPart() => true,
+      GeneratedUiPart() => true,
+      UiEventPart() => part.kind != UiEventKind.stateSnapshot,
       ProviderPart() || RuntimeContextPart() => false,
     },
   );

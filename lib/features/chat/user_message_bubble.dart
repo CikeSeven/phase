@@ -9,6 +9,7 @@ import '../../data/models/attachment.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
 import '../content/content_toolbox.dart';
+import '../generative_ui/widgets/ui_event_bubble.dart';
 import 'attachment_chips.dart';
 import 'branch_switcher.dart';
 import 'chat_selection_area.dart';
@@ -158,7 +159,20 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
     final reduced = AppMotion.reduce(context);
     final hasText = _hasText;
     final hasCopyableText = _hasCopyableText;
-    final userText = hasText ? widget.message.text : '';
+    final bubbleEvents = [
+      for (final p in widget.message.parts)
+        if (p is UiEventPart && p.kind != UiEventKind.stateSnapshot) p,
+    ];
+    final snapshotEvents = [
+      for (final p in widget.message.parts)
+        if (p is UiEventPart && p.kind == UiEventKind.stateSnapshot) p,
+    ];
+    final userText = hasText
+        ? [
+            for (final p in widget.message.parts)
+              if (p is TextPart && p.text.isNotEmpty) p.text,
+          ].join('\n')
+        : '';
     final showActions = _isExpanded && _hasAnyAction;
     final showOutline = showActions || widget.isEditing || widget.highlighted;
     final outlineColor = widget.isError
@@ -204,7 +218,8 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
                 SelectionContainer.disabled(
                   child: MessageAttachments(attachments: widget.attachments),
                 ),
-                if (userText.isNotEmpty) const SizedBox(height: AppSpacing.s),
+                if (userText.isNotEmpty || bubbleEvents.isNotEmpty)
+                  const SizedBox(height: AppSpacing.s),
               ],
               if (userText.isNotEmpty)
                 Text(
@@ -215,6 +230,13 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
                     color: widget.isError ? qy.err : qy.ink,
                   ),
                 ),
+              for (var i = 0; i < bubbleEvents.length; i++) ...[
+                if (userText.isNotEmpty || i > 0)
+                  const SizedBox(height: AppSpacing.xs),
+                SelectionContainer.disabled(
+                  child: UiEventPartView(part: bubbleEvents[i]),
+                ),
+              ],
             ],
           ),
         ),
@@ -264,6 +286,7 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
                 ],
               ),
             ),
+            for (final snap in snapshotEvents) UiEventPartView(part: snap),
             if (hasSiblings)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
