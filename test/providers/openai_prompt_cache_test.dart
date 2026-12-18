@@ -513,6 +513,81 @@ void main() {
       same(payload),
     );
     expect(payload, isNot(contains('prompt_cache_key')));
+
+    // OpenCode 全四协议自动注入 x-opencode-session: ses_...，且不污染请求体。
+    for (final endpoint in const [
+      'https://opencode.ai/inference/openai/v1/chat/completions',
+      'https://opencode.ai/inference/go/openai/v1/chat/completions',
+      'https://opencode.ai/inference/go/openai/v1/responses',
+      'https://opencode.ai/inference/go/anthropic/v1/messages',
+      'https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse',
+      'https://opencode.ai/zen/v1/chat/completions',
+      'https://opencode.ai/zen/go/v1/chat/completions',
+    ]) {
+      final routed = await route(_profile, _request, endpoint);
+      expect(routed.payload, same(payload));
+      expect(
+        routed.headers['x-opencode-session'],
+        matches(RegExp(r'^ses_[a-f0-9]{48}$')),
+      );
+      expect(routed.headers.containsKey('x-session-id'), isFalse);
+    }
+    // 非对话路径与伪造域名在 auto 下不自动注入；手动配置头与 omit 模式优先生效。
+    for (final skipped in const [
+      'https://opencode.ai/inference/go/openai/v1/models',
+      'https://opencode.ai/inference/go/openai/v1/embeddings',
+      'https://opencode.ai.example/inference/go/openai/v1/chat/completions',
+      'http://opencode.ai/inference/go/openai/v1/chat/completions',
+    ]) {
+      final routed = await route(_profile, _request, skipped);
+      expect(routed.headers, isEmpty);
+      expect(routed.payload, same(payload));
+    }
+    final manualOpenCodeHeader = await route(
+      _profile,
+      _request,
+      'https://opencode.ai/inference/go/openai/v1/chat/completions',
+      headers: {'X-OpenCode-Session': 'ses_manual'},
+    );
+    expect(manualOpenCodeHeader.headers, {'X-OpenCode-Session': 'ses_manual'});
+    expect(
+      (await route(
+        _profile.copyWith(
+          gatewayConfig: const ProviderGatewayConfig(
+            promptCacheRouting: PromptCacheRouting.omit,
+          ),
+        ),
+        _request,
+        'https://opencode.ai/inference/go/openai/v1/chat/completions',
+      )).headers,
+      isEmpty,
+    );
+    // 显式选择 opencodeSessionHeader 可用于自定义代理；非 OpenAI 协议忽略 bodyKey。
+    final customProxy = await route(
+      _profile.copyWith(
+        gatewayConfig: const ProviderGatewayConfig(
+          promptCacheRouting: PromptCacheRouting.opencodeSessionHeader,
+        ),
+      ),
+      _request,
+      'https://proxy.example/inference/go/openai/v1/chat/completions',
+    );
+    expect(
+      customProxy.headers['x-opencode-session'],
+      matches(RegExp(r'^ses_[a-f0-9]{48}$')),
+    );
+    for (final nonOpenAi in const [
+      ApiProtocol.anthropicMessages,
+      ApiProtocol.googleGenerativeAi,
+    ]) {
+      final nonOpenAiBodyKey = await route(
+        profile.copyWith(protocol: nonOpenAi),
+        _request,
+        custom,
+      );
+      expect(nonOpenAiBodyKey.payload, same(payload));
+      expect(nonOpenAiBodyKey.headers, isEmpty);
+    }
   });
 
   test('比较诊断仅在同一身份正常完成后注入，计量指纹不变且比较 ID 不落库', () async {

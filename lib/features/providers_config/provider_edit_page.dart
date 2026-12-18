@@ -429,7 +429,10 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     setState(() {
       _presetId = preset.id;
       if (widget.profileId == null) _protocol = preset.protocol;
-      if (preset.baseUrl.isNotEmpty) _baseUrlController.text = preset.baseUrl;
+      final nextBaseUrl = widget.profileId == null
+          ? preset.baseUrl
+          : preset.baseUrlForProtocol(_protocol);
+      if (nextBaseUrl.isNotEmpty) _baseUrlController.text = nextBaseUrl;
       if (_nameController.text.trim().isEmpty && preset.id != 'custom') {
         _nameController.text = preset.name;
       }
@@ -442,6 +445,19 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     if (_busy || protocol == _protocol) return;
     setState(() {
       _protocol = protocol;
+      if (_preset.protocolBaseUrls.containsKey(protocol) &&
+          (_baseUrlController.text.trim().isEmpty ||
+              _preset.isDefaultBaseUrl(_baseUrlController.text))) {
+        _baseUrlController.text = _preset.baseUrlForProtocol(protocol);
+      }
+      if (protocol != ApiProtocol.openaiResponses &&
+          protocol != ApiProtocol.openaiCompletions &&
+          _gatewayDraft.config.promptCacheRouting ==
+              PromptCacheRouting.bodyKey) {
+        _gatewayDraft.config = _gatewayDraft.config.copyWith(
+          promptCacheRouting: PromptCacheRouting.auto,
+        );
+      }
       final currentStrategy = _gatewayDraft.config.nativeSearch.strategy;
       if (!supportedNativeSearchStrategies(protocol)
           .contains(currentStrategy)) {

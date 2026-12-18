@@ -41,6 +41,19 @@ void main() {
       expect(compat.thinkingFormat, ThinkingFormat.openrouter);
     });
 
+    test('opencode.ai → openai 格式 + max_tokens + 无 developer', () {
+      for (final url in const [
+        'https://opencode.ai/inference/openai/v1',
+        'https://opencode.ai/inference/go/openai/v1',
+      ]) {
+        final compat = OpenAiCompat.sniff(url);
+        expect(compat.thinkingFormat, ThinkingFormat.openai);
+        expect(compat.maxTokensField, 'max_tokens');
+        expect(compat.supportsDeveloperRole, isFalse);
+        expect(compat.supportsStreamIncludeUsage, isTrue);
+      }
+    });
+
     test('api.moonshot → openai 格式 + max_tokens', () {
       final compat = OpenAiCompat.sniff('https://api.moonshot.cn/v1');
       expect(compat.thinkingFormat, ThinkingFormat.openai);

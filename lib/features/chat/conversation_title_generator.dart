@@ -118,6 +118,7 @@ class ConversationTitleGenerator {
         reasoningEffort: ReasoningEffort.off,
         temperature: 0.2,
         maxOutputTokens: 96,
+        cacheScope: 'title:${run.conversationId}',
       );
       await requests.prepare(
         ModelRequestRecord(

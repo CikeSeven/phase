@@ -130,6 +130,8 @@ class ModelCatalog {
     'siliconflow': 'siliconflow',
     'minimax': 'minimax',
     'minimax-cn': 'minimax-cn',
+    'opencode': 'opencode',
+    'opencode-go': 'opencode-go',
     'openrouter': 'openrouter',
     'groq': 'groq',
     'xai': 'xai',

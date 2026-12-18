@@ -149,6 +149,30 @@ void main() {
       expect(catalog.lookup('openrouter', 'gpt-5')?.contextWindow, 999000);
     });
 
+    test('opencode 与 opencode-go 预设优先匹配各自目录条目', () {
+      const catalog = ModelCatalog(
+        providers: {
+          'anthropic': {
+            'claude-haiku-5-5': ModelCatalogEntry(contextWindow: 200000),
+          },
+          'opencode': {
+            'claude-haiku-5-5': ModelCatalogEntry(contextWindow: 1000000),
+          },
+          'opencode-go': {
+            'claude-haiku-5-5': ModelCatalogEntry(contextWindow: 500000),
+          },
+        },
+      );
+      expect(
+        catalog.lookup('opencode', 'claude-haiku-5-5')?.contextWindow,
+        1000000,
+      );
+      expect(
+        catalog.lookup('opencode-go', 'claude-haiku-5-5')?.contextWindow,
+        500000,
+      );
+    });
+
     test('未知模型返回 null', () {
       expect(catalog.lookup('anthropic', 'nonexistent-model'), isNull);
     });

@@ -17,6 +17,7 @@
 | `qwen.svg` | `bailian-color.svg`（预设对应阿里云百炼服务） |
 | `siliconflow.svg` | `siliconcloud-color.svg` |
 | `minimax.svg` | `minimax-color.svg`（国内及国际预设共用） |
+| `opencode.svg` | `opencode.svg`（OpenCode 与 OpenCode Go 预设共用） |
 | `openrouter.svg` | `openrouter.svg` |
 | `groq.svg` | `groq.svg` |
 | `xai.svg` | `xai.svg` |

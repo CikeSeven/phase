@@ -57,8 +57,32 @@ class ProviderGatewaySection extends StatelessWidget {
     return '已配置 $count 项（加密存储）';
   }
 
+  Map<PromptCacheRouting, String> _cacheRoutingOptions() {
+    if (protocol == ApiProtocol.openaiResponses ||
+        protocol == ApiProtocol.openaiCompletions) {
+      return const {
+        PromptCacheRouting.auto: '自动（已知端点）',
+        PromptCacheRouting.bodyKey: '会话键 · prompt_cache_key',
+        PromptCacheRouting.sessionHeader: '会话头 · x-session-id',
+        PromptCacheRouting.opencodeSessionHeader: '会话头 · x-opencode-session',
+        PromptCacheRouting.omit: '不自动添加',
+      };
+    }
+    return const {
+      PromptCacheRouting.auto: '自动（已知端点）',
+      PromptCacheRouting.opencodeSessionHeader: '会话头 · x-opencode-session',
+      PromptCacheRouting.sessionHeader: '会话头 · x-session-id',
+      PromptCacheRouting.omit: '不自动添加',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cacheRoutingOptions = _cacheRoutingOptions();
+    final cacheRoutingValue =
+        cacheRoutingOptions.containsKey(gatewayConfig.promptCacheRouting)
+        ? gatewayConfig.promptCacheRouting
+        : PromptCacheRouting.auto;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -96,29 +120,22 @@ class ProviderGatewaySection extends StatelessWidget {
               subtitle: gatewayConfig.timeouts.summaryLabel(),
               onTap: enabled ? onEditTimeout : null,
             ),
-            if (protocol == ApiProtocol.openaiResponses ||
-                protocol == ApiProtocol.openaiCompletions)
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const QiaoyueFieldLabel('提示缓存路由'),
-                    AppDropdown<PromptCacheRouting>(
-                      key: const ValueKey('provider-cache-routing-dropdown'),
-                      label: '提示缓存路由',
-                      value: gatewayConfig.promptCacheRouting,
-                      options: const {
-                        PromptCacheRouting.auto: '自动（已知端点）',
-                        PromptCacheRouting.bodyKey: '会话键 · prompt_cache_key',
-                        PromptCacheRouting.sessionHeader: '会话头 · x-session-id',
-                        PromptCacheRouting.omit: '不自动添加',
-                      },
-                      onChanged: enabled ? onPromptCacheRoutingChanged : null,
-                    ),
-                  ],
-                ),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const QiaoyueFieldLabel('提示缓存路由'),
+                  AppDropdown<PromptCacheRouting>(
+                    key: const ValueKey('provider-cache-routing-dropdown'),
+                    label: '提示缓存路由',
+                    value: cacheRoutingValue,
+                    options: cacheRoutingOptions,
+                    onChanged: enabled ? onPromptCacheRoutingChanged : null,
+                  ),
+                ],
               ),
+            ),
             if (protocol == ApiProtocol.anthropicMessages)
               Padding(
                 key: const ValueKey('provider-anthropic-cache-row'),

@@ -196,6 +196,7 @@ void main() {
     expect(records.single.purpose, ModelRequestPurpose.conversationTitle);
     expect(records.single.status, ModelRequestStatus.completed);
     expect(provider.requests, hasLength(1));
+    expect(provider.requests.single.cacheScope, 'title:$conversationId');
   });
 
   test('用户已手动重命名时不被迟到自动标题覆写', () async {

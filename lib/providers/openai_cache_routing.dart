@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../core/error/failure.dart';
 import '../core/utils/logger.dart';
 import '../data/datasources/local/prompt_cache_key.dart';
+import '../data/models/api_protocol.dart';
 import '../data/models/chat_chunk.dart';
 import '../data/models/chat_request.dart';
 import '../data/models/openai_cache.dart';
@@ -45,16 +46,30 @@ Future<RoutedRequest> routePromptCache(
       ? _automatic(uri, request.modelId)
       : mode;
   if (route == PromptCacheRouting.omit) return original;
+  if (route == PromptCacheRouting.bodyKey &&
+      profile.protocol != ApiProtocol.openaiResponses &&
+      profile.protocol != ApiProtocol.openaiCompletions) {
+    return original;
+  }
 
   // 本地随机生成的会话/配置 ID 只作为分组输入。不同端点的标识不可直接关联，
   // 不使用 API Key、对话内容或用户的设备信息。
   final input = jsonEncode(['v1', profile.id, uri.origin, uri.path, scope]);
+  final prefix = route == PromptCacheRouting.opencodeSessionHeader
+      ? 'ses_'
+      : 'pc_';
   final String key;
   try {
-    key = await (cacheKey ?? PromptCacheKey.shared).derive(input);
+    key = await (cacheKey ?? PromptCacheKey.shared).derive(
+      input,
+      prefix: prefix,
+    );
   } on StorageFailure {
     AppLogger.warning('安全存储不可用，已略过本次提示缓存路由');
     return original;
+  }
+  if (route == PromptCacheRouting.opencodeSessionHeader) {
+    return (payload: payload, headers: {...headers, 'x-opencode-session': key});
   }
   if (route == PromptCacheRouting.sessionHeader) {
     return (payload: payload, headers: {...headers, 'x-session-id': key});
@@ -68,6 +83,7 @@ const _sessionHeaders = {
   'session_id',
   'x-grok-conv-id',
   'x-session-affinity',
+  'x-opencode-session',
 };
 
 // 官方 5.6 起自动路由。未知别名、第三方中转和非标准路径不做推断。
@@ -93,6 +109,11 @@ PromptCacheRouting _automatic(Uri uri, String model) {
   if (uri.scheme != 'https' || uri.port != 443 || uri.userInfo.isNotEmpty) {
     return PromptCacheRouting.omit;
   }
+  if (uri.host == 'opencode.ai') {
+    return _isOpenCodeChatPath(uri.path)
+        ? PromptCacheRouting.opencodeSessionHeader
+        : PromptCacheRouting.omit;
+  }
   final base = uri.host == 'openrouter.ai' ? '/api/v1' : '/v1';
   if (uri.path != '$base/responses' && uri.path != '$base/chat/completions') {
     return PromptCacheRouting.omit;
@@ -104,6 +125,18 @@ PromptCacheRouting _automatic(Uri uri, String model) {
     'openrouter.ai' => PromptCacheRouting.sessionHeader,
     _ => PromptCacheRouting.omit,
   };
+}
+
+bool _isOpenCodeChatPath(String path) {
+  if (!path.startsWith('/inference/') && !path.startsWith('/zen/')) {
+    return false;
+  }
+  return path.endsWith('/chat/completions') ||
+      path.endsWith('/responses') ||
+      path.endsWith('/messages') ||
+      (path.contains('/models/') &&
+          (path.endsWith(':streamGenerateContent') ||
+              path.endsWith(':generateContent')));
 }
 
 /// 协议解码器兼容旧模型的 P−R 推导。已知会单独计费写入的模型若漏报 W，
