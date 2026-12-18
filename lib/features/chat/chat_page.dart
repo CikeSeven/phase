@@ -31,6 +31,8 @@ import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/writing_block.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/generated_ui_repository.dart';
+import '../../../data/repositories/memory_governance.dart';
+import '../../../data/repositories/memory_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
 import '../../../data/repositories/writing_block_repository.dart';
 import '../browser/workbench/side_ask/side_ask_controller.dart';
@@ -48,6 +50,8 @@ import '../generative_ui/state/branch_tool_calls_tracker.dart';
 import '../generative_ui/state/ui_perception_controller.dart';
 import '../generative_ui/state/ui_tool_action_runner.dart';
 import '../generative_ui/widgets/generative_ui_chat_scope.dart';
+import '../memory/memory_tools.dart';
+import '../memory/memory_ui_helpers.dart';
 import '../writing_block/writing_block_chat_scope.dart';
 import '../writing_block/writing_block_session.dart';
 import '../projects/project_navigation.dart';
@@ -296,6 +300,70 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       );
   }
 
+  void _showMemoryMutationToast(MemoryMutationEvent event) {
+    final label = switch (event.action) {
+      MemoryMutationAction.create => '已记住新内容',
+      MemoryMutationAction.replace ||
+      MemoryMutationAction.update ||
+      MemoryMutationAction.merge => '已更新记忆',
+      MemoryMutationAction.delete => '已忘记对应记忆',
+    };
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        buildAppSnackBar(
+          content: Text(label),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () => unawaited(_undoOrInspectMemoryMutation(event)),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _undoOrInspectMemoryMutation(MemoryMutationEvent event) async {
+    try {
+      final repo = await ref.read(memoryRepositoryProvider.future);
+      final logs = await repo.listChangeLogs(
+        memoryId: event.memoryId,
+        limit: 1,
+      );
+      final operationId = logs.firstOrNull?.operationId;
+      if (operationId != null && operationId.isNotEmpty) {
+        final result = await repo.undoOperation(operationId);
+        if (result.undone) {
+          await syncMemoryMutationSideEffects(
+            ref,
+            invalidateEmbeddingCache: true,
+            notifyPrivacyOrPermissionChanged: true,
+          );
+          if (!mounted) return;
+          ScaffoldMessenger.maybeOf(context)
+            ?..hideCurrentSnackBar()
+            ..showSnackBar(
+              buildAppSnackBar(
+                content: const Text('已撤销本次记忆变更'),
+                action: SnackBarAction(
+                  label: '查看',
+                  onPressed: () {
+                    if (mounted) context.push('/settings/memories?tab=history');
+                  },
+                ),
+              ),
+            );
+          return;
+        }
+      }
+      if (mounted) context.push('/settings/memories?tab=history');
+    } on Failure catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(buildAppSnackBar(content: Text(error.userMessage)));
+    }
+  }
+
   void _syncDrawerGuards() {
     final anyOpen = _drawerOpen.value || _workbenchOpen.value;
     if (_anyDrawerOpen.value != anyOpen) {
@@ -434,6 +502,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   Widget build(BuildContext context) {
     // 保持侧栏会话列表流在页面驻留期常热，打开侧栏首帧即命中缓存，避免每次拉出重查数据库。
     ref.listen(standaloneConversationsProvider, (_, _) {});
+    ref.listen(chatMemoryFeedbackProvider, (previous, next) {
+      if (next == null || previous?.seq == next.seq) return;
+      if (next.conversationId !=
+          ref.read(activeConversationProvider).conversationId) {
+        return;
+      }
+      _showMemoryMutationToast(next.event);
+    });
     ref.listen<bool>(executionControllerProvider.select((s) => s.foreground), (
       previous,
       foreground,

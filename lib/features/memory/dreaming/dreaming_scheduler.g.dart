@@ -30,17 +30,26 @@ final class MemoryConsolidatorProvider
         name: r'memoryConsolidatorProvider',
         isAutoDispose: false,
         dependencies: <ProviderOrFamily>[
-          secureKeyStorageProvider,
-          aiProviderFactoryProvider,
+          settingsStorageProvider,
+          modelCatalogProvider,
+          memoryEmbeddingServiceProvider,
         ],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           MemoryConsolidatorProvider.$allTransitiveDependencies0,
           MemoryConsolidatorProvider.$allTransitiveDependencies1,
-        ],
+          MemoryConsolidatorProvider.$allTransitiveDependencies2,
+          MemoryConsolidatorProvider.$allTransitiveDependencies3,
+          MemoryConsolidatorProvider.$allTransitiveDependencies4,
+        },
       );
 
-  static final $allTransitiveDependencies0 = secureKeyStorageProvider;
-  static final $allTransitiveDependencies1 = aiProviderFactoryProvider;
+  static final $allTransitiveDependencies0 = settingsStorageProvider;
+  static final $allTransitiveDependencies1 =
+      SettingsStorageProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 = modelCatalogProvider;
+  static final $allTransitiveDependencies3 =
+      ModelCatalogProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies4 = memoryEmbeddingServiceProvider;
 
   @override
   String debugGetCreateSourceHash() => _$memoryConsolidatorHash();
@@ -58,7 +67,7 @@ final class MemoryConsolidatorProvider
 }
 
 String _$memoryConsolidatorHash() =>
-    r'd15c44b85db10dda985e230c66dcc79210d9ddba';
+    r'f66388bf6606d64d6e5bdc268ff277a61b5f5599';
 
 /// 进程内记忆整理运行态计数（与数据库 `runningJobs` 共同驱动全局「正在整理」展示，脱离单页生命周期）。
 
@@ -186,11 +195,14 @@ final class DreamingSchedulerProvider
         name: r'dreamingSchedulerProvider',
         isAutoDispose: false,
         dependencies: <ProviderOrFamily>[memoryConsolidatorProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           DreamingSchedulerProvider.$allTransitiveDependencies0,
           DreamingSchedulerProvider.$allTransitiveDependencies1,
           DreamingSchedulerProvider.$allTransitiveDependencies2,
-        ],
+          DreamingSchedulerProvider.$allTransitiveDependencies3,
+          DreamingSchedulerProvider.$allTransitiveDependencies4,
+          DreamingSchedulerProvider.$allTransitiveDependencies5,
+        },
       );
 
   static final $allTransitiveDependencies0 = memoryConsolidatorProvider;
@@ -198,6 +210,12 @@ final class DreamingSchedulerProvider
       MemoryConsolidatorProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       MemoryConsolidatorProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      MemoryConsolidatorProvider.$allTransitiveDependencies2;
+  static final $allTransitiveDependencies4 =
+      MemoryConsolidatorProvider.$allTransitiveDependencies3;
+  static final $allTransitiveDependencies5 =
+      MemoryConsolidatorProvider.$allTransitiveDependencies4;
 
   @override
   String debugGetCreateSourceHash() => _$dreamingSchedulerHash();

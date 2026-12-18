@@ -16,6 +16,7 @@ class QueuedChatMessage {
     required this.createdAt,
     this.kind = QueuedMessageKind.queue,
     this.frozenDraftSnapshot,
+    this.wasTemporary = false,
   }) : attachments = List.unmodifiable(attachments);
 
   final String id;
@@ -26,6 +27,7 @@ class QueuedChatMessage {
   final DateTime createdAt;
   final QueuedMessageKind kind;
   final FrozenWritingDraftSnapshot? frozenDraftSnapshot;
+  final bool wasTemporary;
 
   bool get isSteering => kind == QueuedMessageKind.steering;
 
@@ -61,6 +63,7 @@ class QueuedChatMessage {
     List<Attachment>? attachments,
     QueuedMessageKind? kind,
     FrozenWritingDraftSnapshot? frozenDraftSnapshot,
+    bool? wasTemporary,
   }) {
     return QueuedChatMessage(
       id: id,
@@ -71,6 +74,7 @@ class QueuedChatMessage {
       createdAt: createdAt,
       kind: kind ?? this.kind,
       frozenDraftSnapshot: frozenDraftSnapshot ?? this.frozenDraftSnapshot,
+      wasTemporary: wasTemporary ?? this.wasTemporary,
     );
   }
 }

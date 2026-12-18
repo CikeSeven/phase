@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import '../../../core/error/failure.dart';
+import '../../../core/utils/logger.dart';
 import '../../../data/models/assistant.dart';
+import '../../../data/models/chat_message.dart';
 import '../../../data/models/conversation.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/models/personalization.dart';
@@ -11,6 +13,35 @@ import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/memory_repository.dart';
 import '../../../data/repositories/personalization_repository.dart';
 import '../tools/tool.dart';
+import 'memory_embedding_service.dart';
+import 'memory_retrieval_service.dart';
+
+/// 仅当本次具体调用预览获得用户明确人工批准（单次确认或本轮授权的首条明确批准）时返回 true。
+/// `ToolPolicy.allow`、`PermissionMode.fullAccess` 自动放行以及后续静默复用的本轮授权均不计作人工确认。
+bool _isExplicitlyApprovedByUser(ToolContext context) {
+  if (!context.confirmed) return false;
+  final grant = context.permissionGrant;
+  if (grant == null) return true;
+  return grant.approvedCallId == context.toolCallId;
+}
+
+final _reRememberIntentPattern = RegExp(
+  r'(重新记(?:住|一下|下|录|起)?|再次记(?:住|一下|下|录)?|再记(?:住|一下|下|录)'
+  r'|恢复记(?:住|忆|录)|解除(?:遗忘)?抑制|取消(?:遗忘)?抑制|允许重新记(?:住|忆)'
+  r'|把.{0,12}(?:重新|再)记(?:住|一下|下|录)?'
+  r'|\b(?:re-?remember|unforget|remember\s+(?:this|that|it)?\s*again'
+  r'|restore\s+(?:the\s+|that\s+|this\s+)?memory'
+  r'|clear\s+(?:the\s+)?suppression)\b)',
+  caseSensitive: false,
+);
+
+/// 判断用户本轮原话是否包含明确的「重新记住 / 解除遗忘抑制」意图。
+bool hasExplicitReRememberCue(String? userText) {
+  if (userText == null) return false;
+  final trimmed = userText.trim();
+  if (trimmed.isEmpty) return false;
+  return _reRememberIntentPattern.hasMatch(trimmed);
+}
 
 /// 记忆工具共用的实时权限复核器：冻结快照与实时策略取单调交集，运行中收紧权限立即生效。
 class MemoryToolAuth {
@@ -68,6 +99,9 @@ class MemoryToolAuth {
     }
   }
 
+  /// 读取最新全局个性化设置（供检索服务校验向量出站授权与预算）。
+  Future<GlobalPersonalizationSettings> readGlobalSettings() => _readGlobal();
+
   /// 计算冻结快照与实时配置的更严格交集，保证权限收紧后无法继续读写。
   Future<EffectiveContextPolicy> resolveLivePolicy() async {
     final assistant = await _readAssistant();
@@ -110,10 +144,42 @@ class MemoryToolAuth {
       return ToolPolicy.deny;
     }
     if (isWrite) {
-      if (!live.canWriteMemory) return ToolPolicy.deny;
-      return live.memoryWriteApproval;
+      if (!live.canWriteMemoryByTool) return ToolPolicy.deny;
+      return live.mainSessionWriteApproval;
     }
     return live.canReadMemory ? ToolPolicy.allow : ToolPolicy.deny;
+  }
+
+  /// 读取本轮用户原话并校验是否明确要求「重新记住 / 解除遗忘抑制」。
+  /// 模型自行声明、审批放行或无法读取用户原话时一律返回 false。
+  Future<bool> hasExplicitReRememberIntent(
+    String sourceMessageId, {
+    String? overrideUserText,
+  }) async {
+    if (overrideUserText != null) {
+      return hasExplicitReRememberCue(overrideUserText);
+    }
+    if (conversations == null || conversationId == null) return false;
+    final ConversationThread? thread;
+    try {
+      thread = await conversations!.getThread(conversationId!);
+    } on Failure {
+      return false;
+    } on Exception {
+      return false;
+    }
+    if (thread == null || thread.branch.isEmpty) return false;
+    ChatMessage? target;
+    for (final msg in thread.branch.reversed) {
+      if (msg.id == sourceMessageId && msg.role == ChatRole.user) {
+        target = msg;
+        break;
+      }
+    }
+    target ??= thread.branch.reversed
+        .where((m) => m.role == ChatRole.user)
+        .firstOrNull;
+    return hasExplicitReRememberCue(target?.text);
   }
 
   static const _deniedPolicy = EffectiveContextPolicy(
@@ -123,9 +189,11 @@ class MemoryToolAuth {
     userInstructionsEnabled: false,
     memoryReadScope: MemoryAccessScope.none,
     memoryWriteScope: MemoryAccessScope.none,
+    memoryWriteDisabled: true,
     memoryWriteApproval: ToolPolicy.deny,
     proactiveInjectionEnabled: false,
     autoConsolidationEnabled: false,
+    backgroundUpdateMode: MemoryUpdateMode.explicitOnly,
     recentConversationsEnabled: false,
     crossConversationSearchEnabled: false,
     projectContextEnabled: false,
@@ -214,6 +282,9 @@ class MemoryTool extends Tool {
     this.conversationId,
     this.projectId,
     this.effectivePolicy,
+    this.currentUserMessageText,
+    this.retrievalService,
+    this.embeddingService,
     this.onMutated,
   });
 
@@ -227,7 +298,10 @@ class MemoryTool extends Tool {
   final String sourceMessageId;
   final MemoryScope scope;
   final EffectiveContextPolicy? effectivePolicy;
+  final String? currentUserMessageText;
   final bool write;
+  final MemoryRetrievalService? retrievalService;
+  final MemoryEmbeddingService? embeddingService;
   final void Function(MemoryMutationEvent event)? onMutated;
 
   MemoryToolAuth get _auth => MemoryToolAuth(
@@ -265,6 +339,7 @@ class MemoryTool extends Tool {
             },
             'content': {'type': 'string', 'maxLength': 2000},
             'category': {'type': 'string', 'enum': _memoryCategoryValues},
+            'topic': {'type': 'string', 'maxLength': 80},
             'pinned': {'type': 'boolean'},
             'expiresAt': {'type': 'string'},
             'mode': {
@@ -273,7 +348,18 @@ class MemoryTool extends Tool {
             },
             'targetId': {'type': 'string'},
             'expectedRevision': {'type': 'integer', 'minimum': 1},
+            'mergeIds': {
+              'type': 'array',
+              'items': {'type': 'string'},
+              'maxItems': 10,
+            },
+            'expectedMergeRevisions': {
+              'type': 'object',
+              'additionalProperties': {'type': 'integer', 'minimum': 1},
+            },
             'force': {'type': 'boolean'},
+            'reRemember': {'type': 'boolean'},
+            'clearSuppression': {'type': 'boolean'},
           },
           'required': ['content', 'scope'],
           'additionalProperties': false,
@@ -294,9 +380,13 @@ class MemoryTool extends Tool {
   Set<String> get requiredCapabilities => const {};
 
   @override
-  ToolPolicy get defaultPolicy => write
-      ? (effectivePolicy?.memoryWriteApproval ?? ToolPolicy.ask)
-      : ToolPolicy.allow;
+  ToolPolicy get defaultPolicy {
+    if (!write) return ToolPolicy.allow;
+    final policy = effectivePolicy;
+    if (policy == null) return ToolPolicy.ask;
+    if (!policy.canWriteMemoryByTool) return ToolPolicy.deny;
+    return policy.mainSessionWriteApproval;
+  }
 
   @override
   String describeAction(Map<String, dynamic> arguments) {
@@ -342,6 +432,9 @@ class MemoryTool extends Tool {
         !_memoryCategoryValues.contains(arguments['category'])) {
       return '记忆分类无效';
     }
+    if (arguments['topic'] case final String topic when topic.length > 80) {
+      return 'topic 最多 80 字';
+    }
     if (arguments['expiresAt'] case final String raw when raw.isNotEmpty) {
       if (DateTime.tryParse(raw) == null) {
         return 'expiresAt 须为 ISO-8601 时间格式';
@@ -356,6 +449,36 @@ class MemoryTool extends Tool {
             (arguments['targetId'] as String).trim().isEmpty ||
             arguments['expectedRevision'] is! int)) {
       return '$mode 模式需要提供 targetId 与 expectedRevision';
+    }
+    if (arguments['mergeIds'] != null && arguments['mergeIds'] is! List) {
+      return 'mergeIds 须为记忆 ID 数组';
+    }
+    final targetId = (arguments['targetId'] as String?)?.trim() ?? '';
+    final rawMergeIds = arguments['mergeIds'] as List?;
+    final secondaryIds = <String>{};
+    if (rawMergeIds != null) {
+      for (final item in rawMergeIds) {
+        if (item is! String || item.trim().isEmpty) {
+          return 'mergeIds 中每项须为非空记忆 ID';
+        }
+        final trimmed = item.trim();
+        if (trimmed != targetId) secondaryIds.add(trimmed);
+      }
+    }
+    if (secondaryIds.isNotEmpty) {
+      if (mode != 'merge') {
+        return '提供 mergeIds 时 mode 必须为 merge';
+      }
+      final rawRevMap = arguments['expectedMergeRevisions'];
+      if (rawRevMap is! Map) {
+        return '合并记忆时必须提供所有待合并条目的 expectedMergeRevisions';
+      }
+      for (final otherId in secondaryIds) {
+        final rev = rawRevMap[otherId];
+        if (rev is! int || rev < 1) {
+          return '缺少待合并记忆 $otherId 的有效预期版本号 expectedMergeRevisions';
+        }
+      }
     }
     return null;
   }
@@ -386,24 +509,54 @@ class MemoryTool extends Tool {
           ? MemoryCategory.fromName(arguments['category'] as String)
           : null;
       final limit = (arguments['limit'] as int?) ?? 20;
-      final hits = await repository.searchScored(
-        arguments['query'] as String,
+      final globalSettings = await _auth.readGlobalSettings();
+      cancellation.throwIfCancelled();
+      final retrieval =
+          retrievalService ??
+          MemoryRetrievalService(
+            memories: repository,
+            embeddingService: embeddingService,
+          );
+      final result = await retrieval.search(
+        query: arguments['query'] as String,
         scope: livePolicy.memoryReadScope,
+        policy: livePolicy,
+        globalSettings: globalSettings,
         assistantId: assistantId,
         projectId: projectId,
         category: category,
-        useSemanticHybrid: livePolicy.semanticHybridEnabled,
         maxResults: limit,
         maxCharacters: 4000,
+        intent: RetrievalExecutionIntent.toolCall,
       );
-      if (hits.isEmpty) {
-        return const ToolOutcome.success('没有匹配的已启用记忆。');
-      }
-      final body = hits.map((h) => memoryText(h.entry)).join('\n');
-      return ToolOutcome.success('匹配的记忆（共 ${hits.length} 条，最多 4000 字）：\n$body');
+      return ToolOutcome.success(
+        jsonEncode({
+          'count': result.hits.length,
+          'retrievalPath': result.scoringPath.name,
+          'vectorFallbackReason': result.vectorFallbackReason.name,
+          'memories': [
+            for (final hit in result.hits)
+              {
+                'id': hit.entry.id,
+                'scopeType': hit.entry.scopeType.name,
+                if (hit.entry.ownerId != null) 'ownerId': hit.entry.ownerId,
+                'category': hit.entry.category.name,
+                'revision': hit.entry.revision,
+                'pinned': hit.entry.pinned,
+                'locked': hit.entry.locked,
+                if (hit.entry.topic.isNotEmpty) 'topic': hit.entry.topic,
+                if (hit.entry.sourceMessageId != null)
+                  'sourceMessageId': hit.entry.sourceMessageId,
+                if (hit.entry.sourceRunId != null)
+                  'sourceRunId': hit.entry.sourceRunId,
+                'content': hit.entry.content,
+              },
+          ],
+        }),
+      );
     }
 
-    if (!livePolicy.canWriteMemory) {
+    if (!livePolicy.canWriteMemoryByTool) {
       return const ToolOutcome.failure('当前策略不允许写入长期记忆');
     }
 
@@ -440,6 +593,9 @@ class MemoryTool extends Tool {
         : (scopeType == MemoryScopeType.project
               ? MemoryCategory.project
               : MemoryCategory.fact);
+    final topic = arguments['topic'] is String
+        ? (arguments['topic'] as String).trim()
+        : null;
     final pinned = arguments['pinned'] as bool? ?? false;
     final rawExpires = arguments['expiresAt'] as String?;
     final clearExpires = rawExpires != null && rawExpires.isEmpty;
@@ -448,6 +604,18 @@ class MemoryTool extends Tool {
         : null;
     final mode = arguments['mode'] as String? ?? 'add';
     final force = arguments['force'] as bool? ?? false;
+    final requestedClearSuppression =
+        arguments['reRemember'] == true ||
+        arguments['clearSuppression'] == true;
+    final allowClearSuppression =
+        requestedClearSuppression &&
+        await _auth.hasExplicitReRememberIntent(
+          sourceMessageId,
+          overrideUserText: currentUserMessageText,
+        );
+    final approvedAt = _isExplicitlyApprovedByUser(context)
+        ? DateTime.now()
+        : null;
     final sourceRef = MemorySourceRef(
       conversationId: context.conversationId,
       messageId: sourceMessageId,
@@ -458,60 +626,122 @@ class MemoryTool extends Tool {
     if (mode == 'replace' || mode == 'merge') {
       final targetId = (arguments['targetId'] as String).trim();
       final expectedRevision = arguments['expectedRevision'] as int;
-      final updated = mode == 'replace'
-          ? await repository.replace(
-              targetId,
-              content: content,
-              expectedRevision: expectedRevision,
-              category: category,
-              pinned: arguments.containsKey('pinned') ? pinned : null,
-              expiresAt: expiresAt,
-              clearExpiresAt: clearExpires,
-              appendSources: [sourceRef],
-              sourceType: MemorySourceType.modelExplicitTool,
-              expectedScopeType: scopeType,
-              expectedOwnerId: ownerId,
-              actor: 'mainModel',
-            )
-          : await repository.merge(
-              targetId: targetId,
-              mergeIds: const [],
-              mergedContent: content,
-              expectedTargetRevision: expectedRevision,
-              category: category,
-              pinned: arguments.containsKey('pinned') ? pinned : null,
-              expiresAt: expiresAt,
-              clearExpiresAt: clearExpires,
-              extraSources: [sourceRef],
-              expectedScopeType: scopeType,
-              expectedOwnerId: ownerId,
-              actor: 'mainModel',
+      final secondaryIds = {
+        for (final item in arguments['mergeIds'] as List? ?? const [])
+          if (item is String &&
+              item.trim().isNotEmpty &&
+              item.trim() != targetId)
+            item.trim(),
+      }.toList();
+      final doMerge = mode == 'merge' && secondaryIds.isNotEmpty;
+      final mergeRevs = <String, int>{};
+      if (doMerge) {
+        final rawRevMap = arguments['expectedMergeRevisions'];
+        if (rawRevMap is! Map) {
+          return const ToolOutcome.failure(
+            '合并记忆时必须提供所有待合并条目的 expectedMergeRevisions',
+          );
+        }
+        for (final otherId in secondaryIds) {
+          final rev = rawRevMap[otherId];
+          if (rev is! int || rev < 1) {
+            return ToolOutcome.failure(
+              '缺少待合并记忆 $otherId 的有效预期版本号 expectedMergeRevisions',
             );
-      onMutated?.call(
-        MemoryMutationEvent(
-          action: mode == 'replace'
-              ? MemoryMutationAction.replace
-              : MemoryMutationAction.merge,
-          memoryId: updated.id,
-          newRevision: updated.revision,
-        ),
-      );
-      return ToolOutcome.success(
-        jsonEncode({
-          'action': mode,
-          'id': updated.id,
-          'revision': updated.revision,
-          'scope': updated.scopeType.name,
-          if (updated.ownerId != null) 'ownerId': updated.ownerId,
-          'category': updated.category.name,
-          'pinned': updated.pinned,
-          if (updated.expiresAt != null)
-            'expiresAt': updated.expiresAt!.toIso8601String(),
-          'content': updated.content,
-          'message':
-              '已${mode == 'replace' ? '替换' : '合并'}${_scopeName(updated.scopeType)}记忆 ${updated.id}（v${updated.revision}）',
-        }),
-      );
+          }
+          mergeRevs[otherId] = rev;
+        }
+      }
+      try {
+        // mode=merge 且未提供次级 mergeIds 时走单条替换，避免产生空 mergeIds 假合并日志。
+        final updated = doMerge
+            ? await repository.merge(
+                targetId: targetId,
+                mergeIds: secondaryIds,
+                mergedContent: content,
+                expectedTargetRevision: expectedRevision,
+                expectedMergeRevisions: mergeRevs,
+                category: category,
+                pinned: arguments.containsKey('pinned') ? pinned : null,
+                topic: topic,
+                expiresAt: expiresAt,
+                clearExpiresAt: clearExpires,
+                extraSources: [sourceRef],
+                sourceType: MemorySourceType.modelExplicitTool,
+                confirmedAt: approvedAt,
+                clearConfirmedAt: approvedAt == null,
+                expectedScopeType: scopeType,
+                expectedOwnerId: ownerId,
+                checkSuppression: true,
+                clearMatchingSuppression: allowClearSuppression,
+                actor: 'mainModel',
+              )
+            : await repository.replace(
+                targetId,
+                content: content,
+                expectedRevision: expectedRevision,
+                category: category,
+                pinned: arguments.containsKey('pinned') ? pinned : null,
+                topic: topic,
+                expiresAt: expiresAt,
+                clearExpiresAt: clearExpires,
+                appendSources: [sourceRef],
+                sourceType: MemorySourceType.modelExplicitTool,
+                confirmedAt: approvedAt,
+                clearConfirmedAt: approvedAt == null,
+                expectedScopeType: scopeType,
+                expectedOwnerId: ownerId,
+                checkSuppression: true,
+                clearMatchingSuppression: allowClearSuppression,
+                actor: 'mainModel',
+              );
+        final effectiveAction = doMerge ? 'merge' : 'replace';
+        if (doMerge) {
+          for (final otherId in secondaryIds) {
+            _cancelEntryEmbeddingSafe(embeddingService, otherId);
+          }
+        }
+        if (updated.enabled) {
+          _enqueueEntryEmbeddingSafe(embeddingService, updated);
+        } else {
+          _cancelEntryEmbeddingSafe(embeddingService, updated.id);
+        }
+        onMutated?.call(
+          MemoryMutationEvent(
+            action: doMerge
+                ? MemoryMutationAction.merge
+                : MemoryMutationAction.replace,
+            memoryId: updated.id,
+            mergedIds: doMerge ? secondaryIds : const [],
+            newRevision: updated.revision,
+          ),
+        );
+        return ToolOutcome.success(
+          jsonEncode({
+            'action': effectiveAction,
+            'id': updated.id,
+            'revision': updated.revision,
+            'scope': updated.scopeType.name,
+            if (updated.ownerId != null) 'ownerId': updated.ownerId,
+            'category': updated.category.name,
+            'pinned': updated.pinned,
+            'locked': updated.locked,
+            if (updated.topic.isNotEmpty) 'topic': updated.topic,
+            if (doMerge) 'mergedIds': secondaryIds,
+            if (updated.expiresAt != null)
+              'expiresAt': updated.expiresAt!.toIso8601String(),
+            'content': updated.content,
+            'message':
+                '已${doMerge ? '合并' : '替换'}${_scopeName(updated.scopeType)}记忆 ${updated.id}（v${updated.revision}）',
+          }),
+        );
+      } on Failure catch (e) {
+        return _memoryWriteFailureOutcome(
+          e,
+          requestedClearSuppression: requestedClearSuppression,
+          allowClearSuppression: allowClearSuppression,
+        );
+      }
     }
 
     if (!force) {
@@ -572,44 +802,61 @@ class MemoryTool extends Tool {
       }
     }
 
-    final entry = await repository.add(
-      content: content,
-      assistantId: scopeType == MemoryScopeType.assistant ? ownerId : null,
-      scopeType: scopeType,
-      ownerId: ownerId,
-      category: category,
-      sourceType: MemorySourceType.modelExplicitTool,
-      sourceConversationId: context.conversationId,
-      sourceRunId: context.runId,
-      sourceMessageId: sourceMessageId,
-      sources: [sourceRef],
-      pinned: pinned,
-      expiresAt: expiresAt,
-      actor: 'mainModel',
-    );
-    onMutated?.call(
-      MemoryMutationEvent(
-        action: MemoryMutationAction.create,
-        memoryId: entry.id,
-        newRevision: entry.revision,
-      ),
-    );
-    return ToolOutcome.success(
-      jsonEncode({
-        'action': 'create',
-        'id': entry.id,
-        'revision': entry.revision,
-        'scope': entry.scopeType.name,
-        if (entry.ownerId != null) 'ownerId': entry.ownerId,
-        'category': entry.category.name,
-        'pinned': entry.pinned,
-        if (entry.expiresAt != null)
-          'expiresAt': entry.expiresAt!.toIso8601String(),
-        'content': entry.content,
-        'message':
-            '已保存${_scopeName(entry.scopeType)}记忆 ${entry.id}（v${entry.revision}）',
-      }),
-    );
+    try {
+      final entry = await repository.add(
+        content: content,
+        assistantId: scopeType == MemoryScopeType.assistant ? ownerId : null,
+        scopeType: scopeType,
+        ownerId: ownerId,
+        category: category,
+        topic: topic ?? '',
+        sourceType: MemorySourceType.modelExplicitTool,
+        sourceConversationId: context.conversationId,
+        sourceRunId: context.runId,
+        sourceMessageId: sourceMessageId,
+        sources: [sourceRef],
+        pinned: pinned,
+        expiresAt: expiresAt,
+        confirmedAt: approvedAt,
+        checkSuppression: true,
+        clearMatchingSuppression: allowClearSuppression,
+        actor: 'mainModel',
+      );
+      if (entry.enabled) {
+        _enqueueEntryEmbeddingSafe(embeddingService, entry);
+      }
+      onMutated?.call(
+        MemoryMutationEvent(
+          action: MemoryMutationAction.create,
+          memoryId: entry.id,
+          newRevision: entry.revision,
+        ),
+      );
+      return ToolOutcome.success(
+        jsonEncode({
+          'action': 'create',
+          'id': entry.id,
+          'revision': entry.revision,
+          'scope': entry.scopeType.name,
+          if (entry.ownerId != null) 'ownerId': entry.ownerId,
+          'category': entry.category.name,
+          'pinned': entry.pinned,
+          'locked': entry.locked,
+          if (entry.topic.isNotEmpty) 'topic': entry.topic,
+          if (entry.expiresAt != null)
+            'expiresAt': entry.expiresAt!.toIso8601String(),
+          'content': entry.content,
+          'message':
+              '已保存${_scopeName(entry.scopeType)}记忆 ${entry.id}（v${entry.revision}）',
+        }),
+      );
+    } on Failure catch (e) {
+      return _memoryWriteFailureOutcome(
+        e,
+        requestedClearSuppression: requestedClearSuppression,
+        allowClearSuppression: allowClearSuppression,
+      );
+    }
   }
 }
 
@@ -619,6 +866,8 @@ class UpdateMemoryTool extends Tool {
     required this.repository,
     required this.auth,
     required this.sourceMessageId,
+    this.currentUserMessageText,
+    this.embeddingService,
     this.onMutated,
   });
 
@@ -627,6 +876,8 @@ class UpdateMemoryTool extends Tool {
   final MemoryRepository repository;
   final MemoryToolAuth auth;
   final String sourceMessageId;
+  final String? currentUserMessageText;
+  final MemoryEmbeddingService? embeddingService;
   final void Function(MemoryMutationEvent event)? onMutated;
 
   Future<ToolPolicy> currentPolicy() => auth.currentPolicy(isWrite: true);
@@ -647,6 +898,7 @@ class UpdateMemoryTool extends Tool {
       'expectedRevision': {'type': 'integer', 'minimum': 1},
       'content': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
       'category': {'type': 'string', 'enum': _memoryCategoryValues},
+      'topic': {'type': 'string', 'maxLength': 80},
       'enabled': {'type': 'boolean'},
       'pinned': {'type': 'boolean'},
       'expiresAt': {'type': 'string'},
@@ -660,6 +912,8 @@ class UpdateMemoryTool extends Tool {
         'type': 'object',
         'additionalProperties': {'type': 'integer', 'minimum': 1},
       },
+      'reRemember': {'type': 'boolean'},
+      'clearSuppression': {'type': 'boolean'},
     },
     'required': ['id', 'expectedRevision'],
     'additionalProperties': false,
@@ -669,8 +923,12 @@ class UpdateMemoryTool extends Tool {
   Set<String> get requiredCapabilities => const {};
 
   @override
-  ToolPolicy get defaultPolicy =>
-      auth.effectivePolicy?.memoryWriteApproval ?? ToolPolicy.ask;
+  ToolPolicy get defaultPolicy {
+    final policy = auth.effectivePolicy;
+    if (policy == null) return ToolPolicy.ask;
+    if (!policy.canWriteMemoryByTool) return ToolPolicy.deny;
+    return policy.mainSessionWriteApproval;
+  }
 
   @override
   String describeAction(Map<String, dynamic> arguments) {
@@ -711,6 +969,7 @@ class UpdateMemoryTool extends Tool {
     final hasChange =
         arguments.containsKey('content') ||
         arguments.containsKey('category') ||
+        arguments.containsKey('topic') ||
         arguments.containsKey('enabled') ||
         arguments.containsKey('pinned') ||
         arguments.containsKey('expiresAt') ||
@@ -726,6 +985,9 @@ class UpdateMemoryTool extends Tool {
     if (arguments['category'] != null &&
         !_memoryCategoryValues.contains(arguments['category'])) {
       return '记忆分类无效';
+    }
+    if (arguments['topic'] case final String topic when topic.length > 80) {
+      return 'topic 最多 80 字';
     }
     if (arguments['expiresAt'] case final String raw when raw.isNotEmpty) {
       if (DateTime.tryParse(raw) == null) return 'expiresAt 时间格式无效';
@@ -776,7 +1038,7 @@ class UpdateMemoryTool extends Tool {
     cancellation.throwIfCancelled();
     if (livePolicy.isTemporarySession ||
         !livePolicy.personalizationEnabled ||
-        !livePolicy.canWriteMemory) {
+        !livePolicy.canWriteMemoryByTool) {
       return const ToolOutcome.failure('当前策略不允许修改长期记忆');
     }
 
@@ -809,11 +1071,26 @@ class UpdateMemoryTool extends Tool {
     final category = arguments['category'] is String
         ? MemoryCategory.fromName(arguments['category'] as String)
         : null;
+    final topic = arguments['topic'] is String
+        ? (arguments['topic'] as String).trim()
+        : null;
     final mergeIds = {
       for (final item in arguments['mergeIds'] as List? ?? const [])
         if (item is String && item.trim().isNotEmpty && item.trim() != id)
           item.trim(),
     }.toList();
+    final requestedClearSuppression =
+        arguments['reRemember'] == true ||
+        arguments['clearSuppression'] == true;
+    final allowClearSuppression =
+        requestedClearSuppression &&
+        await auth.hasExplicitReRememberIntent(
+          sourceMessageId,
+          overrideUserText: currentUserMessageText,
+        );
+    final approvedAt = _isExplicitlyApprovedByUser(context)
+        ? DateTime.now()
+        : null;
 
     try {
       final rawExpires = arguments['expiresAt'] as String?;
@@ -850,32 +1127,49 @@ class UpdateMemoryTool extends Tool {
           category: category,
           enabled: arguments['enabled'] as bool?,
           pinned: arguments['pinned'] as bool?,
+          topic: topic,
           expiresAt: parsedExpires,
           clearExpiresAt: clearExpires,
           extraSources: [sourceRef],
+          sourceType: MemorySourceType.modelExplicitTool,
+          confirmedAt: approvedAt,
+          clearConfirmedAt: approvedAt == null,
           expectedScopeType: existing.scopeType,
           expectedOwnerId: existing.ownerId,
+          checkSuppression: true,
+          clearMatchingSuppression: allowClearSuppression,
           actor: 'mainModel',
         );
       } else {
+        final hasContentArg = arguments['content'] != null;
         updated = await repository.update(
           id,
           content: arguments['content'] as String?,
           enabled: arguments['enabled'] as bool?,
           category: category,
           pinned: arguments['pinned'] as bool?,
+          topic: topic,
           expiresAt: parsedExpires,
           clearExpiresAt: clearExpires,
           appendSources: [sourceRef],
-          sourceType: arguments['content'] != null
-              ? MemorySourceType.modelExplicitTool
-              : null,
-          confirmedAt: arguments['content'] != null ? DateTime.now() : null,
+          sourceType: hasContentArg ? MemorySourceType.modelExplicitTool : null,
+          confirmedAt: hasContentArg ? approvedAt : null,
+          clearConfirmedAt: hasContentArg && approvedAt == null,
           expectedRevision: expectedRevision,
           expectedScopeType: existing.scopeType,
           expectedOwnerId: existing.ownerId,
+          checkSuppression: true,
+          clearMatchingSuppression: allowClearSuppression,
           actor: 'mainModel',
         );
+      }
+      for (final otherId in mergeIds) {
+        _cancelEntryEmbeddingSafe(embeddingService, otherId);
+      }
+      if (updated.enabled) {
+        _enqueueEntryEmbeddingSafe(embeddingService, updated);
+      } else {
+        _cancelEntryEmbeddingSafe(embeddingService, updated.id);
       }
       final canReadTarget = _scopeAllowedForRead(
         livePolicy.memoryReadScope,
@@ -905,6 +1199,9 @@ class UpdateMemoryTool extends Tool {
           'category': updated.category.name,
           'enabled': updated.enabled,
           'pinned': updated.pinned,
+          'locked': updated.locked,
+          if (updated.topic.isNotEmpty) 'topic': updated.topic,
+          if (mergeIds.isNotEmpty) 'mergedIds': mergeIds,
           if (updated.expiresAt != null)
             'expiresAt': updated.expiresAt!.toIso8601String(),
           if (includeContent) 'content': updated.content,
@@ -913,7 +1210,11 @@ class UpdateMemoryTool extends Tool {
         }),
       );
     } on Failure catch (e) {
-      return ToolOutcome.failure(e.userMessage);
+      return _memoryWriteFailureOutcome(
+        e,
+        requestedClearSuppression: requestedClearSuppression,
+        allowClearSuppression: allowClearSuppression,
+      );
     }
   }
 }
@@ -923,6 +1224,7 @@ class DeleteMemoryTool extends Tool {
   const DeleteMemoryTool({
     required this.repository,
     required this.auth,
+    this.embeddingService,
     this.onMutated,
   });
 
@@ -930,6 +1232,7 @@ class DeleteMemoryTool extends Tool {
 
   final MemoryRepository repository;
   final MemoryToolAuth auth;
+  final MemoryEmbeddingService? embeddingService;
   final void Function(MemoryMutationEvent event)? onMutated;
 
   Future<ToolPolicy> currentPolicy() => auth.currentPolicy(isWrite: true);
@@ -958,8 +1261,12 @@ class DeleteMemoryTool extends Tool {
   Set<String> get requiredCapabilities => const {};
 
   @override
-  ToolPolicy get defaultPolicy =>
-      auth.effectivePolicy?.memoryWriteApproval ?? ToolPolicy.ask;
+  ToolPolicy get defaultPolicy {
+    final policy = auth.effectivePolicy;
+    if (policy == null) return ToolPolicy.ask;
+    if (!policy.canWriteMemoryByTool) return ToolPolicy.deny;
+    return policy.mainSessionWriteApproval;
+  }
 
   @override
   String describeAction(Map<String, dynamic> arguments) {
@@ -998,7 +1305,7 @@ class DeleteMemoryTool extends Tool {
     cancellation.throwIfCancelled();
     if (livePolicy.isTemporarySession ||
         !livePolicy.personalizationEnabled ||
-        !livePolicy.canWriteMemory) {
+        !livePolicy.canWriteMemoryByTool) {
       return const ToolOutcome.failure('当前策略不允许删除长期记忆');
     }
 
@@ -1028,6 +1335,11 @@ class DeleteMemoryTool extends Tool {
         suppressionTopic: arguments['suppressionTopic'] as String?,
         actor: 'mainModel',
       );
+      if (suppress) {
+        _invalidateEmbeddingCacheSafe(embeddingService);
+      } else {
+        _cancelEntryEmbeddingSafe(embeddingService, id);
+      }
       onMutated?.call(
         MemoryMutationEvent(action: MemoryMutationAction.delete, memoryId: id),
       );
@@ -1046,5 +1358,50 @@ class DeleteMemoryTool extends Tool {
     } on Failure catch (e) {
       return ToolOutcome.failure(e.userMessage);
     }
+  }
+}
+
+ToolOutcome _memoryWriteFailureOutcome(
+  Failure failure, {
+  required bool requestedClearSuppression,
+  required bool allowClearSuppression,
+}) {
+  final msg = failure.userMessage;
+  if (msg.contains('不再记住')) {
+    final detail = requestedClearSuppression && !allowClearSuppression
+        ? '该内容已被设为不再记住，仅当用户在当前消息中明确要求重新记住时才可解除抑制'
+        : msg;
+    return ToolOutcome.failure(detail, errorCode: 'memorySuppressed');
+  }
+  return ToolOutcome.failure(msg);
+}
+
+void _enqueueEntryEmbeddingSafe(
+  MemoryEmbeddingService? service,
+  MemoryEntry entry,
+) {
+  if (service == null) return;
+  try {
+    service.enqueueEntry(entry, isHistoricalBackfill: false);
+  } on Object catch (error) {
+    AppLogger.warning('记忆写入后触发异步向量化失败 (${error.runtimeType})');
+  }
+}
+
+void _cancelEntryEmbeddingSafe(MemoryEmbeddingService? service, String id) {
+  if (service == null) return;
+  try {
+    service.cancelEntry(id);
+  } on Object catch (error) {
+    AppLogger.warning('取消记忆异步向量任务失败 (${error.runtimeType})');
+  }
+}
+
+void _invalidateEmbeddingCacheSafe(MemoryEmbeddingService? service) {
+  if (service == null) return;
+  try {
+    service.invalidateCacheAndCancelPending(reason: 'memory_suppressed');
+  } on Object catch (error) {
+    AppLogger.warning('遗忘记忆后失效向量缓存失败 (${error.runtimeType})');
   }
 }

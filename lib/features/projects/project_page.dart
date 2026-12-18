@@ -10,6 +10,7 @@ import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_dialog.dart';
+import '../../core/widgets/app_elastic_switch.dart';
 import '../../core/widgets/app_empty_state.dart';
 import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/app_option_sheet.dart';
@@ -21,6 +22,7 @@ import '../../data/models/conversation.dart';
 import '../../data/models/conversation_search_result.dart';
 import '../../data/models/project.dart';
 import '../../data/models/ssh_profile.dart';
+import '../../data/repositories/personalization_repository.dart';
 import '../../data/repositories/project_repository.dart';
 import '../../data/repositories/ssh_profile_repository.dart';
 import '../../data/repositories/workspace_repository.dart';
@@ -256,6 +258,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                       ),
                     ),
                     _ProjectInstructionsRow(project: project),
+                    const _ProjectContextPerceptionRow(),
                     _ProjectSshBindingRow(workspaceId: project.workspaceId),
                   ],
                 ),
@@ -711,5 +714,62 @@ class _ProjectInstructionsRow extends ConsumerWidget {
       descController.dispose();
       instController.dispose();
     }
+  }
+}
+
+/// 项目资料感知全局开关（独立于「暂停个性化」，控制项目说明、指令与资料索引注入）。
+class _ProjectContextPerceptionRow extends ConsumerStatefulWidget {
+  const _ProjectContextPerceptionRow();
+
+  @override
+  ConsumerState<_ProjectContextPerceptionRow> createState() =>
+      _ProjectContextPerceptionRowState();
+}
+
+class _ProjectContextPerceptionRowState
+    extends ConsumerState<_ProjectContextPerceptionRow> {
+  bool _saving = false;
+
+  Future<void> _toggle(bool next) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final repo = await ref.read(personalizationRepositoryProvider.future);
+      await repo.update(
+        (current) => current.copyWith(projectContextEnabled: next),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '项目资料感知设置保存失败',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final personalization = ref.watch(personalizationSettingsProvider).value;
+    final enabled = personalization?.projectContextEnabled ?? true;
+    return QiaoyueSettingsRow(
+      key: const ValueKey('project-context-perception'),
+      icon: QiaoyueIcons.project,
+      title: '项目资料感知',
+      subtitle: enabled ? '已开启 · 对所有项目会话生效' : '已关闭 · 对所有项目会话生效',
+      showChevron: false,
+      trailing: AppElasticSwitch(
+        key: const ValueKey('project-context-perception-switch'),
+        value: enabled,
+        onChanged: _saving ? null : (next) => unawaited(_toggle(next)),
+      ),
+      onTap: _saving ? null : () => unawaited(_toggle(!enabled)),
+    );
   }
 }

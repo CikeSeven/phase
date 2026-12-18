@@ -579,11 +579,19 @@ class ToolCrossConversationPanel extends StatelessWidget {
       final targetConvId = _asTrimmed(args['conversationId']);
       final anchorMsgId = _asTrimmed(args['messageId']);
       final window = _asInt(args['window']);
+      final direction = _asTrimmed(args['direction']);
+      final directionLabel = switch (direction) {
+        'before' => '向前翻页',
+        'after' => '向后翻页',
+        'around' => '锚点上下文',
+        _ => '',
+      };
       final maxBytes = _asInt(args['maxBytes']);
       final hasCursor = _asTrimmed(args['cursor']).isNotEmpty;
       return _PanelFrame(
         tags: [
           '回读历史会话',
+          if (directionLabel.isNotEmpty) directionLabel,
           if (window != null) '窗口 $window 条',
           if (hasCursor) '继续分页',
           if (maxBytes != null) '上限 $maxBytes 字节',
@@ -687,8 +695,15 @@ class ToolCrossConversationPanel extends StatelessWidget {
         .map((m) => Map<String, dynamic>.from(m))
         .toList();
     final complete = envelope?['complete'] != false;
+    final hasEarlier = inner?['hasEarlier'] == true;
+    final hasLater = inner?['hasLater'] == true;
     return _PanelFrame(
-      tags: [title, '${messages.length} 条消息', if (!complete) '仍有后续分页'],
+      tags: [
+        title,
+        '${messages.length} 条消息',
+        if (hasEarlier) '有更早消息',
+        if (hasLater || !complete) '有后续消息',
+      ],
       onCopy: safeOutput.isNotEmpty && onCopy != null
           ? () => onCopy!(safeOutput, '复制回读片段')
           : null,

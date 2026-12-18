@@ -13,54 +13,54 @@ import 'package:phase/features/tools/tool.dart';
 import '../tools/tool_loop_harness.dart';
 
 void main() {
-  test('新会话默认 Chat，项目会话默认 Agent，切换对话模式不改变权限模式', () async {
+  test('新会话默认 Agent，项目会话默认 Agent，切换对话模式不改变权限模式', () async {
     final h = await ToolLoopHarness.create(registry: ToolRegistry([]));
     final controller = h.controller();
     final conversations = await h.conversations();
 
     expect(
       h.container.read(conversationModeProvider).value,
-      ConversationMode.chat,
+      ConversationMode.agent,
     );
     expect(
       h.container.read(conversationPermissionsProvider).value?.mode,
       PermissionMode.basic,
     );
 
-    h.provider.turns.add(textTurn('你好呀'));
-    await controller.send('嗨');
+    h.provider.turns.add(textTurn('收到任务'));
+    await controller.send('帮我排查问题');
 
     final convId = h.container.read(activeConversationProvider).conversationId!;
     final thread = await conversations.getThread(convId);
-    expect(thread!.conversation.conversationMode, ConversationMode.chat);
+    expect(thread!.conversation.conversationMode, ConversationMode.agent);
     expect(thread.conversation.permissions.mode, PermissionMode.basic);
     expect(
       h.provider.requests.single.systemPrompt,
-      contains(BuiltinBehaviorTemplates.chatModePrompt),
-    );
-    expect(
-      h.provider.requests.single.systemPrompt,
-      isNot(contains(BuiltinBehaviorTemplates.agentModePrompt)),
-    );
-
-    // 切换到 Agent 后不提权，下一轮运行切换为 Agent 提示词。
-    final wasRunning = await controller.setConversationMode(
-      ConversationMode.agent,
-    );
-    expect(wasRunning, isFalse);
-    final updated = await conversations.getThread(convId);
-    expect(updated!.conversation.conversationMode, ConversationMode.agent);
-    expect(updated.conversation.permissions.mode, PermissionMode.basic);
-
-    h.provider.turns.add(textTurn('收到任务'));
-    await controller.send('帮我排查问题');
-    expect(
-      h.provider.requests.last.systemPrompt,
       contains(BuiltinBehaviorTemplates.agentModePrompt),
     );
     expect(
-      h.provider.requests.last.systemPrompt,
+      h.provider.requests.single.systemPrompt,
       isNot(contains(BuiltinBehaviorTemplates.chatModePrompt)),
+    );
+
+    // 切换到 Chat 后不改变权限模式，下一轮运行切换为 Chat 提示词。
+    final wasRunning = await controller.setConversationMode(
+      ConversationMode.chat,
+    );
+    expect(wasRunning, isFalse);
+    final updated = await conversations.getThread(convId);
+    expect(updated!.conversation.conversationMode, ConversationMode.chat);
+    expect(updated.conversation.permissions.mode, PermissionMode.basic);
+
+    h.provider.turns.add(textTurn('你好呀'));
+    await controller.send('嗨');
+    expect(
+      h.provider.requests.last.systemPrompt,
+      contains(BuiltinBehaviorTemplates.chatModePrompt),
+    );
+    expect(
+      h.provider.requests.last.systemPrompt,
+      isNot(contains(BuiltinBehaviorTemplates.agentModePrompt)),
     );
 
     // 项目会话草稿默认 Agent。
@@ -98,7 +98,7 @@ void main() {
     await started.future;
 
     final runningNow = await controller.setConversationMode(
-      ConversationMode.agent,
+      ConversationMode.chat,
     );
     expect(runningNow, isTrue);
 
@@ -107,7 +107,7 @@ void main() {
 
     final convId = h.container.read(activeConversationProvider).conversationId!;
     final firstRun = (await runs.listByConversation(convId)).first;
-    expect(firstRun.configuration.conversationMode, ConversationMode.chat);
+    expect(firstRun.configuration.conversationMode, ConversationMode.agent);
 
     h.provider.turns.add(textTurn('第二轮完成'));
     await controller.send('第二轮');
@@ -117,8 +117,8 @@ void main() {
     final secondRun = allRuns.singleWhere((r) => r.id != firstRun.id);
     expect(
       persistedFirst.configuration.conversationMode,
-      ConversationMode.chat,
+      ConversationMode.agent,
     );
-    expect(secondRun.configuration.conversationMode, ConversationMode.agent);
+    expect(secondRun.configuration.conversationMode, ConversationMode.chat);
   });
 }

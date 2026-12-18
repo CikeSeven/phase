@@ -67,6 +67,8 @@ final class ChatControllerProvider
           ChatControllerProvider.$allTransitiveDependencies22,
           ChatControllerProvider.$allTransitiveDependencies23,
           ChatControllerProvider.$allTransitiveDependencies24,
+          ChatControllerProvider.$allTransitiveDependencies25,
+          ChatControllerProvider.$allTransitiveDependencies26,
         },
       );
 
@@ -104,12 +106,16 @@ final class ChatControllerProvider
       ChatRunFactoryProvider.$allTransitiveDependencies8;
   static final $allTransitiveDependencies19 =
       ChatRunFactoryProvider.$allTransitiveDependencies9;
-  static final $allTransitiveDependencies20 = chatContextCoordinatorProvider;
-  static final $allTransitiveDependencies21 = modelTurnRunnerFactoryProvider;
-  static final $allTransitiveDependencies22 =
-      conversationTitleGeneratorProvider;
-  static final $allTransitiveDependencies23 = dreamingSchedulerProvider;
+  static final $allTransitiveDependencies20 =
+      ChatRunFactoryProvider.$allTransitiveDependencies10;
+  static final $allTransitiveDependencies21 =
+      ChatRunFactoryProvider.$allTransitiveDependencies11;
+  static final $allTransitiveDependencies22 = chatContextCoordinatorProvider;
+  static final $allTransitiveDependencies23 = modelTurnRunnerFactoryProvider;
   static final $allTransitiveDependencies24 =
+      conversationTitleGeneratorProvider;
+  static final $allTransitiveDependencies25 = dreamingSchedulerProvider;
+  static final $allTransitiveDependencies26 =
       DreamingSchedulerProvider.$allTransitiveDependencies0;
 
   @override
@@ -128,7 +134,7 @@ final class ChatControllerProvider
   }
 }
 
-String _$chatControllerHash() => r'a4a1dece010b8cb8ec2d6774ffaf893c7d672f4c';
+String _$chatControllerHash() => r'a43843752201fdc752fc72df58a47c3942a0e9c9';
 
 /// 页面操作入口和展示投影；循环、流缓冲及资源生命周期由本次驱动持有。
 

@@ -152,6 +152,91 @@ List<String> extractSearchHighlightTerms(String rawQuery) {
   return terms;
 }
 
+/// 面向自然语言短句/追问检索的轻量分词器（供记忆召回与跨会话相关性打分使用）。
+///
+/// 相比保持整段连续汉字用于 UI 精确高亮的 [extractSearchHighlightTerms]，本函数会按中文高频虚词/
+/// 疑问助词切分连续汉字短句，并对较长实词片段补充相邻二元词组，避免「那审批呢？」「我叫什么名字」
+/// 等短句退化为单个超长词导致命中率为 0。
+List<String> extractNaturalQueryTerms(String rawQuery, {int maxTerms = 16}) {
+  if (maxTerms <= 0) return const [];
+  final rawTerms = extractSearchHighlightTerms(rawQuery);
+  if (rawTerms.isEmpty) return const [];
+
+  final terms = <String>[];
+  final seen = <String>{};
+
+  void addTerm(String value) {
+    if (value.isEmpty || terms.length >= maxTerms) return;
+    if (seen.add(value.toLowerCase())) {
+      terms.add(value);
+    }
+  }
+
+  for (final raw in rawTerms) {
+    if (terms.length >= maxTerms) break;
+    final runes = raw.runes.toList(growable: false);
+    if (runes.isEmpty) continue;
+    if (!_isCjkRune(runes.first)) {
+      if (raw.length >= 2 || rawTerms.length == 1) {
+        addTerm(raw);
+      }
+      continue;
+    }
+
+    // 按高频中文虚词/代词/疑问语气字切分为内容片段，优先保留 2 字及以上的实词片段。
+    final segments = <String>[];
+    final current = StringBuffer();
+    for (final rune in runes) {
+      if (_cjkNaturalQueryStopRunes.contains(rune)) {
+        if (current.isNotEmpty) {
+          segments.add(current.toString());
+          current.clear();
+        }
+      } else {
+        current.writeCharCode(rune);
+      }
+    }
+    if (current.isNotEmpty) {
+      segments.add(current.toString());
+    }
+
+    final multiCharSegments = [
+      for (final seg in segments)
+        if (seg.runes.length >= 2) seg,
+    ];
+    if (multiCharSegments.isNotEmpty) {
+      for (final seg in multiCharSegments) {
+        if (terms.length >= maxTerms) break;
+        final segRunes = seg.runes.toList(growable: false);
+        if (segRunes.length <= 6) {
+          addTerm(seg);
+        }
+        if (segRunes.length >= 4) {
+          for (
+            var i = 0;
+            i < segRunes.length - 1 && terms.length < maxTerms;
+            i++
+          ) {
+            addTerm(
+              String.fromCharCode(segRunes[i]) +
+                  String.fromCharCode(segRunes[i + 1]),
+            );
+          }
+        }
+      }
+    } else if (segments.isNotEmpty) {
+      // 短问句仅剩单字核心词（如「我住哪」→「住」）时保留单字，避免全空。
+      for (final seg in segments) {
+        addTerm(seg);
+      }
+    } else {
+      // 全为虚词/自指短句（如「我是谁」）时回退原短片，由调用方结合自指规则处理。
+      addTerm(raw);
+    }
+  }
+  return terms;
+}
+
 /// 构造防注入、零语法错误的 FTS5 `MATCH` 表达式；无有效词元（如纯标点）时返回 null。
 String? buildFtsMatchQuery(String rawQuery) {
   final trimmed = _sanitizeLoneSurrogates(rawQuery).trim();
@@ -240,6 +325,8 @@ String buildSearchSnippet(
 }
 
 /// 增量写入或更新单条消息的 FTS5 索引（应在与消息变更相同的事务内调用）。
+///
+/// [wasTemporary] 为 true 时仅清除既有 FTS 索引记录并立即返回，确保临时消息永不进入倒排索引。
 Future<void> upsertMessageSearchFts(
   AppDatabase db, {
   required String messageId,
@@ -247,6 +334,7 @@ Future<void> upsertMessageSearchFts(
   required ChatRole role,
   required MessageStatus status,
   required List<MessagePart> parts,
+  bool wasTemporary = false,
 }) async {
   final existing = await db
       .customSelect(
@@ -264,6 +352,8 @@ Future<void> upsertMessageSearchFts(
       [messageId],
     );
   }
+
+  if (wasTemporary) return;
 
   final plainText = extractIndexableMessageText(
     role: role,
@@ -307,18 +397,40 @@ Future<void> deleteConversationSearchFts(
   );
 }
 
-/// 全量重建/回填现有历史消息的 FTS5 索引（供 schema 升级 v20 → v21 调用）。
+/// 全量重建/回填现有历史消息的 FTS5 索引（供 schema 升级与重建索引调用，自动排除临时消息与临时会话）。
 Future<void> backfillMessageSearchFts(AppDatabase db) async {
   await db.customStatement('DELETE FROM message_search_fts');
   await db.customStatement('DELETE FROM message_search_fts_index');
 
-  final rows = await db
-      .customSelect(
-        'SELECT id, conversation_id, role, status, parts_json '
-        'FROM messages '
-        "WHERE role IN ('user', 'assistant') AND status != 'streaming'",
-      )
-      .get();
+  final msgCols = {
+    for (final row
+        in await db.customSelect('PRAGMA table_info("messages")').get())
+      row.read<String>('name'),
+  };
+  final convCols = {
+    for (final row
+        in await db.customSelect('PRAGMA table_info("conversations")').get())
+      row.read<String>('name'),
+  };
+  final hasWasTemporary = msgCols.contains('was_temporary');
+  final hasIsTemporary = convCols.contains('is_temporary');
+
+  final whereClauses = <String>[
+    "m.role IN ('user', 'assistant')",
+    "m.status != 'streaming'",
+    if (hasWasTemporary) 'm.was_temporary = 0',
+    if (hasIsTemporary) 'c.is_temporary = 0',
+  ];
+  final sql = hasIsTemporary
+      ? 'SELECT m.id, m.conversation_id, m.role, m.status, m.parts_json '
+            'FROM messages m '
+            'JOIN conversations c ON c.id = m.conversation_id '
+            'WHERE ${whereClauses.join(' AND ')}'
+      : 'SELECT m.id, m.conversation_id, m.role, m.status, m.parts_json '
+            'FROM messages m '
+            'WHERE ${whereClauses.join(' AND ')}';
+
+  final rows = await db.customSelect(sql).get();
 
   for (final row in rows) {
     final messageId = row.read<String>('id');
@@ -347,6 +459,7 @@ Future<void> backfillMessageSearchFts(AppDatabase db) async {
       role: role,
       status: status,
       parts: parts,
+      wasTemporary: false,
     );
   }
 }
@@ -354,6 +467,79 @@ Future<void> backfillMessageSearchFts(AppDatabase db) async {
 /// 转义 SQL `LIKE` 通配符（配合 `ESCAPE '\'`）。
 String escapeSqlLike(String raw) =>
     raw.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+
+const Set<int> _cjkNaturalQueryStopRunes = {
+  0x7684, // 的
+  0x4E86, // 了
+  0x5462, // 呢
+  0x5417, // 吗
+  0x561B, // 嘛
+  0x5427, // 吧
+  0x554A, // 啊
+  0x5440, // 呀
+  0x54C7, // 哇
+  0x54E6, // 哦
+  0x90A3, // 那
+  0x8FD9, // 这
+  0x628A, // 把
+  0x88AB, // 被
+  0x7ED9, // 给
+  0x8BA9, // 让
+  0x8DDF, // 跟
+  0x548C, // 和
+  0x4E0E, // 与
+  0x6216, // 或
+  0x4E5F, // 也
+  0x90FD, // 都
+  0x5C31, // 就
+  0x624D, // 才
+  0x8FD8, // 还
+  0x5F88, // 很
+  0x592A, // 太
+  0x66F4, // 更
+  0x6700, // 最
+  0x5728, // 在
+  0x662F, // 是
+  0x6709, // 有
+  0x4E0D, // 不
+  0x6CA1, // 没
+  0x4F1A, // 会
+  0x8981, // 要
+  0x80FD, // 能
+  0x60F3, // 想
+  0x8BF7, // 请
+  0x5E2E, // 帮
+  0x95EE, // 问
+  0x8BF4, // 说
+  0x770B, // 看
+  0x4E2A, // 个
+  0x4E9B, // 些
+  0x4E48, // 么
+  0x4EC0, // 什
+  0x54EA, // 哪
+  0x8C01, // 谁
+  0x600E, // 怎
+  0x51E0, // 几
+  0x6211, // 我
+  0x4F60, // 你
+  0x60A8, // 您
+  0x4ED6, // 他
+  0x5979, // 她
+  0x5B83, // 它
+  0x54B1, // 咱
+  0x4EEC, // 们
+  0x5BF9, // 对
+  0x4E3A, // 为
+  0x4E8E, // 于
+  0x4E4B, // 之
+  0x5176, // 其
+  0x800C, // 而
+  0x4F46, // 但
+  0x5374, // 却
+  0x53EF, // 可
+  0x4E00, // 一
+  0x4E0B, // 下
+};
 
 bool _isWhitespace(int rune) =>
     rune == 0x20 ||

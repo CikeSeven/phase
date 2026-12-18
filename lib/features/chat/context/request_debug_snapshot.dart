@@ -1,27 +1,98 @@
 import 'dart:convert';
 
 import '../../../data/models/api_protocol.dart';
+import '../../../data/models/chat_request.dart';
 import '../../../data/models/token_usage.dart';
 import '../../../providers/request_plan.dart';
 import 'context_budget_governance.dart';
 
 /// 请求载荷脱敏器：仅移除凭据、鉴权头、URL 敏感参数与二进制 base64 正文，严格保留结构键序。
+///
+/// 按字段用途精确分类：
+/// 1. 数值用量/预算统计键（如 `prompt_tokens` / `max_output_tokens` / `token_count`）在值为数值时保留原值；
+/// 2. 不透明游标令牌键（如 `next_page_token` / `continuation_token`）不泄露原文，仅报告是否存在（`[PRESENT]` / `''`）；
+/// 3. 真实凭据/鉴权键（`authorization` / `api_key` / `access_token` / `session_token` / `secret` 等）严格脱敏为 `[REDACTED]`。
 abstract final class RequestRedactor {
+  static final _camelBoundary = RegExp(r'([a-z0-9])([A-Z])');
+
+  /// 纯数值用量与预算统计键（规范化为 snake_case 后匹配）。
+  static const _usageTokenMetricKeys = {
+    'prompt_tokens',
+    'completion_tokens',
+    'total_tokens',
+    'input_tokens',
+    'output_tokens',
+    'max_tokens',
+    'max_completion_tokens',
+    'max_output_tokens',
+    'cached_tokens',
+    'cache_read_input_tokens',
+    'cache_creation_input_tokens',
+    'reasoning_tokens',
+    'thoughts_token_count',
+    'candidates_token_count',
+    'prompt_token_count',
+    'total_token_count',
+    'cached_content_token_count',
+    'token_count',
+    'budget_tokens',
+    'estimated_tokens',
+    'used_tokens',
+    'total_budget_tokens',
+    'available_remaining_tokens',
+    'borrowed_tokens',
+    'output_reserve_tokens',
+  };
+
+  /// 禁止归入用量统计的敏感前缀/关键词，防止如 `access_tokens` 被误判为统计量。
+  static const _credentialKeyHints = [
+    'access',
+    'refresh',
+    'auth',
+    'secret',
+    'session',
+    'api',
+    'bearer',
+    'csrf',
+    'oauth',
+    'private',
+    'credential',
+    'password',
+    'passwd',
+    'cookie',
+  ];
+
+  /// 不透明分页/续传游标键：不批量解除脱敏，仅反馈非空存在性。
+  static const _opaqueCursorTokenKeys = {
+    'next_page_token',
+    'page_token',
+    'prev_page_token',
+    'previous_page_token',
+    'continuation_token',
+    'sync_token',
+    'resume_token',
+    'cursor_token',
+  };
+
   static const _sensitiveHeaderOrKeyTokens = [
     'authorization',
-    'x-api-key',
-    'x-goog-api-key',
-    'api-key',
+    'x_api_key',
+    'x_goog_api_key',
     'api_key',
     'apikey',
     'access_token',
     'refresh_token',
     'id_token',
+    'session_token',
+    'bearer_token',
+    'csrf_token',
+    'auth_token',
+    'oauth_token',
     'secret',
     'password',
     'passwd',
     'cookie',
-    'set-cookie',
+    'set_cookie',
     'private_key',
     'credential',
     'bearer',
@@ -34,6 +105,9 @@ abstract final class RequestRedactor {
     'apikey',
     'token',
     'access_token',
+    'refresh_token',
+    'id_token',
+    'session_token',
     'auth',
     'sig',
     'signature',
@@ -55,9 +129,10 @@ abstract final class RequestRedactor {
     };
     return {
       for (final entry in headers.entries)
-        entry.key:
-            (_isSensitiveKey(entry.key) ||
-                lowerSecretNames.contains(entry.key.trim().toLowerCase()))
+        entry.key: _isOpaqueCursorTokenKey(entry.key)
+            ? (entry.value.isEmpty ? '' : '[PRESENT]')
+            : (_isSensitiveKey(entry.key) ||
+                  lowerSecretNames.contains(entry.key.trim().toLowerCase()))
             ? '[REDACTED]'
             : redactString(entry.value, extraSecrets: extraSecrets),
     };
@@ -72,7 +147,12 @@ abstract final class RequestRedactor {
     if (hasQuery) {
       nextQuery = <String, dynamic>{};
       for (final entry in uri.queryParametersAll.entries) {
-        if (_sensitiveQueryParams.contains(entry.key.toLowerCase())) {
+        if (_isOpaqueCursorTokenKey(entry.key)) {
+          nextQuery[entry.key] = [
+            for (final v in entry.value) v.isEmpty ? '' : '[PRESENT]',
+          ];
+        } else if (_sensitiveQueryParams.contains(entry.key.toLowerCase()) ||
+            _isSensitiveKey(entry.key)) {
           nextQuery[entry.key] = '[REDACTED]';
         } else {
           nextQuery[entry.key] = entry.value
@@ -107,6 +187,9 @@ abstract final class RequestRedactor {
   }) {
     if (value == null || value is num || value is bool) return value;
     if (value is String) {
+      if (parentKey != null && _isOpaqueCursorTokenKey(parentKey)) {
+        return value.isEmpty ? '' : '[PRESENT]';
+      }
       if (parentKey != null && _isSensitiveKey(parentKey)) {
         return '[REDACTED]';
       }
@@ -129,15 +212,20 @@ abstract final class RequestRedactor {
       final out = <String, dynamic>{};
       for (final entry in value.entries) {
         final key = entry.key.toString();
-        if (_isSensitiveKey(key)) {
+        final raw = entry.value;
+        if (_isOpaqueCursorTokenKey(key)) {
+          out[key] = _redactOpaqueCursor(raw);
+        } else if (_isUsageTokenMetricKey(key) && (raw is num || raw == null)) {
+          out[key] = raw;
+        } else if (_isSensitiveKey(key)) {
           out[key] = '[REDACTED]';
         } else if ((key == 'data' || key == 'url') &&
-            entry.value is String &&
-            _looksLikeLargeBase64(entry.value as String)) {
-          out[key] = '[REDACTED_BINARY:${(entry.value as String).length}B]';
+            raw is String &&
+            _looksLikeLargeBase64(raw)) {
+          out[key] = '[REDACTED_BINARY:${raw.length}B]';
         } else {
           out[key] = _redactValue(
-            entry.value,
+            raw,
             parentKey: key,
             normalizedSecrets: normalizedSecrets,
           );
@@ -146,6 +234,12 @@ abstract final class RequestRedactor {
       return out;
     }
     return _redactStringNormalized(value.toString(), normalizedSecrets);
+  }
+
+  static Object? _redactOpaqueCursor(Object? raw) {
+    if (raw == null) return null;
+    if (raw is String) return raw.isEmpty ? '' : '[PRESENT]';
+    return '[PRESENT]';
   }
 
   static String redactString(
@@ -192,12 +286,32 @@ abstract final class RequestRedactor {
     return out;
   }
 
+  static String _canonicalKey(String key) => key
+      .trim()
+      .replaceAllMapped(_camelBoundary, (m) => '${m.group(1)}_${m.group(2)}')
+      .toLowerCase()
+      .replaceAll('-', '_');
+
+  static bool _isOpaqueCursorTokenKey(String key) =>
+      _opaqueCursorTokenKeys.contains(_canonicalKey(key));
+
+  static bool _isUsageTokenMetricKey(String key) {
+    final canonical = _canonicalKey(key);
+    if (_usageTokenMetricKeys.contains(canonical)) return true;
+    if (canonical.endsWith('_tokens') || canonical.endsWith('_token_count')) {
+      for (final hint in _credentialKeyHints) {
+        if (canonical.contains(hint)) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
   static bool _isSensitiveKey(String key) {
-    final lower = key.trim().toLowerCase();
+    final canonical = _canonicalKey(key);
+    if (_opaqueCursorTokenKeys.contains(canonical)) return false;
     for (final token in _sensitiveHeaderOrKeyTokens) {
-      if (lower == token ||
-          lower.endsWith('_$token') ||
-          lower.endsWith('-$token')) {
+      if (canonical == token || canonical.endsWith('_$token')) {
         return true;
       }
     }
@@ -297,6 +411,10 @@ class DispatchedRequestMetadataView {
     this.prefixDiff,
     this.usage,
     this.rawPayloadSha256,
+    this.personalization,
+    this.snapshotVersion,
+    this.attemptNumber,
+    this.isSteerRebuilt = false,
   });
 
   final String requestId;
@@ -315,12 +433,33 @@ class DispatchedRequestMetadataView {
   /// 原始发包体规范化 SHA-256（仅摘要，不含原文），用于端到端载荷一致性校验。
   final String? rawPayloadSha256;
 
+  /// 本次实际发送对应的脱敏个性化诊断（`ContextAssemblyDiagnostics.toSafeMetadataJson()`）。
+  /// 历史请求未记录时为 `null`，UI 明确展示「未记录」。
+  final Map<String, dynamic>? personalization;
+
+  /// 本次发包使用的动态上下文快照版本。
+  final String? snapshotVersion;
+
+  /// 同一模型轮内的尝试序号（1 = 首次，>= 2 = 重试）。
+  final int? attemptNumber;
+
+  /// 是否为 Steer 插话触发话题切换重检后的请求。
+  final bool isSteerRebuilt;
+
+  /// 生效的快照版本（优先显式字段，兼容回退到 [personalization] 内的 `snapshotVersion`）。
+  String? get effectiveSnapshotVersion =>
+      snapshotVersion ?? (personalization?['snapshotVersion'] as String?);
+
   /// 服务端缓存命中率；未返回缓存或输入 Token 时严格返回 null（UI 展示为「未知」）。
   double? get cacheHitRate => usage?.cacheHitRate;
 
   DispatchedRequestMetadataView copyWith({
     TokenUsage? usage,
     PrefixDiffSummary? prefixDiff,
+    Map<String, dynamic>? personalization,
+    String? snapshotVersion,
+    int? attemptNumber,
+    bool? isSteerRebuilt,
   }) => DispatchedRequestMetadataView(
     requestId: requestId,
     conversationId: conversationId,
@@ -333,6 +472,10 @@ class DispatchedRequestMetadataView {
     prefixDiff: prefixDiff ?? this.prefixDiff,
     usage: usage ?? this.usage,
     rawPayloadSha256: rawPayloadSha256,
+    personalization: personalization ?? this.personalization,
+    snapshotVersion: snapshotVersion ?? this.snapshotVersion,
+    attemptNumber: attemptNumber ?? this.attemptNumber,
+    isSteerRebuilt: isSteerRebuilt ?? this.isSteerRebuilt,
   );
 
   Map<String, dynamic> toPersistedJson() => {
@@ -344,12 +487,19 @@ class DispatchedRequestMetadataView {
     'breakdown': breakdown.toJson(),
     if (prefixDiff != null) 'prefixDiff': prefixDiff!.toJson(),
     if (rawPayloadSha256 != null) 'rawPayloadSha256': rawPayloadSha256,
+    if (effectiveSnapshotVersion != null)
+      'snapshotVersion': effectiveSnapshotVersion,
+    if (attemptNumber != null) 'attemptNumber': attemptNumber,
+    if (isSteerRebuilt) 'isSteerRebuilt': true,
+    if (personalization != null) 'personalization': personalization,
   };
 
   static DispatchedRequestMetadataView? fromPersistedJson(
     Map<String, dynamic> json, {
     required String conversationId,
     TokenUsage? usage,
+    Map<String, dynamic>? personalizationFallback,
+    int? attemptNumberFallback,
   }) {
     final rawModules = json['modules'];
     final rawBreakdown = json['breakdown'];
@@ -359,6 +509,17 @@ class DispatchedRequestMetadataView {
       (p) => p.name == protoName,
       orElse: () => ApiProtocol.openaiCompletions,
     );
+    final rawPersonalization = json['personalization'];
+    final resolvedPersonalization = rawPersonalization is Map
+        ? Map<String, dynamic>.from(rawPersonalization)
+        : (personalizationFallback == null
+              ? null
+              : Map<String, dynamic>.from(personalizationFallback));
+    final resolvedSnapshotVersion =
+        (json['snapshotVersion'] as String?) ??
+        (resolvedPersonalization?['snapshotVersion'] as String?);
+    final resolvedAttempt =
+        (json['attemptNumber'] as num?)?.toInt() ?? attemptNumberFallback;
     return DispatchedRequestMetadataView(
       requestId: (json['requestId'] as String?) ?? '',
       conversationId: conversationId,
@@ -383,6 +544,10 @@ class DispatchedRequestMetadataView {
           : null,
       usage: usage,
       rawPayloadSha256: json['rawPayloadSha256'] as String?,
+      personalization: resolvedPersonalization,
+      snapshotVersion: resolvedSnapshotVersion,
+      attemptNumber: resolvedAttempt,
+      isSteerRebuilt: json['isSteerRebuilt'] == true,
     );
   }
 
@@ -509,4 +674,52 @@ class RedactedRequestPayloadRecord {
     'headers': redactedHeaders,
     'payload': redactedPayload,
   });
+}
+
+/// 从已解析请求消息中抽取记忆/历史工具回读的脱敏统计（绝不含回执正文、查询词、向量或密钥）。
+List<Map<String, dynamic>> extractRecallToolReadbacks(
+  List<ResolvedMessage> messages,
+) {
+  const recallTools = {
+    'read_memory',
+    'search_history',
+    'read_conversation',
+    'read_history',
+  };
+  final callById = <String, ResolvedToolCall>{};
+  for (final msg in messages) {
+    for (final part in msg.parts) {
+      if (part is ResolvedToolCall && recallTools.contains(part.toolName)) {
+        callById[part.callId] = part;
+      }
+    }
+  }
+  if (callById.isEmpty) return const [];
+  final results = <Map<String, dynamic>>[];
+  for (final msg in messages) {
+    for (final part in msg.parts) {
+      if (part is! ResolvedToolResult) continue;
+      final call = callById[part.callId];
+      if (call == null) continue;
+      String? sourceRef;
+      if (call.toolName == 'read_conversation') {
+        final rawRef = call.arguments['sourceRef'];
+        final rawConvId = call.arguments['conversationId'];
+        if (rawRef is String && rawRef.trim().isNotEmpty) {
+          sourceRef = rawRef.trim();
+        } else if (rawConvId is String && rawConvId.trim().isNotEmpty) {
+          sourceRef = 'conversation:${rawConvId.trim()}';
+        }
+      }
+      results.add({
+        'toolName': call.toolName,
+        'estimatedTokens': ContextBudgetGovernance.estimateTextTokens(
+          part.content,
+        ),
+        'isError': part.isError,
+        'sourceRef': ?sourceRef,
+      });
+    }
+  }
+  return results;
 }

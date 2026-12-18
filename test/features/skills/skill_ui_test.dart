@@ -309,15 +309,27 @@ void main() {
       router.push('/edit');
       await _pumpIo(tester);
       await tester.pumpAndSettle();
+      final editScrollable = find
+          .descendant(
+            of: find.byKey(const ValueKey('assistant-edit-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final capabilitiesToggle = find.byKey(
+        const ValueKey('assistant-section-capabilities'),
+      );
+      await tester.scrollUntilVisible(
+        capabilitiesToggle,
+        200,
+        scrollable: editScrollable,
+      );
+      await tester.tap(capabilitiesToggle);
+      await _pumpIo(tester);
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.byType(AssistantSkillsSection),
         200,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey('assistant-edit-scroll')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
+        scrollable: editScrollable,
       );
       await _pumpIo(tester);
       await tester.pumpAndSettle();

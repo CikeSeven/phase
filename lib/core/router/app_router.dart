@@ -153,8 +153,14 @@ GoRouter appRouter(Ref ref) {
           ),
           GoRoute(
             path: 'memories',
-            pageBuilder: (context, state) =>
-                materialPage(state, const MemoriesPage()),
+            pageBuilder: (context, state) => materialPage(
+              state,
+              MemoriesPage(
+                initialTab: MemoryHubTab.fromName(
+                  state.uri.queryParameters['tab'],
+                ),
+              ),
+            ),
           ),
           GoRoute(
             path: 'extensions',

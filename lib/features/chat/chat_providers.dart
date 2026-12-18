@@ -21,6 +21,9 @@ import '../../data/repositories/web_search_repository.dart';
 import '../commands/command_channel_driver.dart';
 import '../commands/command_channels_controller.dart';
 import '../mcp/mcp_connections.dart';
+import '../memory/memory_embedding_service.dart';
+import '../memory/memory_retrieval_service.dart';
+import '../memory/memory_tools.dart';
 import '../subagent/subagent_live_tracker.dart';
 import '../workspace/process_driver.dart';
 import '../tasks/command_task_controller.dart';
@@ -178,6 +181,8 @@ Future<Assistant?> awaitAssistantContext(Ref ref) async {
     webSearchRepository,
     imageGenerationRepository,
     videoGenerationRepository,
+    memoryEmbeddingService,
+    memoryRetrievalService,
   ],
 )
 Future<ChatToolRuntimeFactory> chatToolRuntimeFactory(Ref ref) async {
@@ -192,6 +197,8 @@ Future<ChatToolRuntimeFactory> chatToolRuntimeFactory(Ref ref) async {
     assistants: await ref.watch(assistantRepositoryProvider.future),
     memories: await ref.watch(memoryRepositoryProvider.future),
     personalization: await ref.watch(personalizationRepositoryProvider.future),
+    retrievalService: await ref.watch(memoryRetrievalServiceProvider.future),
+    embeddingService: await ref.watch(memoryEmbeddingServiceProvider.future),
     // 未启用的可选能力不初始化目录、清理安装状态或访问平台进程桥。
     loadWorkspaces: () => ref.read(workspaceRepositoryProvider.future),
     loadSkills: () => ref.read(skillRepositoryProvider.future),
@@ -231,6 +238,7 @@ Future<ChatRunFactory> chatRunFactory(Ref ref) async {
     secureKeyStorage,
     aiProviderFactory,
     modelCatalog,
+    memoryRetrievalService,
   ],
 )
 Future<ChatContextCoordinator> chatContextCoordinator(Ref ref) async {
@@ -248,6 +256,7 @@ Future<ChatContextCoordinator> chatContextCoordinator(Ref ref) async {
     personalization: await ref.watch(personalizationRepositoryProvider.future),
     assistants: await ref.watch(assistantRepositoryProvider.future),
     memories: await ref.watch(memoryRepositoryProvider.future),
+    retrievalService: await ref.watch(memoryRetrievalServiceProvider.future),
     // 仅项目会话按需读取项目仓储，避免普通会话提前初始化工作区与原生进程桥。
     loadProjects: () => ref.read(projectRepositoryProvider.future),
     uiPerception: ref.watch(uiPerceptionContextProviderProvider),
@@ -281,6 +290,10 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
           required breakdown,
           secretHeaderNames = const {},
           extraSecrets = const [],
+          personalization,
+          snapshotVersion,
+          attemptNumber,
+          isSteerRebuilt = false,
         }) => ref
             .read(requestDebugStoreProvider.notifier)
             .recordDispatched(
@@ -292,6 +305,10 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
               breakdown: breakdown,
               secretHeaderNames: secretHeaderNames,
               extraSecrets: extraSecrets,
+              personalization: personalization,
+              snapshotVersion: snapshotVersion,
+              attemptNumber: attemptNumber,
+              isSteerRebuilt: isSteerRebuilt,
             ),
     onRequestUsageRecorded:
         ({required conversationId, required requestId, required usage}) => ref
@@ -319,4 +336,18 @@ Future<ConversationTitleGenerator?> conversationTitleGenerator(Ref ref) async {
     profiles: await ref.watch(providerProfileRepositoryProvider.future),
     buildProvider: ref.watch(aiProviderFactoryProvider),
   );
+}
+
+/// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+@Riverpod(keepAlive: true)
+class ChatMemoryFeedback extends _$ChatMemoryFeedback {
+  int _seq = 0;
+
+  @override
+  ({int seq, String conversationId, MemoryMutationEvent event})? build() =>
+      null;
+
+  void notify(String conversationId, MemoryMutationEvent event) {
+    state = (seq: ++_seq, conversationId: conversationId, event: event);
+  }
 }

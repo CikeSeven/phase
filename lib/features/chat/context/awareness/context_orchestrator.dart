@@ -5,26 +5,27 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../../../data/datasources/local/memory_search_fts.dart';
 import '../../../../data/models/assistant.dart';
 import '../../../../data/models/chat_message.dart';
 import '../../../../data/models/chat_request.dart';
 import '../../../../data/models/conversation_mode.dart';
 import '../../../../data/models/personalization.dart';
 import '../../../../data/models/workspace.dart';
+import '../../../memory/memory_retrieval_service.dart';
 import '../context_builder.dart';
 import 'context_awareness_models.dart';
 import 'context_query_builder.dart';
 import 'context_sources.dart';
+import 'memory_disambiguator.dart';
 
 part 'context_orchestrator.g.dart';
 
-/// 主动上下文编排器：权限先过滤 → 并发有超时采集 → 去重 → 动态预算分桶与借用 → 版本化临时快照装配。
+/// 主动上下文编排器：权限先过滤 → 并发有超时采集 → 统一消歧去重 → 动态预算分桶与借用 → 版本化临时快照装配。
 ///
 /// 职责边界：
-/// - 输入：冻结授权策略、全局配置、助手、项目、当前用户输入、近期消息及有效窗口与剩余空间；
+/// - 输入：冻结授权策略、全局配置、助手、项目、当前用户输入、近期消息、执行意图及有效窗口与剩余空间；
 /// - 输出：[ContextAssemblySnapshot]（稳定前缀 + 单条临时动态快照 + 脱敏诊断记录）；
-/// - 副作用：仅只读调用各 [ContextSource]，单来源超时或异常时降级回退，不阻塞主聊天。
+/// - 副作用：仅按 [RetrievalExecutionIntent] 只读调用各 [ContextSource]，单来源超时或异常时降级回退，不阻塞主聊天。
 class ContextOrchestrator {
   const ContextOrchestrator({
     required this.sources,
@@ -47,12 +48,17 @@ class ContextOrchestrator {
     WorkspaceSnapshot? workspace,
     List<ChatMessage> recentMessages = const [],
     ConversationMode conversationMode = ConversationMode.agent,
+    RetrievalExecutionIntent executionIntent =
+        RetrievalExecutionIntent.actualSend,
     String? precomputedStablePrompt,
     String fallbackSystemPrompt = '',
     DateTime? now,
   }) async {
     final stopwatch = Stopwatch()..start();
     final current = now ?? DateTime.now();
+    final isReadOnlyIntent =
+        executionIntent == RetrievalExecutionIntent.preview ||
+        executionIntent == RetrievalExecutionIntent.measureOnly;
 
     final stableSystemPrompt =
         precomputedStablePrompt ??
@@ -87,7 +93,11 @@ class ContextOrchestrator {
           isTemporarySession: policy.isTemporarySession,
           personalizationEnabled: policy.personalizationEnabled,
           isOrdinaryQa: queryPlan.isOrdinaryQa,
+          isSelfInfoQuery: queryPlan.isSelfInfoQuery,
+          isPureChitChat: queryPlan.isPureChitChat,
           explicitRecallCue: queryPlan.explicitRecallCue,
+          executionIntent: executionIntent.name,
+          isLocalEstimate: isReadOnlyIntent,
           budget: ContextBudgetAllocation(
             effectiveInputWindow: effectiveInputWindow,
             availableRemainingTokens: availableRemainingTokens,
@@ -104,6 +114,8 @@ class ContextOrchestrator {
       );
     }
 
+    // 超时截止点必须基于真实系统时钟，以便各来源的内部向量等待预算与外层 `.timeout` 精确对齐。
+    final deadline = DateTime.now().add(sourceTimeout);
     final gatherRequest = ContextGatherRequest(
       conversationId: conversationId,
       policy: policy,
@@ -115,62 +127,106 @@ class ContextOrchestrator {
       recentMessages: recentMessages,
       queryText: queryPlan.queryText,
       retrievalQuery: queryPlan.retrievalQuery,
+      minimalUserQuery: queryPlan.minimalUserQuery,
       entities: queryPlan.entities,
       isOrdinaryQa: queryPlan.isOrdinaryQa,
+      isSelfInfoQuery: queryPlan.isSelfInfoQuery,
+      isPureChitChat: queryPlan.isPureChitChat,
       explicitRecallCue: queryPlan.explicitRecallCue,
+      hasTopicShift: queryPlan.hasTopicShift,
+      mentionsEnvironment: queryPlan.mentionsEnvironment,
+      executionIntent: executionIntent,
+      deadline: deadline,
       now: current,
     );
 
-    // 1. 权限优先过滤 + 并发限时采集，单来源超时或出错不影响其他来源和主聊天。
+    // 1. 权限优先过滤（未启用来源只记策略原因绝不读库）+ 并发限时采集，单来源超时或出错不影响其他来源和主聊天。
     final rawCandidates = <ContextCandidate>[];
+    final earlyTraces = <ContextTraceItem>[];
     final sourceErrors = <ContextSourceKind, String>{};
+    String? retrievalPath;
+    String? vectorFallbackReason;
+    var cacheHits = 0;
+    var isLocalEstimate = isReadOnlyIntent;
 
     final futures = <Future<void>>[];
     for (final source in sources) {
-      if (!source.isEnabled(policy)) continue;
+      if (!source.isEnabled(policy)) {
+        earlyTraces.add(
+          ContextTraceItem(
+            candidateId: 'source:${source.kind.name}',
+            sourceKind: source.kind,
+            bucket: _bucketForSource(source.kind),
+            title: source.kind.label,
+            version: 'disabled',
+            estimatedTokens: 0,
+            relevance: 0.0,
+            selected: false,
+            status: ContextTraceStatus.disabled,
+            reason: _disabledReason(source.kind, policy),
+          ),
+        );
+        continue;
+      }
       futures.add(() async {
         try {
-          final items = await source
-              .gather(gatherRequest)
+          final result = await source
+              .gatherDetailed(gatherRequest)
               .timeout(sourceTimeout);
-          rawCandidates.addAll(items);
+          rawCandidates.addAll(result.candidates);
+          earlyTraces.addAll(result.earlyTraces);
+          cacheHits += result.cacheHits;
+          if (result.isLocalEstimate) isLocalEstimate = true;
+          if (result.retrievalPath != null) {
+            retrievalPath = result.retrievalPath;
+          }
+          if (result.vectorFallbackReason != null) {
+            vectorFallbackReason = result.vectorFallbackReason;
+          }
         } on TimeoutException {
           sourceErrors[source.kind] = '检索超时已跳过';
+          earlyTraces.add(
+            ContextTraceItem(
+              candidateId: 'source:${source.kind.name}:timeout',
+              sourceKind: source.kind,
+              bucket: _bucketForSource(source.kind),
+              title: source.kind.label,
+              version: 'timeout',
+              estimatedTokens: 0,
+              relevance: 0.0,
+              selected: false,
+              status: ContextTraceStatus.timeout,
+              reason: '来源采集超时（>${sourceTimeout.inMilliseconds}ms），已跳过',
+            ),
+          );
         } on Object catch (error) {
           sourceErrors[source.kind] = '检索降级（${error.runtimeType}）';
+          earlyTraces.add(
+            ContextTraceItem(
+              candidateId: 'source:${source.kind.name}:error',
+              sourceKind: source.kind,
+              bucket: _bucketForSource(source.kind),
+              title: source.kind.label,
+              version: 'error',
+              estimatedTokens: 0,
+              relevance: 0.0,
+              selected: false,
+              status: ContextTraceStatus.disabled,
+              reason: '来源采集异常已降级（${error.runtimeType}）',
+            ),
+          );
         }
       }());
     }
     await Future.wait(futures);
 
-    // 2. 排序与去重（同 ID 去重 + 高度语义重复去重）。
+    // 2. 排序与统一去重/消歧（同 ID/完全等价去重 + 同适用范围单值冲突裁决，保留不同条件偏好共存）。
     rawCandidates.sort(_compareCandidates);
-    final deduped = <ContextCandidate>[];
-    final seenIds = <String>{};
-    final skippedTraces = <ContextTraceItem>[];
-
-    for (final candidate in rawCandidates) {
-      if (candidate.content.trim().isEmpty) continue;
-      if (!seenIds.add(candidate.id)) {
-        skippedTraces.add(
-          _trace(candidate, selected: false, reason: '重复来源已去重'),
-        );
-        continue;
-      }
-      final duplicateOf = deduped.where(
-        (existing) =>
-            existing.sourceKind == candidate.sourceKind &&
-            lexicalSemanticSimilarity(existing.content, candidate.content) >=
-                0.85,
-      );
-      if (duplicateOf.isNotEmpty) {
-        skippedTraces.add(
-          _trace(candidate, selected: false, reason: '与更高相关候选内容重复'),
-        );
-        continue;
-      }
-      deduped.add(candidate);
-    }
+    final disambiguated = MemoryDisambiguator.disambiguateCandidates(
+      rawCandidates,
+    );
+    final deduped = [...disambiguated.kept]..sort(_compareCandidates);
+    final skippedTraces = <ContextTraceItem>[...disambiguated.droppedTraces];
 
     // 3. 动态预算分桶（25% / 40% / 20% / 15%）与两轮跨桶余额借用。
     final bucketBudgets = _computeBucketBudgets(
@@ -195,7 +251,12 @@ class ContextOrchestrator {
         bucketUsed[candidate.bucket] = usedInBucket + tokens;
         totalUsed += tokens;
         selectedTraces.add(
-          _trace(candidate, selected: true, reason: candidate.selectionReason),
+          _trace(
+            candidate,
+            selected: true,
+            status: ContextTraceStatus.selected,
+            reason: candidate.selectionReason,
+          ),
         );
       } else {
         overflow.add(candidate);
@@ -208,7 +269,12 @@ class ContextOrchestrator {
       final remaining = totalBudget - totalUsed;
       if (remaining <= 0) {
         skippedTraces.add(
-          _trace(candidate, selected: false, reason: '超出本轮个性化上下文预算'),
+          _trace(
+            candidate,
+            selected: false,
+            status: ContextTraceStatus.budgetTrimmed,
+            reason: '超出本轮个性化上下文预算',
+          ),
         );
         continue;
       }
@@ -223,6 +289,7 @@ class ContextOrchestrator {
           _trace(
             candidate,
             selected: true,
+            status: ContextTraceStatus.selected,
             reason: '${candidate.selectionReason}（借用跨桶余量）',
           ),
         );
@@ -244,18 +311,29 @@ class ContextOrchestrator {
             _trace(
               trimmed,
               selected: true,
+              status: ContextTraceStatus.selected,
               truncated: true,
               reason: '${candidate.selectionReason}（按剩余预算截断）',
             ),
           );
         } else {
           skippedTraces.add(
-            _trace(candidate, selected: false, reason: '超出剩余预算已裁减'),
+            _trace(
+              candidate,
+              selected: false,
+              status: ContextTraceStatus.budgetTrimmed,
+              reason: '超出剩余预算已裁减',
+            ),
           );
         }
       } else {
         skippedTraces.add(
-          _trace(candidate, selected: false, reason: '相关度较低且超出剩余预算'),
+          _trace(
+            candidate,
+            selected: false,
+            status: ContextTraceStatus.budgetTrimmed,
+            reason: '相关度较低且超出剩余预算',
+          ),
         );
       }
     }
@@ -293,7 +371,15 @@ class ContextOrchestrator {
         isTemporarySession: policy.isTemporarySession,
         personalizationEnabled: policy.personalizationEnabled,
         isOrdinaryQa: queryPlan.isOrdinaryQa,
+        isSelfInfoQuery: queryPlan.isSelfInfoQuery,
+        isPureChitChat: queryPlan.isPureChitChat,
         explicitRecallCue: queryPlan.explicitRecallCue,
+        snapshotReused: false,
+        executionIntent: executionIntent.name,
+        isLocalEstimate: isLocalEstimate,
+        retrievalPath: retrievalPath,
+        vectorFallbackReason: vectorFallbackReason,
+        cacheHits: cacheHits,
         budget: ContextBudgetAllocation(
           effectiveInputWindow: effectiveInputWindow,
           availableRemainingTokens: availableRemainingTokens,
@@ -303,11 +389,50 @@ class ContextOrchestrator {
           bucketUsed: bucketUsed,
           borrowedTokens: borrowedTokens,
         ),
-        traces: [...selectedTraces, ...skippedTraces],
+        traces: [...selectedTraces, ...skippedTraces, ...earlyTraces],
         sourceErrors: sourceErrors,
         durationMs: stopwatch.elapsedMilliseconds,
       ),
     );
+  }
+
+  static ContextBudgetBucket _bucketForSource(ContextSourceKind kind) =>
+      switch (kind) {
+        ContextSourceKind.userProfileAndSummary =>
+          ContextBudgetBucket.profileAndSummary,
+        ContextSourceKind.longTermMemory => ContextBudgetBucket.longTermMemory,
+        ContextSourceKind.recentConversations ||
+        ContextSourceKind.crossConversationHistory =>
+          ContextBudgetBucket.recentConversations,
+        _ => ContextBudgetBucket.projectAndEnvironment,
+      };
+
+  static String _disabledReason(
+    ContextSourceKind kind,
+    EffectiveContextPolicy policy,
+  ) {
+    if (policy.isTemporarySession &&
+        (kind == ContextSourceKind.userProfileAndSummary ||
+            kind == ContextSourceKind.longTermMemory ||
+            kind == ContextSourceKind.recentConversations)) {
+      return '临时会话已禁用个性化与历史上下文';
+    }
+    if (!policy.personalizationEnabled &&
+        (kind == ContextSourceKind.userProfileAndSummary ||
+            kind == ContextSourceKind.longTermMemory ||
+            kind == ContextSourceKind.recentConversations)) {
+      return '当前已暂停个性化';
+    }
+    return switch (kind) {
+      ContextSourceKind.userProfileAndSummary => '个人资料与记忆读取均未启用',
+      ContextSourceKind.longTermMemory =>
+        !policy.canReadMemory ? '当前记忆读取范围为关闭' : '主动注入未启用',
+      ContextSourceKind.recentConversations => '近期会话概览开关已关闭',
+      ContextSourceKind.projectContext => '当前未关联项目或项目资料感知已关闭',
+      ContextSourceKind.hostEnvironment => '设备环境感知已关闭',
+      ContextSourceKind.generativeUiState => '界面状态感知已关闭',
+      _ => '当前策略未启用该来源',
+    };
   }
 
   static int _compareCandidates(ContextCandidate a, ContextCandidate b) {
@@ -399,20 +524,39 @@ class ContextOrchestrator {
   static ContextTraceItem _trace(
     ContextCandidate candidate, {
     required bool selected,
+    required ContextTraceStatus status,
     required String reason,
     bool truncated = false,
-  }) => ContextTraceItem(
-    candidateId: candidate.id,
-    sourceKind: candidate.sourceKind,
-    bucket: candidate.bucket,
-    title: candidate.title,
-    version: candidate.version,
-    estimatedTokens: candidate.estimatedTokens,
-    relevance: candidate.relevance,
-    selected: selected,
-    truncated: truncated,
-    reason: reason,
-  );
+  }) {
+    final metadata = <String, dynamic>{
+      ...candidate.traceMetadata,
+      if (candidate.digestSegment != null)
+        'digestSegment': candidate.digestSegment!,
+      if (candidate.coverageLabel != null)
+        'coverageLabel': candidate.coverageLabel!,
+      if (candidate.sourceRef != null) 'sourceRef': candidate.sourceRef!,
+      if (candidate.usedCache) 'usedCache': true,
+      if (candidate.memoryScopeType != null)
+        'scope': candidate.memoryScopeType!.name,
+      if (candidate.memoryCondition != null)
+        'condition': candidate.memoryCondition!,
+      if (candidate.isLocked) 'locked': true,
+    };
+    return ContextTraceItem(
+      candidateId: candidate.id,
+      sourceKind: candidate.sourceKind,
+      bucket: candidate.bucket,
+      title: candidate.title,
+      version: candidate.version,
+      estimatedTokens: candidate.estimatedTokens,
+      relevance: candidate.relevance,
+      selected: selected,
+      status: status,
+      truncated: truncated,
+      reason: reason,
+      metadata: metadata,
+    );
+  }
 }
 
 /// 将单条临时动态快照插在目标用户消息之前（不修改历史消息顺序，不破坏工具配对与四协议约束）。

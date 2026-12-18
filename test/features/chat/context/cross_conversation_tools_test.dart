@@ -21,16 +21,23 @@ import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/repositories/agent_context_repository.dart';
 import 'package:phase/data/repositories/agent_run_repository.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
+import 'package:phase/data/repositories/conversation_digest_cache.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/cross_conversation_queries.dart';
+import 'package:phase/data/repositories/memory_governance.dart';
+import 'package:phase/data/repositories/memory_repository.dart';
 import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/project_repository.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
+import 'package:phase/features/chat/context/awareness/context_awareness_models.dart';
+import 'package:phase/features/chat/context/awareness/context_orchestrator.dart';
+import 'package:phase/features/chat/context/awareness/context_sources.dart';
 import 'package:phase/features/chat/context/context_builder.dart';
 import 'package:phase/features/chat/context/cross_conversation_tools.dart';
 import 'package:phase/features/chat/context/read_history_tool.dart';
 import 'package:phase/features/chat/context/tool_history_authorization.dart';
+import 'package:phase/features/memory/memory_embedding_service.dart';
 import 'package:phase/features/memory/memory_tools.dart';
 import 'package:phase/features/tools/tool.dart';
 
@@ -121,6 +128,9 @@ void main() {
     String text, {
     ChatRole role = ChatRole.user,
     String? parentId,
+    DateTime? createdAt,
+    List<MessagePart>? parts,
+    MessageStatus status = MessageStatus.completed,
   }) async {
     final msg = await conversations.appendMessage(
       ChatMessage(
@@ -128,9 +138,9 @@ void main() {
         conversationId: conversationId,
         parentId: parentId,
         role: role,
-        status: MessageStatus.completed,
-        parts: [TextPart(text: text)],
-        createdAt: DateTime.now(),
+        status: status,
+        parts: parts ?? [TextPart(text: text)],
+        createdAt: createdAt ?? DateTime.now(),
       ),
     );
     return msg.id;
@@ -1312,5 +1322,1441 @@ void main() {
     );
     expect(chainedRead.ok, isFalse);
     expect(chainedRead.errorCode, 'historyScope');
+  });
+
+  test('无摘要末尾 6 条均有效时按时间正序保留第 5/6 条最新更正与确认并注入实际上下文', () async {
+    final base = DateTime.now().subtract(const Duration(minutes: 30));
+    final conv = await conversations.createConversation(
+      title: '上线方案讨论',
+      assistantId: 'a1',
+    );
+    final m1 = await seedMessage(
+      conv.id,
+      '初版讨论：打算先按方案 A 直接全量切换发布，并同步准备全量发布核查步骤和值班排班表。',
+      role: ChatRole.user,
+      createdAt: base,
+    );
+    final m2 = await seedMessage(
+      conv.id,
+      '收到，已记录方案 A 的全量切换初稿流程，稍后整理值班分工和监控指标清单。',
+      role: ChatRole.assistant,
+      parentId: m1,
+      createdAt: base.add(const Duration(minutes: 1)),
+    );
+    final m3 = await seedMessage(
+      conv.id,
+      '再补充一下回滚时间窗要求，需要确认核心数据库备份与回切脚本都处于可用状态。',
+      role: ChatRole.user,
+      parentId: m2,
+      createdAt: base.add(const Duration(minutes: 2)),
+    );
+    final m4 = await seedMessage(
+      conv.id,
+      '已核对数据库备份策略与回切脚本，并补充了压测基线与告警阈值说明。',
+      role: ChatRole.assistant,
+      parentId: m3,
+      createdAt: base.add(const Duration(minutes: 3)),
+    );
+    final m5 = await seedMessage(
+      conv.id,
+      '最新决定：改选方案 B 分阶段灰度放量，放弃原来的方案 A。',
+      role: ChatRole.user,
+      parentId: m4,
+      createdAt: base.add(const Duration(minutes: 4)),
+    );
+    final m6 = await seedMessage(
+      conv.id,
+      '确认改为方案 B 分阶段灰度放量，已按方案 B 更新最终上线清单。',
+      role: ChatRole.assistant,
+      parentId: m5,
+      createdAt: base.add(const Duration(minutes: 5)),
+    );
+
+    final currentConv = await conversations.createConversation(
+      title: '后续跟进会话',
+      assistantId: 'a1',
+    );
+    await seedMessage(currentConv.id, '继续推进上线准备');
+
+    final digests = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: currentConv.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      query: '上线准备',
+    );
+    expect(digests, hasLength(1));
+    final digest = digests.single;
+    expect(digest.usedSummary, isFalse);
+    expect(digest.anchorMessageId, m6);
+    expect(digest.tailVerbatimLines.length, greaterThanOrEqualTo(2));
+
+    // 末尾两条按时间正序保留第 5 条（用户改选方案 B）与第 6 条（助手确认方案 B），不漏末尾结论。
+    final tailLen = digest.tailVerbatimLines.length;
+    final userLine = digest.tailVerbatimLines[tailLen - 2];
+    final assistantLine = digest.tailVerbatimLines[tailLen - 1];
+    expect(userLine, startsWith('用户：'));
+    expect(userLine, contains('改选方案 B'));
+    expect(assistantLine, startsWith('助手：'));
+    expect(assistantLine, contains('确认改为方案 B'));
+
+    final idx5 = digest.summaryText.indexOf('用户：');
+    final idx5Key = digest.summaryText.indexOf('改选方案 B');
+    final idx6Key = digest.summaryText.indexOf('确认改为方案 B');
+    expect(idx5, greaterThanOrEqualTo(0));
+    expect(idx5Key, greaterThanOrEqualTo(0));
+    expect(idx6Key, greaterThan(idx5Key));
+
+    // 经 RecentConversationsSource 与 ContextOrchestrator 产出的实际注入内容同样保留顺序与说话人。
+    final global = await personalization.load();
+    final assistant = await assistants.getById('a1');
+    final policy = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: assistant?.contextPolicy,
+      legacyAssistantMemoryScope: assistant?.memoryScope,
+    );
+    final orchestrator = ContextOrchestrator(
+      sources: [RecentConversationsSource(db)],
+    );
+    final snapshot = await orchestrator.assemble(
+      conversationId: currentConv.id,
+      policy: policy,
+      globalSettings: global,
+      assistant: assistant,
+      currentInput: '继续推进上线准备',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+    );
+    expect(snapshot.dynamicMessage, isNotNull);
+    final injected = snapshot.dynamicMessage!.parts
+        .whereType<ResolvedText>()
+        .map((part) => part.text)
+        .join('\n');
+    expect(injected, contains('[近期其他会话]'));
+    expect(injected, contains('用户：'));
+    expect(injected, contains('助手：'));
+    final injectedIdx5 = injected.indexOf('改选方案 B');
+    final injectedIdx6 = injected.indexOf('确认改为方案 B');
+    expect(injectedIdx5, greaterThan(0));
+    expect(injectedIdx6, greaterThan(injectedIdx5));
+  });
+
+  test('有效摘要 A 后改为 B 时短追问零字面重合可接续 B，追问原话按 direction 分页回读', () async {
+    final base = DateTime.now().subtract(const Duration(minutes: 40));
+    final conv = await conversations.createConversation(
+      title: '发布策略讨论',
+      assistantId: 'a1',
+    );
+    final m1 = await seedMessage(
+      conv.id,
+      '本周版本先按方案 A 直接全量切换。',
+      role: ChatRole.user,
+      createdAt: base,
+    );
+    final m2 = await seedMessage(
+      conv.id,
+      '好的，已记录方案 A 全量切换计划。',
+      role: ChatRole.assistant,
+      parentId: m1,
+      createdAt: base.add(const Duration(minutes: 1)),
+    );
+
+    final validFp = const ContextBuilder().fingerprint([
+      ResolvedMessage(
+        role: ChatRole.user,
+        sourceMessageId: m1,
+        parts: const [ResolvedText('本周版本先按方案 A 直接全量切换。')],
+      ),
+      ResolvedMessage(
+        role: ChatRole.assistant,
+        sourceMessageId: m2,
+        parts: const [ResolvedText('好的，已记录方案 A 全量切换计划。')],
+      ),
+    ]);
+    await AgentContextRepository(db).save(
+      ContextSummary(
+        id: 'sum-plan-a',
+        conversationId: conv.id,
+        runId: 'run-plan-a',
+        branchEndId: m2,
+        coveredMessageIds: [m1, m2],
+        fingerprint: validFp,
+        sourceModel: 'm1',
+        status: SummaryStatus.completed,
+        adoption: SummaryAdoption.applied,
+        text: '当前目标：制定本周发布策略\n阻塞与关键决策：采用方案 A 直接全量切换\n下一步：按方案 A 推进执行',
+        createdAt: base.add(const Duration(minutes: 2)),
+      ),
+    );
+
+    final m3 = await seedMessage(
+      conv.id,
+      '刚复盘了风险指标，全量切换波动偏大。',
+      role: ChatRole.user,
+      parentId: m2,
+      createdAt: base.add(const Duration(minutes: 3)),
+    );
+    final m4 = await seedMessage(
+      conv.id,
+      '收到，是否改用渐进式放量节奏？',
+      role: ChatRole.assistant,
+      parentId: m3,
+      createdAt: base.add(const Duration(minutes: 4)),
+    );
+    final m5 = await seedMessage(
+      conv.id,
+      '改成方案 B 分阶段灰度放量，不再使用方案 A。',
+      role: ChatRole.user,
+      parentId: m4,
+      createdAt: base.add(const Duration(minutes: 5)),
+    );
+    final m6 = await seedMessage(
+      conv.id,
+      '确认改为方案 B 分阶段灰度放量，已按方案 B 更新发布节奏。',
+      role: ChatRole.assistant,
+      parentId: m5,
+      createdAt: base.add(const Duration(minutes: 6)),
+    );
+
+    final currentConv = await conversations.createConversation(
+      title: '新短追问会话',
+      assistantId: 'a1',
+    );
+    await seedMessage(currentConv.id, '那审批呢？');
+
+    // 1. 零字面重合短追问「那审批呢？」命中该会话，保留 hasPostSummarySupplement 且突出最新决定 B。
+    final digests = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: currentConv.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      query: '那审批呢？',
+    );
+    expect(digests, hasLength(1));
+    final digest = digests.single;
+    expect(digest.conversation.id, conv.id);
+    expect(digest.usedSummary, isTrue);
+    expect(digest.hasPostSummarySupplement, isTrue);
+    expect(digest.coveredUntilLabel, '摘要覆盖至前 2 条');
+    expect(digest.summaryText, contains('最新更正'));
+    expect(digest.summaryText, contains('方案 B'));
+    expect(digest.summaryText, contains('确认改为方案 B'));
+    expect(
+      digest.summaryText.indexOf('方案 B'),
+      lessThan(digest.summaryText.indexOf('方案 A')),
+    );
+
+    // 通过 ContextOrchestrator 验证短追问无需额外调用跨会话工具即可在概览层直接带出最新决定 B。
+    final global = await personalization.load();
+    final assistant = await assistants.getById('a1');
+    final policy = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: assistant?.contextPolicy,
+      legacyAssistantMemoryScope: assistant?.memoryScope,
+    );
+    final orchestrator = ContextOrchestrator(
+      sources: [RecentConversationsSource(db)],
+    );
+    final snapshot = await orchestrator.assemble(
+      conversationId: currentConv.id,
+      policy: policy,
+      globalSettings: global,
+      assistant: assistant,
+      currentInput: '那审批呢？',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+    );
+    expect(snapshot.diagnostics.explicitRecallCue, isTrue);
+    expect(snapshot.diagnostics.isOrdinaryQa, isFalse);
+    final injectedText = snapshot.dynamicMessage!.parts
+        .whereType<ResolvedText>()
+        .map((p) => p.text)
+        .join('\n');
+    expect(injectedText, contains('方案 B'));
+    final recentTrace = snapshot.diagnostics.selectedTraces.firstWhere(
+      (t) => t.sourceKind == ContextSourceKind.recentConversations,
+    );
+    expect(recentTrace.metadata['digestSegment'], 'mixed');
+
+    // 2. 追问原话时调用 read_conversation，验证 startIndex / endIndex / hasEarlier / hasLater 与三方向翻页。
+    final auth = buildCrossConversationAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: currentConv.id,
+      assistantId: 'a1',
+      projectId: null,
+      effectivePolicy: policy,
+    );
+    final readTool = ReadConversationTool(
+      db: db,
+      conversations: conversations,
+      auth: auth,
+    );
+    final ctx = ToolContext(
+      conversationId: currentConv.id,
+      runId: 'run-paging',
+      toolCallId: 'tc-paging',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+
+    // around：锚点 m4 (idx=3), window=2 -> [m3, m4] (idx 2..3)。
+    final aroundRes = await readTool.execute(
+      {
+        'conversationId': conv.id,
+        'messageId': m4,
+        'direction': 'around',
+        'window': 2,
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(aroundRes.ok, isTrue);
+    final aroundJson = jsonDecode(aroundRes.content) as Map<String, dynamic>;
+    expect(aroundJson['totalMessages'], 6);
+    expect(aroundJson['startIndex'], 2);
+    expect(aroundJson['endIndex'], 3);
+    expect(aroundJson['hasEarlier'], isTrue);
+    expect(aroundJson['hasLater'], isTrue);
+    expect(aroundJson['complete'], isTrue);
+    expect(
+      [for (final m in aroundJson['messages'] as List) (m as Map)['messageId']],
+      [m3, m4],
+    );
+
+    // before：从 m3 (idx=2) 向前翻 2 条 -> [m1, m2] (idx 0..1)。
+    final beforeRes = await readTool.execute(
+      {
+        'conversationId': conv.id,
+        'messageId': m3,
+        'direction': 'before',
+        'window': 2,
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(beforeRes.ok, isTrue);
+    final beforeJson = jsonDecode(beforeRes.content) as Map<String, dynamic>;
+    expect(beforeJson['startIndex'], 0);
+    expect(beforeJson['endIndex'], 1);
+    expect(beforeJson['hasEarlier'], isFalse);
+    expect(beforeJson['hasLater'], isTrue);
+    expect(
+      [for (final m in beforeJson['messages'] as List) (m as Map)['messageId']],
+      [m1, m2],
+    );
+
+    // after：从 m4 (idx=3) 向后翻 2 条 -> [m5, m6] (idx 4..5)。
+    final afterRes = await readTool.execute(
+      {
+        'conversationId': conv.id,
+        'messageId': m4,
+        'direction': 'after',
+        'window': 2,
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(afterRes.ok, isTrue);
+    final afterJson = jsonDecode(afterRes.content) as Map<String, dynamic>;
+    expect(afterJson['startIndex'], 4);
+    expect(afterJson['endIndex'], 5);
+    expect(afterJson['hasEarlier'], isTrue);
+    expect(afterJson['hasLater'], isFalse);
+    expect(
+      [for (final m in afterJson['messages'] as List) (m as Map)['messageId']],
+      [m5, m6],
+    );
+
+    // 边界：最后一条 m6 继续 after 返回空窗口且 hasLater == false。
+    final afterTailRes = await readTool.execute(
+      {
+        'conversationId': conv.id,
+        'messageId': m6,
+        'direction': 'after',
+        'window': 2,
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(afterTailRes.ok, isTrue);
+    final afterTailJson =
+        jsonDecode(afterTailRes.content) as Map<String, dynamic>;
+    expect(afterTailJson['messages'], isEmpty);
+    expect(afterTailJson['hasEarlier'], isTrue);
+    expect(afterTailJson['hasLater'], isFalse);
+  });
+
+  test('search_history 与 read_conversation 对 WritingBlockPart 和 GeneratedUiPart 可见正文一致', () async {
+    final conv = await conversations.createConversation(
+      title: '结构化部件会话',
+      assistantId: 'a1',
+    );
+    final u1 = await seedMessage(conv.id, '帮我生成发布公告草稿和审批看板卡片');
+    final writingMsgId = await seedMessage(
+      conv.id,
+      '',
+      role: ChatRole.assistant,
+      parentId: u1,
+      parts: const [
+        WritingBlockPart(
+          draftId: 'draft-obsidian',
+          blockId: 'wb-1',
+          title: '灰曜石发布公告',
+          content: '本周五上线星图风控引擎灰度切流方案。',
+        ),
+      ],
+    );
+    final uiMsgId = await seedMessage(
+      conv.id,
+      '',
+      role: ChatRole.assistant,
+      parentId: writingMsgId,
+      parts: const [
+        GeneratedUiPart(
+          uiId: 'ui-starboard',
+          blockId: 'ub-1',
+          rawSource: '{"type":"card","title":"星海审批看板"}',
+          title: '星海审批看板',
+          summary: '待复核项：青岚网关流量阈值调优',
+        ),
+      ],
+    );
+
+    final currentConv = await conversations.createConversation(
+      title: '查询结构化部件',
+      assistantId: 'a1',
+    );
+    await seedMessage(currentConv.id, '查一下之前的发布公告和看板');
+
+    final global = await personalization.load();
+    final effective = resolveEffectiveContextPolicy(
+      global: global,
+      legacyAssistantMemoryScope: MemoryScope.assistantAndGlobal,
+    );
+    final auth = buildCrossConversationAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: currentConv.id,
+      assistantId: 'a1',
+      projectId: null,
+      effectivePolicy: effective,
+    );
+    final searchTool = SearchHistoryTool(db: db, auth: auth);
+    final readTool = ReadConversationTool(
+      db: db,
+      conversations: conversations,
+      auth: auth,
+    );
+    final ctx = ToolContext(
+      conversationId: currentConv.id,
+      runId: 'run-parts',
+      toolCallId: 'tc-parts',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+
+    // 1. 命中仅含 WritingBlockPart 的消息并按命中引用成功回读。
+    final writingSearch = await searchTool.execute(
+      {'query': '星图风控引擎'},
+      ctx,
+      RunCancellation(),
+    );
+    expect(writingSearch.ok, isTrue);
+    final writingHits =
+        (jsonDecode(writingSearch.content) as Map)['hits'] as List;
+    expect(writingHits, hasLength(1));
+    final writingHit = writingHits.single as Map<String, dynamic>;
+    expect(writingHit['conversationId'], conv.id);
+    expect(writingHit['messageId'], writingMsgId);
+    expect(writingHit['sourceRef'], 'conversation:${conv.id}#$writingMsgId');
+
+    final writingRead = await readTool.execute(
+      {
+        'conversationId': writingHit['conversationId'],
+        'messageId': writingHit['messageId'],
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(writingRead.ok, isTrue);
+    expect(writingRead.errorCode, isNull);
+    final writingReadMsgs =
+        (jsonDecode(writingRead.content) as Map)['messages'] as List;
+    final readWritingEntry = writingReadMsgs.firstWhere(
+      (m) => (m as Map)['messageId'] == writingMsgId,
+    ) as Map<String, dynamic>;
+    expect(readWritingEntry['text'], contains('灰曜石发布公告'));
+    expect(readWritingEntry['text'], contains('星图风控引擎灰度切流方案'));
+
+    // 2. 命中仅含 GeneratedUiPart 的消息并按命中引用成功回读。
+    final uiSearch = await searchTool.execute(
+      {'query': '青岚网关流量'},
+      ctx,
+      RunCancellation(),
+    );
+    expect(uiSearch.ok, isTrue);
+    final uiHits = (jsonDecode(uiSearch.content) as Map)['hits'] as List;
+    expect(uiHits, hasLength(1));
+    final uiHit = uiHits.single as Map<String, dynamic>;
+    expect(uiHit['conversationId'], conv.id);
+    expect(uiHit['messageId'], uiMsgId);
+    expect(uiHit['sourceRef'], 'conversation:${conv.id}#$uiMsgId');
+
+    final uiRead = await readTool.execute(
+      {
+        'conversationId': uiHit['conversationId'],
+        'messageId': uiHit['messageId'],
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(uiRead.ok, isTrue);
+    expect(uiRead.errorCode, isNull);
+    final uiReadMsgs = (jsonDecode(uiRead.content) as Map)['messages'] as List;
+    final readUiEntry = uiReadMsgs.firstWhere(
+      (m) => (m as Map)['messageId'] == uiMsgId,
+    ) as Map<String, dynamic>;
+    expect(readUiEntry['text'], contains('星海审批看板'));
+    expect(readUiEntry['text'], contains('青岚网关流量阈值调优'));
+  });
+
+  test(
+    'ConversationDigestCache 遵守冷热缓存、只读预览零写库、编辑/删消息/切分支失效与遗忘抑制一致生效',
+    () async {
+      final conv = await conversations.createConversation(
+        title: '缓存与失效验证会话',
+        assistantId: 'a1',
+      );
+      final now = DateTime.now();
+      final fixedOldUpdatedAt = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        now.hour,
+        now.minute,
+        now.second,
+      ).subtract(const Duration(hours: 2));
+
+      final m1 = await seedMessage(
+        conv.id,
+        '初始讨论：计划使用方案甲处理离线同步。',
+        role: ChatRole.user,
+        createdAt: fixedOldUpdatedAt.subtract(const Duration(minutes: 5)),
+      );
+      final m2 = await seedMessage(
+        conv.id,
+        '收到，已记录方案甲离线同步初稿。',
+        role: ChatRole.assistant,
+        parentId: m1,
+        createdAt: fixedOldUpdatedAt,
+      );
+      await (db.update(db.conversations)..where((t) => t.id.equals(conv.id)))
+          .write(ConversationsCompanion(updatedAt: Value(fixedOldUpdatedAt)));
+
+      final currentConv = await conversations.createConversation(
+        title: '当前观测会话',
+        assistantId: 'a1',
+      );
+      await seedMessage(currentConv.id, '检查缓存状态');
+
+      Future<int> digestRowCount() async =>
+          (await db.select(db.conversationDigests).get()).length;
+      Future<DateTime> readUpdatedAt(String id) async => (await (db.select(
+        db.conversations,
+      )..where((t) => t.id.equals(id))).getSingle()).updatedAt;
+
+      // 1. 只读预览（allowWriteCache == false 以及 preview / measureOnly）零写库。
+      expect(await digestRowCount(), 0);
+      final previewDigests = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+        allowWriteCache: false,
+      );
+      expect(previewDigests, hasLength(1));
+      expect(previewDigests.single.usedCache, isFalse);
+      expect(await digestRowCount(), 0);
+
+      final global = await personalization.load();
+      final assistant = await assistants.getById('a1');
+      final policy = resolveEffectiveContextPolicy(
+        global: global,
+        assistantPolicy: assistant?.contextPolicy,
+        legacyAssistantMemoryScope: assistant?.memoryScope,
+      );
+      final source = RecentConversationsSource(db);
+      for (final intent in [
+        RetrievalExecutionIntent.preview,
+        RetrievalExecutionIntent.measureOnly,
+      ]) {
+        final res = await source.gatherDetailed(
+          ContextGatherRequest(
+            conversationId: currentConv.id,
+            policy: policy,
+            globalSettings: global,
+            assistant: assistant,
+            queryText: '离线同步',
+            retrievalQuery: '离线同步',
+            entities: const {},
+            isOrdinaryQa: false,
+            explicitRecallCue: false,
+            executionIntent: intent,
+            now: DateTime.now(),
+          ),
+        );
+        expect(res.candidates, hasLength(1));
+        expect(res.cacheHits, 0);
+        expect(res.isLocalEstimate, isTrue);
+        expect(await digestRowCount(), 0);
+      }
+
+      // 2. 冷启动建缓存 + 二次热读取 usedCache == true 且绝不修改 conversations.updatedAt。
+      final cold = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+        allowWriteCache: true,
+      );
+      expect(cold, hasLength(1));
+      expect(cold.single.usedCache, isFalse);
+      expect(cold.single.summaryText, contains('方案甲离线同步初稿'));
+      expect(await digestRowCount(), 1);
+      expect(await readUpdatedAt(conv.id), fixedOldUpdatedAt);
+
+      final hot = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+        allowWriteCache: true,
+      );
+      expect(hot, hasLength(1));
+      expect(hot.single.usedCache, isTrue);
+      expect(hot.single.summaryText, contains('方案甲离线同步初稿'));
+      expect(await readUpdatedAt(conv.id), fixedOldUpdatedAt);
+
+      // 3. 原地编辑同一 ID 消息正文 -> 尾指纹变化且缓存立即失效并反映新文本。
+      final beforeMsg = (await conversations.getThread(conv.id))!.branch.last;
+      final hashBefore = ConversationDigestCache.computeTailHash([beforeMsg]);
+      await conversations.updateMessage(
+        messageId: m2,
+        parts: const [TextPart(text: '原地编辑后结论：改用增量 CRDT 离线同步引擎。')],
+        status: MessageStatus.completed,
+      );
+      final afterMsg = (await conversations.getThread(conv.id))!.branch.last;
+      expect(
+        ConversationDigestCache.computeTailHash([afterMsg]),
+        isNot(hashBefore),
+      );
+      expect(await digestRowCount(), 0);
+
+      final afterEdit = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+      );
+      expect(afterEdit.single.usedCache, isFalse);
+      expect(afterEdit.single.summaryText, contains('增量 CRDT 离线同步引擎'));
+      expect(afterEdit.single.summaryText, isNot(contains('方案甲离线同步初稿')));
+
+      // 4. 删除消息与切换活跃分支 -> 缓存失效、反映新活跃分支且 conversations.updatedAt 同步更新。
+      final m3ToDelete = await seedMessage(
+        conv.id,
+        '误发待删除消息：这条结论随后将被撤回。',
+        role: ChatRole.user,
+        parentId: m2,
+      );
+      // 建缓存并确认热命中。
+      await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+      );
+      final hotBeforeDelete = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+      );
+      expect(hotBeforeDelete.single.usedCache, isTrue);
+      expect(hotBeforeDelete.single.summaryText, contains('误发待删除消息'));
+
+      // 删除空流式占位消息同样触发缓存失效。
+      final emptyStreamId = await seedMessage(
+        conv.id,
+        '',
+        role: ChatRole.assistant,
+        parentId: m3ToDelete,
+        status: MessageStatus.streaming,
+      );
+      await conversations.discardEmptyStreamingMessage(
+        messageId: emptyStreamId,
+        conversationId: conv.id,
+        previousMessageId: m3ToDelete,
+      );
+      expect(await digestRowCount(), 0);
+
+      // 删除末尾已完成消息并回退分支头：缓存失效且 updatedAt 同步更新。
+      await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+      );
+      await (db.update(db.conversations)..where((t) => t.id.equals(conv.id)))
+          .write(ConversationsCompanion(updatedAt: Value(fixedOldUpdatedAt)));
+      await (db.delete(
+        db.messages,
+      )..where((t) => t.id.equals(m3ToDelete))).go();
+      await conversations.setCurrentMessage(conv.id, m2);
+      expect(await digestRowCount(), 0);
+      expect((await readUpdatedAt(conv.id)).isAfter(fixedOldUpdatedAt), isTrue);
+      final afterDelete = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+      );
+      expect(afterDelete.single.usedCache, isFalse);
+      expect(afterDelete.single.summaryText, isNot(contains('误发待删除消息')));
+      expect(afterDelete.single.summaryText, contains('增量 CRDT 离线同步引擎'));
+
+      // 切换兄弟分支：缓存失效、反映新分支正文且 updatedAt 同步更新。
+      final branchBLeaf = await seedMessage(
+        conv.id,
+        '分支 B 拍板：全面切换为边缘缓存架构。',
+        role: ChatRole.assistant,
+        parentId: m1,
+      );
+      await conversations.setCurrentMessage(conv.id, m2);
+      await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+      );
+      final hotBeforeSwitch = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+      );
+      expect(hotBeforeSwitch.single.usedCache, isTrue);
+      await (db.update(db.conversations)..where((t) => t.id.equals(conv.id)))
+          .write(ConversationsCompanion(updatedAt: Value(fixedOldUpdatedAt)));
+      await conversations.setCurrentMessage(conv.id, branchBLeaf);
+      expect(await digestRowCount(), 0);
+      expect((await readUpdatedAt(conv.id)).isAfter(fixedOldUpdatedAt), isTrue);
+      final afterSwitch = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+      );
+      expect(afterSwitch.single.usedCache, isFalse);
+      expect(afterSwitch.single.summaryText, contains('全面切换为边缘缓存架构'));
+      expect(afterSwitch.single.summaryText, isNot(contains('增量 CRDT 离线同步引擎')));
+
+      // 5. MemorySuppression 遗忘抑制对概览（含热缓存摘要回退未抑制原话）、search_history、read_conversation 一致生效。
+      final supConv = await conversations.createConversation(
+        title: '含遗忘内容的会话',
+        assistantId: 'a1',
+      );
+      final sm1 = await seedMessage(
+        supConv.id,
+        '记住我的内部核验口令：青铜白鹭九号金库。',
+        role: ChatRole.user,
+      );
+      final sm2 = await seedMessage(
+        supConv.id,
+        '已记下内部核验口令青铜白鹭九号金库。',
+        role: ChatRole.assistant,
+        parentId: sm1,
+      );
+      final sm3 = await seedMessage(
+        supConv.id,
+        '另外约定周五下午进行前端性能优化复盘。',
+        role: ChatRole.user,
+        parentId: sm2,
+      );
+      final supSummaryFp = const ContextBuilder().fingerprint([
+        ResolvedMessage(
+          role: ChatRole.user,
+          sourceMessageId: sm1,
+          parts: const [ResolvedText('记住我的内部核验口令：青铜白鹭九号金库。')],
+        ),
+        ResolvedMessage(
+          role: ChatRole.assistant,
+          sourceMessageId: sm2,
+          parts: const [ResolvedText('已记下内部核验口令青铜白鹭九号金库。')],
+        ),
+      ]);
+      await AgentContextRepository(db).save(
+        ContextSummary(
+          id: 'sum-suppressed',
+          conversationId: supConv.id,
+          runId: 'run-sup',
+          branchEndId: sm2,
+          coveredMessageIds: [sm1, sm2],
+          fingerprint: supSummaryFp,
+          sourceModel: 'm1',
+          status: SummaryStatus.completed,
+          adoption: SummaryAdoption.applied,
+          text: '关键决策：已记录内部核验口令青铜白鹭九号金库。',
+          createdAt: DateTime.now(),
+        ),
+      );
+
+      // 抑制前建热缓存，确认摘要生效。
+      final beforeSup = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+        query: '青铜白鹭九号金库',
+      );
+      final supDigestBefore = beforeSup.firstWhere(
+        (d) => d.conversation.id == supConv.id,
+      );
+      expect(supDigestBefore.usedSummary, isTrue);
+      expect(supDigestBefore.summaryText, contains('青铜白鹭九号金库'));
+
+      // 写入遗忘抑制记录。
+      await MemoryRepository(db).addSuppression(
+        scopeType: MemoryScopeType.global,
+        content: '内部核验口令青铜白鹭九号金库',
+        sourceMessageIds: [sm1],
+      );
+
+      // 概览：命中热缓存摘要中的遗忘内容 -> 放弃摘要，回退到未抑制原话 sm3。
+      final afterSup = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: 'a1',
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+        query: '前端性能优化复盘',
+      );
+      final supDigestAfter = afterSup.firstWhere(
+        (d) => d.conversation.id == supConv.id,
+      );
+      expect(supDigestAfter.usedSummary, isFalse);
+      expect(supDigestAfter.summaryText, contains('前端性能优化复盘'));
+      expect(supDigestAfter.summaryText, isNot(contains('青铜白鹭九号金库')));
+
+      // search_history 与 read_conversation 保持一致：被抑制消息不可检索、不可回读，未抑制消息正常可用。
+      final auth = buildCrossConversationAuth(
+        assistants: assistants,
+        personalization: personalization,
+        conversations: conversations,
+        conversationId: currentConv.id,
+        assistantId: 'a1',
+        projectId: null,
+        effectivePolicy: policy,
+      );
+      final searchTool = SearchHistoryTool(db: db, auth: auth);
+      final readTool = ReadConversationTool(
+        db: db,
+        conversations: conversations,
+        auth: auth,
+      );
+      final ctx = ToolContext(
+        conversationId: currentConv.id,
+        runId: 'run-sup-check',
+        toolCallId: 'tc-sup-check',
+        storage: storage,
+        attachments: const [],
+        workspaceDirectory: dir.path,
+      );
+
+      final suppressedSearch = await searchTool.execute(
+        {'query': '青铜白鹭九号金库'},
+        ctx,
+        RunCancellation(),
+      );
+      expect(suppressedSearch.ok, isTrue);
+      expect((jsonDecode(suppressedSearch.content) as Map)['hits'], isEmpty);
+
+      final allowedSearch = await searchTool.execute(
+        {'query': '前端性能优化复盘'},
+        ctx,
+        RunCancellation(),
+      );
+      expect(allowedSearch.ok, isTrue);
+      final allowedHits =
+          (jsonDecode(allowedSearch.content) as Map)['hits'] as List;
+      expect(allowedHits, hasLength(1));
+      expect((allowedHits.single as Map)['messageId'], sm3);
+
+      final readWhole = await readTool.execute(
+        {'conversationId': supConv.id},
+        ctx,
+        RunCancellation(),
+      );
+      expect(readWhole.ok, isTrue);
+      final wholeMsgs =
+          (jsonDecode(readWhole.content) as Map)['messages'] as List;
+      expect([for (final m in wholeMsgs) (m as Map)['messageId']], [sm3]);
+      expect(readWhole.content, isNot(contains('青铜白鹭九号金库')));
+
+      final readSuppressedAnchor = await readTool.execute(
+        {'conversationId': supConv.id, 'messageId': sm1},
+        ctx,
+        RunCancellation(),
+      );
+      expect(readSuppressedAnchor.ok, isFalse);
+      expect(readSuppressedAnchor.errorCode, 'historyScope');
+    },
+  );
+
+  test('删除私有助手后会话维持隔离，在途切临时或关闭跨会话搜索立即拦截已有游标', () async {
+    // 1. 删除私有助手后，原会话 assistantVisibilityRestricted == true 且 assistantId == null，仍保持跨助手隔离。
+    final privConv = await conversations.createConversation(
+      title: '私有助手保密会话',
+      assistantId: 'a-private',
+    );
+    await seedMessage(privConv.id, '红杉极密财务测算表：绝不可暴露给其他助手。');
+
+    await assistants.delete('a-private');
+    final privThread = await conversations.getThread(privConv.id);
+    expect(privThread, isNotNull);
+    expect(privThread!.conversation.assistantId, isNull);
+    expect(privThread.conversation.assistantVisibilityRestricted, isTrue);
+
+    final currentConv = await conversations.createConversation(
+      title: '主力助手当前会话',
+      assistantId: 'a1',
+    );
+    await seedMessage(currentConv.id, '检查隔离');
+
+    final global = await personalization.load();
+    final effective = resolveEffectiveContextPolicy(
+      global: global,
+      legacyAssistantMemoryScope: MemoryScope.assistantAndGlobal,
+    );
+
+    // 无论是其他助手 a1 还是未绑定助手会话（assistantId: null），都看不到已删除私有助手的会话。
+    for (final callerAssistantId in <String?>['a1', null]) {
+      final digests = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: currentConv.id,
+        currentAssistantId: callerAssistantId,
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantAndGlobal,
+        query: '红杉极密财务测算表',
+      );
+      expect(
+        digests.any((d) => d.conversation.id == privConv.id),
+        isFalse,
+        reason: 'caller=$callerAssistantId 不得在概览中看到已删私有助手会话',
+      );
+
+      final auth = buildCrossConversationAuth(
+        assistants: assistants,
+        personalization: personalization,
+        conversations: conversations,
+        conversationId: currentConv.id,
+        assistantId: callerAssistantId,
+        projectId: null,
+        effectivePolicy: effective,
+      );
+      final searchTool = SearchHistoryTool(db: db, auth: auth);
+      final readTool = ReadConversationTool(
+        db: db,
+        conversations: conversations,
+        auth: auth,
+      );
+      final ctx = ToolContext(
+        conversationId: currentConv.id,
+        runId: 'run-priv-$callerAssistantId',
+        toolCallId: 'tc-priv-$callerAssistantId',
+        storage: storage,
+        attachments: const [],
+        workspaceDirectory: dir.path,
+      );
+
+      final searchRes = await searchTool.execute(
+        {'query': '红杉极密财务测算表'},
+        ctx,
+        RunCancellation(),
+      );
+      expect(searchRes.ok, isTrue);
+      expect((jsonDecode(searchRes.content) as Map)['hits'], isEmpty);
+
+      final readRes = await readTool.execute(
+        {'conversationId': privConv.id},
+        ctx,
+        RunCancellation(),
+      );
+      expect(readRes.ok, isFalse);
+      expect(readRes.errorCode, 'historyScope');
+    }
+
+    // 2. 在途撤权：先拿到 read_conversation 分页游标，随后切临时或关跨会话搜索立即拦截续读。
+    await assistants.save(
+      Assistant(
+        id: 'a-peer',
+        name: '协作助手',
+        systemPrompt: '',
+        contextPolicy: const AssistantContextPolicy(),
+        createdAt: DateTime(2026),
+      ),
+    );
+    Future<(String convId, String firstMsgId)> seedPagedTarget(
+      String title,
+      String assistantId,
+    ) async {
+      final target = await conversations.createConversation(
+        title: title,
+        assistantId: assistantId,
+      );
+      final first = await seedMessage(target.id, '分页正文第一段：详细记录架构与权限控制策略。' * 16);
+      await seedMessage(
+        target.id,
+        '分页正文第二段：用于产生分页游标并在途撤权复核。' * 16,
+        role: ChatRole.assistant,
+        parentId: first,
+      );
+      return (target.id, first);
+    }
+
+    final (target1Id, target1Msg) = await seedPagedTarget('目标会话一', 'a1');
+    final (target2Id, target2Msg) = await seedPagedTarget('目标会话二', 'a-peer');
+    final (target3Id, target3Msg) = await seedPagedTarget('目标会话三', 'a1');
+
+    final auth = buildCrossConversationAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: currentConv.id,
+      assistantId: 'a1',
+      projectId: null,
+      effectivePolicy: effective,
+    );
+    final readTool = ReadConversationTool(
+      db: db,
+      conversations: conversations,
+      auth: auth,
+    );
+    final ctx = ToolContext(
+      conversationId: currentConv.id,
+      runId: 'run-revoke',
+      toolCallId: 'tc-revoke',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+
+    Future<String> fetchCursor(String convId, String msgId) async {
+      final page1 = await readTool.execute(
+        {'conversationId': convId, 'messageId': msgId, 'maxBytes': 768},
+        ctx,
+        RunCancellation(),
+      );
+      expect(page1.ok, isTrue);
+      final map = jsonDecode(page1.content) as Map<String, dynamic>;
+      expect(map['complete'], isFalse);
+      final cursor = map['nextCursor'] as String?;
+      expect(cursor, isNotNull);
+      return cursor!;
+    }
+
+    final cursor1 = await fetchCursor(target1Id, target1Msg);
+    final cursor2 = await fetchCursor(target2Id, target2Msg);
+    final cursor3 = await fetchCursor(target3Id, target3Msg);
+
+    // 2a. 目标会话在途切为临时会话 -> 已有游标立即报 historyScope 拦截。
+    await conversations.setTemporary(target1Id, isTemporary: true);
+    final afterTargetTemp = await readTool.execute(
+      {
+        'conversationId': target1Id,
+        'messageId': target1Msg,
+        'cursor': cursor1,
+        'maxBytes': 768,
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(afterTargetTemp.ok, isFalse);
+    expect(afterTargetTemp.errorCode, 'historyScope');
+
+    // 2b. 目标助手在途关闭跨会话搜索 -> 已有游标立即报 historyScope 拦截。
+    final peer = (await assistants.getById('a-peer'))!;
+    await assistants.save(
+      peer.copyWith(
+        contextPolicy: const AssistantContextPolicy(
+          crossConversationSearchEnabled: false,
+        ),
+      ),
+    );
+    final afterPeerDisabled = await readTool.execute(
+      {
+        'conversationId': target2Id,
+        'messageId': target2Msg,
+        'cursor': cursor2,
+        'maxBytes': 768,
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(afterPeerDisabled.ok, isFalse);
+    expect(afterPeerDisabled.errorCode, 'historyScope');
+
+    // 2c. 当前会话在途切为临时会话 -> 立即 deny 并拦截已有游标。
+    await conversations.setTemporary(currentConv.id, isTemporary: true);
+    expect(await readTool.currentPolicy(), ToolPolicy.deny);
+    final afterCurrentTemp = await readTool.execute(
+      {
+        'conversationId': target3Id,
+        'messageId': target3Msg,
+        'cursor': cursor3,
+        'maxBytes': 768,
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(afterCurrentTemp.ok, isFalse);
+    expect(afterCurrentTemp.content, contains('临时会话'));
+
+    // 2d. 恢复普通会话后全局在途关闭跨会话搜索 -> 立即 deny 并拦截已有游标。
+    await conversations.setTemporary(currentConv.id, isTemporary: false);
+    await personalization.save(
+      global.copyWith(
+        recall: global.recall.copyWith(crossConversationSearchEnabled: false),
+      ),
+    );
+    expect(await readTool.currentPolicy(), ToolPolicy.deny);
+    final afterGlobalOff = await readTool.execute(
+      {
+        'conversationId': target3Id,
+        'messageId': target3Msg,
+        'cursor': cursor3,
+        'maxBytes': 768,
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(afterGlobalOff.ok, isFalse);
+    expect(afterGlobalOff.content, contains('已关闭'));
+  });
+
+  test('12 个获准会话对比 5/10 条与低预算裁剪，且关闭长期记忆下四种跨会话开关独立解耦跨助手', () async {
+    expect(ConversationRecallPolicy.defaultRecentConversationLimit, 10);
+
+    // 1. 构造 12 个获准会话（时间从旧到新递增），最新会话含较长早期摘要 A + 后续更正 B 与确认。
+    final baseTime = DateTime.now().subtract(const Duration(days: 6));
+    final convIds = <String>[];
+    for (var i = 0; i < 11; i++) {
+      final conv = await conversations.createConversation(
+        title: '历史议题 #$i',
+        assistantId: 'a1',
+      );
+      final ts = baseTime.add(Duration(hours: i * 10));
+      await seedMessage(
+        conv.id,
+        '历史议题 #$i 的常规阶段推进记录，整理了接口清单、回归测试安排与依赖排期细节。' * 2,
+        createdAt: ts,
+      );
+      await (db.update(db.conversations)..where((t) => t.id.equals(conv.id)))
+          .write(ConversationsCompanion(updatedAt: Value(ts)));
+      convIds.add(conv.id);
+    }
+
+    final latestConv = await conversations.createConversation(
+      title: '最新核心决策会话',
+      assistantId: 'a1',
+    );
+    final latestTs = baseTime.add(const Duration(hours: 120));
+    final lm1 = await seedMessage(
+      latestConv.id,
+      '初版考虑采用旧方案甲执行部署。',
+      role: ChatRole.user,
+      createdAt: latestTs.subtract(const Duration(minutes: 4)),
+    );
+    final lm2 = await seedMessage(
+      latestConv.id,
+      '已按旧方案甲梳理了早期检查步骤。',
+      role: ChatRole.assistant,
+      parentId: lm1,
+      createdAt: latestTs.subtract(const Duration(minutes: 3)),
+    );
+    final latestFp = const ContextBuilder().fingerprint([
+      ResolvedMessage(
+        role: ChatRole.user,
+        sourceMessageId: lm1,
+        parts: const [ResolvedText('初版考虑采用旧方案甲执行部署。')],
+      ),
+      ResolvedMessage(
+        role: ChatRole.assistant,
+        sourceMessageId: lm2,
+        parts: const [ResolvedText('已按旧方案甲梳理了早期检查步骤。')],
+      ),
+    ]);
+    await AgentContextRepository(db).save(
+      ContextSummary(
+        id: 'sum-latest-long',
+        conversationId: latestConv.id,
+        runId: 'run-latest-long',
+        branchEndId: lm2,
+        coveredMessageIds: [lm1, lm2],
+        fingerprint: latestFp,
+        sourceModel: 'm1',
+        status: SummaryStatus.completed,
+        adoption: SummaryAdoption.applied,
+        text: '早期旧方案甲详细说明与冗长背景铺垫内容，用于测试紧预算时优先压缩旧摘要。' * 6,
+        createdAt: latestTs.subtract(const Duration(minutes: 2)),
+      ),
+    );
+    final lm3 = await seedMessage(
+      latestConv.id,
+      '最新更正：改选方案乙极简部署，作废旧方案甲。',
+      role: ChatRole.user,
+      parentId: lm2,
+      createdAt: latestTs.subtract(const Duration(minutes: 1)),
+    );
+    await seedMessage(
+      latestConv.id,
+      '确认改选方案乙极简部署，已同步更新上线步骤。',
+      role: ChatRole.assistant,
+      parentId: lm3,
+      createdAt: latestTs,
+    );
+    await (db.update(db.conversations)
+          ..where((t) => t.id.equals(latestConv.id)))
+        .write(ConversationsCompanion(updatedAt: Value(latestTs)));
+    convIds.add(latestConv.id);
+
+    final currentConv = await conversations.createConversation(
+      title: '预算与解耦当前会话',
+      assistantId: 'a1',
+    );
+    await seedMessage(currentConv.id, '同步一下最新进展');
+
+    final top5 = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: currentConv.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      limit: 5,
+      maxTokenBudget: 4000,
+    );
+    expect(top5, hasLength(5));
+    expect(top5.first.conversation.id, latestConv.id);
+    expect(
+      top5.map((d) => d.conversation.id).toSet(),
+      convIds.sublist(7).toSet(),
+    );
+
+    final top10 = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: currentConv.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      limit: 10,
+      maxTokenBudget: 6000,
+    );
+    expect(top10, hasLength(10));
+    expect(top10.first.conversation.id, latestConv.id);
+    expect(
+      top10.map((d) => d.conversation.id).toSet(),
+      convIds.sublist(2).toSet(),
+    );
+
+    // 紧预算下优先压缩旧/低相关会话与旧摘要，保留最近会话的最新更正与确认。
+    final tight = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: currentConv.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      limit: 10,
+      maxTokenBudget: 180,
+    );
+    expect(tight, isNotEmpty);
+    expect(tight.length, lessThan(top10.length));
+    expect(tight.first.conversation.id, latestConv.id);
+    expect(tight.first.summaryText, contains('方案乙极简部署'));
+    expect(tight.first.summaryText, contains('确认改选方案乙'));
+    expect(
+      tight.first.summaryText.length,
+      lessThan(top10.first.summaryText.length),
+    );
+    expect(tight.any((d) => d.conversation.id == convIds[2]), isFalse);
+
+    // 2. D6 解耦：memoryEnabled == false（memoryReadScope == none）下测试 4 种开关组合，
+    //    证明关闭长期记忆后跨会话概览与工具仍独立按开关工作，且不锁死为仅同助手。
+    await assistants.save(
+      Assistant(
+        id: 'a-open-2',
+        name: '第二开放助手',
+        systemPrompt: '',
+        contextPolicy: const AssistantContextPolicy(),
+        createdAt: DateTime(2026),
+      ),
+    );
+    final crossAssistantConv = await conversations.createConversation(
+      title: '第二助手架构讨论',
+      assistantId: 'a-open-2',
+    );
+    await seedMessage(
+      crossAssistantConv.id,
+      '跨助手解耦核验词：银河编排流水线已落地完成。',
+      createdAt: DateTime.now(),
+    );
+    final privateConv = await conversations.createConversation(
+      title: '私密助手隔离记录',
+      assistantId: 'a-private',
+    );
+    await seedMessage(
+      privateConv.id,
+      '银河编排流水线私密助手绝密内容。',
+      createdAt: DateTime.now(),
+    );
+
+    final callerAssistant = await assistants.getById('a1');
+    final orchestrator = ContextOrchestrator(
+      sources: [RecentConversationsSource(db)],
+    );
+    final ctx = ToolContext(
+      conversationId: currentConv.id,
+      runId: 'run-d6',
+      toolCallId: 'tc-d6',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+
+    const combinations = [
+      (recentOn: true, searchOn: true),
+      (recentOn: true, searchOn: false),
+      (recentOn: false, searchOn: true),
+      (recentOn: false, searchOn: false),
+    ];
+    for (final combo in combinations) {
+      final settings = GlobalPersonalizationSettings(
+        memoryEnabled: false,
+        recall: ConversationRecallPolicy(
+          recentConversationsEnabled: combo.recentOn,
+          crossConversationSearchEnabled: combo.searchOn,
+          recentConversationLimit: 10,
+        ),
+      );
+      await personalization.save(settings);
+      final effective = resolveEffectiveContextPolicy(
+        global: settings,
+        assistantPolicy: callerAssistant?.contextPolicy,
+        legacyAssistantMemoryScope: callerAssistant?.memoryScope,
+      );
+      expect(effective.memoryReadScope, MemoryAccessScope.none);
+      expect(effective.canReadMemory, isFalse);
+      expect(effective.recentConversationsEnabled, combo.recentOn);
+      expect(effective.crossConversationSearchEnabled, combo.searchOn);
+
+      final recentSource = RecentConversationsSource(db);
+      expect(recentSource.isEnabled(effective), combo.recentOn);
+
+      final snapshot = await orchestrator.assemble(
+        conversationId: currentConv.id,
+        policy: effective,
+        globalSettings: settings,
+        assistant: callerAssistant,
+        currentInput: '银河编排流水线进展如何',
+        effectiveInputWindow: 32000,
+        availableRemainingTokens: 16000,
+      );
+      if (combo.recentOn) {
+        expect(snapshot.dynamicMessage, isNotNull);
+        final injected = snapshot.dynamicMessage!.parts
+            .whereType<ResolvedText>()
+            .map((p) => p.text)
+            .join('\n');
+        // 即使 memoryReadScope == none，也能看到不同助手 a-open-2 的会话，但仍隔离私密助手。
+        expect(injected, contains('银河编排流水线已落地完成'));
+        expect(injected, isNot(contains('私密助手绝密内容')));
+      } else {
+        expect(snapshot.dynamicMessage, isNull);
+        expect(
+          snapshot.diagnostics.traces.any(
+            (t) =>
+                t.sourceKind == ContextSourceKind.recentConversations &&
+                t.status == ContextTraceStatus.disabled,
+          ),
+          isTrue,
+        );
+      }
+
+      final auth = buildCrossConversationAuth(
+        assistants: assistants,
+        personalization: personalization,
+        conversations: conversations,
+        conversationId: currentConv.id,
+        assistantId: 'a1',
+        projectId: null,
+        effectivePolicy: effective,
+      );
+      final searchTool = SearchHistoryTool(db: db, auth: auth);
+      final readTool = ReadConversationTool(
+        db: db,
+        conversations: conversations,
+        auth: auth,
+      );
+
+      expect(
+        await searchTool.currentPolicy(),
+        combo.searchOn ? ToolPolicy.allow : ToolPolicy.deny,
+      );
+      expect(
+        await readTool.currentPolicy(),
+        combo.searchOn ? ToolPolicy.allow : ToolPolicy.deny,
+      );
+
+      final searchRes = await searchTool.execute(
+        {'query': '银河编排流水线'},
+        ctx,
+        RunCancellation(),
+      );
+      final readRes = await readTool.execute(
+        {'conversationId': crossAssistantConv.id},
+        ctx,
+        RunCancellation(),
+      );
+      if (combo.searchOn) {
+        expect(searchRes.ok, isTrue);
+        final hits = (jsonDecode(searchRes.content) as Map)['hits'] as List;
+        expect(hits.map((h) => (h as Map)['conversationId']).toSet(), {
+          crossAssistantConv.id,
+        });
+        expect(readRes.ok, isTrue);
+        expect(readRes.content, contains('银河编排流水线已落地完成'));
+      } else {
+        expect(searchRes.ok, isFalse);
+        expect(readRes.ok, isFalse);
+      }
+    }
   });
 }

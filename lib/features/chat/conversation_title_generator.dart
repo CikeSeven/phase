@@ -54,8 +54,11 @@ class ConversationTitleGenerator {
       if (activeCancellation.isCancelled) return;
       final thread = await conversations.getThread(run.conversationId);
       if (thread == null || activeCancellation.isCancelled) return;
+      // 临时会话或首轮任一消息带有临时标记时，严禁把临时内容发给模型生成跨会话可见标题。
+      if (thread.conversation.isTemporary) return;
       final input = _firstTurnMessages(thread.branch, run.inputMessageId);
       if (input == null || input.$1.text.trim().isEmpty) return;
+      if (input.$1.wasTemporary || input.$2.wasTemporary) return;
 
       final expectedTitle = ConversationRepository.defaultTitleForMessage(
         input.$1,

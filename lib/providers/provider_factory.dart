@@ -5,6 +5,8 @@ import '../../data/models/provider_gateway.dart';
 import '../../data/models/provider_profile.dart';
 import 'ai_provider.dart';
 export 'ai_provider.dart' show closeAiProvider;
+import 'embedding_provider.dart';
+export 'embedding_provider.dart' show closeEmbeddingProvider;
 import 'anthropic_messages/anthropic_messages_provider.dart';
 import 'google_generative_ai/google_generative_ai_provider.dart';
 import 'openai_completions/openai_completions_provider.dart';
@@ -79,4 +81,58 @@ AiProvider Function(ProviderProfile profile, String apiKey) aiProviderFactory(
   Ref ref,
 ) {
   return buildAiProvider;
+}
+
+/// 由 ProviderProfile + 运行期凭据构造对应的 [EmbeddingProvider]。
+///
+/// OpenAI Completions / Responses 共用 `/embeddings`；Google 使用 `embedContent` /
+/// `batchEmbedContents`；Anthropic 明确返回不支持占位，不隐式切协议。
+EmbeddingProvider buildEmbeddingProvider(
+  ProviderProfile profile,
+  String apiKey, {
+  Map<String, String> customHeaders = const {},
+  ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
+}) {
+  return switch (profile.protocol) {
+    ApiProtocol.openaiCompletions ||
+    ApiProtocol.openaiResponses => OpenAiEmbeddingProvider(
+      profile: profile,
+      apiKey: apiKey,
+      customHeaders: customHeaders,
+      proxy: proxy,
+    ),
+    ApiProtocol.googleGenerativeAi => GoogleEmbeddingProvider(
+      profile: profile,
+      apiKey: apiKey,
+      customHeaders: customHeaders,
+      proxy: proxy,
+    ),
+    ApiProtocol.anthropicMessages => const UnsupportedEmbeddingProvider(
+      ApiProtocol.anthropicMessages,
+    ),
+  };
+}
+
+/// 通过注入工厂构造带完整网关凭据的 [EmbeddingProvider]。
+EmbeddingProvider buildEmbeddingProviderWithCredentials(
+  EmbeddingProvider Function(ProviderProfile profile, String apiKey) factory,
+  ProviderProfile profile,
+  ProviderRuntimeCredentials credentials,
+) {
+  if (identical(factory, buildEmbeddingProvider)) {
+    return buildEmbeddingProvider(
+      profile,
+      credentials.apiKey,
+      customHeaders: credentials.customHeaders,
+      proxy: credentials.proxy,
+    );
+  }
+  return factory(profile, credentials.apiKey);
+}
+
+/// EmbeddingProvider 构造工厂（便于单测覆写，不必伪造网络层）。
+@Riverpod(keepAlive: true)
+EmbeddingProvider Function(ProviderProfile profile, String apiKey)
+embeddingProviderFactory(Ref ref) {
+  return buildEmbeddingProvider;
 }

@@ -82,9 +82,13 @@ final class ContextPreviewProvider
       ChatControllerProvider.$allTransitiveDependencies23;
   static final $allTransitiveDependencies25 =
       ChatControllerProvider.$allTransitiveDependencies24;
-  static final $allTransitiveDependencies26 = conversationPermissionsProvider;
-  static final $allTransitiveDependencies27 = conversationModeProvider;
-  static final $allTransitiveDependencies28 = webSearchControllerProvider;
+  static final $allTransitiveDependencies26 =
+      ChatControllerProvider.$allTransitiveDependencies25;
+  static final $allTransitiveDependencies27 =
+      ChatControllerProvider.$allTransitiveDependencies26;
+  static final $allTransitiveDependencies28 = conversationPermissionsProvider;
+  static final $allTransitiveDependencies29 = conversationModeProvider;
+  static final $allTransitiveDependencies30 = webSearchControllerProvider;
 
   @override
   String debugGetCreateSourceHash() => _$contextPreviewHash();
@@ -167,6 +171,8 @@ final class ContextPreviewFamily extends $Family
           ContextPreviewProvider.$allTransitiveDependencies26,
           ContextPreviewProvider.$allTransitiveDependencies27,
           ContextPreviewProvider.$allTransitiveDependencies28,
+          ContextPreviewProvider.$allTransitiveDependencies29,
+          ContextPreviewProvider.$allTransitiveDependencies30,
         },
         isAutoDispose: true,
       );
@@ -258,9 +264,13 @@ final class NextTurnContextPreviewProvider
       ChatControllerProvider.$allTransitiveDependencies23;
   static final $allTransitiveDependencies25 =
       ChatControllerProvider.$allTransitiveDependencies24;
-  static final $allTransitiveDependencies26 = conversationPermissionsProvider;
-  static final $allTransitiveDependencies27 = conversationModeProvider;
-  static final $allTransitiveDependencies28 = webSearchControllerProvider;
+  static final $allTransitiveDependencies26 =
+      ChatControllerProvider.$allTransitiveDependencies25;
+  static final $allTransitiveDependencies27 =
+      ChatControllerProvider.$allTransitiveDependencies26;
+  static final $allTransitiveDependencies28 = conversationPermissionsProvider;
+  static final $allTransitiveDependencies29 = conversationModeProvider;
+  static final $allTransitiveDependencies30 = webSearchControllerProvider;
 
   @override
   String debugGetCreateSourceHash() => _$nextTurnContextPreviewHash();
@@ -346,6 +356,8 @@ final class NextTurnContextPreviewFamily extends $Family
           NextTurnContextPreviewProvider.$allTransitiveDependencies26,
           NextTurnContextPreviewProvider.$allTransitiveDependencies27,
           NextTurnContextPreviewProvider.$allTransitiveDependencies28,
+          NextTurnContextPreviewProvider.$allTransitiveDependencies29,
+          NextTurnContextPreviewProvider.$allTransitiveDependencies30,
         },
         isAutoDispose: true,
       );

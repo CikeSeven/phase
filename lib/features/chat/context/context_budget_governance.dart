@@ -580,10 +580,8 @@ abstract final class ContextBudgetGovernance {
             role: msg.role,
             parts: [
               for (final part in msg.parts)
-                if (part is ResolvedText && part.text.length > 480)
-                  ResolvedText(
-                    '${part.text.substring(0, 420).trim()}\n<!-- 已按上下文预算收缩低优先级记忆 -->',
-                  )
+                if (part is ResolvedText && part.text.runes.length > 480)
+                  ResolvedText(_shrinkDynamicSnapshotText(part.text))
                 else
                   part,
             ],
@@ -596,6 +594,129 @@ abstract final class ContextBudgetGovernance {
         else
           msg,
     ];
+  }
+
+  static final _refContextOpenTagPattern = RegExp(
+    r'^<phase_reference_context\b[^>]*>',
+  );
+  static const _refContextCloseTag = '</phase_reference_context>';
+  static const _shrinkNoticeComment = '<!-- 已按上下文预算收缩低优先级记忆 -->';
+
+  /// 按 `<phase_reference_context ...>` 段落优先级与 UTF-16 rune 边界安全收缩动态记忆快照，
+  /// 避免截断代理对，并在存在包裹标签时始终保留完整闭合标签 `</phase_reference_context>`。
+  static String _shrinkDynamicSnapshotText(String text, {int maxRunes = 420}) {
+    final trimmed = text.trim();
+    if (trimmed.runes.length <= 480) return text;
+
+    final openMatch = _refContextOpenTagPattern.firstMatch(trimmed);
+    if (openMatch == null) {
+      final clipped = _takeRunes(trimmed, maxRunes).trimRight();
+      return '$clipped\n$_shrinkNoticeComment';
+    }
+
+    final openTag = openMatch.group(0)!;
+    final closeIdx = trimmed.lastIndexOf(_refContextCloseTag);
+    final inner = closeIdx > openMatch.end
+        ? trimmed.substring(openMatch.end, closeIdx).trim()
+        : trimmed.substring(openMatch.end).trim();
+
+    final overheadRunes =
+        openTag.runes.length +
+        _refContextCloseTag.runes.length +
+        _shrinkNoticeComment.runes.length +
+        6;
+    final bodyBudget = math.max(120, maxRunes - overheadRunes);
+
+    final rawSections = [
+      for (final section in inner.split(RegExp(r'\n{2,}')))
+        if (section.trim().isNotEmpty) section.trim(),
+    ];
+    if (rawSections.isEmpty) {
+      return '$openTag\n$_shrinkNoticeComment\n$_refContextCloseTag';
+    }
+
+    // 按段落优先级排序保留（核心资料与摘要 > 项目 > 长期记忆 > UI 状态 > 近期会话 > 宿主环境）。
+    final indexed =
+        [
+          for (var i = 0; i < rawSections.length; i++)
+            (
+              index: i,
+              priority: _dynamicSectionPriority(rawSections[i]),
+              text: rawSections[i],
+            ),
+        ]..sort((a, b) {
+          final pDiff = a.priority.compareTo(b.priority);
+          return pDiff != 0 ? pDiff : a.index.compareTo(b.index);
+        });
+
+    final kept = <({int index, String text})>[];
+    var usedRunes = 0;
+    for (final section in indexed) {
+      final sepCost = kept.isEmpty ? 0 : 2;
+      final remaining = bodyBudget - usedRunes - sepCost;
+      if (remaining <= 0) break;
+
+      final sectionRunes = section.text.runes.length;
+      if (sectionRunes <= remaining) {
+        kept.add((index: section.index, text: section.text));
+        usedRunes += sepCost + sectionRunes;
+      } else if (remaining >= 40) {
+        final partial = _shrinkSectionByLines(section.text, remaining);
+        if (partial.isNotEmpty) {
+          kept.add((index: section.index, text: partial));
+          usedRunes += sepCost + partial.runes.length;
+        }
+        break;
+      } else {
+        break;
+      }
+    }
+
+    kept.sort((a, b) => a.index.compareTo(b.index));
+    final body = kept.map((s) => s.text).join('\n\n');
+    if (body.isEmpty) {
+      return '$openTag\n$_shrinkNoticeComment\n$_refContextCloseTag';
+    }
+    return '$openTag\n$body\n$_shrinkNoticeComment\n$_refContextCloseTag';
+  }
+
+  static int _dynamicSectionPriority(String section) {
+    if (section.startsWith('[用户资料与记忆摘要]')) return 0;
+    if (section.startsWith('[项目资料与指令]')) return 1;
+    if (section.startsWith('[长期记忆]')) return 2;
+    if (section.startsWith('[生成式 UI 状态]')) return 3;
+    if (section.startsWith('[近期其他会话]')) return 4;
+    if (section.startsWith('[时间、时区与工作区]')) return 5;
+    return 6;
+  }
+
+  static String _shrinkSectionByLines(String section, int maxRunes) {
+    final lines = section.split('\n');
+    final buffer = <String>[];
+    var used = 0;
+    for (final line in lines) {
+      final sep = buffer.isEmpty ? 0 : 1;
+      final remaining = maxRunes - used - sep;
+      if (remaining <= 0) break;
+      final lineRunes = line.runes.length;
+      if (lineRunes <= remaining) {
+        buffer.add(line);
+        used += sep + lineRunes;
+      } else if (remaining >= 12) {
+        buffer.add('${_takeRunes(line, remaining - 1).trimRight()}…');
+        break;
+      } else {
+        break;
+      }
+    }
+    return buffer.join('\n').trimRight();
+  }
+
+  static String _takeRunes(String text, int maxRunes) {
+    if (maxRunes <= 0) return '';
+    final runes = text.runes;
+    if (runes.length <= maxRunes) return text;
+    return String.fromCharCodes(runes.take(maxRunes));
   }
 
   static List<ResolvedMessage> _archiveStaleToolDiscovery(
