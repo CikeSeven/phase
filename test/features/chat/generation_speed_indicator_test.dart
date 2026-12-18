@@ -151,12 +151,19 @@ Widget _wrapApp(
   ThemeMode themeMode = ThemeMode.light,
   double width = 390,
   double textScale = 1.0,
+  ValueChanged<bool>? onCanHandlePopChanged,
 }) => UncontrolledProviderScope(
   container: container,
   child: MaterialApp(
     theme: AppTheme.light(),
     darkTheme: AppTheme.dark(),
     themeMode: themeMode,
+    onNavigationNotification: onCanHandlePopChanged == null
+        ? null
+        : (notification) {
+            onCanHandlePopChanged(notification.canHandlePop);
+            return true;
+          },
     home: MediaQuery(
       data: MediaQueryData(
         size: Size(width, 844),
@@ -205,9 +212,15 @@ void main() {
         h.tempDir.deleteSync(recursive: true);
       });
 
+      final canHandlePopEvents = <bool>[];
       for (final themeMode in [ThemeMode.light, ThemeMode.dark]) {
         await tester.pumpWidget(
-          _wrapApp(h.container, const ChatInputBar(), themeMode: themeMode),
+          _wrapApp(
+            h.container,
+            const ChatInputBar(),
+            themeMode: themeMode,
+            onCanHandlePopChanged: canHandlePopEvents.add,
+          ),
         );
         await tester.pumpAndSettle();
 
@@ -257,19 +270,61 @@ void main() {
         settledCtx.qy.thread,
       );
 
-      // 点按打开详情浮层
+      // 点按打开详情浮层：同步通知系统可接管返回键，且不含标题与已删字段
+      canHandlePopEvents.clear();
       await tester.tap(find.byKey(const ValueKey('chat-generation-speed')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('generation-speed-popover')),
         findsOneWidget,
       );
-      expect(find.text('生成速度'), findsOneWidget);
+      expect(canHandlePopEvents, isNotEmpty);
+      expect(canHandlePopEvents.last, isTrue);
+      expect(find.text('生成速度'), findsNothing);
+      expect(find.text('本次速度'), findsOneWidget);
+      expect(find.text('首字延迟'), findsOneWidget);
       expect(find.text('680 ms'), findsOneWidget);
-      expect(find.text('2.00 s'), findsOneWidget);
-      expect(find.text('129 token（含思考 45）'), findsOneWidget);
       expect(find.text('本轮平均（2 步）'), findsOneWidget);
       expect(find.text('58.2 tok/s'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('open-speed-usage-details')),
+        findsNothing,
+      );
+      expect(find.text('明细'), findsNothing);
+      expect(find.text('统计口径'), findsNothing);
+      expect(find.text('解码耗时'), findsNothing);
+      expect(find.text('请求耗时'), findsNothing);
+      expect(find.text('输出量'), findsNothing);
+      expect(find.text('2.00 s'), findsNothing);
+      expect(find.text('129 token（含思考 45）'), findsNothing);
+
+      // 按系统返回键关闭浮层而非退出路由，并恢复系统返回接管态
+      canHandlePopEvents.clear();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('generation-speed-popover')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('chat-generation-speed')),
+        findsOneWidget,
+      );
+      expect(canHandlePopEvents, isNotEmpty);
+      expect(canHandlePopEvents.last, isFalse);
+
+      // 点按遮罩关闭同样恢复返回接管态
+      canHandlePopEvents.clear();
+      await tester.tap(find.byKey(const ValueKey('chat-generation-speed')));
+      await tester.pumpAndSettle();
+      expect(canHandlePopEvents.last, isTrue);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('generation-speed-popover')),
+        findsNothing,
+      );
+      expect(canHandlePopEvents.last, isFalse);
     });
 
     testWidgets('窄屏与大字号下自适应折行无溢出，历史会话自动从数据库还原落地速度', (tester) async {

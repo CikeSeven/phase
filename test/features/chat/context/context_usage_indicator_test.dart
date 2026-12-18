@@ -79,6 +79,7 @@ Future<void> _pump(
   String? conversationId = 'c',
   bool submitting = false,
   bool reducedMotion = false,
+  ValueChanged<bool>? onCanHandlePopChanged,
 }) async {
   await tester.pumpWidget(
     UncontrolledProviderScope(
@@ -88,6 +89,12 @@ Future<void> _pump(
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: dark ? AppTheme.dark() : AppTheme.light(),
+          onNavigationNotification: onCanHandlePopChanged == null
+              ? null
+              : (notification) {
+                  onCanHandlePopChanged(notification.canHandlePop);
+                  return true;
+                },
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
               textScaler: TextScaler.linear(scale),
@@ -527,5 +534,51 @@ void main() {
     } finally {
       semantics.dispose();
     }
+  });
+
+  testWidgets('根路由展开上下文浮层时同步接管系统返回键，按返回关闭浮层并恢复接管态', (tester) async {
+    final container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        contextPreviewProvider('c').overrideWith((ref) async => _preview()),
+        conversationRequestsProvider('c')
+            .overrideWith((ref) => Stream.value(const [])),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final canHandlePopEvents = <bool>[];
+    await _pump(
+      tester,
+      container,
+      onCanHandlePopChanged: canHandlePopEvents.add,
+    );
+    await tester.pumpAndSettle();
+
+    canHandlePopEvents.clear();
+    await tester.tap(_button);
+    await tester.pumpAndSettle();
+    expect(_popup, findsOneWidget);
+    expect(canHandlePopEvents, isNotEmpty);
+    expect(canHandlePopEvents.last, isTrue);
+
+    canHandlePopEvents.clear();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_popup, findsNothing);
+    expect(_button, findsOneWidget);
+    expect(canHandlePopEvents, isNotEmpty);
+    expect(canHandlePopEvents.last, isFalse);
+
+    canHandlePopEvents.clear();
+    await tester.tap(_button);
+    await tester.pumpAndSettle();
+    expect(canHandlePopEvents.last, isTrue);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(_popup, findsNothing);
+    expect(canHandlePopEvents.last, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -14,7 +14,6 @@ import '../../data/repositories/model_request_repository.dart';
 import '../settings/generation_speed_display_controller.dart';
 import 'chat_controller.dart';
 import 'generation_speed_popover.dart';
-import 'usage/usage_panel.dart';
 
 /// 仅监听指定会话当前是否存在可展示的生成速度，供 [ChatInputBar] 窄屏布局决策使用，
 /// 避免流式每 250ms 跳动时触发整个输入栏重建。
@@ -64,7 +63,7 @@ GenerationSpeedSnapshot? _sessionSpeedFor(
 /// 输入：当前会话 ID [conversationId]、是否因缺配置隐藏 [hidden] 以及打开浮层前回调 [onBeforeOpen]。
 /// 输出：常态无外框的巧月小菱形结 + 等宽数字 `xx.x tok/s`（生成中结为茜色，完成后退为淡丝线）；
 /// 出现/隐藏采用临界弹簧水平伸缩与淡入淡出（退场遵循起手即动规范）。
-/// 副作用：点按弹出巧月锚点浮层查看 TTFT、解码耗时、输出 token 与多步加权平均，可跳转用量明细。
+/// 副作用：点按弹出巧月锚点浮层查看生成速度、首字延迟与多步加权平均。
 class GenerationSpeedIndicator extends ConsumerStatefulWidget {
   const GenerationSpeedIndicator({
     required this.conversationId,
@@ -132,7 +131,7 @@ class _GenerationSpeedIndicatorState
 
   @override
   void dispose() {
-    _removeHistory();
+    _removeHistory(syncBack: false);
     _visibilityController.removeStatusListener(_onVisibilityStatusChanged);
     _visibilityController.dispose();
     _popoverMotion.dispose();
@@ -168,10 +167,21 @@ class _GenerationSpeedIndicatorState
     }
   }
 
-  void _removeHistory() {
+  void _syncAndroidBack() {
+    // LocalHistoryEntry 增删不会自动触发 Navigator 的 NavigationNotification，
+    // 首页根路由需显式同步 Android 返回接管态，避免按返回键直接退出应用。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      NavigationNotification(canHandlePop: Navigator.of(context).canPop())
+          .dispatch(context);
+    });
+  }
+
+  void _removeHistory({bool syncBack = true}) {
     final entry = _history;
     _history = null;
     entry?.remove();
+    if (syncBack) _syncAndroidBack();
   }
 
   Future<void> _closePopover() async {
@@ -198,21 +208,24 @@ class _GenerationSpeedIndicatorState
       return;
     }
     widget.onBeforeOpen?.call();
-    final route = ModalRoute.of(context);
-    if (route != null) {
-      late final LocalHistoryEntry entry;
-      entry = LocalHistoryEntry(
-        impliesAppBarDismissal: false,
-        onRemove: () {
-          if (_history == entry) {
-            _history = null;
-            _closePopover();
-          }
-        },
-      );
-      _history = entry;
-      route.addLocalHistoryEntry(entry);
+    if (_history == null) {
+      final route = ModalRoute.of(context);
+      if (route != null) {
+        late final LocalHistoryEntry entry;
+        entry = LocalHistoryEntry(
+          impliesAppBarDismissal: false,
+          onRemove: () {
+            if (_history == entry) {
+              _history = null;
+              _closePopover();
+            }
+          },
+        );
+        _history = entry;
+        route.addLocalHistoryEntry(entry);
+      }
     }
+    _syncAndroidBack();
     setState(_overlay.show);
     if (AppMotion.reduce(context)) {
       _popoverMotion.value = 1;
@@ -444,23 +457,7 @@ class _GenerationSpeedIndicatorState
                   child: SingleChildScrollView(
                     primary: false,
                     padding: const EdgeInsets.all(14),
-                    child: GenerationSpeedDetailsContent(
-                      snapshot: snapshot,
-                      onOpenDetails: widget.conversationId == null
-                          ? null
-                          : (presetMap) async {
-                              await _closePopover();
-                              if (!mounted) return;
-                              final id = widget.conversationId;
-                              if (id == null) return;
-                              await showUsageSheet(
-                                this.context,
-                                conversationId: id,
-                                runId: snapshot.runId,
-                                presetIdByProfileId: presetMap,
-                              );
-                            },
-                    ),
+                    child: GenerationSpeedDetailsContent(snapshot: snapshot),
                   ),
                 ),
               ),
