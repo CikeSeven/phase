@@ -8,9 +8,9 @@ import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/cross_conversation_queries.dart';
 import '../../../data/repositories/personalization_repository.dart';
+import '../../../providers/request_plan.dart';
 import '../../memory/memory_tools.dart';
 import '../../tools/tool.dart';
-import 'read_history_tool.dart';
 
 /// 跨会话历史全文搜索工具（`search_history`）。
 ///
@@ -297,31 +297,184 @@ class ReadConversationTool extends Tool {
       slice = visible.sublist(start);
     }
 
-    final payload = {
-      'conversationId': thread.conversation.id,
-      'conversationTitle': thread.conversation.title,
-      if (thread.conversation.projectId != null)
-        'projectId': thread.conversation.projectId,
-      'totalMessages': visible.length,
-      'messages': [
-        for (final m in slice)
-          {
-            'messageId': m.id,
-            'role': m.role.name,
-            'createdAt': m.createdAt.toIso8601String(),
-            'text': m.text.trim(),
-          },
-      ],
-    };
-
     cancellation.throwIfCancelled();
-    return historyPage(
-      sourceId: 'conversation:${thread.conversation.id}',
-      content: jsonEncode(payload),
+    return _paginateConversationMessages(
+      conversationId: thread.conversation.id,
+      conversationTitle: thread.conversation.title,
+      projectId: thread.conversation.projectId,
+      totalMessages: visible.length,
+      messages: slice,
       cursor: arguments['cursor'] as String?,
       maxBytes: arguments['maxBytes'] as int? ?? 8192,
     );
   }
+}
+
+/// 按可独立解析的结构化消息记录分页，保证每一页回执都是完整 JSON 且严格遵守字节上限。
+ToolOutcome _paginateConversationMessages({
+  required String conversationId,
+  required String conversationTitle,
+  required String? projectId,
+  required int totalMessages,
+  required List<ChatMessage> messages,
+  String? cursor,
+  int maxBytes = 8192,
+}) {
+  final limit = maxBytes.clamp(512, 8192);
+  final sourceId = 'conversation:$conversationId';
+  final revision = contextHash([
+    sourceId,
+    for (final m in messages) '${m.id}:${m.text.trim()}',
+  ]);
+
+  var msgIndex = 0;
+  var charOffset = 0;
+  if (cursor != null && cursor.isNotEmpty) {
+    try {
+      final decoded = jsonDecode(
+        utf8.decode(base64Url.decode(cursor)),
+      ) as Map<String, dynamic>;
+      if (decoded['r'] != revision ||
+          decoded['m'] is! int ||
+          decoded['c'] is! int) {
+        throw const FormatException();
+      }
+      msgIndex = decoded['m'] as int;
+      charOffset = decoded['c'] as int;
+    } catch (_) {
+      return const ToolOutcome.failure(
+        '来源或续读位置已变化，请不带 cursor 从头读取',
+        errorCode: 'historyCursor',
+      );
+    }
+  }
+  if (msgIndex < 0 ||
+      msgIndex > messages.length ||
+      charOffset < 0 ||
+      (msgIndex == messages.length && charOffset > 0)) {
+    return const ToolOutcome.failure(
+      '续读位置无效，请从头读取',
+      errorCode: 'historyCursor',
+    );
+  }
+  if (msgIndex < messages.length) {
+    final firstRunesLen = messages[msgIndex].text.trim().runes.length;
+    if (charOffset > firstRunesLen) {
+      return const ToolOutcome.failure(
+        '续读位置无效，请从头读取',
+        errorCode: 'historyCursor',
+      );
+    }
+  }
+
+  String encodePacket(
+    List<Map<String, dynamic>> pageMessages, {
+    required bool complete,
+    int? nextMsg,
+    int? nextChar,
+  }) => jsonEncode({
+    'sourceId': sourceId,
+    'historicalData': true,
+    'conversationId': conversationId,
+    'conversationTitle': conversationTitle,
+    'projectId': ?projectId,
+    'totalMessages': totalMessages,
+    'messages': pageMessages,
+    'complete': complete,
+    if (!complete)
+      'nextCursor': base64Url.encode(
+        utf8.encode(jsonEncode({'r': revision, 'm': nextMsg, 'c': nextChar})),
+      ),
+  });
+
+  if (messages.isEmpty || msgIndex == messages.length) {
+    return ToolOutcome.success(encodePacket(const [], complete: true));
+  }
+
+  final pageMessages = <Map<String, dynamic>>[];
+  var i = msgIndex;
+  while (i < messages.length) {
+    final msg = messages[i];
+    final runes = msg.text.trim().runes.toList();
+    final start = i == msgIndex ? charOffset : 0;
+    final remainingText = String.fromCharCodes(runes.sublist(start));
+    final fullItem = {
+      'messageId': msg.id,
+      'role': msg.role.name,
+      'createdAt': msg.createdAt.toIso8601String(),
+      'text': remainingText,
+      if (start > 0) 'continued': true,
+    };
+    final candidateList = [...pageMessages, fullItem];
+    final isLast = i + 1 == messages.length;
+    final candidatePacket = encodePacket(
+      candidateList,
+      complete: isLast,
+      nextMsg: isLast ? null : i + 1,
+      nextChar: isLast ? null : 0,
+    );
+    if (utf8.encode(candidatePacket).length <= limit) {
+      pageMessages.add(fullItem);
+      i++;
+      continue;
+    }
+
+    // 已有完整消息落页，则下一条留到下一页，避免破坏整条记录可读性。
+    if (pageMessages.isNotEmpty) {
+      return ToolOutcome.success(
+        encodePacket(pageMessages, complete: false, nextMsg: i, nextChar: 0),
+      );
+    }
+
+    // 单条消息本身超出字节上限：按 rune 边界二分拆出本页可容纳的最大前缀，保持本页 JSON 可独立解析。
+    var low = start;
+    var high = runes.length;
+    while (low < high) {
+      final mid = (low + high + 1) ~/ 2;
+      final partialItem = {
+        'messageId': msg.id,
+        'role': msg.role.name,
+        'createdAt': msg.createdAt.toIso8601String(),
+        'text': String.fromCharCodes(runes.sublist(start, mid)),
+        if (start > 0) 'continued': true,
+        'truncated': true,
+      };
+      final probe = encodePacket(
+        [partialItem],
+        complete: false,
+        nextMsg: i,
+        nextChar: mid,
+      );
+      if (utf8.encode(probe).length <= limit) {
+        low = mid;
+      } else {
+        high = mid - 1;
+      }
+    }
+    final end = low > start ? low : (start < runes.length ? start + 1 : start);
+    final finishedThisMessage = end >= runes.length;
+    final nextMsg = finishedThisMessage ? i + 1 : i;
+    final nextChar = finishedThisMessage ? 0 : end;
+    final complete = nextMsg >= messages.length;
+    final partialItem = {
+      'messageId': msg.id,
+      'role': msg.role.name,
+      'createdAt': msg.createdAt.toIso8601String(),
+      'text': String.fromCharCodes(runes.sublist(start, end)),
+      if (start > 0) 'continued': true,
+      if (!finishedThisMessage) 'truncated': true,
+    };
+    return ToolOutcome.success(
+      encodePacket(
+        [partialItem],
+        complete: complete,
+        nextMsg: complete ? null : nextMsg,
+        nextChar: complete ? null : nextChar,
+      ),
+    );
+  }
+
+  return ToolOutcome.success(encodePacket(pageMessages, complete: true));
 }
 
 /// 便捷工厂：构造跨会话工具共用的权限复核对象。

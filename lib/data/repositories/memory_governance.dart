@@ -14,11 +14,15 @@ class MemoryImportResult {
   const MemoryImportResult({
     required this.importedCount,
     required this.skippedCount,
+    this.importedSuppressionsCount = 0,
+    this.skippedSuppressionsCount = 0,
     this.errors = const [],
   });
 
   final int importedCount;
   final int skippedCount;
+  final int importedSuppressionsCount;
+  final int skippedSuppressionsCount;
   final List<String> errors;
 }
 
@@ -437,16 +441,23 @@ extension MemoryGovernanceX on MemoryRepository {
       throw const OperationFailure('导入内容不是合法的 JSON 格式');
     }
     final List<dynamic> rawEntries;
+    final List<dynamic> rawSuppressions;
     if (decoded is Map<String, dynamic> && decoded['entries'] is List) {
       rawEntries = decoded['entries'] as List;
+      rawSuppressions = decoded['suppressions'] is List
+          ? decoded['suppressions'] as List
+          : const [];
     } else if (decoded is List) {
       rawEntries = decoded;
+      rawSuppressions = const [];
     } else {
       throw const OperationFailure('导入 JSON 缺少 entries 列表');
     }
 
     var imported = 0;
     var skipped = 0;
+    var importedSuppressions = 0;
+    var skippedSuppressions = 0;
     final errors = <String>[];
 
     for (var i = 0; i < rawEntries.length; i++) {
@@ -501,9 +512,83 @@ extension MemoryGovernanceX on MemoryRepository {
       );
       imported++;
     }
+
+    if (rawSuppressions.isNotEmpty) {
+      final existingSuppressions = await listSuppressions();
+      final seenKeys = {
+        for (final s in existingSuppressions)
+          '${s.scopeType.name}|${s.ownerId ?? ''}|${s.fingerprint}',
+      };
+      final now = DateTime.now();
+      for (var i = 0; i < rawSuppressions.length; i++) {
+        final item = rawSuppressions[i];
+        if (item is! Map) {
+          errors.add('第 ${i + 1} 条遗忘抑制不是对象，已跳过');
+          continue;
+        }
+        final map = Map<String, dynamic>.from(item);
+        final scopeType = MemoryScopeType.fromName(map['scopeType'] as String?);
+        final rawOwner = map['ownerId'];
+        final ownerId = scopeType == MemoryScopeType.global
+            ? null
+            : (rawOwner is String ? rawOwner.trim() : null);
+        if (scopeType != MemoryScopeType.global &&
+            (ownerId == null || ownerId.isEmpty)) {
+          errors.add('第 ${i + 1} 条遗忘抑制缺少作用域归属 ID');
+          continue;
+        }
+        final topicLabel = (map['topicLabel'] is String
+            ? (map['topicLabel'] as String).trim()
+            : '');
+        final rawFingerprint = map['fingerprint'] is String
+            ? (map['fingerprint'] as String).trim()
+            : '';
+        final fingerprint = rawFingerprint.isNotEmpty
+            ? rawFingerprint
+            : (topicLabel.isNotEmpty
+                  ? suppressionFingerprintFor(topicLabel)
+                  : '');
+        if (fingerprint.isEmpty) {
+          errors.add('第 ${i + 1} 条遗忘抑制缺少指纹与主题标签');
+          continue;
+        }
+        final dedupKey = '${scopeType.name}|${ownerId ?? ''}|$fingerprint';
+        if (skipDuplicates && seenKeys.contains(dedupKey)) {
+          skippedSuppressions++;
+          continue;
+        }
+        final keywords = {
+          for (final k in map['keywords'] as List? ?? const [])
+            if (k is String && k.trim().isNotEmpty) k.trim(),
+        }.take(12).toList();
+        final sourceMessageIds = {
+          for (final id in map['sourceMessageIds'] as List? ?? const [])
+            if (id is String && id.trim().isNotEmpty) id.trim(),
+        }.toList();
+        await db
+            .into(db.memorySuppressions)
+            .insert(
+              MemorySuppressionsCompanion.insert(
+                id: generateId(),
+                scopeType: scopeType.name,
+                ownerId: Value(ownerId),
+                fingerprint: fingerprint,
+                topicLabel: topicLabel.isEmpty ? '已导入抑制主题' : topicLabel,
+                keywordsJson: Value(jsonEncode(keywords)),
+                sourceMessageIdsJson: Value(jsonEncode(sourceMessageIds)),
+                createdAt: now,
+              ),
+            );
+        seenKeys.add(dedupKey);
+        importedSuppressions++;
+      }
+    }
+
     return MemoryImportResult(
       importedCount: imported,
       skippedCount: skipped,
+      importedSuppressionsCount: importedSuppressions,
+      skippedSuppressionsCount: skippedSuppressions,
       errors: errors,
     );
   }

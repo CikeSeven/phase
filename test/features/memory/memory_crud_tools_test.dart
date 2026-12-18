@@ -291,4 +291,91 @@ void main() {
     );
     expect(outcome.ok, isFalse);
   });
+
+  test('写入范围宽于读取范围时，write_memory 冲突回执与 update_memory 状态修改不泄漏无权读取的正文', () async {
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryReadScope: MemoryAccessScope.none,
+        memoryWriteScope: MemoryAccessScope.assistantAndGlobal,
+        memoryWriteApproval: ToolPolicy.allow,
+      ),
+    );
+    await assistants.save(
+      Assistant(
+        id: 'a-write-only',
+        name: '只写助手',
+        systemPrompt: '',
+        memoryScope: MemoryScope.assistantAndGlobal,
+        contextPolicy: const AssistantContextPolicy(
+          memoryReadScope: MemoryAccessScope.none,
+          memoryWriteScope: MemoryAccessScope.assistantAndGlobal,
+          memoryWriteApproval: ToolPolicy.allow,
+        ),
+        createdAt: DateTime(2026),
+      ),
+    );
+    final conv = await conversations.createConversation(
+      title: '只写会话',
+      assistantId: 'a-write-only',
+    );
+    final existing = await memories.add(
+      content: '用户内部偏好：加密存储采用 SQLCipher 方案与独立密钥管理',
+    );
+    final global = await personalization.load();
+    final assistant = (await assistants.getById('a-write-only'))!;
+    final effective = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: assistant.contextPolicy,
+    );
+    final auth = MemoryToolAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: conv.id,
+      assistantId: 'a-write-only',
+      scope: MemoryScope.assistantAndGlobal,
+      effectivePolicy: effective,
+    );
+    final writeTool = MemoryTool(
+      repository: memories,
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: conv.id,
+      assistantId: 'a-write-only',
+      scope: MemoryScope.assistantAndGlobal,
+      effectivePolicy: effective,
+      sourceMessageId: 'm-1',
+      write: true,
+    );
+    final updateTool = UpdateMemoryTool(
+      repository: memories,
+      auth: auth,
+      sourceMessageId: 'm-2',
+    );
+
+    final conflictRes = await writeTool.execute(
+      {'content': '用户内部偏好：加密存储采用 SQLCipher 方案与独立密钥体系', 'scope': 'global'},
+      toolCtx(conv.id),
+      RunCancellation(),
+    );
+    expect(conflictRes.ok, isFalse);
+    final conflictPayload =
+        jsonDecode(conflictRes.content) as Map<String, dynamic>;
+    final conflictItems = conflictPayload['conflicts'] as List;
+    expect(conflictItems, isNotEmpty);
+    expect((conflictItems.first as Map).containsKey('content'), isFalse);
+    expect(conflictRes.content, isNot(contains('独立密钥管理')));
+
+    final pinRes = await updateTool.execute(
+      {'id': existing.id, 'expectedRevision': 1, 'pinned': true},
+      toolCtx(conv.id),
+      RunCancellation(),
+    );
+    expect(pinRes.ok, isTrue);
+    final pinPayload = jsonDecode(pinRes.content) as Map<String, dynamic>;
+    expect(pinPayload['pinned'], isTrue);
+    expect(pinPayload.containsKey('content'), isFalse);
+    expect(pinRes.content, isNot(contains('独立密钥管理')));
+  });
 }

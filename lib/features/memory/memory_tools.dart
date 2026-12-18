@@ -161,6 +161,20 @@ bool _scopeAllowedForWrite(
     allowed.allowsProject && projectId != null && ownerId == projectId,
 };
 
+bool _scopeAllowedForRead(
+  MemoryAccessScope allowed,
+  MemoryScopeType targetScope,
+  String? ownerId, {
+  required String? assistantId,
+  required String? projectId,
+}) => _scopeAllowedForWrite(
+  allowed,
+  targetScope,
+  ownerId,
+  assistantId: assistantId,
+  projectId: projectId,
+);
+
 String _scopeName(MemoryScopeType scope) => switch (scope) {
   MemoryScopeType.global => '全局',
   MemoryScopeType.assistant => '助手',
@@ -468,6 +482,13 @@ class MemoryTool extends Tool {
         threshold: 0.72,
       );
       if (conflicts.isNotEmpty) {
+        final canReadScope = _scopeAllowedForRead(
+          livePolicy.memoryReadScope,
+          scopeType,
+          ownerId,
+          assistantId: assistantId,
+          projectId: projectId,
+        );
         final top = conflicts.first;
         if (top.isExactDuplicate) {
           return ToolOutcome.success(
@@ -477,7 +498,7 @@ class MemoryTool extends Tool {
               'revision': top.entry.revision,
               'scope': top.entry.scopeType.name,
               'category': top.entry.category.name,
-              'content': top.entry.content,
+              if (canReadScope) 'content': top.entry.content,
               'message':
                   '已有相同长期记忆 ${top.entry.id}（v${top.entry.revision}），未重复创建',
             }),
@@ -496,7 +517,7 @@ class MemoryTool extends Tool {
                   'similarity': double.parse(
                     match.similarity.toStringAsFixed(2),
                   ),
-                  'content': match.entry.content,
+                  if (canReadScope) 'content': match.entry.content,
                 },
             ],
           }),
@@ -748,6 +769,14 @@ class UpdateMemoryTool extends Tool {
           actor: 'mainModel',
         );
       }
+      final canReadTarget = _scopeAllowedForRead(
+        livePolicy.memoryReadScope,
+        updated.scopeType,
+        updated.ownerId,
+        assistantId: auth.assistantId,
+        projectId: auth.projectId,
+      );
+      final includeContent = canReadTarget || arguments['content'] != null;
       return ToolOutcome.success(
         jsonEncode({
           'action': mergeIds.isNotEmpty ? 'merge' : 'update',
@@ -757,7 +786,7 @@ class UpdateMemoryTool extends Tool {
           'category': updated.category.name,
           'enabled': updated.enabled,
           'pinned': updated.pinned,
-          'content': updated.content,
+          if (includeContent) 'content': updated.content,
           'message':
               '已更新${_scopeName(updated.scopeType)}记忆 ${updated.id}（v${updated.revision}）',
         }),

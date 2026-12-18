@@ -128,8 +128,9 @@ class _PendingConsolidationSheetState
     setState(() => _busyOpIds.add(opId));
     try {
       final consolidator = await ref.read(memoryConsolidatorProvider.future);
+      var committed = false;
       if (approve) {
-        await consolidator.approveCandidateOp(jobId, opId);
+        committed = await consolidator.approveCandidateOp(jobId, opId);
       } else {
         await consolidator.rejectCandidateOp(
           jobId,
@@ -139,13 +140,11 @@ class _PendingConsolidationSheetState
       }
       ref.invalidate(memoryConsolidationStatsProvider);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        buildAppSnackBar(
-          content: Text(
-            approve ? '已写入长期记忆' : (suppress ? '已忽略并加入遗忘抑制' : '已忽略该候选'),
-          ),
-        ),
-      );
+      final feedback = approve
+          ? (committed ? '已写入长期记忆' : '未写入长期记忆：目标版本已变化、已删除或命中遗忘抑制，请检查目标或重新整理')
+          : (suppress ? '已忽略并加入遗忘抑制' : '已忽略该候选');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(buildAppSnackBar(content: Text(feedback)));
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -630,12 +629,18 @@ class _MemoryImportExportSheetState
       final repo = await ref.read(memoryRepositoryProvider.future);
       final result = await repo.importMemoriesJson(raw);
       if (!mounted) return;
+      final totalSkipped =
+          result.skippedCount + result.skippedSuppressionsCount;
       setState(
         () => _status =
-            '已导入 ${result.importedCount} 条，跳过重复 ${result.skippedCount} 条'
+            '已导入 ${result.importedCount} 条记忆'
+            '${result.importedSuppressionsCount > 0 ? '、${result.importedSuppressionsCount} 条遗忘抑制' : ''}'
+            '，跳过重复 $totalSkipped 条'
             '${result.errors.isEmpty ? '' : '，${result.errors.length} 条校验未通过'}',
       );
-      if (result.importedCount > 0) _importController.clear();
+      if (result.importedCount > 0 || result.importedSuppressionsCount > 0) {
+        _importController.clear();
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _status = error is Failure ? error.userMessage : '导入失败');

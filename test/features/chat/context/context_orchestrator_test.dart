@@ -310,4 +310,72 @@ void main() {
     final googleBody = await buildGooglePayload(req);
     expect(jsonEncode(googleBody), contains('personalization_snapshot'));
   });
+
+  test('HostEnvironmentSource 在临时会话或关闭档案时隔离时区，且普通问答不因填写地区触发环境注入', () async {
+    const source = HostEnvironmentSource();
+    const globalWithProfile = GlobalPersonalizationSettings(
+      profile: UserProfile(location: '东京', timezone: 'America/New_York'),
+    );
+    final tempPolicy = resolveEffectiveContextPolicy(
+      global: globalWithProfile,
+      isTemporarySession: true,
+    );
+    final normalPolicy = resolveEffectiveContextPolicy(
+      global: globalWithProfile,
+      isTemporarySession: false,
+    );
+
+    // 1. 临时会话即使触发时间线索，也绝不读取用户档案时区。
+    final tempItems = await source.gather(
+      ContextGatherRequest(
+        conversationId: 'c-temp',
+        queryText: '今天是星期几？',
+        retrievalQuery: '今天 星期几',
+        entities: const {},
+        isOrdinaryQa: false,
+        explicitRecallCue: false,
+        policy: tempPolicy,
+        globalSettings: globalWithProfile,
+        now: DateTime(2026, 12, 18, 10, 30),
+      ),
+    );
+    expect(tempItems, hasLength(1));
+    expect(tempItems.single.content, isNot(contains('America/New_York')));
+    expect(tempItems.single.content, contains('UTC'));
+
+    // 2. 即使填写了地区和时区，无关普通问答不触发宿主环境注入。
+    final ordinaryItems = await source.gather(
+      ContextGatherRequest(
+        conversationId: 'c-normal',
+        queryText: '请解释什么是哈希冲突',
+        retrievalQuery: '哈希冲突',
+        entities: const {},
+        isOrdinaryQa: true,
+        explicitRecallCue: false,
+        policy: normalPolicy,
+        globalSettings: globalWithProfile,
+        now: DateTime(2026, 12, 18, 10, 30),
+      ),
+    );
+    expect(ordinaryItems, isEmpty);
+
+    // 3. 正常会话触发时间线索时，设备当地时间标注实际设备时区，档案时区单独列出不混淆。
+    final normalTimeItems = await source.gather(
+      ContextGatherRequest(
+        conversationId: 'c-normal',
+        queryText: '现在几点？',
+        retrievalQuery: '现在几点',
+        entities: const {},
+        isOrdinaryQa: false,
+        explicitRecallCue: false,
+        policy: normalPolicy,
+        globalSettings: globalWithProfile,
+        now: DateTime(2026, 12, 18, 10, 30),
+      ),
+    );
+    expect(normalTimeItems, hasLength(1));
+    expect(normalTimeItems.single.content, contains('当前设备日期：2026-12-18'));
+    expect(normalTimeItems.single.content, contains('UTC'));
+    expect(normalTimeItems.single.content, contains('用户常用时区：America/New_York'));
+  });
 }

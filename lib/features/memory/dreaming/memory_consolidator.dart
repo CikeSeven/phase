@@ -6,6 +6,7 @@ import '../../../core/error/failure.dart';
 import '../../../core/utils/id.dart';
 import '../../../core/utils/logger.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
+import '../../../data/models/assistant.dart';
 import '../../../data/models/chat_chunk.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
@@ -111,6 +112,7 @@ class MemoryConsolidator {
     final assistant = conv.assistantId == null
         ? null
         : await assistants.getById(conv.assistantId!);
+    if (conv.assistantId != null && assistant == null) return null;
     final policy = resolveEffectiveContextPolicy(
       global: global,
       assistantPolicy: assistant?.contextPolicy,
@@ -134,9 +136,10 @@ class MemoryConsolidator {
       return null;
     }
 
+    // 从检查点之后按时间正序分批处理，避免积压超过批次上限时永久跳过较早的增量消息。
     final batch = incremental.length <= maxBatchMessages
         ? incremental
-        : incremental.sublist(incremental.length - maxBatchMessages);
+        : incremental.sublist(0, maxBatchMessages);
     final messageIds = [for (final m in batch) m.id];
     final versionHash = sha256
         .convert(
@@ -225,117 +228,149 @@ class MemoryConsolidator {
     );
   }
 
-  /// 执行单条持久化整理任务（含全链路权限复核、跨服务商检查、费用保护、候选校验与事务提交）。
+  /// 执行单条持久化整理任务（含原子领取、全链路权限复核、跨服务商检查、费用保护、候选校验与事务提交）。
   Future<MemoryConsolidationJob?> runJob(String jobId) async {
-    var job = await consolidation.getJob(jobId);
-    if (job == null || job.status != ConsolidationJobStatus.queued) {
-      return job;
-    }
-
-    final liveCheck = await _checkLiveAuthorization(job);
-    if (liveCheck.cancelReason != null) {
-      final cancelled = job.copyWith(
-        status: ConsolidationJobStatus.cancelled,
-        errorMessage: liveCheck.cancelReason,
-        finishedAt: DateTime.now(),
-      );
-      await consolidation.updateJob(cancelled);
-      return cancelled;
-    }
-
-    final global = liveCheck.global!;
-    final policy = liveCheck.policy!;
-    final thread = liveCheck.thread!;
-
-    // 每日费用/Token 上限检查。
-    final stats = await consolidation.loadStats();
-    if (global.dreaming.dailyCostLimitUsd > 0 &&
-        stats.todayEstimatedCostUsd >= global.dreaming.dailyCostLimitUsd) {
-      final blocked = job.copyWith(
-        status: ConsolidationJobStatus.failed,
-        errorMessage:
-            '已达到今日自动整理费用上限（\$${global.dreaming.dailyCostLimitUsd.toStringAsFixed(2)}）',
-        finishedAt: DateTime.now(),
-      );
-      await consolidation.updateJob(blocked);
-      return blocked;
-    }
-    if (global.dreaming.dailyTokenLimit > 0 &&
-        stats.todayTotalTokens >= global.dreaming.dailyTokenLimit) {
-      final blocked = job.copyWith(
-        status: ConsolidationJobStatus.failed,
-        errorMessage: '已达到今日自动整理 Token 上限（${global.dreaming.dailyTokenLimit}）',
-        finishedAt: DateTime.now(),
-      );
-      await consolidation.updateJob(blocked);
-      return blocked;
-    }
-
-    // 解析整理模型并执行跨服务商授权校验。
-    final resolvedModel = await _resolveConsolidationModel(
-      global: global,
-      thread: thread,
-      assistantId: job.assistantId,
+    final startedAt = DateTime.now();
+    final claimed = await consolidation.claimQueuedJob(
+      jobId,
+      startedAt: startedAt,
     );
-    if (resolvedModel.error != null) {
+    if (claimed == null) {
+      return null;
+    }
+    var job = claimed;
+
+    final GlobalPersonalizationSettings global;
+    final EffectiveContextPolicy policy;
+    final ConversationThread thread;
+    final List<ChatMessage> validMessages;
+    final ProviderProfile targetProfile;
+    final String targetModelId;
+    final List<MemoryEntry> existingMemories;
+    final String requestId;
+    try {
+      final liveCheck = await _checkLiveAuthorization(job);
+      if (liveCheck.cancelReason != null) {
+        final cancelled = job.copyWith(
+          status: ConsolidationJobStatus.cancelled,
+          errorMessage: liveCheck.cancelReason,
+          finishedAt: DateTime.now(),
+        );
+        await consolidation.updateJob(cancelled);
+        return cancelled;
+      }
+
+      global = liveCheck.global!;
+      policy = liveCheck.policy!;
+      thread = liveCheck.thread!;
+
+      validMessages = _resolveJobMessages(thread.branch, job.messageIds);
+      if (validMessages.isEmpty) {
+        final done = job.copyWith(
+          status: ConsolidationJobStatus.completed,
+          finishedAt: DateTime.now(),
+        );
+        await consolidation.updateJob(done);
+        return done;
+      }
+
+      // 每日费用/Token 上限检查。
+      final stats = await consolidation.loadStats();
+      if (global.dreaming.dailyCostLimitUsd > 0 &&
+          stats.todayEstimatedCostUsd >= global.dreaming.dailyCostLimitUsd) {
+        final blocked = job.copyWith(
+          status: ConsolidationJobStatus.failed,
+          errorMessage:
+              '已达到今日自动整理费用上限（\$${global.dreaming.dailyCostLimitUsd.toStringAsFixed(2)}）',
+          finishedAt: DateTime.now(),
+        );
+        await consolidation.updateJob(blocked);
+        return blocked;
+      }
+      if (global.dreaming.dailyTokenLimit > 0 &&
+          stats.todayTotalTokens >= global.dreaming.dailyTokenLimit) {
+        final blocked = job.copyWith(
+          status: ConsolidationJobStatus.failed,
+          errorMessage:
+              '已达到今日自动整理 Token 上限（${global.dreaming.dailyTokenLimit}）',
+          finishedAt: DateTime.now(),
+        );
+        await consolidation.updateJob(blocked);
+        return blocked;
+      }
+
+      // 解析整理模型并对本批消息的全部来源服务商执行跨服务商授权校验。
+      final resolvedModel = await _resolveConsolidationModel(
+        global: global,
+        thread: thread,
+        assistantId: job.assistantId,
+        messages: validMessages,
+      );
+      if (resolvedModel.error != null) {
+        final failedJob = job.copyWith(
+          status: ConsolidationJobStatus.failed,
+          errorMessage: resolvedModel.error,
+          finishedAt: DateTime.now(),
+        );
+        await consolidation.updateJob(failedJob);
+        return failedJob;
+      }
+
+      targetProfile = resolvedModel.profile!;
+      targetModelId = resolvedModel.modelId!;
+
+      job = job.copyWith(
+        status: ConsolidationJobStatus.running,
+        modelProfileId: targetProfile.id,
+        modelId: targetModelId,
+        startedAt: startedAt,
+        clearErrorMessage: true,
+      );
+      await consolidation.updateJob(job);
+
+      // 仅向整理模型发送同时获准读取与写入的已有长期记忆，防止只写不读策略泄漏原记忆正文。
+      final readableWritableScope = MemoryAccessScope.restrict(
+        policy.memoryReadScope,
+        policy.memoryWriteScope,
+      );
+      existingMemories = await memories.listAuthorized(
+        scope: readableWritableScope,
+        assistantId: job.assistantId,
+        projectId: job.projectId,
+      );
+
+      requestId = generateId();
+      await requests.prepare(
+        ModelRequestRecord(
+          id: requestId,
+          conversationId: job.conversationId,
+          purpose: ModelRequestPurpose.memoryConsolidation,
+          status: ModelRequestStatus.prepared,
+          profileId: targetProfile.id,
+          protocol: targetProfile.protocol.name,
+          requestedModelId: targetModelId,
+          summaryJobId: job.id,
+          contextSnapshot: {
+            'jobId': job.id,
+            'messageCount': validMessages.length,
+            'existingMemoryCount': existingMemories.length,
+          },
+          createdAt: startedAt,
+        ),
+      );
+      await requests.start(requestId);
+    } catch (error) {
+      AppLogger.warning('准备自动记忆整理任务失败 (${error.runtimeType})');
       final failedJob = job.copyWith(
         status: ConsolidationJobStatus.failed,
-        errorMessage: resolvedModel.error,
+        errorMessage: error is Failure ? error.userMessage : '自动整理准备失败',
         finishedAt: DateTime.now(),
       );
-      await consolidation.updateJob(failedJob);
+      try {
+        await consolidation.updateJob(failedJob);
+      } catch (_) {}
       return failedJob;
     }
-
-    final targetProfile = resolvedModel.profile!;
-    final targetModelId = resolvedModel.modelId!;
-
-    final startedAt = DateTime.now();
-    job = job.copyWith(
-      status: ConsolidationJobStatus.running,
-      modelProfileId: targetProfile.id,
-      modelId: targetModelId,
-      startedAt: startedAt,
-      clearErrorMessage: true,
-    );
-    await consolidation.updateJob(job);
-
-    final validMessages = _resolveJobMessages(thread.branch, job.messageIds);
-    if (validMessages.isEmpty) {
-      final done = job.copyWith(
-        status: ConsolidationJobStatus.completed,
-        finishedAt: DateTime.now(),
-      );
-      await consolidation.updateJob(done);
-      return done;
-    }
-
-    final existingMemories = await memories.listAuthorized(
-      scope: policy.memoryWriteScope,
-      assistantId: job.assistantId,
-      projectId: job.projectId,
-    );
-
-    final requestId = generateId();
-    await requests.prepare(
-      ModelRequestRecord(
-        id: requestId,
-        conversationId: job.conversationId,
-        purpose: ModelRequestPurpose.memoryConsolidation,
-        status: ModelRequestStatus.prepared,
-        profileId: targetProfile.id,
-        protocol: targetProfile.protocol.name,
-        requestedModelId: targetModelId,
-        summaryJobId: job.id,
-        contextSnapshot: {
-          'jobId': job.id,
-          'messageCount': validMessages.length,
-          'existingMemoryCount': existingMemories.length,
-        },
-        createdAt: startedAt,
-      ),
-    );
-    await requests.start(requestId);
 
     AiProvider? provider;
     final stopwatch = Stopwatch()..start();
@@ -415,24 +450,30 @@ class MemoryConsolidator {
 
       final liveGlobal = postCheck.global!;
       final livePolicy = postCheck.policy!;
-      final rawOps = parseConsolidationCandidateOps(
+      final parsed = parseConsolidationResponse(
         buffer.toString(),
         defaultAssistantId: job.assistantId,
         defaultProjectId: job.projectId,
         fallbackMessageIds: [for (final m in validMessages) m.id],
       );
+      if (!parsed.valid) {
+        final invalidJob = job.copyWith(
+          status: ConsolidationJobStatus.failed,
+          usage: usage,
+          latencyMs: latencyMs,
+          estimatedCostUsd: estimatedCost,
+          errorMessage: parsed.error ?? '整理模型返回内容格式无效或被截断，稍后将重试',
+          finishedAt: DateTime.now(),
+        );
+        await consolidation.updateJob(invalidJob);
+        return invalidJob;
+      }
+
       final validatedOps = await _validateCandidateOps(
-        rawOps,
+        parsed.ops,
         job: job,
         policy: livePolicy,
         validMessageIds: {for (final m in validMessages) m.id},
-      );
-
-      // 无论进入待审批还是直接提交，都推进增量检查点，防止相同消息反复计费整理。
-      await _advanceCheckpoint(
-        conversationId: job.conversationId,
-        messages: validMessages,
-        versionHash: job.sourceVersionHash,
       );
 
       if (validatedOps.isEmpty) {
@@ -445,6 +486,11 @@ class MemoryConsolidator {
           finishedAt: DateTime.now(),
         );
         await consolidation.updateJob(completed);
+        await _advanceCheckpoint(
+          conversationId: job.conversationId,
+          messages: validMessages,
+          versionHash: job.sourceVersionHash,
+        );
         return completed;
       }
 
@@ -461,10 +507,15 @@ class MemoryConsolidator {
           estimatedCostUsd: estimatedCost,
         );
         await consolidation.updateJob(awaitingJob);
+        await _advanceCheckpoint(
+          conversationId: job.conversationId,
+          messages: validMessages,
+          versionHash: job.sourceVersionHash,
+        );
         return awaitingJob;
       }
 
-      // 自动提交模式（仍不越权覆盖用户已确认条目：此类高冲突操作转待审批）。
+      // 自动提交模式（仍不越权覆盖或移除用户已确认条目：此类高冲突操作转待审批）。
       final nextOps = <ConsolidationCandidateOp>[];
       var hasPendingReview = false;
       for (final op in validatedOps) {
@@ -494,6 +545,11 @@ class MemoryConsolidator {
         finishedAt: hasPendingReview ? null : DateTime.now(),
       );
       await consolidation.updateJob(finalJob);
+      await _advanceCheckpoint(
+        conversationId: job.conversationId,
+        messages: validMessages,
+        versionHash: job.sourceVersionHash,
+      );
       return finalJob;
     } catch (error) {
       stopwatch.stop();
@@ -518,48 +574,50 @@ class MemoryConsolidator {
     }
   }
 
-  /// 用户批准单条待审批整理候选并事务提交。
-  Future<bool> approveCandidateOp(String jobId, String opId) async {
-    final job = await consolidation.getJob(jobId);
-    if (job == null) return false;
-    final check = await _checkLiveAuthorization(
-      job,
-      allowWhenDreamingOff: true,
-    );
-    if (check.policy == null || !check.policy!.canWriteMemory) {
-      throw const OperationFailure('当前记忆写入策略已停用，无法提交该候选');
-    }
-    final idx = job.candidateOps.indexWhere((o) => o.id == opId);
-    if (idx < 0 || job.candidateOps[idx].approved != null) return false;
+  /// 用户批准单条待审批整理候选并事务提交（同一任务内串行执行，且实时复核作用域与归属）。
+  Future<bool> approveCandidateOp(String jobId, String opId) =>
+      consolidation.runSerializedForJob(jobId, () async {
+        final job = await consolidation.getJob(jobId);
+        if (job == null) return false;
+        final idx = job.candidateOps.indexWhere((o) => o.id == opId);
+        if (idx < 0 || job.candidateOps[idx].approved != null) return false;
 
-    final op = job.candidateOps[idx];
-    final committed = await _commitValidatedOp(
-      op,
-      job: job,
-      policy: check.policy!,
-      modelId: job.modelId,
-    );
-    final nextOps = [...job.candidateOps];
-    nextOps[idx] = op.copyWith(approved: committed);
-    final stillPending = nextOps.any((o) => o.approved == null);
-    await consolidation.updateJob(
-      job.copyWith(
-        candidateOps: nextOps,
-        status: stillPending
-            ? ConsolidationJobStatus.awaitingApproval
-            : ConsolidationJobStatus.completed,
-        finishedAt: stillPending ? null : DateTime.now(),
-      ),
-    );
-    return committed;
-  }
+        final check = await _checkLiveAuthorization(
+          job,
+          allowWhenDreamingOff: true,
+        );
+        if (check.cancelReason != null) {
+          throw OperationFailure(check.cancelReason!);
+        }
+        if (check.policy == null || !check.policy!.canWriteMemory) {
+          throw const OperationFailure('当前记忆写入策略已停用，无法提交该候选');
+        }
+
+        final op = job.candidateOps[idx];
+        if (!_isCandidateScopeAllowed(op, policy: check.policy!, job: job)) {
+          throw const OperationFailure('目标记忆作用域已超出当前允许写入范围，无法提交该候选');
+        }
+
+        final committed = await _commitValidatedOp(
+          op,
+          job: job,
+          policy: check.policy!,
+          modelId: job.modelId,
+        );
+        await consolidation.recordCandidateOpDecision(
+          jobId: jobId,
+          opId: opId,
+          approved: committed,
+        );
+        return committed;
+      });
 
   /// 用户拒绝单条待审批候选，并可选写入最小化遗忘抑制记录。
   Future<void> rejectCandidateOp(
     String jobId,
     String opId, {
     bool addSuppression = false,
-  }) async {
+  }) => consolidation.runSerializedForJob(jobId, () async {
     final job = await consolidation.getJob(jobId);
     if (job == null) return;
     final idx = job.candidateOps.indexWhere((o) => o.id == opId);
@@ -573,22 +631,13 @@ class MemoryConsolidator {
         sourceMessageIds: op.sourceMessageIds,
       );
     }
-    final nextOps = [...job.candidateOps];
-    nextOps[idx] = op.copyWith(approved: false);
-    final stillPending = nextOps.any((o) => o.approved == null);
-    final anyApproved = nextOps.any((o) => o.approved == true);
-    await consolidation.updateJob(
-      job.copyWith(
-        candidateOps: nextOps,
-        status: stillPending
-            ? ConsolidationJobStatus.awaitingApproval
-            : (anyApproved
-                  ? ConsolidationJobStatus.completed
-                  : ConsolidationJobStatus.rejected),
-        finishedAt: stillPending ? null : DateTime.now(),
-      ),
+    await consolidation.recordCandidateOpDecision(
+      jobId: jobId,
+      opId: opId,
+      approved: false,
+      allowRejectedStatus: true,
     );
-  }
+  });
 
   Future<
     ({
@@ -636,9 +685,27 @@ class MemoryConsolidator {
         thread: thread,
       );
     }
-    final assistant = job.assistantId == null
-        ? null
-        : await assistants.getById(job.assistantId!);
+    if (thread.conversation.assistantId != job.assistantId ||
+        thread.conversation.projectId != job.projectId) {
+      return (
+        cancelReason: '原会话的助手或项目归属已变更，已停止旧整理任务',
+        global: global,
+        policy: null,
+        thread: thread,
+      );
+    }
+    Assistant? assistant;
+    if (job.assistantId != null) {
+      assistant = await assistants.getById(job.assistantId!);
+      if (assistant == null) {
+        return (
+          cancelReason: '原助手已删除，已停止整理任务',
+          global: global,
+          policy: null,
+          thread: thread,
+        );
+      }
+    }
     final live = resolveEffectiveContextPolicy(
       global: global,
       assistantPolicy: assistant?.contextPolicy,
@@ -673,6 +740,7 @@ class MemoryConsolidator {
     required GlobalPersonalizationSettings global,
     required ConversationThread thread,
     required String? assistantId,
+    required List<ChatMessage> messages,
   }) async {
     final allProfiles = await profiles.listProfiles();
     if (allProfiles.isEmpty) {
@@ -680,20 +748,48 @@ class MemoryConsolidator {
     }
     final byId = {for (final p in allProfiles) p.id: p};
 
-    // 查明该会话主聊天所用的服务商，用于默认阻止未获授权的跨服务商历史传输。
-    String? primaryProfileId =
-        thread.conversation.modelSelectionOverride?.profileId;
-    if (primaryProfileId == null) {
-      final convRequests = await requests.list(thread.conversation.id);
-      primaryProfileId = convRequests
-          .where((r) => r.purpose == ModelRequestPurpose.chat)
-          .firstOrNull
-          ?.profileId;
+    // 核验本批待发送消息实际涉及的全部来源服务商，默认阻止未获授权的跨服务商历史传输。
+    final sourceProfileIds = <String>{};
+    final convRequests = (await requests.list(thread.conversation.id))
+        .where((r) => r.purpose == ModelRequestPurpose.chat)
+        .toList();
+    final byAssistantMsg = <String, String>{};
+    final byRunId = <String, Set<String>>{};
+    for (final req in convRequests) {
+      if (req.assistantMessageId != null) {
+        byAssistantMsg[req.assistantMessageId!] = req.profileId;
+      }
+      if (req.runId != null) {
+        (byRunId[req.runId!] ??= <String>{}).add(req.profileId);
+      }
     }
-    if (primaryProfileId == null && assistantId != null) {
-      final assistant = await assistants.getById(assistantId);
-      primaryProfileId = assistant?.defaultModelSelection?.profileId;
+    for (final message in messages) {
+      final direct = byAssistantMsg[message.id];
+      if (direct != null) sourceProfileIds.add(direct);
+      if (message.runId != null && byRunId.containsKey(message.runId!)) {
+        sourceProfileIds.addAll(byRunId[message.runId!]!);
+      }
     }
+    if (sourceProfileIds.isEmpty) {
+      final fallbackSource =
+          thread.conversation.modelSelectionOverride?.profileId ??
+          convRequests.firstOrNull?.profileId ??
+          (assistantId == null
+              ? null
+              : (await assistants.getById(assistantId))
+                    ?.defaultModelSelection
+                    ?.profileId);
+      if (fallbackSource != null) {
+        sourceProfileIds.add(fallbackSource);
+      }
+    }
+
+    if (!global.dreaming.allowCrossProvider && sourceProfileIds.length > 1) {
+      return (profile: null, modelId: null, error: '本批对话涉及多个模型服务商，未开启跨服务商传输授权');
+    }
+    final requiredProfileId = sourceProfileIds.length == 1
+        ? sourceProfileIds.single
+        : null;
 
     final configured = global.dreaming.modelSelection;
     if (configured != null) {
@@ -701,9 +797,9 @@ class MemoryConsolidator {
       if (target == null) {
         return (profile: null, modelId: null, error: '指定的整理模型服务商已不存在');
       }
-      if (primaryProfileId != null &&
-          target.id != primaryProfileId &&
-          !global.dreaming.allowCrossProvider) {
+      if (!global.dreaming.allowCrossProvider &&
+          requiredProfileId != null &&
+          target.id != requiredProfileId) {
         return (
           profile: null,
           modelId: null,
@@ -713,25 +809,44 @@ class MemoryConsolidator {
       return (profile: target, modelId: configured.modelId, error: null);
     }
 
-    // 未独立指定整理模型时，优先沿用同服务商的默认或会话模型。
-    if (primaryProfileId != null && byId.containsKey(primaryProfileId)) {
-      final sameProfile = byId[primaryProfileId]!;
-      final modelId =
-          thread.conversation.modelSelectionOverride?.modelId ??
-          sameProfile.defaultModel ??
-          sameProfile.models.where((m) => m.enabled).firstOrNull?.id;
-      if (modelId != null && modelId.isNotEmpty) {
-        return (profile: sameProfile, modelId: modelId, error: null);
+    String? pickModelFor(ProviderProfile profile) {
+      final override = thread.conversation.modelSelectionOverride;
+      if (override != null &&
+          override.profileId == profile.id &&
+          override.modelId.isNotEmpty) {
+        return override.modelId;
+      }
+      if (profile.defaultModel != null && profile.defaultModel!.isNotEmpty) {
+        return profile.defaultModel;
+      }
+      return profile.models.where((m) => m.enabled).firstOrNull?.id;
+    }
+
+    // 未独立指定整理模型时，优先沿用同服务商的默认或会话模型；未开启跨服务商授权时禁止跨商回退。
+    if (requiredProfileId != null) {
+      final sameProfile = byId[requiredProfileId];
+      if (sameProfile != null) {
+        final modelId = pickModelFor(sameProfile);
+        if (modelId != null && modelId.isNotEmpty) {
+          return (profile: sameProfile, modelId: modelId, error: null);
+        }
+      }
+      if (!global.dreaming.allowCrossProvider) {
+        return (
+          profile: null,
+          modelId: null,
+          error: '原会话服务商不可用，未开启跨服务商传输授权，无法回退到其他服务商',
+        );
       }
     }
-    final fallback = allProfiles.first;
-    final modelId =
-        fallback.defaultModel ??
-        fallback.models.where((m) => m.enabled).firstOrNull?.id;
-    if (modelId == null || modelId.isEmpty) {
-      return (profile: null, modelId: null, error: '缺少可用的整理模型');
+
+    for (final candidate in allProfiles) {
+      final modelId = pickModelFor(candidate);
+      if (modelId != null && modelId.isNotEmpty) {
+        return (profile: candidate, modelId: modelId, error: null);
+      }
     }
-    return (profile: fallback, modelId: modelId, error: null);
+    return (profile: null, modelId: null, error: '缺少可用的整理模型');
   }
 
   List<ChatMessage> _selectIncrementalMessages(
@@ -747,20 +862,15 @@ class MemoryConsolidator {
     ];
     if (eligible.isEmpty) return const [];
     if (checkpoint == null || checkpoint.lastMessageId == null) {
-      return eligible.length <= maxInitialScanMessages
-          ? eligible
-          : eligible.sublist(eligible.length - maxInitialScanMessages);
+      return eligible;
     }
     final idx = eligible.indexWhere((m) => m.id == checkpoint.lastMessageId);
     if (idx < 0) {
-      final afterTime = checkpoint.lastMessageAt == null
+      return checkpoint.lastMessageAt == null
           ? eligible
           : eligible
                 .where((m) => m.createdAt.isAfter(checkpoint.lastMessageAt!))
                 .toList();
-      return afterTime.length <= maxBatchMessages
-          ? afterTime
-          : afterTime.sublist(afterTime.length - maxBatchMessages);
     }
     return idx + 1 >= eligible.length ? const [] : eligible.sublist(idx + 1);
   }
@@ -837,6 +947,10 @@ class MemoryConsolidator {
         if (conflicts.any((c) => c.isExactDuplicate)) continue;
       }
 
+      int? frozenRevision = op.expectedRevision;
+      var validatedTargetIds = const <String>[];
+      final frozenMergeRevisions = <String, int>{};
+
       if (op.kind == ConsolidationCandidateOpKind.update ||
           op.kind == ConsolidationCandidateOpKind.replace ||
           op.kind == ConsolidationCandidateOpKind.disable ||
@@ -852,6 +966,37 @@ class MemoryConsolidator {
             existing.revision != op.expectedRevision) {
           continue;
         }
+        // 为所有将修改的目标冻结当前版本，避免审批期间用户编辑被旧候选覆盖。
+        frozenRevision = existing.revision;
+
+        if (op.kind == ConsolidationCandidateOpKind.merge) {
+          final secondaryIds = <String>[];
+          final seenSecondary = <String>{};
+          for (final rawId in op.targetIds) {
+            final trimmedId = rawId.trim();
+            if (trimmedId.isEmpty || trimmedId == op.targetId) continue;
+            if (seenSecondary.add(trimmedId)) secondaryIds.add(trimmedId);
+          }
+          var mergeTargetsValid = true;
+          for (final otherId in secondaryIds) {
+            final other = await memories.getById(otherId);
+            if (other == null ||
+                other.scopeType != op.scopeType ||
+                other.ownerId != resolvedOwner) {
+              mergeTargetsValid = false;
+              break;
+            }
+            final expectedOtherRev = op.expectedRevisions[otherId];
+            if (expectedOtherRev != null &&
+                other.revision != expectedOtherRev) {
+              mergeTargetsValid = false;
+              break;
+            }
+            frozenMergeRevisions[otherId] = other.revision;
+          }
+          if (!mergeTargetsValid) continue;
+          validatedTargetIds = secondaryIds;
+        }
       }
 
       validated.add(
@@ -861,9 +1006,9 @@ class MemoryConsolidator {
           scopeType: op.scopeType,
           ownerId: resolvedOwner,
           targetId: op.targetId,
-          targetIds: op.targetIds,
-          expectedRevision: op.expectedRevision,
-          expectedRevisions: op.expectedRevisions,
+          targetIds: validatedTargetIds,
+          expectedRevision: frozenRevision,
+          expectedRevisions: frozenMergeRevisions,
           content: op.content.trim(),
           category: op.category,
           sourceMessageIds: validSources,
@@ -877,11 +1022,37 @@ class MemoryConsolidator {
     return validated;
   }
 
+  bool _isCandidateScopeAllowed(
+    ConsolidationCandidateOp op, {
+    required EffectiveContextPolicy policy,
+    required MemoryConsolidationJob job,
+  }) => switch (op.scopeType) {
+    MemoryScopeType.global =>
+      policy.memoryWriteScope.allowsGlobal && op.ownerId == null,
+    MemoryScopeType.assistant =>
+      policy.memoryWriteScope.allowsAssistant &&
+          job.assistantId != null &&
+          op.ownerId == job.assistantId,
+    MemoryScopeType.project =>
+      policy.memoryWriteScope.allowsProject &&
+          job.projectId != null &&
+          op.ownerId == job.projectId,
+  };
+
   Future<bool> _conflictsWithUserConfirmed(ConsolidationCandidateOp op) async {
-    if (op.targetId == null) return false;
-    final target = await memories.getById(op.targetId!);
-    if (target == null) return false;
-    return target.isUserConfirmed && op.confidence < 0.95;
+    final affectedIds = <String>{
+      if (op.targetId != null && op.targetId!.isNotEmpty) op.targetId!,
+      for (final id in op.targetIds)
+        if (id.isNotEmpty) id,
+    };
+    if (affectedIds.isEmpty) return false;
+    for (final id in affectedIds) {
+      final entry = await memories.getById(id);
+      if (entry != null && entry.isUserConfirmed && op.confidence < 0.95) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<bool> _commitValidatedOp(
@@ -890,6 +1061,10 @@ class MemoryConsolidator {
     required EffectiveContextPolicy policy,
     String? modelId,
   }) async {
+    if (!policy.canWriteMemory ||
+        !_isCandidateScopeAllowed(op, policy: policy, job: job)) {
+      return false;
+    }
     final sources = [
       for (final msgId in op.sourceMessageIds)
         MemorySourceRef(
@@ -924,6 +1099,7 @@ class MemoryConsolidator {
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.update:
+          if (op.targetId == null || op.expectedRevision == null) return false;
           await memories.update(
             op.targetId!,
             content: op.content,
@@ -935,12 +1111,11 @@ class MemoryConsolidator {
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.replace:
-          final existing = await memories.getById(op.targetId!);
-          if (existing == null) return false;
+          if (op.targetId == null || op.expectedRevision == null) return false;
           await memories.replace(
             op.targetId!,
             content: op.content,
-            expectedRevision: op.expectedRevision ?? existing.revision,
+            expectedRevision: op.expectedRevision!,
             category: op.category,
             appendSources: sources,
             sourceType: MemorySourceType.consolidated,
@@ -949,6 +1124,13 @@ class MemoryConsolidator {
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.merge:
+          if (op.targetId == null || op.expectedRevision == null) return false;
+          for (final secondaryId in op.targetIds) {
+            if (secondaryId != op.targetId &&
+                !op.expectedRevisions.containsKey(secondaryId)) {
+              return false;
+            }
+          }
           await memories.merge(
             targetId: op.targetId!,
             mergeIds: op.targetIds,
@@ -962,6 +1144,7 @@ class MemoryConsolidator {
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.disable:
+          if (op.targetId == null || op.expectedRevision == null) return false;
           await memories.update(
             op.targetId!,
             enabled: false,
@@ -1049,20 +1232,23 @@ class MemoryConsolidator {
   }
 }
 
-/// 从整理模型输出文本中稳健提取结构化候选操作（支持裸 JSON 或 ```json 代码块）。
-List<ConsolidationCandidateOp> parseConsolidationCandidateOps(
+/// 整理模型回执解析结果：显式区分合法空列表与被截断/无效输出。
+({List<ConsolidationCandidateOp> ops, bool valid, String? error})
+parseConsolidationResponse(
   String rawOutput, {
   String? defaultAssistantId,
   String? defaultProjectId,
   List<String> fallbackMessageIds = const [],
 }) {
   final cleaned = _extractJsonObject(rawOutput);
-  if (cleaned == null) return const [];
+  if (cleaned == null) {
+    return (ops: const [], valid: false, error: '整理模型未返回有效的 JSON 对象');
+  }
   final Object? decoded;
   try {
     decoded = jsonDecode(cleaned);
   } on FormatException {
-    return const [];
+    return (ops: const [], valid: false, error: '整理模型返回的 JSON 格式无效或被截断');
   }
   final List<dynamic> rawList;
   if (decoded is Map<String, dynamic> && decoded['operations'] is List) {
@@ -1070,7 +1256,7 @@ List<ConsolidationCandidateOp> parseConsolidationCandidateOps(
   } else if (decoded is List) {
     rawList = decoded;
   } else {
-    return const [];
+    return (ops: const [], valid: false, error: '整理模型回执缺少 operations 列表');
   }
 
   final ops = <ConsolidationCandidateOp>[];
@@ -1089,6 +1275,15 @@ List<ConsolidationCandidateOp> parseConsolidationCandidateOps(
       for (final id in map['sourceMessageIds'] as List? ?? const [])
         if (id is String && id.isNotEmpty) id,
     ];
+    final rawExpectedRevs =
+        map['expectedRevisions'] as Map? ??
+        map['expectedMergeRevisions'] as Map?;
+    final expectedRevisions = <String, int>{
+      if (rawExpectedRevs != null)
+        for (final entry in rawExpectedRevs.entries)
+          if (entry.key is String && entry.value is num)
+            entry.key as String: (entry.value as num).toInt(),
+    };
     ops.add(
       ConsolidationCandidateOp(
         id: generateId(),
@@ -1101,6 +1296,7 @@ List<ConsolidationCandidateOp> parseConsolidationCandidateOps(
             if (id is String && id.isNotEmpty) id,
         ],
         expectedRevision: (map['expectedRevision'] as num?)?.toInt(),
+        expectedRevisions: expectedRevisions,
         content: (map['content'] as String? ?? '').trim(),
         category: MemoryCategory.fromName(map['category'] as String?),
         sourceMessageIds: msgIds.isEmpty ? fallbackMessageIds : msgIds,
@@ -1112,8 +1308,21 @@ List<ConsolidationCandidateOp> parseConsolidationCandidateOps(
       ),
     );
   }
-  return ops;
+  return (ops: ops, valid: true, error: null);
 }
+
+/// 从整理模型输出文本中稳健提取结构化候选操作（支持裸 JSON 或 ```json 代码块）。
+List<ConsolidationCandidateOp> parseConsolidationCandidateOps(
+  String rawOutput, {
+  String? defaultAssistantId,
+  String? defaultProjectId,
+  List<String> fallbackMessageIds = const [],
+}) => parseConsolidationResponse(
+  rawOutput,
+  defaultAssistantId: defaultAssistantId,
+  defaultProjectId: defaultProjectId,
+  fallbackMessageIds: fallbackMessageIds,
+).ops;
 
 String? _extractJsonObject(String raw) {
   final trimmed = raw.trim();

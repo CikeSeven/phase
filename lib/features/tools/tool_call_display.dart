@@ -323,8 +323,12 @@ class ToolCallDisplay {
             output: output,
           );
         case 'delete_memory':
+          final targetId = args['id'] is String
+              ? (args['id'] as String).trim()
+              : '';
+          final prefix = targetId.isEmpty ? '删除指定记忆' : '删除记忆 $targetId';
           return ToolCallDisplay(
-            call: args['suppress'] == true ? '删除记忆并记录遗忘抑制' : '删除指定记忆',
+            call: args['suppress'] == true ? '$prefix 并记录遗忘抑制' : prefix,
             output: output,
           );
         case 'http_request':

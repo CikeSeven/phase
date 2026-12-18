@@ -8,12 +8,15 @@ import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/chat_message.dart';
+import 'package:phase/data/models/context_summary.dart';
 import 'package:phase/data/models/memory_entry.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/personalization.dart';
 import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/repositories/agent_context_repository.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
+import 'package:phase/data/repositories/cross_conversation_queries.dart';
 import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/project_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
@@ -223,23 +226,50 @@ void main() {
     final hitConvIds = hits.map((h) => (h as Map)['conversationId']).toSet();
     expect(hitConvIds, {allowedConv.id});
 
-    // read_conversation 有界分页回读授权会话。
+    // read_conversation 按结构化记录有界分页回读，每一页均可独立 JSON 解析。
     final page1 = await readTool.execute(
       {
         'conversationId': allowedConv.id,
         'messageId': allowedMsgId,
-        'window': 3,
+        'window': 6,
         'maxBytes': 1024,
       },
       ctx,
       cancel,
     );
     expect(page1.ok, isTrue);
+    expect(utf8.encode(page1.content).length, lessThanOrEqualTo(1024));
     final page1Json = jsonDecode(page1.content) as Map<String, dynamic>;
     expect(page1Json['sourceId'], 'conversation:${allowedConv.id}');
-    final contentText = page1Json['content'] as String;
-    expect(contentText, contains(allowedConv.id));
-    expect(contentText, contains('单二进制 Rust 核心'));
+    expect(page1Json['conversationId'], allowedConv.id);
+    expect(page1Json['conversationTitle'], '架构评审记录');
+    final page1Messages = page1Json['messages'] as List;
+    expect(page1Messages, isNotEmpty);
+    expect(
+      (page1Messages.first as Map)['text'] as String,
+      contains('单二进制 Rust 核心'),
+    );
+    expect(page1Json['complete'], isFalse);
+    final cursor1 = page1Json['nextCursor'] as String?;
+    expect(cursor1, isNotNull);
+
+    final page2 = await readTool.execute(
+      {
+        'conversationId': allowedConv.id,
+        'messageId': allowedMsgId,
+        'window': 6,
+        'cursor': cursor1,
+        'maxBytes': 1024,
+      },
+      ctx,
+      cancel,
+    );
+    expect(page2.ok, isTrue);
+    expect(utf8.encode(page2.content).length, lessThanOrEqualTo(1024));
+    final page2Json = jsonDecode(page2.content) as Map<String, dynamic>;
+    expect(page2Json['conversationTitle'], '架构评审记录');
+    expect(page2Json['messages'], isA<List>());
+    expect((page2Json['messages'] as List), isNotEmpty);
 
     // 越权回读临时/停用/跨项目/私密/自身会话全部拒绝。
     for (final forbiddenId in [
@@ -270,5 +300,175 @@ void main() {
       (await searchTool.execute({'query': '架构评审'}, ctx, cancel)).ok,
       isFalse,
     );
+  });
+
+  test('SQL 限额前先过滤授权会话、仅检索活跃分支且近期摘要只采信对当前分支有效的已采用摘要', () async {
+    // 1. 构造大量未授权临时会话命中同一关键词，确认不会挤占授权会话的搜索名额。
+    final tempFlood = await conversations.createConversation(
+      title: '临时洪泛会话',
+      assistantId: 'a1',
+      isTemporary: true,
+    );
+    String? tempParent;
+    for (var i = 0; i < 30; i++) {
+      tempParent = await seedMessage(
+        tempFlood.id,
+        '量子拓扑编译器 临时噪声消息 #$i',
+        parentId: tempParent,
+      );
+    }
+
+    // 2. 构造带分叉的授权会话：旧分支有「旧分支废弃关键词」，活跃分支有「量子拓扑编译器」。
+    final branchedConv = await conversations.createConversation(
+      title: '分支测试会话',
+      assistantId: 'a1',
+    );
+    final rootId = await seedMessage(branchedConv.id, '初始讨论节点');
+    final oldBranchLeaf = await seedMessage(
+      branchedConv.id,
+      '废弃旧协议：已被用户编辑替换掉的草稿',
+      parentId: rootId,
+    );
+    final activeBranchLeaf = await seedMessage(
+      branchedConv.id,
+      '量子拓扑编译器：当前活跃分支确定的最终方案',
+      parentId: rootId,
+    );
+    await conversations.setCurrentMessage(branchedConv.id, activeBranchLeaf);
+
+    // 写入两条无效摘要（未采用/旧分支）和检查回退到活跃分支消息预览，再验证有效已采用摘要生效。
+    final summaryRepo = AgentContextRepository(db);
+    await summaryRepo.save(
+      ContextSummary(
+        id: 'sum-old-branch',
+        conversationId: branchedConv.id,
+        runId: 'run-old',
+        branchEndId: oldBranchLeaf,
+        coveredMessageIds: [rootId, oldBranchLeaf],
+        fingerprint: 'fp-old',
+        sourceModel: 'm',
+        status: SummaryStatus.completed,
+        adoption: SummaryAdoption.applied,
+        text: '旧分支摘要：绝不应注入',
+        createdAt: DateTime(2026, 12, 18, 9),
+      ),
+    );
+    await summaryRepo.save(
+      ContextSummary(
+        id: 'sum-cancelled',
+        conversationId: branchedConv.id,
+        runId: 'run-cancel',
+        branchEndId: activeBranchLeaf,
+        coveredMessageIds: [rootId, activeBranchLeaf],
+        fingerprint: 'fp-cancel',
+        sourceModel: 'm',
+        status: SummaryStatus.cancelled,
+        adoption: SummaryAdoption.pending,
+        text: '已取消的半截摘要：绝不应注入',
+        createdAt: DateTime(2026, 12, 18, 10),
+      ),
+    );
+
+    final currentConv = await conversations.createConversation(
+      title: '当前查询会话',
+      assistantId: 'a1',
+    );
+    await seedMessage(currentConv.id, '查询');
+
+    final global = await personalization.load();
+    final effective = resolveEffectiveContextPolicy(
+      global: global,
+      legacyAssistantMemoryScope: MemoryScope.assistantAndGlobal,
+    );
+    final auth = MemoryToolAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: currentConv.id,
+      assistantId: 'a1',
+      scope: MemoryScope.assistantAndGlobal,
+      effectivePolicy: effective,
+    );
+    final searchTool = SearchHistoryTool(db: db, auth: auth);
+    final readTool = ReadConversationTool(
+      db: db,
+      conversations: conversations,
+      auth: auth,
+    );
+    final ctx = ToolContext(
+      conversationId: currentConv.id,
+      runId: 'r-branch',
+      toolCallId: 'tc-branch',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+
+    // 即使 limit=1 且临时会话有 30 条命中，仍必须命中授权会话。
+    final hitRes = await searchTool.execute(
+      {'query': '量子拓扑编译器', 'limit': 1},
+      ctx,
+      RunCancellation(),
+    );
+    expect(hitRes.ok, isTrue);
+    final hits = (jsonDecode(hitRes.content) as Map)['hits'] as List;
+    expect(hits, hasLength(1));
+    expect((hits.single as Map)['messageId'], activeBranchLeaf);
+
+    // 搜旧分支独有关键词不应返回无法回读的旧分支消息 ID。
+    final oldRes = await searchTool.execute(
+      {'query': '废弃旧协议'},
+      ctx,
+      RunCancellation(),
+    );
+    expect((jsonDecode(oldRes.content) as Map)['hits'], isEmpty);
+
+    // 返回的活跃分支 messageId 可直接通过 read_conversation 回读。
+    final readRes = await readTool.execute(
+      {'conversationId': branchedConv.id, 'messageId': activeBranchLeaf},
+      ctx,
+      RunCancellation(),
+    );
+    expect(readRes.ok, isTrue);
+
+    // 近期会话摘要忽略旧分支和已取消摘要，回退到活跃分支内容。
+    final digestsFallback = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: currentConv.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      query: '量子拓扑编译器',
+    );
+    expect(digestsFallback, hasLength(1));
+    expect(digestsFallback.single.summaryText, contains('当前活跃分支确定的最终方案'));
+    expect(digestsFallback.single.summaryText, isNot(contains('旧分支摘要')));
+    expect(digestsFallback.single.summaryText, isNot(contains('已取消的半截摘要')));
+
+    // 保存一条针对当前分支且 completed + applied 的有效摘要后，优先采信该摘要。
+    await summaryRepo.save(
+      ContextSummary(
+        id: 'sum-valid',
+        conversationId: branchedConv.id,
+        runId: 'run-valid',
+        branchEndId: activeBranchLeaf,
+        coveredMessageIds: [rootId, activeBranchLeaf],
+        fingerprint: 'fp-valid',
+        sourceModel: 'm',
+        status: SummaryStatus.completed,
+        adoption: SummaryAdoption.applied,
+        text: '有效已采用摘要：确认量子拓扑编译器设计',
+        createdAt: DateTime(2026, 12, 18, 11),
+      ),
+    );
+    final digestsValid = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: currentConv.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      query: '量子拓扑编译器',
+    );
+    expect(digestsValid.single.summaryText, contains('有效已采用摘要'));
   });
 }

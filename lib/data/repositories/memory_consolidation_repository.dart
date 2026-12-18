@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -20,6 +21,29 @@ class MemoryConsolidationRepository {
   MemoryConsolidationRepository(this.db);
 
   final AppDatabase db;
+  final Map<String, Future<void>> _jobDecisionLocks = {};
+
+  /// 按任务 ID 串行执行候选审批/拒绝等状态变更，避免同一任务多条候选并发覆盖彼此决定。
+  Future<T> runSerializedForJob<T>(String jobId, Future<T> Function() action) {
+    final previous = _jobDecisionLocks[jobId] ?? Future<void>.value();
+    final completer = Completer<void>();
+    final chained = previous.then((_) => completer.future);
+    _jobDecisionLocks[jobId] = chained;
+
+    Future<T> run() async {
+      try {
+        await previous;
+        return await action();
+      } finally {
+        if (!completer.isCompleted) completer.complete();
+        if (identical(_jobDecisionLocks[jobId], chained)) {
+          _jobDecisionLocks.remove(jobId);
+        }
+      }
+    }
+
+    return run();
+  }
 
   Future<MemoryConsolidationCheckpoint?> getCheckpoint(String conversationId) =>
       _guard(() async {
@@ -46,7 +70,10 @@ class MemoryConsolidationRepository {
             );
       });
 
-  /// 按幂等键入队：若相同幂等键已存在则直接返回既有任务，防止重复整理与重复扣费。
+  /// 按幂等键入队：
+  /// - 已在排队、运行、待审批、已完成或已拒绝的任务保持去重；
+  /// - 因预算上限或暂态故障进入 `failed` / `cancelled` 的任务允许重新入队，
+  ///   若旧尝试已产生用量/费用则归档旧行保留统计，再插入新排队任务。
   Future<({MemoryConsolidationJob job, bool inserted})> enqueueIfAbsent(
     MemoryConsolidationJob job,
   ) => _guard(
@@ -56,10 +83,115 @@ class MemoryConsolidationRepository {
                 ..where((t) => t.idempotencyKey.equals(job.idempotencyKey)))
               .getSingleOrNull();
       if (existing != null) {
-        return (job: _jobFromRow(existing), inserted: false);
+        final existingJob = _jobFromRow(existing);
+        final recoverable =
+            existingJob.status == ConsolidationJobStatus.failed ||
+            existingJob.status == ConsolidationJobStatus.cancelled;
+        if (!recoverable) {
+          return (job: existingJob, inserted: false);
+        }
+        final hasRecordedUsage =
+            existing.usageJson != null ||
+            (existing.estimatedCostUsd != null &&
+                existing.estimatedCostUsd! > 0);
+        if (!hasRecordedUsage) {
+          final requeued = MemoryConsolidationJob(
+            id: existingJob.id,
+            idempotencyKey: existingJob.idempotencyKey,
+            conversationId: job.conversationId,
+            assistantId: job.assistantId,
+            projectId: job.projectId,
+            scopeSnapshot: job.scopeSnapshot,
+            messageIds: job.messageIds,
+            sourceVersionHash: job.sourceVersionHash,
+            status: ConsolidationJobStatus.queued,
+            createdAt: job.createdAt,
+          );
+          await (db.update(db.memoryConsolidationJobs)
+                ..where((t) => t.id.equals(existingJob.id)))
+              .write(_jobCompanion(requeued));
+          return (job: requeued, inserted: true);
+        }
+        await (db.update(
+          db.memoryConsolidationJobs,
+        )..where((t) => t.id.equals(existingJob.id))).write(
+          MemoryConsolidationJobsCompanion(
+            idempotencyKey: Value(
+              '${existingJob.idempotencyKey}:attempt:${existingJob.id}',
+            ),
+          ),
+        );
       }
       await db.into(db.memoryConsolidationJobs).insert(_jobCompanion(job));
       return (job: job, inserted: true);
+    }),
+  );
+
+  /// 原子领取单条 `queued` 任务并转为 `running`；已被其他执行者领取或状态非 `queued` 时返回 null。
+  Future<MemoryConsolidationJob?> claimQueuedJob(
+    String id, {
+    DateTime? startedAt,
+  }) => _guard(
+    () => db.transaction(() async {
+      final now = startedAt ?? DateTime.now();
+      final updated =
+          await (db.update(db.memoryConsolidationJobs)..where(
+                (t) =>
+                    t.id.equals(id) &
+                    t.status.equals(ConsolidationJobStatus.queued.name),
+              ))
+              .write(
+                MemoryConsolidationJobsCompanion(
+                  status: Value(ConsolidationJobStatus.running.name),
+                  startedAt: Value(now),
+                  errorMessage: const Value(null),
+                  finishedAt: const Value(null),
+                ),
+              );
+      if (updated == 0) return null;
+      final row = await (db.select(
+        db.memoryConsolidationJobs,
+      )..where((t) => t.id.equals(id))).getSingleOrNull();
+      return row == null ? null : _jobFromRow(row);
+    }),
+  );
+
+  /// 在数据库事务中读取最新任务并更新单条候选的审批结果，避免覆盖同任务其他候选的最新决定。
+  Future<bool> recordCandidateOpDecision({
+    required String jobId,
+    required String opId,
+    required bool approved,
+    bool allowRejectedStatus = false,
+  }) => _guard(
+    () => db.transaction(() async {
+      final row = await (db.select(
+        db.memoryConsolidationJobs,
+      )..where((t) => t.id.equals(jobId))).getSingleOrNull();
+      if (row == null) return false;
+      final latest = _jobFromRow(row);
+      final idx = latest.candidateOps.indexWhere((o) => o.id == opId);
+      if (idx < 0 || latest.candidateOps[idx].approved != null) {
+        return false;
+      }
+      final nextOps = [...latest.candidateOps];
+      nextOps[idx] = nextOps[idx].copyWith(approved: approved);
+      final stillPending = nextOps.any((o) => o.approved == null);
+      final anyApproved = nextOps.any((o) => o.approved == true);
+      final nextStatus = stillPending
+          ? ConsolidationJobStatus.awaitingApproval
+          : (anyApproved || !allowRejectedStatus
+                ? ConsolidationJobStatus.completed
+                : ConsolidationJobStatus.rejected);
+      await (db.update(
+        db.memoryConsolidationJobs,
+      )..where((t) => t.id.equals(jobId))).write(
+        MemoryConsolidationJobsCompanion(
+          candidateOpsJson: Value(encodeCandidateOps(nextOps)),
+          status: Value(nextStatus.name),
+          finishedAt: Value(stillPending ? null : DateTime.now()),
+        ),
+      );
+      return true;
     }),
   );
 

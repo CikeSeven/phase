@@ -39,13 +39,19 @@ class DreamingScheduler {
 
   Timer? _idleTimer;
   String? _lastActiveConversationId;
+  bool _startupRecovered = false;
   bool _draining = false;
   bool _disposed = false;
 
   /// 应用启动时将上次中断残留的 `running` 任务恢复为 `queued`，并按当前策略决定是否继续消化。
+  ///
+  /// 仅在进程冷启动首次调用时重置遗留 `running` 任务，避免前后台恢复误重置进程内正在执行的任务。
   Future<void> recoverOnStartup() async {
     try {
-      await consolidation.recoverInterruptedJobs();
+      if (!_startupRecovered) {
+        _startupRecovered = true;
+        await consolidation.recoverInterruptedJobs();
+      }
       final global = await personalization.load();
       if (!global.personalizationEnabled ||
           !global.memoryEnabled ||
@@ -92,7 +98,18 @@ class DreamingScheduler {
   Future<void> onAppLifecycleChanged(AppLifecycleState state) async {
     if (_disposed) return;
     if (state == AppLifecycleState.resumed) {
-      await recoverOnStartup();
+      if (!_startupRecovered) {
+        await recoverOnStartup();
+        return;
+      }
+      final global = await personalization.load();
+      if (!global.personalizationEnabled ||
+          !global.memoryEnabled ||
+          !global.dreaming.enabled) {
+        await consolidation.cancelPendingJobs(reason: '自动记忆整理已关闭');
+        return;
+      }
+      unawaited(_drainSafe());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       final convId = _lastActiveConversationId;

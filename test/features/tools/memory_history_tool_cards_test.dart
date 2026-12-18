@@ -176,4 +176,100 @@ void main() {
       },
     );
   }
+
+  testWidgets('删除与替换确认卡展示实际目标、非法参数类型失败不抛 TypeError、分页回读单页正常渲染', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 1200);
+    addTearDown(tester.view.reset);
+
+    final edgeCases = <ToolCallRecord>[
+      record(
+        toolName: 'delete_memory',
+        args: {'id': 'mem-target-del', 'suppress': true},
+        status: ToolCallStatus.awaitingConfirmation,
+      ),
+      record(
+        toolName: 'write_memory',
+        args: {
+          'mode': 'replace',
+          'targetId': 'mem-target-rep',
+          'expectedRevision': 2,
+          'scope': 'global',
+          'content': '替换后的新记忆正文',
+        },
+        status: ToolCallStatus.awaitingConfirmation,
+      ),
+      // 模拟模型传入错误类型参数（scope 为数字、content 为数组）导致校验失败的记录。
+      record(
+        toolName: 'write_memory',
+        args: {
+          'scope': 123,
+          'content': ['invalid'],
+        },
+        status: ToolCallStatus.failed,
+        errorMessage: '记忆内容或范围无效',
+      ),
+      // 模拟跨会话按记录分页回读（第一页 complete: false）。
+      record(
+        toolName: 'read_conversation',
+        args: {'conversationId': 'conv-paged', 'maxBytes': 1024},
+        output: jsonEncode({
+          'sourceId': 'conversation:conv-paged',
+          'historicalData': true,
+          'conversationId': 'conv-paged',
+          'conversationTitle': '超长架构讨论',
+          'totalMessages': 12,
+          'messages': [
+            {
+              'messageId': 'm-1',
+              'role': 'user',
+              'createdAt': '2026-06-01T10:00:00.000Z',
+              'text': '第一页可独立解析的消息正文',
+              'truncated': true,
+            },
+          ],
+          'complete': false,
+          'nextCursor': 'abc',
+        }),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final item in edgeCases) ...[
+                  ToolCard(key: ValueKey(item.id), record: item),
+                  const SizedBox(height: 10),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final item in edgeCases) {
+      if (!ToolCard.isElevatedStatus(item.status)) {
+        final finder = find.byKey(ValueKey(item.id));
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+    }
+
+    expect(find.textContaining('mem-target-del'), findsWidgets);
+    expect(find.textContaining('mem-target-rep'), findsWidgets);
+    expect(find.textContaining('记忆内容或范围无效'), findsOneWidget);
+    expect(find.textContaining('第一页可独立解析的消息正文'), findsOneWidget);
+    expect(find.textContaining('仍有后续分页'), findsOneWidget);
+    expect(find.textContaining('0 条消息'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -201,5 +201,36 @@ void main() {
     final secondImport = await repo.importMemoriesJson(exported);
     expect(secondImport.importedCount, 0);
     expect(secondImport.skippedCount, 1);
+
+    // 导出包含遗忘抑制的完整备份并在全新库中导入，验证遗忘抑制往返恢复且自动去重。
+    final exportedWithSuppression = await repo.exportMemoriesJson();
+    final freshDir = Directory.systemTemp.createTempSync('phase_mem_import');
+    addTearDown(() => freshDir.deleteSync(recursive: true));
+    final freshDb = openAppDatabase(
+      path: p.join(freshDir.path, 'fresh.sqlite'),
+      hexKey: '0123456789abcdef' * 4,
+      background: false,
+    );
+    addTearDown(freshDb.close);
+    final freshRepo = MemoryRepository(freshDb);
+
+    final restore1 = await freshRepo.importMemoriesJson(
+      exportedWithSuppression,
+    );
+    expect(restore1.importedCount, 1);
+    expect(restore1.importedSuppressionsCount, 1);
+    expect(
+      await freshRepo.findMatchingSuppression(
+        content: '主力技术栈为 Dart + Flutter 与 Rust 原生核心',
+        scopeType: MemoryScopeType.global,
+      ),
+      isNotNull,
+    );
+    final restore2 = await freshRepo.importMemoriesJson(
+      exportedWithSuppression,
+    );
+    expect(restore2.importedCount, 0);
+    expect(restore2.importedSuppressionsCount, 0);
+    expect(restore2.skippedSuppressionsCount, 1);
   });
 }

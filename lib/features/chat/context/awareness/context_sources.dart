@@ -393,11 +393,8 @@ class HostEnvironmentSource implements ContextSource {
   @override
   Future<List<ContextCandidate>> gather(ContextGatherRequest request) async {
     final query = request.queryText.trim();
-    final hasProfileLocale =
-        request.globalSettings.profile.timezone.trim().isNotEmpty ||
-        request.globalSettings.profile.location.trim().isNotEmpty;
     final hasCue = query.isNotEmpty && _timeOrEnvCue.hasMatch(query);
-    if (!hasCue && !hasProfileLocale) {
+    if (!hasCue) {
       return const [];
     }
 
@@ -406,9 +403,10 @@ class HostEnvironmentSource implements ContextSource {
     final sign = offset.isNegative ? '-' : '+';
     final hh = offset.inHours.abs().toString().padLeft(2, '0');
     final mm = (offset.inMinutes.abs() % 60).toString().padLeft(2, '0');
-    final tz = request.globalSettings.profile.timezone.trim().isNotEmpty
+    final deviceTz = '${local.timeZoneName} (UTC$sign$hh:$mm)';
+    final profileTimezone = request.policy.userProfileEnabled
         ? request.globalSettings.profile.timezone.trim()
-        : '${local.timeZoneName} (UTC$sign$hh:$mm)';
+        : '';
     final weekdays = const ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
     final weekday = weekdays[(local.weekday - 1).clamp(0, 6)];
     final datePart =
@@ -419,15 +417,17 @@ class HostEnvironmentSource implements ContextSource {
         : datePart;
 
     final parts = <String>[
-      '当前日期：$timeSummary（$tz）',
-      if (hasCue) '运行平台：${Platform.operatingSystem}',
+      '当前设备日期：$timeSummary（$deviceTz）',
+      if (profileTimezone.isNotEmpty && profileTimezone != deviceTz)
+        '用户常用时区：$profileTimezone',
+      '运行平台：${Platform.operatingSystem}',
       if (request.workspace != null && request.projectId != null)
         '当前工作区：${request.workspace!.name}',
     ];
     final text = parts.join('；');
     final versionTag = needsClock
-        ? 'env:${local.year}${local.month}${local.day}${local.hour}${local.minute}'
-        : 'env:${local.year}${local.month}${local.day}:$tz';
+        ? 'env:${local.year}${local.month}${local.day}${local.hour}${local.minute}:$deviceTz:$profileTimezone'
+        : 'env:${local.year}${local.month}${local.day}:$deviceTz:$profileTimezone';
     return [
       ContextCandidate(
         id: 'env:host',
@@ -435,12 +435,12 @@ class HostEnvironmentSource implements ContextSource {
         bucket: ContextBudgetBucket.projectAndEnvironment,
         title: '日期与宿主环境',
         content: text,
-        relevance: hasCue ? 0.68 : 0.36,
+        relevance: 0.68,
         version: versionTag,
-        selectionReason: hasCue ? '本轮提问涉及时间或环境' : '用户已配置所在地区或时区',
+        selectionReason: '本轮提问涉及时间或环境',
         estimatedTokens: ContextBudget.estimateText(text),
-        priority: hasCue ? 55 : 25,
-        isSensitive: false,
+        priority: 55,
+        isSensitive: profileTimezone.isNotEmpty,
       ),
     ];
   }

@@ -765,34 +765,13 @@ class ChatToolRuntimeFactory {
         return ToolPolicy.deny;
       }
       if (tool is MemoryTool) {
-        final live = await tool.currentPolicy();
-        if (live == ToolPolicy.deny) return ToolPolicy.deny;
-        if (tool.write &&
-            live == ToolPolicy.ask &&
-            tool.effectivePolicy?.memoryWriteApproval == ToolPolicy.allow) {
-          return ToolPolicy.ask;
-        }
-        return ToolPolicy.allow;
+        return tool.currentPolicy();
       }
       if (tool is UpdateMemoryTool) {
-        final live = await tool.currentPolicy();
-        if (live == ToolPolicy.deny) return ToolPolicy.deny;
-        if (live == ToolPolicy.ask &&
-            tool.auth.effectivePolicy?.memoryWriteApproval ==
-                ToolPolicy.allow) {
-          return ToolPolicy.ask;
-        }
-        return ToolPolicy.allow;
+        return tool.currentPolicy();
       }
       if (tool is DeleteMemoryTool) {
-        final live = await tool.currentPolicy();
-        if (live == ToolPolicy.deny) return ToolPolicy.deny;
-        if (live == ToolPolicy.ask &&
-            tool.auth.effectivePolicy?.memoryWriteApproval ==
-                ToolPolicy.allow) {
-          return ToolPolicy.ask;
-        }
-        return ToolPolicy.allow;
+        return tool.currentPolicy();
       }
       if (tool is SearchHistoryTool &&
           await tool.currentPolicy() == ToolPolicy.deny) {
