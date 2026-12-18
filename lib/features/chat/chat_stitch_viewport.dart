@@ -100,6 +100,7 @@ class ChatStitchViewport extends SingleChildRenderObjectWidget {
     required this.maxLines,
     required this.resolveRenderEditable,
     required this.onNeedsTick,
+    this.onMaxLinesReachedChanged,
     required super.child,
     super.key,
   });
@@ -117,6 +118,7 @@ class ChatStitchViewport extends SingleChildRenderObjectWidget {
   final int maxLines;
   final RenderEditable? Function() resolveRenderEditable;
   final VoidCallback onNeedsTick;
+  final ValueChanged<bool>? onMaxLinesReachedChanged;
 
   @override
   RenderObject createRenderObject(BuildContext context) {
@@ -134,6 +136,7 @@ class ChatStitchViewport extends SingleChildRenderObjectWidget {
       maxLines: maxLines,
       resolveRenderEditable: resolveRenderEditable,
       onNeedsTick: onNeedsTick,
+      onMaxLinesReachedChanged: onMaxLinesReachedChanged,
     );
   }
 
@@ -155,7 +158,8 @@ class ChatStitchViewport extends SingleChildRenderObjectWidget {
       ..reducedMotion = reducedMotion
       ..maxLines = maxLines
       ..resolveRenderEditable = resolveRenderEditable
-      ..onNeedsTick = onNeedsTick;
+      ..onNeedsTick = onNeedsTick
+      ..onMaxLinesReachedChanged = onMaxLinesReachedChanged;
   }
 }
 
@@ -174,6 +178,7 @@ class RenderChatStitchViewport extends RenderProxyBox {
     required this._maxLines,
     required this._resolveRenderEditable,
     required this._onNeedsTick,
+    this._onMaxLinesReachedChanged,
   });
 
   ChatInputMotionEngine _engine;
@@ -189,10 +194,14 @@ class RenderChatStitchViewport extends RenderProxyBox {
   int _maxLines;
   RenderEditable? Function() _resolveRenderEditable;
   VoidCallback _onNeedsTick;
+  ValueChanged<bool>? _onMaxLinesReachedChanged;
 
   final LayerHandle<ClipRectLayer> _clipLayer = LayerHandle<ClipRectLayer>();
   double _ghostExtraHeight = 0;
   bool _ghostLayoutScheduled = false;
+  bool? _reportedMaxLinesReached;
+  bool? _pendingMaxLinesReached;
+  bool _maxLinesReportScheduled = false;
 
   set engine(ChatInputMotionEngine value) {
     if (identical(_engine, value)) return;
@@ -272,6 +281,15 @@ class RenderChatStitchViewport extends RenderProxyBox {
     _onNeedsTick = value;
   }
 
+  set onMaxLinesReachedChanged(ValueChanged<bool>? value) {
+    final wasNull = _onMaxLinesReachedChanged == null;
+    _onMaxLinesReachedChanged = value;
+    if (wasNull && value != null) {
+      _reportedMaxLinesReached = null;
+      markNeedsLayout();
+    }
+  }
+
   @override
   void dispose() {
     _clipLayer.layer = null;
@@ -320,6 +338,39 @@ class RenderChatStitchViewport extends RenderProxyBox {
       child.size.width,
       constraints.constrainHeight(math.max(0.0, animatedHeight)),
     );
+    _scheduleMaxLinesReport(_computeReachedMaxLines(baseHeight, editable));
+  }
+
+  bool _computeReachedMaxLines(double baseHeight, RenderEditable? editable) {
+    if (_maxLines <= 0 || _engine.value.text.isEmpty) return false;
+    if (editable == null || !editable.attached) return false;
+    final lineHeight = editable.preferredLineHeight;
+    if (lineHeight <= 0) return false;
+    final contentHeight = baseHeight - _contentPadding.vertical;
+    final reachedLineLimit = contentHeight >= lineHeight * (_maxLines - 0.5);
+    final offset = editable.offset;
+    final hasScrollOverflow =
+        offset is ScrollPosition &&
+        offset.hasContentDimensions &&
+        offset.maxScrollExtent > 0.5;
+    return reachedLineLimit || hasScrollOverflow;
+  }
+
+  void _scheduleMaxLinesReport(bool reached) {
+    if (_onMaxLinesReachedChanged == null) return;
+    _pendingMaxLinesReached = reached;
+    if (reached == _reportedMaxLinesReached || _maxLinesReportScheduled) {
+      return;
+    }
+    _maxLinesReportScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _maxLinesReportScheduled = false;
+      if (!attached) return;
+      final next = _pendingMaxLinesReached;
+      if (next == null || next == _reportedMaxLinesReached) return;
+      _reportedMaxLinesReached = next;
+      _onMaxLinesReachedChanged?.call(next);
+    });
   }
 
   @override

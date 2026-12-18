@@ -95,6 +95,7 @@ class ChatAnimatedTextField extends StatefulWidget {
     this.maxLines = 5,
     this.textInputAction = TextInputAction.newline,
     this.animateText = true,
+    this.onMaxLinesReachedChanged,
   });
 
   final Key fieldKey;
@@ -110,6 +111,9 @@ class ChatAnimatedTextField extends StatefulWidget {
 
   /// 是否开启输入框文字输入与删除动效；关闭时退回原生输入呈现且不启动动效 Ticker。
   final bool animateText;
+
+  /// 当输入内容达到或低于最大展示行数（含自动折行与极矮视口滚动溢出）时回调。
+  final ValueChanged<bool>? onMaxLinesReachedChanged;
 
   @override
   State<ChatAnimatedTextField> createState() => ChatAnimatedTextFieldState();
@@ -449,6 +453,7 @@ class ChatAnimatedTextFieldState extends State<ChatAnimatedTextField>
       maxLines: widget.maxLines,
       resolveRenderEditable: _resolveRenderEditable,
       onNeedsTick: _scheduleEnsureTicking,
+      onMaxLinesReachedChanged: widget.onMaxLinesReachedChanged,
       child: field,
     );
 

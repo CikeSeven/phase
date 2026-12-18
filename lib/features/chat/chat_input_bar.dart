@@ -34,6 +34,9 @@ import 'background_tasks_chip.dart';
 import 'chat_animated_text_field.dart';
 import 'chat_controller.dart';
 import 'chat_editing_banner.dart';
+import 'chat_expand_composer_button.dart';
+import 'chat_fullscreen_composer_route.dart';
+import 'chat_fullscreen_composer_sheet.dart';
 import 'chat_input_motion_engine.dart';
 import 'chat_input_surface.dart';
 import 'chat_queue_drawer.dart';
@@ -55,12 +58,16 @@ class ChatInputBar extends ConsumerStatefulWidget {
   const ChatInputBar({
     this.editingTargetListenable,
     this.onCancelEditing,
+    this.expandController,
     super.key,
   });
 
   /// 当前编辑重发目标监听源；非空时在输入栏上方伸出单行引用栏并回填旧消息。
   final ValueListenable<ChatEditingTarget?>? editingTargetListenable;
   final VoidCallback? onCancelEditing;
+
+  /// 可选的全屏展开状态控制器；连接外部左上角展开按钮与输入栏全屏切换。
+  final ChatComposerExpandController? expandController;
 
   @override
   ConsumerState<ChatInputBar> createState() => _ChatInputBarState();
@@ -80,12 +87,16 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   final _controller = ChatAnimatedInputController();
   final _focusNode = FocusNode();
   final _focused = ValueNotifier<bool>(false);
+  final _acceptingNotifier = ValueNotifier<bool>(false);
   final _contextUsageKey = GlobalKey();
+  final _inputSurfaceKey = GlobalKey();
   late final AnimationController _panelController;
   late final CurvedAnimation _panelAnimation;
   double _lastKeyboardInset = 0;
   bool _panelOpen = false;
   bool _canSend = false;
+  bool _maxLinesReached = false;
+  bool _fullscreenExpanded = false;
   // 处于「点击发送 → 用户消息落库（onAccepted）」受理期的提交计数。
   // 用计数与单次幂等释放隔离各次发送，避免多会话并发时旧运行结束的 finally
   // 误清正在受理中的新提交状态。
@@ -120,6 +131,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       reverseCurve: AppMotion.criticalReverseCurve,
     );
     widget.editingTargetListenable?.addListener(_onEditingTargetChanged);
+    widget.expandController?.attach(_openFullscreenComposer);
     final initialTarget = widget.editingTargetListenable?.value;
     if (initialTarget != null) {
       _applyEditingTarget(initialTarget, requestFocus: false);
@@ -141,6 +153,13 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       );
       widget.editingTargetListenable?.addListener(_onEditingTargetChanged);
       _onEditingTargetChanged();
+    }
+    if (oldWidget.expandController != widget.expandController) {
+      oldWidget.expandController?.detach(_openFullscreenComposer);
+      widget.expandController
+        ?..attach(_openFullscreenComposer)
+        ..setMaxLinesReached(_maxLinesReached)
+        ..setExpanded(_fullscreenExpanded);
     }
   }
 
@@ -297,6 +316,88 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     if (_panelOpen) _setPanelOpen(false);
   }
 
+  void _onMaxLinesReachedChanged(bool reached) {
+    if (_maxLinesReached == reached) return;
+    _maxLinesReached = reached;
+    widget.expandController?.setMaxLinesReached(reached);
+  }
+
+  Rect? _resolveInputSurfaceRect() {
+    final renderObject = _inputSurfaceKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox ||
+        !renderObject.attached ||
+        !renderObject.hasSize) {
+      return null;
+    }
+    final origin = renderObject.localToGlobal(Offset.zero);
+    if (!origin.dx.isFinite || !origin.dy.isFinite) return null;
+    return origin & renderObject.size;
+  }
+
+  void _openFullscreenComposer() {
+    if (!mounted || _fullscreenExpanded) return;
+    if (_panelOpen) _setPanelOpen(false);
+    final initialFocus = _focusNode.hasFocus;
+    final screenSize = MediaQuery.sizeOf(context);
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final fallbackRect =
+        _resolveInputSurfaceRect() ??
+        Rect.fromLTWH(
+          AppSpacing.m,
+          math.max(0.0, screenSize.height - keyboardInset - 200),
+          math.max(44.0, screenSize.width - AppSpacing.m * 2),
+          180,
+        );
+    var fullscreenFocused = initialFocus;
+    var submittedFromFullscreen = false;
+
+    setState(() => _fullscreenExpanded = true);
+    widget.expandController?.setExpanded(true);
+
+    unawaited(
+      showChatFullscreenComposer(
+        context: context,
+        resolveAnchorRect: _resolveInputSurfaceRect,
+        fallbackAnchorRect: fallbackRect,
+        onPopStarted: () {
+          if (!mounted) return;
+          if (!submittedFromFullscreen && fullscreenFocused) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _focusNode.requestFocus();
+            });
+          } else if (submittedFromFullscreen) {
+            FocusManager.instance.primaryFocus?.unfocus();
+          }
+        },
+        onTransitionFinished: () {
+          if (!mounted) return;
+          setState(() => _fullscreenExpanded = false);
+          widget.expandController?.setExpanded(false);
+        },
+        builder: (routeContext, morphProgress) => ChatFullscreenComposerSheet(
+          controller: _controller,
+          morphProgress: morphProgress,
+          editingTargetListenable: widget.editingTargetListenable,
+          attachmentCount: _attachments.length,
+          acceptingListenable: _acceptingNotifier,
+          initialFocus: initialFocus,
+          onCollapse: () => Navigator.of(routeContext).pop(),
+          onSubmitIdle: () {
+            submittedFromFullscreen = true;
+            unawaited(_send());
+          },
+          onSubmitGenerating: (action) {
+            submittedFromFullscreen = true;
+            unawaited(_submitWhileGenerating(action));
+          },
+          onFocusChanged: (hasFocus) {
+            fullscreenFocused = hasFocus;
+          },
+        ),
+      ),
+    );
+  }
+
   void _onDraftChanged() {
     if (!_suppressDraftSync && _appliedEditRevision == null) {
       _draftController.updateDraft(_draftScopeKey, _controller.text);
@@ -327,10 +428,12 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   void dispose() {
     unawaited(_draftController.flush(_draftScopeKey));
     WidgetsBinding.instance.removeObserver(this);
+    widget.expandController?.detach(_openFullscreenComposer);
     widget.editingTargetListenable?.removeListener(_onEditingTargetChanged);
     _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();
     _focused.dispose();
+    _acceptingNotifier.dispose();
     _controller.dispose();
     _panelAnimation.dispose();
     _panelController.dispose();
@@ -430,7 +533,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       minLines: 1,
       maxLines: 5,
       textInputAction: TextInputAction.newline,
-      animateText: inputTextAnimationEnabled,
+      animateText: inputTextAnimationEnabled && !_fullscreenExpanded,
+      onMaxLinesReachedChanged: _onMaxLinesReachedChanged,
       style: TextStyle(fontSize: 16, height: 24 / 16, color: qy.ink),
       hintText: isGenerating
           ? generatingSendMode.generatingHintText
@@ -713,12 +817,24 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     );
 
     final editingListenable = widget.editingTargetListenable;
-    final inputSurface = RepaintBoundary(
-      child: ValueListenableBuilder<bool>(
-        valueListenable: _focused,
-        child: composerBody,
-        builder: (context, isFocused, child) =>
-            ChatInputSurface(focused: isFocused, child: child!),
+    final inputSurface = KeyedSubtree(
+      key: _inputSurfaceKey,
+      child: IgnorePointer(
+        ignoring: _fullscreenExpanded,
+        child: ExcludeSemantics(
+          excluding: _fullscreenExpanded,
+          child: Opacity(
+            opacity: _fullscreenExpanded ? 0 : 1,
+            child: RepaintBoundary(
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _focused,
+                child: composerBody,
+                builder: (context, isFocused, child) =>
+                    ChatInputSurface(focused: isFocused, child: child!),
+              ),
+            ),
+          ),
+        ),
       ),
     );
 
@@ -957,10 +1073,14 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       if (acceptReleased) return;
       acceptReleased = true;
       if (_acceptingCount > 0) _acceptingCount--;
+      _acceptingNotifier.value = _accepting;
       if (notify && mounted) setState(() {});
     }
 
-    setState(() => _acceptingCount++);
+    setState(() {
+      _acceptingCount++;
+      _acceptingNotifier.value = true;
+    });
     try {
       final selection = await ref.read(modelSelectionProvider.future);
       if (!mounted) return;

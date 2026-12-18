@@ -57,6 +57,7 @@ import 'chat_controller.dart';
 import 'chat_drawer_push_back.dart';
 import 'chat_editing_banner.dart';
 import 'chat_empty_state.dart';
+import 'chat_expand_composer_button.dart';
 import 'chat_horizontal_drag_priority.dart';
 import 'chat_input_bar.dart';
 import 'ui_perception_send_helper.dart';
@@ -121,6 +122,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _selectionController = ChatSelectionController();
   final _composerExtent = ValueNotifier<double>(0);
+  final _composerExpandController = ChatComposerExpandController();
   final _runBannerExtent = ValueNotifier<double>(0);
   final _editingTarget = ValueNotifier<ChatEditingTarget?>(null);
   final _drawerOpen = ValueNotifier<bool>(false);
@@ -211,6 +213,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _selectionController.removeListener(_onSelectionChanged);
     _selectionController.dispose();
     _composerExtent.dispose();
+    _composerExpandController.dispose();
     _runBannerExtent.dispose();
     _editingTarget.dispose();
     _drawerOpen.dispose();
@@ -767,7 +770,17 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 child: ChatInputBar(
                                   editingTargetListenable: _editingTarget,
                                   onCancelEditing: _cancelEditUserMessage,
+                                  expandController: _composerExpandController,
                                 ),
+                              );
+                              final composerVisible =
+                                  project == null ||
+                                  (!project.isLoading &&
+                                      !project.hasError &&
+                                      project.value != null);
+                              final contentHorizontalInset = math.max(
+                                0.0,
+                                (constraints.maxWidth - _contentMaxWidth) / 2,
                               );
                               return MediaQuery.removePadding(
                                 context: context,
@@ -881,16 +894,40 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                         ),
                                       ),
                                     ),
+                                    PositionedDirectional(
+                                      start:
+                                          contentHorizontalInset + AppSpacing.l,
+                                      bottom: 0,
+                                      child: ValueListenableBuilder<double>(
+                                        valueListenable: _composerExtent,
+                                        child: ValueListenableBuilder<bool>(
+                                          valueListenable:
+                                              _composerExpandController
+                                                  .canExpandListenable,
+                                          builder: (_, canExpand, _) =>
+                                              ChatExpandComposerButton(
+                                                visible:
+                                                    composerVisible &&
+                                                    canExpand,
+                                                onPressed:
+                                                    _composerExpandController
+                                                        .requestExpand,
+                                              ),
+                                        ),
+                                        builder: (_, bottom, child) => Padding(
+                                          padding: EdgeInsets.only(
+                                            bottom: AppSpacing.m + bottom,
+                                          ),
+                                          child: child,
+                                        ),
+                                      ),
+                                    ),
                                     Positioned(
                                       left: 0,
                                       right: 0,
                                       bottom: 0,
                                       child: Visibility(
-                                        visible:
-                                            project == null ||
-                                            (!project.isLoading &&
-                                                !project.hasError &&
-                                                project.value != null),
+                                        visible: composerVisible,
                                         maintainState: true,
                                         child: Center(
                                           child: ValueListenableBuilder<double>(
