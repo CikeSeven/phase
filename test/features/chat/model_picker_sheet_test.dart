@@ -944,7 +944,7 @@ void main() {
       );
       expect(modeSegment, findsOneWidget);
       expect(find.text('对话模式'), findsNothing);
-      expect(find.text(ConversationMode.chat.description), findsNothing);
+      expect(find.text(ConversationMode.agent.description), findsNothing);
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('model-picker-footer')),
@@ -956,23 +956,23 @@ void main() {
         tester
             .widget<QiaoyueSegmentedControl<ConversationMode>>(modeSegment)
             .value,
-        ConversationMode.chat,
+        ConversationMode.agent,
       );
 
-      final agentOption = find.descendant(
+      final chatOption = find.descendant(
         of: modeSegment,
-        matching: find.text('Agent'),
+        matching: find.text('Chat'),
       );
-      await _tapVisible(tester, agentOption);
+      await _tapVisible(tester, chatOption);
       expect(
         host.container.read(conversationModeProvider).value,
-        ConversationMode.agent,
+        ConversationMode.chat,
       );
       expect(
         tester
             .widget<QiaoyueSegmentedControl<ConversationMode>>(modeSegment)
             .value,
-        ConversationMode.agent,
+        ConversationMode.chat,
       );
       expect(tester.takeException(), isNull);
     });
@@ -995,14 +995,14 @@ void main() {
     );
     await _tapVisible(
       tester,
-      find.descendant(of: modeSegment, matching: find.text('Agent')),
+      find.descendant(of: modeSegment, matching: find.text('Chat')),
     );
-    expect(find.text('已切换为 Agent，下次回复生效'), findsOneWidget);
+    expect(find.text('已切换为 Chat，下次回复生效'), findsOneWidget);
 
     shouldFail = true;
     await _tapVisible(
       tester,
-      find.descendant(of: modeSegment, matching: find.text('Agent')),
+      find.descendant(of: modeSegment, matching: find.text('Chat')),
     );
     expect(find.text('切换对话模式失败'), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -2730,6 +2730,7 @@ void main() {
               assistantId: h.mainAssistant.id,
               projectId: project.id,
               minScore: 0.15,
+              vectorTimeout: const Duration(seconds: 5),
               now: _fixedNow,
             );
           }

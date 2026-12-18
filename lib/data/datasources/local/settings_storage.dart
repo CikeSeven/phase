@@ -291,10 +291,10 @@ class SettingsStorage {
 
   static const _defaultConversationModeKey = 'default_conversation_mode_v1';
 
-  /// 普通新会话的默认对话模式；未设置时默认 Chat（项目会话独立默认 Agent）。
+  /// 普通新会话的默认对话模式；未设置时默认 Agent（项目会话独立默认 Agent）。
   ConversationMode readDefaultConversationMode() => conversationModeFromName(
     _prefs.getString(_defaultConversationModeKey),
-    fallback: ConversationMode.chat,
+    fallback: ConversationMode.agent,
   );
 
   Future<void> writeDefaultConversationMode(ConversationMode mode) async {

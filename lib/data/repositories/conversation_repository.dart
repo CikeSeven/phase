@@ -203,7 +203,7 @@ class ConversationRepository {
   Future<Conversation> createConversation({
     String title = '新会话',
     PermissionSelection permissions = const PermissionSelection(),
-    ConversationMode conversationMode = ConversationMode.chat,
+    ConversationMode conversationMode = ConversationMode.agent,
     String? assistantId,
     ModelSelection? modelSelectionOverride,
     bool isTemporary = false,
@@ -234,9 +234,7 @@ class ConversationRepository {
       final workspace = projectId == null
           ? await workspaces.create('会话工作区', id: sessionId)
           : await _projectWorkspace(projectId);
-      final resolvedMode =
-          conversationMode ??
-          (projectId != null ? ConversationMode.agent : ConversationMode.chat);
+      final resolvedMode = conversationMode ?? ConversationMode.agent;
       final conversation = Conversation(
         id: sessionId,
         title: title,

@@ -26,7 +26,7 @@ class Conversation {
     this.digestSourceVersion = 0,
     this.sessionContextPolicy,
     this.permissions = const PermissionSelection(),
-    this.conversationMode = ConversationMode.chat,
+    this.conversationMode = ConversationMode.agent,
   });
 
   final String id;
