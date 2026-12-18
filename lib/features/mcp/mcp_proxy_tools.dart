@@ -139,7 +139,7 @@ class McpSearchTool extends Tool {
     final includeSchema = arguments['includeSchema'] == true;
     final propertyPath = _optionalTrimmedString(arguments, 'propertyPath');
 
-    final sortedEntries = [...runtime.activeEntries]
+    final sortedEntries = [...await runtime.authorizedActiveEntries()]
       ..sort((a, b) => a.profile.id.compareTo(b.profile.id));
     final serverSummaries = <Map<String, dynamic>>[
       for (final entry in sortedEntries)

@@ -406,10 +406,23 @@ void main() {
     final h = await ToolLoopHarness.create();
     final run = await _seedRun(h);
     final entry = _sampleMcpEntry();
+    final mcpRepo = await h.container.read(mcpServerRepositoryProvider.future);
+    await mcpRepo.save(entry.profile);
+    final assistantRepo = await h.container.read(
+      assistantRepositoryProvider.future,
+    );
+    if (run.assistantId != null) {
+      final assistant = await assistantRepo.getById(run.assistantId!);
+      if (assistant != null) {
+        await assistantRepo.save(
+          assistant.copyWith(mcpServerIds: {entry.profile.id}),
+        );
+      }
+    }
     final runtime = McpRunRuntime(
       run: run,
-      repository: await h.container.read(mcpServerRepositoryProvider.future),
-      assistants: await h.container.read(assistantRepositoryProvider.future),
+      repository: mcpRepo,
+      assistants: assistantRepo,
       connections: h.container.read(mcpConnectionsProvider),
       initialEntries: [entry],
     );

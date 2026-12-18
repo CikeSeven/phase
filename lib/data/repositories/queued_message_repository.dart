@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/error/failure.dart';
+import '../../core/utils/id.dart';
 import '../../core/utils/logger.dart';
 import '../../features/chat/chat_message_queue.dart';
 import '../datasources/local/app_database.dart';
@@ -245,6 +246,35 @@ class QueuedMessageRepository {
           throw const OperationFailure('当前分支与待发送消息所属分支不一致，已暂停发送');
         }
         final now = DateTime.now();
+        // 若 parentId 下已存在兄弟消息（如重生成回退后先消费了引导消息），分配独立兄弟分支并写入血缘表，
+        // 保持与 ConversationRepository._resolveAndPersistBranchTx 相同的持久分支不变量。
+        final existingSiblingQuery = _db.select(_db.messages)
+          ..where((t) {
+            final sameConv = t.conversationId.equals(queued.conversationId);
+            final sameParent = parentId == null
+                ? t.parentId.isNull()
+                : t.parentId.equals(parentId);
+            return sameConv & sameParent;
+          })
+          ..limit(1);
+        final hasSibling = (await existingSiblingQuery.get()).isNotEmpty;
+        if (hasSibling) {
+          final parentBranchId = resolvedBranchId;
+          final newBranchId = generateId();
+          await _db
+              .into(_db.conversationBranches)
+              .insert(
+                ConversationBranchesCompanion.insert(
+                  id: newBranchId,
+                  conversationId: queued.conversationId,
+                  parentBranchId: Value(parentBranchId),
+                  forkAfterMessageId: Value(parentId),
+                  rootMessageId: Value(queued.id),
+                  createdAt: now,
+                ),
+              );
+          resolvedBranchId = newBranchId;
+        }
         final message = ChatMessage(
           id: queued.id,
           conversationId: queued.conversationId,

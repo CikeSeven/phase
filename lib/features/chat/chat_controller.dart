@@ -1016,6 +1016,7 @@ class ChatController extends _$ChatController {
       selection: selection,
       assistant: assistant,
       mode: permissions.mode,
+      conversationMode: conversationMode,
       panelCancellation: panelCancellation,
       onPanelAccepted: onPanelAccepted,
     );
@@ -1458,6 +1459,7 @@ class ChatController extends _$ChatController {
     required ChatModelSelection selection,
     required Assistant? assistant,
     required PermissionMode mode,
+    ConversationMode? conversationMode,
     RunCancellation? panelCancellation,
     void Function()? onPanelAccepted,
     Future<bool> Function(AgentRun run)? beforeDrive,
@@ -1470,6 +1472,7 @@ class ChatController extends _$ChatController {
       selection: selection,
       assistant: assistant,
       mode: mode,
+      conversationMode: conversationMode,
       operation: operation,
       checkCurrent: () {
         if (!ref.mounted || operation.isCancelled) {
@@ -1649,7 +1652,11 @@ class ChatController extends _$ChatController {
     final reconciledUserIds = <String>{};
     for (var i = thread.branch.length - 1; i >= 0; i--) {
       final msg = thread.branch[i];
-      if (msg.role != ChatRole.assistant || msg.runId != run.id) continue;
+      if (msg.role != ChatRole.assistant ||
+          msg.runId != run.id ||
+          msg.status != MessageStatus.completed) {
+        continue;
+      }
       final readyDrafts = [
         for (final part in msg.parts)
           if (part is WritingBlockPart &&
@@ -1839,14 +1846,42 @@ class ChatController extends _$ChatController {
     }
   }
 
-  /// 将消息加入指定会话的待发送队列；若此时会话刚好空闲且未暂停，立即出队发送。
-  QueuedChatMessage? enqueueMessage({
+  /// 串行持久化单条刚入队/引导的消息；提交失败时向调用方抛错，不静默吞异常。
+  Future<void> _persistQueuedItemStrict(
+    String conversationId,
+    QueuedChatMessage item,
+  ) {
+    final previous =
+        _queuePersistChains[conversationId] ?? Future<void>.value();
+    final completer = Completer<void>();
+    final chained = previous.catchError((Object _) {}).then((_) async {
+      try {
+        if (!ref.mounted || _deletingConversations.contains(conversationId)) {
+          throw const OperationFailure('会话已关闭或正在删除');
+        }
+        final repo = await ref.read(queuedMessageRepositoryProvider.future);
+        if (!ref.mounted || _deletingConversations.contains(conversationId)) {
+          throw const OperationFailure('会话已关闭或正在删除');
+        }
+        await repo.upsert(item);
+        completer.complete();
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    _queuePersistChains[conversationId] = chained;
+    unawaited(chained);
+    return completer.future;
+  }
+
+  /// 将消息加入指定会话的待发送队列：先提交持久化再确认入队；若此时会话刚好空闲且未暂停，立即出队发送。
+  Future<QueuedChatMessage?> enqueueMessage({
     required String conversationId,
     String branchId = kRootBranchId,
     required String text,
     List<Attachment> attachments = const [],
     FrozenWritingDraftSnapshot? frozenDraftSnapshot,
-  }) {
+  }) async {
     if (text.trim().isEmpty && attachments.isEmpty) return null;
     if (_deletingConversations.contains(conversationId)) {
       throw const OperationFailure('会话正在删除，请稍候');
@@ -1860,8 +1895,12 @@ class ChatController extends _$ChatController {
       createdAt: DateTime.now(),
       frozenDraftSnapshot: frozenDraftSnapshot,
     );
+    await _persistQueuedItemStrict(conversationId, item);
+    if (!ref.mounted || _deletingConversations.contains(conversationId)) {
+      return null;
+    }
     _messageQueues.enqueue(item);
-    _syncMessageQueue(conversationId);
+    _syncMessageQueue(conversationId, persist: false);
     if (_canAutoDrainQueue(conversationId)) {
       _scheduleQueueDrain(conversationId);
     }
@@ -1895,7 +1934,7 @@ class ChatController extends _$ChatController {
           await _cancelActiveTaskWithNotice(conversationId);
           return;
         case InterjectionIntent.queue:
-          enqueueMessage(
+          await enqueueMessage(
             conversationId: conversationId,
             branchId: branchId,
             text: text,
@@ -1914,8 +1953,12 @@ class ChatController extends _$ChatController {
             kind: QueuedMessageKind.steering,
             frozenDraftSnapshot: frozenDraftSnapshot,
           );
+          await _persistQueuedItemStrict(conversationId, item);
+          if (!ref.mounted || _deletingConversations.contains(conversationId)) {
+            return;
+          }
           _messageQueues.enqueueSteer(item);
-          _syncMessageQueue(conversationId);
+          _syncMessageQueue(conversationId, persist: false);
           _notifyDriverSteer(conversationId);
           return;
       }
@@ -2389,6 +2432,7 @@ class ChatController extends _$ChatController {
         selection: selection,
         assistant: assistant,
         mode: thread.conversation.permissions.mode,
+        conversationMode: thread.conversation.conversationMode,
       );
     } finally {
       _releaseOperation(operation);

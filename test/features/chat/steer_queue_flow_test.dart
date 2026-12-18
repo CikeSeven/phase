@@ -131,8 +131,8 @@ void main() {
       final cid = harness.conversationId()!;
 
       // 生成中依次排队 A、B 两条消息。
-      notifier.enqueueMessage(conversationId: cid, text: '排队A');
-      notifier.enqueueMessage(conversationId: cid, text: '排队B');
+      await notifier.enqueueMessage(conversationId: cid, text: '排队A');
+      await notifier.enqueueMessage(conversationId: cid, text: '排队B');
       expect(
         harness
             .state()
@@ -366,8 +366,8 @@ void main() {
       await notifier.openConversation(cid);
 
       // 2. 等待后台任务期间排队两条消息：不会立即发送出去。
-      notifier.enqueueMessage(conversationId: cid, text: '排队第一条');
-      notifier.enqueueMessage(conversationId: cid, text: '排队第二条');
+      await notifier.enqueueMessage(conversationId: cid, text: '排队第一条');
+      await notifier.enqueueMessage(conversationId: cid, text: '排队第二条');
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(harness.provider.requests, hasLength(2));
       expect(
@@ -439,10 +439,10 @@ void main() {
         ConversationActivityPhase.awaitingBackgroundTasks,
       );
 
-      final queued = notifier.enqueueMessage(
+      final queued = (await notifier.enqueueMessage(
         conversationId: cid,
         text: '不等服务结束，立即回答',
-      )!;
+      ))!;
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(
         harness.state().forConversation(cid).messageQueue.queuedMessages,

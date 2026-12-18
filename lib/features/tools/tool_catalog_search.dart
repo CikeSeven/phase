@@ -180,12 +180,28 @@ abstract final class ToolCatalogSearchEngine {
       var usedBytes = 0;
       var cursor = normalizedOffset;
       while (cursor < end) {
-        final item = _summaryItem(
-          scored[cursor].entry,
-          includeMcpAliases: includeMcpAliases,
-        );
-        final itemBytes = _utf8Bytes(item) + (items.isEmpty ? 0 : 1);
-        if (items.isNotEmpty && usedBytes + itemBytes > payloadBudgetBytes) {
+        final entry = scored[cursor].entry;
+        var item = _summaryItem(entry, includeMcpAliases: includeMcpAliases);
+        var itemBytes = _utf8Bytes(item) + (items.isEmpty ? 0 : 1);
+        if (items.isEmpty && itemBytes > payloadBudgetBytes) {
+          // 首页首条摘要自身超过回执预算时，先收缩为有界摘要，确保 JSON 与翻页游标完整。
+          item = _boundedSummaryItem(
+            entry,
+            includeMcpAliases: includeMcpAliases,
+          );
+          itemBytes = _utf8Bytes(item);
+          if (itemBytes > payloadBudgetBytes) {
+            return ToolCatalogSearchResult(
+              totalMatches: total,
+              offset: normalizedOffset,
+              items: const [],
+              hasMore: false,
+              errorCode: 'schemaExceedsContextBudget',
+              errorMessage: '工具「${entry.toolName}」的摘要体积超出当前回执预算上限。',
+            );
+          }
+        } else if (items.isNotEmpty &&
+            usedBytes + itemBytes > payloadBudgetBytes) {
           break;
         }
         items.add(item);
@@ -444,6 +460,46 @@ abstract final class ToolCatalogSearchEngine {
     };
   }
 
+  static Map<String, dynamic> _boundedSummaryItem(
+    ToolCatalogEntry entry, {
+    required bool includeMcpAliases,
+  }) {
+    final schemaInfo = _extractTopLevelParams(entry.inputSchema);
+    final clippedDesc = entry.description.length > 240
+        ? '${entry.description.substring(0, 240)}…'
+        : entry.description;
+    const maxParams = 32;
+    final clippedParams = schemaInfo.paramNames.length > maxParams
+        ? schemaInfo.paramNames.take(maxParams).toList(growable: false)
+        : schemaInfo.paramNames;
+    final clippedRequired = schemaInfo.requiredParams.length > maxParams
+        ? schemaInfo.requiredParams.take(maxParams).toList(growable: false)
+        : schemaInfo.requiredParams;
+    return {
+      'sourceKind': entry.sourceKind,
+      'sourceId': entry.sourceId,
+      'sourceName': entry.sourceName,
+      if (entry.domain.isNotEmpty) 'domain': entry.domain,
+      if (includeMcpAliases && entry.sourceKind == 'mcp') ...{
+        'serverId': entry.sourceId,
+        'serverName': entry.sourceName,
+      },
+      'toolName': entry.toolName,
+      'description': clippedDesc,
+      'activationMode': entry.activationMode,
+      'requiredParams': clippedRequired,
+      'paramNames': clippedParams,
+      if (schemaInfo.paramNames.length > maxParams) ...{
+        'paramNamesTruncated': true,
+        'totalParamCount': schemaInfo.paramNames.length,
+      },
+      'summaryBounded': true,
+      'definitionRevision': entry.definitionRevision,
+      'schemaBytes': _utf8Bytes(entry.inputSchema),
+      'schemaStatus': 'summary',
+    };
+  }
+
   static Map<String, dynamic> _fullSchemaItem(
     ToolCatalogEntry entry, {
     required bool includeMcpAliases,
@@ -522,6 +578,7 @@ abstract final class ToolCatalogSearchEngine {
     Map<String, dynamic> current = rootSchema;
     var isRequired = false;
     for (final segment in segments) {
+      current = _derefLocalRootSchema(rootSchema, current);
       final props = current['properties'];
       if (props is! Map || !props.containsKey(segment)) return null;
       isRequired = _requiredSet(current).contains(segment);
@@ -529,7 +586,108 @@ abstract final class ToolCatalogSearchEngine {
       if (next is! Map) return null;
       current = Map<String, dynamic>.from(next);
     }
-    return (schema: canonicalizeJsonMap(current), required: isRequired);
+    final withLocalDefs = _attachLocalRefDefs(rootSchema, current);
+    return (schema: canonicalizeJsonMap(withLocalDefs), required: isRequired);
+  }
+
+  /// 若当前节点直接通过本地 `#/$defs/...` 或 `#/definitions/...` 引用定义，沿本地指针解引用（带循环保护）。
+  static Map<String, dynamic> _derefLocalRootSchema(
+    Map<String, dynamic> rootSchema,
+    Map<String, dynamic> node,
+  ) {
+    var current = node;
+    final visited = <String>{};
+    while (current[r'$ref'] is String) {
+      final ref = current[r'$ref'] as String;
+      if (!visited.add(ref)) break;
+      final resolved = _lookupLocalRef(rootSchema, ref);
+      if (resolved == null) break;
+      current = resolved;
+    }
+    return current;
+  }
+
+  /// 收集属性子 Schema 传递依赖的全部本地 `$defs` / `definitions`，避免按属性展开时产生悬空 `$ref`。
+  static Map<String, dynamic> _attachLocalRefDefs(
+    Map<String, dynamic> rootSchema,
+    Map<String, dynamic> subSchema,
+  ) {
+    final collectedDefs = <String, dynamic>{};
+    final collectedDefinitions = <String, dynamic>{};
+    final visitedRefs = <String>{};
+
+    void scan(Object? node) {
+      if (node is List) {
+        for (final item in node) {
+          scan(item);
+        }
+        return;
+      }
+      if (node is! Map) return;
+      final ref = node[r'$ref'];
+      if (ref is String && visitedRefs.add(ref)) {
+        final parsed = _parseLocalRef(ref);
+        if (parsed != null) {
+          final target = _lookupLocalRef(rootSchema, ref);
+          if (target != null) {
+            if (parsed.container == r'$defs') {
+              collectedDefs[parsed.name] = target;
+            } else {
+              collectedDefinitions[parsed.name] = target;
+            }
+            scan(target);
+          }
+        }
+      }
+      for (final value in node.values) {
+        scan(value);
+      }
+    }
+
+    scan(subSchema);
+    if (collectedDefs.isEmpty && collectedDefinitions.isEmpty) {
+      return subSchema;
+    }
+    return {
+      ...subSchema,
+      if (collectedDefs.isNotEmpty)
+        r'$defs': {
+          if (subSchema[r'$defs'] is Map)
+            ...Map<String, dynamic>.from(subSchema[r'$defs'] as Map),
+          ...collectedDefs,
+        },
+      if (collectedDefinitions.isNotEmpty)
+        'definitions': {
+          if (subSchema['definitions'] is Map)
+            ...Map<String, dynamic>.from(subSchema['definitions'] as Map),
+          ...collectedDefinitions,
+        },
+    };
+  }
+
+  static ({String container, String name})? _parseLocalRef(String ref) {
+    for (final prefix in const [r'#/$defs/', '#/definitions/']) {
+      if (ref.startsWith(prefix)) {
+        final rawName = ref.substring(prefix.length);
+        if (rawName.isEmpty || rawName.contains('/')) return null;
+        final decoded = rawName.replaceAll('~1', '/').replaceAll('~0', '~');
+        final container = prefix == r'#/$defs/' ? r'$defs' : 'definitions';
+        return (container: container, name: decoded);
+      }
+    }
+    return null;
+  }
+
+  static Map<String, dynamic>? _lookupLocalRef(
+    Map<String, dynamic> rootSchema,
+    String ref,
+  ) {
+    final parsed = _parseLocalRef(ref);
+    if (parsed == null) return null;
+    final bag = rootSchema[parsed.container];
+    if (bag is! Map) return null;
+    final target = bag[parsed.name];
+    return target is Map ? Map<String, dynamic>.from(target) : null;
   }
 
   static int _utf8Bytes(Object? value) => utf8.encode(jsonEncode(value)).length;

@@ -54,7 +54,7 @@ abstract final class RequestRedactor {
   );
 
   static final _inlineSensitivePairPattern = RegExp(
-    r'''(["']?[A-Za-z0-9_.\-]*(?:access_token|refresh_token|id_token|api[_-]?key|apikey|private_key|authorization|credential|password|passwd|secret|cookie|bearer|token)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,}\]]+)''',
+    r'''(["']?[A-Za-z0-9_.\-]*(?:access_token|refresh_token|id_token|api[_-]?key|apikey|private_key|authorization|credential|password|passwd|secret|cookie|bearer|token)["']?\s*[:=]\s*)(?:(?:Bearer|Basic|Token|Digest)\s+)?(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,}\]]+)''',
     caseSensitive: false,
   );
 
@@ -304,11 +304,12 @@ abstract final class RequestRedactor {
         if (trimmed.contains(secret)) return '[REDACTED_TOOL_OUTPUT]';
       }
     }
-    var out = raw.replaceAllMapped(
+    // 先执行内联凭据（Bearer / sk- / URL / 已知密钥）脱敏，再遮蔽通用敏感键值对，避免先拆碎 Bearer 前缀漏出后续令牌。
+    var out = _redactStringNormalized(raw, normalizedSecrets);
+    out = out.replaceAllMapped(
       _inlineSensitivePairPattern,
       (m) => '${m.group(1)}"[REDACTED]"',
     );
-    out = _redactStringNormalized(out, normalizedSecrets);
     return out;
   }
 

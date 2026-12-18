@@ -214,10 +214,17 @@ class ToolSearchTool extends Tool {
     final mcpProxied = isMcpProxied?.call() ?? true;
     final sortedMcpEntries = mcp == null
         ? const <McpServerEntry>[]
-        : ([...mcp.activeEntries]
+        : ([...await mcp.authorizedActiveEntries()]
             ..sort((a, b) => a.profile.id.compareTo(b.profile.id)));
+    final authorizedServerIds = {
+      for (final entry in sortedMcpEntries) entry.profile.id,
+    };
     final directMcpTools = (!mcpProxied && mcp != null)
-        ? (mcp.tools()..sort((a, b) => a.name.compareTo(b.name)))
+        ? (mcp
+              .tools()
+              .where((tool) => authorizedServerIds.contains(tool.source.id))
+              .toList()
+            ..sort((a, b) => a.name.compareTo(b.name)))
         : const <Tool>[];
     final serverNameById = {
       for (final entry in sortedMcpEntries)

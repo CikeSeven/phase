@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:dio/dio.dart';
 
@@ -295,6 +296,37 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
   Dio? _fallbackDio;
   bool _streamIncludeUsageRejected = false;
 
+  /// 跨子轮与短生命周期实例共享的 `stream_options.include_usage` 不兼容端点/模型缓存（有界 LRU）。
+  static const _maxCompatCacheEntries = 128;
+  static final LinkedHashSet<String> _rejectedIncludeUsageEndpoints =
+      LinkedHashSet<String>();
+
+  static void clearStreamIncludeUsageCache() =>
+      _rejectedIncludeUsageEndpoints.clear();
+
+  String _includeUsageCacheKey(String modelId) =>
+      '${_profile.id}|${_profile.baseUrl.trim()}|$modelId';
+
+  bool _isIncludeUsageRejectedFor(String modelId) {
+    if (_profile.compatOverrides?.supportsStreamIncludeUsage == true) {
+      return false;
+    }
+    return _streamIncludeUsageRejected ||
+        _rejectedIncludeUsageEndpoints.contains(_includeUsageCacheKey(modelId));
+  }
+
+  void _rememberIncludeUsageRejected(String modelId) {
+    _streamIncludeUsageRejected = true;
+    final key = _includeUsageCacheKey(modelId);
+    _rejectedIncludeUsageEndpoints.remove(key);
+    _rejectedIncludeUsageEndpoints.add(key);
+    while (_rejectedIncludeUsageEndpoints.length > _maxCompatCacheEntries) {
+      _rejectedIncludeUsageEndpoints.remove(
+        _rejectedIncludeUsageEndpoints.first,
+      );
+    }
+  }
+
   bool get _useRustDirect => _injectedDio == null && PhaseCore.isInitialized;
 
   Dio get _dio =>
@@ -327,7 +359,10 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
 
     void start() async {
       try {
-        final effectiveCompat = _streamIncludeUsageRejected
+        final includeUsageRejected = _isIncludeUsageRejectedFor(
+          request.modelId,
+        );
+        final effectiveCompat = includeUsageRejected
             ? OpenAiCompat(
                 maxTokensField: _compat.maxTokensField,
                 supportsDeveloperRole: _compat.supportsDeveloperRole,
@@ -348,7 +383,7 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
             );
         if (cancelled) return;
         final payload =
-            _streamIncludeUsageRejected &&
+            includeUsageRejected &&
                 request.preparedPayload != null &&
                 basePayload.containsKey('stream_options')
             ? (Map<String, dynamic>.of(basePayload)..remove('stream_options'))
@@ -363,7 +398,7 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
         );
         if (cancelled) return;
         final canFallbackStreamOptions =
-            !_streamIncludeUsageRejected &&
+            !includeUsageRejected &&
             routed.payload.containsKey('stream_options') &&
             request.extraBody?.containsKey('stream_options') != true;
 
@@ -411,7 +446,7 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
           void triggerFallback() {
             if (retrying || cancelled) return;
             retrying = true;
-            _streamIncludeUsageRejected = true;
+            _rememberIncludeUsageRejected(request.modelId);
             final oldSub = activeSub;
             activeSub = null;
             if (oldSub != null) unawaited(oldSub.cancel());

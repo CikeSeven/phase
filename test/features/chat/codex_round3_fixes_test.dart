@@ -199,7 +199,7 @@ void main() {
     final convId = harness.conversationId()!;
 
     // 2. 运行中排队一条消息，随后手动停止第 1 轮（队列进入 paused 态保留条目）
-    harness.controller().enqueueMessage(
+    await harness.controller().enqueueMessage(
       conversationId: convId,
       text: '排队的重要消息',
     );

@@ -470,8 +470,7 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
     if (target.conversationId != conversationId) {
       return;
     }
-    if (incomingPart.draftId != target.draftId &&
-        incomingPart.title.trim() != target.title.trim()) {
+    if (incomingPart.draftId != target.draftId) {
       return;
     }
     if (incomingPart.status != WritingBlockStatus.ready ||

@@ -151,10 +151,9 @@ class CompactionCoordinator {
     var applied = active;
     String? notice;
     var before = plan.estimatedInputTokens;
-    // 在调用摘要模型之前先执行确定性阶梯裁剪（降级旧截图/进度/旧结构块/收缩动态记忆/归档旧工具检索），
-    // 若裁剪后经协议重测已回落到阈值以内，可避免无谓的摘要模型请求或无历史可摘要时的硬失败。
-    if (!measureOnly &&
-        !cancellation.isCancelled &&
+    // 确定性阶梯裁剪为纯内存变换（零模型调用、零持久化副作用），只读预览与真实发送共用以保持计量一致；
+    // 裁剪后经协议重测若已回落到阈值以内，可避免无谓的摘要模型请求或无历史可摘要时的硬失败。
+    if (!cancellation.isCancelled &&
         ((!force &&
                 measurement.estimatedInputTokens >
                     measurement.inputBudget * policy.trigger) ||
@@ -508,17 +507,47 @@ class CompactionCoordinator {
           notice = response.cancelled ? '已停止整理，原窗口保持不变' : '摘要生成未完成，原窗口保持不变';
           break;
         }
-        final proposed = builder.select(
+        var proposed = builder.select(
           messages: request.messages,
           summary: finished,
           summaries: previous,
           protectedIds: protectedIds,
           canReadHistory: canReadHistory,
         );
-        final nextPlan = await planRequest(
+        var nextPlan = await planRequest(
           profile,
           request.copyWith(messages: proposed),
         );
+        final postSummaryLimit = force
+            ? measurement.inputBudget
+            : (measurement.inputBudget * policy.trigger).floor();
+        // 当需要「摘要 + 确定性裁剪」组合才能装进窗口时，对摘要后保留的尾部应用相同的纯内存裁剪再评估收益与准入。
+        if (!cancellation.isCancelled &&
+            nextPlan.estimatedInputTokens > postSummaryLimit) {
+          final postTrim = ContextBudgetGovernance.applyOverflowTrimming(
+            messages: proposed,
+            fixedPrefixTokens:
+                measurement.systemTokens + measurement.toolTokens,
+            inputBudget: postSummaryLimit,
+            protectedMessageIds: protectedIds,
+          );
+          final didPostTrim = postTrim.appliedActions.any(
+            (action) =>
+                action != ContextTrimAction.requiresCompaction &&
+                action != ContextTrimAction.rejected,
+          );
+          if (didPostTrim) {
+            final trimmedNextPlan = await planRequest(
+              profile,
+              request.copyWith(messages: postTrim.messages),
+            );
+            if (trimmedNextPlan.estimatedInputTokens <
+                nextPlan.estimatedInputTokens) {
+              proposed = postTrim.messages;
+              nextPlan = trimmedNextPlan;
+            }
+          }
+        }
         final after = nextPlan.estimatedInputTokens;
         final gain = after < stageBefore;
         final fits =

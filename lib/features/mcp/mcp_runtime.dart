@@ -48,6 +48,23 @@ class McpRunRuntime {
         entry.key,
   };
 
+  /// 按执行边界一致的实时启用状态与当前助手绑定关系，过滤出此刻仍授权可发现的 MCP 服务条目。
+  Future<List<McpServerEntry>> authorizedActiveEntries() async {
+    if (_closed || _entries.isEmpty) return const [];
+    final allowed = <McpServerEntry>[];
+    for (final entry in _entries) {
+      final serverId = entry.profile.id;
+      final live = await repository.get(serverId);
+      if (live == null || !live.profile.enabled || live.profile.deleting) {
+        continue;
+      }
+      final policy = await _currentServerPolicy(serverId);
+      if (policy == ToolPolicy.deny) continue;
+      allowed.add(entry);
+    }
+    return allowed;
+  }
+
   /// 从活连接拉取已发生 `list_changed` 的服务端最新目录并持久化，返回是否更新了任意服务。
   Future<bool> refreshStaleCatalogs(RunCancellation cancellation) async {
     if (_closed) return false;
