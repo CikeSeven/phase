@@ -239,6 +239,8 @@ void main() {
         const Offset(0, 400),
       );
       await tester.pumpAndSettle();
+      await tester.pump(ChatTranscript.returnButtonRevealDelay);
+      await tester.pumpAndSettle();
       expect(find.byTooltip('回到底部'), findsOneWidget);
       await _save(tester, '$mode-chat-history');
       await tester.tap(find.byTooltip('回到底部'));

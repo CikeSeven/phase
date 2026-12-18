@@ -233,6 +233,9 @@ class ChatTranscript extends StatefulWidget {
   /// 滚动窗口容量（规范允许 3–6，默认 5：最新 4 条展开预览，最旧 1 条先收起为单行）。
   final int windowSize;
 
+  /// 列表停稳后延迟浮现「回到底部」按钮的等待时长，避免滚动阅读时反复闪现遮挡内容。
+  static const returnButtonRevealDelay = Duration(milliseconds: 1000);
+
   @override
   State<ChatTranscript> createState() => _ChatTranscriptState();
 }
@@ -300,6 +303,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
   bool _reconcileScheduled = false;
   bool _programmaticScroll = false;
   bool _showReturnToBottom = false;
+  Timer? _returnButtonRevealTimer;
   bool _scrollingTowardLatest = false;
   bool _returningToBottom = false;
   int _returnScrollRevision = 0;
@@ -562,7 +566,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _lastUserInputAt = null;
       _followTail = true;
       _userScrolling = false;
-      _showReturnToBottom = false;
+      _hideReturnButton(rebuild: false);
       _scrollingTowardLatest = false;
       _resetDragTracking();
     } else {
@@ -655,7 +659,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
       _clearReadingAnchor();
       _userScrolling = false;
       _scrollingTowardLatest = false;
-      _showReturnToBottom = false;
+      _hideReturnButton(rebuild: false);
       _resetDragTracking();
       _followTail = true;
       _pendingPinNewTurn = true;
@@ -715,6 +719,14 @@ class _ChatTranscriptState extends State<ChatTranscript>
     }
     if (!widget.isGenerating && _pinAnchor != null) {
       _clearPinState();
+    }
+    if (!conversationChanged &&
+        newPinnedUserId == null &&
+        !jumpActivated &&
+        oldWidget.isGenerating != widget.isGenerating &&
+        _scrollController.hasClients &&
+        _scrollController.position.hasContentDimensions) {
+      _syncReturnButton(_scrollController.position, allowSetState: false);
     }
   }
 
@@ -1076,6 +1088,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
 
   @override
   void dispose() {
+    _cancelReturnButtonReveal();
     _highlightTimer?.cancel();
     _highlightTimer = null;
     _clearReadingAnchor();
@@ -1187,6 +1200,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _lastConsumedJumpNonce = target.nonce;
     _clearPinState();
     _cancelReturnToBottom();
+    _hideReturnButton(rebuild: false);
     _pendingPinNewTurn = false;
     _clearReadingAnchor();
     _followTail = false;
@@ -1980,19 +1994,56 @@ class _ChatTranscriptState extends State<ChatTranscript>
   }
 
   bool _shouldShowReturnButton(ScrollMetrics metrics) {
-    if (_followTail || _returningToBottom) return false;
+    if (_followTail || _returningToBottom || _userScrolling) return false;
     if (_pinAnchor != null || widget.isGenerating) {
       return metrics.extentAfter > 8.0;
     }
-    return _scrollingTowardLatest &&
-        metrics.extentAfter > _returnButtonThreshold;
+    return metrics.extentAfter > _returnButtonThreshold;
   }
 
-  void _syncReturnButton(ScrollMetrics metrics) {
-    final showButton = _shouldShowReturnButton(metrics);
-    if (showButton != _showReturnToBottom) {
-      setState(() => _showReturnToBottom = showButton);
+  bool _needsReturnButtonSync(ScrollMetrics metrics) {
+    final shouldShow = _shouldShowReturnButton(metrics);
+    if (shouldShow) {
+      return !_showReturnToBottom && _returnButtonRevealTimer == null;
     }
+    return _showReturnToBottom || _returnButtonRevealTimer != null;
+  }
+
+  void _cancelReturnButtonReveal() {
+    _returnButtonRevealTimer?.cancel();
+    _returnButtonRevealTimer = null;
+  }
+
+  void _hideReturnButton({bool rebuild = true}) {
+    _cancelReturnButtonReveal();
+    if (!_showReturnToBottom) return;
+    if (!rebuild || !mounted) {
+      _showReturnToBottom = false;
+      return;
+    }
+    setState(() => _showReturnToBottom = false);
+  }
+
+  /// 滚动中或回到阈值内立即隐藏并取消计时；停稳满足条件后延迟浮现，避免滑动期间遮挡消息。
+  void _syncReturnButton(ScrollMetrics metrics, {bool allowSetState = true}) {
+    if (!_shouldShowReturnButton(metrics)) {
+      _hideReturnButton(rebuild: allowSetState);
+      return;
+    }
+    if (_showReturnToBottom || _returnButtonRevealTimer != null) return;
+    _returnButtonRevealTimer = Timer(
+      ChatTranscript.returnButtonRevealDelay,
+      () {
+        _returnButtonRevealTimer = null;
+        if (!mounted || !_scrollController.hasClients) return;
+        final position = _scrollController.position;
+        if (!position.hasContentDimensions) return;
+        if (!_shouldShowReturnButton(position)) return;
+        if (!_showReturnToBottom) {
+          setState(() => _showReturnToBottom = true);
+        }
+      },
+    );
   }
 
   void _clearReadingAnchor() {
@@ -2294,9 +2345,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     _userScrolling = false;
     _scrollingTowardLatest = false;
     _resetDragTracking();
-    if (_showReturnToBottom) {
-      setState(() => _showReturnToBottom = false);
-    }
+    _hideReturnButton();
     if (AppMotion.reduce(context) || !TickerMode.valuesOf(context).enabled) {
       _followTail = true;
       _scheduleReconcile();
@@ -2524,8 +2573,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
                                 notification.metrics.extentAfter > 0.5) ||
                             (_tailAnchored &&
                                 notification.metrics.minScrollExtent >= -0.5) ||
-                            _shouldShowReturnButton(notification.metrics) !=
-                                _showReturnToBottom) {
+                            _needsReturnButtonSync(notification.metrics)) {
                           _scheduleReconcile();
                         }
                       }

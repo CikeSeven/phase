@@ -723,8 +723,8 @@ void main() {
       final state = tester.state(find.byType(ToolCard));
       await tester.dragFrom(const Offset(180, 120), const Offset(0, 1800));
       await tester.pumpAndSettle();
-      // 巧月回到底部按钮在用户朝最新消息方向滚动时浮现。
-      await tester.dragFrom(const Offset(180, 300), const Offset(0, -120));
+      // 巧月回到底部按钮在列表停稳片刻后浮现。
+      await tester.pump(ChatTranscript.returnButtonRevealDelay);
       await tester.pumpAndSettle();
       expect(find.byTooltip('回到底部'), findsOneWidget);
       updates.add(
