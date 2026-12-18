@@ -18,6 +18,11 @@ class FakeChannelDriver implements ChannelDriver {
   final panels = <TaskPanelSnapshot>[];
   final scopes = <ExecutionScope>[];
   final deviceTasks = <bool>[];
+  final conversationIds = <String?>[];
+  final notificationPreviews = <(String runId, String? preview)>[];
+  final messageNotifications = <MessageNotificationPayload>[];
+  final clearedConversations = <String>[];
+  String? pendingOpenConversation;
   Future<ExecutionResult> Function(ExecutionRequest, RunCancellation)?
   executeHandler;
   Failure? startFailure;
@@ -41,10 +46,12 @@ class FakeChannelDriver implements ChannelDriver {
     String runId, {
     ExecutionScope scope = const ExecutionScope(),
     bool deviceTask = true,
+    String? conversationId,
   }) async {
     starts.add(runId);
     scopes.add(scope);
     deviceTasks.add(deviceTask);
+    conversationIds.add(conversationId);
     if (startFailure case final failure?) throw failure;
   }
 
@@ -52,6 +59,28 @@ class FakeChannelDriver implements ChannelDriver {
   Future<void> endRun(String runId) async {
     ends.add(runId);
     if (endFailure case final failure?) throw failure;
+  }
+
+  @override
+  Future<void> updateRunNotification(String runId, String? previewText) async {
+    notificationPreviews.add((runId, previewText));
+  }
+
+  @override
+  Future<void> notifyMessageEvent(MessageNotificationPayload payload) async {
+    messageNotifications.add(payload);
+  }
+
+  @override
+  Future<void> clearConversationNotification(String conversationId) async {
+    clearedConversations.add(conversationId);
+  }
+
+  @override
+  Future<String?> takePendingOpenConversation() async {
+    final pending = pendingOpenConversation;
+    pendingOpenConversation = null;
+    return pending;
   }
 
   @override

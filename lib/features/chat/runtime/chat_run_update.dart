@@ -1,4 +1,5 @@
 import '../../../data/models/attachment.dart';
+import '../../../data/models/generation_speed.dart';
 import '../../../data/models/message_part.dart';
 import '../context/context_builder.dart';
 import '../model_retry.dart';
@@ -60,4 +61,13 @@ final class ChatAttachmentsChanged extends ChatRunUpdate {
     this.attachments,
   );
   final Map<String, Attachment> attachments;
+}
+
+final class ChatGenerationSpeedChanged extends ChatRunUpdate {
+  const ChatGenerationSpeedChanged(
+    super.runId,
+    super.conversationId,
+    this.speed,
+  );
+  final GenerationSpeedSnapshot? speed;
 }

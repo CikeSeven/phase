@@ -5,10 +5,19 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/error/failure.dart';
 import '../datasources/local/app_database.dart';
+import '../models/generation_speed.dart';
 import '../models/model_request_record.dart';
 import '../models/token_usage.dart';
 
 part 'model_request_repository.g.dart';
+
+ModelRequestTiming? _parseTiming(String raw) {
+  try {
+    return ModelRequestTiming.tryFromJson(jsonDecode(raw));
+  } on Object {
+    return null;
+  }
+}
 
 ModelRequestRecord modelRequestFromRow(ModelRequestRow r) => ModelRequestRecord(
   id: r.id,
@@ -30,6 +39,7 @@ ModelRequestRecord modelRequestFromRow(ModelRequestRow r) => ModelRequestRecord(
       : TokenUsage.fromJson(jsonDecode(r.usageJson!) as Map<String, dynamic>),
   usageRevision: r.usageRevision,
   usageComplete: r.usageComplete,
+  timing: r.timingJson == null ? null : _parseTiming(r.timingJson!),
   contextSnapshot: jsonDecode(r.contextJson) as Map<String, dynamic>,
   originRequestId: r.originRequestId,
   isInherited: r.isInherited,
@@ -149,6 +159,7 @@ class ModelRequestRepository {
     required TokenUsage? usage,
     required int revision,
     bool usageComplete = false,
+    ModelRequestTiming? timing,
     String? responseModelId,
     String? errorCode,
     Future<void> Function()? persistResult,
@@ -166,6 +177,9 @@ class ModelRequestRepository {
           usageJson: Value(usage == null ? null : jsonEncode(usage.toJson())),
           usageRevision: Value(revision),
           usageComplete: Value(usageComplete),
+          timingJson: timing == null
+              ? const Value.absent()
+              : Value(jsonEncode(timing.toJson())),
           responseModelId: responseModelId == null
               ? const Value.absent()
               : Value(responseModelId),
