@@ -24,7 +24,6 @@ import '../../data/models/memory_consolidation.dart';
 import '../../data/models/memory_entry.dart';
 import '../../data/models/model_selection.dart';
 import '../../data/models/personalization.dart';
-import '../../data/models/reasoning_effort.dart';
 import '../../data/repositories/mcp_server_repository.dart';
 import '../../data/repositories/memory_consolidation_repository.dart';
 import '../../data/repositories/memory_repository.dart';
@@ -336,8 +335,7 @@ class _AssistantDetailPageState extends ConsumerState<AssistantDetailPage> {
 
   String _modelSubtitle(ModelSelection? selection, String? label) {
     if (selection == null || label == null) return '跟随当前选择';
-    if (selection.reasoningEffort == ReasoningEffort.off) return label;
-    return '$label · 推理${selection.reasoningEffort.label}';
+    return label;
   }
 
   String _styleSubtitle(

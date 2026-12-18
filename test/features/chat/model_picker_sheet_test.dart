@@ -108,10 +108,13 @@ void main() {
     );
     await _setEffort(tester, ReasoningEffort.high);
     expect(host.preferences.getString('last_model'), 'think-model');
-    expect(host.preferences.getString('last_reasoning_effort'), 'high');
+    expect(
+      _storedEffort(host.preferences, 'daily', 'think-model'),
+      ReasoningEffort.high,
+    );
   });
 
-  testWidgets('模型与推理立即保存，关闭及返回后重开保留选择', (tester) async {
+  testWidgets('模型与推理立即保存且按模型独立绑定，切换模型自动恢复各自上次的推理等级', (tester) async {
     final host = await _pumpHost(tester);
     await _openPicker(tester);
     expect(
@@ -127,9 +130,13 @@ void main() {
     expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     expect(find.byType(ModelPickerSheet), findsOneWidget);
     expect(host.preferences.getString('last_model'), 'think-model');
-    expect(_selectedEffort(tester), ReasoningEffort.low);
+    // 初始 last_reasoning_effort=low 归属旧模型 daily/chat-basic，切到 daily/think-model 默认关。
+    expect(_selectedEffort(tester), ReasoningEffort.off);
     await _setEffort(tester, ReasoningEffort.high);
-    expect(host.preferences.getString('last_reasoning_effort'), 'high');
+    expect(
+      _storedEffort(host.preferences, 'daily', 'think-model'),
+      ReasoningEffort.high,
+    );
     expect(
       host.container.read(modelSelectionProvider).value!.model,
       'think-model',
@@ -142,11 +149,27 @@ void main() {
     await _tapVisible(tester, find.byTooltip('关闭'));
     expect(find.byType(ModelPickerSheet), findsNothing);
     expect(host.preferences.getString('last_model'), 'think-model');
-    expect(host.preferences.getString('last_reasoning_effort'), 'high');
+    expect(
+      _storedEffort(host.preferences, 'daily', 'think-model'),
+      ReasoningEffort.high,
+    );
 
+    // 重开看到 daily/think-model 仍为 high；切到 workspace/think-model 自动切为关并可独立设置 medium。
     await _openPicker(tester);
     expect(_selectedEffort(tester), ReasoningEffort.high);
     await _chooseModel(tester, 'workspace', 'think-model');
+    expect(_selectedEffort(tester), ReasoningEffort.off);
+    await _setEffort(tester, ReasoningEffort.medium);
+    expect(
+      _storedEffort(host.preferences, 'workspace', 'think-model'),
+      ReasoningEffort.medium,
+    );
+    // 切回 daily/think-model 自动恢复上次选择的 high；再切到 workspace/think-model 自动恢复 medium。
+    await _chooseModel(tester, 'daily', 'think-model');
+    expect(_selectedEffort(tester), ReasoningEffort.high);
+    await _chooseModel(tester, 'workspace', 'think-model');
+    expect(_selectedEffort(tester), ReasoningEffort.medium);
+
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(ModelPickerSheet), findsNothing);
@@ -160,11 +183,12 @@ void main() {
           .selected,
       isTrue,
     );
+    expect(_selectedEffort(tester), ReasoningEffort.medium);
     await _tapVisible(tester, find.byTooltip('关闭'));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('助手有默认模型时，切换后立即使用显式模型与推理', (tester) async {
+  testWidgets('推理等级与助手解耦：忽略历史助手残留等级，按目标模型独立记忆', (tester) async {
     final host = await _pumpHost(
       tester,
       assistants: [
@@ -175,6 +199,7 @@ void main() {
           defaultModelSelection: const model.ModelSelection(
             profileId: 'daily',
             modelId: 'think-model',
+            // 模拟老版本助手残留字段：不再影响模型推理等级。
             reasoningEffort: ReasoningEffort.medium,
           ),
           createdAt: DateTime(2026),
@@ -184,10 +209,17 @@ void main() {
     await _openPicker(tester);
     final selected = host.container.read(modelSelectionProvider).value!;
     expect(selected.profile.id, 'daily');
-    expect(selected.effort, ReasoningEffort.medium);
-    expect(host.preferences.getString('last_reasoning_effort'), 'low');
+    expect(selected.model, 'think-model');
+    expect(selected.effort, ReasoningEffort.off);
+
+    await _setEffort(tester, ReasoningEffort.low);
+    expect(
+      _storedEffort(host.preferences, 'daily', 'think-model'),
+      ReasoningEffort.low,
+    );
 
     await _chooseModel(tester, 'workspace', 'think-model');
+    expect(_selectedEffort(tester), ReasoningEffort.off);
     await _setEffort(tester, ReasoningEffort.high);
     final updated = host.container.read(modelSelectionProvider).value!;
     expect(updated.profile.id, 'workspace');
@@ -197,11 +229,13 @@ void main() {
     await _tapVisible(tester, find.byTooltip('关闭'));
     await _openPicker(tester);
     expect(_selectedEffort(tester), ReasoningEffort.high);
+    await _chooseModel(tester, 'daily', 'think-model');
+    expect(_selectedEffort(tester), ReasoningEffort.low);
     await _tapVisible(tester, find.byTooltip('关闭'));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('面板内切换带默认模型的助手后同步选中模型，再调推理等级不会误写回旧模型', (tester) async {
+  testWidgets('面板内切换不同默认模型的助手自动同步对应模型及其推理等级，只调推理不锁死草稿模型', (tester) async {
     final host = await _pumpHost(
       tester,
       assistants: [
@@ -218,12 +252,35 @@ void main() {
           defaultModelSelection: const model.ModelSelection(
             profileId: 'workspace',
             modelId: 'think-model',
-            reasoningEffort: ReasoningEffort.medium,
           ),
           createdAt: DateTime(2026, 2),
         ),
+        Assistant(
+          id: 'daily-assistant',
+          name: '日常专家',
+          systemPrompt: '',
+          defaultModelSelection: const model.ModelSelection(
+            profileId: 'daily',
+            modelId: 'think-model',
+          ),
+          createdAt: DateTime(2026, 3),
+        ),
       ],
     );
+    final settings = host.container.read(settingsStorageProvider);
+    await settings.writeModelReasoningEffort(
+      profileId: 'workspace',
+      model: 'think-model',
+      effort: ReasoningEffort.medium,
+    );
+    await settings.writeModelReasoningEffort(
+      profileId: 'daily',
+      model: 'think-model',
+      effort: ReasoningEffort.low,
+    );
+    host.container.invalidate(modelSelectionProvider);
+    await tester.pumpAndSettle();
+
     await _openPicker(tester);
     expect(
       tester
@@ -249,11 +306,39 @@ void main() {
       isTrue,
     );
 
+    // 仅调整当前模型的推理等级，不应把新会话锁定为草稿覆盖模型。
     await _setEffort(tester, ReasoningEffort.high);
     final updated = await host.container.read(modelSelectionProvider.future);
     expect(updated!.profile.id, 'workspace');
     expect(updated.model, 'think-model');
     expect(updated.effort, ReasoningEffort.high);
+
+    // 继续切换到「日常专家」，应切到 daily/think-model 并自动带出其上次的 low。
+    await _tapVisible(
+      tester,
+      find.descendant(
+        of: find.byKey(const ValueKey('model-picker-assistant')),
+        matching: find.text('日常专家'),
+      ),
+    );
+    expect(_selectedEffort(tester), ReasoningEffort.low);
+    expect(
+      tester
+          .widget<Semantics>(_option('daily', 'think-model'))
+          .properties
+          .selected,
+      isTrue,
+    );
+
+    // 切回「思考专家」，自动带回 workspace/think-model 的 high。
+    await _tapVisible(
+      tester,
+      find.descendant(
+        of: find.byKey(const ValueKey('model-picker-assistant')),
+        matching: find.text('思考专家'),
+      ),
+    );
+    expect(_selectedEffort(tester), ReasoningEffort.high);
     await _tapVisible(tester, find.byTooltip('关闭'));
     expect(tester.takeException(), isNull);
   });
@@ -278,7 +363,7 @@ void main() {
       },
     );
 
-    // 持久化等级原样保留，不再按模型降级。
+    // 旧版全局推理等级兼容迁移到该模型，不降级。
     expect(
       host.container.read(modelSelectionProvider).value!.effort,
       ReasoningEffort.high,
@@ -299,12 +384,18 @@ void main() {
     await _setEffort(tester, ReasoningEffort.off);
     expect(_selectedEffort(tester), ReasoningEffort.off);
     expect(tester.widget<Text>(_effortLabel).data, ReasoningEffort.off.label);
-    expect(host.preferences.getString('last_reasoning_effort'), 'off');
+    expect(
+      _storedEffort(host.preferences, 'daily', 'thinker'),
+      ReasoningEffort.off,
+    );
 
     await _setEffort(tester, ReasoningEffort.max);
     expect(_selectedEffort(tester), ReasoningEffort.max);
     expect(tester.widget<Text>(_effortLabel).data, ReasoningEffort.max.label);
-    expect(host.preferences.getString('last_reasoning_effort'), 'max');
+    expect(
+      _storedEffort(host.preferences, 'daily', 'thinker'),
+      ReasoningEffort.max,
+    );
   });
 
   testWidgets('当前选中模型在列表中清晰展示且空间足够时不提前截断', (tester) async {
@@ -464,7 +555,10 @@ void main() {
     expect(find.byType(ModelPickerSheet), findsOneWidget);
     expect(host.preferences.getString('last_profile_id'), 'workspace');
     expect(host.preferences.getString('last_model'), 'think-model');
-    expect(host.preferences.getString('last_reasoning_effort'), 'high');
+    expect(
+      _storedEffort(host.preferences, 'workspace', 'think-model'),
+      ReasoningEffort.high,
+    );
     final selection = await host.container.read(modelSelectionProvider.future);
     expect(selection!.profile.id, 'workspace');
     expect(selection.model, 'think-model');
@@ -472,7 +566,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未设置推理时保留关的默认值，不支持推理的模型不显示控件', (tester) async {
+  testWidgets('未设置推理时保留关的默认值，不支持推理的模型不显示控件且不覆盖其他模型记录', (tester) async {
     final host = await _pumpHost(
       tester,
       values: const {'last_profile_id': 'daily', 'last_model': 'chat-basic'},
@@ -485,7 +579,16 @@ void main() {
     await _chooseModel(tester, 'daily', 'chat-basic');
     expect(_effortSlider, findsNothing);
     expect(host.preferences.getString('last_model'), 'chat-basic');
-    expect(host.preferences.getString('last_reasoning_effort'), 'medium');
+    expect(
+      _storedEffort(host.preferences, 'daily', 'think-model'),
+      ReasoningEffort.medium,
+    );
+    expect(
+      _storedEffort(host.preferences, 'daily', 'chat-basic'),
+      ReasoningEffort.off,
+    );
+    await _chooseModel(tester, 'daily', 'think-model');
+    expect(_selectedEffort(tester), ReasoningEffort.medium);
     expect(tester.takeException(), isNull);
   });
 
@@ -521,7 +624,10 @@ void main() {
     expect(_selectedEffort(tester), ReasoningEffort.off);
     await _setEffort(tester, ReasoningEffort.medium);
     expect(host.preferences.getString('last_model'), manualId);
-    expect(host.preferences.getString('last_reasoning_effort'), 'medium');
+    expect(
+      _storedEffort(host.preferences, 'manual', manualId),
+      ReasoningEffort.medium,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -715,7 +821,10 @@ void main() {
       expect(find.byType(ModelPickerSheet), findsOneWidget);
       expect(find.text('未能完整保存选择，重试。'), findsOneWidget);
       expect(find.textContaining('private diagnostic'), findsNothing);
-      expect(host.preferences.getString('last_reasoning_effort'), 'low');
+      expect(
+        _storedEffort(host.preferences, 'workspace', 'think-model'),
+        ReasoningEffort.off,
+      );
       if (failingPart == 'model') {
         expect(host.preferences.getString('last_model'), 'chat-basic');
       }
@@ -727,7 +836,10 @@ void main() {
       expect(find.text('未能完整保存选择，重试。'), findsNothing);
       expect(host.preferences.getString('last_profile_id'), 'workspace');
       expect(host.preferences.getString('last_model'), 'think-model');
-      expect(host.preferences.getString('last_reasoning_effort'), 'high');
+      expect(
+        _storedEffort(host.preferences, 'workspace', 'think-model'),
+        ReasoningEffort.high,
+      );
       expect(tester.takeException(), isNull);
     });
   }
@@ -742,8 +854,9 @@ void main() {
         'last_model': 'think-model',
         'last_reasoning_effort': 'low',
       },
-      settings: (preferences) =>
-          storage = _ControlledSettings(preferences)..modelGate = gate,
+      settings: (preferences) => storage = _ControlledSettings(preferences)
+        ..modelGate = gate
+        ..effortGate = gate,
     );
     await _openPicker(tester);
     final landmarks = [
@@ -770,12 +883,18 @@ void main() {
       isNot(false),
     );
     expect(find.text('保存中…'), findsNothing);
-    expect(host.preferences.getString('last_reasoning_effort'), 'low');
-    expect(storage.modelWrites, 1);
+    expect(
+      _storedEffort(host.preferences, 'daily', 'think-model'),
+      ReasoningEffort.low,
+    );
+    expect(storage.effortWrites, 1);
+    expect(storage.modelWrites, 0);
 
     await _chooseModel(tester, 'workspace', 'think-model');
+    expect(_selectedEffort(tester), ReasoningEffort.off);
     await _setEffort(tester, ReasoningEffort.max);
-    expect(storage.modelWrites, 1);
+    // 队列仍阻塞在首次推理写入：尚未开始第二项落盘，但 UI 已切换并可切回读取待提交的 high。
+    expect(storage.modelWrites, 0);
     expect(_selectedEffort(tester), ReasoningEffort.max);
     expect(
       tester
@@ -797,12 +916,22 @@ void main() {
     expect(resolved, isFalse);
     gate.complete();
     await tester.pumpAndSettle();
-    expect(storage.modelWrites, 3);
+    expect(storage.modelWrites, 1);
+    expect(storage.effortWrites, 2);
     expect(host.preferences.getString('last_profile_id'), 'workspace');
-    expect(host.preferences.getString('last_reasoning_effort'), 'max');
+    expect(
+      _storedEffort(host.preferences, 'daily', 'think-model'),
+      ReasoningEffort.high,
+    );
+    expect(
+      _storedEffort(host.preferences, 'workspace', 'think-model'),
+      ReasoningEffort.max,
+    );
     expect((await selection)!.effort, ReasoningEffort.max);
     await _openPicker(tester);
     expect(_selectedEffort(tester), ReasoningEffort.max);
+    await _chooseModel(tester, 'daily', 'think-model');
+    expect(_selectedEffort(tester), ReasoningEffort.high);
     expect(tester.takeException(), isNull);
   });
 
@@ -822,10 +951,14 @@ void main() {
     await _setEffort(tester, ReasoningEffort.high);
     gate.complete();
     await tester.pumpAndSettle();
-    expect(storage.modelWrites, 3);
+    expect(storage.modelWrites, 2);
+    expect(storage.effortWrites, 1);
     expect(find.textContaining('未能完整保存选择'), findsNothing);
     expect(host.preferences.getString('last_profile_id'), 'workspace');
-    expect(host.preferences.getString('last_reasoning_effort'), 'high');
+    expect(
+      _storedEffort(host.preferences, 'workspace', 'think-model'),
+      ReasoningEffort.high,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -926,7 +1059,10 @@ void main() {
       await _setEffort(tester, ReasoningEffort.high);
       expect(find.byType(ModelPickerSheet), findsOneWidget);
       expect(host.preferences.getString('last_model'), longId);
-      expect(host.preferences.getString('last_reasoning_effort'), 'high');
+      expect(
+        _storedEffort(host.preferences, profileId, longId),
+        ReasoningEffort.high,
+      );
       await _tapVisible(tester, find.byTooltip('关闭'));
       expect(find.byType(ModelPickerSheet), findsNothing);
       expect(tester.takeException(), isNull);
@@ -1191,6 +1327,14 @@ class _StubModeChatController extends ChatController {
   Future<bool> setConversationMode(ConversationMode mode) => onSetMode(mode);
 }
 
+ReasoningEffort _storedEffort(
+  SharedPreferences preferences,
+  String profileId,
+  String modelId,
+) =>
+    SettingsStorage(preferences)
+        .readModelReasoningEffort(profileId: profileId, model: modelId);
+
 class _ControlledSettings extends SettingsStorage {
   _ControlledSettings(super.preferences);
 
@@ -1200,6 +1344,7 @@ class _ControlledSettings extends SettingsStorage {
   int modelWrites = 0;
   int failModelWrites = 0;
   Completer<void>? modelGate;
+  Completer<void>? effortGate;
 
   @override
   Future<void> writeLastModelSelection({
@@ -1217,9 +1362,18 @@ class _ControlledSettings extends SettingsStorage {
   }
 
   @override
-  Future<void> writeLastReasoningEffort(String effortName) async {
+  Future<void> writeModelReasoningEffort({
+    required String profileId,
+    required String model,
+    required ReasoningEffort effort,
+  }) async {
     effortWrites++;
+    await effortGate?.future;
     if (failEffort) throw StateError('private diagnostic');
-    await super.writeLastReasoningEffort(effortName);
+    await super.writeModelReasoningEffort(
+      profileId: profileId,
+      model: model,
+      effort: effort,
+    );
   }
 }

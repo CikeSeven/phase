@@ -109,7 +109,7 @@ abstract final class AssistantPersonaPolishService {
           return describeChatModelSelection(
             profile: profile,
             model: preferred.modelId,
-            effort: preferred.reasoningEffort,
+            effort: ReasoningEffort.off,
           );
         }
       }

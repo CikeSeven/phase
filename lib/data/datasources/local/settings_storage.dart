@@ -14,6 +14,7 @@ import '../../models/permission_mode.dart';
 import '../../models/storage_mount.dart';
 import '../../models/media_generation.dart';
 import '../../models/model_routing.dart';
+import '../../models/reasoning_effort.dart';
 import '../../models/video_generation.dart';
 import '../../models/web_search_settings.dart';
 import '../../models/tool_permission.dart';
@@ -32,6 +33,8 @@ class SettingsStorage {
   final _writingMediaGeneration = <MediaGenerationKind>{};
   ModelRoutingConfig? _modelRouting;
   bool _writingModelRouting = false;
+  Map<String, Map<String, ReasoningEffort>>? _modelReasoningEfforts;
+  ReasoningEffort? _legacyUnboundReasoningEffort;
 
   List<ToolPermissionRule> readToolPermissionRules() {
     if (_permissionRules case final cached?) return cached;
@@ -409,6 +412,7 @@ class SettingsStorage {
   static const _lastProfileIdKey = 'last_profile_id';
   static const _lastModelKey = 'last_model';
   static const _lastReasoningEffortKey = 'last_reasoning_effort';
+  static const _modelReasoningEffortsKey = 'model_reasoning_efforts_v1';
 
   String? readLastProfileId() => _prefs.getString(_lastProfileIdKey);
 
@@ -419,16 +423,136 @@ class SettingsStorage {
     required String profileId,
     required String model,
   }) async {
-    await _prefs.setString(_lastProfileIdKey, profileId);
-    await _prefs.setString(_lastModelKey, model);
+    // 若旧版全局 last_reasoning_effort 尚未迁移到按模型映射，先固化到旧模型名下，
+    // 防止改写 last_profile_id / last_model 后被误算到新模型。
+    if (_prefs.getString(_modelReasoningEffortsKey) == null &&
+        _prefs.getString(_lastReasoningEffortKey) != null) {
+      final migrated = _ensureModelReasoningEffortsLoaded();
+      await _persistModelReasoningEfforts(migrated);
+    }
+    try {
+      if (!await _prefs.setString(_lastProfileIdKey, profileId) ||
+          !await _prefs.setString(_lastModelKey, model)) {
+        throw const StorageFailure('模型选择保存失败');
+      }
+    } on Failure {
+      rethrow;
+    } on Object {
+      throw const StorageFailure('模型选择保存失败');
+    }
   }
 
-  /// 最近使用的推理等级（ReasoningEffort.name）；未设置时返回 null。
-  String? readLastReasoningEffort() =>
-      _prefs.getString(_lastReasoningEffortKey);
+  /// 读取指定模型（服务商 × 模型 ID）绑定的推理等级；未记录时默认关闭。
+  ReasoningEffort readModelReasoningEffort({
+    required String profileId,
+    required String model,
+  }) {
+    final map = _ensureModelReasoningEffortsLoaded();
+    final stored = map[profileId]?[model];
+    if (stored != null) return stored;
+    if (_legacyUnboundReasoningEffort case final fallback?) {
+      return fallback;
+    }
+    return ReasoningEffort.off;
+  }
 
-  Future<void> writeLastReasoningEffort(String effortName) {
-    return _prefs.setString(_lastReasoningEffortKey, effortName);
+  /// 保存指定模型（服务商 × 模型 ID）绑定的推理等级。
+  Future<void> writeModelReasoningEffort({
+    required String profileId,
+    required String model,
+    required ReasoningEffort effort,
+  }) async {
+    final current = _ensureModelReasoningEffortsLoaded();
+    final next = <String, Map<String, ReasoningEffort>>{
+      for (final entry in current.entries)
+        entry.key: Map<String, ReasoningEffort>.of(entry.value),
+    };
+    next.putIfAbsent(profileId, () => {})[model] = effort;
+    await _persistModelReasoningEfforts(next);
+  }
+
+  Map<String, Map<String, ReasoningEffort>>
+  _ensureModelReasoningEffortsLoaded() {
+    if (_modelReasoningEfforts case final cached?) return cached;
+    final raw = _prefs.getString(_modelReasoningEffortsKey);
+    if (raw != null) {
+      final parsed = <String, Map<String, ReasoningEffort>>{};
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final profileEntry in decoded.entries) {
+            final profileId = profileEntry.key;
+            final rawModels = profileEntry.value;
+            if (profileId is! String ||
+                profileId.isEmpty ||
+                rawModels is! Map) {
+              continue;
+            }
+            final models = <String, ReasoningEffort>{};
+            for (final modelEntry in rawModels.entries) {
+              final modelId = modelEntry.key;
+              final effortName = modelEntry.value;
+              if (modelId is! String ||
+                  modelId.isEmpty ||
+                  effortName is! String) {
+                continue;
+              }
+              models[modelId] = ReasoningEffort.fromName(effortName);
+            }
+            if (models.isNotEmpty) {
+              parsed[profileId] = models;
+            }
+          }
+        }
+      } on Object {
+        // 损坏的推理等级映射回退为空表，避免阻断模型选择与启动。
+      }
+      _legacyUnboundReasoningEffort = null;
+      return _modelReasoningEfforts = parsed;
+    }
+
+    // 兼容旧版全局单一 last_reasoning_effort：归属到当时记录的 last_profile_id × last_model，
+    // 未指定模型时仅在首次写入前作为全局回退。
+    final migrated = <String, Map<String, ReasoningEffort>>{};
+    final legacyEffortName = _prefs.getString(_lastReasoningEffortKey);
+    if (legacyEffortName != null) {
+      final legacyEffort = ReasoningEffort.fromName(legacyEffortName);
+      final legacyProfileId = _prefs.getString(_lastProfileIdKey);
+      final legacyModel = _prefs.getString(_lastModelKey);
+      if (legacyProfileId != null &&
+          legacyProfileId.isNotEmpty &&
+          legacyModel != null &&
+          legacyModel.isNotEmpty) {
+        migrated[legacyProfileId] = {legacyModel: legacyEffort};
+      } else {
+        _legacyUnboundReasoningEffort = legacyEffort;
+      }
+    }
+    return _modelReasoningEfforts = migrated;
+  }
+
+  Future<void> _persistModelReasoningEfforts(
+    Map<String, Map<String, ReasoningEffort>> next,
+  ) async {
+    final encoded = jsonEncode({
+      for (final entry in next.entries)
+        entry.key: {
+          for (final modelEntry in entry.value.entries)
+            modelEntry.key: modelEntry.value.name,
+        },
+    });
+    try {
+      if (!await _prefs.setString(_modelReasoningEffortsKey, encoded)) {
+        throw const StorageFailure('推理等级保存失败');
+      }
+      _modelReasoningEfforts = next;
+      _legacyUnboundReasoningEffort = null;
+      await _prefs.remove(_lastReasoningEffortKey);
+    } on Failure {
+      rethrow;
+    } on Object {
+      throw const StorageFailure('推理等级保存失败');
+    }
   }
 
   /// 「存量模型统一默认支持推理」迁移是否已完成。

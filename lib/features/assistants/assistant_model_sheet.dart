@@ -9,11 +9,11 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/model_selection.dart';
 import '../../../data/models/profile_model.dart';
 import '../../../data/models/provider_profile.dart';
-import '../../../data/models/reasoning_effort.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 
-/// 选择助手的默认模型（含服务商与推理等级）；返回 null 表示取消。
+/// 选择助手的默认模型（含服务商）；返回 null 表示取消。
 ///
+/// 推理等级独立绑定在模型维度上，不在助手侧配置。
 /// 传入 [onClear] 且当前已设默认模型时，顶栏右侧提供「跟随当前」快捷清除入口。
 Future<ModelSelection?> showAssistantModelSheet(
   BuildContext context, {
@@ -42,8 +42,6 @@ class _AssistantModelSheet extends ConsumerStatefulWidget {
 class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
   final _searchController = TextEditingController();
   var _query = '';
-  late ReasoningEffort _effort =
-      widget.current?.reasoningEffort ?? ReasoningEffort.off;
 
   @override
   void dispose() {
@@ -90,10 +88,6 @@ class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
               child: const Text('跟随当前'),
             )
           : null,
-      footer: _EffortRow(
-        effort: _effort,
-        onChanged: (effort) => setState(() => _effort = effort),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -168,10 +162,11 @@ class _AssistantModelSheetState extends ConsumerState<_AssistantModelSheet> {
                                 ModelSelection(
                                   profileId: option.profile.id,
                                   modelId: option.model.id,
-                                  reasoningEffort: _effort,
                                   temperature: widget.current?.temperature,
+                                  topP: widget.current?.topP,
                                   maxOutputTokens:
                                       widget.current?.maxOutputTokens,
+                                  extraBody: widget.current?.extraBody,
                                 ),
                               ),
                             ),
@@ -215,32 +210,6 @@ class _ModelOption extends StatelessWidget {
         showChevron: false,
         onTap: onTap,
       ),
-    );
-  }
-}
-
-class _EffortRow extends StatelessWidget {
-  const _EffortRow({required this.effort, required this.onChanged});
-
-  final ReasoningEffort effort;
-  final ValueChanged<ReasoningEffort> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    const levels = [ReasoningEffort.off, ...ReasoningEffort.levels];
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const QiaoyueFieldLabel('推理等级'),
-        QiaoyueSegmentedControl<ReasoningEffort>(
-          value: effort,
-          options: [
-            for (final value in levels) (value: value, label: value.label),
-          ],
-          onChanged: onChanged,
-        ),
-      ],
     );
   }
 }

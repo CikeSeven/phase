@@ -12,16 +12,20 @@ import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/attachment_storage.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
+import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/memory_consolidation.dart';
 import 'package:phase/data/models/memory_entry.dart';
 import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/personalization.dart';
+import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/memory_consolidation_repository.dart';
 import 'package:phase/data/repositories/memory_governance.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
 import 'package:phase/data/repositories/personalization_repository.dart';
+import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/data/repositories/skill_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/assistants/assistant_create_page.dart';
@@ -1159,6 +1163,67 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('style-override-done')));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await closeHost(tester, host.container);
+  });
+
+  testWidgets('助手详情页默认模型仅选择模型，不展示或保存推理等级', (tester) async {
+    final profileRepo = ProviderProfileRepository(
+      db,
+      SecureKeyStorage(FakeSecureStorage()),
+    );
+    final profile = await profileRepo.createProfile(
+      name: '默认网关',
+      baseUrl: 'https://example.invalid/v1',
+      protocol: ApiProtocol.openaiResponses,
+      models: const [
+        ProfileModel(id: 'think-a', supportsReasoning: true),
+        ProfileModel(id: 'think-b', supportsReasoning: true),
+      ],
+    );
+    // 模拟历史数据残留 reasoningEffort，详情页与重选流程均不得展示或保留它。
+    final assistant = await seedAssistant(
+      id: 'a-legacy-effort',
+      name: '历史模型助手',
+      prompt: '',
+      selection: ModelSelection(
+        profileId: profile.id,
+        modelId: 'think-a',
+        reasoningEffort: ReasoningEffort.high,
+      ),
+      contextPolicy: const AssistantContextPolicy(),
+    );
+
+    final host = await pumpHost(
+      tester,
+      initialLocation: '/assistants/${assistant.id}',
+    );
+
+    final modelRow = find.byKey(const ValueKey('pick-default-model'));
+    expect(
+      find.descendant(of: modelRow, matching: find.text('think-a')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('推理'), findsNothing);
+
+    await tester.tap(modelRow);
+    await tester.pumpAndSettle();
+    expect(find.text('推理等级'), findsNothing);
+
+    final optionB = find.byKey(
+      ValueKey('assistant-model-${profile.id}-think-b'),
+    );
+    await tester.tap(optionB);
+    await tester.pumpAndSettle();
+
+    final saved = (await AssistantRepository(db).getById(assistant.id))!;
+    expect(saved.defaultModelSelection?.profileId, profile.id);
+    expect(saved.defaultModelSelection?.modelId, 'think-b');
+    expect(saved.defaultModelSelection?.reasoningEffort, ReasoningEffort.off);
+    expect(
+      find.descendant(of: modelRow, matching: find.text('think-b')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await closeHost(tester, host.container);
   });

@@ -12,7 +12,6 @@ import '../../core/widgets/icons/icons.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/model_selection.dart';
 import '../../data/models/personalization.dart';
-import '../../data/models/reasoning_effort.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../chat/chat_controller.dart';
 import '../tools/tool.dart';
@@ -239,9 +238,7 @@ class _AssistantCreatePageState extends ConsumerState<AssistantCreatePage> {
     final model = profile?.models
         .where((m) => m.id == selection.modelId)
         .firstOrNull;
-    final name = model?.label ?? selection.modelId;
-    if (selection.reasoningEffort == ReasoningEffort.off) return name;
-    return '$name · 推理${selection.reasoningEffort.label}';
+    return model?.label ?? selection.modelId;
   }
 
   @override
