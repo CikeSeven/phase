@@ -5,6 +5,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/utils/logger.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
+import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/memory_consolidation_repository.dart';
@@ -41,6 +42,7 @@ class DreamingScheduler {
   String? _lastActiveConversationId;
   bool _startupRecovered = false;
   bool _draining = false;
+  bool _drainRequested = false;
   bool _disposed = false;
 
   /// 应用启动时将上次中断残留的 `running` 任务恢复为 `queued`，并按当前策略决定是否继续消化。
@@ -195,14 +197,34 @@ class DreamingScheduler {
   }
 
   Future<void> _drainSafe() async {
-    if (_disposed || _draining) return;
+    if (_disposed) return;
+    if (_draining) {
+      _drainRequested = true;
+      return;
+    }
     _draining = true;
     try {
-      await consolidator.drainQueue(maxJobs: 3);
+      var passes = 0;
+      const maxPasses = 10;
+      while (!_disposed && passes < maxPasses) {
+        _drainRequested = false;
+        passes++;
+        final summary = await consolidator.drainQueue(maxJobs: 3);
+        if (_disposed) break;
+        if (_drainRequested) continue;
+        if (summary.processedJobs > 0) {
+          final remaining = await consolidation.listQueuedJobs(limit: 1);
+          if (remaining.isNotEmpty) continue;
+        }
+        break;
+      }
     } catch (error) {
       AppLogger.warning('执行自动记忆整理队列失败 (${error.runtimeType})');
     } finally {
       _draining = false;
+    }
+    if (_drainRequested && !_disposed) {
+      unawaited(_drainSafe());
     }
   }
 
@@ -223,6 +245,7 @@ Future<MemoryConsolidator> memoryConsolidator(
   personalization: await ref.watch(personalizationRepositoryProvider.future),
   consolidation: await ref.watch(memoryConsolidationRepositoryProvider.future),
   requests: await ref.watch(modelRequestRepositoryProvider.future),
+  runs: await ref.watch(agentRunRepositoryProvider.future),
   profiles: await ref.watch(providerProfileRepositoryProvider.future),
   keys: ref.watch(secureKeyStorageProvider),
   credentials: ref.watch(providerCredentialResolverProvider),

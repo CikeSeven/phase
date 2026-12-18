@@ -378,4 +378,89 @@ void main() {
     expect(pinPayload.containsKey('content'), isFalse);
     expect(pinRes.content, isNot(contains('独立密钥管理')));
   });
+
+  test('update_memory 合并次要记忆时必须提供全部 expectedMergeRevisions 且校验一致', () async {
+    final conv = await conversations.createConversation(
+      title: '合并版本校验会话',
+      assistantId: 'a1',
+    );
+    final global = await personalization.load();
+    final assistant = (await assistants.getById('a1'))!;
+    final effective = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: assistant.contextPolicy,
+    );
+    final auth = MemoryToolAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: conv.id,
+      assistantId: 'a1',
+      scope: MemoryScope.assistantAndGlobal,
+      effectivePolicy: effective,
+    );
+    final updateTool = UpdateMemoryTool(
+      repository: memories,
+      auth: auth,
+      sourceMessageId: 'msg-merge',
+    );
+    final primary = await memories.add(content: '主记忆条目');
+    final secondary = await memories.add(content: '次要记忆条目');
+
+    // 省略 expectedMergeRevisions：参数校验和执行均必须拒绝，且不得删除次要条目。
+    expect(
+      updateTool.validateArguments({
+        'id': primary.id,
+        'expectedRevision': primary.revision,
+        'content': '合并后的记忆正文',
+        'mergeIds': [secondary.id],
+      }),
+      isNotNull,
+    );
+    final missingRev = await updateTool.execute(
+      {
+        'id': primary.id,
+        'expectedRevision': primary.revision,
+        'content': '合并后的记忆正文',
+        'mergeIds': [secondary.id],
+      },
+      toolCtx(conv.id),
+      RunCancellation(),
+    );
+    expect(missingRev.ok, isFalse);
+    expect(await memories.getById(secondary.id), isNotNull);
+
+    // 用户编辑次要条目后，持旧版本号合并必须拒绝并保留次要条目最新内容。
+    await memories.update(secondary.id, content: '用户刚更新的次要记忆');
+    final staleRev = await updateTool.execute(
+      {
+        'id': primary.id,
+        'expectedRevision': primary.revision,
+        'content': '基于旧内容生成的合并正文',
+        'mergeIds': [secondary.id],
+        'expectedMergeRevisions': {secondary.id: 1},
+      },
+      toolCtx(conv.id),
+      RunCancellation(),
+    );
+    expect(staleRev.ok, isFalse);
+    expect((await memories.getById(secondary.id))?.content, '用户刚更新的次要记忆');
+
+    // 提供最新版本号后合并成功。
+    final latestSecondary = (await memories.getById(secondary.id))!;
+    final okMerge = await updateTool.execute(
+      {
+        'id': primary.id,
+        'expectedRevision': primary.revision,
+        'content': '融合最新次要内容后的合并正文',
+        'mergeIds': [secondary.id],
+        'expectedMergeRevisions': {secondary.id: latestSecondary.revision},
+      },
+      toolCtx(conv.id),
+      RunCancellation(),
+    );
+    expect(okMerge.ok, isTrue);
+    expect(await memories.getById(secondary.id), isNull);
+    expect((await memories.getById(primary.id))?.content, '融合最新次要内容后的合并正文');
+  });
 }

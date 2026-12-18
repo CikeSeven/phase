@@ -200,14 +200,25 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
     });
   }
 
-  void _onMemoryScopeChanged(MemoryScope scope) {
-    final access = MemoryAccessScope.fromLegacy(scope);
+  void _onMemoryAccessScopeChanged(MemoryAccessScope access) {
+    final previous =
+        _contextPolicy.memoryReadScope ??
+        MemoryAccessScope.fromLegacy(_memoryScope);
+    final nextProactive = access == MemoryAccessScope.none
+        ? false
+        : (previous == MemoryAccessScope.none
+              ? true
+              : _contextPolicy.proactiveInjectionEnabled);
     setState(() {
-      _memoryScope = scope;
+      _memoryScope = access.toLegacy();
       _contextPolicy = _contextPolicy.copyWith(
         memoryReadScope: access,
         memoryWriteScope: access,
-        proactiveInjectionEnabled: scope != MemoryScope.disabled,
+        proactiveInjectionEnabled: nextProactive,
+        clearAutoConsolidationEnabled:
+            previous == MemoryAccessScope.none &&
+            access != MemoryAccessScope.none &&
+            _contextPolicy.autoConsolidationEnabled == false,
       );
     });
   }
@@ -563,7 +574,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                         memoryScope: _memoryScope,
                         policy: _contextPolicy,
                         enabled: !_saving,
-                        onScopeChanged: _onMemoryScopeChanged,
+                        onAccessScopeChanged: _onMemoryAccessScopeChanged,
                         onPolicyChanged: (next) => setState(() {
                           _contextPolicy = next;
                           if (next.memoryReadScope != null) {

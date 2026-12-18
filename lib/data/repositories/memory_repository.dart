@@ -348,6 +348,8 @@ class MemoryRepository {
     List<MemorySourceRef> extraSources = const [],
     MemoryScopeType? expectedScopeType,
     String? expectedOwnerId,
+    String? excludeConsolidationJobId,
+    String? excludeConsolidationOpId,
     String actor = 'mainModel',
   }) => _guard(() async {
     _validate(mergedContent);
@@ -407,7 +409,11 @@ class MemoryRepository {
           throw OperationFailure('待合并记忆 $otherId 发生并发修改');
         }
         await deleteMemorySearchFts(db, otherId);
-        await _invalidatePendingConsolidationOpsTx(otherId);
+        await _invalidatePendingConsolidationOpsTx(
+          otherId,
+          excludeJobId: excludeConsolidationJobId,
+          excludeOpId: excludeConsolidationOpId,
+        );
       }
 
       final now = DateTime.now();
@@ -821,7 +827,11 @@ class MemoryRepository {
     return suppression;
   }
 
-  Future<void> _invalidatePendingConsolidationOpsTx(String memoryId) async {
+  Future<void> _invalidatePendingConsolidationOpsTx(
+    String memoryId, {
+    String? excludeJobId,
+    String? excludeOpId,
+  }) async {
     final rows =
         await (db.select(db.memoryConsolidationJobs)..where(
               (t) =>
@@ -833,7 +843,13 @@ class MemoryRepository {
       var changed = false;
       final nextOps = <ConsolidationCandidateOp>[];
       for (final op in ops) {
-        if (op.approved == null &&
+        final isCurrentApprovedOp =
+            excludeJobId != null &&
+            excludeOpId != null &&
+            row.id == excludeJobId &&
+            op.id == excludeOpId;
+        if (!isCurrentApprovedOp &&
+            op.approved == null &&
             (op.targetId == memoryId || op.targetIds.contains(memoryId))) {
           changed = true;
           nextOps.add(op.copyWith(approved: false));

@@ -166,6 +166,7 @@ void main() {
     expect(snapshot.stableSystemPrompt, contains('严谨的移动端系统架构师'));
     expect(snapshot.stableSystemPrompt, contains('回答先给结论再展开细节'));
     expect(snapshot.dynamicMessage, isNotNull);
+    expect(snapshot.dynamicMessage!.role, ChatRole.user);
     final snapText =
         (snapshot.dynamicMessage!.parts.single as ResolvedText).text;
     expect(snapText, contains('小七'));
@@ -247,17 +248,17 @@ void main() {
     expect(snap.diagnostics.budget.borrowedTokens, greaterThan(0));
   });
 
-  test('四协议真实请求构造兼容动态上下文快照与工具调用配对', () async {
+  test('四协议真实请求构造兼容动态上下文快照与工具调用配对，且检索内容不提升为 system/developer 指令', () async {
     const dynamicMsg = ResolvedMessage(
-      role: ChatRole.system,
+      role: ChatRole.user,
       runtimeContextSections: {'personalization_snapshot'},
       isDynamicContext: true,
       snapshotVersion: 'snap-v1',
       parts: [
         ResolvedText(
-          '<phase_runtime_context section="personalization_snapshot" version="snap-v1">\n'
+          '<phase_reference_context section="personalization_snapshot" version="snap-v1">\n'
           '[长期记忆]\n- 偏好简洁回答\n'
-          '</phase_runtime_context>',
+          '</phase_reference_context>',
         ),
       ],
     );
@@ -287,6 +288,7 @@ void main() {
     expect(attached[1].role, ChatRole.assistant);
     expect(attached[2].role, ChatRole.tool);
     expect(attached[3].isDynamicContext, isTrue);
+    expect(attached[3].role, ChatRole.user);
     expect(attached[4].role, ChatRole.user);
 
     final req = ChatRequest(
@@ -299,16 +301,46 @@ void main() {
       req,
       compat: const OpenAiCompat(),
     );
-    expect(jsonEncode(completionsBody), contains('personalization_snapshot'));
+    final compMessages = (completionsBody['messages'] as List)
+        .cast<Map<String, dynamic>>();
+    final compSnap = compMessages.firstWhere(
+      (m) => jsonEncode(m).contains('personalization_snapshot'),
+    );
+    expect(compSnap['role'], 'user');
+    expect(
+      compMessages
+          .where((m) => m['role'] == 'system' || m['role'] == 'developer')
+          .every((m) => !jsonEncode(m).contains('personalization_snapshot')),
+      isTrue,
+    );
 
     final responsesBody = await buildResponsesPayload(req);
-    expect(jsonEncode(responsesBody), contains('personalization_snapshot'));
+    final respInput = (responsesBody['input'] as List)
+        .cast<Map<String, dynamic>>();
+    final respSnap = respInput.firstWhere(
+      (m) => jsonEncode(m).contains('personalization_snapshot'),
+    );
+    expect(respSnap['role'], 'user');
+    expect(
+      respInput
+          .where((m) => m['role'] == 'system' || m['role'] == 'developer')
+          .every((m) => !jsonEncode(m).contains('personalization_snapshot')),
+      isTrue,
+    );
 
     final anthropicBody = await buildAnthropicPayload(req);
     expect(jsonEncode(anthropicBody), contains('personalization_snapshot'));
+    expect(
+      jsonEncode(anthropicBody['system']),
+      isNot(contains('personalization_snapshot')),
+    );
 
     final googleBody = await buildGooglePayload(req);
     expect(jsonEncode(googleBody), contains('personalization_snapshot'));
+    expect(
+      jsonEncode(googleBody['systemInstruction']),
+      isNot(contains('personalization_snapshot')),
+    );
   });
 
   test('HostEnvironmentSource 在临时会话或关闭档案时隔离时区，且普通问答不因填写地区触发环境注入', () async {

@@ -3,9 +3,15 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/data/models/chat_message.dart';
+import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/features/chat/tool_confirmation_sheet.dart';
+import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/tools/tool_card.dart';
+import 'package:phase/features/tools/tool_executor.dart';
+import 'package:phase/features/tools/tool_memory_history_panel.dart';
 
 void main() {
   ToolCallRecord record({
@@ -270,6 +276,181 @@ void main() {
     expect(find.textContaining('第一页可独立解析的消息正文'), findsOneWidget);
     expect(find.textContaining('仍有后续分页'), findsOneWidget);
     expect(find.textContaining('0 条消息'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('记忆与跨会话面板展示及复制统一脱敏，确认底板复用结构化预览且无效参数不致渲染崩溃', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 1200);
+    addTearDown(tester.view.reset);
+
+    // 1. 无效参数类型的 search_history / read_memory 在聊天编排阶段绝不抛出 TypeError。
+    final invalidSearch = record(
+      toolName: 'search_history',
+      args: {'query': 12345},
+      status: ToolCallStatus.failed,
+      errorMessage: '查询词需为 1–200 字',
+    );
+    final invalidReadMem = record(
+      toolName: 'read_memory',
+      args: {
+        'query': {'bad': true},
+      },
+      status: ToolCallStatus.failed,
+      errorMessage: '查询最多 200 字',
+    );
+    final msg = ChatMessage(
+      id: 'm-invalid-args',
+      conversationId: 'c1',
+      role: ChatRole.assistant,
+      status: MessageStatus.completed,
+      parts: [
+        ToolCallPart(toolCallId: invalidSearch.id),
+        ToolCallPart(toolCallId: invalidReadMem.id),
+      ],
+      createdAt: DateTime(2026, 6, 1),
+    );
+    final compiled = compileTurnChoreography(
+      message: msg,
+      isRunning: false,
+      isError: false,
+      showEndActions: false,
+      records: {
+        invalidSearch.id: invalidSearch,
+        invalidReadMem.id: invalidReadMem,
+      },
+      streamingCalls: const {},
+    );
+    expect(compiled.steps, isNotEmpty);
+
+    // 2. write_memory 确认面板与复制入口对带凭据 URL 和 Bearer Token 统一脱敏。
+    String? copiedText;
+    final secretWrite = record(
+      toolName: 'write_memory',
+      args: {
+        'scope': 'global',
+        'content': '使用接口 https://alice:s3cr3t@api.example.com/v1?token=tok_99999999 且头为 Bearer secret_bearer_token_value',
+      },
+      status: ToolCallStatus.awaitingConfirmation,
+    );
+    final secretReadConv = record(
+      toolName: 'read_conversation',
+      args: {'conversationId': 'conv-sec'},
+      output: jsonEncode({
+        'conversationId': 'conv-sec',
+        'conversationTitle': '接口调试 https://u:p@secret.test/x?key=k123456',
+        'messages': [
+          {
+            'messageId': 'm1',
+            'role': 'user',
+            'text': '临时密钥 sk-1234567890abcdef 和 password=my_top_secret',
+          },
+        ],
+        'complete': true,
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                ToolMemoryPanel(
+                  record: secretWrite,
+                  output: '',
+                  onCopy: (text, _) => copiedText = text,
+                ),
+                const SizedBox(height: 12),
+                ToolCrossConversationPanel(
+                  record: secretReadConv,
+                  output: '',
+                  onCopy: (text, _) => copiedText = text,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('s3cr3t'), findsNothing);
+    expect(find.textContaining('tok_99999999'), findsNothing);
+    expect(find.textContaining('secret_bearer_token_value'), findsNothing);
+    expect(find.textContaining('sk-1234567890abcdef'), findsNothing);
+    expect(find.textContaining('my_top_secret'), findsNothing);
+    expect(find.textContaining('https://api.example.com/v1'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('复制内容').first);
+    await tester.pumpAndSettle();
+    expect(copiedText, isNotNull);
+    expect(copiedText, isNot(contains('s3cr3t')));
+    expect(copiedText, isNot(contains('tok_99999999')));
+    expect(copiedText, isNot(contains('secret_bearer_token_value')));
+
+    // 3. ToolConfirmationSheet 为 search_history 与 read_conversation 复用结构化确认预览。
+    final pendingSearch = record(
+      toolName: 'search_history',
+      args: {'query': '架构评审', 'limit': 5, 'lookbackDays': 14},
+      status: ToolCallStatus.awaitingConfirmation,
+    );
+    final pendingReadConv = record(
+      toolName: 'read_conversation',
+      args: {
+        'conversationId': 'conv-target-42',
+        'messageId': 'msg-anchor-7',
+        'window': 6,
+      },
+      status: ToolCallStatus.awaitingConfirmation,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ToolConfirmationSheet(
+            request: ToolConfirmationRequest(
+              record: pendingSearch,
+              summary: '搜索历史会话：架构评审',
+              policy: ToolPolicy.ask,
+              expiresAt: DateTime.now().add(const Duration(minutes: 2)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ToolCrossConversationPanel), findsOneWidget);
+    expect(find.textContaining('架构评审'), findsWidgets);
+    expect(find.textContaining('未在已授权的其他历史会话中找到匹配片段'), findsNothing);
+    expect(find.textContaining('lookbackDays'), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ToolConfirmationSheet(
+            request: ToolConfirmationRequest(
+              record: pendingReadConv,
+              summary: '回读授权历史会话',
+              policy: ToolPolicy.ask,
+              expiresAt: DateTime.now().add(const Duration(minutes: 2)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ToolCrossConversationPanel), findsOneWidget);
+    expect(find.text('目标会话'), findsOneWidget);
+    expect(find.text('conv-target-42'), findsOneWidget);
+    expect(find.text('锚点消息'), findsOneWidget);
+    expect(find.text('msg-anchor-7'), findsOneWidget);
+    expect(find.textContaining('该会话片段暂无可展示消息'), findsNothing);
+    expect(find.textContaining('conversationId'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,7 +1,11 @@
 import 'dart:convert';
 
+import '../../../data/datasources/local/app_database.dart';
+import '../../../data/models/conversation.dart';
 import '../../../data/models/message_part.dart';
+import '../../../data/models/personalization.dart';
 import '../../../data/models/tool_policy.dart';
+import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
 import '../../../providers/request_plan.dart';
@@ -14,6 +18,7 @@ import '../../skills/read_skill_tool.dart';
 import '../../memory/memory_tools.dart';
 import '../../web_search/web_tools.dart';
 import 'cross_conversation_tools.dart';
+import 'tool_history_authorization.dart';
 
 /// 宿主类型白名单；不接受 MCP 自报的 readOnly 或同名工具。
 bool historyReadOnlyTool(Tool? tool) =>
@@ -32,9 +37,29 @@ bool historyReadOnlyTool(Tool? tool) =>
     (tool is MemoryTool && !tool.write);
 
 class ReadHistoryTool extends Tool {
-  const ReadHistoryTool(this.conversations, this.calls);
+  const ReadHistoryTool(this.conversations, this.calls, {this.auth, this.db});
   final ConversationRepository conversations;
   final ToolCallRepository calls;
+  final MemoryToolAuth? auth;
+  final AppDatabase? db;
+
+  Future<EffectiveContextPolicy?> _resolveLivePolicy(
+    Conversation conversation,
+  ) async {
+    if (auth != null) {
+      return auth!.resolveLivePolicy();
+    }
+    if (conversation.isTemporary || conversation.sessionContextPolicy != null) {
+      return resolveEffectiveContextPolicy(
+        global: const GlobalPersonalizationSettings(),
+        isTemporarySession: conversation.isTemporary,
+        sessionPolicy: conversation.sessionContextPolicy,
+        hasProject: conversation.projectId != null,
+      );
+    }
+    return null;
+  }
+
   @override
   String get name => 'read_history';
   @override
@@ -72,13 +97,44 @@ class ReadHistoryTool extends Tool {
     final message = branch.where((m) => m.id == sourceId).firstOrNull;
     Object evidence;
     if (message != null) {
+      // 若该消息包含已撤销授权的记忆或跨会话工具回执，隐藏其文本载荷，防止绕过工具记录权限检查。
+      String? revokedMessageNotice;
+      final toolResultIds = {
+        for (final part in message.parts.whereType<ToolResultPart>())
+          part.toolCallId,
+      };
+      if (toolResultIds.isNotEmpty) {
+        final livePolicy = await _resolveLivePolicy(thread.conversation);
+        if (livePolicy != null) {
+          final records = await conversations.toolCallsByIds(toolResultIds);
+          for (final record in records.values) {
+            if (record.source?.kind == ToolSourceKind.mcp ||
+                !isPersonalizationHistoryTool(record.toolName)) {
+              continue;
+            }
+            final notice = await revokedToolHistoryNotice(
+              toolName: record.toolName,
+              resultContent: record.result ?? message.text,
+              policy: livePolicy,
+              conversationId: context.conversationId,
+              assistantId: auth?.assistantId ?? thread.conversation.assistantId,
+              projectId: auth?.projectId ?? thread.conversation.projectId,
+              db: db,
+            );
+            if (notice != null) {
+              revokedMessageNotice = notice;
+              break;
+            }
+          }
+        }
+      }
       evidence = {
         'role': message.role.name,
         'status': message.status.name,
         'parts': [
           for (final part in message.parts)
             switch (part) {
-              TextPart(:final text) => {'text': text},
+              TextPart(:final text) => {'text': revokedMessageNotice ?? text},
               RuntimeContextPart(:final section, :final text) => {
                 'runtimeContext': section,
                 'text': text,
@@ -175,6 +231,24 @@ class ReadHistoryTool extends Tool {
         final record = await calls.getById(sourceId);
         if (!branch.any((m) => m.id == record.assistantMessageId)) {
           return const ToolOutcome.failure('来源归属不匹配');
+        }
+        if (record.source?.kind != ToolSourceKind.mcp &&
+            isPersonalizationHistoryTool(record.toolName)) {
+          final livePolicy = await _resolveLivePolicy(thread.conversation);
+          if (livePolicy != null) {
+            final notice = await revokedToolHistoryNotice(
+              toolName: record.toolName,
+              resultContent: record.result,
+              policy: livePolicy,
+              conversationId: context.conversationId,
+              assistantId: auth?.assistantId ?? thread.conversation.assistantId,
+              projectId: auth?.projectId ?? thread.conversation.projectId,
+              db: db,
+            );
+            if (notice != null) {
+              return ToolOutcome.failure(notice, errorCode: 'historyScope');
+            }
+          }
         }
         evidence = {
           'tool': record.toolName,

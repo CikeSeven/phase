@@ -233,4 +233,25 @@ void main() {
     expect(restore2.importedSuppressionsCount, 0);
     expect(restore2.skippedSuppressionsCount, 1);
   });
+
+  test('JSON 导入拒绝未知 scopeType，绝不静默降级为 global', () async {
+    const payload = '''
+{
+  "schema": "phase.memories.v1",
+  "entries": [
+    {"scopeType": "team_private", "ownerId": "t1", "content": "团队私有条目不应变为全局"},
+    {"scopeType": "projct", "ownerId": "p1", "content": "拼错项目作用域不应变为全局"}
+  ],
+  "suppressions": [
+    {"scopeType": "workspace_only", "ownerId": "w1", "topicLabel": "未知抑制作用域"}
+  ]
+}
+''';
+    final result = await repo.importMemoriesJson(payload);
+    expect(result.importedCount, 0);
+    expect(result.importedSuppressionsCount, 0);
+    expect(result.errors, hasLength(3));
+    expect(await repo.listAll(), isEmpty);
+    expect(await repo.listSuppressions(), isEmpty);
+  });
 }

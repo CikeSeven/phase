@@ -467,13 +467,21 @@ extension MemoryGovernanceX on MemoryRepository {
         continue;
       }
       final map = Map<String, dynamic>.from(item);
-      final content = (map['content'] as String? ?? '').trim();
+      final rawContent = map['content'];
+      final content = rawContent is String ? rawContent.trim() : '';
       if (content.isEmpty || content.length > 2000) {
         errors.add('第 ${i + 1} 条内容为空或超出 2000 字');
         continue;
       }
-      final scopeType = MemoryScopeType.fromName(map['scopeType'] as String?);
-      final ownerId = map['ownerId'] as String?;
+      final scopeType = _parseStrictImportScopeType(map);
+      if (scopeType == null) {
+        errors.add('第 ${i + 1} 条包含未知作用域 scopeType，已跳过');
+        continue;
+      }
+      final rawOwner = map['ownerId'];
+      final ownerId = scopeType == MemoryScopeType.global
+          ? null
+          : (rawOwner is String ? rawOwner.trim() : null);
       if (scopeType != MemoryScopeType.global &&
           (ownerId == null || ownerId.isEmpty)) {
         errors.add('第 ${i + 1} 条缺少作用域归属 ID');
@@ -483,7 +491,7 @@ extension MemoryGovernanceX on MemoryRepository {
         final conflicts = await findConflicts(
           content: content,
           scopeType: scopeType,
-          ownerId: scopeType == MemoryScopeType.global ? null : ownerId,
+          ownerId: ownerId,
           threshold: 0.98,
         );
         if (conflicts.any((c) => c.isExactDuplicate)) {
@@ -492,19 +500,22 @@ extension MemoryGovernanceX on MemoryRepository {
         }
       }
       final sources = <MemorySourceRef>[
-        for (final s in map['sources'] as List? ?? const [])
+        for (final s
+            in map['sources'] is List ? map['sources'] as List : const [])
           if (s is Map) MemorySourceRef.fromJson(Map<String, dynamic>.from(s)),
       ];
       await add(
         content: content,
         scopeType: scopeType,
-        ownerId: scopeType == MemoryScopeType.global ? null : ownerId,
+        ownerId: ownerId,
         assistantId: scopeType == MemoryScopeType.assistant ? ownerId : null,
-        category: MemoryCategory.fromName(map['category'] as String?),
+        category: MemoryCategory.fromName(
+          map['category'] is String ? map['category'] as String : null,
+        ),
         sourceType: MemorySourceType.imported,
         sources: sources,
-        enabled: map['enabled'] as bool? ?? true,
-        pinned: map['pinned'] as bool? ?? false,
+        enabled: map['enabled'] is bool ? map['enabled'] as bool : true,
+        pinned: map['pinned'] is bool ? map['pinned'] as bool : false,
         expiresAt: map['expiresAt'] is String
             ? DateTime.tryParse(map['expiresAt'] as String)
             : null,
@@ -527,7 +538,11 @@ extension MemoryGovernanceX on MemoryRepository {
           continue;
         }
         final map = Map<String, dynamic>.from(item);
-        final scopeType = MemoryScopeType.fromName(map['scopeType'] as String?);
+        final scopeType = _parseStrictImportScopeType(map);
+        if (scopeType == null) {
+          errors.add('第 ${i + 1} 条遗忘抑制包含未知作用域 scopeType，已跳过');
+          continue;
+        }
         final rawOwner = map['ownerId'];
         final ownerId = scopeType == MemoryScopeType.global
             ? null
@@ -592,6 +607,20 @@ extension MemoryGovernanceX on MemoryRepository {
       errors: errors,
     );
   }
+}
+
+/// 严格校验导入记录中的 `scopeType`：未提供时默认 `global`，显式提供但不在枚举内时返回 null（拒绝静默降级）。
+MemoryScopeType? _parseStrictImportScopeType(Map<String, dynamic> map) {
+  if (!map.containsKey('scopeType') || map['scopeType'] == null) {
+    return MemoryScopeType.global;
+  }
+  final raw = map['scopeType'];
+  if (raw is! String) return null;
+  final trimmed = raw.trim();
+  for (final value in MemoryScopeType.values) {
+    if (value.name == trimmed) return value;
+  }
+  return null;
 }
 
 double _tokenOverlap(Set<String> a, Set<String> b) {

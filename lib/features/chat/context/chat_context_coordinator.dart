@@ -35,6 +35,7 @@ import 'compaction_coordinator.dart';
 import 'context_builder.dart';
 import 'context_configuration.dart';
 import 'history_resolver.dart';
+import 'tool_history_authorization.dart';
 
 /// 上下文接线不持有页面状态，也不另建计量、摘要或历史事实来源。
 class ChatContextCoordinator {
@@ -98,9 +99,20 @@ class ChatContextCoordinator {
     final memoriesRepo = memories;
     final personalizationRepo = personalization;
     if (memoriesRepo == null && personalizationRepo == null) {
+      final frozenOnly = configuration.effectiveContextPolicy;
+      final sanitized = frozenOnly == null
+          ? messages
+          : await filterRevokedToolHistory(
+              messages,
+              policy: frozenOnly,
+              conversationId: conversationId,
+              assistantId: assistantId,
+              projectId:
+                  thread?.conversation.projectId ?? configuration.projectId,
+            );
       return (
         systemPrompt: fallbackPrompt,
-        messages: messages,
+        messages: sanitized,
         diagnostics: null,
       );
     }
@@ -146,6 +158,16 @@ class ChatContextCoordinator {
           )
         : fallbackPrompt;
 
+    // 权限撤销或收紧时在请求投影前过滤旧的记忆与跨会话工具回执，保持 tool_call/tool_result 配对完整。
+    final authorizedMessages = await filterRevokedToolHistory(
+      messages,
+      policy: effectivePolicy,
+      conversationId: conversationId,
+      assistantId: assistantId,
+      projectId: projectId,
+      db: memoriesRepo?.db,
+    );
+
     final budget = ContextBudget(
       contextWindow: configuration.contextWindow,
       maxOutputTokens:
@@ -155,14 +177,17 @@ class ChatContextCoordinator {
     final baseEstimate =
         ContextBudget.estimateText(stablePrompt) +
         ContextBudget.estimateTools(tools) +
-        messages.fold<int>(
+        authorizedMessages.fold<int>(
           0,
           (sum, m) => sum + ContextBudget.estimateMessage(m),
         );
     final effectiveInputWindow = budget.input;
     final availableRemaining = effectiveInputWindow - baseEstimate;
 
-    final currentInput = _latestUserInputText(messages, thread?.branch);
+    final currentInput = _latestUserInputText(
+      authorizedMessages,
+      thread?.branch,
+    );
     final sources = <ContextSource>[
       if (memoriesRepo != null) UserProfileAndSummarySource(memoriesRepo),
       if (memoriesRepo != null) LongTermMemorySource(memoriesRepo),
@@ -196,7 +221,10 @@ class ChatContextCoordinator {
     }
     return (
       systemPrompt: stablePrompt,
-      messages: attachDynamicContextSnapshot(messages, snapshot.dynamicMessage),
+      messages: attachDynamicContextSnapshot(
+        authorizedMessages,
+        snapshot.dynamicMessage,
+      ),
       diagnostics: snapshot.diagnostics,
     );
   }
@@ -206,7 +234,7 @@ class ChatContextCoordinator {
     List<ChatMessage>? branch,
   ) {
     for (var i = resolved.length - 1; i >= 0; i--) {
-      if (resolved[i].role == ChatRole.user) {
+      if (resolved[i].role == ChatRole.user && !resolved[i].isDynamicContext) {
         final text = resolved[i].parts
             .whereType<ResolvedText>()
             .map((p) => p.text.trim())
@@ -371,7 +399,7 @@ class ChatContextCoordinator {
       configuration: configuration,
       protectedIds: {
         ?assembled.messages
-            .where((m) => m.role == ChatRole.user)
+            .where((m) => m.role == ChatRole.user && !m.isDynamicContext)
             .lastOrNull
             ?.sourceMessageId,
       },
@@ -544,7 +572,7 @@ class ChatContextCoordinator {
             protectedIds: {
               run.inputMessageId,
               ?assembled.messages
-                  .where((m) => m.role == ChatRole.user)
+                  .where((m) => m.role == ChatRole.user && !m.isDynamicContext)
                   .lastOrNull
                   ?.sourceMessageId,
             },

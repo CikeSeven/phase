@@ -578,7 +578,7 @@ class UpdateMemoryTool extends Tool {
 
   @override
   String get description =>
-      '修改既有长期记忆的内容、分类、启用状态、置顶、有效期，或将多条同作用域记忆合并为一条。需提供条目 id 与当前版本号 expectedRevision。';
+      '修改既有长期记忆的内容、分类、启用状态、置顶、有效期，或将多条同作用域记忆合并为一条。需提供条目 id 与当前版本号 expectedRevision；合并其他条目时需在 expectedMergeRevisions 中提供每个待合并条目的当前版本号。';
 
   @override
   Map<String, dynamic> get inputSchema => const {
@@ -661,11 +661,36 @@ class UpdateMemoryTool extends Tool {
     if (arguments['expiresAt'] case final String raw when raw.isNotEmpty) {
       if (DateTime.tryParse(raw) == null) return 'expiresAt 时间格式无效';
     }
-    if (arguments['mergeIds'] is List &&
-        (arguments['mergeIds'] as List).isNotEmpty &&
-        (arguments['content'] is! String ||
-            (arguments['content'] as String).trim().isEmpty)) {
-      return '合并记忆时必须提供合并后的 content';
+    if (arguments['mergeIds'] != null && arguments['mergeIds'] is! List) {
+      return 'mergeIds 须为记忆 ID 数组';
+    }
+    final targetId = (arguments['id'] as String).trim();
+    final rawMergeIds = arguments['mergeIds'] as List?;
+    final secondaryIds = <String>{};
+    if (rawMergeIds != null) {
+      for (final item in rawMergeIds) {
+        if (item is! String || item.trim().isEmpty) {
+          return 'mergeIds 中每项须为非空记忆 ID';
+        }
+        final trimmed = item.trim();
+        if (trimmed != targetId) secondaryIds.add(trimmed);
+      }
+    }
+    if (secondaryIds.isNotEmpty) {
+      if (arguments['content'] is! String ||
+          (arguments['content'] as String).trim().isEmpty) {
+        return '合并记忆时必须提供合并后的 content';
+      }
+      final rawRevMap = arguments['expectedMergeRevisions'];
+      if (rawRevMap is! Map) {
+        return '合并记忆时必须提供所有待合并条目的 expectedMergeRevisions';
+      }
+      for (final otherId in secondaryIds) {
+        final rev = rawRevMap[otherId];
+        if (rev is! int || rev < 1) {
+          return '缺少待合并记忆 $otherId 的有效预期版本号 expectedMergeRevisions';
+        }
+      }
     }
     return null;
   }
@@ -715,21 +740,31 @@ class UpdateMemoryTool extends Tool {
     final category = arguments['category'] is String
         ? MemoryCategory.fromName(arguments['category'] as String)
         : null;
-    final mergeIds = [
+    final mergeIds = {
       for (final item in arguments['mergeIds'] as List? ?? const [])
-        if (item is String && item.trim().isNotEmpty) item.trim(),
-    ];
+        if (item is String && item.trim().isNotEmpty && item.trim() != id)
+          item.trim(),
+    }.toList();
 
     try {
       final MemoryEntry updated;
       if (mergeIds.isNotEmpty) {
-        final rawRevMap = arguments['expectedMergeRevisions'] as Map?;
-        final mergeRevs = <String, int>{
-          if (rawRevMap != null)
-            for (final e in rawRevMap.entries)
-              if (e.key is String && e.value is int)
-                e.key as String: e.value as int,
-        };
+        final rawRevMap = arguments['expectedMergeRevisions'];
+        if (rawRevMap is! Map) {
+          return const ToolOutcome.failure(
+            '合并记忆时必须提供所有待合并条目的 expectedMergeRevisions',
+          );
+        }
+        final mergeRevs = <String, int>{};
+        for (final otherId in mergeIds) {
+          final rev = rawRevMap[otherId];
+          if (rev is! int || rev < 1) {
+            return ToolOutcome.failure(
+              '缺少待合并记忆 $otherId 的有效预期版本号 expectedMergeRevisions',
+            );
+          }
+          mergeRevs[otherId] = rev;
+        }
         updated = await repository.merge(
           targetId: id,
           mergeIds: mergeIds,

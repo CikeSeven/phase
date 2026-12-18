@@ -321,7 +321,7 @@ class ChatToolRuntimeFactory {
           excludeConversationId: conversationId,
         );
     return [
-      ReadHistoryTool(conversations, calls),
+      ReadHistoryTool(conversations, calls, auth: memoryAuth, db: memories.db),
       if (generativeUiEnabled) const ReadUiSpecTool(),
       if (canCrossSearch) ...[
         SearchHistoryTool(db: memories.db, auth: memoryAuth),

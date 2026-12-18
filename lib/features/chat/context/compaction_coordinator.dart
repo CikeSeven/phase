@@ -337,7 +337,11 @@ class CompactionCoordinator {
             protocol: summaryProfile.protocol.name,
             requestedModelId: summaryModelId,
             purpose:
-                request.messages.where((m) => m.role == ChatRole.user).length <=
+                request.messages
+                        .where(
+                          (m) => m.role == ChatRole.user && !m.isDynamicContext,
+                        )
+                        .length <=
                     1
                 ? ModelRequestPurpose.turnPrefixSummary
                 : ModelRequestPurpose.contextSummary,

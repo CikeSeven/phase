@@ -1,26 +1,35 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/core/utils/id.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
+import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/chat_message.dart';
+import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/context_summary.dart';
 import 'package:phase/data/models/memory_entry.dart';
 import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/personalization.dart';
+import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/repositories/agent_context_repository.dart';
+import 'package:phase/data/repositories/agent_run_repository.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/cross_conversation_queries.dart';
 import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/project_repository.dart';
+import 'package:phase/data/repositories/tool_call_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/context/cross_conversation_tools.dart';
+import 'package:phase/features/chat/context/read_history_tool.dart';
+import 'package:phase/features/chat/context/tool_history_authorization.dart';
 import 'package:phase/features/memory/memory_tools.dart';
 import 'package:phase/features/tools/tool.dart';
 
@@ -470,5 +479,308 @@ void main() {
       query: '量子拓扑编译器',
     );
     expect(digestsValid.single.summaryText, contains('有效已采用摘要'));
+  });
+
+  test('read_conversation 在续读游标时遵循回溯天数，且超长标题下严格遵守 maxBytes 上限', () async {
+    final longTitleConv = await conversations.createConversation(
+      // 200 个中文字符 = 600 UTF-8 字节，超过 512 字节单页预算。
+      title: '超长历史架构讨论标题' * 20,
+      assistantId: 'a1',
+    );
+    final m1 = await seedMessage(longTitleConv.id, '第一段需要分页的架构内容。' * 25);
+    await seedMessage(longTitleConv.id, '第二段补充内容。' * 20, parentId: m1);
+
+    // 将目标会话更新时间调整为 15 天前。
+    final fifteenDaysAgo = DateTime.now().subtract(const Duration(days: 15));
+    await (db.update(db.conversations)
+          ..where((t) => t.id.equals(longTitleConv.id)))
+        .write(ConversationsCompanion(updatedAt: Value(fifteenDaysAgo)));
+
+    final currentConv = await conversations.createConversation(
+      title: '当前会话',
+      assistantId: 'a1',
+    );
+    await seedMessage(currentConv.id, '查询');
+
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        recall: ConversationRecallPolicy(lookbackDays: 30),
+      ),
+    );
+    final global = await personalization.load();
+    final auth = MemoryToolAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: currentConv.id,
+      assistantId: 'a1',
+      scope: MemoryScope.assistantAndGlobal,
+      effectivePolicy: resolveEffectiveContextPolicy(
+        global: global,
+        legacyAssistantMemoryScope: MemoryScope.assistantAndGlobal,
+      ),
+    );
+    final readTool = ReadConversationTool(
+      db: db,
+      conversations: conversations,
+      auth: auth,
+    );
+    final ctx = ToolContext(
+      conversationId: currentConv.id,
+      runId: 'r-cap',
+      toolCallId: 'tc-cap',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+
+    // maxBytes=512 且标题极长时：要么裁剪标题后严格 <= 512 字节返回，要么明确报错，绝不超限返回成功。
+    final page1 = await readTool.execute(
+      {'conversationId': longTitleConv.id, 'maxBytes': 512},
+      ctx,
+      RunCancellation(),
+    );
+    expect(page1.ok, isTrue);
+    expect(utf8.encode(page1.content).length, lessThanOrEqualTo(512));
+    final page1Map = jsonDecode(page1.content) as Map<String, dynamic>;
+    final cursor = page1Map['nextCursor'] as String?;
+    expect(cursor, isNotNull);
+
+    // 将回溯天数缩短为 7 天后，即使带已有 cursor 续读也必须立即拒绝。
+    await personalization.save(
+      global.copyWith(recall: global.recall.copyWith(lookbackDays: 7)),
+    );
+    final continued = await readTool.execute(
+      {'conversationId': longTitleConv.id, 'cursor': cursor, 'maxBytes': 512},
+      ctx,
+      RunCancellation(),
+    );
+    expect(continued.ok, isFalse);
+    expect(continued.errorCode, 'historyScope');
+  });
+
+  test('撤销个性化或切换临时会话后，重放过滤隐藏旧记忆/跨会话工具回执且 read_history 拒绝回读', () async {
+    final conv = await conversations.createConversation(
+      title: '含历史记忆回执的会话',
+      assistantId: 'a1',
+    );
+    final userMsg = await conversations.appendMessage(
+      ChatMessage(
+        id: 'msg-u1',
+        conversationId: conv.id,
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '帮我查一下以前的记忆和历史会话')],
+        createdAt: DateTime(2026, 6, 1, 10),
+      ),
+    );
+    final runRepo = AgentRunRepository(db);
+    await runRepo.create(
+      AgentRun(
+        id: 'run-1',
+        conversationId: conv.id,
+        assistantId: 'a1',
+        inputMessageId: userMsg.id,
+        configuration: const RunConfiguration(
+          connection: RunConnection(
+            profileId: 'p1',
+            protocol: 'openaiCompletions',
+            baseUrl: 'https://example.test/v1',
+            requiresKey: false,
+          ),
+          modelSelection: ModelSelection(profileId: 'p1', modelId: 'm1'),
+          systemPrompt: '',
+        ),
+        createdAt: DateTime(2026, 6, 1, 10),
+      ),
+    );
+    final assistantMsg = await conversations.appendMessage(
+      ChatMessage(
+        id: 'msg-a1',
+        conversationId: conv.id,
+        parentId: userMsg.id,
+        runId: 'run-1',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        parts: const [
+          ToolCallPart(toolCallId: 'tc-read-mem'),
+          ToolCallPart(toolCallId: 'tc-search-hist'),
+        ],
+        createdAt: DateTime(2026, 6, 1, 10, 1),
+      ),
+    );
+    final callRepo = ToolCallRepository(db);
+    await callRepo.create(
+      ToolCallRecord(
+        id: 'tc-read-mem',
+        runId: 'run-1',
+        assistantMessageId: assistantMsg.id,
+        providerCallId: 'call_mem_1',
+        toolName: 'read_memory',
+        arguments: const {'query': '偏好'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: '[记忆 m1 v1；范围 全局；来源消息 u0；运行 无]\n绝密个人记忆内容\n',
+        createdAt: DateTime(2026, 6, 1, 10, 1),
+        finishedAt: DateTime(2026, 6, 1, 10, 1),
+      ),
+    );
+    await callRepo.create(
+      ToolCallRecord(
+        id: 'tc-search-hist',
+        runId: 'run-1',
+        assistantMessageId: assistantMsg.id,
+        providerCallId: 'call_hist_1',
+        toolName: 'search_history',
+        arguments: const {'query': '旧项目'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: jsonEncode({
+          'query': '旧项目',
+          'count': 1,
+          'hits': [
+            {
+              'conversationId': 'conv-other',
+              'conversationTitle': '保密旧会话',
+              'messageId': 'm-other',
+              'role': 'user',
+              'snippet': '绝密跨会话历史片段',
+            },
+          ],
+        }),
+        createdAt: DateTime(2026, 6, 1, 10, 1),
+        finishedAt: DateTime(2026, 6, 1, 10, 1),
+      ),
+    );
+    await conversations.appendMessage(
+      ChatMessage(
+        id: 'msg-t1',
+        conversationId: conv.id,
+        parentId: assistantMsg.id,
+        runId: 'run-1',
+        role: ChatRole.tool,
+        status: MessageStatus.completed,
+        parts: const [
+          ToolResultPart(toolCallId: 'tc-read-mem'),
+          TextPart(text: '绝密个人记忆内容'),
+        ],
+        createdAt: DateTime(2026, 6, 1, 10, 2),
+      ),
+    );
+
+    // 1. 切换为临时会话后，重放过滤必须隐藏回执内容同时保持 callId/recordId 配对。
+    await conversations.setTemporary(conv.id, isTemporary: true);
+    final tempPolicy = resolveEffectiveContextPolicy(
+      global: await personalization.load(),
+      legacyAssistantMemoryScope: MemoryScope.assistantAndGlobal,
+      isTemporarySession: true,
+    );
+    final resolvedInput = [
+      const ResolvedMessage(
+        role: ChatRole.assistant,
+        sourceMessageId: 'msg-a1',
+        parts: [
+          ResolvedToolCall(
+            recordId: 'tc-read-mem',
+            callId: 'call_mem_1',
+            toolName: 'read_memory',
+            arguments: {'query': '偏好'},
+          ),
+          ResolvedToolCall(
+            recordId: 'tc-search-hist',
+            callId: 'call_hist_1',
+            toolName: 'search_history',
+            arguments: {'query': '旧项目'},
+          ),
+        ],
+      ),
+      ResolvedMessage(
+        role: ChatRole.tool,
+        sourceMessageId: 'msg-t1',
+        parts: [
+          const ResolvedToolResult(
+            recordId: 'tc-read-mem',
+            callId: 'call_mem_1',
+            content: '绝密个人记忆内容',
+          ),
+          ResolvedToolResult(
+            recordId: 'tc-search-hist',
+            callId: 'call_hist_1',
+            content: jsonEncode({
+              'hits': [
+                {'conversationId': 'conv-other', 'snippet': '绝密跨会话历史片段'},
+              ],
+            }),
+          ),
+        ],
+      ),
+    ];
+
+    final filtered = await filterRevokedToolHistory(
+      resolvedInput,
+      policy: tempPolicy,
+      conversationId: conv.id,
+      assistantId: 'a1',
+      projectId: null,
+      db: db,
+    );
+    expect(filtered, hasLength(2));
+    final toolResults = filtered[1].parts
+        .whereType<ResolvedToolResult>()
+        .toList();
+    expect(toolResults, hasLength(2));
+    expect(toolResults[0].callId, 'call_mem_1');
+    expect(toolResults[1].callId, 'call_hist_1');
+    expect(toolResults[0].content, isNot(contains('绝密个人记忆内容')));
+    expect(toolResults[1].content, isNot(contains('绝密跨会话历史片段')));
+
+    // 2. read_history 读取工具记录 ID 或工具结果消息 ID 均不得泄漏已撤销内容。
+    final auth = MemoryToolAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: conv.id,
+      assistantId: 'a1',
+      scope: MemoryScope.assistantAndGlobal,
+    );
+    final readHistory = ReadHistoryTool(
+      conversations,
+      callRepo,
+      auth: auth,
+      db: db,
+    );
+    final ctx = ToolContext(
+      conversationId: conv.id,
+      runId: 'run-2',
+      toolCallId: 'tc-rh',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+    final memCallRead = await readHistory.execute(
+      {'sourceId': 'tc-read-mem'},
+      ctx,
+      RunCancellation(),
+    );
+    expect(memCallRead.ok, isFalse);
+    expect(memCallRead.errorCode, 'historyScope');
+
+    final histCallRead = await readHistory.execute(
+      {'sourceId': 'tc-search-hist'},
+      ctx,
+      RunCancellation(),
+    );
+    expect(histCallRead.ok, isFalse);
+    expect(histCallRead.errorCode, 'historyScope');
+
+    final msgRead = await readHistory.execute(
+      {'sourceId': 'msg-t1'},
+      ctx,
+      RunCancellation(),
+    );
+    expect(msgRead.ok, isTrue);
+    expect(msgRead.content, isNot(contains('绝密个人记忆内容')));
   });
 }

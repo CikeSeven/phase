@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:phase/core/utils/id.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
+import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/chat_chunk.dart';
@@ -20,9 +21,11 @@ import 'package:phase/data/models/model_request_record.dart';
 import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/personalization.dart';
 import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/data/models/provider_gateway.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/models/token_usage.dart';
 import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/repositories/agent_run_repository.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/memory_consolidation_repository.dart';
@@ -30,6 +33,7 @@ import 'package:phase/data/repositories/memory_governance.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
 import 'package:phase/data/repositories/model_request_repository.dart';
 import 'package:phase/data/repositories/personalization_repository.dart';
+import 'package:phase/data/repositories/provider_credential_resolver.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/memory/dreaming/dreaming_scheduler.dart';
@@ -39,9 +43,10 @@ import 'package:phase/providers/ai_provider.dart';
 import '../../support/fake_secure_storage.dart';
 
 class _ScriptedProvider implements AiProvider {
-  _ScriptedProvider(this.onRequest);
+  _ScriptedProvider(this.onRequest, {this.complete = true});
 
   final Future<String> Function(ChatRequest request) onRequest;
+  final bool complete;
   final List<ChatRequest> requests = [];
 
   @override
@@ -59,7 +64,27 @@ class _ScriptedProvider implements AiProvider {
       usage: TokenUsage(promptTokens: 320, outputTokens: 120, totalTokens: 440),
     );
     yield const ResponseModel('dream-mini');
-    yield const ResponseEnd();
+    yield ResponseEnd(complete: complete);
+  }
+}
+
+class _HookedCredentialResolver extends ProviderCredentialResolver {
+  _HookedCredentialResolver(super.keys, this.onResolve);
+
+  final Future<void> Function(ProviderProfile profile) onResolve;
+
+  @override
+  Future<ProviderRuntimeCredentials> resolve(
+    ProviderProfile profile, {
+    Set<String> excludeApiKeyIds = const {},
+    bool advanceRotation = true,
+  }) async {
+    await onResolve(profile);
+    return super.resolve(
+      profile,
+      excludeApiKeyIds: excludeApiKeyIds,
+      advanceRotation: advanceRotation,
+    );
   }
 }
 
@@ -826,5 +851,517 @@ void main() {
     final autoState = (await consolidation.getJob(autoJob!.id))!;
     expect(autoState.status, ConsolidationJobStatus.awaitingApproval);
     expect(await memories.getById(confirmedSecondary.id), isNotNull);
+  });
+
+  test('发送前实时复核、AgentRun.inputMessageId 跨商校验、高置信破坏性确认记忆保护与未完成流拒绝提交', () async {
+    // 1. 发送前凭据解析期间关闭跨服务商授权，不得调用 streamChat。
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.allow,
+        dreaming: DreamingConfig(
+          enabled: true,
+          modelSelection: ModelSelection(
+            profileId: 'p-other',
+            modelId: 'other-mini',
+          ),
+          allowCrossProvider: true,
+          messageThreshold: 2,
+          writePolicy: DreamingWritePolicy.autoWrite,
+        ),
+      ),
+    );
+    final preSendConv = await seedConversation(
+      isTemporary: false,
+      messageCount: 4,
+    );
+    final preSendProvider = _ScriptedProvider((_) async => '{"operations":[]}');
+    final hookedResolver = _HookedCredentialResolver(keys, (_) async {
+      final cur = await personalization.load();
+      await personalization.save(
+        cur.copyWith(
+          dreaming: cur.dreaming.copyWith(allowCrossProvider: false),
+        ),
+      );
+    });
+    final preSendConsolidator = MemoryConsolidator(
+      conversations: conversations,
+      assistants: assistants,
+      memories: memories,
+      personalization: personalization,
+      consolidation: consolidation,
+      requests: requests,
+      runs: AgentRunRepository(db),
+      profiles: profiles,
+      keys: keys,
+      credentials: hookedResolver,
+      buildProvider: (_, _) => preSendProvider,
+    );
+    final preSendJob = await preSendConsolidator.enqueueConversationIfEligible(
+      preSendConv.convId,
+      ignoreThreshold: true,
+    );
+    await preSendConsolidator.drainQueue();
+    expect(preSendProvider.requests, isEmpty);
+    expect(
+      (await consolidation.getJob(preSendJob!.id))?.status,
+      ConsolidationJobStatus.cancelled,
+    );
+
+    // 2. 批次末尾用户消息无 runId 但有 AgentRun(inputMessageId -> p-other)，未授权跨商时必须拦截。
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.allow,
+        dreaming: DreamingConfig(
+          enabled: true,
+          allowCrossProvider: false,
+          messageThreshold: 2,
+          writePolicy: DreamingWritePolicy.autoWrite,
+        ),
+      ),
+    );
+    final runRepo = AgentRunRepository(db);
+    final switchConv = await conversations.createConversation(
+      title: '切商末尾失败会话',
+      assistantId: 'a1',
+    );
+    final u1 = await appendText(switchConv.id, '第一轮发给 p-main');
+    final a1 = await appendText(
+      switchConv.id,
+      'p-main 回复',
+      role: ChatRole.assistant,
+      parentId: u1,
+    );
+    await runRepo.create(
+      AgentRun(
+        id: 'run-p-main',
+        conversationId: switchConv.id,
+        assistantId: 'a1',
+        inputMessageId: u1,
+        configuration: const RunConfiguration(
+          connection: RunConnection(
+            profileId: 'p-main',
+            protocol: 'openaiCompletions',
+            baseUrl: 'https://primary.example/v1',
+            requiresKey: false,
+          ),
+          modelSelection: ModelSelection(
+            profileId: 'p-main',
+            modelId: 'chat-main',
+          ),
+          systemPrompt: '',
+        ),
+        createdAt: DateTime(2026, 6, 1, 10),
+      ),
+    );
+    await requests.prepare(
+      ModelRequestRecord(
+        id: 'req-p-main',
+        conversationId: switchConv.id,
+        runId: 'run-p-main',
+        assistantMessageId: a1,
+        purpose: ModelRequestPurpose.chat,
+        status: ModelRequestStatus.completed,
+        profileId: 'p-main',
+        protocol: ApiProtocol.openaiCompletions.name,
+        requestedModelId: 'chat-main',
+        createdAt: DateTime(2026, 6, 1, 10),
+      ),
+    );
+    final u2 = await appendText(
+      switchConv.id,
+      '第二轮切到 p-other 后发送的用户消息（回复失败未落库）',
+      parentId: a1,
+    );
+    await runRepo.create(
+      AgentRun(
+        id: 'run-p-other',
+        conversationId: switchConv.id,
+        assistantId: 'a1',
+        inputMessageId: u2,
+        configuration: const RunConfiguration(
+          connection: RunConnection(
+            profileId: 'p-other',
+            protocol: 'openaiCompletions',
+            baseUrl: 'https://other.example/v1',
+            requiresKey: false,
+          ),
+          modelSelection: ModelSelection(
+            profileId: 'p-other',
+            modelId: 'other-mini',
+          ),
+          systemPrompt: '',
+        ),
+        createdAt: DateTime(2026, 6, 1, 10, 5),
+      ),
+    );
+    final switchProvider = _ScriptedProvider((_) async => '{"operations":[]}');
+    final switchConsolidator = makeConsolidator(switchProvider);
+    final switchJob = await switchConsolidator.enqueueConversationIfEligible(
+      switchConv.id,
+      ignoreThreshold: true,
+    );
+    await switchConsolidator.drainQueue();
+    expect(switchProvider.requests, isEmpty);
+    expect(
+      (await consolidation.getJob(switchJob!.id))?.status,
+      ConsolidationJobStatus.failed,
+    );
+
+    // 3. 即使模型自报 confidence=0.99，对用户已确认记忆的 replace/disable/merge 仍须转人工审批。
+    final confirmedEntry = await memories.add(
+      content: '用户确认的核心规范',
+      sourceType: MemorySourceType.userExplicit,
+      confirmedAt: DateTime.now(),
+    );
+    final unconfirmedPrimary = await memories.add(
+      content: '待合并草稿',
+      sourceType: MemorySourceType.consolidated,
+    );
+    final confConv = await seedConversation(
+      isTemporary: false,
+      messageCount: 4,
+    );
+    final highConfProvider = _ScriptedProvider((_) async {
+      return jsonEncode({
+        'operations': [
+          {
+            'kind': 'merge',
+            'scopeType': 'global',
+            'targetId': unconfirmedPrimary.id,
+            'targetIds': [confirmedEntry.id],
+            'content': '模型高置信合并结果',
+            'confidence': 0.99,
+          },
+          {
+            'kind': 'disable',
+            'scopeType': 'global',
+            'targetId': confirmedEntry.id,
+            'confidence': 1.0,
+          },
+        ],
+      });
+    });
+    final highConfConsolidator = makeConsolidator(highConfProvider);
+    final highConfJob = await highConfConsolidator
+        .enqueueConversationIfEligible(confConv.convId, ignoreThreshold: true);
+    await highConfConsolidator.drainQueue();
+    final highConfState = (await consolidation.getJob(highConfJob!.id))!;
+    expect(highConfState.status, ConsolidationJobStatus.awaitingApproval);
+    expect(highConfState.pendingOps, hasLength(2));
+    expect((await memories.getById(confirmedEntry.id))?.enabled, isTrue);
+
+    // 4. ResponseEnd(complete: false) 即使正文是合法 JSON，也必须视为未完成并保留重试（不推进检查点）。
+    final incompleteConv = await seedConversation(
+      isTemporary: false,
+      messageCount: 4,
+    );
+    final incompleteProvider = _ScriptedProvider(
+      (_) async => jsonEncode({
+        'operations': [
+          {'kind': 'create', 'scopeType': 'global', 'content': '不应因未完成流落库的记忆'},
+        ],
+      }),
+      complete: false,
+    );
+    final incompleteConsolidator = makeConsolidator(incompleteProvider);
+    final incJob = await incompleteConsolidator.enqueueConversationIfEligible(
+      incompleteConv.convId,
+      ignoreThreshold: true,
+    );
+    await incompleteConsolidator.drainQueue();
+    expect(
+      (await consolidation.getJob(incJob!.id))?.status,
+      ConsolidationJobStatus.failed,
+    );
+    expect(await consolidation.getCheckpoint(incompleteConv.convId), isNull);
+    expect(
+      (await memories.listAll()).where((m) => m.content.contains('不应因未完成流落库')),
+      isEmpty,
+    );
+  });
+
+  test('同会话串行领取并裁剪重叠消息、批准合并原子提交不自失效、分支切换取消重排、调度器保留唤醒与待审批不截断', () async {
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.allow,
+        dreaming: DreamingConfig(
+          enabled: true,
+          messageThreshold: 2,
+          writePolicy: DreamingWritePolicy.autoWrite,
+        ),
+      ),
+    );
+
+    // 1. 同会话串行领取 + 裁剪已处理重叠消息，避免重复发送与重复累加检查点数量。
+    final overlapConv = await seedConversation(
+      isTemporary: false,
+      messageCount: 4,
+    );
+    final gate1 = Completer<void>();
+    final seenPrompts = <String>[];
+    final overlapProvider = _ScriptedProvider((req) async {
+      seenPrompts.add((req.messages.single.parts.single as ResolvedText).text);
+      if (seenPrompts.length == 1) {
+        await gate1.future;
+      }
+      return '{"operations":[]}';
+    });
+    final overlapConsolidator = makeConsolidator(overlapProvider);
+    final job1 = (await overlapConsolidator.enqueueConversationIfEligible(
+      overlapConv.convId,
+      ignoreThreshold: true,
+    ))!;
+    final run1Future = overlapConsolidator.runJob(job1.id);
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+
+    // job1 运行期间追加 2 条新消息并入队 job2（此时检查点尚未推进，job2 包含重叠消息）。
+    final m5 = await appendText(
+      overlapConv.convId,
+      '增量新消息五：独立主题A',
+      parentId: overlapConv.lastMessageId,
+    );
+    await appendText(
+      overlapConv.convId,
+      '增量新消息六：独立主题B',
+      role: ChatRole.assistant,
+      parentId: m5,
+    );
+    final job2 = (await overlapConsolidator.enqueueConversationIfEligible(
+      overlapConv.convId,
+      ignoreThreshold: true,
+    ))!;
+    expect(job2.id, isNot(job1.id));
+    expect(job2.messageIds.length, 6);
+
+    // job1 运行中，同一会话的 job2 不可被并发领取。
+    expect(await overlapConsolidator.runJob(job2.id), isNull);
+
+    gate1.complete();
+    await run1Future;
+    final cpAfter1 = (await consolidation.getCheckpoint(overlapConv.convId))!;
+    expect(cpAfter1.messageCount, 4);
+
+    // job1 完成后再执行 job2：应裁掉前 4 条已处理消息，只发送新增的 2 条，且总计 messageCount == 6。
+    final res2 = await overlapConsolidator.runJob(job2.id);
+    expect(res2?.status, ConsolidationJobStatus.completed);
+    expect(seenPrompts, hasLength(2));
+    expect(seenPrompts[1], contains('增量新消息五'));
+    expect(seenPrompts[1], isNot(contains('对话消息 #0')));
+    final cpAfter2 = (await consolidation.getCheckpoint(overlapConv.convId))!;
+    expect(cpAfter2.messageCount, 6);
+
+    // 2. 批准含次要条目的待审合并：原子提交合并与审批决定，不自我失效，同时失效其他任务中的冲突候选。
+    final mergePrimary = await memories.add(
+      content: '待合并主条目',
+      sourceType: MemorySourceType.consolidated,
+    );
+    final mergeSecondary = await memories.add(
+      content: '待合并次要条目',
+      sourceType: MemorySourceType.userExplicit,
+      confirmedAt: DateTime.now(),
+    );
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.ask,
+        dreaming: DreamingConfig(
+          enabled: true,
+          messageThreshold: 2,
+          writePolicy: DreamingWritePolicy.reviewOnly,
+        ),
+      ),
+    );
+    final mergeConv = await seedConversation(
+      isTemporary: false,
+      messageCount: 4,
+    );
+    final mergeProvider = _ScriptedProvider(
+      (_) async => jsonEncode({
+        'operations': [
+          {
+            'kind': 'merge',
+            'scopeType': 'global',
+            'targetId': mergePrimary.id,
+            'targetIds': [mergeSecondary.id],
+            'content': '原子批准后的合并正文',
+            'confidence': 0.9,
+          },
+        ],
+      }),
+    );
+    final mergeConsolidator = makeConsolidator(mergeProvider);
+    final mergeJob = (await mergeConsolidator.enqueueConversationIfEligible(
+      mergeConv.convId,
+      ignoreThreshold: true,
+    ))!;
+    await mergeConsolidator.drainQueue();
+    final pendingMergeJob = (await consolidation.getJob(mergeJob.id))!;
+    expect(pendingMergeJob.status, ConsolidationJobStatus.awaitingApproval);
+
+    // 另存一条引用同一 mergeSecondary 的其他待审批任务，核验它会被正确失效而当前任务标为 approved=true。
+    final siblingJob = MemoryConsolidationJob(
+      id: 'job-sibling-conflict',
+      idempotencyKey: 'sibling-key',
+      conversationId: mergeConv.convId,
+      sourceVersionHash: 'vh-sib',
+      status: ConsolidationJobStatus.awaitingApproval,
+      candidateOps: [
+        ConsolidationCandidateOp(
+          id: 'op-sib',
+          kind: ConsolidationCandidateOpKind.update,
+          scopeType: MemoryScopeType.global,
+          targetId: mergeSecondary.id,
+          content: '冲突更新',
+        ),
+      ],
+      createdAt: DateTime.now().subtract(const Duration(minutes: 1)),
+    );
+    await consolidation.enqueueIfAbsent(siblingJob);
+
+    final mergeOpId = pendingMergeJob.pendingOps.single.id;
+    final approvedOk = await mergeConsolidator.approveCandidateOp(
+      pendingMergeJob.id,
+      mergeOpId,
+    );
+    expect(approvedOk, isTrue);
+    expect(await memories.getById(mergeSecondary.id), isNull);
+    expect((await memories.getById(mergePrimary.id))?.content, '原子批准后的合并正文');
+    final afterApprove = (await consolidation.getJob(pendingMergeJob.id))!;
+    expect(afterApprove.status, ConsolidationJobStatus.completed);
+    expect(afterApprove.candidateOps.single.approved, isTrue);
+    final afterSibling = (await consolidation.getJob(siblingJob.id))!;
+    expect(afterSibling.status, ConsolidationJobStatus.cancelled);
+    expect(afterSibling.candidateOps.single.approved, isFalse);
+
+    // 3. 整理期间用户切换活跃分支：不提交旧分支记忆、不推进检查点到旧分支，并重新排队新分支。
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.allow,
+        dreaming: DreamingConfig(
+          enabled: true,
+          messageThreshold: 2,
+          writePolicy: DreamingWritePolicy.autoWrite,
+        ),
+      ),
+    );
+    final branchConv = await conversations.createConversation(
+      title: '分支变更会话',
+      assistantId: 'a1',
+      modelSelectionOverride: const ModelSelection(
+        profileId: 'p-main',
+        modelId: 'chat-main',
+      ),
+    );
+    final rootId = await appendText(branchConv.id, '共同根节点');
+    final oldLeaf = await appendText(
+      branchConv.id,
+      '旧分支内容：随后会被切走',
+      role: ChatRole.assistant,
+      parentId: rootId,
+    );
+    final branchProvider = _ScriptedProvider((_) async {
+      final newLeaf = await appendText(
+        branchConv.id,
+        '新分支内容：真正保留的结论',
+        role: ChatRole.assistant,
+        parentId: rootId,
+      );
+      await conversations.setCurrentMessage(branchConv.id, newLeaf);
+      return jsonEncode({
+        'operations': [
+          {'kind': 'create', 'scopeType': 'global', 'content': '来自旧分支不应落库的记忆'},
+        ],
+      });
+    });
+    final branchConsolidator = makeConsolidator(branchProvider);
+    final oldBranchJob = (await branchConsolidator
+        .enqueueConversationIfEligible(branchConv.id, ignoreThreshold: true))!;
+    await branchConsolidator.runJob(oldBranchJob.id);
+    expect(
+      (await consolidation.getJob(oldBranchJob.id))?.status,
+      ConsolidationJobStatus.cancelled,
+    );
+    expect(await consolidation.getCheckpoint(branchConv.id), isNull);
+    expect(
+      (await memories.listAll()).where((m) => m.content.contains('来自旧分支')),
+      isEmpty,
+    );
+    final queuedAfterSwitch = await consolidation.listQueuedJobs(limit: 10);
+    expect(
+      queuedAfterSwitch.any(
+        (j) =>
+            j.conversationId == branchConv.id &&
+            !j.messageIds.contains(oldLeaf),
+      ),
+      isTrue,
+    );
+
+    // 4. DreamingScheduler 运行期间收到另一会话的唤醒请求不得丢失。
+    // 先清空剩余 queued 任务，并用满足最小阈值（5 条）的会话触发实时唤醒。
+    await consolidation.cancelPendingJobs(reason: '清理');
+    final convA = await seedConversation(isTemporary: false, messageCount: 6);
+    final convB = await seedConversation(isTemporary: false, messageCount: 6);
+    final gateA = Completer<void>();
+    final startedA = Completer<void>();
+    final handledCount = <int>[];
+    final schedProvider = _ScriptedProvider((req) async {
+      handledCount.add(handledCount.length + 1);
+      if (handledCount.length == 1) {
+        startedA.complete();
+        await gateA.future;
+      }
+      return '{"operations":[]}';
+    });
+    final schedConsolidator = makeConsolidator(schedProvider);
+    final scheduler = DreamingScheduler(
+      consolidator: schedConsolidator,
+      personalization: personalization,
+      consolidation: consolidation,
+      conversations: conversations,
+    );
+    addTearDown(scheduler.dispose);
+    await scheduler.notifyTurnCompleted(convA.convId);
+    await startedA.future;
+    await scheduler.notifyTurnCompleted(convB.convId);
+    gateA.complete();
+    // 等待两轮队列消费完成。
+    for (var i = 0; i < 40 && handledCount.length < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(handledCount, hasLength(2));
+
+    // 5. 待审批任务流按状态查询，不因后续新增 35 条已完成任务而被截断。
+    final oldPending = MemoryConsolidationJob(
+      id: 'old-pending-job',
+      idempotencyKey: 'old-pending-key',
+      conversationId: convA.convId,
+      sourceVersionHash: 'vh-old',
+      status: ConsolidationJobStatus.awaitingApproval,
+      candidateOps: const [
+        ConsolidationCandidateOp(
+          id: 'op-old-pending',
+          kind: ConsolidationCandidateOpKind.create,
+          scopeType: MemoryScopeType.global,
+          content: '不应被最近 30 条截断的待审批记忆',
+        ),
+      ],
+      createdAt: DateTime(2026, 1, 1),
+    );
+    await consolidation.enqueueIfAbsent(oldPending);
+    for (var i = 0; i < 35; i++) {
+      await consolidation.enqueueIfAbsent(
+        MemoryConsolidationJob(
+          id: 'recent-done-$i',
+          idempotencyKey: 'recent-done-key-$i',
+          conversationId: convB.convId,
+          sourceVersionHash: 'vh-$i',
+          status: ConsolidationJobStatus.completed,
+          createdAt: DateTime(2026, 6, 1).add(Duration(minutes: i)),
+        ),
+      );
+    }
+    final recent30 = await consolidation.watchRecentJobs(limit: 30).first;
+    expect(recent30.any((j) => j.id == oldPending.id), isFalse);
+    final awaitingAll = await consolidation.watchAwaitingApprovalJobs().first;
+    expect(awaitingAll.any((j) => j.id == oldPending.id), isTrue);
   });
 }

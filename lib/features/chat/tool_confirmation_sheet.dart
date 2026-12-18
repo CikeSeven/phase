@@ -355,7 +355,15 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         record: record,
         onCopy: (text, label) => _copyText(context, text, label),
       ),
-      'write_memory' || 'update_memory' || 'delete_memory' => ToolMemoryPanel(
+      'read_memory' ||
+      'write_memory' ||
+      'update_memory' ||
+      'delete_memory' => ToolMemoryPanel(
+        record: record,
+        output: '',
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'search_history' || 'read_conversation' => ToolCrossConversationPanel(
         record: record,
         output: '',
         onCopy: (text, label) => _copyText(context, text, label),

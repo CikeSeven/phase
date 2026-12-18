@@ -14,13 +14,13 @@ import '../settings/personalization_sections.dart';
 
 enum _TriState { inherit, enabled, disabled }
 
-/// 助手级记忆与上下文策略分区：保留兼容范围下拉，并提供可展开的细粒度覆盖与全局继承提示。
+/// 助手级记忆与上下文策略分区：支持四档读写范围（含项目记忆）与可展开的细粒度覆盖，并提示全局上限约束。
 class AssistantContextPolicySection extends ConsumerStatefulWidget {
   const AssistantContextPolicySection({
     required this.memoryScope,
     required this.policy,
     required this.enabled,
-    required this.onScopeChanged,
+    required this.onAccessScopeChanged,
     required this.onPolicyChanged,
     super.key,
   });
@@ -28,7 +28,7 @@ class AssistantContextPolicySection extends ConsumerStatefulWidget {
   final MemoryScope memoryScope;
   final AssistantContextPolicy policy;
   final bool enabled;
-  final ValueChanged<MemoryScope> onScopeChanged;
+  final ValueChanged<MemoryAccessScope> onAccessScopeChanged;
   final ValueChanged<AssistantContextPolicy> onPolicyChanged;
 
   @override
@@ -56,9 +56,14 @@ class _AssistantContextPolicySectionState
         ref.watch(personalizationSettingsProvider).value ??
         const GlobalPersonalizationSettings();
     final policy = widget.policy;
+    final selectedAccessScope =
+        policy.memoryReadScope ??
+        MemoryAccessScope.fromLegacy(widget.memoryScope);
     final effective = resolveEffectiveContextPolicy(
       global: global,
       assistantPolicy: policy,
+      legacyAssistantMemoryScope: widget.memoryScope,
+      hasProject: true,
     );
     final restrictedByGlobal =
         !global.personalizationEnabled || !global.memoryEnabled;
@@ -74,9 +79,20 @@ class _AssistantContextPolicySectionState
                   borderRadius: AppRadius.tagAll,
                   onTap: widget.enabled
                       ? () {
-                          final base = AssistantContextPolicy.fromLegacyScope(
-                            widget.memoryScope,
-                          );
+                          final base =
+                              selectedAccessScope == MemoryAccessScope.none
+                              ? const AssistantContextPolicy(
+                                  memoryReadScope: MemoryAccessScope.none,
+                                  memoryWriteScope: MemoryAccessScope.none,
+                                  proactiveInjectionEnabled: false,
+                                  autoConsolidationEnabled: false,
+                                )
+                              : AssistantContextPolicy(
+                                  memoryReadScope: selectedAccessScope,
+                                  memoryWriteScope: selectedAccessScope,
+                                  memoryWriteApproval: ToolPolicy.ask,
+                                  proactiveInjectionEnabled: true,
+                                );
                           widget.onPolicyChanged(base);
                         }
                       : null,
@@ -109,11 +125,14 @@ class _AssistantContextPolicySectionState
           const SizedBox(height: 10),
         ],
         const QiaoyueFieldLabel('记忆读取与写入范围'),
-        AppDropdown<MemoryScope>(
+        AppDropdown<MemoryAccessScope>(
+          key: const ValueKey('assistant-memory-access-scope'),
           label: '记忆读取与写入范围',
-          value: widget.memoryScope,
-          options: {for (final scope in MemoryScope.values) scope: scope.label},
-          onChanged: widget.enabled ? widget.onScopeChanged : null,
+          value: selectedAccessScope,
+          options: {
+            for (final scope in MemoryAccessScope.values) scope: scope.label,
+          },
+          onChanged: widget.enabled ? widget.onAccessScopeChanged : null,
         ),
         const SizedBox(height: 8),
         Text(

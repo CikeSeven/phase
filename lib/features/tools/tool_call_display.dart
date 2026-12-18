@@ -305,22 +305,28 @@ class ToolCallDisplay {
           return ToolCallDisplay(output: output);
         case 'search_history':
           return ToolCallDisplay(
-            call: args['query'] is String ? '搜索：${args['query']}' : null,
-            output: output,
+            call: args['query'] is String
+                ? '搜索：${redactMemoryHistoryText(args['query'] as String)}'
+                : null,
+            output: redactMemoryHistoryText(output),
           );
         case 'read_conversation':
-          return ToolCallDisplay(output: output);
+          return ToolCallDisplay(output: redactMemoryHistoryText(output));
         case 'system_info':
           return ToolCallDisplay(output: output);
         case 'read_memory':
           return ToolCallDisplay(
-            call: args['query'] is String ? '检索：${args['query']}' : null,
-            output: output,
+            call: args['query'] is String
+                ? '检索：${redactMemoryHistoryText(args['query'] as String)}'
+                : null,
+            output: redactMemoryHistoryText(output),
           );
         case 'write_memory' || 'update_memory':
           return ToolCallDisplay(
-            call: args['content'] is String ? args['content'] as String : null,
-            output: output,
+            call: args['content'] is String
+                ? redactMemoryHistoryText(args['content'] as String)
+                : null,
+            output: redactMemoryHistoryText(output),
           );
         case 'delete_memory':
           final targetId = args['id'] is String
@@ -329,7 +335,7 @@ class ToolCallDisplay {
           final prefix = targetId.isEmpty ? '删除指定记忆' : '删除记忆 $targetId';
           return ToolCallDisplay(
             call: args['suppress'] == true ? '$prefix 并记录遗忘抑制' : prefix,
-            output: output,
+            output: redactMemoryHistoryText(output),
           );
         case 'http_request':
           final body = args['body'];

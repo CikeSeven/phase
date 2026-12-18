@@ -77,10 +77,12 @@ class ResolvedToolCall extends ResolvedPart {
     this.providerData,
     this.recordId,
     this.historyReadOnly = false,
+    this.isMcp = false,
   });
 
   final String? recordId;
   final bool historyReadOnly;
+  final bool isMcp;
 
   /// Provider 侧的调用 id。
   final String callId;

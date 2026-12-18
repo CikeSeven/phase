@@ -259,10 +259,11 @@ class ReadConversationTool extends Tool {
       currentProjectId: auth.projectId,
       accessScope: live.memoryReadScope,
       requireCrossConversationSearch: true,
+      lookbackDays: live.lookbackDays,
     );
     if (!allowed) {
       return const ToolOutcome.failure(
-        '目标会话未获跨会话读取授权（可能属于其他项目、私有助手或临时会话）',
+        '目标会话未获跨会话读取授权（可能属于其他项目、私有助手、临时会话或已超出历史回溯天数）',
         errorCode: 'historyScope',
       );
     }
@@ -367,29 +368,86 @@ ToolOutcome _paginateConversationMessages({
     }
   }
 
+  var effectiveTitle = conversationTitle;
+
   String encodePacket(
     List<Map<String, dynamic>> pageMessages, {
     required bool complete,
     int? nextMsg,
     int? nextChar,
-  }) => jsonEncode({
-    'sourceId': sourceId,
-    'historicalData': true,
-    'conversationId': conversationId,
-    'conversationTitle': conversationTitle,
-    'projectId': ?projectId,
-    'totalMessages': totalMessages,
-    'messages': pageMessages,
-    'complete': complete,
-    if (!complete)
-      'nextCursor': base64Url.encode(
-        utf8.encode(jsonEncode({'r': revision, 'm': nextMsg, 'c': nextChar})),
-      ),
-  });
+    String? titleOverride,
+  }) {
+    final title = titleOverride ?? effectiveTitle;
+    return jsonEncode({
+      'sourceId': sourceId,
+      'historicalData': true,
+      'conversationId': conversationId,
+      if (title.isNotEmpty) 'conversationTitle': title,
+      'projectId': ?projectId,
+      'totalMessages': totalMessages,
+      'messages': pageMessages,
+      'complete': complete,
+      if (!complete)
+        'nextCursor': base64Url.encode(
+          utf8.encode(jsonEncode({'r': revision, 'm': nextMsg, 'c': nextChar})),
+        ),
+    });
+  }
+
+  ToolOutcome checkedSuccess(String packet) {
+    if (utf8.encode(packet).length > limit) {
+      return const ToolOutcome.failure(
+        '单页字节上限过小，无法容纳消息分页元数据，请增大 maxBytes 后重试',
+        errorCode: 'historyPageLimit',
+      );
+    }
+    return ToolOutcome.success(packet);
+  }
+
+  // 当可选标题过长占满预算时先按字节裁剪标题（不改变 revision），为正文留出空间。
+  String shrinkTitleForBudget(int reservedBytes) {
+    if (effectiveTitle.isEmpty) return '';
+    final emptyProbe = encodePacket(
+      const [],
+      complete: false,
+      nextMsg: msgIndex,
+      nextChar: charOffset,
+      titleOverride: effectiveTitle,
+    );
+    if (utf8.encode(emptyProbe).length + reservedBytes <= limit) {
+      return effectiveTitle;
+    }
+    final titleRunes = effectiveTitle.runes.toList();
+    var lo = 0;
+    var hi = titleRunes.length;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) ~/ 2;
+      final candidateTitle = mid == 0
+          ? ''
+          : '${String.fromCharCodes(titleRunes.take(mid))}…';
+      final probe = encodePacket(
+        const [],
+        complete: false,
+        nextMsg: msgIndex,
+        nextChar: charOffset,
+        titleOverride: candidateTitle,
+      );
+      if (utf8.encode(probe).length + reservedBytes <= limit) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo == 0 ? '' : '${String.fromCharCodes(titleRunes.take(lo))}…';
+  }
 
   if (messages.isEmpty || msgIndex == messages.length) {
-    return ToolOutcome.success(encodePacket(const [], complete: true));
+    effectiveTitle = shrinkTitleForBudget(0);
+    return checkedSuccess(encodePacket(const [], complete: true));
   }
+
+  // 为至少一条消息元数据预留基础预算，防止超长标题直接挤占完小 maxBytes 窗口。
+  effectiveTitle = shrinkTitleForBudget(160);
 
   final pageMessages = <Map<String, dynamic>>[];
   var i = msgIndex;
@@ -421,37 +479,56 @@ ToolOutcome _paginateConversationMessages({
 
     // 已有完整消息落页，则下一条留到下一页，避免破坏整条记录可读性。
     if (pageMessages.isNotEmpty) {
-      return ToolOutcome.success(
+      return checkedSuccess(
         encodePacket(pageMessages, complete: false, nextMsg: i, nextChar: 0),
       );
     }
 
     // 单条消息本身超出字节上限：按 rune 边界二分拆出本页可容纳的最大前缀，保持本页 JSON 可独立解析。
-    var low = start;
-    var high = runes.length;
-    while (low < high) {
-      final mid = (low + high + 1) ~/ 2;
-      final partialItem = {
-        'messageId': msg.id,
-        'role': msg.role.name,
-        'createdAt': msg.createdAt.toIso8601String(),
-        'text': String.fromCharCodes(runes.sublist(start, mid)),
-        if (start > 0) 'continued': true,
-        'truncated': true,
-      };
-      final probe = encodePacket(
-        [partialItem],
-        complete: false,
-        nextMsg: i,
-        nextChar: mid,
-      );
-      if (utf8.encode(probe).length <= limit) {
-        low = mid;
-      } else {
-        high = mid - 1;
+    int findMaxPrefixEnd(String titleForSearch) {
+      var low = start;
+      var high = runes.length;
+      while (low < high) {
+        final mid = (low + high + 1) ~/ 2;
+        final partialItem = {
+          'messageId': msg.id,
+          'role': msg.role.name,
+          'createdAt': msg.createdAt.toIso8601String(),
+          'text': String.fromCharCodes(runes.sublist(start, mid)),
+          if (start > 0) 'continued': true,
+          if (mid < runes.length) 'truncated': true,
+        };
+        final doneMsg = mid >= runes.length;
+        final nextM = doneMsg ? i + 1 : i;
+        final nextC = doneMsg ? 0 : mid;
+        final comp = nextM >= messages.length;
+        final probe = encodePacket(
+          [partialItem],
+          complete: comp,
+          nextMsg: comp ? null : nextM,
+          nextChar: comp ? null : nextC,
+          titleOverride: titleForSearch,
+        );
+        if (utf8.encode(probe).length <= limit) {
+          low = mid;
+        } else {
+          high = mid - 1;
+        }
       }
+      return low;
     }
-    final end = low > start ? low : (start < runes.length ? start + 1 : start);
+
+    var end = findMaxPrefixEnd(effectiveTitle);
+    if (end <= start && effectiveTitle.isNotEmpty) {
+      effectiveTitle = '';
+      end = findMaxPrefixEnd('');
+    }
+    if (end <= start && start < runes.length) {
+      return const ToolOutcome.failure(
+        '单页字节上限过小，无法容纳单条消息元数据，请增大 maxBytes 后重试',
+        errorCode: 'historyPageLimit',
+      );
+    }
     final finishedThisMessage = end >= runes.length;
     final nextMsg = finishedThisMessage ? i + 1 : i;
     final nextChar = finishedThisMessage ? 0 : end;
@@ -464,7 +541,7 @@ ToolOutcome _paginateConversationMessages({
       if (start > 0) 'continued': true,
       if (!finishedThisMessage) 'truncated': true,
     };
-    return ToolOutcome.success(
+    return checkedSuccess(
       encodePacket(
         [partialItem],
         complete: complete,
@@ -474,7 +551,7 @@ ToolOutcome _paginateConversationMessages({
     );
   }
 
-  return ToolOutcome.success(encodePacket(pageMessages, complete: true));
+  return checkedSuccess(encodePacket(pageMessages, complete: true));
 }
 
 /// 便捷工厂：构造跨会话工具共用的权限复核对象。

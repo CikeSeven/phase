@@ -254,7 +254,7 @@ class ContextOrchestrator {
       }
     }
 
-    // 4. 组装单条版本化临时动态快照消息（不写入持久化消息表）。
+    // 4. 组装单条版本化临时动态快照消息（作为低权限参考资料以 user 角色投影，不提升为 system/developer 指令）。
     final dynamicText = _renderDynamicSnapshot(selected);
     final snapshotVersion = _computeSnapshotVersion(
       policy.authorizationFingerprint,
@@ -263,15 +263,15 @@ class ContextOrchestrator {
     final dynamicMessage = dynamicText.isEmpty
         ? null
         : ResolvedMessage(
-            role: ChatRole.system,
+            role: ChatRole.user,
             runtimeContextSections: const {'personalization_snapshot'},
             isDynamicContext: true,
             snapshotVersion: snapshotVersion,
             parts: [
               ResolvedText(
-                '<phase_runtime_context section="personalization_snapshot" version="$snapshotVersion">\n'
+                '<phase_reference_context section="personalization_snapshot" version="$snapshotVersion">\n'
                 '$dynamicText\n'
-                '</phase_runtime_context>',
+                '</phase_reference_context>',
               ),
             ],
           );

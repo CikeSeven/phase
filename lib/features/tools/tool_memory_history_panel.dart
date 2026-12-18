@@ -52,7 +52,7 @@ String? memoryHistoryToolDetail(ToolCallRecord record) {
   final args = record.arguments;
   switch (record.toolName) {
     case 'read_memory':
-      final query = _asTrimmed(args['query']);
+      final query = redactMemoryHistoryText(_asTrimmed(args['query']));
       final catRaw = _asString(args['category']);
       final cat = catRaw != null ? memoryCategoryDisplayLabel(catRaw) : '';
       if (query.isNotEmpty) return '「$query」${cat.isEmpty ? '' : ' · $cat'}';
@@ -61,7 +61,7 @@ String? memoryHistoryToolDetail(ToolCallRecord record) {
       final scope = memoryScopeDisplayLabel(_asString(args['scope']));
       final mode = _asString(args['mode']);
       final targetId = _asTrimmed(args['targetId']);
-      final content = _asTrimmed(args['content']);
+      final content = redactMemoryHistoryText(_asTrimmed(args['content']));
       if ((mode == 'replace' || mode == 'merge') && targetId.isNotEmpty) {
         final verb = mode == 'replace' ? '替换' : '合并';
         return content.isEmpty
@@ -71,7 +71,7 @@ String? memoryHistoryToolDetail(ToolCallRecord record) {
       return content.isEmpty ? scope : '$scope · ${_compact(content, 44)}';
     case 'update_memory':
       final id = _asTrimmed(args['id']);
-      final content = _asTrimmed(args['content']);
+      final content = redactMemoryHistoryText(_asTrimmed(args['content']));
       final mergeIds = _asStringList(args['mergeIds']);
       if (mergeIds.isNotEmpty) {
         return id.isEmpty
@@ -99,11 +99,13 @@ String? memoryHistoryToolDetail(ToolCallRecord record) {
       }
       return args['suppress'] == true ? '删除并记录遗忘抑制' : '删除指定记忆';
     case 'search_history':
-      final query = _asTrimmed(args['query']);
+      final query = redactMemoryHistoryText(_asTrimmed(args['query']));
       return query.isEmpty ? null : '「$query」';
     case 'read_conversation':
       final decoded = _decodeReadConversationPayload(record.result);
-      final title = _asTrimmed(decoded?['conversationTitle']);
+      final title = redactMemoryHistoryText(
+        _asTrimmed(decoded?['conversationTitle']),
+      );
       if (title.isNotEmpty) return title;
       return '回读授权历史会话';
     default:
@@ -111,7 +113,7 @@ String? memoryHistoryToolDetail(ToolCallRecord record) {
   }
 }
 
-/// 将 6 个记忆/跨会话工具的结构化回执转为自然中文文本（供复制与兜底纯文本展示）。
+/// 将 6 个记忆/跨会话工具的结构化回执转为脱敏自然中文文本（供复制与兜底纯文本展示）。
 String? presentMemoryHistoryToolOutput(
   ToolCallRecord record,
   Map<String, dynamic> decoded,
@@ -125,7 +127,7 @@ String? presentMemoryHistoryToolOutput(
         '匹配的记忆（共 ${list.length} 条）：',
         for (final item in list)
           if (item is Map)
-            '- [${memoryScopeDisplayLabel(_asString(item['scopeType'] ?? item['scope']))}] ${item['content'] ?? ''}',
+            '- [${memoryScopeDisplayLabel(_asString(item['scopeType'] ?? item['scope']))}] ${redactMemoryHistoryText(_asString(item['content']) ?? '')}',
       ];
       return lines.join('\n');
     case 'write_memory' || 'update_memory' || 'delete_memory':
@@ -133,8 +135,10 @@ String? presentMemoryHistoryToolOutput(
       final content = _asString(decoded['content']);
       final conflicts = _asList(decoded['conflicts']);
       final lines = <String>[
-        if (message != null && message.isNotEmpty) message,
-        if (content != null && content.isNotEmpty) content,
+        if (message != null && message.isNotEmpty)
+          redactMemoryHistoryText(message),
+        if (content != null && content.isNotEmpty)
+          redactMemoryHistoryText(content),
         if (conflicts != null && conflicts.isNotEmpty) ...[
           '相关既有条目：',
           for (final c in conflicts)
@@ -150,25 +154,28 @@ String? presentMemoryHistoryToolOutput(
         '在授权历史会话中找到 ${hits.length} 条相关片段：',
         for (final item in hits)
           if (item is Map)
-            '- 「${_asTrimmed(item['conversationTitle']).isEmpty ? '未命名会话' : _asTrimmed(item['conversationTitle'])}」${_roleLabel(_asString(item['role']))}：${item['snippet'] ?? ''}',
+            '- 「${_asTrimmed(item['conversationTitle']).isEmpty ? '未命名会话' : redactMemoryHistoryText(_asTrimmed(item['conversationTitle']))}」${_roleLabel(_asString(item['role']))}：${redactMemoryHistoryText(_asString(item['snippet']) ?? '')}',
       ];
       return lines.join('\n');
     case 'read_conversation':
       final inner = _decodeReadConversationPayload(record.result);
       if (inner == null) {
         final text = _asString(decoded['content']);
-        if (text != null && text.isNotEmpty) return text;
+        if (text != null && text.isNotEmpty) {
+          return redactMemoryHistoryText(text);
+        }
         return null;
       }
-      final title = _asTrimmed(inner['conversationTitle']).isEmpty
+      final rawTitle = _asTrimmed(inner['conversationTitle']);
+      final title = rawTitle.isEmpty
           ? '历史会话'
-          : _asTrimmed(inner['conversationTitle']);
+          : redactMemoryHistoryText(rawTitle);
       final messages = _asList(inner['messages']) ?? const [];
       final lines = <String>[
         '会话「$title」（显示 ${messages.length} 条消息）',
         for (final m in messages)
           if (m is Map)
-            '${_roleLabel(_asString(m['role']))}：${m['text'] ?? ''}${m['truncated'] == true ? '…' : ''}',
+            '${_roleLabel(_asString(m['role']))}：${redactMemoryHistoryText(_asString(m['text']) ?? '')}${m['truncated'] == true ? '…' : ''}',
       ];
       if (decoded['complete'] == false) lines.add('…（仍有后续内容可继续分页读取）');
       return lines.join('\n\n');
@@ -180,7 +187,7 @@ String? presentMemoryHistoryToolOutput(
 String _formatConflictLine(Map<dynamic, dynamic> item) {
   final rev = _asInt(item['revision']) ?? 1;
   final id = _asTrimmed(item['id']);
-  final content = _asTrimmed(item['content']);
+  final content = redactMemoryHistoryText(_asTrimmed(item['content']));
   if (content.isNotEmpty) {
     return '- ${id.isEmpty ? '' : '$id · '}v$rev · ${_compact(content, 120)}';
   }
@@ -206,12 +213,14 @@ class ToolMemoryPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final qy = context.qy;
     final decoded = _decodeMap(record.result);
+    final safeOutput = redactMemoryHistoryText(output);
     final failed = record.status == ToolCallStatus.failed;
     if (failed) {
+      final rawErr = _asString(decoded?['message']);
       return _MemoryErrorPanel(
-        message:
-            _asString(decoded?['message']) ??
-            (output.isNotEmpty ? output : '记忆操作失败'),
+        message: rawErr != null && rawErr.isNotEmpty
+            ? redactMemoryHistoryText(rawErr)
+            : (safeOutput.isNotEmpty ? safeOutput : '记忆操作失败'),
         conflicts: _asList(decoded?['conflicts']) != null
             ? _asList(decoded?['conflicts'])!
                   .whereType<Map>()
@@ -262,20 +271,46 @@ class ToolMemoryPanel extends StatelessWidget {
     }
 
     if (record.toolName == 'read_memory') {
-      final query = _asTrimmed(args['query']);
+      final query = redactMemoryHistoryText(_asTrimmed(args['query']));
+      final awaitingPreview =
+          record.status == ToolCallStatus.awaitingConfirmation &&
+          (record.result == null || record.result!.isEmpty);
+      if (awaitingPreview) {
+        final limit = _asInt(args['limit']);
+        return _PanelFrame(
+          tags: [
+            if (query.isNotEmpty) '关键词「$query」' else '近期记忆',
+            ...tags,
+            if (limit != null) '最多 $limit 条',
+          ],
+          onCopy: query.isNotEmpty && onCopy != null
+              ? () => onCopy!(query, '复制检索词')
+              : null,
+          child: Text(
+            query.isNotEmpty
+                ? '将在当前授权范围内检索与「$query」相关的长期记忆。'
+                : '将在当前授权范围内读取近期有效长期记忆。',
+            key: ValueKey('tool-result-${record.id}'),
+            style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink),
+          ),
+        );
+      }
       final parsedEntries = _parseReadMemoryEntries(record.result ?? '');
+      final copyable = parsedEntries.isNotEmpty
+          ? [for (final e in parsedEntries) '${e.meta}\n${e.body}'].join('\n\n')
+          : safeOutput;
       return _PanelFrame(
         tags: [
           if (query.isNotEmpty) '关键词「$query」' else '近期记忆',
           ...tags,
           if (parsedEntries.isNotEmpty) '命中 ${parsedEntries.length} 条',
         ],
-        onCopy: output.isNotEmpty && onCopy != null
-            ? () => onCopy!(output, '复制记忆内容')
+        onCopy: copyable.isNotEmpty && onCopy != null
+            ? () => onCopy!(copyable, '复制记忆内容')
             : null,
         child: parsedEntries.isEmpty
             ? Text(
-                output.isEmpty ? '没有匹配的已启用记忆。' : output,
+                safeOutput.isEmpty ? '没有匹配的已启用记忆。' : safeOutput,
                 key: ValueKey('tool-result-${record.id}'),
                 style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink2),
               )
@@ -310,9 +345,13 @@ class ToolMemoryPanel extends StatelessWidget {
     final mergeIds = _asStringList(args['mergeIds']);
     final showTargetPreview = targetId.isNotEmpty || mergeIds.isNotEmpty;
 
-    final argContent = _asTrimmed(args['content']);
-    final decodedContent = _asTrimmed(decoded?['content']);
-    final decodedMessage = _asTrimmed(decoded?['message']);
+    final argContent = redactMemoryHistoryText(_asTrimmed(args['content']));
+    final decodedContent = redactMemoryHistoryText(
+      _asTrimmed(decoded?['content']),
+    );
+    final decodedMessage = redactMemoryHistoryText(
+      _asTrimmed(decoded?['message']),
+    );
     final bodyText = argContent.isNotEmpty
         ? argContent
         : decodedContent.isNotEmpty
@@ -323,12 +362,17 @@ class ToolMemoryPanel extends StatelessWidget {
               ? (args['suppress'] == true
                     ? '删除该长期记忆，并建立遗忘抑制记录以防止自动整理重新提取。'
                     : '删除该长期记忆，并同步失效关联摘要与检索索引。')
-              : output);
+              : safeOutput);
 
-    final statusNote = record.status == ToolCallStatus.succeeded
+    final rawStatusNote = record.status == ToolCallStatus.succeeded
         ? _asString(decoded?['message'])
         : null;
-    final suppressionTopic = _asTrimmed(args['suppressionTopic']);
+    final statusNote = rawStatusNote == null
+        ? null
+        : redactMemoryHistoryText(rawStatusNote);
+    final suppressionTopic = redactMemoryHistoryText(
+      _asTrimmed(args['suppressionTopic']),
+    );
 
     return _PanelFrame(
       tags: tags,
@@ -399,10 +443,11 @@ class ToolCrossConversationPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final safeOutput = redactMemoryHistoryText(output);
     final failed = record.status == ToolCallStatus.failed;
     if (failed) {
       return _MemoryErrorPanel(
-        message: output.isNotEmpty ? output : '历史会话访问失败',
+        message: safeOutput.isNotEmpty ? safeOutput : '历史会话访问失败',
         textKey: ValueKey('tool-result-${record.id}'),
       );
     }
@@ -413,11 +458,40 @@ class ToolCrossConversationPanel extends StatelessWidget {
       return runningPlaceholder!;
     }
 
+    final awaitingPreview =
+        record.status == ToolCallStatus.awaitingConfirmation &&
+        (record.result == null || record.result!.isEmpty);
+    final args = record.arguments;
+
     if (record.toolName == 'search_history') {
+      if (awaitingPreview) {
+        final query = redactMemoryHistoryText(_asTrimmed(args['query']));
+        final limit = _asInt(args['limit']);
+        final lookback = _asInt(args['lookbackDays']);
+        return _PanelFrame(
+          tags: [
+            if (query.isNotEmpty) '搜索「$query」' else '跨会话检索',
+            if (limit != null) '最多 $limit 条',
+            if (lookback != null) '近 $lookback 天',
+          ],
+          onCopy: query.isNotEmpty && onCopy != null
+              ? () => onCopy!(query, '复制搜索词')
+              : null,
+          child: Text(
+            query.isNotEmpty
+                ? '将在已授权的其他非临时历史会话中搜索「$query」。'
+                : '将在已授权的其他非临时历史会话中执行检索。',
+            key: ValueKey('tool-result-${record.id}'),
+            style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink),
+          ),
+        );
+      }
+
       final decoded = _decodeMap(record.result);
-      final query = _asTrimmed(decoded?['query']).isNotEmpty
+      final rawQuery = _asTrimmed(decoded?['query']).isNotEmpty
           ? _asTrimmed(decoded?['query'])
-          : _asTrimmed(record.arguments['query']);
+          : _asTrimmed(args['query']);
+      final query = redactMemoryHistoryText(rawQuery);
       final hits = (_asList(decoded?['hits']) ?? const [])
           .whereType<Map>()
           .map((m) => Map<String, dynamic>.from(m))
@@ -429,8 +503,8 @@ class ToolCrossConversationPanel extends StatelessWidget {
           '命中 ${hits.length} 条',
           if (lookback != null) '近 $lookback 天',
         ],
-        onCopy: output.isNotEmpty && onCopy != null
-            ? () => onCopy!(output, '复制检索结果')
+        onCopy: safeOutput.isNotEmpty && onCopy != null
+            ? () => onCopy!(safeOutput, '复制检索结果')
             : null,
         child: hits.isEmpty
             ? Text(
@@ -456,10 +530,113 @@ class ToolCrossConversationPanel extends StatelessWidget {
     }
 
     // read_conversation
+    if (awaitingPreview) {
+      final targetConvId = _asTrimmed(args['conversationId']);
+      final anchorMsgId = _asTrimmed(args['messageId']);
+      final window = _asInt(args['window']);
+      final maxBytes = _asInt(args['maxBytes']);
+      final hasCursor = _asTrimmed(args['cursor']).isNotEmpty;
+      return _PanelFrame(
+        tags: [
+          '回读历史会话',
+          if (window != null) '窗口 $window 条',
+          if (hasCursor) '继续分页',
+          if (maxBytes != null) '上限 $maxBytes 字节',
+        ],
+        child: Column(
+          key: ValueKey('tool-result-${record.id}'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (targetConvId.isNotEmpty || anchorMsgId.isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: qy.surface,
+                  borderRadius: AppRadius.tagAll,
+                  border: Border.all(color: qy.line),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (targetConvId.isNotEmpty)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '目标会话',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              height: 17 / 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: qy.ink3,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              targetConvId,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: QiaoyueTypography.mono(
+                                fontSize: 11.5,
+                                height: 17,
+                                color: qy.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (anchorMsgId.isNotEmpty) ...[
+                      if (targetConvId.isNotEmpty) const SizedBox(height: 4),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '锚点消息',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              height: 17 / 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: qy.ink3,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              anchorMsgId,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: QiaoyueTypography.mono(
+                                fontSize: 11.5,
+                                height: 17,
+                                color: qy.ink2,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Text(
+              '将在当前跨会话授权范围内分页读取该历史会话片段。',
+              style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink),
+            ),
+          ],
+        ),
+      );
+    }
+
     final envelope = _decodeMap(record.result);
     final inner = _decodeReadConversationPayload(record.result);
     final rawTitle = _asTrimmed(inner?['conversationTitle']);
-    final title = rawTitle.isEmpty ? '历史会话' : rawTitle;
+    final title = rawTitle.isEmpty ? '历史会话' : redactMemoryHistoryText(rawTitle);
     final messages = (_asList(inner?['messages']) ?? const [])
         .whereType<Map>()
         .map((m) => Map<String, dynamic>.from(m))
@@ -467,12 +644,12 @@ class ToolCrossConversationPanel extends StatelessWidget {
     final complete = envelope?['complete'] != false;
     return _PanelFrame(
       tags: [title, '${messages.length} 条消息', if (!complete) '仍有后续分页'],
-      onCopy: output.isNotEmpty && onCopy != null
-          ? () => onCopy!(output, '复制回读片段')
+      onCopy: safeOutput.isNotEmpty && onCopy != null
+          ? () => onCopy!(safeOutput, '复制回读片段')
           : null,
       child: messages.isEmpty
           ? Text(
-              output.isEmpty ? '该会话片段暂无可展示消息。' : output,
+              safeOutput.isEmpty ? '该会话片段暂无可展示消息。' : safeOutput,
               key: ValueKey('tool-result-${record.id}'),
               style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink2),
             )
@@ -738,7 +915,7 @@ class _MemoryTargetPreviewState extends State<_MemoryTargetPreview> {
       final repo = await container.read(memoryRepositoryProvider.future);
       final entry = await repo.getById(widget.targetId);
       if (!mounted || entry == null) return;
-      final redacted = _redactPreviewText(entry.content);
+      final redacted = redactMemoryHistoryText(entry.content);
       if (redacted.isEmpty) return;
       setState(() {
         _targetExcerpt = _compact(redacted, 96);
@@ -834,28 +1011,58 @@ class _MemoryTargetPreviewState extends State<_MemoryTargetPreview> {
   }
 }
 
-String _redactPreviewText(String raw) {
-  return raw
+/// 统一脱敏记忆与跨会话工具的展示和复制正文：剥离 URL 用户凭据、查询参数与常见令牌/密钥。
+String redactMemoryHistoryText(String raw) {
+  if (raw.isEmpty) return raw;
+  var out = raw.replaceAllMapped(_urlWithSecretsPattern, (match) {
+    final rawUrl = match.group(0)!;
+    final parsed = Uri.tryParse(rawUrl);
+    if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
+      final clean = Uri(
+        scheme: parsed.scheme,
+        host: parsed.host,
+        port: parsed.hasPort ? parsed.port : null,
+        path: parsed.path,
+      ).toString();
+      return parsed.hasQuery ? '$clean?…' : clean;
+    }
+    return rawUrl
+        .replaceAll(RegExp(r'://[^/\s@]+@'), '://')
+        .replaceAll(RegExp(r'[?#]\S*'), '');
+  });
+  out = out
       .replaceAll(
         RegExp(
-          r'(?:sk-|ghp_|gho_|AIza)[A-Za-z0-9_\-]{12,}',
+          r'(?:sk-|ghp_|gho_|AIza|xox[baprs]-)[A-Za-z0-9_\-]{10,}',
           caseSensitive: false,
         ),
         '***',
       )
       .replaceAll(
-        RegExp(r'\b(Bearer\s+)[A-Za-z0-9._\-]{8,}', caseSensitive: false),
-        r'$1***',
-      )
-      .replaceAll(
         RegExp(
-          r'((?:api[_-]?key|token|password|secret)\s*[:=]\s*)\S+',
+          r'\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}',
           caseSensitive: false,
         ),
         r'$1***',
       )
-      .trim();
+      .replaceAll(
+        RegExp(
+          r'\b((?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret)\s*[:=]\s*)[^\s,;，。；]+',
+          caseSensitive: false,
+        ),
+        r'$1***',
+      )
+      .replaceAll(
+        RegExp(
+          r'(--(?:api[_-]?key|token|password|secret)\s+)[^\s]+',
+          caseSensitive: false,
+        ),
+        r'$1***',
+      );
+  return out.trim();
 }
+
+final _urlWithSecretsPattern = RegExp(r'https?://[^\s<>)"\]}，。；：！？、“”‘’（）【】]+');
 
 class _SearchHistoryHitTile extends StatelessWidget {
   const _SearchHistoryHitTile({required this.hit});
@@ -864,10 +1071,11 @@ class _SearchHistoryHitTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final title = _asTrimmed(hit['conversationTitle']);
+    final rawTitle = _asTrimmed(hit['conversationTitle']);
+    final title = rawTitle.isEmpty ? '' : redactMemoryHistoryText(rawTitle);
     final role = _roleLabel(_asString(hit['role']));
     final time = _formatIsoShort(_asString(hit['createdAt']));
-    final snippet = _asString(hit['snippet']) ?? '';
+    final snippet = redactMemoryHistoryText(_asString(hit['snippet']) ?? '');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -920,7 +1128,7 @@ class _ConversationMessageTile extends StatelessWidget {
     final qy = context.qy;
     final role = _roleLabel(_asString(message['role']));
     final time = _formatIsoShort(_asString(message['createdAt']));
-    final text = _asString(message['text']) ?? '';
+    final text = redactMemoryHistoryText(_asString(message['text']) ?? '');
     final continued = message['continued'] == true;
     final truncated = message['truncated'] == true;
     final metaParts = <String>[
@@ -972,7 +1180,7 @@ List<_ParsedMemoryLine> _parseReadMemoryEntries(String raw) {
           if (rev != null) 'v$rev',
           if (item['pinned'] == true) '置顶',
         ];
-        final body = _asTrimmed(item['content']);
+        final body = redactMemoryHistoryText(_asTrimmed(item['content']));
         if (body.isNotEmpty) {
           entries.add(
             _ParsedMemoryLine(meta: metaParts.join(' · '), body: body),
@@ -991,7 +1199,9 @@ List<_ParsedMemoryLine> _parseReadMemoryEntries(String raw) {
     final header = raw.substring(matches[i].start + 1, matches[i].end - 2);
     final bodyStart = matches[i].end;
     final bodyEnd = i + 1 < matches.length ? matches[i + 1].start : raw.length;
-    final body = raw.substring(bodyStart, bodyEnd).trim();
+    final body = redactMemoryHistoryText(
+      raw.substring(bodyStart, bodyEnd).trim(),
+    );
     final parts = header.split('；');
     final displayMeta = parts
         .where((p) => !p.startsWith('运行 '))

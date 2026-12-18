@@ -1886,6 +1886,22 @@ InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
   _ => null,
 };
 
+String _inspectStringArg(Map<String, dynamic> args, String key) {
+  final value = args[key];
+  return value is String ? value : '';
+}
+
+String _inspectFirstStringArg(
+  Map<String, dynamic> args,
+  String primary,
+  String fallback,
+) {
+  final first = args[primary];
+  if (first is String && first.isNotEmpty) return first;
+  final second = args[fallback];
+  return second is String ? second : '';
+}
+
 String _inspectTarget(
   String toolName,
   Map<String, dynamic> args,
@@ -1895,15 +1911,17 @@ String _inspectTarget(
     return target;
   }
   return switch (toolName) {
-    'read_file' => (args['path'] as String?) ?? '',
-    'list_files' => (args['path'] as String?) ?? '.',
-    'grep' || 'find' => (args['pattern'] as String?) ?? '',
-    'read_memory' || 'search_history' => (args['query'] as String?) ?? '',
-    'read_skill' => ((args['name'] ?? args['skillId']) as String?) ?? '',
-    'read_ui_spec' => uiSpecTopicLabel(args['topic'] as String?),
-    'mcp_search' => ((args['query'] ?? args['server']) as String?) ?? '',
-    'mcp_resource' => ((args['uri'] ?? args['server']) as String?) ?? '',
-    'mcp_prompt' => ((args['name'] ?? args['server']) as String?) ?? '',
+    'read_file' => _inspectStringArg(args, 'path'),
+    'list_files' => args['path'] is String ? args['path'] as String : '.',
+    'grep' || 'find' => _inspectStringArg(args, 'pattern'),
+    'read_memory' || 'search_history' => _inspectStringArg(args, 'query'),
+    'read_skill' => _inspectFirstStringArg(args, 'name', 'skillId'),
+    'read_ui_spec' => uiSpecTopicLabel(
+      args['topic'] is String ? args['topic'] as String : null,
+    ),
+    'mcp_search' => _inspectFirstStringArg(args, 'query', 'server'),
+    'mcp_resource' => _inspectFirstStringArg(args, 'uri', 'server'),
+    'mcp_prompt' => _inspectFirstStringArg(args, 'name', 'server'),
     _ => '',
   };
 }

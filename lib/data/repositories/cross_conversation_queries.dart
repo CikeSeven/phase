@@ -92,10 +92,18 @@ Future<bool> isConversationAuthorizedForRecall(
   required String? currentProjectId,
   required MemoryAccessScope accessScope,
   bool requireCrossConversationSearch = false,
+  int? lookbackDays,
+  DateTime? now,
   Map<String, Assistant>? assistantCache,
 }) async {
   if (target.id == currentConversationId) return false;
   if (target.isTemporary) return false;
+  if (lookbackDays != null && lookbackDays > 0) {
+    final cutoff = (now ?? DateTime.now()).subtract(
+      Duration(days: lookbackDays),
+    );
+    if (target.updatedAt.isBefore(cutoff)) return false;
+  }
   final targetSession = target.sessionContextPolicy;
   if (targetSession != null &&
       (targetSession.personalizationDisabled ||

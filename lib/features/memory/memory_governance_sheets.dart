@@ -160,7 +160,7 @@ class _PendingConsolidationSheetState
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final jobsAsync = ref.watch(consolidationJobsProvider);
+    final jobsAsync = ref.watch(awaitingApprovalConsolidationJobsProvider);
     return AppSheet(
       title: '自动整理待审批',
       subtitle: '仅批准后的候选会写入加密长期记忆库',

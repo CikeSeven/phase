@@ -171,6 +171,7 @@ class HistoryResolver {
               historyReadOnly:
                   record.source?.kind != ToolSourceKind.mcp &&
                   historyReadOnlyTool(registry.byName(record.toolName)),
+              isMcp: record.source?.kind == ToolSourceKind.mcp,
               callId: callId,
               toolName: record.toolName,
               arguments: record.arguments,

@@ -58,7 +58,7 @@ final class MemoryConsolidatorProvider
 }
 
 String _$memoryConsolidatorHash() =>
-    r'd0f918e75b08830f47fe861bc6b8ce5d8cc80123';
+    r'd15c44b85db10dda985e230c66dcc79210d9ddba';
 
 @ProviderFor(dreamingScheduler)
 final dreamingSchedulerProvider = DreamingSchedulerProvider._();

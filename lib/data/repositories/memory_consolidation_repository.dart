@@ -127,12 +127,31 @@ class MemoryConsolidationRepository {
     }),
   );
 
-  /// 原子领取单条 `queued` 任务并转为 `running`；已被其他执行者领取或状态非 `queued` 时返回 null。
+  /// 原子领取单条 `queued` 任务并转为 `running`；
+  /// 同会话已有 `running` 任务、任务已被其他执行者领取或状态非 `queued` 时返回 null。
   Future<MemoryConsolidationJob?> claimQueuedJob(
     String id, {
     DateTime? startedAt,
   }) => _guard(
     () => db.transaction(() async {
+      final candidate = await (db.select(
+        db.memoryConsolidationJobs,
+      )..where((t) => t.id.equals(id))).getSingleOrNull();
+      if (candidate == null ||
+          candidate.status != ConsolidationJobStatus.queued.name) {
+        return null;
+      }
+      final activeForConversation =
+          await (db.select(db.memoryConsolidationJobs)
+                ..where(
+                  (t) =>
+                      t.conversationId.equals(candidate.conversationId) &
+                      t.status.equals(ConsolidationJobStatus.running.name),
+                )
+                ..limit(1))
+              .getSingleOrNull();
+      if (activeForConversation != null) return null;
+
       final now = startedAt ?? DateTime.now();
       final updated =
           await (db.update(db.memoryConsolidationJobs)..where(
@@ -234,6 +253,23 @@ class MemoryConsolidationRepository {
                 .get();
         return rows.map(_jobFromRow).toList();
       });
+
+  Stream<List<MemoryConsolidationJob>> watchAwaitingApprovalJobs() async* {
+    try {
+      yield* (db.select(db.memoryConsolidationJobs)
+            ..where(
+              (t) =>
+                  t.status.equals(ConsolidationJobStatus.awaitingApproval.name),
+            )
+            ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+          .watch()
+          .map((rows) => rows.map(_jobFromRow).toList());
+    } on Failure {
+      rethrow;
+    } on Exception catch (error) {
+      throw StorageFailure('读取待审批记忆整理任务失败', cause: error);
+    }
+  }
 
   Stream<List<MemoryConsolidationJob>> watchRecentJobs({
     int limit = 30,
@@ -486,9 +522,18 @@ Stream<List<MemoryConsolidationJob>> consolidationJobs(Ref ref) async* {
 }
 
 @riverpod
+Stream<List<MemoryConsolidationJob>> awaitingApprovalConsolidationJobs(
+  Ref ref,
+) async* {
+  yield* (await ref.watch(memoryConsolidationRepositoryProvider.future))
+      .watchAwaitingApprovalJobs();
+}
+
+@riverpod
 Future<MemoryConsolidationStats> memoryConsolidationStats(Ref ref) async {
-  // 监听任务列表变化以在任务状态更新时自动刷新统计。
+  // 同时监听近期任务与全量待审批任务变化，确保任意任务状态变更时统计实时刷新。
   ref.watch(consolidationJobsProvider);
+  ref.watch(awaitingApprovalConsolidationJobsProvider);
   return (await ref.watch(memoryConsolidationRepositoryProvider.future))
       .loadStats();
 }
