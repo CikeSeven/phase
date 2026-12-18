@@ -360,7 +360,7 @@ abstract final class ToolCatalogSearchEngine {
         if (haystack.contains(term)) {
           matched++;
           if (term == nameLower ||
-              nameTokens.contains(term) ||
+              (term.length >= 3 && nameTokens.contains(term)) ||
               keywordSet.contains(term)) {
             hasStrongHit = true;
           }

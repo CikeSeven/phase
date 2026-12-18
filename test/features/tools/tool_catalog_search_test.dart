@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/features/tools/tool_catalog_search.dart';
+import 'package:phase/features/tools/tool_discovery_layers.dart';
 
 ToolCatalogEntry _entry(
   String sourceId,
@@ -255,6 +256,28 @@ void main() {
       );
       expect(miss.totalMatches, 0);
       expect(miss.items, isEmpty);
+
+      // 搜“生成式 UI 组件规范”不会因过泛关键词误召回 Android 控件树工具 inspect_ui
+      final inspectEntry = ToolCatalogEntry(
+        sourceKind: 'builtIn',
+        sourceId: 'builtIn',
+        sourceName: '内置工具',
+        domain: 'device',
+        toolName: 'inspect_ui',
+        description: '读取指定 packageName 的可见文字控件树 snapshot',
+        inputSchema: const {'type': 'object', 'properties': {}},
+        definitionRevision: 'r4',
+        keywords: [
+          ...ToolDiscoveryLayers.keywordsForBuiltIn('inspect_ui'),
+          ToolDiscoveryLayers.domainLabel('device'),
+        ],
+      );
+      final uiDocQuery = ToolCatalogSearchEngine.search(
+        entries: [inspectEntry],
+        query: '生成式 UI 组件规范 Segmented Slider Math',
+      );
+      expect(uiDocQuery.totalMatches, 0);
+      expect(uiDocQuery.items, isEmpty);
     });
   });
 }
