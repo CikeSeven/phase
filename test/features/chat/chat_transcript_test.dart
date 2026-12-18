@@ -98,13 +98,15 @@ void main() {
     String conversationId = 'first',
     double scale = 1,
     bool dark = false,
+    bool isGenerating = false,
+    bool disableAnimations = true,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: dark ? AppTheme.dark() : AppTheme.light(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
-            disableAnimations: true,
+            disableAnimations: disableAnimations,
             textScaler: TextScaler.linear(scale),
           ),
           child: child!,
@@ -113,6 +115,7 @@ void main() {
           body: ChatTranscript(
             conversationId: conversationId,
             messages: messages,
+            isGenerating: isGenerating,
           ),
         ),
       ),
@@ -125,13 +128,9 @@ void main() {
       .controller!
       .position;
 
-  /// 回看后轻朝最新消息方向滚动以浮现巧月「回到底部」按钮。
-  Future<void> nudgeTowardLatest(
-    WidgetTester tester, {
-    String id = 'first',
-    double dy = -80,
-  }) async {
-    await tester.drag(find.byKey(ValueKey('transcript-$id')), Offset(0, dy));
+  /// 等待列表停稳延迟，使「回到底部」按钮浮现并完成入场。
+  Future<void> waitForReturnButton(WidgetTester tester) async {
+    await tester.pump(ChatTranscript.returnButtonRevealDelay);
     await tester.pumpAndSettle();
   }
 
@@ -181,7 +180,7 @@ void main() {
       const Offset(0, 600),
     );
     await tester.pumpAndSettle();
-    await nudgeTowardLatest(tester);
+    await waitForReturnButton(tester);
     final readingOffset = position(tester).pixels;
     expect(position(tester).extentAfter, greaterThan(96));
     expect(find.byTooltip('回到底部'), findsOneWidget);
@@ -409,7 +408,7 @@ void main() {
         const Offset(0, 1800),
       );
       await tester.pumpAndSettle();
-      await nudgeTowardLatest(tester, dy: -120);
+      await waitForReturnButton(tester);
       expect(find.byTooltip('回到底部'), findsOneWidget);
       final updated = reply.withParts(
         text: '完整正文答案',
@@ -500,9 +499,8 @@ void main() {
       expect(position(tester).outOfRange, isFalse);
       await tester.tap(header);
       await tester.pumpAndSettle();
-      // 从标题上方朝最新消息方向轻滑，唤出回到底部按钮并一键归底。
-      await tester.dragFrom(const Offset(160, 80), const Offset(0, -40));
-      await tester.pumpAndSettle();
+      // 展开长思考后已离底超过阈值，停稳片刻后唤出回到底部按钮并一键归底。
+      await waitForReturnButton(tester);
       expect(find.byTooltip('回到底部'), findsOneWidget);
       await tester.tap(find.byTooltip('回到底部'));
       await tester.pumpAndSettle();
@@ -541,7 +539,7 @@ void main() {
       const Offset(0, 500),
     );
     await tester.pumpAndSettle();
-    await nudgeTowardLatest(tester);
+    await waitForReturnButton(tester);
     expect(find.byTooltip('回到底部'), findsOneWidget);
 
     await pumpTranscript(
@@ -570,7 +568,7 @@ void main() {
         final transcript = find.byKey(const ValueKey('transcript-first'));
         await tester.drag(transcript, const Offset(0, 600));
         await tester.pumpAndSettle();
-        await nudgeTowardLatest(tester, dy: -60);
+        await waitForReturnButton(tester);
 
         final button = find.byKey(const ValueKey('chat-scroll-to-bottom'));
         expect(find.text('回到底部'), findsNothing);
@@ -620,4 +618,159 @@ void main() {
       });
     }
   }
+
+  testWidgets('滚动消息期间不出现回到底部按钮，停稳延迟后不限方向浮现且再次滚动立即收起', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await pumpTranscript(tester, _history(), disableAnimations: false);
+
+    // 1) 手指拖离底部并按住停留超过 1 秒：仍在滚动手势中，按钮不出现。
+    final gesture = await tester.startGesture(const Offset(180, 320));
+    await gesture.moveBy(const Offset(0, 480));
+    await tester.pump();
+    expect(position(tester).extentAfter, greaterThan(96));
+    expect(find.byTooltip('回到底部'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(find.byTooltip('回到底部'), findsNothing);
+
+    // 2) 松手停稳后未满停稳延迟期间仍不出现，满 600ms 后浮现（无需改向滚动）。
+    await gesture.up();
+    await tester.pump();
+    expect(find.byTooltip('回到底部'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(find.byTooltip('回到底部'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到底部'), findsOneWidget);
+
+    // 3) 再次开始滚动消息时按钮立即收起，滚动期间保持隐藏，新一次停稳满 600ms 后再浮现。
+    final secondDrag = await tester.startGesture(const Offset(180, 320));
+    await secondDrag.moveBy(const Offset(0, -120));
+    await tester.pump();
+    // 退场首帧起立即禁用交互语义，退场动画结束后完全收起。
+    expect(find.byTooltip('回到底部').hitTestable(), findsNothing);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('回到底部'), findsNothing);
+    await secondDrag.up();
+    await tester.pump();
+    expect(find.byTooltip('回到底部'), findsNothing);
+
+    await waitForReturnButton(tester);
+    expect(find.byTooltip('回到底部'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('连续滚动重置停稳计时，离底不足阈值、提前回底或切换会话不误显示', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final history = _history();
+    await pumpTranscript(tester, history);
+    final transcript = find.byKey(const ValueKey('transcript-first'));
+
+    // 1) 非生成态仅离开底部不足 96dp：即便停稳超过 600ms 也不浮现按钮。
+    await tester.drag(transcript, const Offset(0, 40));
+    await tester.pump();
+    expect(position(tester).extentAfter, lessThanOrEqualTo(96));
+    await tester.pump(const Duration(milliseconds: 1000));
+    expect(find.byTooltip('回到底部'), findsNothing);
+
+    // 2) 连续两次滚动间隔小于 600ms：前一次计时被取消，必须从最后一次停稳起算满 600ms。
+    await tester.drag(transcript, const Offset(0, 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byTooltip('回到底部'), findsNothing);
+
+    await tester.drag(transcript, const Offset(0, 120));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byTooltip('回到底部'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(find.byTooltip('回到底部'), findsOneWidget);
+
+    // 3) 再次滚动并在 600ms 内切换会话：旧会话挂起计时器被取消，新会话不会误弹按钮。
+    await tester.drag(transcript, const Offset(0, 120));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await pumpTranscript(
+      tester,
+      _history(prefix: 'b', count: 22),
+      conversationId: 'second',
+    );
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.byTooltip('回到底部'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('流式生成期间持续写入新文本不反复重置停稳计时', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final history = _history();
+    final reply = _message(
+      id: 'stream-reply',
+      text: '第一段回答内容',
+      status: MessageStatus.streaming,
+    );
+    final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+      ...history,
+      reply,
+    ]);
+    addTearDown(messagesNotifier.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: ValueListenableBuilder<List<ChatMessage>>(
+            valueListenable: messagesNotifier,
+            builder: (_, messages, _) => ChatTranscript(
+              conversationId: 'first',
+              messages: messages,
+              isGenerating: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.drag(
+      find.byKey(const ValueKey('transcript-first')),
+      const Offset(0, 480),
+    );
+    await tester.pump();
+    expect(find.byTooltip('回到底部'), findsNothing);
+
+    // 等待期间分批到达流式增量，总耗时跨过 600ms 后按钮按时浮现。
+    await tester.pump(const Duration(milliseconds: 250));
+    messagesNotifier.value = [
+      ...history,
+      reply.withParts(text: '第一段回答内容\n${'持续流式输出。\n' * 6}'),
+    ];
+    await tester.pump();
+    expect(find.byTooltip('回到底部'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 250));
+    messagesNotifier.value = [
+      ...history,
+      reply.withParts(text: '第一段回答内容\n${'持续流式输出。\n' * 12}'),
+    ];
+    await tester.pump();
+    expect(find.byTooltip('回到底部'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    expect(find.byTooltip('回到底部'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

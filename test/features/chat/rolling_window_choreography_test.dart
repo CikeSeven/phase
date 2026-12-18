@@ -977,6 +977,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('已收起 3 条'), findsOneWidget);
       expect(find.byKey(const ValueKey('tool-card-tc-3')), findsOneWidget);
+      await tester.pump(ChatTranscript.returnButtonRevealDelay);
+      await tester.pumpAndSettle();
       expect(find.byTooltip('回到底部'), findsOneWidget);
 
       // 2) 用户自由往上滑看历史：新消息继续涌入时，绝不被往下拉！
@@ -995,7 +997,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(pos().pixels, closeTo(userScrollOffset, 1.5));
 
-      // 3) 点按「回到底部」：自动解除全部钉住，已暂停的消息立刻收进针脚行并贴底！
+      // 3) 停稳后点按「回到底部」：自动解除全部钉住，已暂停的消息立刻收进针脚行并贴底！
+      await tester.pump(ChatTranscript.returnButtonRevealDelay);
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('回到底部'));
       await tester.pumpAndSettle();
       expect(find.text('已收起 8 条'), findsOneWidget);

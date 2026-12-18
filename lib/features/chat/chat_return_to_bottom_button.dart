@@ -6,7 +6,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/icons/icons.dart';
 
-/// 只在用户朝最新消息滚动时浮现：420ms 回弹弹簧进入、240ms 临界阻尼退出。
+/// 在列表离开底部且停稳片刻后浮现、重新滚动时立即收起：420ms 回弹弹簧进入、240ms 临界阻尼退出。
 class ChatReturnToBottomButton extends StatefulWidget {
   const ChatReturnToBottomButton({
     required this.visible,
