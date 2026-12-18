@@ -353,6 +353,23 @@ class SettingsStorage {
     }
   }
 
+  static const _liveIslandEnabledKey = 'live_island_enabled_v1';
+
+  /// Android 16+ 灵动岛（实时动态）展示开关；默认开启。
+  bool readLiveIslandEnabled() => _prefs.getBool(_liveIslandEnabledKey) ?? true;
+
+  Future<void> writeLiveIslandEnabled(bool enabled) async {
+    try {
+      if (!await _prefs.setBool(_liveIslandEnabledKey, enabled)) {
+        throw const StorageFailure('灵动岛设置保存失败');
+      }
+    } on Failure {
+      rethrow;
+    } on Object {
+      throw const StorageFailure('灵动岛设置保存失败');
+    }
+  }
+
   static const _settingsPredictiveBackKey = 'settings_predictive_back_v1';
 
   /// 设置与助手页预测性返回预览开关；默认关闭（松手后水平退出）。

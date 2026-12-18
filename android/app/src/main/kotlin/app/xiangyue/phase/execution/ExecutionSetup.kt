@@ -688,6 +688,33 @@ class ExecutionSetup(
             }
             return
         }
+        if (screen == PermissionScreen.LIVE_UPDATES) {
+            val intent = if (Build.VERSION.SDK_INT >= 36) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            }
+            try {
+                host.startActivity(intent)
+            } catch (_: Exception) {
+                val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                } else {
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                }
+                try {
+                    host.startActivity(fallback)
+                } catch (_: Exception) {
+                    throw FlutterError("unavailable", "无法打开系统通知设置", null)
+                }
+            }
+            return
+        }
         if (screen == PermissionScreen.NOTIFICATIONS &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             notifications.canRequestInSettings(host)) {

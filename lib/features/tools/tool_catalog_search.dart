@@ -347,6 +347,31 @@ abstract final class ToolCatalogSearchEngine {
       ...entry.keywords,
     ].join(' ').toLowerCase();
     if (terms.every(haystack.contains)) return 3;
+    if (terms.length > 1) {
+      final uniqueTerms = terms.toSet();
+      final nameTokens = nameLower
+          .split(RegExp(r'[_-]+'))
+          .where((t) => t.isNotEmpty)
+          .toSet();
+      final keywordSet = entry.keywords.map((k) => k.toLowerCase()).toSet();
+      var matched = 0;
+      var hasStrongHit = false;
+      for (final term in uniqueTerms) {
+        if (haystack.contains(term)) {
+          matched++;
+          if (term == nameLower ||
+              nameTokens.contains(term) ||
+              keywordSet.contains(term)) {
+            hasStrongHit = true;
+          }
+        }
+      }
+      // 3 词以上查询要求至少命中 2 词或精确命中工具名/关键词，避免单泛词蹭中无关工具。
+      final minHits = uniqueTerms.length >= 3 ? 2 : 1;
+      if (matched >= minHits || hasStrongHit) {
+        return 4 + (uniqueTerms.length - matched);
+      }
+    }
     return null;
   }
 

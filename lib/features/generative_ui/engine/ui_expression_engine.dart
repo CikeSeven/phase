@@ -233,8 +233,9 @@ class _Lexer {
         out.add(_readNumber());
         continue;
       }
-      if (ch == '"' || ch == "'") {
-        out.add(_readString(ch));
+      final closingQuote = _closingQuoteFor(ch);
+      if (closingQuote != null) {
+        out.add(_readString(closingQuote));
         continue;
       }
       if (_isIdentStart(ch)) {
@@ -331,8 +332,18 @@ class _Lexer {
   bool _peekDigit(int offset) =>
       _pos + offset < src.length && _isDigit(src[_pos + offset]);
 
+  static String? _closingQuoteFor(String c) => switch (c) {
+    '"' => '"',
+    "'" => "'",
+    '“' => '”',
+    '‘' => '’',
+    _ => null,
+  };
+
   bool _isIdentStart(String c) {
     final u = c.codeUnitAt(0);
+    // 排除中英文弯引号，避免游离弯引号被误扫进标识符名
+    if (u == 0x201C || u == 0x201D || u == 0x2018 || u == 0x2019) return false;
     return (u >= 65 && u <= 90) ||
         (u >= 97 && u <= 122) ||
         u == 95 ||

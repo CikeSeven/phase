@@ -67,7 +67,12 @@ class UiInputNodeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildInput(context));
+    return uiGuardBuild(
+      context,
+      () => _buildInput(context),
+      controller: controller,
+      node: node,
+    );
   }
 
   Widget _buildInput(BuildContext context) {
@@ -287,10 +292,13 @@ class UiInputNodeWidget extends StatelessWidget {
         if (target != null && target.isNotEmpty) {
           controller.togglePlay(
             stateName: target,
-            step: node.literalNum('step') ?? 2,
+            step: node.literalNum('step') ?? node.literalNum('stepBy') ?? 2,
             min: node.literalNum('min'),
             max: node.literalNum('max'),
-            intervalMs: node.literalNum('interval')?.round() ?? 33,
+            intervalMs:
+                (node.literalNum('intervalMs') ?? node.literalNum('interval'))
+                    ?.round() ??
+                33,
             disableAnimations: MediaQuery.disableAnimationsOf(context),
           );
         }
@@ -302,7 +310,11 @@ class UiInputNodeWidget extends StatelessWidget {
         if (target != null && target.isNotEmpty) {
           controller.stepField(
             target,
-            delta: node.literalNum('step') ?? node.literalNum('delta') ?? 15,
+            delta:
+                node.literalNum('step') ??
+                node.literalNum('stepBy') ??
+                node.literalNum('delta') ??
+                15,
             min: node.literalNum('min'),
             max: node.literalNum('max'),
           );

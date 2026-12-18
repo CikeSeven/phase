@@ -70,7 +70,14 @@ void main() {
   });
 
   test('真实 Pigeon 编解码保留应用调用 ID 和固定参数；进度不产生终态', () async {
-    expect(sessions.single.encode(), ['run', true, <String>[], null]);
+    expect(sessions.single.encode(), [
+      'run',
+      true,
+      <String>[],
+      null,
+      false,
+      null,
+    ]);
     final cancel = RunCancellation();
     addTearDown(cancel.cancel);
     final progress = <int>[];

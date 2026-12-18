@@ -75,6 +75,7 @@ abstract final class UiPromptSpec {
           'set',
           'reset',
           'play',
+          'pause',
           'step',
           'copy',
           'openUrl',
@@ -82,6 +83,12 @@ abstract final class UiPromptSpec {
           'followup',
           'toolCall',
         ],
+        'example':
+            '<Action kind="play" target="t" label="播放" pauseLabel="暂停" step={2} intervalMs={33}/>\n'
+            '<Action kind="step" target="t" label="单步" step={15}/>\n'
+            '<Action kind="set" target="t" value={0} label="归零"/>\n'
+            '<Action kind="toolCall" actionId="install" tool="install_packages" '
+            'label="安装所选" args={{packages: selected}} footer/>',
         'toolCallExample':
             '<Action kind="toolCall" actionId="install" tool="install_packages" '
             'label="安装所选" args={{packages: selected}} footer/>',
@@ -105,7 +112,7 @@ abstract final class UiPromptSpec {
         ],
         'helpers': [
           'abs/min/max/clamp/round/floor/ceil/sqrt/pow/sin/cos/tan/rad/deg/isFinite',
-          'pmt/fv/fixed/formatNumber/percent/rgb/hex/hsl',
+          'pmt/fv/fixed(x,d)/formatNumber(x,d=0)/percent(x,d=1)/str/rgb/hex/hsl',
           'sum/avg/count/filter/map/sortBy/take/join',
         ],
         'versioning': 'form: inline(无框) | panel(有框无脚) | card(完整头与动作脚)；跨轮次修订递增 revision 并附 baseRevision。',

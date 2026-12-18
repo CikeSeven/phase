@@ -7,6 +7,7 @@ import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/features/chat/tool_confirmation_sheet.dart';
 import 'package:phase/features/generative_ui/engine/ui_branch_topology.dart';
+import 'package:phase/features/generative_ui/engine/ui_prompt_spec.dart';
 import 'package:phase/features/generative_ui/models/ui_action.dart';
 import 'package:phase/features/generative_ui/models/ui_state_record.dart';
 import 'package:phase/features/generative_ui/state/ui_block_controller.dart';
@@ -229,6 +230,101 @@ void main() {
       expect(find.byType(CustomPaint), findsWidgets);
       // 未知组件在局部显示赭色错误框，但外层 Canvas 仍正常绘制
       expect(find.textContaining('不支持的组件'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final dark in [false, true]) {
+      testWidgets(
+        '${dark ? "墨纸深色" : "素绢浅色"}：read_ui_spec 官方 Canvas 示例与 Action play/step 正常渲染交互',
+        (tester) async {
+          final canvasExample =
+              UiPromptSpec.specPayload('canvas')['example']! as String;
+          final xml =
+              '''
+<phase-ui version="1" id="spec_play" form="card" title="单位圆演示">
+  <state name="theta" type="number" initial="0" min="0" max="360" step="1" unit="°"/>
+  <Column gap="2">
+    $canvasExample
+    <Stat label="角度" value={formatNumber(theta)} unit="°"/>
+    <Row gap="2">
+      <Action kind="step" target="theta" label="步进" stepBy={15}/>
+      <Action kind="play" target="theta" label="播放" pauseLabel="暂停" stepBy={10} intervalMs={33}/>
+    </Row>
+  </Column>
+</phase-ui>''';
+          await tester.pumpWidget(
+            _harness(
+              dark: dark,
+              child: UiBlockHost(
+                part: GeneratedUiPart(
+                  partId: 'p-spec',
+                  blockId: 'blk-spec',
+                  uiId: 'spec_play',
+                  title: '单位圆演示',
+                  form: 'card',
+                  rawSource: xml,
+                ),
+                conversationId: 'c1',
+                messageId: 'm1',
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(CustomPaint), findsWidgets);
+          expect(find.text('部分内容暂未能渲染'), findsNothing);
+          expect(find.text('0'), findsOneWidget);
+
+          // stepBy=15 生效
+          await tester.tap(find.text('步进'));
+          await tester.pumpAndSettle();
+          expect(find.text('15'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets('运行期画布错误在卡片内脱敏展示，点「查看描述 -> 诊断」可见具体原因', (tester) async {
+      const brokenCanvas = '''
+<phase-ui version="1" id="bad_path" form="card" title="异常画布">
+  <Column gap="2">
+    <Canvas viewBox="0 0 200 120" ariaLabel="坏路径">
+      <Path d="M 10" stroke="c1"/>
+    </Canvas>
+  </Column>
+</phase-ui>''';
+      await tester.pumpWidget(
+        _harness(
+          child: const UiBlockHost(
+            part: GeneratedUiPart(
+              partId: 'p-bad',
+              blockId: 'blk-bad',
+              uiId: 'bad_path',
+              title: '异常画布',
+              form: 'card',
+              rawSource: brokenCanvas,
+            ),
+            conversationId: 'c1',
+            messageId: 'm1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 卡片正面仍保持脱敏文案，不向普通用户暴露内部细节
+      expect(find.text('部分内容暂未能渲染'), findsOneWidget);
+      expect(find.textContaining('路径指令缺少坐标参数'), findsNothing);
+
+      // 打开「更多操作 -> 查看描述 -> 诊断」可见运行期错误
+      await tester.tap(find.byTooltip('更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看描述'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('诊断 (1)'), findsOneWidget);
+      await tester.tap(find.textContaining('诊断 (1)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Canvas 渲染失败：路径指令缺少坐标参数'), findsOneWidget);
+      expect(find.textContaining('runtime_canvas_error'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

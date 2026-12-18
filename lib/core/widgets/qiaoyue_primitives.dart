@@ -163,6 +163,7 @@ class QiaoyueSettingsRow extends StatelessWidget {
     required this.title,
     super.key,
     this.subtitle,
+    this.subtitleColor,
     this.icon,
     this.iconMotion,
     this.iconTrigger,
@@ -179,6 +180,7 @@ class QiaoyueSettingsRow extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+  final Color? subtitleColor;
   final QiaoyueIconData? icon;
 
   /// 行图标的触发动效：[iconTrigger] 变为新的非空值时播放一次（如开启通知时摇铃）。
@@ -261,7 +263,7 @@ class QiaoyueSettingsRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 13,
                         height: 18 / 13,
-                        color: qy.ink2,
+                        color: subtitleColor ?? qy.ink2,
                       ),
                     ),
                   ],

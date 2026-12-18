@@ -14,6 +14,7 @@ import 'data/repositories/conversation_repository.dart';
 import 'data/repositories/personalization_repository.dart';
 import 'features/execution/channel_driver.dart';
 import 'features/execution/execution_controller.dart';
+import 'features/settings/live_island_controller.dart';
 import 'features/settings/predictive_back_controller.dart';
 import 'features/settings/theme_mode_controller.dart';
 import 'features/tools/run_recovery_controller.dart';
@@ -42,13 +43,17 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
     WidgetsBinding.instance.addObserver(this);
     final driver = ref.read(channelDriverProvider);
     _nativeEventSub = driver.events.listen((event) {
-      if (event is NativeOpenConversation && mounted) {
+      if (!mounted) return;
+      if (event is NativeOpenConversation) {
         unawaited(_openConversationFromNotification(event.conversationId));
+      } else if (event is NativeRetryConversation) {
+        unawaited(_retryConversationFromNotification(event.conversationId));
       }
     });
     // 错误保存在恢复控制器中，由聊天页提供重试入口。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      ref.read(liveIslandControllerProvider.notifier).syncToNative();
       if ((!kIsWeb && Platform.isAndroid) || driver is! PigeonChannelDriver) {
         unawaited(
           driver
@@ -58,6 +63,18 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
                     conversationId != null &&
                     conversationId.isNotEmpty) {
                   return _openConversationFromNotification(conversationId);
+                }
+              })
+              .catchError((Object _) {}),
+        );
+        unawaited(
+          driver
+              .takePendingRetryConversation()
+              .then((conversationId) {
+                if (mounted &&
+                    conversationId != null &&
+                    conversationId.isNotEmpty) {
+                  return _retryConversationFromNotification(conversationId);
                 }
               })
               .catchError((Object _) {}),
@@ -130,6 +147,16 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
       }
     } on Object {
       // 会话已删除或尚未就绪时保持当前页，不中断应用启动。
+    }
+  }
+
+  Future<void> _retryConversationFromNotification(String conversationId) async {
+    await _openConversationFromNotification(conversationId);
+    if (!mounted) return;
+    try {
+      await ref.read(chatControllerProvider.notifier).retryFailedTurn();
+    } on Object {
+      // 重试前提不满足（例如已被手动恢复）时保持打开该会话即可。
     }
   }
 

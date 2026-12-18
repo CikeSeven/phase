@@ -51,6 +51,7 @@ import '../context/run_dynamic_context_session.dart';
 import '../model_retry.dart';
 import '../streaming_tool_argument_scanner.dart';
 import '../streaming_tool_call.dart';
+import '../thinking_preview_model.dart';
 import 'chat_run_update.dart';
 import 'chat_tool_runtime.dart';
 import 'generation_speed_tracker.dart';
@@ -1758,6 +1759,10 @@ class ModelTurnRunner {
           part.thinkingStartedAt?.millisecondsSinceEpoch ??
           DateTime.now().millisecondsSinceEpoch;
       final reasoningText = part.buffer.toString();
+      if (isThinkingNow) {
+        final heading = parseActiveThinkingSlice(reasoningText).heading;
+        _execution.updateThinkingHeading(runId, heading);
+      }
       nextActivity = nextActivity.upsertStep(
         TaskStep(
           id: 'think/$messageId/${part.partId}',

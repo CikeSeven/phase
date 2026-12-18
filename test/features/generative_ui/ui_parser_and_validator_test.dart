@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/features/generative_ui/engine/ui_parser.dart';
+import 'package:phase/features/generative_ui/engine/ui_prompt_spec.dart';
 import 'package:phase/features/generative_ui/engine/ui_validator.dart';
 import 'package:phase/features/generative_ui/models/ui_document.dart';
 
@@ -157,6 +158,75 @@ void main() {
       for (final child in col.children) {
         expect(child.nodeError, isNotNull);
       }
+    });
+
+    test('属性容错配对中文弯引号，不截断含空格属性且保留普通引号内的中文弯引号文本', () {
+      const curlyDoc = '''
+<phase-ui version=“1” id=“spirograph” form=“card” title=“万花尺 · 动态轨迹”>
+  <state name=“rr” type=“number” initial=“22” min=“8” max=“40” step=“1” unit=“px” perceive=“小轮半径”/>
+  <computed name=“ratio” label=“内外圈比” expr=“round((48 - rr) / rr * 100) / 100”/>
+  <Column gap=“3”>
+    <Canvas viewBox=“0 0 320 320” width={320} height={320} ariaLabel=“万花尺曲线画布”>
+      <Circle cx={160} cy={160} r={60} stroke=“outline” dashed/>
+    </Canvas>
+    <Text value="保留“中文引号”原文"/>
+    <Button label=“复制参数” variant=“secondary” action=“copy” value={“r=” + str(rr)}/>
+  </Column>
+  <fallback>万花尺动态曲线</fallback>
+</phase-ui>''';
+      final validated = UiValidator().validate(
+        UiParser.parseDocument(curlyDoc),
+      );
+      expect(validated.hasFatalError, isFalse);
+      expect(validated.id, 'spirograph');
+      expect(validated.title, '万花尺 · 动态轨迹');
+      expect(validated.diagnostics, isEmpty);
+      expect(validated.states.single.name, 'rr');
+      expect(validated.states.single.type, UiStateType.number);
+      expect(validated.states.single.initial, 22.0);
+      expect(validated.states.single.min, 8.0);
+      expect(validated.states.single.max, 40.0);
+      expect(validated.computeds.single.name, 'ratio');
+      expect(
+        validated.computeds.single.expr,
+        'round((48 - rr) / rr * 100) / 100',
+      );
+      final col = validated.children.single;
+      expect(col.children[0].literalString('viewBox'), '0 0 320 320');
+      expect(col.children[1].literalString('value'), '保留“中文引号”原文');
+      expect(col.children[2].nodeError, isNull);
+    });
+
+    test('read_ui_spec 全部内置示例通过解析与校验且零未知属性警告', () {
+      final validator = UiValidator();
+
+      final allExample = UiPromptSpec.specPayload('all')['example']! as String;
+      final allDoc = validator.validate(UiParser.parseDocument(allExample));
+      expect(allDoc.hasFatalError, isFalse);
+      expect(allDoc.diagnostics, isEmpty);
+
+      final canvasExample =
+          UiPromptSpec.specPayload('canvas')['example']! as String;
+      final canvasDoc = validator.validate(
+        UiParser.parseDocument(
+          '<phase-ui version="1" id="spec_canvas" form="card" title="画布示例">$canvasExample</phase-ui>',
+        ),
+      );
+      expect(canvasDoc.hasFatalError, isFalse);
+      expect(canvasDoc.diagnostics, isEmpty);
+
+      final actionsExample =
+          UiPromptSpec.specPayload('actions')['example']! as String;
+      final actionsDoc = validator.validate(
+        UiParser.parseDocument(
+          '<phase-ui version="1" id="spec_actions" form="card" title="动作示例">'
+          '<state name="t" type="number" initial="0" min="0" max="360"/>'
+          '<state name="selected" type="list" initial="a"/>'
+          '<Row gap="2">$actionsExample</Row></phase-ui>',
+        ),
+      );
+      expect(actionsDoc.hasFatalError, isFalse);
+      expect(actionsDoc.diagnostics, isEmpty);
     });
 
     test('未闭合流式块解析 allowIncomplete: true 保留已完成子节点', () {

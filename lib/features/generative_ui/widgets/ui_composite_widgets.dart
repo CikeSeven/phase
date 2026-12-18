@@ -34,7 +34,12 @@ class UiCompositeNodeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildComposite(context));
+    return uiGuardBuild(
+      context,
+      () => _buildComposite(context),
+      controller: controller,
+      node: node,
+    );
   }
 
   Widget _buildComposite(BuildContext context) {

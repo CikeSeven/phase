@@ -57,6 +57,16 @@ final class NativeOpenConversation extends NativeExecutionEvent {
   final String conversationId;
 }
 
+final class NativeRetryConversation extends NativeExecutionEvent {
+  NativeRetryConversation(this.conversationId);
+  final String conversationId;
+}
+
+final class NativeTakeover extends NativeExecutionEvent {
+  NativeTakeover(this.runId);
+  final String runId;
+}
+
 abstract interface class ChannelDriver {
   Stream<NativeExecutionEvent> get events;
   Map<String, Object?>? get latestSnapshot;
@@ -66,12 +76,18 @@ abstract interface class ChannelDriver {
     ExecutionScope scope = const ExecutionScope(),
     bool deviceTask = true,
     String? conversationId,
+    bool isAgentMode = false,
+    String? conversationTitle,
   });
   Future<void> endRun(String runId);
   Future<void> updateRunNotification(String runId, String? previewText);
+  Future<void> setLiveIslandEnabled(bool enabled);
+  Future<void> updateLiveIslandRun(LiveIslandRunSnapshot snapshot);
+  Future<void> clearLiveIslandRun(String runId);
   Future<void> notifyMessageEvent(MessageNotificationPayload payload);
   Future<void> clearConversationNotification(String conversationId);
   Future<String?> takePendingOpenConversation();
+  Future<String?> takePendingRetryConversation();
   Future<void> setConfirmation(ExecutionConfirmation? confirmation);
   Future<void> setTaskPanel(TaskPanelSnapshot snapshot);
   Future<ExecutionCapabilities> queryCapabilities();
@@ -138,6 +154,8 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
     ExecutionScope scope = const ExecutionScope(),
     bool deviceTask = true,
     String? conversationId,
+    bool isAgentMode = false,
+    String? conversationTitle,
   }) async {
     if (runId.isEmpty) {
       throw const ExecutionFailure(ExecutionFailureCode.invalidArguments);
@@ -152,6 +170,8 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
             deviceTask: deviceTask,
             fileUris: scope.fileUris,
             conversationId: conversationId,
+            isAgentMode: isAgentMode,
+            conversationTitle: conversationTitle,
           ),
         ),
       );
@@ -201,6 +221,18 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
       _boundary(() => _host.updateRunNotification(runId, previewText));
 
   @override
+  Future<void> setLiveIslandEnabled(bool enabled) =>
+      _boundary(() => _host.setLiveIslandEnabled(enabled));
+
+  @override
+  Future<void> updateLiveIslandRun(LiveIslandRunSnapshot snapshot) =>
+      _boundary(() => _host.updateLiveIslandRun(snapshot));
+
+  @override
+  Future<void> clearLiveIslandRun(String runId) =>
+      _boundary(() => _host.clearLiveIslandRun(runId));
+
+  @override
   Future<void> notifyMessageEvent(MessageNotificationPayload payload) =>
       _boundary(() => _host.notifyMessageEvent(payload));
 
@@ -211,6 +243,10 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
   @override
   Future<String?> takePendingOpenConversation() =>
       _boundary(_host.takePendingOpenConversation);
+
+  @override
+  Future<String?> takePendingRetryConversation() =>
+      _boundary(_host.takePendingRetryConversation);
 
   @override
   Future<ExecutionCapabilities> queryCapabilities() =>
@@ -427,6 +463,20 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
   void openConversationRequested(String conversationId) {
     if (!_disposed && conversationId.isNotEmpty) {
       _events.add(NativeOpenConversation(conversationId));
+    }
+  }
+
+  @override
+  void retryConversationRequested(String conversationId) {
+    if (!_disposed && conversationId.isNotEmpty) {
+      _events.add(NativeRetryConversation(conversationId));
+    }
+  }
+
+  @override
+  void takeoverRequested(String runId) {
+    if (!_disposed && runId.isNotEmpty) {
+      _events.add(NativeTakeover(runId));
     }
   }
 

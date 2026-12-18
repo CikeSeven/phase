@@ -91,6 +91,11 @@ class NativeExecutionTasks(
 
     fun cancel(toolCallId: String) { pending[toolCallId]?.job?.cancel() }
 
+    /** 取消指定运行当前排队或执行中的屏幕动作，用于「接管」立刻交还操作权。 */
+    fun cancelPending(runId: String) {
+        pending.values.filter { it.runId == runId }.forEach { it.job.cancel() }
+    }
+
     fun stop(runId: String) {
         val run = runs[runId] ?: return
         run.stopped = true

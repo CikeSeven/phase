@@ -125,6 +125,8 @@ class ExecutionCapabilities {
     this.shizukuAvailable = false,
     this.ignoringBatteryOptimizations = true,
     this.overlayAllowed = false,
+    this.liveUpdatesSupported = false,
+    this.liveUpdatesAllowed = false,
   });
   List<ExecutionAction> actions;
   bool notificationsAllowed;
@@ -137,6 +139,8 @@ class ExecutionCapabilities {
   bool shizukuAvailable;
   bool ignoringBatteryOptimizations;
   bool overlayAllowed;
+  bool liveUpdatesSupported;
+  bool liveUpdatesAllowed;
 }
 
 class ExecutionSession {
@@ -145,11 +149,69 @@ class ExecutionSession {
     required this.deviceTask,
     required this.fileUris,
     this.conversationId,
+    this.isAgentMode = false,
+    this.conversationTitle,
   });
   String runId;
   bool deviceTask;
   List<String> fileUris;
   String? conversationId;
+  bool isAgentMode;
+  String? conversationTitle;
+}
+
+enum LiveIslandPhase {
+  thinking,
+  executingTool,
+  awaitingConfirmation,
+  operatingDevice,
+  completed,
+  failed,
+}
+
+enum LiveIslandSegmentKind { think, read, act, edit, fail }
+
+class LiveIslandConfirmation {
+  LiveIslandConfirmation({
+    required this.runId,
+    required this.toolCallId,
+    required this.toolLabel,
+    required this.summary,
+    required this.expiresAtMs,
+  });
+  String runId;
+  String toolCallId;
+  String toolLabel;
+  String summary;
+  int expiresAtMs;
+}
+
+/// 单个 Agent 会话的实时动态状态快照；仅在步骤、阶段、确认或终态变化时同步。
+class LiveIslandRunSnapshot {
+  LiveIslandRunSnapshot({
+    required this.runId,
+    required this.conversationId,
+    required this.title,
+    required this.phase,
+    required this.stepCount,
+    required this.primaryText,
+    required this.segments,
+    required this.startedAtMs,
+    this.secondaryText,
+    this.durationMs,
+    this.confirmation,
+  });
+  String runId;
+  String conversationId;
+  String title;
+  LiveIslandPhase phase;
+  int stepCount;
+  String primaryText;
+  String? secondaryText;
+  List<LiveIslandSegmentKind> segments;
+  int startedAtMs;
+  int? durationMs;
+  LiveIslandConfirmation? confirmation;
 }
 
 enum MessageNotificationKind { completed, retrying, failed }
@@ -190,6 +252,7 @@ class InstalledApplication {
 
 enum PermissionScreen {
   notifications,
+  liveUpdates,
   accessibility,
   applications,
   allFilesAccess,
@@ -409,9 +472,13 @@ abstract class ExecutionHostApi {
   HostReply startRun(ExecutionSession session);
   void endRun(String runId);
   void updateRunNotification(String runId, String? previewText);
+  void setLiveIslandEnabled(bool enabled);
+  void updateLiveIslandRun(LiveIslandRunSnapshot snapshot);
+  void clearLiveIslandRun(String runId);
   void notifyMessageEvent(MessageNotificationPayload payload);
   void clearConversationNotification(String conversationId);
   String? takePendingOpenConversation();
+  String? takePendingRetryConversation();
   void setConfirmation(ExecutionConfirmation? confirmation);
   void setTaskPanel(TaskPanelSnapshot snapshot);
 }
@@ -502,4 +569,6 @@ abstract class ExecutionFlutterApi {
   @async
   String? messageRequested(String runId, String text);
   void openConversationRequested(String conversationId);
+  void retryConversationRequested(String conversationId);
+  void takeoverRequested(String runId);
 }
