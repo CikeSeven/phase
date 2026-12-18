@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:phase/core/error/provider_error.dart';
 import 'package:phase/core/utils/id.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
@@ -1576,4 +1577,77 @@ void main() {
       expect(stats.todayEstimatedCostUsd, lessThan(0.99));
     },
   );
+
+  test('ProviderError 与意外异常保留脱敏后的真实失败原因，不再吞成泛化提示', () async {
+    final secretProfile = await profiles.createProfile(
+      name: '带密钥测试商',
+      baseUrl: 'https://api.example.invalid/v1',
+      protocol: ApiProtocol.openaiCompletions,
+      defaultModel: 'm-err',
+      models: const [
+        ProfileModel(
+          id: 'm-err',
+          enabled: true,
+          maxOutputTokens: 1024,
+          extraBody: {'custom_flag': true},
+        ),
+      ],
+    );
+    await keys.write(secretProfile.id, 'sk-super-secret-key-999');
+    await personalization.save(
+      GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.allow,
+        dreaming: DreamingConfig(
+          enabled: true,
+          messageThreshold: 2,
+          writePolicy: DreamingWritePolicy.autoWrite,
+          allowCrossProvider: true,
+          modelSelection: ModelSelection(
+            profileId: secretProfile.id,
+            modelId: 'm-err',
+          ),
+        ),
+      ),
+    );
+
+    // 1. streamChat 直接抛出 ProviderError：保留分类提示与脱敏后的上游报错，并透传 extraBody / maxOutputTokens
+    final capturedRequests = <ChatRequest>[];
+    final conv1 = await seedConversation(isTemporary: false, messageCount: 2);
+    final providerErr = _ScriptedProvider((req) async {
+      capturedRequests.add(req);
+      throw const ProviderError(
+        ProviderErrorCategory.invalidRequest,
+        'HTTP 400: unsupported parameter reasoning_effort with sk-super-secret-key-999',
+      );
+    });
+    final c1 = makeConsolidator(providerErr);
+    final j1 = (await c1.enqueueConversationIfEligible(
+      conv1.convId,
+      ignoreThreshold: true,
+    ))!;
+    final r1 = (await c1.runJob(j1.id))!;
+    expect(r1.status, ConsolidationJobStatus.failed);
+    expect(r1.errorMessage, contains('请求参数不被接受'));
+    expect(r1.errorMessage, contains('HTTP 400: unsupported parameter'));
+    expect(r1.errorMessage, isNot(contains('sk-super-secret-key-999')));
+    expect(r1.errorMessage, isNot('自动整理请求失败'));
+    expect(capturedRequests.single.maxOutputTokens, 1024);
+    expect(capturedRequests.single.extraBody, const {'custom_flag': true});
+
+    // 2. 非 Failure / 非 ProviderError 异常保留异常类型与脱敏详情
+    final conv2 = await seedConversation(isTemporary: false, messageCount: 2);
+    final stateErrProvider = _ScriptedProvider((_) async {
+      throw StateError('decoder boom with sk-super-secret-key-999');
+    });
+    final c2 = makeConsolidator(stateErrProvider);
+    final j2 = (await c2.enqueueConversationIfEligible(
+      conv2.convId,
+      ignoreThreshold: true,
+    ))!;
+    final r2 = (await c2.runJob(j2.id))!;
+    expect(r2.status, ConsolidationJobStatus.failed);
+    expect(r2.errorMessage, contains('StateError'));
+    expect(r2.errorMessage, contains('decoder boom'));
+    expect(r2.errorMessage, isNot(contains('sk-super-secret-key-999')));
+  });
 }

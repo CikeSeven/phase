@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../core/error/provider_error.dart';
 import '../../../core/utils/id.dart';
 import '../../../core/utils/logger.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
@@ -15,6 +16,7 @@ import '../../../data/models/memory_entry.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/models/personalization.dart';
+import '../../../data/models/provider_gateway.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/token_usage.dart';
@@ -31,6 +33,7 @@ import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
+import '../../tools/memory_history_redaction.dart';
 
 /// 异步增量记忆整理执行结果摘要。
 class ConsolidationRunSummary {
@@ -365,7 +368,7 @@ class MemoryConsolidator {
       AppLogger.warning('准备自动记忆整理任务失败 (${error.runtimeType})');
       final failedJob = job.copyWith(
         status: ConsolidationJobStatus.failed,
-        errorMessage: error is Failure ? error.userMessage : '自动整理准备失败',
+        errorMessage: _formatConsolidationError(error, fallback: '自动整理准备失败'),
         finishedAt: DateTime.now(),
       );
       try {
@@ -375,13 +378,14 @@ class MemoryConsolidator {
     }
 
     AiProvider? provider;
+    ProviderRuntimeCredentials? creds;
     String? requestId;
     TokenUsage? usage;
     String? responseModel;
     final stopwatch = Stopwatch()..start();
     try {
       final resolver = credentials ?? ProviderCredentialResolver(keys);
-      final creds = await resolver.resolve(targetProfile);
+      creds = await resolver.resolve(targetProfile);
       provider = buildAiProviderWithCredentials(
         buildProvider,
         targetProfile,
@@ -470,6 +474,11 @@ class MemoryConsolidator {
         assistantId: job.assistantId,
         projectId: job.projectId,
       );
+      final targetModelConfig = targetProfile.models
+          .where((m) => m.id == targetModelId)
+          .firstOrNull;
+      final effectiveMaxOutput = (targetModelConfig?.maxOutputTokens ?? 2048)
+          .clamp(256, 4096);
       final chatRequest = ChatRequest(
         modelId: targetModelId,
         systemPrompt: _systemPrompt,
@@ -480,7 +489,8 @@ class MemoryConsolidator {
           ),
         ],
         reasoningEffort: ReasoningEffort.off,
-        maxOutputTokens: 2048,
+        maxOutputTokens: effectiveMaxOutput,
+        extraBody: targetModelConfig?.extraBody,
       );
 
       requestId = generateId();
@@ -526,7 +536,7 @@ class MemoryConsolidator {
           case ResponseEnd(:final complete):
             streamCompleted = complete;
           case ResponseError(:final error):
-            throw OperationFailure(error.message);
+            throw error;
           case ToolCallDelta():
           case PartStart(kind: PartKind.toolCall):
           case PartEnd(part: ToolCallPart()):
@@ -554,7 +564,9 @@ class MemoryConsolidator {
           usage: usage,
           latencyMs: latencyMs,
           estimatedCostUsd: estimatedCost,
-          errorMessage: '整理模型输出未正常结束，稍后将重试',
+          errorMessage: unexpectedToolCall
+              ? '整理模型返回了非预期的工具调用，未能生成记忆建议'
+              : '整理模型输出未正常结束，稍后将重试',
           finishedAt: DateTime.now(),
         );
         return await finishIfOwned(incompleteJob);
@@ -765,7 +777,9 @@ class MemoryConsolidator {
           revision: 1,
           usageComplete: false,
           responseModelId: responseModel ?? targetModelId,
-          errorCode: 'consolidationFailed',
+          errorCode: error is ProviderError
+              ? error.category.name
+              : 'consolidationFailed',
         );
       }
       final failedJob = job.copyWith(
@@ -775,7 +789,11 @@ class MemoryConsolidator {
         estimatedCostUsd: usage == null
             ? null
             : estimateConsolidationCostUsd(usage),
-        errorMessage: error is Failure ? error.userMessage : '自动整理请求失败',
+        errorMessage: _formatConsolidationError(
+          error,
+          creds: creds,
+          fallback: '自动整理请求失败',
+        ),
         finishedAt: DateTime.now(),
       );
       return finishIfOwned(failedJob);
@@ -1747,4 +1765,47 @@ double estimateConsolidationCostUsd(TokenUsage? usage) {
 
 class _ConsolidationOwnershipLost implements Exception {
   const _ConsolidationOwnershipLost();
+}
+
+/// 将整理阶段捕获的各类异常格式化为可读、已脱敏的失败原因，避免吞掉 [ProviderError] 上游错误正文。
+String _formatConsolidationError(
+  Object error, {
+  ProviderRuntimeCredentials? creds,
+  required String fallback,
+}) {
+  if (error is ProviderError) {
+    final redacted = redactMemoryHistoryText(
+      error.displayMessage(
+        apiKey: creds?.apiKey ?? '',
+        extraSecrets: creds?.redactionSecrets ?? const [],
+      ),
+    );
+    if (redacted.isEmpty || redacted == error.userMessage) {
+      return error.userMessage;
+    }
+    return '${error.userMessage}：$redacted';
+  }
+  if (error is Failure) {
+    final clean = redactMemoryHistoryText(error.userMessage);
+    return clean.isEmpty ? fallback : clean;
+  }
+  if (error is FormatException) {
+    final detail = redactMemoryHistoryText(error.message);
+    return detail.isEmpty ? '$fallback（响应格式无效）' : '响应格式解析失败：$detail';
+  }
+  var detail = error.toString().trim();
+  if (creds != null) {
+    for (final secret in creds.redactionSecrets) {
+      if (secret.isNotEmpty) {
+        detail = detail.replaceAll(secret, '[redacted]');
+      }
+    }
+  }
+  detail = redactMemoryHistoryText(detail);
+  if (detail.length > 240) {
+    detail = '${detail.substring(0, 240)}…';
+  }
+  return detail.isEmpty
+      ? '$fallback（${error.runtimeType}）'
+      : '$fallback（${error.runtimeType}）：$detail';
 }
