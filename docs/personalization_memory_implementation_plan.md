@@ -12,7 +12,7 @@
 
 | 编号 | 决策项 | 定稿方案 |
 |---|---|---|
-| **D1** | 向量检索（Embedding） | **本期暂不新增远端 Embedding 协议或向量回填流水线**。统一 `LongTermMemorySource` 与 `read_memory` 的共享检索实现与评分路径，预留 `MemoryEmbeddingPort` 端口以便单测覆盖可用 / 不可用 / 未授权分支；默认走优化后的 FTS5 + CJK 词元 + 核心事实直达，调试面板诚实展示实际检索路径与降级原因；移除设置页误导性的「混合语义检索」空开关。 |
+| **D1** | 向量检索（Embedding） | **本期一并实现完整的向量索引与混合语义检索**。在 `lib/providers/` 新增 `EmbeddingProvider`（支持 OpenAI 兼容 `/embeddings` 与 Google `embedContent` / `batchEmbedContents`，Anthropic 协议明确返回不支持降级）；在 `ModelRoutingRole` 新增「记忆向量」槽位（显式配置、不盲从聊天模型，支持测试连接）；写入/整理/导入后异步回填向量并记录模型键与维度防止换模型空间漂移；`LongTermMemorySource` 与 `read_memory` 共用 `MemoryRetrievalService`，带短期查询缓存、跨服务商隐私授权门控与有界超时降级，调试面板完整展示实际评分路径与降级原因。 |
 | **D2** | 「关于你」编辑与事实源 | **结构化主题要点**：按主题分组展示绑定底层 `MemoryEntry` 的摘要要点与来源引用；在「关于你」中手改、锁定或删除直接操作底层记忆条目并增量刷新摘要，保证摘要与检索单一事实源，后台重归纳时跳过或保留已锁定事实。 |
 | **D3** | 三项感知开关归位 | **按功能语义分散归位**且彻底独立于「暂停个性化」：项目资料感知放单项目页（[project_page.dart](../lib/features/projects/project_page.dart)）、设备环境感知（含常用时区覆盖）放「工作区 → 环境设置」（[workspaces_page.dart](../lib/features/workspace/workspaces_page.dart)）、界面状态感知随生成式 UI 能力放助手「工具与能力」与设置「扩展」区（[extensions_page.dart](../lib/features/settings/extensions_page.dart)）。 |
 | **D4** | 交付节奏 | **单分支四阶段递进提交**（Phase 1 → Phase 4），每阶段完成后运行对应测试与静态检查并独立提交，最终统一全量验证与 Android Profile 真机安装验收。 |
@@ -45,7 +45,7 @@
 
 | 表 / 列 | 变更内容 | 用途与约束 |
 |---|---|---|
-| `memory_entries` | 新增 `locked`（`BOOL DEFAULT 0`）、`topic`（`TEXT NOT NULL DEFAULT ''`）、`legacy_profile_field`（`TEXT NULL`） | `locked` 独立控制防后台覆盖（与置顶 `pinned` 解耦）；`topic` 用于「关于你」主题分组与同维度消歧；`legacy_profile_field` 支持旧 `UserProfile` 幂等迁移与遗忘时同步清理兼容值。 |
+| `memory_entries` | 新增 `locked`（`BOOL DEFAULT 0`）、`topic`（`TEXT NOT NULL DEFAULT ''`）、`legacy_profile_field`（`TEXT NULL`）、`embedding_model_key`（`TEXT NULL`）、`embedding_dim`（`INT NULL`）、`embedding_updated_at`（`INT NULL`） | `locked` 独立控制防后台覆盖（与置顶 `pinned` 解耦）；`topic` 用于「关于你」主题分组与同维度消歧；`legacy_profile_field` 支持旧 `UserProfile` 幂等迁移与遗忘时同步清理兼容值；`embedding_model_key / embedding_dim / embedding_updated_at` 绑定已有 `embedding_json` 的向量空间版本，防止换模型后跨空间错算并驱动增量回填。 |
 | `memory_change_logs` | 新增 `batch_id`（`TEXT NULL`）、`before_snapshot_json`（`TEXT NULL`）、`after_snapshot_json`（`TEXT NULL`）、`suppression_id`（`TEXT NULL`）、`undone_at`（`INT NULL`） | 完整记录变更前/后条目快照（含 `merge` 吸收的次级条目）与关联抑制记录，支持单条与批次精准撤销且不回滚后续手改。 |
 | `memory_summaries` | 新增 `scope_key`（`TEXT NOT NULL DEFAULT ''`，唯一索引 `uq_memory_summaries_scope_key`）与 `structured_items_json`（`TEXT NULL`） | 根治 `owner_id NULL` 缺乏唯一约束导致的双行风险；存储按主题归纳的结构化条目（`topic`, `text`, `condition?`, `sourceEntryIds`, `sourceRevisions`, `locked`）。 |
 | `conversation_digests`（新表） | `conversation_id`（PK, FK `CASCADE`）、`branch_head_id`、`last_completed_message_id`、`valid_summary_id`、`summary_covered_hash`、`title_hash`、`summary_excerpt`、`tail_verbatim_json`、`covered_until_label`、`updated_at` | 近期会话轻量概览持久化缓存，按分支头 + 末条已完成消息 + 有效摘要 + 标题哈希精确失效，消除每轮 N+1 全表扫描与 `600ms` 超时。 |
@@ -64,9 +64,9 @@
      - 原 `dreaming.enabled == true` 且原 `writePolicy == reviewOnly` → `confirmBeforeUpdate`；
      - 原 `dreaming.enabled == true` 且原 `writePolicy != reviewOnly` 且原实际生效 `memoryWriteApproval == allow` → `autoUpdate`；
      - 原 `dreaming.enabled == true` 且原 `writePolicy != reviewOnly` 且原实际生效 `memoryWriteApproval != allow`（含原先选了 `autoWrite` 但主会话为 `ask` 实际仍需审批的用户）→ **`confirmBeforeUpdate`**，并记录迁移提示位允许一键切换至「自动更新」，**绝不静默提权或自动批准旧待审候选**。
-3. **整理模型迁移至 `ModelRoutingConfig`**：
-   - `ModelRoutingRole` 新增 `memoryConsolidation`（「记忆整理」）。
-   - 加载模型路由时，若 `ModelRoutingConfig.memoryConsolidation == null` 而旧 `DreamingConfig.modelSelection != null`，自动平滑迁移/回退读取；跨服务商安全授权 `allowCrossProvider` 留在个性化高级设置，由 `MemoryConsolidator` 统一执行模型可用性校验与跨服务商门控。
+3. **整理与向量模型纳入 `ModelRoutingConfig`**：
+   - `ModelRoutingRole` 新增 `memoryConsolidation`（「记忆整理」）与 `memoryEmbedding`（「记忆向量」）。
+   - 加载模型路由时，若 `ModelRoutingConfig.memoryConsolidation == null` 而旧 `DreamingConfig.modelSelection != null`，自动平滑迁移/回退读取；`memoryEmbedding` 默认未绑定（不跟随聊天主模型，避免向非向量模型误发 `/embeddings`），用户显式绑定支持向量的服务商与模型后启用；跨服务商安全授权 `allowCrossProvider` 留在个性化高级设置，由 `MemoryConsolidator` 与 `MemoryEmbeddingService` 统一执行模型可用性校验与跨服务商门控。
 4. **助手「继承全局」保护**：
    - 保留旧助手 `contextPolicy == null` 走 `fromLegacyScope(memoryScope)` 的不扩权契约（旧助手明确关闭的记忆保持关闭）；
    - 新建助手与全新安装默认助手「相月」统一落库 `contextPolicyJson = '{}'`（全字段 `null` 继承全局）；
@@ -89,7 +89,7 @@
     - 新增 `MemoryUpdateMode`（`autoUpdate / confirmBeforeUpdate / explicitOnly`）；
     - 解耦 `EffectiveContextPolicy` 中的 `mainSessionWriteApproval`（主会话工具审批：`allow / ask / deny`）与 `effectiveBackgroundUpdateMode`（后台整理：`autoUpdate / confirmBeforeUpdate / explicitOnly`）以及独立写禁令/受限来源诊断（`restrictionReasons`）；
     - 确保「主动注入」默认随记忆读取生效（高级设置保留独立关闭开关），「暂停个性化」不影响 `projectContextEnabled / environmentContextEnabled / uiPerceptionEnabled`。
-  - [memory_entry.dart](../lib/data/models/memory_entry.dart)：增加 `locked`、`topic`、`legacyProfileField`；修正 `isUserConfirmed` 语义（`confirmedAt != null || sourceType == userExplicit || sourceType == userEdited`，用户审批通过的 Dreaming 条目显式写入 `confirmedAt`）。
+  - [memory_entry.dart](../lib/data/models/memory_entry.dart)：增加 `locked`、`topic`、`legacyProfileField`、`embeddingModelKey`、`embeddingDim`、`embeddingUpdatedAt`；修正 `isUserConfirmed` 语义（`confirmedAt != null || sourceType == userExplicit || sourceType == userEdited`，用户审批通过的 Dreaming 条目显式写入 `confirmedAt`）；[model_request_record.dart](../lib/data/models/model_request_record.dart) 新增 `ModelRequestPurpose.memoryEmbedding`。
   - [assistant_repository.dart](../lib/data/repositories/assistant_repository.dart)：`ensureDefault()` 写入 `const AssistantContextPolicy()`；`delete()` 删除私有助手时将关联会话 `assistant_visibility_restricted = true`。
   - [ui_tool_action_runner.dart](../lib/features/generative_ui/state/ui_tool_action_runner.dart)：补齐 `effectivePolicy` 透传。
 - **记忆锁定、撤销与遗忘抑制闭环**
@@ -114,10 +114,18 @@
 
 > 目标：根治记忆漏注入、误删补充细节、同轮插话旧快照以及近期会话漏末尾/漏追问问题。
 
-- **统一记忆检索与查询意图重构**
-  - 新建共享记忆检索服务 `lib/features/memory/memory_retrieval_service.dart`（供 `LongTermMemorySource` 与 `MemoryTool(read)` 共用）：
-    - 定义可选 `MemoryEmbeddingPort` 接口（默认未配置），返回结构化 `MemoryRetrievalResult`（命中列表、评分拆解、实际检索路径 `ftsAndLexical` / `hybridVector`、向量降级原因 `notConfigured` / `unauthorized` / `unavailable`、早期被过滤条目及原因）；
-    - 优化中文分词与自指/核心属性匹配（修复 `extractSearchHighlightTerms` 连续中文整句并词 Bug，增强短查询覆盖率）。
+- **向量索引基础设施与统一记忆检索重构**
+  - **协议适配层**（`lib/providers/`）：
+    - 新增 `lib/providers/embedding_provider.dart`（`EmbeddingProvider` 接口、`EmbeddingRequest` / `EmbeddingBatchResult`、`EmbeddingTaskType.query / document`）并在 [provider_factory.dart](../lib/providers/provider_factory.dart) 提供工厂注入点；
+    - 实现 OpenAI 兼容 `/embeddings`（`ApiProtocol.openaiCompletions` 与 `ApiProtocol.openaiResponses` 共用）与 Google Generative AI `embedContent` / `batchEmbedContents`（`ApiProtocol.googleGenerativeAi`），复用 `ProviderCredentialResolver`（多 Key、加密请求头、代理）与 `DioFailureMapper`；`ApiProtocol.anthropicMessages` 显式返回不支持状态，不隐式切协议。
+  - **向量索引与回填服务**（`lib/features/memory/memory_embedding_service.dart`）：
+    - 解析 `ModelRoutingRole.memoryEmbedding` 绑定并校验模型可用性与跨服务商隐私授权（临时会话、暂停个性化或未获跨服务商授权一律不发远端请求）；
+    - 为主会话写入/更新、用户手改「关于你」/记忆条目、Dreaming 提交及导入条目提供**异步非阻塞向量化与分批回填**（按 `embeddingModelKey != activeModelKey || embedding == null` 增量补齐，失败退避不阻塞主流程；切换向量模型后自动识别并后台重建索引，绝不跨模型空间混算余弦）；
+    - 提供按 `(activeModelKey, normalizedQuery)` 索引的有界内存 LRU 查询向量缓存，主动召回阶段带短超时保护（避免拖慢首字延迟）。
+  - **统一检索服务**（`lib/features/memory/memory_retrieval_service.dart`，供 `LongTermMemorySource` 与 `MemoryTool(read)` 共用）：
+    - 两条路径均调用 `MemoryRetrievalService.search(...)`，在向量可用且获准时传入匹配的 `queryEmbedding` 与 `expectedEmbeddingModelKey` 到 `MemoryRepository.searchScored`（严格校验 `entry.embeddingModelKey == expectedEmbeddingModelKey && entry.embeddingDim == queryEmbedding.length` 后才融合 `cosineSimilarity`）；否则无缝回退至 FTS5 + CJK 词元检索；
+    - 返回完整结构化 `MemoryRetrievalResult`（命中列表、评分拆解、实际评分路径 `hybridVectorFts` / `ftsAndLexical`、向量降级原因 `disabledBySetting` / `unconfigured` / `unauthorized` / `unsupportedProtocol` / `modelUnavailable` / `noIndexedEntries` / `timeout` / `requestFailed`、早期过滤明细）；
+    - 同步优化中文分词与自指/核心属性匹配（修复 `extractSearchHighlightTerms` 连续中文整句并词 Bug，增强短查询覆盖率）。
   - [context_query_builder.dart](../lib/features/chat/context/awareness/context_query_builder.dart)：
     - 废弃「≤14 字无工程词即判普通问答」的粗暴规则；拆分为 `isPureChitChat`（纯问候/纯算式/纯确认词）、`isSelfInfoQuery`（「我叫什么名字」「我是谁」「我住哪」「关于我」「怎么称呼我」等自指问句）、`explicitRecallCue`（修掉 `' earlier'` 前导空格）与 `hasTopicShift`；
     - 清理未使用的 `mentionsEnvironment`，统一与 `HostEnvironmentSource` 口径。
@@ -173,7 +181,7 @@
     - 主会话显式写入/修改/忘记成功后给出轻提示（附快速撤销或查看入口）。
   - **设置首页、模型路由与感知开关归位**：
     - [settings_home_list.dart](../lib/features/settings/settings_home_list.dart) & [settings_search_results.dart](../lib/features/settings/settings_search_results.dart)：合并「记忆与个性化」重复入口（首页收口为单一入口，保留设置搜索与通知直达所有子功能）；
-    - [model_routing.dart](../lib/data/models/model_routing.dart) & [model_routing_page.dart](../lib/features/settings/model_routing_page.dart)：新增 `ModelRoutingRole.memoryConsolidation`（「记忆整理」），不再在个性化页重复放模型选择器；
+    - [model_routing.dart](../lib/data/models/model_routing.dart) & [model_routing_page.dart](../lib/features/settings/model_routing_page.dart)：新增 `ModelRoutingRole.memoryConsolidation`（「记忆整理」）与 `ModelRoutingRole.memoryEmbedding`（「记忆向量」，显式选择服务商与向量模型、支持自定义模型 ID 输入与一键连通/维度测试、展示当前索引覆盖进度与一键重建），不再在个性化页重复放整理模型选择器；个性化高级设置保留 `semanticHybridEnabled` 开关与跨服务商传输授权状态联动；
     - 感知开关分散归位（不受「暂停个性化」影响）：
       - 项目资料感知 → [project_page.dart](../lib/features/projects/project_page.dart)；
       - 设备环境感知（含常用时区覆盖）→ [workspaces_page.dart](../lib/features/workspace/workspaces_page.dart)；
@@ -214,7 +222,7 @@
    - 助手创建/编辑/继承全局/分项风格覆盖/`PromptAssembler` 四协议测试；
    - 「关于你」结构化主题编辑/锁定/撤销/遗忘抑制/并发迟到结果不覆盖测试；
    - 后台自动更新 vs 更新前确认 vs 仅明确要求 + 主会话独立审批 + 临时会话隔离测试；
-   - 统一记忆检索测试（通过 `MemoryEmbeddingPort` 桩覆盖向量可用、不可用降级与未授权三种路径与调试输出，符合 D1 口径）；
+   - 向量索引与统一记忆检索测试（覆盖 OpenAI `/embeddings` 与 Google `embedContent` 协议适配、Anthropic 不支持降级、切换模型维度隔离与增量回填，以及主动召回与手动搜索在向量可用、不可用降级与未授权三种场景下的实际评分路径与调试信息）；
    - 主动注入四层装配（首次说「以后叫我小林」→ 新开会话问「我叫什么名字？」、互补偏好共存、Steer 切任务重检、普通工具循环快照稳定）测试；
    - 近期会话概览（末尾 6 条取最近有效正序、摘要后改选 B 接续、无词短追问、引用按需回读、分支/编辑/删消息/撤权失效、5 条 vs 10 条低预算取舍）测试；
    - UI 组件测试（浅色素绢 + 深色墨纸主题下核验助手编辑页、个性化首页、「关于你」、管理记忆、设置搜索与上下文调试面板）。
