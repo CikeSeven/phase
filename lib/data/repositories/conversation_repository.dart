@@ -13,6 +13,7 @@ import '../datasources/local/conversation_search_fts.dart';
 import '../models/attachment.dart';
 import '../models/chat_message.dart';
 import '../models/conversation.dart';
+import '../models/conversation_mode.dart';
 import '../models/conversation_search_result.dart';
 import '../models/command_task.dart';
 import '../models/memory_consolidation.dart';
@@ -194,6 +195,7 @@ class ConversationRepository {
   Future<Conversation> createConversation({
     String title = '新会话',
     PermissionSelection permissions = const PermissionSelection(),
+    ConversationMode conversationMode = ConversationMode.chat,
     String? assistantId,
     ModelSelection? modelSelectionOverride,
     bool isTemporary = false,
@@ -201,6 +203,7 @@ class ConversationRepository {
   }) => _createConversation(
     title: title,
     permissions: permissions,
+    conversationMode: conversationMode,
     assistantId: assistantId,
     modelSelectionOverride: modelSelectionOverride,
     isTemporary: isTemporary,
@@ -210,6 +213,7 @@ class ConversationRepository {
   Future<Conversation> _createConversation({
     String title = '新会话',
     PermissionSelection permissions = const PermissionSelection(),
+    ConversationMode? conversationMode,
     String? assistantId,
     String? projectId,
     ModelSelection? modelSelectionOverride,
@@ -222,10 +226,14 @@ class ConversationRepository {
       final workspace = projectId == null
           ? await workspaces.create('会话工作区', id: sessionId)
           : await _projectWorkspace(projectId);
+      final resolvedMode =
+          conversationMode ??
+          (projectId != null ? ConversationMode.agent : ConversationMode.chat);
       final conversation = Conversation(
         id: sessionId,
         title: title,
         permissions: permissions,
+        conversationMode: resolvedMode,
         workspaceId: workspace.id,
         projectId: projectId,
         assistantId: assistantId,
@@ -276,6 +284,14 @@ class ConversationRepository {
         final changed =
             await (_db.update(_db.conversations)..where((t) => t.id.equals(id)))
                 .write(ConversationsCompanion(permissionMode: Value(mode)));
+        if (changed == 0) throw const OperationFailure('会话已不存在');
+      });
+
+  Future<void> setConversationMode(String id, ConversationMode mode) =>
+      _guard('保存对话模式失败', () async {
+        final changed =
+            await (_db.update(_db.conversations)..where((t) => t.id.equals(id)))
+                .write(ConversationsCompanion(conversationMode: Value(mode)));
         if (changed == 0) throw const OperationFailure('会话已不存在');
       });
 
@@ -1492,6 +1508,7 @@ extension ProjectConversations on ConversationRepository {
     String projectId, {
     String title = '新会话',
     PermissionSelection permissions = const PermissionSelection(),
+    ConversationMode conversationMode = ConversationMode.agent,
     String? assistantId,
     ModelSelection? modelSelectionOverride,
     bool isTemporary = false,
@@ -1500,6 +1517,7 @@ extension ProjectConversations on ConversationRepository {
     projectId: projectId,
     title: title,
     permissions: permissions,
+    conversationMode: conversationMode,
     assistantId: assistantId,
     modelSelectionOverride: modelSelectionOverride,
     isTemporary: isTemporary,

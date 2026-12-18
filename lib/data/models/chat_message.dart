@@ -1,3 +1,4 @@
+import 'conversation_branch.dart';
 import 'token_usage.dart';
 import 'message_part.dart';
 
@@ -17,6 +18,7 @@ class ChatMessage {
     required this.conversationId,
     required this.role,
     this.parentId,
+    this.branchId = kRootBranchId,
     this.runId,
     this.status = MessageStatus.completed,
     this.parts = const [],
@@ -32,6 +34,9 @@ class ChatMessage {
 
   /// 消息树父指针；null 表示当前会话的第一条消息。
   final String? parentId;
+
+  /// 持久化分支身份标识；根分支恒为 ''。
+  final String branchId;
 
   /// 产生该消息的运行；用户输入消息与助手回答同属一次运行。
   final String? runId;
@@ -109,12 +114,14 @@ class ChatMessage {
     required String conversationId,
     String? id,
     String? parentId,
+    String? branchId,
     List<MessagePart>? parts,
   }) {
     return ChatMessage(
       id: id ?? this.id,
       conversationId: conversationId,
       parentId: parentId,
+      branchId: branchId ?? this.branchId,
       runId: runId,
       role: role,
       status: status,
@@ -129,6 +136,7 @@ class ChatMessage {
 
   ChatMessage copyWith({
     String? parentId,
+    String? branchId,
     String? runId,
     MessageStatus? status,
     List<MessagePart>? parts,
@@ -141,6 +149,7 @@ class ChatMessage {
       conversationId: conversationId,
       role: role,
       parentId: parentId ?? this.parentId,
+      branchId: branchId ?? this.branchId,
       runId: runId ?? this.runId,
       status: status ?? this.status,
       parts: parts ?? this.parts,

@@ -1,5 +1,6 @@
 import 'command_channel.dart';
 import 'context_policy.dart';
+import 'conversation_mode.dart';
 import 'permission_mode.dart';
 import 'personalization.dart';
 import 'memory_entry.dart';
@@ -96,6 +97,7 @@ class RunConfiguration {
     this.workspace,
     this.commandChannels = const [],
     this.mode = PermissionMode.basic,
+    this.conversationMode = ConversationMode.agent,
     this.contextWindow,
     this.contextWindowSource,
     this.catalogMaxOutputTokens,
@@ -109,12 +111,18 @@ class RunConfiguration {
     this.supportsImages = true,
     this.supportsTools = true,
     this.generativeUiEnabled = true,
+    this.writingBlockEnabled = true,
+    this.promptAssemblyMetadata,
+    this.activatedDeferredTools = const {},
     this.compatOverrides,
     this.executionScope = const ExecutionScope(),
     this.webSearch,
   });
 
   final PermissionMode mode;
+
+  /// 运行创建时冻结的对话模式（chat / agent）；老快照缺失时默认回退 agent。
+  final ConversationMode conversationMode;
   final int? contextWindow;
 
   /// 窗口来源（ContextWindowSource.name）：user/catalog/localDefault；
@@ -154,6 +162,13 @@ class RunConfiguration {
   final bool supportsImages;
   final bool supportsTools;
   final bool generativeUiEnabled;
+  final bool writingBlockEnabled;
+
+  /// 提示词装配模块来源、模板版本与覆盖状态快照，供调试与复现读取。
+  final Map<String, Object?>? promptAssemblyMetadata;
+
+  /// 本次运行中通过统一 `tool_search` 按需激活的低频内置工具名称集合。
+  final Set<String> activatedDeferredTools;
   final OpenAiCompat? compatOverrides;
   final ExecutionScope executionScope;
 
@@ -162,6 +177,7 @@ class RunConfiguration {
 
   RunConfiguration copyWith({
     PermissionMode? mode,
+    ConversationMode? conversationMode,
     Map<String, ToolPolicy>? toolPolicies,
     Set<String>? enabledTools,
     List<ToolSnapshot>? toolSnapshots,
@@ -169,6 +185,9 @@ class RunConfiguration {
     List<SkillSnapshot>? skills,
     EffectiveContextPolicy? effectiveContextPolicy,
     bool? generativeUiEnabled,
+    bool? writingBlockEnabled,
+    Map<String, Object?>? promptAssemblyMetadata,
+    Set<String>? activatedDeferredTools,
   }) => RunConfiguration(
     connection: connection,
     modelSelection: modelSelection,
@@ -180,6 +199,7 @@ class RunConfiguration {
     workspace: workspace,
     commandChannels: commandChannels,
     mode: mode ?? this.mode,
+    conversationMode: conversationMode ?? this.conversationMode,
     contextWindow: contextWindow,
     contextWindowSource: contextWindowSource,
     catalogMaxOutputTokens: catalogMaxOutputTokens,
@@ -194,6 +214,11 @@ class RunConfiguration {
     supportsImages: supportsImages,
     supportsTools: supportsTools,
     generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
+    writingBlockEnabled: writingBlockEnabled ?? this.writingBlockEnabled,
+    promptAssemblyMetadata:
+        promptAssemblyMetadata ?? this.promptAssemblyMetadata,
+    activatedDeferredTools:
+        activatedDeferredTools ?? this.activatedDeferredTools,
     compatOverrides: compatOverrides,
     executionScope: executionScope,
     webSearch: webSearch,
@@ -201,6 +226,7 @@ class RunConfiguration {
 
   Map<String, dynamic> toJson() => {
     'mode': mode.name,
+    'conversationMode': conversationMode.name,
     'contextWindow': contextWindow,
     'contextWindowSource': contextWindowSource,
     'catalogMaxOutputTokens': catalogMaxOutputTokens,
@@ -226,6 +252,11 @@ class RunConfiguration {
     'supportsImages': supportsImages,
     'supportsTools': supportsTools,
     'generativeUiEnabled': generativeUiEnabled,
+    'writingBlockEnabled': writingBlockEnabled,
+    if (promptAssemblyMetadata != null)
+      'promptAssemblyMetadata': promptAssemblyMetadata,
+    if (activatedDeferredTools.isNotEmpty)
+      'activatedDeferredTools': activatedDeferredTools.toList()..sort(),
     'compatOverrides': compatOverrides?.toJson(),
     'executionScope': executionScope.toJson(),
     if (webSearch != null) 'webSearch': webSearch!.toJson(),
@@ -238,6 +269,10 @@ class RunConfiguration {
         ? null
         : WebSearchSettings.fromJson(json['webSearch'] as Map<String, dynamic>),
     mode: permissionModeFromName(json['mode'] as String?),
+    conversationMode: conversationModeFromName(
+      json['conversationMode'] as String?,
+      fallback: ConversationMode.agent,
+    ),
     contextWindow: json['contextWindow'] as int?,
     contextWindowSource: json['contextWindowSource'] as String?,
     catalogMaxOutputTokens: json['catalogMaxOutputTokens'] as int?,
@@ -279,6 +314,14 @@ class RunConfiguration {
     supportsImages: json['supportsImages'] as bool? ?? true,
     supportsTools: json['supportsTools'] as bool? ?? true,
     generativeUiEnabled: json['generativeUiEnabled'] as bool? ?? true,
+    writingBlockEnabled: json['writingBlockEnabled'] as bool? ?? true,
+    promptAssemblyMetadata: json['promptAssemblyMetadata'] is Map
+        ? Map<String, Object?>.from(json['promptAssemblyMetadata'] as Map)
+        : null,
+    activatedDeferredTools: {
+      for (final name in json['activatedDeferredTools'] as List? ?? const [])
+        if (name is String) name,
+    },
     compatOverrides: json['compatOverrides'] == null
         ? null
         : OpenAiCompat.fromJson(
