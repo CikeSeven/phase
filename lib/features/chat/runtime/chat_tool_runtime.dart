@@ -293,6 +293,7 @@ class ChatToolRuntimeFactory {
     bool generativeUiEnabled = true,
     RequestMcpSecrets? requestMcpSecrets,
     void Function()? onExtensionsMutated,
+    void Function(MemoryMutationEvent event)? onMemoryMutated,
   }) async {
     final memoryAuth = MemoryToolAuth(
       assistants: assistants,
@@ -375,13 +376,19 @@ class ChatToolRuntimeFactory {
           effectivePolicy: effectivePolicy,
           sourceMessageId: inputMessageId,
           write: true,
+          onMutated: onMemoryMutated,
         ),
         UpdateMemoryTool(
           repository: memories,
           auth: memoryAuth,
           sourceMessageId: inputMessageId,
+          onMutated: onMemoryMutated,
         ),
-        DeleteMemoryTool(repository: memories, auth: memoryAuth),
+        DeleteMemoryTool(
+          repository: memories,
+          auth: memoryAuth,
+          onMutated: onMemoryMutated,
+        ),
       ],
     ];
   }
@@ -686,6 +693,7 @@ class ChatToolRuntimeFactory {
     FutureOr<PermissionMode> Function()? currentPermissionMode,
     void Function(Tool tool, Map<String, dynamic> arguments, String toolCallId)?
     onToolExecuting,
+    void Function(MemoryMutationEvent event)? onMemoryMutated,
     bool manageRunLifecycle = true,
   }) async {
     final config = run.configuration;
@@ -762,7 +770,10 @@ class ChatToolRuntimeFactory {
     late final ChatToolRuntime runtime;
     void markDirty() => runtime.markExtensionsDirty();
 
-    Future<ToolPolicy> resolveCurrentPolicy(Tool tool) async {
+    Future<ToolPolicy> resolveCurrentPolicy(
+      Tool tool,
+      Map<String, dynamic> arguments,
+    ) async {
       if (tool is WebSearchTool &&
               !tool.repository.allowed(tool.settings, fetch: false) ||
           tool is WebFetchTool &&
@@ -789,6 +800,15 @@ class ChatToolRuntimeFactory {
       if (tool is ReadConversationTool &&
           await tool.currentPolicy() == ToolPolicy.deny) {
         return ToolPolicy.deny;
+      }
+      if (tool is McpCallTool) {
+        final activeMcp = runtime.mcp;
+        if (activeMcp == null) return ToolPolicy.deny;
+        final resolved = tool.resolveTarget(arguments);
+        if (resolved == null) return ToolPolicy.allow;
+        final (_, snapshot) = resolved;
+        await activeMcp.checkAvailable(snapshot);
+        return activeMcp.currentPolicy(snapshot);
       }
       if (tool.source.kind != ToolSourceKind.mcp) {
         return ToolPolicy.allow;
@@ -841,6 +861,7 @@ class ChatToolRuntimeFactory {
           generativeUiEnabled: config.generativeUiEnabled,
           requestMcpSecrets: requestMcpSecrets,
           onExtensionsMutated: markDirty,
+          onMemoryMutated: onMemoryMutated,
         ),
       if (subagentRunner != null)
         DelegateTaskTool(
@@ -1038,15 +1059,26 @@ class ChatToolRuntime {
     _extensionsDirty = true;
   }
 
-  /// 若本轮执行过 `manage_skill` / `manage_mcp`，在下一步模型请求前热刷新工具集与 Skill 目录。
+  /// 若本轮执行过 `manage_skill` / `manage_mcp`，或 MCP 服务端推送了 `list_changed`，
+  /// 在下一步模型请求前热刷新工具集与 Skill 目录。
   Future<AgentRun?> refreshExtensionsIfNeeded(
     AgentRun currentRun,
-    PermissionMode mode,
-  ) async {
+    PermissionMode mode, {
+    RunCancellation? cancellation,
+  }) async {
     final factory = _factory;
-    if (!_extensionsDirty ||
-        factory == null ||
-        !currentRun.configuration.supportsTools) {
+    if (factory == null || !currentRun.configuration.supportsTools) {
+      return null;
+    }
+    if (mcp?.hasCatalogChanged == true) {
+      final refreshedCatalog = await mcp!.refreshStaleCatalogs(
+        cancellation ?? RunCancellation(),
+      );
+      if (refreshedCatalog) {
+        _extensionsDirty = true;
+      }
+    }
+    if (!_extensionsDirty) {
       return null;
     }
     _extensionsDirty = false;

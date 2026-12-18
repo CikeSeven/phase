@@ -487,7 +487,15 @@ class ToolPresentation {
       'connectTimeoutSeconds': '连接超时（秒）',
       'callTimeoutSeconds': '调用超时（秒）',
     },
-    'mcp_search': {'query': '搜索词', 'server': '服务', 'limit': '条数上限'},
+    'mcp_search': {
+      'query': '搜索词',
+      'tool': '工具名称',
+      'server': '服务',
+      'limit': '条数上限',
+      'offset': '起始位置',
+      'includeSchema': '包含参数定义',
+      'propertyPath': '参数属性路径',
+    },
     'mcp_call': {'server': '服务', 'tool': '工具', 'arguments': '参数'},
     'delegate_task': {
       'profile': '子代理档案',

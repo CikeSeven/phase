@@ -43,6 +43,7 @@ import '../context/chat_context_coordinator.dart';
 import '../context/context_builder.dart';
 import '../context/context_configuration.dart';
 import '../context/context_meter.dart';
+import '../context/run_dynamic_context_session.dart';
 import '../model_retry.dart';
 import '../streaming_tool_argument_scanner.dart';
 import '../streaming_tool_call.dart';
@@ -84,6 +85,7 @@ class ModelTurnRunnerFactory {
     required ChatRunObserver observe,
     required ExecutionController execution,
     bool Function()? hasPendingSteering,
+    RunDynamicContextSession? dynamicSession,
   }) => ModelTurnRunner(
     run: run,
     selection: selection,
@@ -92,6 +94,7 @@ class ModelTurnRunnerFactory {
     observe: observe,
     execution: execution,
     hasPendingSteering: hasPendingSteering,
+    dynamicSession: dynamicSession,
     conversations: conversations,
     runs: runs,
     requests: requests,
@@ -113,6 +116,7 @@ class ModelTurnRunner {
     required this._observe,
     required this._execution,
     this._hasPendingSteering,
+    this._dynamicSession,
     required ConversationRepository conversations,
     required this._runs,
     required this._requests,
@@ -141,6 +145,7 @@ class ModelTurnRunner {
   final ChatRunObserver _observe;
   final ExecutionController _execution;
   final bool Function()? _hasPendingSteering;
+  final RunDynamicContextSession? _dynamicSession;
   final ConversationRepository _repository;
   final AgentRunRepository _runs;
   final ModelRequestRepository _requests;
@@ -274,6 +279,7 @@ class ModelTurnRunner {
     attachments: _attachments,
     cancellation: _activeCancellation,
     force: force,
+    dynamicSession: _dynamicSession,
     onSummarizing: (value) =>
         _observe(ChatSummarizingChanged(_run.id, _run.conversationId, value)),
   );

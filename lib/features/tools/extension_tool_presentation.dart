@@ -160,10 +160,12 @@ String? _manageSkillDetail(ToolCallRecord record) {
 }
 
 String? _mcpSearchDetail(Map<String, dynamic> args) {
+  final tool = stringOrNull(args['tool']);
   final query = stringOrNull(args['query']);
   final server = stringOrNull(args['server']);
-  if (server != null && query != null) return '$server · $query';
-  return query ?? server ?? '全部工具';
+  final target = tool ?? query;
+  if (server != null && target != null) return '$server · $target';
+  return target ?? server ?? '全部工具';
 }
 
 String? _mcpCallDetail(Map<String, dynamic> args) {
@@ -208,7 +210,10 @@ String? extensionToolRightSummary(ToolCallRecord record) {
     case 'mcp_search':
       final total = decoded?['totalMatches'];
       if (total is num) {
-        return total.toInt() == 0 ? '无匹配' : '${total.toInt()} 个工具';
+        final hasMore = decoded?['hasMore'] == true;
+        final count = total.toInt();
+        if (count == 0) return '无匹配';
+        return hasMore ? '$count 个工具 · 未完' : '$count 个工具';
       }
       return null;
     case 'mcp_call':

@@ -51,7 +51,7 @@ void main() {
       );
     });
 
-    test('system 角色消息并入 systemInstruction，不进入 contents', () async {
+    test('消息流中的 system 通知留在 contents 原位以守住顶层 systemInstruction 缓存', () async {
       final payload = await buildGooglePayload(
         request(
           systemPrompt: '主提示',
@@ -64,10 +64,16 @@ void main() {
           ],
         ),
       );
-      expect((payload['contents'] as List), hasLength(1));
       expect(
         (payload['systemInstruction']['parts'] as List).single['text'],
-        '主提示\n\n补充规则',
+        '主提示',
+      );
+      final contents = payload['contents'] as List;
+      expect(contents, hasLength(1));
+      expect(contents.single['role'], 'user');
+      expect(
+        (contents.single['parts'] as List).map((p) => p['text']).toList(),
+        ['补充规则', '你好'],
       );
     });
 

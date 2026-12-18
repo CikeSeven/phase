@@ -33,6 +33,7 @@ import '../chat_operation.dart';
 import '../context/chat_context_coordinator.dart';
 import '../context/context_configuration.dart';
 import '../context/history_resolver.dart';
+import '../context/run_dynamic_context_session.dart';
 import 'chat_run_update.dart';
 import 'chat_tool_runtime.dart';
 import 'model_turn_runner.dart';
@@ -93,6 +94,8 @@ class ChatRunDriver implements AgentLoopHost {
   String? _failureDetail;
   bool _closed = false;
   Map<String, Attachment> _attachments = const {};
+  final RunDynamicContextSession _dynamicContextSession =
+      RunDynamicContextSession();
   RunCancellation get _cancellation => _operation.beginCancellation();
   @override
   bool get isCancelled => _cancellation.isCancelled;
@@ -205,6 +208,7 @@ class ChatRunDriver implements AgentLoopHost {
         askQuestion: _askQuestion,
         requestMcpSecrets: _execution.requestSecretInput,
         onConfirmationRelaxed: _execution.approvePending,
+        onMemoryMutated: _dynamicContextSession.recordMemoryMutation,
       );
       if (_permissionMode != _run.configuration.mode) {
         _tools!.executor.updatePermissionModeSync(_permissionMode);
@@ -217,6 +221,7 @@ class ChatRunDriver implements AgentLoopHost {
         observe: _observe,
         execution: _execution,
         hasPendingSteering: _hasPendingSteering,
+        dynamicSession: _dynamicContextSession,
       );
       _runStarted(run.id);
       _tools!.listenStops(stop);
@@ -474,6 +479,7 @@ class ChatRunDriver implements AgentLoopHost {
     final refreshedRun = await _tools?.refreshExtensionsIfNeeded(
       _run,
       _permissionMode,
+      cancellation: _cancellation,
     );
     if (refreshedRun != null) {
       _run = await _runs.updateConfiguration(
@@ -660,6 +666,7 @@ class ChatRunDriver implements AgentLoopHost {
     attachments: _attachments,
     cancellation: _cancellation,
     observe: _observe,
+    dynamicSession: _dynamicContextSession,
   );
   Future<bool> _restorePendingTools() async {
     final run = _run;

@@ -54,6 +54,23 @@ class ToolMcpSearchPanel extends StatelessWidget {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (data.exactTool != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: qy.halo,
+                  borderRadius: AppRadius.tagAll,
+                ),
+                child: Text(
+                  data.exactTool!,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 16,
+                    fontWeight: FontWeight.w600,
+                    color: qy.accent,
+                  ),
+                ),
+              ),
             if (data.query != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -87,8 +104,28 @@ class ToolMcpSearchPanel extends StatelessWidget {
                   ),
                 ),
               ),
+            if (data.propertyPath != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: qy.tag,
+                  borderRadius: AppRadius.tagAll,
+                ),
+                child: Text(
+                  '属性：${data.propertyPath!}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink3,
+                  ),
+                ),
+              ),
             Text(
-              data.totalMatches == 0 ? '无匹配工具' : '命中 ${data.totalMatches} 个工具',
+              data.totalMatches == 0
+                  ? '无匹配工具'
+                  : data.hasMore
+                  ? '命中 ${data.totalMatches} 个工具（已展示本页，还有更多）'
+                  : '命中 ${data.totalMatches} 个工具',
               style: TextStyle(
                 fontSize: 12,
                 color: qy.ink2,
@@ -222,6 +259,15 @@ class _McpSearchToolRow extends StatelessWidget {
                 height: 15,
                 color: qy.ink2,
               ),
+            ),
+          ],
+          if (item.schemaTag != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              item.schemaTag!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, height: 15 / 11, color: qy.ink2),
             ),
           ],
         ],

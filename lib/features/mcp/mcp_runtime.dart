@@ -33,8 +33,83 @@ class McpRunRuntime {
   final McpOAuthManager _oauth;
   final Map<String, McpClient> _clients = {};
   final Map<String, Future<McpClient>> _connecting = {};
+  final Map<String, int> _catalogGenerations = {};
   List<McpServerEntry> _entries;
   bool _closed = false;
+
+  /// 是否有已连接服务端通过 `notifications/*/list_changed` 推送了目录更新。
+  bool get hasCatalogChanged => staleCatalogServerIds.isNotEmpty;
+
+  /// 目录代次已推进、需要热刷新工具/资源/提示词目录的 MCP 服务 ID 集合。
+  Set<String> get staleCatalogServerIds => {
+    for (final entry in _clients.entries)
+      if ((_catalogGenerations[entry.key] ?? 0) !=
+          entry.value.catalogGeneration)
+        entry.key,
+  };
+
+  /// 从活连接拉取已发生 `list_changed` 的服务端最新目录并持久化，返回是否更新了任意服务。
+  Future<bool> refreshStaleCatalogs(RunCancellation cancellation) async {
+    if (_closed) return false;
+    final staleIds = staleCatalogServerIds.toList(growable: false);
+    if (staleIds.isEmpty) return false;
+    var refreshedAny = false;
+    final nextById = {for (final e in _entries) e.profile.id: e};
+    for (final serverId in staleIds) {
+      final client = _clients[serverId];
+      final existing = nextById[serverId];
+      if (client == null ||
+          existing == null ||
+          client.state != McpConnectionState.ready) {
+        continue;
+      }
+      try {
+        final genBefore = client.catalogGeneration;
+        final tools = client.capabilities.tools
+            ? await client.listTools(cancellation)
+            : existing.tools;
+        final resources = client.capabilities.resources
+            ? await client.listResources(cancellation)
+            : existing.resources;
+        final templates = client.capabilities.resources
+            ? await client.listResourceTemplates(cancellation)
+            : existing.resourceTemplates;
+        final prompts = client.capabilities.prompts
+            ? await client.listPrompts(cancellation)
+            : existing.prompts;
+        _catalogGenerations[serverId] = genBefore;
+        final version =
+            client.protocolVersion ?? existing.protocolVersion ?? '2025-11-25';
+        await repository.saveCatalog(
+          existing.profile,
+          tools,
+          version,
+          capabilities: client.capabilities,
+          resources: resources,
+          resourceTemplates: templates,
+          prompts: prompts,
+        );
+        nextById[serverId] = McpServerEntry(
+          profile: existing.profile,
+          tools: tools,
+          protocolVersion: version,
+          capabilities: client.capabilities,
+          resources: resources,
+          resourceTemplates: templates,
+          prompts: prompts,
+        );
+        refreshedAny = true;
+      } on Object {
+        // 刷新失败时保留原代次标记，待下次轮间再试或重建连接。
+      }
+    }
+    if (refreshedAny) {
+      _entries = List.unmodifiable([
+        for (final entry in _entries) nextById[entry.profile.id] ?? entry,
+      ]);
+    }
+    return refreshedAny;
+  }
 
   static List<McpServerEntry> _entriesFromRun(AgentRun run) {
     final byServer = <String, List<ToolSnapshot>>{};
@@ -96,6 +171,7 @@ class McpRunRuntime {
       }
     }
     for (final id in toClose) {
+      _catalogGenerations.remove(id);
       final client = _clients.remove(id);
       if (client != null) await connections.release(client);
     }
@@ -201,6 +277,8 @@ class McpRunRuntime {
     if (entry == null) {
       throw McpFailure('serverNotFound', '未找到已启用的 MCP 服务「$serverQuery」');
     }
+    await _checkServerAvailableAndBound(entry.profile.id);
+    await context.checkPermission?.call();
     final client = await _ensureConnectedClient(
       entry.profile,
       cancellation,
@@ -221,6 +299,8 @@ class McpRunRuntime {
     if (entry == null) {
       throw McpFailure('serverNotFound', '未找到已启用的 MCP 服务「$serverQuery」');
     }
+    await _checkServerAvailableAndBound(entry.profile.id);
+    await context.checkPermission?.call();
     final client = await _ensureConnectedClient(
       entry.profile,
       cancellation,
@@ -305,6 +385,7 @@ class McpRunRuntime {
     _clients[profile.id] = client;
     try {
       await client.connectCatalog(cancellation);
+      _catalogGenerations[profile.id] = client.catalogGeneration;
     } catch (_) {
       if (identical(_clients[profile.id], client)) {
         _clients.remove(profile.id);
@@ -322,7 +403,14 @@ class McpRunRuntime {
     RunCancellation cancellation,
     ToolContext context,
   ) async {
+    // 懒连接与拉起进程前先复核实时启用状态与助手绑定：撤权/解绑后零握手、零进程启动。
     await checkAvailable(snapshot);
+    final preConnectPolicy = await currentPolicy(snapshot);
+    if (preConnectPolicy == ToolPolicy.deny ||
+        (!context.confirmed && preConnectPolicy == ToolPolicy.ask)) {
+      throw const McpFailure('policyChanged', '工具权限已收紧，本次调用未派发');
+    }
+    await context.checkPermission?.call();
     final client = await _ensureConnectedClient(
       fallbackProfile,
       cancellation,
@@ -344,22 +432,26 @@ class McpRunRuntime {
     );
   }
 
-  Future<void> checkAvailable(ToolSnapshot snapshot) async {
+  Future<void> _checkServerAvailableAndBound(String serverId) async {
     if (_closed) throw const ToolCancelled();
-    final entry = await repository.get(snapshot.source.id);
+    final entry = await repository.get(serverId);
     if (entry == null || !entry.profile.enabled || entry.profile.deleting) {
       throw const McpFailure('sourceDisabled', 'MCP 服务已禁用或删除，本次调用未派发');
     }
+    final policy = await _currentServerPolicy(serverId);
+    if (policy == ToolPolicy.deny) {
+      throw const McpFailure('policyChanged', '当前助手已解绑该 MCP 服务，本次调用未派发');
+    }
   }
 
-  Future<ToolPolicy> currentPolicy(ToolSnapshot snapshot) async {
+  Future<ToolPolicy> _currentServerPolicy(String serverId) async {
     final id = run.assistantId;
     if (id == null) {
       return ToolPolicy.deny;
     }
     try {
       final assistant = await assistants.getById(id);
-      return assistant?.mcpServerIds.contains(snapshot.source.id) == true
+      return assistant?.mcpServerIds.contains(serverId) == true
           ? ToolPolicy.allow
           : ToolPolicy.deny;
     } on StorageFailure {
@@ -369,11 +461,23 @@ class McpRunRuntime {
     }
   }
 
+  Future<void> checkAvailable(ToolSnapshot snapshot) async {
+    if (_closed) throw const ToolCancelled();
+    final entry = await repository.get(snapshot.source.id);
+    if (entry == null || !entry.profile.enabled || entry.profile.deleting) {
+      throw const McpFailure('sourceDisabled', 'MCP 服务已禁用或删除，本次调用未派发');
+    }
+  }
+
+  Future<ToolPolicy> currentPolicy(ToolSnapshot snapshot) =>
+      _currentServerPolicy(snapshot.source.id);
+
   Future<void> close() async {
     _closed = true;
     await Future.wait(_clients.values.map(connections.release));
     _clients.clear();
     _connecting.clear();
+    _catalogGenerations.clear();
     if (_ownsOAuth) {
       _oauth.close();
     }

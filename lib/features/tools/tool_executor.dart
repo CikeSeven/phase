@@ -140,8 +140,9 @@ class ToolExecutor {
     this.confirmationTimeout = ToolCallRepository.confirmationTimeout,
   });
 
-  /// 动态来源的最新撤权检查；只能收紧固定快照。
-  final Future<ToolPolicy> Function(Tool tool)? currentPolicy;
+  /// 动态来源的最新撤权检查；只能收紧固定快照。传入调用参数以支持 `mcp_call` 等代理工具复核底层目标。
+  final Future<ToolPolicy> Function(Tool tool, Map<String, dynamic> arguments)?
+  currentPolicy;
 
   /// 动态会话权限模式读取器（可选）；用于确认后复检期间感知模式收紧。
   final FutureOr<PermissionMode> Function()? currentMode;
@@ -664,7 +665,7 @@ class ToolExecutor {
       decision = latest;
     }
     if (decision.policy != ToolPolicy.deny) {
-      final livePolicy = await currentPolicy?.call(tool);
+      final livePolicy = await currentPolicy?.call(tool, arguments);
       // 来源检查可能等待数据库或连接状态；规则和当前模式读取放在这些异步等待之后。
       latestRules = currentRules?.call() ?? permissionRules;
       mode = await _resolvePermissionMode();

@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:dio/dio.dart';
 
+import '../../core/error/provider_error.dart';
 import '../../core/native/phase_core.dart';
 import '../../core/native/phase_net_client.dart';
 import '../../data/datasources/remote/dio_client.dart';
@@ -14,6 +13,7 @@ import '../../data/models/profile_model.dart';
 import '../../data/models/provider_gateway.dart';
 import '../../data/models/provider_profile.dart';
 import '../../data/models/reasoning_effort.dart';
+import '../../data/models/tool_arguments_json.dart';
 import '../ai_provider.dart';
 import '../attachment_encoder.dart';
 import '../tool_result_images.dart';
@@ -56,6 +56,8 @@ Future<Map<String, dynamic>> buildCompletionsPayload(
     'model': request.modelId,
     'messages': messages,
     'stream': true,
+    if (compat.supportsStreamIncludeUsage)
+      'stream_options': const {'include_usage': true},
     if (request.temperature != null) 'temperature': request.temperature,
     if (request.topP != null) 'top_p': request.topP,
   };
@@ -133,7 +135,10 @@ Future<List<Map<String, dynamic>>> _completionsMessages(
               'type': 'function',
               'function': {
                 'name': call.toolName,
-                'arguments': jsonEncode(call.arguments),
+                'arguments': encodeToolArguments(
+                  call.arguments,
+                  call.originalArgumentsJson,
+                ),
               },
             },
         ],
@@ -285,6 +290,7 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
   final ResolvedProxyConfig _proxy;
   final Dio? _injectedDio;
   Dio? _fallbackDio;
+  bool _streamIncludeUsageRejected = false;
 
   bool get _useRustDirect => _injectedDio == null && PhaseCore.isInitialized;
 
@@ -312,14 +318,28 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
 
   @override
   Stream<ChatChunk> streamChat(ChatRequest request) async* {
-    final payload =
+    final effectiveCompat = _streamIncludeUsageRejected
+        ? OpenAiCompat(
+            maxTokensField: _compat.maxTokensField,
+            supportsDeveloperRole: _compat.supportsDeveloperRole,
+            thinkingFormat: _compat.thinkingFormat,
+            supportsStreamIncludeUsage: false,
+          )
+        : _compat;
+    final basePayload =
         request.preparedPayload ??
         await buildCompletionsPayload(
           request,
-          compat: _compat,
+          compat: effectiveCompat,
           supportsImages: modelSupportsImages(_profile, request.modelId),
           supportsReasoning: modelSupportsReasoning(_profile, request.modelId),
         );
+    final payload =
+        _streamIncludeUsageRejected &&
+            request.preparedPayload != null &&
+            basePayload.containsKey('stream_options')
+        ? (Map<String, dynamic>.of(basePayload)..remove('stream_options'))
+        : basePayload;
     final uri = resolveEndpoint(_profile.baseUrl, 'chat/completions');
     final routed = await routePromptCache(
       _profile,
@@ -328,22 +348,74 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
       payload,
       _headers,
     );
-    final stream = _useRustDirect
-        ? PhaseNetClient.streamChat(
-            protocol: protocol,
-            uri: uri,
-            payload: routed.payload,
-            headers: routed.headers,
-            proxy: _proxy,
-          )
-        : postSseStream(
-            dio: _dio,
-            uri: uri,
-            payload: routed.payload,
-            headers: routed.headers,
-            decode: OpenAiSseDecoder.decode,
-          );
-    yield* normalizeOpenAiUsage(stream, request.modelId);
+    final canFallbackStreamOptions =
+        !_streamIncludeUsageRejected &&
+        routed.payload.containsKey('stream_options') &&
+        request.extraBody?.containsKey('stream_options') != true;
+
+    Stream<ChatChunk> openStream(
+      Map<String, dynamic> body,
+      Map<String, String> headers,
+    ) {
+      final raw = _useRustDirect
+          ? PhaseNetClient.streamChat(
+              protocol: protocol,
+              uri: uri,
+              payload: body,
+              headers: headers,
+              proxy: _proxy,
+            )
+          : postSseStream(
+              dio: _dio,
+              uri: uri,
+              payload: body,
+              headers: headers,
+              decode: OpenAiSseDecoder.decode,
+            );
+      return normalizeOpenAiUsage(raw, request.modelId);
+    }
+
+    var emittedNonError = false;
+    var shouldRetryWithoutStreamOptions = false;
+    try {
+      await for (final chunk in openStream(routed.payload, routed.headers)) {
+        if (chunk is ResponseError &&
+            canFallbackStreamOptions &&
+            !emittedNonError &&
+            chunk.error.category == ProviderErrorCategory.invalidRequest &&
+            _looksLikeStreamOptionsRejection(chunk.error.message)) {
+          shouldRetryWithoutStreamOptions = true;
+          break;
+        }
+        if (chunk is! ResponseError) emittedNonError = true;
+        yield chunk;
+      }
+    } on ProviderError catch (error) {
+      if (canFallbackStreamOptions &&
+          !emittedNonError &&
+          error.category == ProviderErrorCategory.invalidRequest &&
+          _looksLikeStreamOptionsRejection(error.message)) {
+        shouldRetryWithoutStreamOptions = true;
+      } else {
+        rethrow;
+      }
+    }
+
+    if (shouldRetryWithoutStreamOptions) {
+      _streamIncludeUsageRejected = true;
+      final retryPayload = Map<String, dynamic>.of(routed.payload)
+        ..remove('stream_options');
+      yield* openStream(retryPayload, routed.headers);
+    }
+  }
+
+  static bool _looksLikeStreamOptionsRejection(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('stream_options') ||
+        lower.contains('include_usage') ||
+        lower.contains('unknown parameter') ||
+        lower.contains('unrecognized request argument') ||
+        lower.contains('extra_forbidden');
   }
 
   @override

@@ -38,8 +38,7 @@ Future<Map<String, dynamic>> buildGooglePayload(
       ? request.messages
       : expandToolResultImages(request.messages);
   for (final message in resolved) {
-    // 宿主状态留在原位；不使用本协议未定义的中途 system 角色。
-    if (message.role == ChatRole.system && !message.isRuntimeContext) continue;
+    // 所有历史消息中的 system（含运行态与重试通知）均留在原位按 user 投影，避免改写顶层 systemInstruction 击穿缓存。
     for (final call in message.parts.whereType<ResolvedToolCall>()) {
       toolNames[call.callId] = call.toolName;
     }
@@ -211,14 +210,8 @@ Future<List<Map<String, dynamic>>> _googleParts(
   return parts;
 }
 
-/// systemPrompt 与 system 角色消息的合并结果。
-String _systemText(ChatRequest request) => [
-  if (request.systemPrompt.isNotEmpty) request.systemPrompt,
-  for (final message in request.messages)
-    if (message.role == ChatRole.system && !message.isRuntimeContext)
-      for (final part in message.parts)
-        if (part is ResolvedText && part.text.isNotEmpty) part.text,
-].join('\n\n');
+/// 顶层 systemInstruction 仅承载稳定的 request.systemPrompt；消息流中的 system 通知留在原位，守住前缀缓存。
+String _systemText(ChatRequest request) => request.systemPrompt;
 
 /// Google Generative AI 的 SSE 解析：每个 data 块是一个
 /// GenerateContentResponse JSON；`thought: true` 的 part 是公开思考。

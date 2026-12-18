@@ -55,13 +55,15 @@ class McpServerRepository {
   }
 
   Future<List<McpServerEntry>> list() => _guard(
-    () async => (await _db.select(_db.mcpServers).get()).map(_entry).toList(),
+    () async => (await (_db.select(
+      _db.mcpServers,
+    )..orderBy([(t) => OrderingTerm.asc(t.id)])).get()).map(_entry).toList(),
   );
 
   Stream<List<McpServerEntry>> watch() async* {
     try {
-      yield* _db
-          .select(_db.mcpServers)
+      yield* (_db.select(_db.mcpServers)
+            ..orderBy([(t) => OrderingTerm.asc(t.id)]))
           .watch()
           .map((rows) => rows.map(_entry).toList());
     } on Object catch (error) {

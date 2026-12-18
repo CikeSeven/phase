@@ -12,6 +12,8 @@ OpenAiCompat _$OpenAiCompatFromJson(Map<String, dynamic> json) => OpenAiCompat(
   thinkingFormat:
       $enumDecodeNullable(_$ThinkingFormatEnumMap, json['thinkingFormat']) ??
       ThinkingFormat.openai,
+  supportsStreamIncludeUsage:
+      json['supportsStreamIncludeUsage'] as bool? ?? true,
 );
 
 Map<String, dynamic> _$OpenAiCompatToJson(OpenAiCompat instance) =>
@@ -19,6 +21,7 @@ Map<String, dynamic> _$OpenAiCompatToJson(OpenAiCompat instance) =>
       'maxTokensField': instance.maxTokensField,
       'supportsDeveloperRole': instance.supportsDeveloperRole,
       'thinkingFormat': _$ThinkingFormatEnumMap[instance.thinkingFormat]!,
+      'supportsStreamIncludeUsage': instance.supportsStreamIncludeUsage,
     };
 
 const _$ThinkingFormatEnumMap = {

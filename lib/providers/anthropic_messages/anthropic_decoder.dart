@@ -52,11 +52,6 @@ Future<Map<String, dynamic>> buildAnthropicPayload(
   var index = 0;
   while (index < resolved.length) {
     final message = resolved[index];
-    // 普通 system 并入顶层；宿主状态不能前移，否则模式变化会改写已发送前缀。
-    if (message.role == ChatRole.system && !message.isRuntimeContext) {
-      index++;
-      continue;
-    }
 
     // 连续的工具结果合并成一条 user 消息：Anthropic 要求 tool_result 块
     // 紧跟对应的 tool_use，一轮多个调用必须留在同一条消息里
@@ -269,14 +264,8 @@ bool _isToolResult(ResolvedMessage message) =>
     message.parts.isNotEmpty &&
     message.parts.every((part) => part is ResolvedToolResult);
 
-/// systemPrompt 与 system 角色消息的合并结果。
-String _systemText(ChatRequest request) => [
-  if (request.systemPrompt.isNotEmpty) request.systemPrompt,
-  for (final message in request.messages)
-    if (message.role == ChatRole.system && !message.isRuntimeContext)
-      for (final part in message.parts)
-        if (part is ResolvedText && part.text.isNotEmpty) part.text,
-].join('\n\n');
+/// 顶层 system 仅承载稳定的 request.systemPrompt；消息流中的 system 通知留在原位，守住前缀缓存断点。
+String _systemText(ChatRequest request) => request.systemPrompt;
 
 /// Anthropic Messages 的 SSE 事件解析。
 abstract final class AnthropicSseDecoder {
