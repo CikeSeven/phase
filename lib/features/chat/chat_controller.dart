@@ -1663,6 +1663,7 @@ class ChatController extends _$ChatController {
           conversationId: run.conversationId,
           incomingPart: part,
           snapshotOverride: snapshot,
+          targetBranchIdOverride: msg.branchId,
         );
       }
     }
@@ -2001,6 +2002,21 @@ class ChatController extends _$ChatController {
         queuedForAtomicConsume: removed.message,
         onAccepted: () => accepted = true,
       );
+      if (!accepted && ref.mounted) {
+        _messageQueues.restore(removed.message, index: removed.index);
+        if (_busyFor(conversationId)) {
+          final promoted = _messageQueues.promoteQueuedToSteer(
+            conversationId,
+            removed.message.id,
+          );
+          _syncMessageQueue(conversationId);
+          if (promoted != null || removed.message.isSteering) {
+            _notifyDriverSteer(conversationId);
+          }
+        } else {
+          _syncMessageQueue(conversationId);
+        }
+      }
     } catch (_) {
       if (!accepted && ref.mounted) {
         _messageQueues.restore(removed.message, index: removed.index);
@@ -2132,32 +2148,52 @@ class ChatController extends _$ChatController {
         state.savingPermissionMode) {
       return;
     }
-    QueuedChatMessage? next;
-    final steers = _messageQueues.stateFor(conversationId).pendingSteers;
-    if (steers.isNotEmpty) {
-      next = _messageQueues.remove(conversationId, steers.first.id)?.message;
+    final queueState = _messageQueues.stateFor(conversationId);
+    final QueuedChatMessage? candidate;
+    final bool fromSteers;
+    if (queueState.pendingSteers.isNotEmpty) {
+      candidate = queueState.pendingSteers.first;
+      fromSteers = true;
     } else if (_isAwaitingOrHasPendingTask(conversationId)) {
       _scheduleTaskReply(conversationId);
       return;
+    } else if (!queueState.paused && queueState.queuedMessages.isNotEmpty) {
+      candidate = queueState.queuedMessages.first;
+      fromSteers = false;
     } else {
-      next = _messageQueues.takeNextQueued(conversationId);
-    }
-    if (next == null) {
       _scheduleTaskReply(conversationId);
       return;
     }
-    // 出队前始终校验目标持久分支；若用户已切至其他分支则退回队头并保持暂停，禁止误发到错误分支。
+    // 出队前先校验目标持久分支，避免在异步读取分支期间移除队首并造成并发丢失。
     try {
       final repository = await ref.read(conversationRepositoryProvider.future);
       final thread = await repository.getThread(conversationId);
-      if (thread != null && thread.activeBranchId != next.branchId) {
-        _messageQueues.restore(next, index: 0);
+      if (!ref.mounted ||
+          _busyFor(conversationId) ||
+          _deletingConversations.contains(conversationId) ||
+          state.savingPermissionMode) {
+        return;
+      }
+      if (thread != null && thread.activeBranchId != candidate.branchId) {
         _messageQueues.pauseAfterInterruption(conversationId);
         _syncMessageQueue(conversationId);
         return;
       }
     } on Object {
       // 读取分支异常时交由消费事务内的 verifyBranch 兜底拦截。
+      if (!ref.mounted ||
+          _busyFor(conversationId) ||
+          _deletingConversations.contains(conversationId) ||
+          state.savingPermissionMode) {
+        return;
+      }
+    }
+    final next = fromSteers
+        ? _messageQueues.remove(conversationId, candidate.id)?.message
+        : _messageQueues.takeNextQueued(conversationId);
+    if (next == null) {
+      _scheduleTaskReply(conversationId);
+      return;
     }
     (_inFlightQueuedIds[conversationId] ??= <String>{}).add(next.id);
     _syncMessageQueue(conversationId, persist: false);
@@ -2177,6 +2213,17 @@ class ChatController extends _$ChatController {
         queuedForAtomicConsume: next,
         onAccepted: () => accepted = true,
       );
+      if (!accepted && ref.mounted) {
+        _messageQueues.restore(next, index: 0);
+        if (_busyFor(conversationId)) {
+          if (next.isSteering) {
+            _notifyDriverSteer(conversationId);
+          }
+        } else {
+          _messageQueues.pauseAfterInterruption(conversationId);
+        }
+        _syncMessageQueue(conversationId);
+      }
     } on Object {
       if (!accepted && ref.mounted) {
         _messageQueues.restore(next, index: 0);

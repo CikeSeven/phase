@@ -34,7 +34,6 @@ import 'package:phase/features/chat/chat_message_queue.dart';
 import 'package:phase/features/chat/context/compaction_coordinator.dart';
 import 'package:phase/features/chat/context/context_budget_governance.dart';
 import 'package:phase/features/chat/context/context_builder.dart';
-import 'package:phase/features/chat/context/context_meter.dart';
 import 'package:phase/features/chat/context/request_debug_store.dart';
 import 'package:phase/features/mcp/mcp_connections.dart';
 import 'package:phase/features/mcp/mcp_proxy_tools.dart';

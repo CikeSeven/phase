@@ -7,6 +7,7 @@ import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/command_channel.dart';
+import '../../../data/models/command_task.dart';
 import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/memory_entry.dart';
@@ -533,6 +534,7 @@ class ChatToolRuntimeFactory {
     int? contextWindow,
     ToolDiscoveryStrategy? discoveryStrategyOverride,
     ToolPromotionContext promotion = const ToolPromotionContext(),
+    bool allowTaskRecovery = true,
   }) async {
     final webSettings = supportsTools ? web?.read() : null;
     final generationTools = supportsTools
@@ -606,9 +608,18 @@ class ChatToolRuntimeFactory {
     var hasActiveConversationTasks = false;
     final taskController = tasks?.call();
     if (taskController != null && conversationId != null) {
-      await taskController.initialize();
-      hasActiveConversationTasks = taskController.tasks.any(
-        (task) => task.conversationId == conversationId,
+      final List<CommandTask> knownTasks;
+      if (allowTaskRecovery) {
+        await taskController.initialize();
+        knownTasks = taskController.tasks;
+      } else {
+        knownTasks = await taskController.peekTasksReadOnly();
+      }
+      hasActiveConversationTasks = knownTasks.any(
+        (task) =>
+            task.conversationId == conversationId &&
+            (task.status.active ||
+                task.completionDelivery == TaskCompletionDelivery.pending),
       );
     }
     bool shouldExcludeTool(String name) =>

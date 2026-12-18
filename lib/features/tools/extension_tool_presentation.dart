@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import '../../../data/models/tool_call_record.dart';
-import '../chat/context/request_debug_snapshot.dart';
 import '../skills/skill_package.dart';
 import 'mcp_tool_presentation.dart';
 
@@ -167,12 +166,12 @@ String? _manageSkillDetail(ToolCallRecord record) {
 }
 
 String? _toolSearchDetail(Map<String, dynamic> args) {
-  final tool = stringOrNull(args['tool']);
+  final rawTool = stringOrNull(args['tool']);
+  final tool = rawTool == null ? null : redactToolDisplayText(rawTool);
   final rawQuery = stringOrNull(args['query']);
-  final query = rawQuery == null
-      ? null
-      : RequestRedactor.redactString(rawQuery);
-  final server = stringOrNull(args['server']);
+  final query = rawQuery == null ? null : redactToolDisplayText(rawQuery);
+  final rawServer = stringOrNull(args['server']);
+  final server = rawServer == null ? null : redactToolDisplayText(rawServer);
   final category = switch (stringOrNull(args['category'])?.toLowerCase()) {
     'builtin' => '内置工具',
     'mcp' => 'MCP 工具',
@@ -185,20 +184,22 @@ String? _toolSearchDetail(Map<String, dynamic> args) {
 }
 
 String? _mcpSearchDetail(Map<String, dynamic> args) {
-  final tool = stringOrNull(args['tool']);
+  final rawTool = stringOrNull(args['tool']);
+  final tool = rawTool == null ? null : redactToolDisplayText(rawTool);
   final rawQuery = stringOrNull(args['query']);
-  final query = rawQuery == null
-      ? null
-      : RequestRedactor.redactString(rawQuery);
-  final server = stringOrNull(args['server']);
+  final query = rawQuery == null ? null : redactToolDisplayText(rawQuery);
+  final rawServer = stringOrNull(args['server']);
+  final server = rawServer == null ? null : redactToolDisplayText(rawServer);
   final target = tool ?? query;
   if (server != null && target != null) return '$server · $target';
   return target ?? server ?? '全部工具';
 }
 
 String? _mcpCallDetail(Map<String, dynamic> args) {
-  final server = stringOrNull(args['server']);
-  final tool = stringOrNull(args['tool']);
+  final rawServer = stringOrNull(args['server']);
+  final server = rawServer == null ? null : redactToolDisplayText(rawServer);
+  final rawTool = stringOrNull(args['tool']);
+  final tool = rawTool == null ? null : redactToolDisplayText(rawTool);
   if (server != null && tool != null) return '$server · $tool';
   return server ?? tool;
 }

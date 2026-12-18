@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
+import 'tool_catalog_search.dart';
 import 'tool_output_limits.dart';
 
 const _defaultPreviewBytes = ToolOutputLimits.maxBytes;
@@ -113,6 +114,8 @@ int _previewLimit(ToolCallRecord record) =>
         'read_conversation',
       }.contains(record.toolName)
     ? 16 * 1024
+    : const {'tool_search', 'mcp_search'}.contains(record.toolName)
+    ? ToolCatalogSearchEngine.maxResultPayloadBytes
     : record.toolName == 'delegate_task'
     ? 64 * 1024
     : record.channel == ExecutionChannel.accessibility ||

@@ -215,6 +215,34 @@ class ToolSearchTool extends Tool {
           ),
     ];
 
+    final serverSummaries = <Map<String, dynamic>>[
+      for (final entry in sortedMcpEntries)
+        {
+          'id': entry.profile.id,
+          'name': entry.profile.name,
+          'toolCount': entry.tools.length,
+        },
+    ];
+    final wrapperOverheadBytes =
+        utf8
+            .encode(
+              jsonEncode({
+                'category': category,
+                if (serverSummaries.isNotEmpty) 'servers': serverSummaries,
+                'totalMatches': catalogEntries.length,
+                'offset': offset,
+                'hasMore': true,
+                'nextOffset': catalogEntries.length,
+                'oversizedSingleEntry': true,
+                'activatedBuiltInTools': [
+                  for (final tool in authorizedBuiltIns) tool.name,
+                ],
+                'tools': const [],
+              }),
+            )
+            .length +
+        256;
+
     final result = ToolCatalogSearchEngine.search(
       entries: catalogEntries,
       query: query,
@@ -225,6 +253,7 @@ class ToolSearchTool extends Tool {
       includeSchema: includeSchema,
       propertyPath: propertyPath,
       remainingContextBudgetBytes: context.remainingContextBudgetBytes,
+      wrapperOverheadBytes: wrapperOverheadBytes,
       includeMcpAliases: true,
     );
 
@@ -300,15 +329,6 @@ class ToolSearchTool extends Tool {
           {...item, 'activationMode': 'activated'}
         else
           item,
-    ];
-
-    final serverSummaries = <Map<String, dynamic>>[
-      for (final entry in sortedMcpEntries)
-        {
-          'id': entry.profile.id,
-          'name': entry.profile.name,
-          'toolCount': entry.tools.length,
-        },
     ];
 
     return ToolOutcome.success(

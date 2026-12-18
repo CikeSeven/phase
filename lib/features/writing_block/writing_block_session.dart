@@ -439,7 +439,10 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
         final decoded = FrozenWritingDraftSnapshot.fromJson(
           Map<String, dynamic>.from(raw),
         );
-        if (decoded != null) return decoded;
+        if (decoded.target.messageId.isNotEmpty &&
+            decoded.target.blockId.isNotEmpty) {
+          return decoded;
+        }
       }
     }
     return null;
@@ -448,10 +451,13 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
   /// 当助手输出新版本 `<phase-draft>` 时，与触发本轮的冻结快照对账，保护并发手改不丢失。
   ///
   /// 优先使用由已消费持久化用户消息恢复的 [snapshotOverride]；仅在测试或未传入覆盖时回退内存 `pendingPolish`。
+  /// 重新生成润色回复进入新兄弟分支时，调用方应传入实际回复所属的 [targetBranchIdOverride]，
+  /// 通过 Copy-on-Write 仅写入新分支而不篡改原分支版本或手改稿。
   Future<void> reconcileIncomingDraft({
     required String conversationId,
     required WritingBlockPart incomingPart,
     FrozenWritingDraftSnapshot? snapshotOverride,
+    String? targetBranchIdOverride,
     WritingBlockVersionSource source = WritingBlockVersionSource.polish,
   }) async {
     final pending = forConversation(conversationId).pendingPolish;
@@ -472,11 +478,12 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
         incomingPart.content.trim().isEmpty) {
       return;
     }
+    final resolvedBranchId = targetBranchIdOverride ?? target.branchId;
     await flushPendingDrafts(conversationId: conversationId);
     final repo = await ref.read(writingBlockRepositoryProvider.future);
     await repo.recordAssistantRevision(
       conversationId: target.conversationId,
-      branchId: target.branchId,
+      branchId: resolvedBranchId,
       messageId: target.messageId,
       blockId: target.blockId,
       draftId: target.draftId,
@@ -489,7 +496,8 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
     final current = forConversation(conversationId);
     final pendingTarget = current.pendingPolish?.snapshot.target;
     if (pendingTarget != null &&
-        pendingTarget.branchId == target.branchId &&
+        (pendingTarget.branchId == target.branchId ||
+            pendingTarget.branchId == resolvedBranchId) &&
         pendingTarget.messageId == target.messageId &&
         pendingTarget.blockId == target.blockId &&
         current.pendingPolish!.snapshot.contentDigest ==

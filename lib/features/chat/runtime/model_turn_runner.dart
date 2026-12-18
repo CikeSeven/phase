@@ -90,6 +90,7 @@ class ModelTurnRunnerFactory {
     required ContextTokenBreakdown breakdown,
     Set<String> secretHeaderNames,
     Iterable<String> extraSecrets,
+    Iterable<RedactedAttachmentText> redactedAttachments,
   })?
   onRequestDispatched;
   final void Function({
@@ -188,6 +189,7 @@ class ModelTurnRunner {
     required ContextTokenBreakdown breakdown,
     Set<String> secretHeaderNames,
     Iterable<String> extraSecrets,
+    Iterable<RedactedAttachmentText> redactedAttachments,
   })?
   _onRequestDispatched;
   final void Function({
@@ -1160,6 +1162,17 @@ class ModelTurnRunner {
               marginTokens: _currentInputMeasurement?.marginTokens ?? 1024,
             );
         final creds = _currentCredentials;
+        final redactedAttachments = <RedactedAttachmentText>[
+          for (final msg in request.messages)
+            for (final part in msg.parts)
+              if (part is ResolvedText &&
+                  part.attachmentName != null &&
+                  part.text.isNotEmpty)
+                RedactedAttachmentText(
+                  name: part.attachmentName!,
+                  content: part.text,
+                ),
+        ];
         final meta = onDispatched(
           requestId: reqId,
           conversationId: _run.conversationId,
@@ -1169,6 +1182,7 @@ class ModelTurnRunner {
           breakdown: breakdown,
           secretHeaderNames: creds?.customHeaders.keys.toSet() ?? const {},
           extraSecrets: creds?.redactionSecrets ?? const [],
+          redactedAttachments: redactedAttachments,
         );
         if (meta != null && !_currentIsTemporarySession) {
           unawaited(

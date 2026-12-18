@@ -131,16 +131,20 @@ class ToolCallRecord {
     if (toolName == 'shell' && isRemoteSshWorkspace) {
       return true;
     }
+    if (toolName == 'shizuku_display' || toolName == 'root_display') {
+      final action = (arguments['action'] as String? ?? '')
+          .trim()
+          .toLowerCase();
+      return action != 'capture';
+    }
     return const {
       'android_shell',
       'install_packages',
-      'tap',
-      'type_text',
-      'press_key',
-      'swipe',
+      'open_app',
+      'click_node',
+      'scroll',
+      'input_text',
       'perform_gestures',
-      'launch_app',
-      'open_url',
     }.contains(toolName);
   }
 

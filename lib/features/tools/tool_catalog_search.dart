@@ -72,6 +72,9 @@ abstract final class ToolCatalogSearchEngine {
   static const softPageCapBytes = 24 * 1024;
   static const hardSingleEntryCapBytes = 64 * 1024;
 
+  /// 目录工具单次 JSON 回执的硬上限（与 `toolResultText` 预览上限保持一致，确保完整分页与游标不被截断）。
+  static const maxResultPayloadBytes = 80 * 1024;
+
   static ToolCatalogSearchResult search({
     required List<ToolCatalogEntry> entries,
     String query = '',
@@ -83,6 +86,7 @@ abstract final class ToolCatalogSearchEngine {
     bool includeSchema = false,
     String? propertyPath,
     int? remainingContextBudgetBytes,
+    int wrapperOverheadBytes = 0,
     bool includeMcpAliases = true,
   }) {
     final normalizedLimit = limit.clamp(1, maxLimit);
@@ -141,12 +145,21 @@ abstract final class ToolCatalogSearchEngine {
       );
     }
 
-    final maxSingleAllowed = remainingContextBudgetBytes == null
+    final normalizedOverhead = math.max(0, wrapperOverheadBytes);
+    final payloadBudgetBytes = math.max(
+      0,
+      maxResultPayloadBytes - normalizedOverhead,
+    );
+    final effectiveRemainingBudget = remainingContextBudgetBytes == null
+        ? null
+        : math.max(0, remainingContextBudgetBytes - normalizedOverhead);
+    final budgetSingleCap = effectiveRemainingBudget == null
         ? hardSingleEntryCapBytes
-        : math.min(
-            hardSingleEntryCapBytes,
-            math.max(0, (remainingContextBudgetBytes * 0.25).floor()),
-          );
+        : math.max(0, (effectiveRemainingBudget * 0.25).floor());
+    final maxSingleAllowed = math.min(
+      hardSingleEntryCapBytes,
+      math.min(budgetSingleCap, payloadBudgetBytes),
+    );
 
     if (normalizedProperty.isNotEmpty) {
       return _searchScopedProperty(
@@ -155,32 +168,46 @@ abstract final class ToolCatalogSearchEngine {
         limit: normalizedLimit,
         propertyPath: normalizedProperty,
         maxSingleAllowed: maxSingleAllowed,
-        remainingContextBudgetBytes: remainingContextBudgetBytes,
+        remainingContextBudgetBytes: effectiveRemainingBudget,
+        payloadBudgetBytes: payloadBudgetBytes,
         includeMcpAliases: includeMcpAliases,
       );
     }
 
     if (!includeSchema) {
       final end = math.min(total, normalizedOffset + normalizedLimit);
-      final items = <Map<String, dynamic>>[
-        for (var i = normalizedOffset; i < end; i++)
-          _summaryItem(scored[i].entry, includeMcpAliases: includeMcpAliases),
-      ];
+      final items = <Map<String, dynamic>>[];
+      var usedBytes = 0;
+      var cursor = normalizedOffset;
+      while (cursor < end) {
+        final item = _summaryItem(
+          scored[cursor].entry,
+          includeMcpAliases: includeMcpAliases,
+        );
+        final itemBytes = _utf8Bytes(item) + (items.isEmpty ? 0 : 1);
+        if (items.isNotEmpty && usedBytes + itemBytes > payloadBudgetBytes) {
+          break;
+        }
+        items.add(item);
+        usedBytes += itemBytes;
+        cursor++;
+      }
       return ToolCatalogSearchResult(
         totalMatches: total,
         offset: normalizedOffset,
         items: items,
-        hasMore: end < total,
-        nextOffset: end < total ? end : null,
+        hasMore: cursor < total,
+        nextOffset: cursor < total ? cursor : null,
       );
     }
 
-    // includeSchema == true：受 24 KiB 软上限、64 KiB & 25% 剩余预算单条上限约束。
+    // includeSchema == true：受 24 KiB 软上限、64 KiB & 25% 剩余预算单条上限及整页回执硬上限约束。
     final pageItems = <Map<String, dynamic>>[];
     var usedBytes = 0;
     var cursor = normalizedOffset;
     var oversizedSingleEntry = false;
     final pageLimitEnd = math.min(total, normalizedOffset + normalizedLimit);
+    final effectiveSoftPageCap = math.min(softPageCapBytes, payloadBudgetBytes);
 
     while (cursor < pageLimitEnd) {
       final entry = scored[cursor].entry;
@@ -188,21 +215,26 @@ abstract final class ToolCatalogSearchEngine {
         entry,
         includeMcpAliases: includeMcpAliases,
       );
-      final entryBytes = _utf8Bytes(fullItem);
+      final entryBytes = _utf8Bytes(fullItem) + (pageItems.isEmpty ? 0 : 1);
 
-      if (pageItems.isNotEmpty && usedBytes + entryBytes > softPageCapBytes) {
+      if (pageItems.isNotEmpty &&
+          usedBytes + entryBytes > effectiveSoftPageCap) {
         // 本页已有至少 1 条且追加会越过 24 KiB 软上限 → 立即停页，游标严格前进。
         break;
       }
 
-      if (pageItems.isEmpty && entryBytes > softPageCapBytes) {
+      if (pageItems.isEmpty && entryBytes > effectiveSoftPageCap) {
         if (entryBytes <= maxSingleAllowed) {
-          // 单条本身在 24–64 KiB 且未超 25% 剩余预算：单条独占本页完整返回。
+          // 单条本身在 24–64 KiB 且未超 25% 剩余预算与整页回执上限：单条独占本页完整返回。
           fullItem['oversizedSingleEntry'] = true;
-          pageItems.add(fullItem);
-          oversizedSingleEntry = true;
-          cursor++;
-          break;
+          final markedBytes = _utf8Bytes(fullItem);
+          if (markedBytes <= maxSingleAllowed) {
+            pageItems.add(fullItem);
+            oversizedSingleEntry = true;
+            cursor++;
+            break;
+          }
+          fullItem.remove('oversizedSingleEntry');
         }
         // 单条极端超大（>64 KiB 或超出 25% 剩余预算）：返回结构化摘要 + 属性清单，支持 propertyPath 受控读取。
         final degraded = _oversizedDegradedItem(
@@ -211,8 +243,9 @@ abstract final class ToolCatalogSearchEngine {
           includeMcpAliases: includeMcpAliases,
         );
         final degradedBytes = _utf8Bytes(degraded);
-        if (remainingContextBudgetBytes != null &&
-            degradedBytes > remainingContextBudgetBytes) {
+        if ((effectiveRemainingBudget != null &&
+                degradedBytes > effectiveRemainingBudget) ||
+            degradedBytes > payloadBudgetBytes) {
           return ToolCatalogSearchResult(
             totalMatches: total,
             offset: normalizedOffset,
@@ -229,8 +262,9 @@ abstract final class ToolCatalogSearchEngine {
         break;
       }
 
-      if (remainingContextBudgetBytes != null &&
-          usedBytes + entryBytes > remainingContextBudgetBytes) {
+      if ((effectiveRemainingBudget != null &&
+              usedBytes + entryBytes > effectiveRemainingBudget) ||
+          usedBytes + entryBytes > payloadBudgetBytes) {
         if (pageItems.isNotEmpty) break;
         return ToolCatalogSearchResult(
           totalMatches: total,
@@ -265,6 +299,7 @@ abstract final class ToolCatalogSearchEngine {
     required String propertyPath,
     required int maxSingleAllowed,
     required int? remainingContextBudgetBytes,
+    required int payloadBudgetBytes,
     required bool includeMcpAliases,
   }) {
     final total = scored.length;
@@ -283,14 +318,22 @@ abstract final class ToolCatalogSearchEngine {
         final item = _summaryItem(entry, includeMcpAliases: includeMcpAliases)
           ..['schemaStatus'] = 'property_not_found'
           ..['propertyPath'] = propertyPath;
+        final itemBytes = _utf8Bytes(item) + (items.isEmpty ? 0 : 1);
+        if (items.isNotEmpty && usedBytes + itemBytes > payloadBudgetBytes) {
+          break;
+        }
         items.add(item);
+        usedBytes += itemBytes;
         cursor++;
         continue;
       }
       final subBytes = _utf8Bytes(resolved.schema);
-      final budgetCap = remainingContextBudgetBytes == null
-          ? hardSingleEntryCapBytes
-          : math.min(hardSingleEntryCapBytes, remainingContextBudgetBytes);
+      final budgetCap = math.min(
+        payloadBudgetBytes,
+        remainingContextBudgetBytes == null
+            ? hardSingleEntryCapBytes
+            : math.min(hardSingleEntryCapBytes, remainingContextBudgetBytes),
+      );
       if (subBytes > budgetCap ||
           (items.isEmpty &&
               subBytes > math.max(maxSingleAllowed, softPageCapBytes))) {
@@ -309,17 +352,23 @@ abstract final class ToolCatalogSearchEngine {
         ..['propertyPath'] = propertyPath
         ..['propertyRequired'] = resolved.required
         ..['propertySchema'] = resolved.schema;
-      final itemBytes = _utf8Bytes(item);
-      // 完整序列化条目（含包装）及累计结果同时受软分页上限与当前剩余上下文预算双重约束。
-      final effectivePageCap = remainingContextBudgetBytes == null
-          ? softPageCapBytes
-          : math.min(softPageCapBytes, remainingContextBudgetBytes);
-      final singleItemCap = remainingContextBudgetBytes == null
-          ? math.max(maxSingleAllowed, softPageCapBytes)
-          : math.min(
-              math.max(maxSingleAllowed, softPageCapBytes),
-              remainingContextBudgetBytes,
-            );
+      final itemBytes = _utf8Bytes(item) + (items.isEmpty ? 0 : 1);
+      // 完整序列化条目（含包装）及累计结果同时受软分页上限、剩余上下文预算与整页回执硬上限约束。
+      final effectivePageCap = math.min(
+        payloadBudgetBytes,
+        remainingContextBudgetBytes == null
+            ? softPageCapBytes
+            : math.min(softPageCapBytes, remainingContextBudgetBytes),
+      );
+      final singleItemCap = math.min(
+        payloadBudgetBytes,
+        remainingContextBudgetBytes == null
+            ? math.max(maxSingleAllowed, softPageCapBytes)
+            : math.min(
+                math.max(maxSingleAllowed, softPageCapBytes),
+                remainingContextBudgetBytes,
+              ),
+      );
       if (items.isEmpty && itemBytes > singleItemCap) {
         return ToolCatalogSearchResult(
           totalMatches: total,

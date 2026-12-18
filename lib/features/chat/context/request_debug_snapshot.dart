@@ -5,7 +5,15 @@ import '../../../data/models/token_usage.dart';
 import '../../../providers/request_plan.dart';
 import 'context_budget_governance.dart';
 
-/// 请求载荷脱敏器：仅移除凭据、鉴权头、URL 敏感参数与二进制 base64 正文，严格保留结构键序。
+/// 随请求发出的非图片文档附件原文标记（仅用于调试脱敏视图以占位符替换原文）。
+class RedactedAttachmentText {
+  const RedactedAttachmentText({required this.name, required this.content});
+
+  final String name;
+  final String content;
+}
+
+/// 请求载荷脱敏器：仅移除凭据、鉴权头、URL 敏感参数、文档附件原文与二进制 base64 正文，严格保留结构键序。
 abstract final class RequestRedactor {
   static const _sensitiveHeaderOrKeyTokens = [
     'authorization',
@@ -90,12 +98,18 @@ abstract final class RequestRedactor {
   static Map<String, dynamic> redactPayload(
     Map<String, dynamic> payload, {
     Iterable<String> extraSecrets = const [],
+    Iterable<RedactedAttachmentText> redactedAttachments = const [],
   }) {
     final normalizedSecrets = _normalizeSecrets(extraSecrets);
+    final normalizedAttachments = [
+      for (final item in redactedAttachments)
+        if (item.content.isNotEmpty) item,
+    ]..sort((a, b) => b.content.length.compareTo(a.content.length));
     final result = _redactValue(
       payload,
       parentKey: null,
       normalizedSecrets: normalizedSecrets,
+      redactedAttachments: normalizedAttachments,
     );
     return result is Map<String, dynamic> ? result : const {};
   }
@@ -104,6 +118,7 @@ abstract final class RequestRedactor {
     Object? value, {
     required String? parentKey,
     required List<String> normalizedSecrets,
+    required List<RedactedAttachmentText> redactedAttachments,
   }) {
     if (value == null || value is num || value is bool) return value;
     if (value is String) {
@@ -116,7 +131,16 @@ abstract final class RequestRedactor {
       if (_looksLikeLargeBase64(value)) {
         return '[REDACTED_BINARY:${value.length}B]';
       }
-      return _redactStringNormalized(value, normalizedSecrets);
+      var text = value;
+      if (redactedAttachments.isNotEmpty &&
+          (parentKey == 'text' || parentKey == 'content')) {
+        text = _redactAttachmentTexts(
+          text,
+          redactedAttachments,
+          normalizedSecrets,
+        );
+      }
+      return _redactStringNormalized(text, normalizedSecrets);
     }
     if (value is List) {
       return [
@@ -125,6 +149,7 @@ abstract final class RequestRedactor {
             item,
             parentKey: parentKey,
             normalizedSecrets: normalizedSecrets,
+            redactedAttachments: redactedAttachments,
           ),
       ];
     }
@@ -143,12 +168,31 @@ abstract final class RequestRedactor {
             entry.value,
             parentKey: key,
             normalizedSecrets: normalizedSecrets,
+            redactedAttachments: redactedAttachments,
           );
         }
       }
       return out;
     }
     return _redactStringNormalized(value.toString(), normalizedSecrets);
+  }
+
+  static String _redactAttachmentTexts(
+    String input,
+    List<RedactedAttachmentText> attachments,
+    List<String> normalizedSecrets,
+  ) {
+    var out = input;
+    for (final item in attachments) {
+      if (!out.contains(item.content)) continue;
+      final safeName = _redactStringNormalized(item.name, normalizedSecrets);
+      final bytes = utf8.encode(item.content).length;
+      final placeholder = '[REDACTED_ATTACHMENT_TEXT:$safeName:${bytes}B]';
+      out = out == item.content
+          ? placeholder
+          : out.replaceAll(item.content, placeholder);
+    }
+    return out;
   }
 
   static String redactString(
@@ -186,6 +230,7 @@ abstract final class RequestRedactor {
           decoded,
           parentKey: null,
           normalizedSecrets: normalizedSecrets,
+          redactedAttachments: const [],
         );
         return jsonEncode(redacted);
       } on FormatException {

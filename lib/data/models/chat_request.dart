@@ -45,11 +45,14 @@ sealed class ResolvedPart {
 }
 
 class ResolvedText extends ResolvedPart {
-  const ResolvedText(this.text, {this.providerData});
+  const ResolvedText(this.text, {this.providerData, this.attachmentName});
 
   final Map<String, dynamic>? providerData;
 
   final String text;
+
+  /// 若本段正文来自非图片文档附件的抽取原文，记录附件名（仅用于脱敏调试视图替换原文，不影响发包）。
+  final String? attachmentName;
 }
 
 /// 公开思考文本；仅在所选协议要求把思考带回上下文时使用。

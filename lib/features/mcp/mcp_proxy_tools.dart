@@ -128,6 +128,22 @@ class McpSearchTool extends Tool {
           ),
     ];
 
+    final wrapperOverheadBytes =
+        utf8
+            .encode(
+              jsonEncode({
+                'servers': serverSummaries,
+                'totalMatches': catalogEntries.length,
+                'offset': offset,
+                'hasMore': true,
+                'nextOffset': catalogEntries.length,
+                'oversizedSingleEntry': true,
+                'tools': const [],
+              }),
+            )
+            .length +
+        128;
+
     final result = ToolCatalogSearchEngine.search(
       entries: catalogEntries,
       query: query,
@@ -138,6 +154,7 @@ class McpSearchTool extends Tool {
       includeSchema: includeSchema,
       propertyPath: propertyPath,
       remainingContextBudgetBytes: context.remainingContextBudgetBytes,
+      wrapperOverheadBytes: wrapperOverheadBytes,
       includeMcpAliases: true,
     );
 
@@ -274,7 +291,7 @@ class McpCallTool extends Tool {
     if (required is List) {
       for (final key in required) {
         if (key is! String) continue;
-        if (!targetArgs.containsKey(key) || targetArgs[key] == null) {
+        if (!targetArgs.containsKey(key)) {
           return '缺少目标 MCP 工具必填参数「$key」';
         }
       }
@@ -285,25 +302,50 @@ class McpCallTool extends Tool {
         final prop = properties[entry.key];
         if (prop is! Map) continue;
         final expected = prop['type'];
-        if (expected is! String) continue;
+        final nullable = prop['nullable'] == true;
         final value = entry.value;
-        if (value == null) continue;
-        final matches = switch (expected) {
-          'string' => value is String,
-          'integer' => value is int,
-          'number' => value is num,
-          'boolean' => value is bool,
-          'object' => value is Map,
-          'array' => value is List,
-          _ => true,
-        };
-        if (!matches) {
-          return '目标 MCP 工具参数「${entry.key}」类型应为 $expected';
+        if (expected is String) {
+          if (value == null) {
+            if (expected != 'null' && !nullable) {
+              return '目标 MCP 工具参数「${entry.key}」类型应为 $expected';
+            }
+            continue;
+          }
+          if (!_matchesJsonSchemaType(expected, value)) {
+            return '目标 MCP 工具参数「${entry.key}」类型应为 $expected';
+          }
+        } else if (expected is List) {
+          final allowedTypes = [
+            for (final item in expected)
+              if (item is String) item,
+          ];
+          if (allowedTypes.isEmpty) continue;
+          if (value == null) {
+            if (!allowedTypes.contains('null') && !nullable) {
+              return '目标 MCP 工具参数「${entry.key}」类型应为 ${allowedTypes.join(' / ')}';
+            }
+            continue;
+          }
+          if (!allowedTypes.any((t) => _matchesJsonSchemaType(t, value))) {
+            return '目标 MCP 工具参数「${entry.key}」类型应为 ${allowedTypes.join(' / ')}';
+          }
         }
       }
     }
     return null;
   }
+
+  static bool _matchesJsonSchemaType(String expected, Object? value) =>
+      switch (expected) {
+        'null' => value == null,
+        'string' => value is String,
+        'integer' => value is int,
+        'number' => value is num,
+        'boolean' => value is bool,
+        'object' => value is Map,
+        'array' => value is List,
+        _ => true,
+      };
 
   @override
   Future<ToolOutcome> execute(

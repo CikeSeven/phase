@@ -106,7 +106,7 @@ class WritingBlockRailRow extends StatelessWidget {
     };
 
     return QiaoyueThreadRow(
-      key: ValueKey('writing-rail-${messageId}_${part.blockId}'),
+      key: ValueKey('writing-rail-${branchId}_${messageId}_${part.blockId}'),
       topLine: topLine,
       bottomLine: bottomLine,
       knot: knot,
@@ -117,7 +117,9 @@ class WritingBlockRailRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: WritingBlockCard(
-          key: ValueKey('writing-card-${messageId}_${part.blockId}'),
+          key: ValueKey(
+            'writing-card-${branchId}_${messageId}_${part.blockId}',
+          ),
           part: part,
           conversationId: scope?.conversationId ?? conversationId,
           messageId: messageId,

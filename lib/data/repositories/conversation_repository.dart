@@ -1304,7 +1304,7 @@ class ConversationRepository {
     final decoded = FrozenWritingDraftSnapshot.fromJson(
       Map<String, dynamic>.from(rawSnapshot),
     );
-    if (decoded == null) return part;
+    if (decoded.target.messageId.isEmpty) return part;
     final mappedMessageId = messageIdMap[decoded.target.messageId];
     final nextMeta = Map<String, dynamic>.of(part.meta!);
     if (mappedMessageId == null) {

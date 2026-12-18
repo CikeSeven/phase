@@ -281,6 +281,7 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
           required breakdown,
           secretHeaderNames = const {},
           extraSecrets = const [],
+          redactedAttachments = const [],
         }) => ref
             .read(requestDebugStoreProvider.notifier)
             .recordDispatched(
@@ -292,6 +293,7 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
               breakdown: breakdown,
               secretHeaderNames: secretHeaderNames,
               extraSecrets: extraSecrets,
+              redactedAttachments: redactedAttachments,
             ),
     onRequestUsageRecorded:
         ({required conversationId, required requestId, required usage}) => ref

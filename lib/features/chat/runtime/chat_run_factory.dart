@@ -73,6 +73,7 @@ class ChatRunFactory {
     String? projectId,
     bool isTemporarySession = false,
     SessionContextPolicy? sessionContextPolicy,
+    bool allowTaskRecovery = true,
   }) async {
     final config = selection.profile.models
         .where((m) => m.id == selection.model)
@@ -124,6 +125,7 @@ class ChatRunFactory {
       effectivePolicy: effectivePolicy,
       generativeUiEnabled: generativeUiEnabled,
       contextWindow: limits.contextWindow,
+      allowTaskRecovery: allowTaskRecovery,
     );
     return ChatRunPreview(
       RunConfiguration(
@@ -274,6 +276,7 @@ class ChatRunFactory {
       projectId: thread.conversation.projectId,
       isTemporarySession: thread.conversation.isTemporary,
       sessionContextPolicy: thread.conversation.sessionContextPolicy,
+      allowTaskRecovery: false,
     );
   }
 }
