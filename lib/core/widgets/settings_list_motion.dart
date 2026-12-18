@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../theme/app_motion.dart';
@@ -33,7 +34,12 @@ class SettingsListItem extends StatefulWidget {
 }
 
 class _SettingsListItemState extends State<SettingsListItem> {
+  final ProxyAnimation _progress = ProxyAnimation();
+  late final Animation<Offset> _position = _progress.drive(
+    Tween(begin: const Offset(.12, 0), end: Offset.zero),
+  );
   CurvedAnimation? _phase;
+  ValueListenable<bool>? _gesture;
 
   @override
   void didChangeDependencies() {
@@ -43,12 +49,20 @@ class _SettingsListItemState extends State<SettingsListItem> {
         route is PageRoute && !route.isFirst && !AppMotion.reduce(context)
         ? route.animation
         : null;
-    if (parent == _phase?.parent) return;
+    final gesture = parent == null
+        ? null
+        : route?.navigator?.userGestureInProgressNotifier;
+    if (parent == _phase?.parent && identical(gesture, _gesture)) return;
+    _gesture?.removeListener(_syncProgressParent);
+    _gesture = gesture;
+    _gesture?.addListener(_syncProgressParent);
+    _progress.parent = null;
     _phase?.dispose();
     _phase = parent == null
         ? null
         : CurvedAnimation(parent: parent, curve: Curves.linear);
     _updateInterval();
+    _syncProgressParent();
   }
 
   @override
@@ -71,24 +85,34 @@ class _SettingsListItemState extends State<SettingsListItem> {
     );
   }
 
+  void _syncProgressParent() {
+    final phase = _phase;
+    if (phase == null) {
+      _progress.parent = null;
+      return;
+    }
+    // 预测性返回手势会把 route.animation 拖向 0；拖动、取消和滑出期间锁定满进度，
+    // 避免设置页列表项随手势进度淡出变空白，同时省去过渡期间子项重绘。
+    final freeze =
+        (_gesture?.value ?? false) ||
+        (_progress.parent == kAlwaysCompleteAnimation && phase.isDismissed);
+    _progress.parent = freeze ? kAlwaysCompleteAnimation : phase;
+  }
+
   @override
   void dispose() {
+    _gesture?.removeListener(_syncProgressParent);
+    _progress.parent = null;
     _phase?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final progress = _phase;
-    if (progress == null) return widget.child;
+    if (_phase == null) return widget.child;
     return FadeTransition(
-      opacity: progress,
-      child: SlideTransition(
-        position: progress.drive(
-          Tween(begin: const Offset(.12, 0), end: Offset.zero),
-        ),
-        child: widget.child,
-      ),
+      opacity: _progress,
+      child: SlideTransition(position: _position, child: widget.child),
     );
   }
 }

@@ -13,6 +13,7 @@ import 'package:phase/core/widgets/app_dialog_reveal.dart';
 import 'package:phase/core/widgets/app_option_sheet.dart';
 import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/core/widgets/qiaoyue_primitives.dart';
+import 'package:phase/core/widgets/settings_list_motion.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/conversation.dart';
@@ -420,14 +421,30 @@ void main() {
     expect(draggedRect.width, lessThan(screenSize.width * 0.95));
     expect(draggedRect.center.dx, greaterThan(screenSize.width / 2 + 4));
     expect(draggedRect.center.dy, closeTo(screenSize.height / 2, 0.5));
+    _expectSettingsItemsVisible(tester, find.byType(SettingsPage));
 
-    // 取消手势平滑复原。
+    // 即使拖至满进度 (1.0)，列表项仍全程保持满不透明度与零偏移，不会变空白。
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 1.0,
+      swipeEdge: 0,
+      touchY: 540,
+    );
+    await tester.pump();
+    _expectSettingsItemsVisible(tester, find.byType(SettingsPage));
+
+    // 取消手势平滑复原，复原过程与结束后列表项持续保持完全可见。
     await _backEvent(tester, 'cancelBackGesture');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    _expectSettingsItemsVisible(tester, find.byType(SettingsPage));
     await tester.pumpAndSettle();
     expect(route.popGestureInProgress, isFalse);
     expect(tester.getRect(find.byType(SettingsPage)), Offset.zero & screenSize);
+    _expectSettingsItemsVisible(tester, find.byType(SettingsPage));
 
-    // 再次拖动并提交：从当前缩略位置丝滑向右滑出。
+    // 再次拖动并提交：从当前缩略位置丝滑向右滑出，滑出过程列表项不淡出变空白。
     expect(
       await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
       isTrue,
@@ -440,12 +457,16 @@ void main() {
     );
     await tester.pump();
     final beforeCommit = tester.getRect(find.byType(SettingsPage));
+    _expectSettingsItemsVisible(tester, find.byType(SettingsPage));
 
     await _backEvent(tester, 'commitBackGesture');
     await tester.pump();
     await tester.pump(AppMotion.pageClose ~/ 5);
     final midCommit = tester.getRect(find.byType(SettingsPage));
     expect(midCommit.left, greaterThan(beforeCommit.left + 80));
+    _expectSettingsItemsVisible(tester, find.byType(SettingsPage));
+    await tester.pump(AppMotion.pageClose ~/ 3);
+    _expectSettingsItemsVisible(tester, find.byType(SettingsPage));
 
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsNothing);
@@ -476,6 +497,40 @@ void main() {
     router.pop();
     await tester.pump();
     expect(tester.getRect(appearance), midEnter);
+    await tester.pumpAndSettle();
+
+    // 设置子页预测返回满进度拖动时，列表项同样保持完全可见；常规返回仍照常执行退场淡出。
+    router.push('/settings/appearance');
+    await tester.pumpAndSettle();
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 1.0,
+      swipeEdge: 0,
+    );
+    await tester.pump();
+    _expectSettingsItemsVisible(tester, appearance);
+    await _backEvent(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    router.pop();
+    await tester.pump();
+    await tester.pump(AppMotion.pageClose ~/ 2);
+    final exitItems = find.descendant(
+      of: appearance,
+      matching: find.byType(SettingsListItem),
+    );
+    expect(exitItems, findsWidgets);
+    final firstFade = tester.widget<FadeTransition>(
+      find.descendant(
+        of: exitItems.first,
+        matching: find.byType(FadeTransition),
+      ),
+    );
+    expect(firstFade.opacity.value, lessThan(1.0));
     await tester.pumpAndSettle();
 
     // 进入助手页：右缘拖动缩略并向左侧偏移，底页保持全尺寸静止，提交向右滑出。
@@ -988,6 +1043,29 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+}
+
+void _expectSettingsItemsVisible(WidgetTester tester, Finder pageFinder) {
+  final items = find.descendant(
+    of: pageFinder,
+    matching: find.byType(SettingsListItem),
+  );
+  expect(items, findsWidgets);
+  for (final item in items.evaluate()) {
+    final itemFinder = find.byElementPredicate((e) => identical(e, item));
+    final fade = tester.widget<FadeTransition>(
+      find
+          .descendant(of: itemFinder, matching: find.byType(FadeTransition))
+          .first,
+    );
+    final slide = tester.widget<SlideTransition>(
+      find
+          .descendant(of: itemFinder, matching: find.byType(SlideTransition))
+          .first,
+    );
+    expect(fade.opacity.value, 1.0);
+    expect(slide.position.value, Offset.zero);
+  }
 }
 
 Future<GoRouter> _pumpPhaseApp(
