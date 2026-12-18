@@ -9,6 +9,7 @@ import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_scaffold.dart';
 import 'package:phase/core/widgets/icons/icons.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
+import 'package:phase/data/datasources/local/attachment_storage.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/assistant.dart';
@@ -112,6 +113,9 @@ void main() {
         workspaceRepositoryProvider.overrideWith(
           (ref) =>
               WorkspaceRepository(db, Directory(p.join(temp.path, 'linux'))),
+        ),
+        attachmentStorageProvider.overrideWith(
+          (ref) => AttachmentStorage(Directory(p.join(temp.path, 'files'))),
         ),
         secureKeyStorageProvider.overrideWith(
           (ref) => SecureKeyStorage(FakeSecureStorage()),
