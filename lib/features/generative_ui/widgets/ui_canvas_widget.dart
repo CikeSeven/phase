@@ -9,6 +9,7 @@ import '../engine/ui_expression_engine.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
 import 'ui_color_resolver.dart';
+import 'ui_node_renderer.dart';
 
 /// 生成式 UI 通用矢量 `<Canvas>` 绘制器（严格对齐设计稿规范 03 与场景 ⑦）。
 ///
@@ -29,6 +30,10 @@ class UiCanvasWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildCanvas(context));
+  }
+
+  Widget _buildCanvas(BuildContext context) {
     final qy = context.qy;
     var viewW = controller.evalNum(node.attr('width'), extra: extraScope);
     var viewH = controller.evalNum(node.attr('height'), extra: extraScope);
@@ -75,7 +80,7 @@ class UiCanvasWidget extends StatelessWidget {
     }
 
     if (errorMsg != null) {
-      return _CanvasErrorBox(message: errorMsg);
+      return UiSubtreeErrorBox(message: UiSubtreeErrorBox.sanitize(errorMsg));
     }
 
     return Semantics(
@@ -530,36 +535,6 @@ class UiCanvasWidget extends StatelessWidget {
       lastCmd = cmd.toUpperCase();
     }
     return path;
-  }
-}
-
-class _CanvasErrorBox extends StatelessWidget {
-  const _CanvasErrorBox({required this.message});
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final qy = context.qy;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: qy.errBg,
-        borderRadius: AppRadius.innerAll,
-        border: Border.all(color: qy.errBorder),
-      ),
-      child: Row(
-        children: [
-          QiaoyueIcon(QiaoyueIcons.warning, size: 15, color: qy.err),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.err),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 

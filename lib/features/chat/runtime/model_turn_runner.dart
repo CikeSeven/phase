@@ -33,7 +33,7 @@ import '../../../providers/tool_result_images.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/task_activity.dart';
-import '../../generative_ui/engine/ui_parser.dart';
+import '../../writing_block/writing_block_parser.dart';
 import '../../tools/agent_loop.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_presentation.dart';
@@ -494,6 +494,7 @@ class ModelTurnRunner {
             ToolResultPart() ||
             IncompleteToolCallPart() ||
             GeneratedUiPart() ||
+            WritingBlockPart() ||
             UiEventPart() => true,
             ProviderPart() || RuntimeContextPart() => false,
           },
@@ -1518,11 +1519,15 @@ class ModelTurnRunner {
     required bool isStreaming,
     GeneratedUiStatus? incompleteStatus,
   }) {
-    if (!_run.configuration.generativeUiEnabled) return parts;
     final hasCandidate = parts.any(
       (p) => p is TextPart && p.text.contains('<'),
     );
     if (!hasCandidate) return parts;
+    final draftIncompleteStatus = switch (incompleteStatus) {
+      GeneratedUiStatus.cancelled => WritingBlockStatus.cancelled,
+      GeneratedUiStatus.incomplete => WritingBlockStatus.incomplete,
+      _ => null,
+    };
     final expanded = <MessagePart>[];
     for (var i = 0; i < parts.length; i++) {
       final part = parts[i];
@@ -1530,11 +1535,14 @@ class ModelTurnRunner {
         expanded.add(part);
         continue;
       }
-      final split = UiParser.splitContentParts(
+      final split = WritingBlockParser.splitAssistantParts(
         part.text,
         basePartId: '${messageId}_${part.partId ?? i}',
+        generativeUiEnabled: _run.configuration.generativeUiEnabled,
+        writingBlockEnabled: _run.configuration.writingBlockEnabled,
         isStreaming: isStreaming,
-        incompleteStatus: incompleteStatus,
+        uiIncompleteStatus: incompleteStatus,
+        draftIncompleteStatus: draftIncompleteStatus,
       );
       if (split.length == 1 && split.first is TextPart) {
         final only = split.first as TextPart;

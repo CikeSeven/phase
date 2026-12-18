@@ -532,6 +532,100 @@ class UiEventPart extends MessagePart {
   );
 }
 
+/// 可编辑文案块（`<phase-draft>`）的流式解析与渲染状态。
+enum WritingBlockStatus { streaming, ready, incomplete, cancelled, invalid }
+
+/// 助手生成的原生可编辑文案块（如 Issue、邮件、文章、回复、文档草稿）。
+class WritingBlockPart extends MessagePart {
+  const WritingBlockPart({
+    required this.draftId,
+    required this.blockId,
+    required this.content,
+    this.rawSource = '',
+    this.title = '',
+    this.kind = 'doc',
+    this.revision = 1,
+    this.baseRevision,
+    this.status = WritingBlockStatus.ready,
+    this.partId,
+  });
+
+  /// 同篇文案跨轮润色演进的逻辑标识（来自 `<phase-draft id="...">`）。
+  final String draftId;
+
+  /// 单条消息内唯一的块标识（结合 `messageId` 与 `branchId` 组成持久化主键）。
+  final String blockId;
+  final String title;
+
+  /// 文案类型：`issue` | `email` | `article` | `reply` | `doc`。
+  final String kind;
+  final int revision;
+  final int? baseRevision;
+
+  /// 纯净 Markdown 成稿正文（不含 `<phase-draft>` 协议标签）。
+  final String content;
+  final String rawSource;
+  final WritingBlockStatus status;
+  final String? partId;
+
+  @override
+  String get type => 'writingBlock';
+
+  WritingBlockPart copyWith({
+    String? title,
+    String? kind,
+    int? revision,
+    int? baseRevision,
+    String? content,
+    String? rawSource,
+    WritingBlockStatus? status,
+  }) => WritingBlockPart(
+    draftId: draftId,
+    blockId: blockId,
+    title: title ?? this.title,
+    kind: kind ?? this.kind,
+    revision: revision ?? this.revision,
+    baseRevision: baseRevision ?? this.baseRevision,
+    content: content ?? this.content,
+    rawSource: rawSource ?? this.rawSource,
+    status: status ?? this.status,
+    partId: partId,
+  );
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    if (partId != null) 'partId': partId,
+    'draftId': draftId,
+    'blockId': blockId,
+    if (title.isNotEmpty) 'title': title,
+    'kind': kind,
+    'revision': revision,
+    if (baseRevision != null) 'baseRevision': baseRevision,
+    'content': content,
+    'rawSource': rawSource,
+    'status': status.name,
+  };
+
+  factory WritingBlockPart.fromJson(Map<String, dynamic> json) =>
+      WritingBlockPart(
+        partId: json['partId'] as String?,
+        draftId: json['draftId'] as String? ?? 'draft',
+        blockId:
+            json['blockId'] as String? ?? (json['partId'] as String? ?? ''),
+        title: json['title'] as String? ?? '',
+        kind: json['kind'] as String? ?? 'doc',
+        revision: (json['revision'] as num?)?.toInt() ?? 1,
+        baseRevision: (json['baseRevision'] as num?)?.toInt(),
+        content: json['content'] as String? ?? '',
+        rawSource: json['rawSource'] as String? ?? '',
+        status: WritingBlockStatus.values.firstWhere(
+          (s) => s.name == json['status'],
+          orElse: () => WritingBlockStatus.ready,
+        ),
+      );
+}
+
 /// 解码消息的 parts_json 列。
 ///
 /// 未定义的 Part 类型是明确的协议/数据错误，不静默丢弃（避免正文悄悄缺失）。
@@ -557,6 +651,7 @@ MessagePart _partFromJson(Map<String, dynamic> json) {
     'toolResult' => ToolResultPart.fromJson(json),
     'incompleteToolCall' => IncompleteToolCallPart.fromJson(json),
     'generatedUi' => GeneratedUiPart.fromJson(json),
+    'writingBlock' => WritingBlockPart.fromJson(json),
     'uiEvent' => UiEventPart.fromJson(json),
     'provider' => ProviderPart.fromJson(json),
     final unknown => throw FormatException('未定义的内容块类型：$unknown'),

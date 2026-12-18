@@ -103,7 +103,7 @@ class ChatMessage {
       ReasoningPart() => part.publicText.isNotEmpty,
       ImagePart() || DocumentPart() => true,
       ToolCallPart() || ToolResultPart() || IncompleteToolCallPart() => true,
-      GeneratedUiPart() => true,
+      GeneratedUiPart() || WritingBlockPart() => true,
       UiEventPart() => part.kind != UiEventKind.stateSnapshot,
       ProviderPart() || RuntimeContextPart() => false,
     },

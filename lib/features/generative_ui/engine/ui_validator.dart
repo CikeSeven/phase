@@ -115,7 +115,7 @@ class UiValidator {
           code: 'unknown_component',
         ),
       );
-      return node.copyWith(nodeError: '不支持的组件：${node.type}');
+      return node.copyWith(nodeError: '不支持的组件');
     }
 
     // 规范 02：Card 内最多再套一层子卡片，Inline/Panel 不套卡
@@ -233,7 +233,7 @@ class UiValidator {
               code: 'invalid_expr',
             ),
           );
-          nodeError ??= '表达式无法解析：$err';
+          nodeError ??= '部分内容暂未能渲染';
         }
       } else if (attrVal is UiTemplateValue) {
         for (final part in attrVal.parts) {
@@ -248,7 +248,7 @@ class UiValidator {
                   code: 'invalid_expr',
                 ),
               );
-              nodeError ??= '表达式无法解析：$err';
+              nodeError ??= '部分内容暂未能渲染';
             }
           }
         }

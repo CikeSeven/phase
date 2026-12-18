@@ -38,6 +38,7 @@ import 'turn_bead_flight.dart';
 import 'turn_choreography.dart';
 import 'turn_choreography_providers.dart';
 import '../generative_ui/widgets/generative_ui_chat_scope.dart';
+import '../writing_block/writing_block_chat_scope.dart';
 import 'turn_choreography_scope.dart';
 import 'turn_section_widgets.dart';
 import 'turn_stage_state.dart';
@@ -121,6 +122,12 @@ class MessageGeneratedUiSegment extends MessageContentSegment {
   const MessageGeneratedUiSegment(this.part);
 
   final GeneratedUiPart part;
+}
+
+class MessageWritingBlockSegment extends MessageContentSegment {
+  const MessageWritingBlockSegment(this.part);
+
+  final WritingBlockPart part;
 }
 
 /// 一组连续的活动卡片（思考与工具调用）描述，供纯问答或超长消息虚拟化切片共用。
@@ -234,6 +241,9 @@ List<MessageContentSegment> splitMessageContentSegments(ChatMessage message) {
       case GeneratedUiPart():
         flush();
         segments.add(MessageGeneratedUiSegment(part));
+      case WritingBlockPart():
+        flush();
+        segments.add(MessageWritingBlockSegment(part));
       default:
         break;
     }
@@ -300,6 +310,9 @@ List<Object> groupMessageRenderBlocks({
         flushGroup();
         blocks.add(segment);
       case MessageGeneratedUiSegment():
+        flushGroup();
+        blocks.add(segment);
+      case MessageWritingBlockSegment():
         flushGroup();
         blocks.add(segment);
       case MessageThinkingSegment(:final reasoning, :final parts):
@@ -2750,12 +2763,17 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
   }) {
     final segments = splitMessageContentSegments(message);
     final lastNonFinalIdx = segments.lastIndexWhere(
-      (s) => s is! MessageTextSegment && s is! MessageGeneratedUiSegment,
+      (s) =>
+          s is! MessageTextSegment &&
+          s is! MessageGeneratedUiSegment &&
+          s is! MessageWritingBlockSegment,
     );
     final trailing = lastNonFinalIdx < 0
         ? segments
         : segments.sublist(lastNonFinalIdx + 1);
-    final hasUiInTrailing = trailing.any((s) => s is MessageGeneratedUiSegment);
+    final hasRichBlocksInTrailing = trailing.any(
+      (s) => s is MessageGeneratedUiSegment || s is MessageWritingBlockSegment,
+    );
 
     final tailBottomLine =
         (hasBelowFinalAnswer ||
@@ -2768,7 +2786,7 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
               : choreography.finalAnswerBottomLine)
         : QiaoyueLineTone.none;
 
-    if (!hasUiInTrailing) {
+    if (!hasRichBlocksInTrailing) {
       if (!choreography.hasFinalAnswer) return const [];
       return [
         KeyedSubtree(
@@ -2812,6 +2830,15 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       Widget row;
       if (seg is MessageGeneratedUiSegment) {
         row = GenerativeUiRailRow(
+          part: seg.part,
+          conversationId: message.conversationId,
+          messageId: message.id,
+          topLine: topLine,
+          bottomLine: bottomLine,
+          animateEntrance: activeTurn,
+        );
+      } else if (seg is MessageWritingBlockSegment) {
+        row = WritingBlockRailRow(
           part: seg.part,
           conversationId: message.conversationId,
           messageId: message.id,
@@ -2920,6 +2947,22 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
       }
       if (block case final MessageGeneratedUiSegment segment) {
         return GenerativeUiRailRow(
+          part: segment.part,
+          conversationId: message.conversationId,
+          messageId: message.id,
+          topLine: QiaoyueLineTone.thread,
+          bottomLine: _lineAfterBlock(
+            index: i,
+            total: blocks.length,
+            isError: isError,
+            streaming: showStreamingTail,
+            showEndActions: showEndActions,
+          ),
+          animateEntrance: activeTurn,
+        );
+      }
+      if (block case final MessageWritingBlockSegment segment) {
+        return WritingBlockRailRow(
           part: segment.part,
           conversationId: message.conversationId,
           messageId: message.id,

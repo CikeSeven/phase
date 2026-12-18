@@ -27,6 +27,7 @@ import '../../tools/tool_executor.dart';
 import '../../tools/tool_permission_policy.dart';
 import '../../tools/tool_presentation.dart';
 import '../../tools/tool_result_projection.dart';
+import '../../writing_block/writing_block_session.dart';
 import '../chat_message_queue.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
@@ -589,6 +590,10 @@ class ChatRunDriver implements AgentLoopHost {
             else
               DocumentPart(attachmentId: attachment.id),
           if (trimmed.isNotEmpty) TextPart(text: trimmed),
+          if (steer.frozenDraftSnapshot != null)
+            WritingBlockSessionController.buildSnapshotEventPart(
+              steer.frozenDraftSnapshot!,
+            ),
         ],
         createdAt: DateTime.now(),
       );

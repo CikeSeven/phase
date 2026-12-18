@@ -20,7 +20,9 @@ import '../../data/models/model_selection.dart' as model;
 import '../../data/models/permission_mode.dart';
 import '../../data/models/personalization.dart';
 import '../../data/models/conversation.dart';
+import '../../data/models/conversation_branch.dart';
 import '../../data/models/conversation_mode.dart';
+import '../../data/models/writing_block.dart';
 import '../../data/models/command_task.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../../data/models/storage_mount.dart';
@@ -40,6 +42,7 @@ import '../settings/default_permission_mode_controller.dart';
 import '../tools/run_recovery_controller.dart';
 import '../tools/tool.dart';
 import '../tasks/command_task_controller.dart';
+import '../writing_block/writing_block_session.dart';
 import 'active_conversation.dart';
 import 'chat_jump_target.dart';
 import 'chat_message_queue.dart';
@@ -1541,9 +1544,36 @@ class ChatController extends _$ChatController {
         panelCancellation: panelCancellation,
         onPanelAccepted: onPanelAccepted,
       );
+      await _reconcilePendingWritingDraft(repository, run.conversationId);
       _scheduleConversationTitle(run: run, selection: selection, runs: runs);
     } finally {
       if (identical(_drivers[operation], driver)) _drivers.remove(operation);
+    }
+  }
+
+  Future<void> _reconcilePendingWritingDraft(
+    ConversationRepository repository,
+    String conversationId,
+  ) async {
+    if (!ref.mounted) return;
+    final session = ref.read(writingBlockSessionControllerProvider.notifier);
+    if (session.forConversation(conversationId).pendingPolish == null) return;
+    final thread = await repository.getThread(conversationId);
+    if (thread == null || thread.branch.isEmpty) return;
+    for (var i = thread.branch.length - 1; i >= 0; i--) {
+      final msg = thread.branch[i];
+      if (msg.role != ChatRole.assistant) continue;
+      for (final part in msg.parts) {
+        if (part is WritingBlockPart &&
+            part.status == WritingBlockStatus.ready) {
+          await session.reconcileIncomingDraft(
+            conversationId: conversationId,
+            incomingPart: part,
+          );
+          return;
+        }
+      }
+      break;
     }
   }
 
@@ -1688,8 +1718,10 @@ class ChatController extends _$ChatController {
   /// 将消息加入指定会话的待发送队列；若此时会话刚好空闲且未暂停，立即出队发送。
   QueuedChatMessage? enqueueMessage({
     required String conversationId,
+    String branchId = kRootBranchId,
     required String text,
     List<Attachment> attachments = const [],
+    FrozenWritingDraftSnapshot? frozenDraftSnapshot,
   }) {
     if (text.trim().isEmpty && attachments.isEmpty) return null;
     if (_deletingConversations.contains(conversationId)) {
@@ -1698,9 +1730,11 @@ class ChatController extends _$ChatController {
     final item = QueuedChatMessage(
       id: generateId(),
       conversationId: conversationId,
+      branchId: branchId,
       text: text,
       attachments: attachments,
       createdAt: DateTime.now(),
+      frozenDraftSnapshot: frozenDraftSnapshot,
     );
     _messageQueues.enqueue(item);
     _syncMessageQueue(conversationId);
@@ -1713,8 +1747,10 @@ class ChatController extends _$ChatController {
   /// 生成中立即引导发送：运行中软打断流/跳过后续工具并注入；若此时刚好空闲则直接发送。
   Future<void> steerMessage({
     required String conversationId,
+    String branchId = kRootBranchId,
     required String text,
     List<Attachment> attachments = const [],
+    FrozenWritingDraftSnapshot? frozenDraftSnapshot,
   }) async {
     if (text.trim().isEmpty && attachments.isEmpty) return;
     if (_deletingConversations.contains(conversationId)) {
@@ -1724,10 +1760,12 @@ class ChatController extends _$ChatController {
       final item = QueuedChatMessage(
         id: generateId(),
         conversationId: conversationId,
+        branchId: branchId,
         text: text,
         attachments: attachments,
         createdAt: DateTime.now(),
         kind: QueuedMessageKind.steering,
+        frozenDraftSnapshot: frozenDraftSnapshot,
       );
       _messageQueues.enqueueSteer(item);
       _syncMessageQueue(conversationId);
@@ -1740,6 +1778,13 @@ class ChatController extends _$ChatController {
       conversationId: conversationId,
       text: text,
       attachments: attachments,
+      uiEvents: frozenDraftSnapshot == null
+          ? const []
+          : [
+              WritingBlockSessionController.buildSnapshotEventPart(
+                frozenDraftSnapshot,
+              ),
+            ],
     );
   }
 
@@ -1771,6 +1816,13 @@ class ChatController extends _$ChatController {
         conversationId: conversationId,
         text: removed.message.text,
         attachments: removed.message.attachments,
+        uiEvents: removed.message.frozenDraftSnapshot == null
+            ? const []
+            : [
+                WritingBlockSessionController.buildSnapshotEventPart(
+                  removed.message.frozenDraftSnapshot!,
+                ),
+              ],
         onAccepted: () => accepted = true,
       );
     } catch (_) {
@@ -1877,6 +1929,13 @@ class ChatController extends _$ChatController {
         conversationId: conversationId,
         text: next.text,
         attachments: next.attachments,
+        uiEvents: next.frozenDraftSnapshot == null
+            ? const []
+            : [
+                WritingBlockSessionController.buildSnapshotEventPart(
+                  next.frozenDraftSnapshot!,
+                ),
+              ],
         onAccepted: () => accepted = true,
       );
     } on Object {
@@ -1894,6 +1953,7 @@ class ChatController extends _$ChatController {
     required String conversationId,
     required String text,
     List<Attachment> attachments = const [],
+    List<UiEventPart> uiEvents = const [],
     void Function()? onAccepted,
   }) async {
     _checkPermissionSave();
@@ -1963,6 +2023,7 @@ class ChatController extends _$ChatController {
             else
               DocumentPart(attachmentId: attachment.id),
           if (trimmed.isNotEmpty) TextPart(text: trimmed),
+          ...uiEvents,
         ],
         createdAt: DateTime.now(),
       );

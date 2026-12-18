@@ -19,13 +19,18 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/generating_send_mode.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/personalization.dart';
+import '../../../data/models/writing_block.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/generated_ui_repository.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../../../data/repositories/personalization_repository.dart';
+import '../../../data/repositories/writing_block_repository.dart';
 import '../generative_ui/engine/ui_branch_topology.dart';
 import '../generative_ui/state/ui_perception_controller.dart';
 import '../generative_ui/widgets/ui_perception_chip.dart';
+import '../writing_block/writing_block_chat_scope.dart';
+import '../writing_block/writing_block_perception.dart';
+import '../writing_block/writing_block_session.dart';
 import '../mcp/mcp_prompt_picker_sheet.dart';
 import '../settings/generating_send_mode_controller.dart';
 import '../settings/input_text_animation_controller.dart';
@@ -275,6 +280,20 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   Widget build(BuildContext context) {
     final active = ref.watch(activeConversationProvider);
     final conversationId = active.conversationId;
+    if (conversationId != null) {
+      ref.listen<int>(
+        writingBlockSessionControllerProvider.select(
+          (map) => map[conversationId]?.focusRequestRevision ?? 0,
+        ),
+        (prev, next) {
+          if (next > (prev ?? 0) && mounted) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _focusNode.requestFocus();
+            });
+          }
+        },
+      );
+    }
     final assistant = ref.watch(currentAssistantProvider(active));
     final extensionCount =
         (assistant?.skillIds.length ?? 0) +
@@ -531,6 +550,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                   ),
                 if (conversationId != null && !isEditingHistory)
                   _buildPerceptionChip(conversationId),
+                if (conversationId != null && !isEditingHistory)
+                  _buildWritingBlockChip(conversationId),
                 if (_attachments.isNotEmpty)
                   AttachmentChips(
                     attachments: _attachments,
@@ -645,6 +666,20 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         (!hasNonWhitespaceText(text) && attachments.isEmpty)) {
       return;
     }
+    final freezeResult = await _freezeWritingBlockForSubmit(activeId, text);
+    if (!mounted) return;
+    if (freezeResult case WritingBlockFreezeInvalid(:final reason)) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(buildAppSnackBar(content: Text(reason)));
+      return;
+    }
+    final frozenDraft = freezeResult is WritingBlockFreezeSuccess
+        ? freezeResult.snapshot
+        : null;
+    final activeBranchId =
+        ref.read(conversationThreadProvider(activeId)).value?.activeBranchId ??
+        '';
     _controller.clearInstant();
     setState(() {
       _attachments = const [];
@@ -656,14 +691,18 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         case GeneratingSendAction.queue:
           notifier.enqueueMessage(
             conversationId: activeId,
+            branchId: activeBranchId,
             text: text,
             attachments: attachments,
+            frozenDraftSnapshot: frozenDraft,
           );
         case GeneratingSendAction.steer:
           await notifier.steerMessage(
             conversationId: activeId,
+            branchId: activeBranchId,
             text: text,
             attachments: attachments,
+            frozenDraftSnapshot: frozenDraft,
           );
       }
     } catch (error) {
@@ -838,9 +877,27 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
             );
       } else {
         if (editingTarget != null) _cancelEditing();
-        final uiEvents = activeId == null
-            ? const <UiEventPart>[]
-            : _freezePerceptionForSend(activeId);
+        final uiEvents = <UiEventPart>[
+          if (activeId != null) ..._freezePerceptionForSend(activeId),
+        ];
+        if (activeId != null) {
+          final freezeResult = await _freezeWritingBlockForSubmit(
+            activeId,
+            text,
+          );
+          if (!mounted) return;
+          if (freezeResult case WritingBlockFreezeInvalid(:final reason)) {
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(buildAppSnackBar(content: Text(reason)));
+            return;
+          }
+          if (freezeResult case WritingBlockFreezeSuccess(:final snapshot)) {
+            uiEvents.add(
+              WritingBlockSessionController.buildSnapshotEventPart(snapshot),
+            );
+          }
+        }
         await ref
             .read(chatControllerProvider.notifier)
             .send(
@@ -1029,6 +1086,87 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       onDropAll: notifier.dropAll,
       onUndoDropAll: notifier.undoDropAll,
     );
+  }
+
+  Widget _buildWritingBlockChip(String conversationId) {
+    final thread = ref.watch(conversationThreadProvider(conversationId)).value;
+    if (thread == null) return const SizedBox.shrink();
+    final hasAnyDraft = thread.branch.any(
+      (m) => m.parts.any((p) => p is WritingBlockPart),
+    );
+    if (!hasAnyDraft) return const SizedBox.shrink();
+
+    final states =
+        ref
+            .watch(
+              conversationWritingBlockStatesProvider(
+                conversationId,
+                branchId: thread.activeBranchId,
+              ),
+            )
+            .value ??
+        const <String, WritingBlockStateRecord>{};
+    final composerState = ref.watch(
+      writingBlockSessionControllerProvider.select(
+        (map) => map[conversationId] ?? const WritingBlockComposerState(),
+      ),
+    );
+    final candidates = WritingBlockPerceptionEngine.collectCandidates(
+      conversationId: conversationId,
+      branchId: thread.activeBranchId,
+      branchMessages: thread.branch,
+      states: states,
+    );
+    final evaluated = WritingBlockPerceptionEngine.evaluate(
+      candidates: candidates,
+      composerText: _controller.text,
+      manualTarget: composerState.boundTarget,
+      dismissedKeys: composerState.dismissedKeys,
+    );
+    if (!evaluated.isVisible) return const SizedBox.shrink();
+
+    final notifier = ref.read(writingBlockSessionControllerProvider.notifier);
+    return WritingBlockPerceptionChip(
+      result: evaluated,
+      showPolishPresets:
+          composerState.boundViaPolishButton && _controller.text.trim().isEmpty,
+      onSelectCandidate: (candidate) => notifier.bindTarget(
+        candidate.toTargetRef(),
+        requestFocus: true,
+        viaPolishButton: false,
+      ),
+      onDismiss: () => notifier.dismissTarget(
+        conversationId,
+        candidateKey: evaluated.selected?.compositeKey,
+      ),
+      onApplyPreset: (preset) {
+        final nextText = '请将这份草稿改得$preset一些';
+        _controller.setValueInstant(
+          TextEditingValue(
+            text: nextText,
+            selection: TextSelection.collapsed(offset: nextText.length),
+          ),
+        );
+        setState(() => _canSend = true);
+        _focusNode.requestFocus();
+      },
+    );
+  }
+
+  Future<WritingBlockFreezeResult> _freezeWritingBlockForSubmit(
+    String conversationId,
+    String composerText,
+  ) async {
+    final thread = ref.read(conversationThreadProvider(conversationId)).value;
+    if (thread == null) return const WritingBlockFreezeNone();
+    return ref
+        .read(writingBlockSessionControllerProvider.notifier)
+        .freezeTargetForSubmission(
+          conversationId: conversationId,
+          activeBranchId: thread.activeBranchId,
+          branchMessages: thread.branch,
+          composerText: composerText,
+        );
   }
 
   List<UiEventPart> _freezePerceptionForSend(String conversationId) {

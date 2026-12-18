@@ -13,6 +13,7 @@ import '../models/ui_action.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
 import 'ui_color_resolver.dart';
+import 'ui_node_renderer.dart';
 import 'ui_slider_control.dart';
 
 /// 宿主动作派发回调集（由 [UiBlockHost] 注入，负责提交表单、续问与受控工具调用）。
@@ -66,6 +67,10 @@ class UiInputNodeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildInput(context));
+  }
+
+  Widget _buildInput(BuildContext context) {
     final disabled =
         readOnly ||
         controller.submitted ||

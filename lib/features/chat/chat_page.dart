@@ -28,9 +28,11 @@ import '../../../data/models/conversation_search_result.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../../../data/models/writing_block.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/generated_ui_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
+import '../../../data/repositories/writing_block_repository.dart';
 import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../browser/workbench/workbench_drawer_overlay.dart';
@@ -46,6 +48,8 @@ import '../generative_ui/state/branch_tool_calls_tracker.dart';
 import '../generative_ui/state/ui_perception_controller.dart';
 import '../generative_ui/state/ui_tool_action_runner.dart';
 import '../generative_ui/widgets/generative_ui_chat_scope.dart';
+import '../writing_block/writing_block_chat_scope.dart';
+import '../writing_block/writing_block_session.dart';
 import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
 import '../tasks/command_task_controller.dart';
@@ -1494,7 +1498,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           messages: messages,
           isGeneratingThisConversation: isRunningThisConv,
         );
-        final activeBranchId = value.activeBranchId;
+        final activeBranchId = value?.activeBranchId ?? '';
         final uiStateRecords =
             ref
                 .watch(
@@ -1505,6 +1509,19 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
                 )
                 .value ??
             const <String, GeneratedUiStateRecord>{};
+        final writingBlockStates =
+            ref
+                .watch(
+                  conversationWritingBlockStatesProvider(
+                    widget.conversationId,
+                    branchId: activeBranchId,
+                  ),
+                )
+                .value ??
+            const <String, WritingBlockStateRecord>{};
+        final writingSession = ref.read(
+          writingBlockSessionControllerProvider.notifier,
+        );
         _toolCallsTracker.sync(
           conversationId: widget.conversationId,
           branch: messages,
@@ -1517,83 +1534,169 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           branchToolCalls: branchToolCalls,
           isToolDataLoading: isToolDataLoading,
         );
-        return GenerativeUiChatScope(
+        return WritingBlockChatScope(
           conversationId: widget.conversationId,
-          branchScopeKey: activeBranchId,
-          topology: uiTopology,
-          stateRecords: uiStateRecords,
-          branchToolCalls: branchToolCalls,
-          isToolDataLoading: isToolDataLoading,
-          attachments: state.$2,
-          onPersistState: (record) async {
-            final repo = await ref.read(generatedUiRepositoryProvider.future);
-            await repo.upsert(record);
-          },
-          onSubmitEvent: (event) => _handleUiEventSend(event),
-          onFollowup: (prompt) => _handleUiFollowupSend(prompt),
-          onReferenceUi: (uiId) {
-            ref
-                .read(
-                  uiPerceptionControllerProvider(widget.conversationId)
-                      .notifier,
-                )
-                .setUiIncluded(uiId, true);
-            ScaffoldMessenger.of(context)
-              ..hideCurrentSnackBar()
-              ..showSnackBar(buildAppSnackBar(content: const Text('已附带到本次发送')));
-          },
-          onExecuteToolAction:
-              (request, {required onProgress, required registerCancel}) =>
-                  executeGenerativeUiToolAction(
-                    context: context,
-                    ref: ref,
-                    request: request,
-                    onProgress: onProgress,
-                    registerCancel: registerCancel,
-                  ),
-          onSendToolFeedback: (event) => _handleUiEventSend(event),
-          onJumpToBlock: (targetBlockId) {
-            final entry = uiTopology.entryForBlock(targetBlockId);
-            if (entry != null) {
-              ref
-                  .read(chatJumpTargetControllerProvider.notifier)
-                  .request(
+          branchId: activeBranchId,
+          stateRecords: writingBlockStates,
+          peekPendingDraft: ({required messageId, required blockId}) =>
+              writingSession.peekPendingDraft(
+                conversationId: widget.conversationId,
+                branchId: activeBranchId,
+                messageId: messageId,
+                blockId: blockId,
+              ),
+          onDraftChanged:
+              ({
+                required messageId,
+                required part,
+                required draftText,
+                required baseVersionId,
+              }) => writingSession.scheduleLocalDraftSave(
+                conversationId: widget.conversationId,
+                branchId: activeBranchId,
+                messageId: messageId,
+                blockId: part.blockId,
+                draftId: part.draftId,
+                originalContent: part.content,
+                localDraftText: draftText,
+                baseVersionId: baseVersionId,
+              ),
+          onSwitchVersion:
+              ({required messageId, required blockId, required versionId}) {
+                unawaited(() async {
+                  await writingSession.flushPendingDrafts(
                     conversationId: widget.conversationId,
-                    messageId: entry.messageId,
                   );
-            }
+                  final repo = await ref.read(
+                    writingBlockRepositoryProvider.future,
+                  );
+                  await repo.switchActiveVersion(
+                    conversationId: widget.conversationId,
+                    branchId: activeBranchId,
+                    messageId: messageId,
+                    blockId: blockId,
+                    versionId: versionId,
+                  );
+                }());
+              },
+          onResolveConflict:
+              ({
+                required messageId,
+                required blockId,
+                required adoptNewVersion,
+              }) {
+                unawaited(() async {
+                  await writingSession.flushPendingDrafts(
+                    conversationId: widget.conversationId,
+                  );
+                  final repo = await ref.read(
+                    writingBlockRepositoryProvider.future,
+                  );
+                  await repo.resolveConflict(
+                    conversationId: widget.conversationId,
+                    branchId: activeBranchId,
+                    messageId: messageId,
+                    blockId: blockId,
+                    adoptNewVersion: adoptNewVersion,
+                  );
+                }());
+              },
+          onPolish: (target) {
+            writingSession.bindTarget(
+              target,
+              requestFocus: true,
+              viaPolishButton: true,
+            );
           },
-          child: ValueListenableBuilder<ChatEditingTarget?>(
-            valueListenable: widget.editingTargetListenable,
-            builder: (_, editingTarget, _) => ChatTranscript(
-              key: ValueKey(widget.conversationId),
-              conversationId: widget.conversationId,
-              messages: messages,
-              attachments: state.$2,
-              workingDirectory: mediaContext.workingDirectory,
-              allowedLocalRoots: mediaContext.allowedLocalRoots,
-              guestPathMappings: mediaContext.guestPathMappings,
-              isGenerating: isRunningThisConv,
-              runningRunId: isRunningThisConv ? (state.$9 ?? '') : null,
-              awaitingBackgroundTasks: awaitingBackgroundTasks,
-              onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
-              onRetryFailure: state.$5 || state.$3 ? null : _handleRetryFailure,
-              onRetryNow: isRunningThisConv ? _handleRetryNow : null,
-              editingMessageId:
-                  editingTarget?.message.conversationId == widget.conversationId
-                  ? editingTarget?.message.id
-                  : null,
-              onEditUserMessage: state.$5 || state.$3
-                  ? null
-                  : _handleEditUserMessage,
-              branchProjection: branchProjection,
-              onSwitchBranch: isBusyThisConv ? null : _handleSwitchBranch,
-              onForkMessage: isBusyThisConv ? null : _handleForkMessage,
-              jumpTarget: jumpTarget,
-              onJumpTargetConsumed: _handleJumpTargetConsumed,
-              topPadding: widget.baseTopPadding,
-              extraTopPaddingListenable: widget.runBannerExtent,
-              bottomPaddingListenable: widget.composerExtent,
+          onRegenerateMessage: state.$5 || state.$3
+              ? null
+              : (_) => unawaited(_handleRegenerate()),
+          child: GenerativeUiChatScope(
+            conversationId: widget.conversationId,
+            branchScopeKey: activeBranchId,
+            topology: uiTopology,
+            stateRecords: uiStateRecords,
+            branchToolCalls: branchToolCalls,
+            isToolDataLoading: isToolDataLoading,
+            attachments: state.$2,
+            onRegenerate: state.$5 || state.$3
+                ? null
+                : () => unawaited(_handleRegenerate()),
+            onPersistState: (record) async {
+              final repo = await ref.read(generatedUiRepositoryProvider.future);
+              await repo.upsert(record);
+            },
+            onSubmitEvent: (event) => _handleUiEventSend(event),
+            onFollowup: (prompt) => _handleUiFollowupSend(prompt),
+            onReferenceUi: (uiId) {
+              ref
+                  .read(
+                    uiPerceptionControllerProvider(widget.conversationId)
+                        .notifier,
+                  )
+                  .setUiIncluded(uiId, true);
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  buildAppSnackBar(content: const Text('已附带到本次发送')),
+                );
+            },
+            onExecuteToolAction:
+                (request, {required onProgress, required registerCancel}) =>
+                    executeGenerativeUiToolAction(
+                      context: context,
+                      ref: ref,
+                      request: request,
+                      onProgress: onProgress,
+                      registerCancel: registerCancel,
+                    ),
+            onSendToolFeedback: (event) => _handleUiEventSend(event),
+            onJumpToBlock: (targetBlockId) {
+              final entry = uiTopology.entryForBlock(targetBlockId);
+              if (entry != null) {
+                ref
+                    .read(chatJumpTargetControllerProvider.notifier)
+                    .request(
+                      conversationId: widget.conversationId,
+                      messageId: entry.messageId,
+                    );
+              }
+            },
+            child: ValueListenableBuilder<ChatEditingTarget?>(
+              valueListenable: widget.editingTargetListenable,
+              builder: (_, editingTarget, _) => ChatTranscript(
+                key: ValueKey(widget.conversationId),
+                conversationId: widget.conversationId,
+                messages: messages,
+                attachments: state.$2,
+                workingDirectory: mediaContext.workingDirectory,
+                allowedLocalRoots: mediaContext.allowedLocalRoots,
+                guestPathMappings: mediaContext.guestPathMappings,
+                isGenerating: isRunningThisConv,
+                runningRunId: isRunningThisConv ? (state.$9 ?? '') : null,
+                awaitingBackgroundTasks: awaitingBackgroundTasks,
+                onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
+                onRetryFailure: state.$5 || state.$3
+                    ? null
+                    : _handleRetryFailure,
+                onRetryNow: isRunningThisConv ? _handleRetryNow : null,
+                editingMessageId:
+                    editingTarget?.message.conversationId ==
+                        widget.conversationId
+                    ? editingTarget?.message.id
+                    : null,
+                onEditUserMessage: state.$5 || state.$3
+                    ? null
+                    : _handleEditUserMessage,
+                branchProjection: branchProjection,
+                onSwitchBranch: isBusyThisConv ? null : _handleSwitchBranch,
+                onForkMessage: isBusyThisConv ? null : _handleForkMessage,
+                jumpTarget: jumpTarget,
+                onJumpTargetConsumed: _handleJumpTargetConsumed,
+                topPadding: widget.baseTopPadding,
+                extraTopPaddingListenable: widget.runBannerExtent,
+                bottomPaddingListenable: widget.composerExtent,
+              ),
             ),
           ),
         );

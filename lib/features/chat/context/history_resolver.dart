@@ -98,11 +98,13 @@ class HistoryResolver {
       }
     }
 
-    // 仅近期 2 条含生成式 UI 的助手消息保留完整源码（便于跨轮次修改），更早历史投影为精简 JSON + sourceRef。
+    // 仅近期 2 条含生成式 UI / 文案块的助手消息保留完整源码，更早历史投影为精简 JSON + sourceRef。
     final uiAssistantIds = [
       for (final message in messages)
         if (message.role == ChatRole.assistant &&
-            message.parts.any((p) => p is GeneratedUiPart))
+            message.parts.any(
+              (p) => p is GeneratedUiPart || p is WritingBlockPart,
+            ))
           message.id,
     ];
     final fullSourceUiMessageIds =
@@ -187,6 +189,13 @@ class HistoryResolver {
           case GeneratedUiPart():
             if (message.role == ChatRole.tool) break;
             final projected = UiHistoryProjector.projectPart(
+              part,
+              keepFullSource: fullSourceUiMessageIds.contains(message.id),
+            );
+            if (projected.isNotEmpty) parts.add(ResolvedText(projected));
+          case WritingBlockPart():
+            if (message.role == ChatRole.tool) break;
+            final projected = UiHistoryProjector.projectWritingBlock(
               part,
               keepFullSource: fullSourceUiMessageIds.contains(message.id),
             );

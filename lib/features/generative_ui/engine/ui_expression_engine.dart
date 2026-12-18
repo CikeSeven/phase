@@ -42,7 +42,71 @@ class UiExpressionEngine {
     return result;
   }
 
-  /// 仅校验语法是否合法，返回错误原因或 null。
+  static const Set<String> allowedFunctions = {
+    'map',
+    'filter',
+    'sortBy',
+    'samplePath',
+    'polyline',
+    'abs',
+    'min',
+    'max',
+    'clamp',
+    'round',
+    'floor',
+    'ceil',
+    'trunc',
+    'sqrt',
+    'pow',
+    'exp',
+    'log',
+    'log10',
+    'sin',
+    'cos',
+    'tan',
+    'asin',
+    'acos',
+    'atan',
+    'atan2',
+    'hypot',
+    'rad',
+    'deg',
+    'isFinite',
+    'pmt',
+    'fv',
+    'fixed',
+    'formatNumber',
+    'fmt',
+    'percent',
+    'padStart',
+    'rgb',
+    'hex',
+    'hsl',
+    'arcPath',
+    'str',
+    'num',
+    'len',
+    'count',
+    'trim',
+    'lower',
+    'upper',
+    'includes',
+    'contains',
+    'join',
+    'split',
+    'replace',
+    'range',
+    'sum',
+    'avg',
+    'minOf',
+    'maxOf',
+    'pluck',
+    'take',
+    'slice',
+    'at',
+  };
+
+  /// 校验语法与函数白名单是否合法，返回错误原因或 null。
   String? validateSyntax(String source) {
     final trimmed = source.trim();
     if (trimmed.isEmpty) return '表达式为空';
@@ -50,10 +114,49 @@ class UiExpressionEngine {
       return '表达式超出长度上限';
     }
     try {
-      _parseCached(trimmed);
+      final ast = _parseCached(trimmed);
+      _validateAllowedCalls(ast);
       return null;
     } on UiExprException catch (e) {
       return e.message;
+    }
+  }
+
+  static void _validateAllowedCalls(_ExprNode node) {
+    switch (node) {
+      case _CallExpr(:final name, :final args):
+        if (!allowedFunctions.contains(name)) {
+          throw UiExprException('未允许的函数：$name');
+        }
+        for (final arg in args) {
+          _validateAllowedCalls(arg);
+        }
+      case _UnaryExpr(:final operand):
+        _validateAllowedCalls(operand);
+      case _BinaryExpr(:final left, :final right):
+        _validateAllowedCalls(left);
+        _validateAllowedCalls(right);
+      case _TernaryExpr(:final cond, :final thenBranch, :final elseBranch):
+        _validateAllowedCalls(cond);
+        _validateAllowedCalls(thenBranch);
+        _validateAllowedCalls(elseBranch);
+      case _MemberExpr(:final target):
+        _validateAllowedCalls(target);
+      case _IndexExpr(:final target, :final index):
+        _validateAllowedCalls(target);
+        _validateAllowedCalls(index);
+      case _ListExpr(:final items):
+        for (final el in items) {
+          _validateAllowedCalls(el);
+        }
+      case _MapExpr(:final entries):
+        for (final (_, value) in entries) {
+          _validateAllowedCalls(value);
+        }
+      case _LambdaExpr(:final body):
+        _validateAllowedCalls(body);
+      case _LitExpr() || _VarExpr():
+        break;
     }
   }
 

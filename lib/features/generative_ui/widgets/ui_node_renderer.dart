@@ -86,13 +86,11 @@ class UiNodeRenderer extends StatelessWidget {
 
   Widget _buildSafeNode(BuildContext context) {
     if (node.nodeError != null) {
-      return _UiSubtreeErrorBox(message: node.nodeError!);
+      return UiSubtreeErrorBox(
+        message: UiSubtreeErrorBox.sanitize(node.nodeError!),
+      );
     }
-    try {
-      return _dispatch(context);
-    } on UiExprException catch (e) {
-      return _UiSubtreeErrorBox(message: e.message);
-    }
+    return uiGuardBuild(context, () => _dispatch(context));
   }
 
   /// 展开同级 `<If>...</If><Else>...</Else>` 配对，避免容器出现空白间隔。
@@ -105,10 +103,17 @@ class UiNodeRenderer extends StatelessWidget {
     for (var i = 0; i < nodes.length; i++) {
       final n = nodes[i];
       if (n.type == 'If') {
-        final ok = controller.evalBool(
-          n.attr('test') ?? n.attr('when') ?? n.attr('condition'),
-          extra: extraScope,
-        );
+        bool ok;
+        try {
+          ok = controller.evalBool(
+            n.attr('test') ?? n.attr('when') ?? n.attr('condition'),
+            extra: extraScope,
+          );
+        } on UiExprException {
+          ok = false;
+        } on Object {
+          ok = false;
+        }
         final nestedThen = <UiNode>[];
         UiNode? nestedElse;
         for (final c in n.children) {
@@ -348,7 +353,7 @@ class UiNodeRenderer extends StatelessWidget {
         );
 
       default:
-        return _UiSubtreeErrorBox(message: '未知组件：${node.type}');
+        return const UiSubtreeErrorBox(message: '不支持的组件');
     }
   }
 
@@ -459,9 +464,35 @@ class _UiNodeSkeleton extends StatelessWidget {
   }
 }
 
-class _UiSubtreeErrorBox extends StatelessWidget {
-  const _UiSubtreeErrorBox({required this.message});
+/// 子组件渲染隔离边界：捕获求值期 [UiExprException] 及意外异常，降级为脱敏局部提示。
+Widget uiGuardBuild(BuildContext context, Widget Function() builder) {
+  try {
+    return builder();
+  } on UiExprException {
+    return const UiSubtreeErrorBox();
+  } on Object {
+    return const UiSubtreeErrorBox();
+  }
+}
+
+class UiSubtreeErrorBox extends StatelessWidget {
+  const UiSubtreeErrorBox({this.message = '部分内容暂未能渲染', super.key});
   final String message;
+
+  /// 对向用户展示的错误文案脱敏，屏蔽内部标签名与词法/语法细节（诊断页仍保留原文）。
+  static String sanitize(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '部分内容暂未能渲染';
+    if (trimmed.startsWith('不支持的组件') || trimmed.startsWith('未知组件')) {
+      return '不支持的组件';
+    }
+    if (trimmed.contains('不支持密钥') ||
+        trimmed.contains('不支持的链接协议') ||
+        trimmed.contains('嵌套超出上限')) {
+      return trimmed;
+    }
+    return '部分内容暂未能渲染';
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -29,6 +29,7 @@ class GenerativeUiChatScope extends InheritedWidget {
     this.onSendToolFeedback,
     this.onJumpToBlock,
     this.onViewToolCall,
+    this.onRegenerate,
     required super.child,
     super.key,
   });
@@ -48,6 +49,7 @@ class GenerativeUiChatScope extends InheritedWidget {
   final void Function(UiEventPart event)? onSendToolFeedback;
   final void Function(String targetBlockId)? onJumpToBlock;
   final void Function(String toolCallId)? onViewToolCall;
+  final VoidCallback? onRegenerate;
 
   static GenerativeUiChatScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<GenerativeUiChatScope>();
@@ -160,6 +162,7 @@ class GenerativeUiRailRow extends StatelessWidget {
           onSendToolFeedback: scope?.onSendToolFeedback,
           onJumpToBlock: scope?.onJumpToBlock,
           onViewToolCall: scope?.onViewToolCall,
+          onRegenerate: scope?.onRegenerate,
         ),
       ),
     );

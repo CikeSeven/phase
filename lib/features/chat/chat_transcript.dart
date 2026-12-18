@@ -17,6 +17,7 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
 import '../generative_ui/widgets/generative_ui_chat_scope.dart';
+import '../writing_block/writing_block_chat_scope.dart';
 import 'chat_jump_target.dart';
 import 'chat_markdown_media.dart';
 import 'chat_retry_message.dart';
@@ -1679,6 +1680,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
     final hasThinking = message.parts.any(
       (part) => part is ReasoningPart && part.publicText.trim().isNotEmpty,
     );
+    final hasGeneratedUi = message.parts.any((part) => part is GeneratedUiPart);
+    final hasWritingBlocks = message.parts.any(
+      (part) => part is WritingBlockPart,
+    );
     final isLive = isRunning || message.status == MessageStatus.streaming;
     final bodyText = message.text;
     final pendingJump = _matchingPendingJumpTarget();
@@ -1691,6 +1696,7 @@ class _ChatTranscriptState extends State<ChatTranscript>
     // - 常规会话（≤ 24 条）对末 6 条、巨型会话对末 2 条消息开启块级虚拟化；
     // - 已完成的纯推理模型回复（hasThinking && !hasTools）同样按「Header + 思考面板 + 逐块 Markdown + Footer」
     //   拆分 Sliver，杜绝切换推理模型长会话时一次性同步构建上百个公式/代码/图表块导致的严重卡顿。
+    // - 含有 GeneratedUiPart 或 WritingBlockPart 的消息必须走富组件路径，避免正文+自定义块被纯文本分支吞掉。
     final tailWindow = widget.messages.length <= 24 ? 6 : 2;
     final shouldProjectSlivers =
         isLive ||
@@ -1705,6 +1711,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
         !isError &&
         !hasTools &&
         !hasThinking &&
+        !hasGeneratedUi &&
+        !hasWritingBlocks &&
         bodyText.trim().isNotEmpty;
     if (hasThinking && isLive) {
       _liveThinkingBubbleIds.add(message.id);
@@ -1717,6 +1725,8 @@ class _ChatTranscriptState extends State<ChatTranscript>
         message.role == ChatRole.assistant &&
         !isError &&
         !hasTools &&
+        !hasGeneratedUi &&
+        !hasWritingBlocks &&
         hasThinking &&
         bodyText.length >= 1200;
 
@@ -1874,6 +1884,26 @@ class _ChatTranscriptState extends State<ChatTranscript>
                 padding: const EdgeInsets.only(right: AppSpacing.page),
                 child: GenerativeUiRailRow(
                   key: uiKey,
+                  part: segment.part,
+                  conversationId: message.conversationId,
+                  messageId: message.id,
+                  topLine: QiaoyueLineTone.thread,
+                  bottomLine: QiaoyueLineTone.thread,
+                ),
+              ),
+            ),
+          );
+        } else if (item case final MessageWritingBlockSegment segment) {
+          final draftKey = ValueKey(
+            '${message.id}#draft-${segment.part.blockId}',
+          );
+          slices.add(
+            _TranscriptEntry(
+              key: draftKey,
+              widget: Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.page),
+                child: WritingBlockRailRow(
+                  key: draftKey,
                   part: segment.part,
                   conversationId: message.conversationId,
                   messageId: message.id,

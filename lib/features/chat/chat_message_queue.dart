@@ -1,4 +1,6 @@
 import '../../data/models/attachment.dart';
+import '../../data/models/conversation_branch.dart';
+import '../../data/models/writing_block.dart';
 
 /// 待发送条目的投递语义：普通排队或已触发的引导插队。
 enum QueuedMessageKind { queue, steering }
@@ -8,18 +10,22 @@ class QueuedChatMessage {
   QueuedChatMessage({
     required this.id,
     required this.conversationId,
+    this.branchId = kRootBranchId,
     required this.text,
     List<Attachment> attachments = const [],
     required this.createdAt,
     this.kind = QueuedMessageKind.queue,
+    this.frozenDraftSnapshot,
   }) : attachments = List.unmodifiable(attachments);
 
   final String id;
   final String conversationId;
+  final String branchId;
   final String text;
   final List<Attachment> attachments;
   final DateTime createdAt;
   final QueuedMessageKind kind;
+  final FrozenWritingDraftSnapshot? frozenDraftSnapshot;
 
   bool get isSteering => kind == QueuedMessageKind.steering;
 
@@ -50,17 +56,21 @@ class QueuedChatMessage {
   }
 
   QueuedChatMessage copyWith({
+    String? branchId,
     String? text,
     List<Attachment>? attachments,
     QueuedMessageKind? kind,
+    FrozenWritingDraftSnapshot? frozenDraftSnapshot,
   }) {
     return QueuedChatMessage(
       id: id,
       conversationId: conversationId,
+      branchId: branchId ?? this.branchId,
       text: text ?? this.text,
       attachments: attachments ?? this.attachments,
       createdAt: createdAt,
       kind: kind ?? this.kind,
+      frozenDraftSnapshot: frozenDraftSnapshot ?? this.frozenDraftSnapshot,
     );
   }
 }

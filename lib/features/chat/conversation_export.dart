@@ -15,6 +15,9 @@ import '../../data/models/message_part.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../execution/execution_setup_controller.dart';
+import '../generative_ui/engine/ui_fallback_synthesizer.dart';
+import '../generative_ui/engine/ui_parser.dart';
+import '../generative_ui/engine/ui_validator.dart';
 import '../tools/tool_presentation.dart';
 import 'conversation_export_storage.dart';
 
@@ -253,10 +256,29 @@ String conversationMarkdown(
               ..writeln(summary.trim())
               ..writeln();
           } else if (rawSource.trim().isNotEmpty) {
+            final doc = UiValidator().validate(
+              UiParser.parseDocument(rawSource, allowIncomplete: true),
+            );
+            final readable = UiFallbackSynthesizer.extractReadableMarkdown(doc);
+            if (readable.trim().isNotEmpty) {
+              buffer
+                ..writeln(readable.trim())
+                ..writeln();
+            } else {
+              buffer
+                ..writeln('（交互界面内容未生成纯文本摘要）')
+                ..writeln();
+            }
+          }
+        case WritingBlockPart(:final title, :final content):
+          if (title.trim().isNotEmpty) {
             buffer
-              ..writeln('```xml')
-              ..writeln(rawSource.trim())
-              ..writeln('```')
+              ..writeln('### ${title.trim()}')
+              ..writeln();
+          }
+          if (content.trim().isNotEmpty) {
+            buffer
+              ..writeln(content.trim())
               ..writeln();
           }
         case UiEventPart(
