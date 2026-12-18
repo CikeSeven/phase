@@ -49,7 +49,7 @@ part 'app_router.g.dart';
 GoRouter appRouter(Ref ref) {
   MaterialPage<void> materialPage(GoRouterState state, Widget child) {
     final path = state.matchedLocation;
-    // 助手保留独立的深链路径，但列表和编辑页与设置共用松手返回的转场。
+    // 助手保留独立的深链路径，但列表和编辑页与设置共用可切换的预测性返回转场。
     final settingsSection =
         path == '/settings' ||
         path.startsWith('/settings/') ||

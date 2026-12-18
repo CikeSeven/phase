@@ -23,6 +23,7 @@ import 'default_permission_mode_sheet.dart';
 import 'generating_send_mode_controller.dart';
 import 'generating_send_mode_sheet.dart';
 import 'input_text_animation_controller.dart';
+import 'predictive_back_controller.dart';
 import '../../core/widgets/icons/icons.dart';
 
 /// 设置搜索态的结果区：跨全部设置项与动态配置项检索，支持同义词与茜色高亮。
@@ -88,6 +89,17 @@ class SettingsSearchResults extends ConsumerWidget {
     ],
     ['图像', '图片', '视频', '生图', '媒体', 'image', 'video'],
     ['动画', '动效', '文字动画', '输入框', '输入', '删除', '穿针', '剪线', 'animation', 'motion'],
+    [
+      '返回手势',
+      '返回手势预测',
+      '预测性返回',
+      '侧滑',
+      '手势',
+      '转场',
+      'predictive',
+      'back',
+      'gesture',
+    ],
     ['发送', '生成中发送方式', '排队', '引导', '队列', '插队', '长按', '单击', 'queue', 'steer'],
     ['浏览器', '浏览数据', 'cookie', '缓存', '清理', '登录态', 'cache', 'browser'],
     ['关于', '版本', '许可', '开源'],
@@ -110,6 +122,29 @@ class SettingsSearchResults extends ConsumerWidget {
           buildAppSnackBar(
             content: Text(
               error is Failure ? error.userMessage : '输入框文字动画设置保存失败',
+            ),
+          ),
+        );
+    }
+  }
+
+  Future<void> _togglePredictiveBack(
+    BuildContext context,
+    WidgetRef ref,
+    bool next,
+  ) async {
+    try {
+      await ref
+          .read(settingsPredictiveBackControllerProvider.notifier)
+          .setEnabled(next);
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '返回手势预测设置保存失败',
             ),
           ),
         );
@@ -141,6 +176,9 @@ class SettingsSearchResults extends ConsumerWidget {
     );
     final inputTextAnimationEnabled = ref.watch(
       inputTextAnimationControllerProvider,
+    );
+    final settingsPredictiveBackEnabled = ref.watch(
+      settingsPredictiveBackControllerProvider,
     );
     final generatingSendMode = ref.watch(generatingSendModeControllerProvider);
 
@@ -419,6 +457,33 @@ class SettingsSearchResults extends ConsumerWidget {
         ),
         onTap: () => unawaited(
           _toggleInputTextAnimation(context, ref, !inputTextAnimationEnabled),
+        ),
+      ),
+      _SearchEntry(
+        icon: QiaoyueIcons.gesture,
+        title: '返回手势预测',
+        breadcrumb:
+            '设置 › 通用 · ${settingsPredictiveBackEnabled ? '已开启（拖动缩略预览）' : '已关闭（松手水平退出）'}',
+        keywords: const [
+          '返回手势预测',
+          '预测性返回',
+          '返回手势',
+          '侧滑',
+          '手势',
+          '转场',
+          '设置',
+          '助手',
+          '动画',
+          '动效',
+          '通用',
+        ],
+        trailing: AppElasticSwitch(
+          value: settingsPredictiveBackEnabled,
+          onChanged: (next) =>
+              unawaited(_togglePredictiveBack(context, ref, next)),
+        ),
+        onTap: () => unawaited(
+          _togglePredictiveBack(context, ref, !settingsPredictiveBackEnabled),
         ),
       ),
       _SearchEntry(
