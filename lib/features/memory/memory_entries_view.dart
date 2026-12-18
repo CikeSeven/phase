@@ -17,6 +17,8 @@ import '../../core/widgets/app_elastic_switch.dart';
 import '../../core/widgets/app_empty_state.dart';
 import '../../core/widgets/app_icon_badge.dart';
 import '../../core/widgets/app_loading_indicator.dart';
+import '../../core/widgets/app_option_sheet.dart';
+import '../../core/widgets/app_sheet.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/icons/icons.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
@@ -38,6 +40,10 @@ enum _EntriesScopeFilter {
 }
 
 /// 视图 1：记忆条目管理（搜索、作用域/分类/仅已锁定筛选、行内锁定与启停、新增/编辑/可撤销删除）。
+///
+/// 支持两种运行模式：
+/// - 全局枢纽模式（[lockedScopeType] 为 null）：提供全局 / 助手 / 项目作用域切换与全部所有者筛选；
+/// - 锁定作用域模式（如单个助手专属记忆页）：隐去多余作用域切换，只展示并操作目标归属条目。
 class MemoryEntriesView extends ConsumerStatefulWidget {
   const MemoryEntriesView({
     super.key,
@@ -46,6 +52,13 @@ class MemoryEntriesView extends ConsumerStatefulWidget {
     required this.queuedJobs,
     required this.onOpenPending,
     required this.onOpenActivity,
+    this.initialScopeType,
+    this.initialOwnerId,
+    this.lockedScopeType,
+    this.lockedOwnerId,
+    this.topHeader,
+    this.emptyStateBuilder,
+    this.onActiveScopeChanged,
   });
 
   final int pendingApprovals;
@@ -53,6 +66,14 @@ class MemoryEntriesView extends ConsumerStatefulWidget {
   final int queuedJobs;
   final VoidCallback onOpenPending;
   final VoidCallback onOpenActivity;
+  final MemoryScopeType? initialScopeType;
+  final String? initialOwnerId;
+  final MemoryScopeType? lockedScopeType;
+  final String? lockedOwnerId;
+  final Widget? topHeader;
+  final WidgetBuilder? emptyStateBuilder;
+  final ValueChanged<({MemoryScopeType? scopeType, String? ownerId})>?
+  onActiveScopeChanged;
 
   @override
   ConsumerState<MemoryEntriesView> createState() => _MemoryEntriesViewState();
@@ -60,17 +81,114 @@ class MemoryEntriesView extends ConsumerStatefulWidget {
 
 class _MemoryEntriesViewState extends ConsumerState<MemoryEntriesView> {
   final _search = TextEditingController();
-  _EntriesScopeFilter _scopeFilter = _EntriesScopeFilter.all;
-  String? _selectedOwnerId;
+  late _EntriesScopeFilter _scopeFilter = _scopeFilterFromType(
+    widget.lockedScopeType ?? widget.initialScopeType,
+  );
+  late String? _selectedOwnerId = widget.lockedOwnerId ?? widget.initialOwnerId;
   MemoryCategory? _selectedCategory;
   bool _onlyLocked = false;
   String? _error;
   final _busyIds = <String>{};
 
+  bool get _isLocked => widget.lockedScopeType != null;
+
+  static _EntriesScopeFilter _scopeFilterFromType(MemoryScopeType? type) =>
+      switch (type) {
+        null => _EntriesScopeFilter.all,
+        MemoryScopeType.global => _EntriesScopeFilter.global,
+        MemoryScopeType.assistant => _EntriesScopeFilter.assistant,
+        MemoryScopeType.project => _EntriesScopeFilter.project,
+      };
+
+  static MemoryScopeType? _scopeTypeFromFilter(_EntriesScopeFilter filter) =>
+      switch (filter) {
+        _EntriesScopeFilter.all => null,
+        _EntriesScopeFilter.global => MemoryScopeType.global,
+        _EntriesScopeFilter.assistant => MemoryScopeType.assistant,
+        _EntriesScopeFilter.project => MemoryScopeType.project,
+      };
+
+  void _notifyActiveScope() {
+    widget.onActiveScopeChanged?.call((
+      scopeType: widget.lockedScopeType ?? _scopeTypeFromFilter(_scopeFilter),
+      ownerId: _isLocked ? widget.lockedOwnerId : _selectedOwnerId,
+    ));
+  }
+
+  @override
+  void didUpdateWidget(MemoryEntriesView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.lockedScopeType != oldWidget.lockedScopeType ||
+        widget.lockedOwnerId != oldWidget.lockedOwnerId) {
+      _scopeFilter = _scopeFilterFromType(
+        widget.lockedScopeType ?? widget.initialScopeType,
+      );
+      _selectedOwnerId = widget.lockedOwnerId ?? widget.initialOwnerId;
+    } else if (!_isLocked &&
+        (widget.initialScopeType != oldWidget.initialScopeType ||
+            widget.initialOwnerId != oldWidget.initialOwnerId)) {
+      _scopeFilter = _scopeFilterFromType(widget.initialScopeType);
+      _selectedOwnerId = widget.initialOwnerId;
+    }
+  }
+
   @override
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickCategory() async {
+    const allKey = '__all__';
+    final picked = await showAppOptionSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => AppSheet(
+        title: '按分类筛选',
+        fitContent: true,
+        scrollableChild: false,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: QiaoyueGroupedCard(
+            children: [
+              QiaoyueSettingsRow(
+                key: const ValueKey('memory-category-option-all'),
+                title: '全部类别',
+                showChevron: false,
+                trailing: _selectedCategory == null
+                    ? QiaoyueIcon(
+                        QiaoyueIcons.confirm,
+                        size: 16,
+                        color: sheetContext.qy.accent,
+                      )
+                    : null,
+                onTap: () => Navigator.of(sheetContext).pop(allKey),
+              ),
+              for (final cat in MemoryCategory.values)
+                QiaoyueSettingsRow(
+                  key: ValueKey('memory-category-option-${cat.name}'),
+                  title: cat.label,
+                  showChevron: false,
+                  trailing: _selectedCategory == cat
+                      ? QiaoyueIcon(
+                          QiaoyueIcons.confirm,
+                          size: 16,
+                          color: sheetContext.qy.accent,
+                        )
+                      : null,
+                  onTap: () => Navigator.of(sheetContext).pop(cat.name),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _selectedCategory = picked == allKey
+          ? null
+          : MemoryCategory.fromName(picked);
+    });
   }
 
   Future<void> _toggleEnabled(MemoryEntry entry, bool enabled) async {
@@ -314,42 +432,74 @@ class _MemoryEntriesViewState extends ConsumerState<MemoryEntriesView> {
           label: const Text('重试'),
         ),
       ),
-      data: (items) {
-        final ownerIdsForScope = <String>{
-          if (_scopeFilter == _EntriesScopeFilter.assistant)
-            for (final e in items)
-              if (e.scopeType == MemoryScopeType.assistant &&
-                  (e.ownerId ?? e.assistantId) != null)
-                (e.ownerId ?? e.assistantId)!,
-          if (_scopeFilter == _EntriesScopeFilter.project)
-            for (final e in items)
-              if (e.scopeType == MemoryScopeType.project && e.ownerId != null)
-                e.ownerId!,
-        }.toList();
-        final effectiveOwnerId =
-            _selectedOwnerId != null &&
-                ownerIdsForScope.contains(_selectedOwnerId)
-            ? _selectedOwnerId
-            : null;
+      data: (allItems) {
+        final items = _isLocked
+            ? [
+                for (final e in allItems)
+                  if (e.scopeType == widget.lockedScopeType &&
+                      (widget.lockedOwnerId == null ||
+                          (e.ownerId ?? e.assistantId) == widget.lockedOwnerId))
+                    e,
+              ]
+            : allItems;
+
+        final ownerCounts = <String, int>{};
+        if (!_isLocked && _scopeFilter == _EntriesScopeFilter.assistant) {
+          for (final e in allItems) {
+            if (e.scopeType == MemoryScopeType.assistant &&
+                (e.ownerId ?? e.assistantId) != null) {
+              final id = (e.ownerId ?? e.assistantId)!;
+              ownerCounts[id] = (ownerCounts[id] ?? 0) + 1;
+            }
+          }
+        } else if (!_isLocked && _scopeFilter == _EntriesScopeFilter.project) {
+          for (final e in allItems) {
+            if (e.scopeType == MemoryScopeType.project && e.ownerId != null) {
+              ownerCounts[e.ownerId!] = (ownerCounts[e.ownerId!] ?? 0) + 1;
+            }
+          }
+        }
+
+        // 列出全部已有助手 / 项目（不因仅剩 1 个或 0 条记忆而隐藏筛选），并保留已删归属的遗留条目。
+        final ownerIdsForScope = <String>[
+          if (!_isLocked && _scopeFilter == _EntriesScopeFilter.assistant) ...[
+            for (final a in assistants) a.id,
+            for (final orphanId in ownerCounts.keys)
+              if (!assistantNames.containsKey(orphanId)) orphanId,
+          ],
+          if (!_isLocked && _scopeFilter == _EntriesScopeFilter.project) ...[
+            for (final p in projects) p.id,
+            for (final orphanId in ownerCounts.keys)
+              if (!projectNames.containsKey(orphanId)) orphanId,
+          ],
+        ];
+        final effectiveOwnerId = _isLocked
+            ? widget.lockedOwnerId
+            : (_selectedOwnerId != null &&
+                      ownerIdsForScope.contains(_selectedOwnerId)
+                  ? _selectedOwnerId
+                  : null);
 
         final query = _search.text.trim().toLowerCase();
         final filtered = items.where((e) {
-          switch (_scopeFilter) {
-            case _EntriesScopeFilter.all:
-              break;
-            case _EntriesScopeFilter.global:
-              if (e.scopeType != MemoryScopeType.global) return false;
-            case _EntriesScopeFilter.assistant:
-              if (e.scopeType != MemoryScopeType.assistant) return false;
-              if (effectiveOwnerId != null &&
-                  (e.ownerId ?? e.assistantId) != effectiveOwnerId) {
-                return false;
-              }
-            case _EntriesScopeFilter.project:
-              if (e.scopeType != MemoryScopeType.project) return false;
-              if (effectiveOwnerId != null && e.ownerId != effectiveOwnerId) {
-                return false;
-              }
+          if (!_isLocked) {
+            switch (_scopeFilter) {
+              case _EntriesScopeFilter.all:
+                break;
+              case _EntriesScopeFilter.global:
+                if (e.scopeType != MemoryScopeType.global) return false;
+              case _EntriesScopeFilter.assistant:
+                if (e.scopeType != MemoryScopeType.assistant) return false;
+                if (effectiveOwnerId != null &&
+                    (e.ownerId ?? e.assistantId) != effectiveOwnerId) {
+                  return false;
+                }
+              case _EntriesScopeFilter.project:
+                if (e.scopeType != MemoryScopeType.project) return false;
+                if (effectiveOwnerId != null && e.ownerId != effectiveOwnerId) {
+                  return false;
+                }
+            }
           }
           if (_onlyLocked && !e.locked) return false;
           if (_selectedCategory != null && e.category != _selectedCategory) {
@@ -368,6 +518,10 @@ class _MemoryEntriesViewState extends ConsumerState<MemoryEntriesView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (widget.topHeader != null) ...[
+                      widget.topHeader!,
+                      const SizedBox(height: 12),
+                    ],
                     if (widget.dreamingRunning) ...[
                       QiaoyueStatusBanner(
                         icon: QiaoyueIcons.running,
@@ -396,51 +550,77 @@ class _MemoryEntriesViewState extends ConsumerState<MemoryEntriesView> {
                       ),
                       const SizedBox(height: 10),
                     ],
-                    QiaoyueSearchBar(
-                      controller: _search,
-                      hintText: '搜索记忆或主题',
-                      onChanged: (_) => setState(() {}),
-                    ),
-                    const SizedBox(height: 10),
-                    QiaoyueSegmentedControl<_EntriesScopeFilter>(
-                      value: _scopeFilter,
-                      options: [
-                        for (final f in _EntriesScopeFilter.values)
-                          (value: f, label: f.label),
-                      ],
-                      onChanged: (value) => setState(() {
-                        _scopeFilter = value;
-                        _selectedOwnerId = null;
-                      }),
-                    ),
-                    if (ownerIdsForScope.length > 1) ...[
-                      const SizedBox(height: 8),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            AppChoiceChip(
-                              label: '全部${_scopeFilter.label}',
-                              selected: effectiveOwnerId == null,
-                              onSelected: (_) =>
-                                  setState(() => _selectedOwnerId = null),
-                            ),
-                            for (final ownerId in ownerIdsForScope) ...[
-                              const SizedBox(width: 6),
-                              AppChoiceChip(
-                                label:
-                                    _scopeFilter ==
-                                        _EntriesScopeFilter.assistant
-                                    ? (assistantNames[ownerId] ?? '已删除的助手')
-                                    : (projectNames[ownerId] ?? '已删除项目'),
-                                selected: effectiveOwnerId == ownerId,
-                                onSelected: (_) =>
-                                    setState(() => _selectedOwnerId = ownerId),
-                              ),
-                            ],
-                          ],
-                        ),
+                    if (items.isNotEmpty || !_isLocked) ...[
+                      QiaoyueSearchBar(
+                        controller: _search,
+                        hintText: '搜索记忆或主题',
+                        onChanged: (_) => setState(() {}),
                       ),
+                    ],
+                    if (!_isLocked) ...[
+                      const SizedBox(height: 10),
+                      QiaoyueSegmentedControl<_EntriesScopeFilter>(
+                        key: const ValueKey('memory-scope-segmented'),
+                        value: _scopeFilter,
+                        options: [
+                          for (final f in _EntriesScopeFilter.values)
+                            (value: f, label: f.label),
+                        ],
+                        onChanged: (value) {
+                          setState(() {
+                            _scopeFilter = value;
+                            _selectedOwnerId = null;
+                          });
+                          _notifyActiveScope();
+                        },
+                      ),
+                      if (ownerIdsForScope.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        SingleChildScrollView(
+                          key: const ValueKey('memory-owner-filter-strip'),
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              AppChoiceChip(
+                                key: const ValueKey('memory-owner-all'),
+                                label: '全部${_scopeFilter.label}',
+                                selected: effectiveOwnerId == null,
+                                onSelected: (_) {
+                                  setState(() => _selectedOwnerId = null);
+                                  _notifyActiveScope();
+                                },
+                              ),
+                              for (final ownerId in ownerIdsForScope) ...[
+                                const SizedBox(width: 6),
+                                Builder(
+                                  builder: (_) {
+                                    final baseName =
+                                        _scopeFilter ==
+                                            _EntriesScopeFilter.assistant
+                                        ? (assistantNames[ownerId] ?? '已删除的助手')
+                                        : (projectNames[ownerId] ?? '已删除项目');
+                                    final count = ownerCounts[ownerId] ?? 0;
+                                    final chipLabel = count > 0
+                                        ? '$baseName · $count'
+                                        : baseName;
+                                    return AppChoiceChip(
+                                      key: ValueKey('memory-owner-$ownerId'),
+                                      label: chipLabel,
+                                      selected: effectiveOwnerId == ownerId,
+                                      onSelected: (_) {
+                                        setState(
+                                          () => _selectedOwnerId = ownerId,
+                                        );
+                                        _notifyActiveScope();
+                                      },
+                                    );
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                     if (items.isNotEmpty) ...[
                       const SizedBox(height: 8),
@@ -458,18 +638,29 @@ class _MemoryEntriesViewState extends ConsumerState<MemoryEntriesView> {
                             ),
                             const SizedBox(width: 6),
                             AppChoiceChip(
-                              label: '全部类别',
-                              selected: _selectedCategory == null,
-                              onSelected: (_) =>
-                                  setState(() => _selectedCategory = null),
+                              key: const ValueKey('memory-filter-category'),
+                              label: _selectedCategory == null
+                                  ? '分类：全部'
+                                  : '分类：${_selectedCategory!.label}',
+                              selected: _selectedCategory != null,
+                              onSelected: (_) => unawaited(_pickCategory()),
                             ),
-                            for (final cat in MemoryCategory.values) ...[
-                              const SizedBox(width: 6),
-                              AppChoiceChip(
-                                label: cat.label,
-                                selected: _selectedCategory == cat,
-                                onSelected: (_) =>
-                                    setState(() => _selectedCategory = cat),
+                            if (_selectedCategory != null) ...[
+                              const SizedBox(width: 4),
+                              TextButton(
+                                onPressed: () =>
+                                    setState(() => _selectedCategory = null),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: qy.ink2,
+                                  minimumSize: const Size(44, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                child: const Text(
+                                  '清除分类',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
                               ),
                             ],
                           ],
@@ -490,21 +681,29 @@ class _MemoryEntriesViewState extends ConsumerState<MemoryEntriesView> {
             ),
             if (items.isEmpty)
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 28, 16, 0),
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
                 sliver: SliverToBoxAdapter(
-                  child: AppEmptyState(
-                    title: '还没有长期记忆',
-                    message: '手动添加，或在个性化设置中开启自动更新',
-                    action: FilledButton.icon(
-                      style: AppControlStyle.inkPrimary(context),
-                      onPressed: () => showAppDialog<void>(
-                        context: context,
-                        builder: (_) => const MemoryEditor(),
-                      ),
-                      icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
-                      label: const Text('添加记忆'),
-                    ),
-                  ),
+                  child: widget.emptyStateBuilder != null
+                      ? widget.emptyStateBuilder!(context)
+                      : AppEmptyState(
+                          title: '还没有长期记忆',
+                          message: '手动添加，或在个性化设置中开启自动更新',
+                          action: FilledButton.icon(
+                            style: AppControlStyle.inkPrimary(context),
+                            onPressed: () => showAppDialog<void>(
+                              context: context,
+                              builder: (_) => MemoryEditor(
+                                initialScopeType:
+                                    widget.lockedScopeType ??
+                                    _scopeTypeFromFilter(_scopeFilter),
+                                initialOwnerId: effectiveOwnerId,
+                                lockScope: _isLocked,
+                              ),
+                            ),
+                            icon: const QiaoyueIcon(QiaoyueIcons.add, size: 18),
+                            label: const Text('添加记忆'),
+                          ),
+                        ),
                 ),
               )
             else if (filtered.isEmpty)
@@ -549,12 +748,13 @@ class _MemoryEntriesViewState extends ConsumerState<MemoryEntriesView> {
                           : Radius.zero,
                     );
                     final subtitleParts = <String>[
-                      resolveMemoryScopeLabel(
-                        entry.scopeType,
-                        entry.ownerId ?? entry.assistantId,
-                        assistantNames: assistantNames,
-                        projectNames: projectNames,
-                      ),
+                      if (!_isLocked)
+                        resolveMemoryScopeLabel(
+                          entry.scopeType,
+                          entry.ownerId ?? entry.assistantId,
+                          assistantNames: assistantNames,
+                          projectNames: projectNames,
+                        ),
                       entry.category.label,
                       if (entry.topic.trim().isNotEmpty) entry.topic.trim(),
                       entry.sourceType.label,
@@ -665,12 +865,22 @@ class _MemoryEntriesViewState extends ConsumerState<MemoryEntriesView> {
   }
 }
 
-/// 记忆条目新增与编辑对话框（支持作用域、分类、主题、锁定、置顶、有效期与原对话追溯）。
+/// 记忆条目新增与编辑对话框（支持作用域预选与锁定、分类、主题、锁定、置顶、有效期与原对话追溯）。
 class MemoryEditor extends ConsumerStatefulWidget {
-  const MemoryEditor({this.entry, this.onDelete, super.key});
+  const MemoryEditor({
+    this.entry,
+    this.onDelete,
+    this.initialScopeType,
+    this.initialOwnerId,
+    this.lockScope = false,
+    super.key,
+  });
 
   final MemoryEntry? entry;
   final VoidCallback? onDelete;
+  final MemoryScopeType? initialScopeType;
+  final String? initialOwnerId;
+  final bool lockScope;
 
   @override
   ConsumerState<MemoryEditor> createState() => _MemoryEditorState();
@@ -688,9 +898,20 @@ class _MemoryEditorState extends ConsumerState<MemoryEditor> {
       widget.entry?.category ?? MemoryCategory.preference;
   DateTime? _expiresAt;
   bool _clearExpiresAt = false;
-  String _scopeKey = 'global:';
+  late String _scopeKey = _buildInitialScopeKey();
   bool _saving = false;
   String? _error;
+
+  String _buildInitialScopeKey() {
+    final ownerId = widget.initialOwnerId?.trim();
+    return switch (widget.initialScopeType) {
+      MemoryScopeType.assistant when ownerId != null && ownerId.isNotEmpty =>
+        'assistant:$ownerId',
+      MemoryScopeType.project when ownerId != null && ownerId.isNotEmpty =>
+        'project:$ownerId',
+      _ => 'global:',
+    };
+  }
 
   @override
   void initState() {
@@ -805,21 +1026,26 @@ class _MemoryEditorState extends ConsumerState<MemoryEditor> {
       for (final a in assistants) 'assistant:${a.id}': '助手 · ${a.name}',
       for (final p in projects) 'project:${p.id}': '项目 · ${p.name}',
     };
-    if (!scopeOptions.containsKey(_scopeKey)) {
+    if (!widget.lockScope && !scopeOptions.containsKey(_scopeKey)) {
       _scopeKey = 'global:';
     }
+    final lockedScopeDescription = widget.lockScope && entry == null
+        ? '归属：${scopeOptions[_scopeKey] ?? '当前作用域'}'
+        : null;
 
     return PopScope(
       canPop: !_saving,
       child: AppDialog(
         title: entry == null ? '添加记忆' : '编辑记忆',
+        description: lockedScopeDescription,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (entry == null) ...[
+            if (entry == null && !widget.lockScope) ...[
               const QiaoyueFieldLabel('所属范围'),
               AppDropdown<String>(
+                key: const ValueKey('memory-editor-scope'),
                 label: '所属范围',
                 value: _scopeKey,
                 options: scopeOptions,

@@ -643,19 +643,26 @@ void main() {
         defaultModelSelection: model.ModelSelection(
           profileId: profile.id,
           modelId: 'model-a',
-          reasoningEffort: ReasoningEffort.medium,
         ),
       );
+      await container
+          .read(modelSelectionProvider.notifier)
+          .setReasoningEffort(
+            profileId: profile.id,
+            modelId: 'model-a',
+            effort: ReasoningEffort.medium,
+          );
       await controller().selectAssistant(assistant.id);
       if (!beforeFirstSend) await controller().send('第一轮');
       await container
           .read(modelSelectionProvider.notifier)
-          .saveSelection(
-            model.ModelSelection(
-              profileId: other.id,
-              modelId: 'model-b',
-              reasoningEffort: ReasoningEffort.high,
-            ),
+          .selectModel(profileId: other.id, modelId: 'model-b');
+      await container
+          .read(modelSelectionProvider.notifier)
+          .setReasoningEffort(
+            profileId: other.id,
+            modelId: 'model-b',
+            effort: ReasoningEffort.high,
           );
       if (beforeFirstSend) {
         expect(activeConversation(), isNull);
@@ -672,7 +679,6 @@ void main() {
       final saved = (await threadOf(id)).conversation.modelSelectionOverride!;
       expect(saved.profileId, other.id);
       expect(saved.modelId, 'model-b');
-      expect(saved.reasoningEffort, ReasoningEffort.high);
 
       controller().startNewConversation();
       await controller().selectAssistant(assistant.id);
@@ -695,40 +701,66 @@ void main() {
     });
   }
 
-  test('单独修改推理等级不会切换模型或改写助手默认值', () async {
+  test('推理等级绑定模型与助手无关：改写推理等级同步作用于使用该模型的助手，且助手不保存推理等级', () async {
     fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('好'));
-    final assistant = await controller().createAssistant(
-      name: '推理助手',
+    final assistantA = await controller().createAssistant(
+      name: '推理助手 A',
       defaultModelSelection: model.ModelSelection(
         profileId: profile.id,
         modelId: 'model-a',
         reasoningEffort: ReasoningEffort.medium,
       ),
     );
-    await controller().selectAssistant(assistant.id);
-    await container
-        .read(modelSelectionProvider.notifier)
-        .saveSelection(
-          model.ModelSelection(
-            profileId: profile.id,
-            modelId: 'model-a',
-            reasoningEffort: ReasoningEffort.off,
-          ),
-        );
-    await controller().send('关闭思考');
-    final conversationId = activeConversation()!;
-    expect(fakeProvider.lastRequest!.modelId, 'model-a');
-    expect(fakeProvider.lastRequest!.reasoningEffort, ReasoningEffort.off);
-    await controller().openConversation(conversationId);
+    final assistantB = await controller().createAssistant(
+      name: '推理助手 B',
+      defaultModelSelection: model.ModelSelection(
+        profileId: profile.id,
+        modelId: 'model-a',
+      ),
+    );
+    // 助手创建时不再把推理等级保存到 defaultModelSelection。
+    expect(
+      assistantA.defaultModelSelection!.reasoningEffort,
+      ReasoningEffort.off,
+    );
+
+    await controller().selectAssistant(assistantA.id);
     expect(
       (await container.read(modelSelectionProvider.future))!.effort,
       ReasoningEffort.off,
     );
-    final unchanged = (await container.read(assistantsProvider.future))
-        .singleWhere((item) => item.id == assistant.id);
+    await container
+        .read(modelSelectionProvider.notifier)
+        .setReasoningEffort(
+          profileId: profile.id,
+          modelId: 'model-a',
+          effort: ReasoningEffort.high,
+        );
+    await controller().send('开启高推理');
+    final conversationId = activeConversation()!;
+    expect(fakeProvider.lastRequest!.modelId, 'model-a');
+    expect(fakeProvider.lastRequest!.reasoningEffort, ReasoningEffort.high);
+
+    // 切换到另一位同样默认使用 model-a 的助手，推理等级自动跟随模型绑定值 high。
+    controller().startNewConversation();
+    await controller().selectAssistant(assistantB.id);
     expect(
-      unchanged.defaultModelSelection!.reasoningEffort,
-      ReasoningEffort.medium,
+      (await container.read(modelSelectionProvider.future))!.effort,
+      ReasoningEffort.high,
+    );
+
+    // 关闭 model-a 的推理后，再回到原会话也同步生效。
+    await container
+        .read(modelSelectionProvider.notifier)
+        .setReasoningEffort(
+          profileId: profile.id,
+          modelId: 'model-a',
+          effort: ReasoningEffort.off,
+        );
+    await controller().openConversation(conversationId);
+    expect(
+      (await container.read(modelSelectionProvider.future))!.effort,
+      ReasoningEffort.off,
     );
   });
 
@@ -773,12 +805,10 @@ void main() {
 
     await container
         .read(modelSelectionProvider.notifier)
-        .saveSelection(
-          model.ModelSelection(
-            profileId: profile.id,
-            modelId: 'model-a',
-            reasoningEffort: ReasoningEffort.medium,
-          ),
+        .setReasoningEffort(
+          profileId: profile.id,
+          modelId: 'model-a',
+          effort: ReasoningEffort.medium,
         );
     await container.read(modelSelectionProvider.future);
 
@@ -795,12 +825,13 @@ void main() {
     await container.refresh(providerProfilesProvider.future);
     await container
         .read(modelSelectionProvider.notifier)
-        .saveSelection(
-          model.ModelSelection(
-            profileId: profile.id,
-            modelId: 'model-b',
-            reasoningEffort: ReasoningEffort.medium,
-          ),
+        .selectModel(profileId: profile.id, modelId: 'model-b');
+    await container
+        .read(modelSelectionProvider.notifier)
+        .setReasoningEffort(
+          profileId: profile.id,
+          modelId: 'model-b',
+          effort: ReasoningEffort.medium,
         );
     await container.read(modelSelectionProvider.future);
     await controller().send('未登记模型');
@@ -817,15 +848,6 @@ void main() {
       ),
     );
     await container.refresh(providerProfilesProvider.future);
-    await container
-        .read(modelSelectionProvider.notifier)
-        .saveSelection(
-          model.ModelSelection(
-            profileId: profile.id,
-            modelId: 'model-b',
-            reasoningEffort: ReasoningEffort.medium,
-          ),
-        );
     await container.read(modelSelectionProvider.future);
 
     await controller().send('再来');
@@ -1382,12 +1404,13 @@ void main() {
 
     await container
         .read(modelSelectionProvider.notifier)
-        .saveSelection(
-          model.ModelSelection(
-            profileId: profile.id,
-            modelId: 'model-b',
-            reasoningEffort: ReasoningEffort.high,
-          ),
+        .selectModel(profileId: profile.id, modelId: 'model-b');
+    await container
+        .read(modelSelectionProvider.notifier)
+        .setReasoningEffort(
+          profileId: profile.id,
+          modelId: 'model-b',
+          effort: ReasoningEffort.high,
         );
     final conv2Selection = (await container.read(
       modelSelectionProvider.future,
@@ -1413,12 +1436,13 @@ void main() {
     // 5. 在新会话显式切换为 model-c 后，切回会话 1 / 会话 2 仍保持各自原模型。
     await container
         .read(modelSelectionProvider.notifier)
-        .saveSelection(
-          model.ModelSelection(
-            profileId: profile.id,
-            modelId: 'model-c',
-            reasoningEffort: ReasoningEffort.medium,
-          ),
+        .selectModel(profileId: profile.id, modelId: 'model-c');
+    await container
+        .read(modelSelectionProvider.notifier)
+        .setReasoningEffort(
+          profileId: profile.id,
+          modelId: 'model-c',
+          effort: ReasoningEffort.medium,
         );
     expect(
       (await container.read(modelSelectionProvider.future))!.model,
@@ -1468,13 +1492,7 @@ void main() {
     // 在会话 B 触发切换为 model-b 后立刻切回会话 A，不等待保存完成。
     final pending = container
         .read(modelSelectionProvider.notifier)
-        .saveSelection(
-          model.ModelSelection(
-            profileId: profile.id,
-            modelId: 'model-b',
-            reasoningEffort: ReasoningEffort.high,
-          ),
-        );
+        .selectModel(profileId: profile.id, modelId: 'model-b');
     await controller().openConversation(convA);
     await pending;
 

@@ -17,6 +17,8 @@ part 'model_selection.g.dart';
 
 /// 模型选择：会话显式覆盖优先于助手默认，再取「最近使用」，
 /// 否则回退到第一个服务商的默认模型 / 候选模型第一个。
+///
+/// 推理等级独立绑定在 `(profileId, modelId)` 模型维度上，与助手和会话解耦。
 @Riverpod(
   keepAlive: true,
   dependencies: [
@@ -30,6 +32,19 @@ part 'model_selection.g.dart';
 class ModelSelection extends _$ModelSelection {
   Future<void> _pendingSave = Future.value();
   int _saveRevision = 0;
+  int _effortSeq = 0;
+  final Map<(String, String), ReasoningEffort> _pendingEfforts = {};
+  final Map<(String, String), int> _effortRevisions = {};
+
+  /// 读取指定模型当前生效的推理等级（包含队列中尚未落盘的最新变更）。
+  ReasoningEffort effortFor({
+    required String profileId,
+    required String modelId,
+  }) =>
+      _pendingEfforts[(profileId, modelId)] ??
+      ref
+          .read(settingsStorageProvider)
+          .readModelReasoningEffort(profileId: profileId, model: modelId);
 
   @override
   Future<ChatModelSelection?> build() async {
@@ -93,7 +108,10 @@ class ModelSelection extends _$ModelSelection {
           return _describe(
             profile: candidate,
             model: selection.modelId,
-            effort: selection.reasoningEffort,
+            effort: settings.readModelReasoningEffort(
+              profileId: candidate.id,
+              model: selection.modelId,
+            ),
           );
         }
       }
@@ -132,7 +150,10 @@ class ModelSelection extends _$ModelSelection {
     return _describe(
       profile: profile,
       model: model,
-      effort: ReasoningEffort.fromName(settings.readLastReasoningEffort()),
+      effort: settings.readModelReasoningEffort(
+        profileId: profile.id,
+        model: model,
+      ),
     );
   }
 
@@ -150,13 +171,21 @@ class ModelSelection extends _$ModelSelection {
     effort: effort,
   );
 
-  /// 自动保存一份完整选择；串行写入，目标会话在点击时固定。
-  Future<void> saveSelection(model.ModelSelection selection) {
+  /// 切换当前会话（或新会话草稿）使用的模型，不覆盖目标模型绑定的推理等级。
+  Future<void> selectModel({
+    required String profileId,
+    required String modelId,
+  }) {
     final active = ref.read(activeConversationProvider);
     final revision = ++_saveRevision;
     final save = _pendingSave.then((_) async {
       if (!ref.mounted) return;
-      await _persistSelection(selection, active, revision);
+      await _persistModelSelection(
+        profileId: profileId,
+        modelId: modelId,
+        active: active,
+        revision: revision,
+      );
     });
     // 错误交给本次调用者；队列继续处理后续选择或重试。
     _pendingSave = save.then<void>(
@@ -167,11 +196,57 @@ class ModelSelection extends _$ModelSelection {
     return save;
   }
 
-  Future<void> _persistSelection(
-    model.ModelSelection selection,
-    ActiveConversationState active,
-    int revision,
-  ) async {
+  /// 更新指定模型绑定的推理等级；不锁定会话模型覆盖，也不改写助手配置。
+  Future<void> setReasoningEffort({
+    required String profileId,
+    required String modelId,
+    required ReasoningEffort effort,
+  }) {
+    final key = (profileId, modelId);
+    final seq = ++_effortSeq;
+    _pendingEfforts[key] = effort;
+    _effortRevisions[key] = seq;
+    final save = _pendingSave.then((_) async {
+      if (!ref.mounted) {
+        if (_effortRevisions[key] == seq) {
+          _pendingEfforts.remove(key);
+          _effortRevisions.remove(key);
+        }
+        return;
+      }
+      try {
+        await ref
+            .read(settingsStorageProvider)
+            .writeModelReasoningEffort(
+              profileId: profileId,
+              model: modelId,
+              effort: effort,
+            );
+      } finally {
+        if (_effortRevisions[key] == seq) {
+          _pendingEfforts.remove(key);
+          _effortRevisions.remove(key);
+        }
+      }
+    });
+    _pendingSave = save.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    ref.invalidateSelf();
+    return save;
+  }
+
+  Future<void> _persistModelSelection({
+    required String profileId,
+    required String modelId,
+    required ActiveConversationState active,
+    required int revision,
+  }) async {
+    final selection = model.ModelSelection(
+      profileId: profileId,
+      modelId: modelId,
+    );
     final conversationId = active.conversationId;
     if (conversationId != null) {
       // 已有会话的模型切换仅写入当前会话，不改写全局「新会话最近使用」配置，
@@ -184,11 +259,9 @@ class ModelSelection extends _$ModelSelection {
     }
     final settings = ref.read(settingsStorageProvider);
     await settings.writeLastModelSelection(
-      profileId: selection.profileId,
-      model: selection.modelId,
+      profileId: profileId,
+      model: modelId,
     );
-    if (!ref.mounted) return;
-    await settings.writeLastReasoningEffort(selection.reasoningEffort.name);
     if (!ref.mounted) return;
     final current = ref.read(activeConversationProvider);
     if (revision == _saveRevision &&

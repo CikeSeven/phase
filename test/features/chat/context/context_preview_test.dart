@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
-import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/token_usage.dart';
 import 'package:phase/features/chat/context/context_preview.dart';
@@ -65,9 +64,7 @@ void main() {
     );
     await h.container
         .read(modelSelectionProvider.notifier)
-        .saveSelection(
-          ModelSelection(profileId: h.profile.id, modelId: 'model-b'),
-        );
+        .selectModel(profileId: h.profile.id, modelId: 'model-b');
     final changed = (await h.container.read(
       contextPreviewProvider(id).future,
     ))!;

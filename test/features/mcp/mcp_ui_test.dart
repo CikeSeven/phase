@@ -6,7 +6,7 @@ import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_elastic_switch.dart';
 import 'package:phase/data/models/mcp_server_profile.dart';
 import 'package:phase/data/repositories/mcp_server_repository.dart';
-import 'package:phase/features/mcp/assistant_mcp_section.dart';
+import 'package:phase/features/assistants/assistant_extension_sheets.dart';
 import 'package:phase/features/mcp/mcp_edit_page.dart';
 import 'package:phase/features/mcp/mcp_servers_page.dart';
 
@@ -97,7 +97,7 @@ void main() {
     });
   }
 
-  testWidgets('第三方工具默认关闭，编辑启用草稿不出现执行策略', (tester) async {
+  testWidgets('第三方工具默认关闭，选择底板取消保留原值，保存后生效且不出现执行策略', (tester) async {
     late ToolLoopHarness h;
     await tester.runAsync(() async {
       h = await ToolLoopHarness.create();
@@ -116,18 +116,26 @@ void main() {
         child: MaterialApp(
           theme: AppTheme.light(),
           home: Scaffold(
-            body: StatefulBuilder(
-              builder: (context, setState) => SingleChildScrollView(
-                child: AssistantMcpSection(
-                  serverIds: names,
-                  onChanged: (value) => setState(() => names = value),
-                ),
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  final next = await showAssistantMcpSheet(
+                    context,
+                    initialServerIds: names,
+                  );
+                  if (next != null) names = next;
+                },
+                child: const Text('打开 MCP 选择'),
               ),
             ),
           ),
         ),
       ),
     );
+    await tester.pumpAndSettle();
+
+    // 取消关闭不改原值。
+    await tester.tap(find.text('打开 MCP 选择'));
     await tester.pumpAndSettle();
     final row = find.byKey(ValueKey('mcp-enable-${profile.id}'));
     expect(
@@ -140,8 +148,19 @@ void main() {
     );
     await tester.tap(row);
     await tester.pumpAndSettle();
-    expect(names, {profile.id});
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(names, isEmpty);
+
+    // 勾选后点保存生效，且不出现执行策略。
+    await tester.tap(find.text('打开 MCP 选择'));
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
     expect(find.text('执行策略'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('assistant-mcp-save')));
+    await tester.pumpAndSettle();
+    expect(names, {profile.id});
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

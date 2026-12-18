@@ -8,6 +8,7 @@ import '../../../data/models/attachment.dart';
 import '../engine/ui_component_registry.dart';
 import '../engine/ui_expression_engine.dart';
 import '../engine/ui_limits.dart';
+import '../models/ui_document.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
 import 'ui_canvas_widget.dart';
@@ -90,7 +91,12 @@ class UiNodeRenderer extends StatelessWidget {
         message: UiSubtreeErrorBox.sanitize(node.nodeError!),
       );
     }
-    return uiGuardBuild(context, () => _dispatch(context));
+    return uiGuardBuild(
+      context,
+      () => _dispatch(context),
+      controller: controller,
+      node: node,
+    );
   }
 
   /// 展开同级 `<If>...</If><Else>...</Else>` 配对，避免容器出现空白间隔。
@@ -464,13 +470,43 @@ class _UiNodeSkeleton extends StatelessWidget {
   }
 }
 
-/// 子组件渲染隔离边界：捕获求值期 [UiExprException] 及意外异常，降级为脱敏局部提示。
-Widget uiGuardBuild(BuildContext context, Widget Function() builder) {
+/// 子组件渲染隔离边界：捕获求值期 [UiExprException] 及意外异常，降级为脱敏局部提示，
+/// 并将原始原因写入运行期诊断（供「查看描述 -> 诊断」检视）。
+Widget uiGuardBuild(
+  BuildContext context,
+  Widget Function() builder, {
+  UiBlockController? controller,
+  UiNode? node,
+}) {
   try {
-    return builder();
-  } on UiExprException {
+    final widget = builder();
+    if (controller != null && node != null && widget is! UiSubtreeErrorBox) {
+      controller.clearNodeRuntimeDiagnostic(node.key);
+    }
+    return widget;
+  } on UiExprException catch (e) {
+    if (controller != null && node != null) {
+      controller.recordRuntimeDiagnostic(
+        UiDiagnostic(
+          severity: UiDiagnosticSeverity.error,
+          message: '${node.type} 求值失败：${e.message}',
+          nodeKey: node.key,
+          code: 'runtime_expr_error',
+        ),
+      );
+    }
     return const UiSubtreeErrorBox();
-  } on Object {
+  } on Object catch (e) {
+    if (controller != null && node != null) {
+      controller.recordRuntimeDiagnostic(
+        UiDiagnostic(
+          severity: UiDiagnosticSeverity.error,
+          message: '${node.type} 渲染失败：$e',
+          nodeKey: node.key,
+          code: 'runtime_render_error',
+        ),
+      );
+    }
     return const UiSubtreeErrorBox();
   }
 }

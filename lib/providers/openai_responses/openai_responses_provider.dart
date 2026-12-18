@@ -53,9 +53,17 @@ class OpenAiResponsesProvider implements CloseableAiProvider {
 
   bool get _useRustDirect => _injectedDio == null && PhaseCore.isInitialized;
 
+  ProviderTimeoutConfig get _timeouts => _profile.gatewayConfig.timeouts;
+
   Dio get _dio =>
       _injectedDio ??
-      (_fallbackDio ??= createAppDio(baseUrl: _profile.baseUrl, proxy: _proxy));
+      (_fallbackDio ??= createAppDio(
+        baseUrl: _profile.baseUrl,
+        proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
+      ));
 
   @override
   void close() {
@@ -106,6 +114,9 @@ class OpenAiResponsesProvider implements CloseableAiProvider {
             payload: routed.payload,
             headers: routed.headers,
             proxy: _proxy,
+            connectTimeout: _timeouts.connectTimeout,
+            firstByteTimeout: _timeouts.firstByteTimeout,
+            chunkIdleTimeout: _timeouts.chunkIdleTimeout,
           )
         : postSseStream(
             dio: _dio,
@@ -113,6 +124,8 @@ class OpenAiResponsesProvider implements CloseableAiProvider {
             payload: routed.payload,
             headers: routed.headers,
             decode: ResponsesSseDecoder.decode,
+            receiveTimeout: _timeouts.firstByteTimeout,
+            chunkTimeout: _timeouts.chunkIdleTimeout,
           );
     yield* normalizeOpenAiUsage(stream, request.modelId);
   }
@@ -125,6 +138,9 @@ class OpenAiResponsesProvider implements CloseableAiProvider {
         uri,
         headers: _headers,
         proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
       );
       final data = json?['data'];
       if (data is! List) return const [];
@@ -137,7 +153,10 @@ class OpenAiResponsesProvider implements CloseableAiProvider {
     try {
       final response = await _dio.getUri<Map<String, dynamic>>(
         uri,
-        options: Options(headers: _headers),
+        options: Options(
+          headers: _headers,
+          receiveTimeout: _timeouts.firstByteTimeout,
+        ),
       );
       final data = response.data?['data'];
       if (data is! List) {

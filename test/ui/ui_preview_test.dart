@@ -310,12 +310,7 @@ void main() {
         current: ModelSelection(profileId: gatewayId, modelId: 'gpt-5.6-sol'),
       );
       await tester.pumpAndSettle();
-      final effort = find.byKey(const ValueKey('assistant-effort-high'));
-      await tester.ensureVisible(effort);
-      await tester.pumpAndSettle();
-      await tester.tap(effort);
-      await tester.pumpAndSettle();
-      await _save(tester, '$mode-assistant-effort');
+      await _save(tester, '$mode-assistant-model');
       await tester.ensureVisible(find.byTooltip('关闭'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('关闭'));

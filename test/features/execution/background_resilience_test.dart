@@ -138,8 +138,22 @@ void main() {
       final dio = createAppDio(baseUrl: 'https://example.test');
       expect(dio.options.connectTimeout, const Duration(seconds: 12));
       expect(dio.options.sendTimeout, const Duration(seconds: 60));
-      expect(dio.options.receiveTimeout, const Duration(seconds: 180));
+      expect(dio.options.receiveTimeout, const Duration(seconds: 600));
       expect(dio.httpClientAdapter, isA<PhaseRustHttpClientAdapter>());
+
+      final customDio = createAppDio(
+        baseUrl: 'https://example.test',
+        connectTimeout: const Duration(seconds: 25),
+        firstByteTimeout: const Duration(seconds: 300),
+        chunkIdleTimeout: const Duration(seconds: 90),
+      );
+      expect(customDio.options.connectTimeout, const Duration(seconds: 25));
+      expect(customDio.options.receiveTimeout, const Duration(seconds: 300));
+      final adapter = customDio.httpClientAdapter as PhaseRustHttpClientAdapter;
+      expect(adapter.defaultConnectTimeout, const Duration(seconds: 25));
+      expect(adapter.defaultFirstByteTimeout, const Duration(seconds: 300));
+      expect(adapter.defaultChunkIdleTimeout, const Duration(seconds: 90));
+      customDio.close(force: true);
 
       // 验证 Rust 连接池在网络切换事件时自愈驱逐旧连接并推进代数。
       final before = PhaseNetClient.poolStats();

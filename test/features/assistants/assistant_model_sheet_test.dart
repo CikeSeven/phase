@@ -18,20 +18,23 @@ void main() {
       (const Size(640, 360), 0.0),
       (const Size(320, 760), 300.0),
     ]) {
-      testWidgets('${theme.brightness} $size 键盘 $keyboard 大字推理选择可达且取消不提交', (
+      testWidgets('${theme.brightness} $size 键盘 $keyboard 仅选模型不展示推理等级，取消不提交', (
         tester,
       ) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
         addTearDown(tester.view.reset);
+        // 即使传入历史遗留带推理等级的选择，助手底板也不展示或继续写回推理等级。
         const current = ModelSelection(
           profileId: 'profile',
           modelId: 'reasoner',
+          reasoningEffort: ReasoningEffort.high,
           temperature: 0.7,
           maxOutputTokens: 2048,
         );
         ModelSelection? result;
+        var cleared = false;
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
@@ -44,6 +47,7 @@ void main() {
                     baseUrl: 'https://example.invalid',
                     models: const [
                       ProfileModel(id: 'reasoner', supportsReasoning: true),
+                      ProfileModel(id: 'fast-chat'),
                     ],
                     createdAt: DateTime(2026),
                   ),
@@ -64,6 +68,7 @@ void main() {
                         result = await showAssistantModelSheet(
                           context,
                           current: current,
+                          onClear: () => cleared = true,
                         ),
                     child: const Text('选择默认模型'),
                   ),
@@ -72,48 +77,47 @@ void main() {
             ),
           ),
         );
-        Future<void> chooseEffort() async {
-          await tester.tap(find.text('选择默认模型'));
-          await tester.pumpAndSettle();
-          final segmented = find.byType(
-            QiaoyueSegmentedControl<ReasoningEffort>,
-          );
-          final high = find.descendant(
-            of: segmented,
-            matching: find.text(ReasoningEffort.high.label),
-          );
-          await tester.ensureVisible(high);
-          await tester.pumpAndSettle();
-          await tester.tap(high);
-          await tester.pumpAndSettle();
-          expect(
-            tester
-                .widget<QiaoyueSegmentedControl<ReasoningEffort>>(segmented)
-                .value,
-            ReasoningEffort.high,
-          );
-          expect(tester.takeException(), isNull);
-        }
 
-        await chooseEffort();
+        await tester.tap(find.text('选择默认模型'));
+        await tester.pumpAndSettle();
+        expect(find.text('推理等级'), findsNothing);
+        expect(
+          find.byType(QiaoyueSegmentedControl<ReasoningEffort>),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+
         await tester.ensureVisible(find.byTooltip('关闭'));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('关闭'));
         await tester.pumpAndSettle();
         expect(result, isNull);
-        expect(current.reasoningEffort, ReasoningEffort.off);
-        await chooseEffort();
+        expect(cleared, isFalse);
+
+        await tester.tap(find.text('选择默认模型'));
+        await tester.pumpAndSettle();
         final model = find.byKey(
-          const ValueKey('assistant-model-profile-reasoner'),
+          const ValueKey('assistant-model-profile-fast-chat'),
         );
         await tester.ensureVisible(model);
         await tester.pumpAndSettle();
         await tester.tap(model);
         await tester.pumpAndSettle();
-        expect(result!.modelId, current.modelId);
-        expect(result!.reasoningEffort, ReasoningEffort.high);
+        expect(result!.profileId, 'profile');
+        expect(result!.modelId, 'fast-chat');
+        expect(result!.reasoningEffort, ReasoningEffort.off);
         expect(result!.temperature, current.temperature);
         expect(result!.maxOutputTokens, current.maxOutputTokens);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text('选择默认模型'));
+        await tester.pumpAndSettle();
+        final clearBtn = find.byKey(const ValueKey('clear-default-model'));
+        await tester.ensureVisible(clearBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(clearBtn);
+        await tester.pumpAndSettle();
+        expect(cleared, isTrue);
         expect(tester.takeException(), isNull);
       });
     }

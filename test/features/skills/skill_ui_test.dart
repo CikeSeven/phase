@@ -12,9 +12,8 @@ import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_loading_indicator.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/skill_repository.dart';
-import 'package:phase/features/assistants/assistant_edit_page.dart';
+import 'package:phase/features/assistants/assistant_detail_page.dart';
 import 'package:phase/features/skills/skill_controller.dart';
-import 'package:phase/features/skills/assistant_skills_section.dart';
 import 'package:phase/features/skills/skill_detail_page.dart';
 import 'package:phase/features/skills/skill_import_page.dart';
 import 'package:phase/features/skills/skill_import_source.dart';
@@ -258,7 +257,7 @@ void main() {
     });
   }
 
-  testWidgets('助手 Skill 选择仅改草稿，取消保留原值，保存默认询问', (tester) async {
+  testWidgets('助手 Skill 选择底板仅改草稿，取消保留原值，保存生效', (tester) async {
     late ToolLoopHarness h;
     late String skillId;
     await tester.runAsync(() async {
@@ -289,7 +288,7 @@ void main() {
           path: '/edit',
           pageBuilder: (context, state) => MaterialPage(
             key: state.pageKey,
-            child: AssistantEditPage(assistantId: assistant.id),
+            child: AssistantDetailPage(assistantId: assistant.id),
           ),
         ),
       ],
@@ -305,56 +304,42 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    router.push('/edit');
+    await _pumpIo(tester);
+    await tester.pumpAndSettle();
+
+    final detailScrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('assistant-detail-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final skillsEntry = find.byKey(const ValueKey('assistant-skills-row'));
+    await tester.scrollUntilVisible(
+      skillsEntry,
+      200,
+      scrollable: detailScrollable,
+    );
+    await tester.ensureVisible(skillsEntry);
+    await tester.pumpAndSettle();
+
     for (final save in [false, true]) {
-      router.push('/edit');
+      await tester.tap(skillsEntry);
       await _pumpIo(tester);
       await tester.pumpAndSettle();
-      final editScrollable = find
-          .descendant(
-            of: find.byKey(const ValueKey('assistant-edit-scroll')),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      final capabilitiesToggle = find.byKey(
-        const ValueKey('assistant-section-capabilities'),
-      );
-      await tester.scrollUntilVisible(
-        capabilitiesToggle,
-        200,
-        scrollable: editScrollable,
-      );
-      await tester.tap(capabilitiesToggle);
-      await _pumpIo(tester);
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byType(AssistantSkillsSection),
-        200,
-        scrollable: editScrollable,
-      );
-      await _pumpIo(tester);
-      await tester.pumpAndSettle();
+
       final skillRow = find.byKey(ValueKey('skill-enable-$skillId'));
-      await tester.scrollUntilVisible(
-        skillRow,
-        200,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey('assistant-edit-scroll')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      await tester.ensureVisible(skillRow);
-      await tester.pumpAndSettle();
+      expect(skillRow, findsOneWidget);
       await tester.tap(skillRow);
       await tester.pumpAndSettle();
+      // 点保存前仅改底板草稿，不写库。
       expect((await assistants.getById(assistant.id))!.skillIds, isEmpty);
       if (save) {
-        await tester.tap(find.byKey(const ValueKey('save-assistant')));
+        await tester.tap(find.byKey(const ValueKey('assistant-skills-save')));
         await _pumpIo(tester);
         await tester.pumpAndSettle();
       } else {
-        router.pop();
+        await tester.tap(find.byTooltip('关闭'));
         await tester.pumpAndSettle();
       }
       expect(

@@ -62,8 +62,8 @@ abstract final class UiResourceLimits {
   /// 受限表达式最大递归深度。
   static const int maxExprDepth = 32;
 
-  /// 受限表达式单次求值最大步数（防死循环或指数爆炸）。
-  static const int maxExprSteps = 600;
+  /// 受限表达式单次求值最大步数（防死循环或指数爆炸；需容纳 180 点复杂曲线采样与 200 项集合变换）。
+  static const int maxExprSteps = 20000;
 
   /// `samplePath` / `range` 一次最多生成的点数。
   static const int maxGeneratedSamples = 180;

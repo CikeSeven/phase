@@ -27,6 +27,7 @@ import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/skill_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
 import '../browser/browser_clear_data_sheet.dart';
+import '../chat/active_conversation.dart';
 import '../chat/chat_providers.dart';
 import '../commands/command_channels_controller.dart';
 import '../execution/execution_api.g.dart';
@@ -303,6 +304,9 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
       (sum, item) => sum + item.models.length,
     );
     final assistants = ref.watch(assistantsProvider).value ?? const [];
+    final currentAssistant = ref.watch(
+      currentAssistantProvider(ref.watch(activeConversationProvider)),
+    );
     final imageModel = ref
         .watch(imageGenerationRepositoryProvider)
         .read()
@@ -399,7 +403,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
 
     final assistantSubtitle = assistants.isEmpty
         ? '尚未创建'
-        : '${assistants.length} 个 · 当前：${assistants.first.name}';
+        : '${assistants.length} 个 · 当前：${(currentAssistant ?? assistants.first).name}';
 
     final mediaSubtitle =
         '图像：${imageModel ?? '未设置'} · 视频：${videoModel ?? '未设置'}';

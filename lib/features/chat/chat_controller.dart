@@ -515,7 +515,9 @@ class ChatController extends _$ChatController {
             ? null
             : normalizedStyle,
         systemPrompt: systemPrompt.trim(),
-        defaultModelSelection: defaultModelSelection,
+        defaultModelSelection: _stripAssistantReasoningEffort(
+          defaultModelSelection,
+        ),
         mcpServerIds: mcpServerIds,
         skillIds: skillIds,
         memoryScope: resolvedMemoryScope,
@@ -584,7 +586,9 @@ class ChatController extends _$ChatController {
             clearStyleOverride ||
             (styleOverride != null && styleOverride.trim().isEmpty),
         systemPrompt: systemPrompt.trim(),
-        defaultModelSelection: defaultModelSelection,
+        defaultModelSelection: _stripAssistantReasoningEffort(
+          defaultModelSelection,
+        ),
         clearDefaultModel: clearDefaultModel,
         mcpServerIds: mcpServerIds,
         skillIds: skillIds,
@@ -2482,6 +2486,7 @@ class ChatController extends _$ChatController {
     final profiles = await (await ref.read(
       providerProfileRepositoryProvider.future,
     )).listProfiles();
+    final settings = ref.read(settingsStorageProvider);
     for (final selected in [
       conversation.modelSelectionOverride,
       assistant?.defaultModelSelection,
@@ -2494,11 +2499,13 @@ class ChatController extends _$ChatController {
       return describeChatModelSelection(
         profile: profile,
         model: selected.modelId,
-        effort: selected.reasoningEffort,
+        effort: settings.readModelReasoningEffort(
+          profileId: profile.id,
+          model: selected.modelId,
+        ),
       );
     }
     if (profiles.isEmpty) return null;
-    final settings = ref.read(settingsStorageProvider);
     final profile =
         profiles
             .where((entry) => entry.id == settings.readLastProfileId())
@@ -2513,7 +2520,10 @@ class ChatController extends _$ChatController {
     return describeChatModelSelection(
       profile: profile,
       model: modelId,
-      effort: ReasoningEffort.fromName(settings.readLastReasoningEffort()),
+      effort: settings.readModelReasoningEffort(
+        profileId: profile.id,
+        model: modelId,
+      ),
     );
   }
 
@@ -2958,6 +2968,7 @@ class ChatController extends _$ChatController {
     final profiles = await (await ref.read(
       providerProfileRepositoryProvider.future,
     )).listProfiles();
+    final settings = ref.read(settingsStorageProvider);
     final origin = task.runId == null
         ? null
         : await (await ref.read(agentRunRepositoryProvider.future))
@@ -2975,11 +2986,13 @@ class ChatController extends _$ChatController {
       return describeChatModelSelection(
         profile: profile,
         model: selected.modelId,
-        effort: selected.reasoningEffort,
+        effort: settings.readModelReasoningEffort(
+          profileId: profile.id,
+          model: selected.modelId,
+        ),
       );
     }
     if (task.runId == null && profiles.isNotEmpty) {
-      final settings = ref.read(settingsStorageProvider);
       final profile =
           profiles
               .where((entry) => entry.id == settings.readLastProfileId())
@@ -2994,11 +3007,22 @@ class ChatController extends _$ChatController {
         return describeChatModelSelection(
           profile: profile,
           model: modelId,
-          effort: ReasoningEffort.fromName(settings.readLastReasoningEffort()),
+          effort: settings.readModelReasoningEffort(
+            profileId: profile.id,
+            model: modelId,
+          ),
         );
       }
     }
     throw const OperationFailure('任务所属会话没有可用模型，请配置后重试续答');
+  }
+
+  /// 助手默认模型仅绑定服务商与模型本身，不持久化推理等级。
+  model.ModelSelection? _stripAssistantReasoningEffort(
+    model.ModelSelection? selection,
+  ) {
+    if (selection == null) return null;
+    return selection.copyWith(reasoningEffort: ReasoningEffort.off);
   }
 
   void _checkRecoveredConversation(String? id) {

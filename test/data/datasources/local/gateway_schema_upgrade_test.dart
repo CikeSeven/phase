@@ -171,6 +171,11 @@ void main() {
               port: 1080,
               credentialsRef: 'proxy-ref-1',
             ),
+            timeouts: ProviderTimeoutConfig(
+              connectTimeoutSeconds: 20,
+              firstByteTimeoutSeconds: 900,
+              chunkIdleTimeoutSeconds: 240,
+            ),
           ),
           models: [
             migrated.models.single.withSettings(
@@ -205,6 +210,14 @@ void main() {
         expect(loaded.gatewayConfig.customHeaders, hasLength(2));
         expect(loaded.gatewayConfig.proxy.mode, ProxyMode.socks5);
         expect(loaded.gatewayConfig.proxy.credentialsRef, 'proxy-ref-1');
+        expect(
+          loaded.gatewayConfig.timeouts,
+          const ProviderTimeoutConfig(
+            connectTimeoutSeconds: 20,
+            firstByteTimeoutSeconds: 900,
+            chunkIdleTimeoutSeconds: 240,
+          ),
+        );
         expect(loaded.models.single.topP, 0.96);
         expect(loaded.models.single.extraBody, {
           'seed': 42,

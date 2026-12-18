@@ -20,7 +20,6 @@ import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
 import '../../../data/models/conversation_mode.dart';
-import '../../../data/models/model_selection.dart' as model;
 import '../../../data/models/profile_model.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/reasoning_effort.dart';
@@ -78,9 +77,12 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
   ReasoningEffort _selectedEffort = ReasoningEffort.off;
   String _query = '';
   String? _saveError;
+  bool _modelSaveFailed = false;
+  bool _effortSaveFailed = false;
   bool _initialized = false;
   bool _savingMode = false;
-  int _saveRevision = 0;
+  int _modelRevision = 0;
+  int _effortRevision = 0;
 
   @override
   void initState() {
@@ -352,19 +354,31 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
   }
 
   Future<void> _selectAssistant(Assistant assistant) async {
-    final revisionBefore = _saveRevision;
+    final modelRevBefore = _modelRevision;
+    final effortRevBefore = _effortRevision;
     try {
       await ref
           .read(chatControllerProvider.notifier)
           .selectAssistant(assistant.id);
-      if (!mounted || _saveRevision != revisionBefore) return;
+      if (!mounted ||
+          _modelRevision != modelRevBefore ||
+          _effortRevision != effortRevBefore) {
+        return;
+      }
       final selection = await ref.read(modelSelectionProvider.future);
-      if (!mounted || _saveRevision != revisionBefore) return;
+      if (!mounted ||
+          _modelRevision != modelRevBefore ||
+          _effortRevision != effortRevBefore) {
+        return;
+      }
       setState(() {
         _initialSelection = selection;
         _selectedProfileId = selection?.profile.id;
         _selectedModel = selection?.model;
         _selectedEffort = selection?.effort ?? ReasoningEffort.off;
+        _modelSaveFailed = false;
+        _effortSaveFailed = false;
+        _saveError = null;
       });
     } on Failure catch (error) {
       if (!mounted) return;
@@ -564,13 +578,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
               for (final effort in ReasoningEffort.values)
                 (value: effort, label: effort.label),
             ],
-            onChanged: (effort) {
-              setState(() {
-                _selectedEffort = effort;
-                _saveError = null;
-              });
-              _autoSaveSelection();
-            },
+            onChanged: _chooseEffort,
           ),
         ],
         if (_saveError != null) ...[
@@ -583,10 +591,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
                   style: TextStyle(fontSize: 12.5, color: qy.err),
                 ),
               ),
-              TextButton(
-                onPressed: _autoSaveSelection,
-                child: const Text('重试'),
-              ),
+              TextButton(onPressed: _retryFailedSave, child: const Text('重试')),
             ],
           ),
         ],
@@ -655,13 +660,37 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
 
   Future<void> _choose(_PickerEntry entry) async {
     FocusScope.of(context).unfocus();
+    final profileId = entry.profile.id;
+    final modelId = entry.model!.id;
+    final effort = ref
+        .read(modelSelectionProvider.notifier)
+        .effortFor(profileId: profileId, modelId: modelId);
+    // 切换模型时递增推理修订号，丢弃前一个模型尚未完成的推理保存错误提示。
+    _effortRevision++;
     setState(() {
-      _selectedProfileId = entry.profile.id;
-      _selectedModel = entry.model!.id;
+      _selectedProfileId = profileId;
+      _selectedModel = modelId;
+      _selectedEffort = effort;
+      _modelSaveFailed = false;
+      _effortSaveFailed = false;
       _saveError = null;
     });
-    await _autoSaveSelection();
+    await _persistChanges(saveModel: true, saveEffort: false);
   }
+
+  Future<void> _chooseEffort(ReasoningEffort effort) async {
+    final retryModel = _modelSaveFailed;
+    setState(() {
+      _selectedEffort = effort;
+      _saveError = null;
+    });
+    await _persistChanges(saveModel: retryModel, saveEffort: true);
+  }
+
+  Future<void> _retryFailedSave() => _persistChanges(
+    saveModel: _modelSaveFailed,
+    saveEffort: _effortSaveFailed,
+  );
 
   void _openConfiguration([String? profileId]) {
     final router = GoRouter.of(context);
@@ -673,33 +702,72 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     );
   }
 
-  Future<void> _autoSaveSelection() async {
+  Future<void> _persistChanges({
+    required bool saveModel,
+    required bool saveEffort,
+  }) async {
     final profileId = _selectedProfileId;
     final modelId = _selectedModel;
-    if (profileId == null || modelId == null) return;
-    final revision = ++_saveRevision;
+    if (profileId == null || modelId == null || (!saveModel && !saveEffort)) {
+      return;
+    }
+    final effort = _selectedEffort;
+    final modelRev = saveModel ? ++_modelRevision : null;
+    final effortRev = saveEffort ? ++_effortRevision : null;
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _saveError = null);
-    try {
-      await ref
-          .read(modelSelectionProvider.notifier)
-          .saveSelection(
-            model.ModelSelection(
-              profileId: profileId,
-              modelId: modelId,
-              reasoningEffort: _selectedEffort,
-            ),
-          );
-    } catch (error) {
-      if (revision != _saveRevision) return;
-      final message = error is Failure
-          ? '未能完整保存选择：${error.userMessage}'
-          : '未能完整保存选择，重试。';
-      if (mounted) {
-        setState(() => _saveError = message);
-      } else if (messenger.mounted) {
-        messenger.showSnackBar(buildAppSnackBar(content: Text(message)));
+    final notifier = ref.read(modelSelectionProvider.notifier);
+
+    Object? modelError;
+    if (saveModel) {
+      try {
+        await notifier.selectModel(profileId: profileId, modelId: modelId);
+      } catch (error) {
+        modelError = error;
       }
+    }
+
+    Object? effortError;
+    if (saveEffort) {
+      if (modelError != null) {
+        effortError = modelError;
+      } else {
+        try {
+          await notifier.setReasoningEffort(
+            profileId: profileId,
+            modelId: modelId,
+            effort: effort,
+          );
+        } catch (error) {
+          effortError = error;
+        }
+      }
+    }
+
+    final modelRelevant = modelRev != null && modelRev == _modelRevision;
+    final effortRelevant = effortRev != null && effortRev == _effortRevision;
+    if (!modelRelevant && !effortRelevant) return;
+
+    if (modelRelevant) _modelSaveFailed = modelError != null;
+    if (effortRelevant) _effortSaveFailed = effortError != null;
+
+    final failure =
+        (modelRelevant ? modelError : null) ??
+        (effortRelevant ? effortError : null);
+    if (failure == null) {
+      if (mounted && !_modelSaveFailed && !_effortSaveFailed) {
+        setState(() => _saveError = null);
+      }
+      return;
+    }
+
+    final message = failure is Failure
+        ? '未能完整保存选择：${failure.userMessage}'
+        : '未能完整保存选择，重试。';
+    if (mounted) {
+      setState(() => _saveError = message);
+    } else if (messenger.mounted) {
+      messenger.showSnackBar(buildAppSnackBar(content: Text(message)));
     }
   }
 }

@@ -39,7 +39,12 @@ class UiDataTableWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildTable(context));
+    return uiGuardBuild(
+      context,
+      () => _buildTable(context),
+      controller: controller,
+      node: node,
+    );
   }
 
   Widget _buildTable(BuildContext context) {

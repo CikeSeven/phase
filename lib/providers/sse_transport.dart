@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 
 import '../core/error/provider_error.dart';
 import '../data/models/chat_chunk.dart';
+import '../data/models/provider_gateway.dart';
 import 'dio_failure_mapper.dart';
 
 /// 从 SSE 字节流提取事件载荷，多行 `data:` 以换行连接。
@@ -121,7 +122,10 @@ Stream<ChatChunk> postSseStream({
   required Map<String, dynamic> payload,
   required Map<String, String> headers,
   required Stream<ChatChunk> Function(Stream<List<int>> body) decode,
-  Duration chunkTimeout = const Duration(seconds: 120),
+  Duration? receiveTimeout,
+  Duration chunkTimeout = const Duration(
+    seconds: ProviderTimeoutConfig.defaultChunkIdleTimeoutSeconds,
+  ),
 }) {
   final cancelToken = CancelToken();
   final controller = StreamController<ChatChunk>();
@@ -139,7 +143,11 @@ Stream<ChatChunk> postSseStream({
       final response = await dio.postUri<ResponseBody>(
         uri,
         data: payload,
-        options: Options(responseType: ResponseType.stream, headers: headers),
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: headers,
+          receiveTimeout: receiveTimeout,
+        ),
         cancelToken: cancelToken,
       );
       if (cancelled) return;

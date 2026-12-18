@@ -200,5 +200,61 @@ void main() {
       expect(result.isError, isTrue);
       expect(result.errorCode, 'schemaExceedsContextBudget');
     });
+
+    test('多词查询按命中词数降序召回高相关工具，且不因单泛词误召回无关项', () {
+      final entries = [
+        ToolCatalogEntry(
+          sourceKind: 'builtIn',
+          sourceId: 'builtIn',
+          sourceName: '内置工具',
+          domain: 'workspace',
+          toolName: 'shell',
+          description: '在工作区终端执行命令',
+          inputSchema: const {'type': 'object', 'properties': {}},
+          definitionRevision: 'r1',
+          keywords: const ['终端', '命令行', '执行脚本', 'bash', '工作区文件与终端命令'],
+        ),
+        ToolCatalogEntry(
+          sourceKind: 'builtIn',
+          sourceId: 'builtIn',
+          sourceName: '内置工具',
+          domain: 'workspace',
+          toolName: 'grep',
+          description: '全文正则搜索工作区代码',
+          inputSchema: const {'type': 'object', 'properties': {}},
+          definitionRevision: 'r2',
+          keywords: const ['搜索代码', '全文检索', 'grep', '工作区文件与终端命令'],
+        ),
+        ToolCatalogEntry(
+          sourceKind: 'builtIn',
+          sourceId: 'builtIn',
+          sourceName: '内置工具',
+          domain: 'device',
+          toolName: 'root_display',
+          description: '在 Root 虚拟屏上操作应用',
+          inputSchema: const {'type': 'object', 'properties': {}},
+          definitionRevision: 'r3',
+          keywords: const ['root虚拟屏', '虚拟屏幕', 'Android 设备与应用操控'],
+        ),
+      ];
+
+      final hit = ToolCatalogSearchEngine.search(
+        entries: entries,
+        query: '终端命令 shell 执行 搜索文件 grep',
+      );
+      expect(hit.totalMatches, 2);
+      expect(
+        [for (final item in hit.items) item['toolName']],
+        ['shell', 'grep'],
+      );
+
+      // 不相关多词查询不会因 'play' 子串蹭中 root_display
+      final miss = ToolCatalogSearchEngine.search(
+        entries: entries,
+        query: 'phase-ui play action state 动画 语法',
+      );
+      expect(miss.totalMatches, 0);
+      expect(miss.items, isEmpty);
+    });
   });
 }

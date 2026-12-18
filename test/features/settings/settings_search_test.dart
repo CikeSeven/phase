@@ -97,8 +97,13 @@ Future<_SettingsSearchHost> _openSettings(
         '/settings/workspaces',
         '/settings/extensions',
         '/settings/execution',
+        '/assistants/:id',
+        '/assistants/:id/memories',
       ])
-        GoRoute(path: path, builder: (_, _) => routeStub(path)),
+        GoRoute(
+          path: path,
+          builder: (_, state) => routeStub(state.matchedLocation),
+        ),
     ],
   );
   addTearDown(() async {
@@ -274,6 +279,11 @@ void main() {
       const routeCases = <({String query, String title, String route})>[
         (query: '个性化', title: '个性化与记忆', route: '/settings/personalization'),
         (query: '记忆', title: '管理记忆', route: '/settings/memories'),
+        (
+          query: '专属记忆',
+          title: '相月 · 专属记忆',
+          route: '/assistants/assistant-default/memories',
+        ),
         (query: '关于你', title: '个性化与记忆', route: '/settings/personalization'),
         (query: '自定义指令', title: '个性化与记忆', route: '/settings/personalization'),
         (query: '遗忘', title: '管理记忆', route: '/settings/memories'),

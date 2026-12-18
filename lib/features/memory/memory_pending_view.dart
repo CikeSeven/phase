@@ -12,6 +12,7 @@ import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/icons/icons.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/memory_consolidation.dart';
+import '../../data/models/memory_entry.dart';
 import '../../data/repositories/memory_consolidation_repository.dart';
 import '../chat/chat_controller.dart';
 import '../projects/project_providers.dart';
@@ -27,9 +28,16 @@ typedef _PendingCandidateRef = ({
 /// 待确认建议视图：展示后台整理生成的待审候选、冲突说明，支持单条与批量批准/忽略，
 /// 并明确区分已写入、已过期、已失效与写入失败状态。
 class MemoryPendingView extends ConsumerStatefulWidget {
-  const MemoryPendingView({super.key, this.inSheet = false});
+  const MemoryPendingView({
+    super.key,
+    this.inSheet = false,
+    this.filterScopeType,
+    this.filterOwnerId,
+  });
 
   final bool inSheet;
+  final MemoryScopeType? filterScopeType;
+  final String? filterOwnerId;
 
   @override
   ConsumerState<MemoryPendingView> createState() => _MemoryPendingViewState();
@@ -261,10 +269,19 @@ class _MemoryPendingViewState extends ConsumerState<MemoryPendingView> {
         message: e is Failure ? e.userMessage : '读取失败',
       ),
       data: (jobs) {
+        bool matchesScope(ConsolidationCandidateOp op) {
+          final filterType = widget.filterScopeType;
+          if (filterType == null) return true;
+          if (op.scopeType != filterType) return false;
+          final filterOwner = widget.filterOwnerId;
+          return filterOwner == null || op.ownerId == filterOwner;
+        }
+
         final pending = <_PendingCandidateRef>[
           for (final job in jobs)
             if (job.status == ConsolidationJobStatus.awaitingApproval)
-              for (final op in job.pendingOps) (job: job, op: op),
+              for (final op in job.pendingOps)
+                if (matchesScope(op)) (job: job, op: op),
         ];
         final validPendingKeys = {
           for (final item in pending) _opKey(item.job.id, item.op.id),
@@ -286,10 +303,11 @@ class _MemoryPendingViewState extends ConsumerState<MemoryPendingView> {
         final nonApplied = <_PendingCandidateRef>[
           for (final job in recentJobs.take(15))
             for (final op in job.candidateOps)
-              if (op.effectiveStatus == CandidateOpResolutionStatus.expired ||
-                  op.effectiveStatus ==
-                      CandidateOpResolutionStatus.invalidated ||
-                  op.effectiveStatus == CandidateOpResolutionStatus.failed)
+              if (matchesScope(op) &&
+                  (op.effectiveStatus == CandidateOpResolutionStatus.expired ||
+                      op.effectiveStatus ==
+                          CandidateOpResolutionStatus.invalidated ||
+                      op.effectiveStatus == CandidateOpResolutionStatus.failed))
                 (job: job, op: op),
         ];
 

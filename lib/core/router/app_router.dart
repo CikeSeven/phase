@@ -10,7 +10,10 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../features/assistants/assistant_edit_page.dart';
+import '../../data/models/memory_entry.dart';
+import '../../features/assistants/assistant_create_page.dart';
+import '../../features/assistants/assistant_detail_page.dart';
+import '../../features/assistants/assistant_memories_page.dart';
 import '../../features/assistants/assistants_page.dart';
 import '../../features/chat/chat_page.dart';
 import '../../features/projects/project_page.dart';
@@ -153,14 +156,24 @@ GoRouter appRouter(Ref ref) {
           ),
           GoRoute(
             path: 'memories',
-            pageBuilder: (context, state) => materialPage(
-              state,
-              MemoriesPage(
-                initialTab: MemoryHubTab.fromName(
-                  state.uri.queryParameters['tab'],
+            pageBuilder: (context, state) {
+              final rawScope = state.uri.queryParameters['scope'];
+              final scopeType = rawScope == null
+                  ? null
+                  : MemoryScopeType.values
+                        .where((v) => v.name == rawScope)
+                        .firstOrNull;
+              return materialPage(
+                state,
+                MemoriesPage(
+                  initialTab: MemoryHubTab.fromName(
+                    state.uri.queryParameters['tab'],
+                  ),
+                  initialScopeType: scopeType,
+                  initialOwnerId: state.uri.queryParameters['ownerId'],
                 ),
-              ),
-            ),
+              );
+            },
           ),
           GoRoute(
             path: 'extensions',
@@ -324,14 +337,28 @@ GoRouter appRouter(Ref ref) {
           GoRoute(
             path: 'new',
             pageBuilder: (context, state) =>
-                materialPage(state, const AssistantEditPage()),
+                materialPage(state, const AssistantCreatePage()),
           ),
           GoRoute(
             path: ':id',
             pageBuilder: (context, state) => materialPage(
               state,
-              AssistantEditPage(assistantId: state.pathParameters['id']),
+              AssistantDetailPage(assistantId: state.pathParameters['id']!),
             ),
+            routes: [
+              GoRoute(
+                path: 'memories',
+                pageBuilder: (context, state) => materialPage(
+                  state,
+                  AssistantMemoriesPage(
+                    assistantId: state.pathParameters['id']!,
+                    initialTab: AssistantMemoriesTab.fromName(
+                      state.uri.queryParameters['tab'],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

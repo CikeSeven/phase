@@ -192,9 +192,16 @@ Future<void> showMemoryImportExportSheet(BuildContext context) =>
 
 /// 视图 4：不再记住的内容（遗忘抑制规则）。
 class MemorySuppressionsView extends ConsumerStatefulWidget {
-  const MemorySuppressionsView({super.key, this.inSheet = false});
+  const MemorySuppressionsView({
+    super.key,
+    this.inSheet = false,
+    this.filterScopeType,
+    this.filterOwnerId,
+  });
 
   final bool inSheet;
+  final MemoryScopeType? filterScopeType;
+  final String? filterOwnerId;
 
   @override
   ConsumerState<MemorySuppressionsView> createState() =>
@@ -260,7 +267,16 @@ class _MemorySuppressionsViewState
               !snapshot.hasData) {
             return const Center(child: AppLoadingIndicator());
           }
-          final items = snapshot.data ?? const <MemorySuppression>[];
+          final rawItems = snapshot.data ?? const <MemorySuppression>[];
+          final items = widget.filterScopeType == null
+              ? rawItems
+              : [
+                  for (final s in rawItems)
+                    if (s.scopeType == widget.filterScopeType &&
+                        (widget.filterOwnerId == null ||
+                            s.ownerId == widget.filterOwnerId))
+                      s,
+                ];
           if (items.isEmpty) {
             return Center(
               child: Padding(

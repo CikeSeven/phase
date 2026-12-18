@@ -39,7 +39,12 @@ class UiContentNodeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildContent(context));
+    return uiGuardBuild(
+      context,
+      () => _buildContent(context),
+      controller: controller,
+      node: node,
+    );
   }
 
   String _evalAttrOrTextContent(UiAttrValue? attr, {String fallback = ''}) {

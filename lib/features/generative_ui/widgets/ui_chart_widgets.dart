@@ -205,7 +205,12 @@ class _UiBarChartWidgetState extends State<UiBarChartWidget> {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildBarChart(context));
+    return uiGuardBuild(
+      context,
+      () => _buildBarChart(context),
+      controller: widget.controller,
+      node: widget.node,
+    );
   }
 
   Widget _buildBarChart(BuildContext context) {
@@ -455,7 +460,12 @@ class _UiLineChartWidgetState extends State<UiLineChartWidget> {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildLineChart(context));
+    return uiGuardBuild(
+      context,
+      () => _buildLineChart(context),
+      controller: widget.controller,
+      node: widget.node,
+    );
   }
 
   Widget _buildLineChart(BuildContext context) {
@@ -757,7 +767,12 @@ class _UiPieChartWidgetState extends State<UiPieChartWidget> {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildPieChart(context));
+    return uiGuardBuild(
+      context,
+      () => _buildPieChart(context),
+      controller: widget.controller,
+      node: widget.node,
+    );
   }
 
   Widget _buildPieChart(BuildContext context) {
@@ -1001,7 +1016,12 @@ class _UiHeatmapWidgetState extends State<UiHeatmapWidget> {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildHeatmap(context));
+    return uiGuardBuild(
+      context,
+      () => _buildHeatmap(context),
+      controller: widget.controller,
+      node: widget.node,
+    );
   }
 
   Widget _buildHeatmap(BuildContext context) {

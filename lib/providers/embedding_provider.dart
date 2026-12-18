@@ -307,9 +307,17 @@ class OpenAiEmbeddingProvider implements CloseableEmbeddingProvider {
   final Dio? _injectedDio;
   Dio? _fallbackDio;
 
+  ProviderTimeoutConfig get _timeouts => _profile.gatewayConfig.timeouts;
+
   Dio get _dio =>
       _injectedDio ??
-      (_fallbackDio ??= createAppDio(baseUrl: _profile.baseUrl, proxy: _proxy));
+      (_fallbackDio ??= createAppDio(
+        baseUrl: _profile.baseUrl,
+        proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
+      ));
 
   @override
   ApiProtocol get protocol => _profile.protocol;
@@ -351,7 +359,10 @@ class OpenAiEmbeddingProvider implements CloseableEmbeddingProvider {
       final response = await _dio.postUri<Object?>(
         uri,
         data: payload,
-        options: Options(headers: _headers),
+        options: Options(
+          headers: _headers,
+          receiveTimeout: _timeouts.firstByteTimeout,
+        ),
         cancelToken: cancelToken,
       );
       return parseOpenAiEmbeddingResponse(
@@ -397,9 +408,17 @@ class GoogleEmbeddingProvider implements CloseableEmbeddingProvider {
   final Dio? _injectedDio;
   Dio? _fallbackDio;
 
+  ProviderTimeoutConfig get _timeouts => _profile.gatewayConfig.timeouts;
+
   Dio get _dio =>
       _injectedDio ??
-      (_fallbackDio ??= createAppDio(baseUrl: _profile.baseUrl, proxy: _proxy));
+      (_fallbackDio ??= createAppDio(
+        baseUrl: _profile.baseUrl,
+        proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
+      ));
 
   @override
   ApiProtocol get protocol => ApiProtocol.googleGenerativeAi;
@@ -450,7 +469,10 @@ class GoogleEmbeddingProvider implements CloseableEmbeddingProvider {
         final response = await _dio.postUri<Object?>(
           uri,
           data: payload,
-          options: Options(headers: _headers),
+          options: Options(
+            headers: _headers,
+            receiveTimeout: _timeouts.firstByteTimeout,
+          ),
           cancelToken: cancelToken,
         );
         return parseGoogleSingleEmbeddingResponse(
@@ -469,7 +491,10 @@ class GoogleEmbeddingProvider implements CloseableEmbeddingProvider {
       final response = await _dio.postUri<Object?>(
         uri,
         data: payload,
-        options: Options(headers: _headers),
+        options: Options(
+          headers: _headers,
+          receiveTimeout: _timeouts.firstByteTimeout,
+        ),
         cancelToken: cancelToken,
       );
       return parseGoogleBatchEmbeddingResponse(

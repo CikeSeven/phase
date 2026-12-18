@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../engine/ui_expression_engine.dart';
+import '../models/ui_document.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
 import 'ui_color_resolver.dart';
@@ -29,7 +30,12 @@ class UiCanvasWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildCanvas(context));
+    return uiGuardBuild(
+      context,
+      () => _buildCanvas(context),
+      controller: controller,
+      node: node,
+    );
   }
 
   Widget _buildCanvas(BuildContext context) {
@@ -63,10 +69,15 @@ class UiCanvasWidget extends StatelessWidget {
     final interactive =
         node.literalBool('interactive') || bindX != null || bindY != null;
     final engaged = interactive && controller.isCanvasEngaged(node.key);
-    final bgOverride = UiColorResolver.resolve(
-      controller.evalString(node.attr('bg'), extra: extraScope),
-      qy,
-    );
+    final bgRaw = controller
+        .evalString(
+          node.attr('background') ?? node.attr('bg'),
+          extra: extraScope,
+        )
+        .trim();
+    final bgOverride = bgRaw.isEmpty
+        ? null
+        : UiColorResolver.resolve(bgRaw, qy);
 
     final commands = <_CanvasCommand>[];
     String? errorMsg;
@@ -79,8 +90,17 @@ class UiCanvasWidget extends StatelessWidget {
     }
 
     if (errorMsg != null) {
+      controller.recordRuntimeDiagnostic(
+        UiDiagnostic(
+          severity: UiDiagnosticSeverity.error,
+          message: 'Canvas 渲染失败：$errorMsg',
+          nodeKey: node.key,
+          code: 'runtime_canvas_error',
+        ),
+      );
       return UiSubtreeErrorBox(message: UiSubtreeErrorBox.sanitize(errorMsg));
     }
+    controller.clearNodeRuntimeDiagnostic(node.key);
 
     return Semantics(
       label: ariaLabel,

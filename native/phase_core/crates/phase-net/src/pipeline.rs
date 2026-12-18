@@ -7,7 +7,7 @@ use http_body_util::BodyExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{NetError, NetErrorCategory};
-use crate::pool::{global_pool, read_http_error, HttpRequestSpec};
+use crate::pool::{format_timeout_duration, global_pool, read_http_error, HttpRequestSpec};
 use crate::proto::{create_decoder, ApiProtocol, ProtoEvent};
 use crate::sse::SseLineDecoder;
 
@@ -99,6 +99,7 @@ where
     }
     let _guard = StreamGuard(sid);
 
+    let first_byte_started = Instant::now();
     let (status, headers, mut body) = global_pool().send_streaming(&spec, &cancel).await?;
     if !(200..300).contains(&status) {
         return Err(read_http_error(status, &headers, body, &cancel).await);
@@ -109,6 +110,7 @@ where
     let mut pending: Vec<ProtoEvent> = Vec::new();
     let mut last_flush = Instant::now();
     let mut received_any_bytes = false;
+    let mut received_first_token = false;
 
     let flush_pending = |pending: &mut Vec<ProtoEvent>,
                          is_terminal: bool,
@@ -130,12 +132,35 @@ where
         if decoder.is_done() {
             break;
         }
+        // 首个内容/思考/工具事件到达前沿用 first_byte 剩余预算，避免服务端先吐 HTTP 200 头或
+        // 心跳/会话元事件后再长时间思考时被较短的 chunk_idle 提前掐断，也确保更短的自定义首字超时生效。
+        let frame_timeout = if received_first_token {
+            spec.timeouts.chunk_idle
+        } else {
+            match spec
+                .timeouts
+                .first_byte
+                .checked_sub(first_byte_started.elapsed())
+            {
+                Some(remaining) if !remaining.is_zero() => remaining,
+                _ if !received_any_bytes => Duration::from_millis(50),
+                _ => {
+                    return Err(NetError::new(
+                        NetErrorCategory::Timeout,
+                        format!(
+                            "等待首字响应超时（{}）",
+                            format_timeout_duration(spec.timeouts.first_byte),
+                        ),
+                    ));
+                }
+            }
+        };
         let next_frame = tokio::select! {
             biased;
             _ = cancel.cancelled() => {
                 return Err(NetError::new(NetErrorCategory::Cancelled, "请求已取消").with_retryable(false));
             }
-            res = tokio::time::timeout(spec.timeouts.chunk_idle, body.frame()) => {
+            res = tokio::time::timeout(frame_timeout, body.frame()) => {
                 match res {
                     Ok(Some(Ok(frame))) => frame,
                     Ok(Some(Err(e))) => {
@@ -147,9 +172,25 @@ where
                     }
                     Ok(None) => break,
                     Err(_) => {
+                        let msg = if received_first_token {
+                            format!(
+                                "流式响应空闲超时（{}）",
+                                format_timeout_duration(spec.timeouts.chunk_idle),
+                            )
+                        } else if received_any_bytes {
+                            format!(
+                                "等待首字响应超时（{}）",
+                                format_timeout_duration(spec.timeouts.first_byte),
+                            )
+                        } else {
+                            format!(
+                                "等待首字节响应超时（{}）",
+                                format_timeout_duration(spec.timeouts.first_byte),
+                            )
+                        };
                         return Err(NetError::new(
                             NetErrorCategory::Timeout,
-                            "流式响应空闲超时",
+                            msg,
                         )
                         .with_zero_byte_connect(!received_any_bytes));
                     }
@@ -169,6 +210,9 @@ where
         for frame in frames {
             let events = decoder.parse(&frame);
             for ev in events {
+                if !received_first_token && is_first_token_event(&ev) {
+                    received_first_token = true;
+                }
                 if is_boundary_event(&ev) {
                     saw_boundary = true;
                 }
@@ -213,6 +257,20 @@ where
         let _ = flush_pending(&mut pending, true, &mut last_flush, &mut on_batch);
     }
     Ok(())
+}
+
+fn is_first_token_event(ev: &ProtoEvent) -> bool {
+    matches!(
+        ev,
+        ProtoEvent::PartStart { .. }
+            | ProtoEvent::TextDelta { .. }
+            | ProtoEvent::ReasoningDelta { .. }
+            | ProtoEvent::ToolCallDelta { .. }
+            | ProtoEvent::ProviderDelta { .. }
+            | ProtoEvent::PartEnd { .. }
+            | ProtoEvent::ResponseEnd { .. }
+            | ProtoEvent::ResponseError(_)
+    )
 }
 
 fn is_boundary_event(ev: &ProtoEvent) -> bool {
