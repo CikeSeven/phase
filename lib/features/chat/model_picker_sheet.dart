@@ -20,6 +20,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
+import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/model_selection.dart' as model;
 import '../../../data/models/profile_model.dart';
 import '../../../data/models/provider_profile.dart';
@@ -60,7 +61,7 @@ Future<void> showModelPickerSheet(BuildContext context) async {
   }
 }
 
-/// 巧月「选择助手和模型」底板：横向助手选择片、搜索框、服务商分组模型行、底部上下文上限与推理等级五档分段器。
+/// 巧月「选择助手和模型」底板：横向助手选择片、搜索框、服务商分组模型行、底部对话模式 / 上下文上限 / 推理等级。
 class ModelPickerSheet extends ConsumerStatefulWidget {
   const ModelPickerSheet({super.key});
 
@@ -81,6 +82,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
   String? _saveError;
   bool _initialized = false;
   bool _editingLimits = false;
+  bool _savingMode = false;
   int _saveRevision = 0;
 
   @override
@@ -120,6 +122,8 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     final assistants =
         ref.watch(assistantsProvider).value ?? const <Assistant>[];
     final currentAssistant = ref.watch(currentAssistantProvider(active));
+    final conversationMode = ref.watch(conversationModeProvider).value;
+    final hasProfiles = profiles.value?.isNotEmpty ?? false;
     final entries = _entriesFor(profiles.value ?? const []);
     final selected = _selectedEntry(entries);
 
@@ -129,10 +133,13 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
       footer:
           _initialized &&
               !profiles.hasError &&
-              (selected != null || _saveError != null)
-          ? _buildFooter(selected)
+              hasProfiles &&
+              (selected != null ||
+                  _saveError != null ||
+                  conversationMode != null)
+          ? _buildFooter(selected, conversationMode)
           : null,
-      footerMaxHeightFactor: 0.42,
+      footerMaxHeightFactor: 0.45,
       child: profiles.when(
         data: (profiles) {
           if (profiles.isEmpty) {
@@ -499,7 +506,10 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     );
   }
 
-  Widget _buildFooter(_PickerEntry? selected) {
+  Widget _buildFooter(
+    _PickerEntry? selected,
+    ConversationMode? conversationMode,
+  ) {
     final qy = context.qy;
     final m = selected?.model;
     return Column(
@@ -507,6 +517,42 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (conversationMode != null) ...[
+          Row(
+            children: [
+              Text(
+                '对话模式',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: qy.ink2,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  conversationMode.description,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(fontSize: 12, color: qy.ink3),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          QiaoyueSegmentedControl<ConversationMode>(
+            key: const ValueKey('model-picker-conversation-mode'),
+            height: 40,
+            value: conversationMode,
+            options: [
+              for (final mode in ConversationMode.values)
+                (value: mode, label: mode.label),
+            ],
+            onChanged: _savingMode ? null : _selectConversationMode,
+          ),
+          if (selected != null && m != null) const SizedBox(height: 8),
+        ],
         if (selected != null && m != null)
           InkWell(
             key: const ValueKey('model-picker-limits'),
@@ -615,6 +661,40 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
         ],
       ],
     );
+  }
+
+  Future<void> _selectConversationMode(ConversationMode mode) async {
+    if (_savingMode) return;
+    final current = ref.read(conversationModeProvider).value;
+    if (current == mode) return;
+    setState(() => _savingMode = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final runningNow = await ref
+          .read(chatControllerProvider.notifier)
+          .setConversationMode(mode);
+      if (runningNow && messenger.mounted) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            buildAppSnackBar(content: Text('已切换为 ${mode.label}，下次回复生效')),
+          );
+      }
+    } catch (error) {
+      if (messenger.mounted) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            buildAppSnackBar(
+              content: Text(
+                error is Failure ? error.userMessage : '切换对话模式失败，请重试',
+              ),
+            ),
+          );
+      }
+    } finally {
+      if (mounted) setState(() => _savingMode = false);
+    }
   }
 
   String _modelLimitsSummary(ProfileModel model) {
