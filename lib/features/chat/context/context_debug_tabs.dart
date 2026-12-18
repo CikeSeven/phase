@@ -2,13 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/error/failure.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
+import '../../../core/utils/logger.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
+import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/icons/icons.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/model_request_record.dart';
+import '../../execution/execution_api.g.dart';
+import '../../execution/execution_setup_controller.dart';
+import '../conversation_export.dart';
 import 'awareness/context_awareness_models.dart';
 import 'context_budget_governance.dart';
 import 'request_debug_snapshot.dart';
@@ -1490,7 +1496,10 @@ class BodyInspectionTab extends ConsumerWidget {
           for (final rec in payloads)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: _RedactedPayloadCard(record: rec),
+              child: _RedactedPayloadCard(
+                key: ValueKey('debug-payload-card-${rec.requestId}'),
+                record: rec,
+              ),
             ),
         ],
       ],
@@ -1498,15 +1507,105 @@ class BodyInspectionTab extends ConsumerWidget {
   }
 }
 
-class _RedactedPayloadCard extends StatelessWidget {
-  const _RedactedPayloadCard({required this.record});
+class _RedactedPayloadCard extends ConsumerStatefulWidget {
+  const _RedactedPayloadCard({required this.record, super.key});
 
   final RedactedRequestPayloadRecord record;
 
   @override
+  ConsumerState<_RedactedPayloadCard> createState() =>
+      _RedactedPayloadCardState();
+}
+
+class _RedactedPayloadCardState extends ConsumerState<_RedactedPayloadCard> {
+  late String _prettyJson;
+  bool _exporting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _prettyJson = widget.record.prettyJson();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RedactedPayloadCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.record, widget.record)) {
+      _prettyJson = widget.record.prettyJson();
+    }
+  }
+
+  Future<void> _exportJson() async {
+    if (_exporting) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final setupApi = ref.read(executionSetupApiProvider);
+    final fileName = widget.record.exportFileName();
+    final content = _prettyJson;
+    setState(() => _exporting = true);
+    try {
+      final storage = await ref.read(conversationExportStorageProvider.future);
+      final saved = await storage.save(
+        fileName: fileName,
+        mimeType: 'application/json',
+        content: content,
+      );
+      if (messenger == null || !messenger.mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(content: Text('已导出 JSON：${saved.displayPath}')),
+        );
+    } on Failure catch (error) {
+      if (messenger == null || !messenger.mounted) return;
+      final needsSettings =
+          error is ExecutionFailure &&
+          error.code == ExecutionFailureCode.permissionRequired;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(error.userMessage),
+            action: needsSettings
+                ? SnackBarAction(
+                    label: '前往设置',
+                    onPressed: () async {
+                      try {
+                        await setupApi.openPermissionSettings(
+                          PermissionScreen.appSettings,
+                        );
+                      } on PlatformException {
+                        if (!messenger.mounted) return;
+                        messenger
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            buildAppSnackBar(
+                              content: const Text('无法打开系统设置，请手动前往应用权限中开启'),
+                            ),
+                          );
+                      }
+                    },
+                  )
+                : null,
+          ),
+        );
+    } catch (error, st) {
+      // 仅记录异常类型，不输出请求正文内容或路径细节。
+      AppLogger.error('导出脱敏请求正文失败 (${error.runtimeType})', null, st);
+      if (messenger == null || !messenger.mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(content: const Text('导出 JSON 失败，请稍后重试')),
+        );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final pretty = record.prettyJson();
+    final record = widget.record;
     return Container(
       decoration: BoxDecoration(
         color: qy.surface,
@@ -1534,6 +1633,24 @@ class _RedactedPayloadCard extends StatelessWidget {
                   ),
                 ),
                 IconButton(
+                  key: ValueKey('export-debug-payload-${record.requestId}'),
+                  tooltip: '导出为 JSON',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _exporting ? null : _exportJson,
+                  icon: _exporting
+                      ? AppLoadingIndicator.small(
+                          size: 14,
+                          color: qy.ink2,
+                          semanticsLabel: '正在导出',
+                        )
+                      : QiaoyueIcon(
+                          QiaoyueIcons.exportOut,
+                          size: 14,
+                          color: qy.ink2,
+                        ),
+                ),
+                IconButton(
+                  key: ValueKey('copy-debug-payload-${record.requestId}'),
                   tooltip: '复制脱敏正文',
                   visualDensity: VisualDensity.compact,
                   icon: QiaoyueIcon(
@@ -1542,10 +1659,12 @@ class _RedactedPayloadCard extends StatelessWidget {
                     color: qy.ink2,
                   ),
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: pretty));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      buildAppSnackBar(content: const Text('已复制脱敏请求正文')),
-                    );
+                    Clipboard.setData(ClipboardData(text: _prettyJson));
+                    ScaffoldMessenger.maybeOf(context)
+                      ?..hideCurrentSnackBar()
+                      ..showSnackBar(
+                        buildAppSnackBar(content: const Text('已复制脱敏请求正文')),
+                      );
                   },
                 ),
               ],
@@ -1557,7 +1676,7 @@ class _RedactedPayloadCard extends StatelessWidget {
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(10),
               child: SelectableText(
-                pretty,
+                _prettyJson,
                 style: QiaoyueTypography.mono(
                   fontSize: 11,
                   height: 16,

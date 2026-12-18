@@ -51,6 +51,53 @@ final class ExportDirectoryProvider
 
 String _$exportDirectoryHash() => r'0fc7e76f06a90df7bd89671b6eb2dedd7f02fbad';
 
+/// 文本文件导出落盘存储：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
+
+@ProviderFor(conversationExportStorage)
+final conversationExportStorageProvider = ConversationExportStorageProvider._();
+
+/// 文本文件导出落盘存储：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
+
+final class ConversationExportStorageProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<ConversationExportStorage>,
+          ConversationExportStorage,
+          FutureOr<ConversationExportStorage>
+        >
+    with
+        $FutureModifier<ConversationExportStorage>,
+        $FutureProvider<ConversationExportStorage> {
+  /// 文本文件导出落盘存储：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
+  ConversationExportStorageProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'conversationExportStorageProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$conversationExportStorageHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<ConversationExportStorage> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<ConversationExportStorage> create(Ref ref) {
+    return conversationExportStorage(ref);
+  }
+}
+
+String _$conversationExportStorageHash() =>
+    r'4944d01f895e39ce9bc4a656483cca04802a8e3c';
+
 /// 会话导出器：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
 
 @ProviderFor(conversationExporter)
@@ -96,4 +143,4 @@ final class ConversationExporterProvider
 }
 
 String _$conversationExporterHash() =>
-    r'fb1d16ffb08bc2545cd22aa93556c3cde3d0ef53';
+    r'd2661f1dee1135d1822ac4a992a3558d330ae2c9';

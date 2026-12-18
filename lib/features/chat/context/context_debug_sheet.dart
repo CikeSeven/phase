@@ -30,9 +30,22 @@ Future<void> showContextDebugSheet(
   builder: (_) => AppSheet(
     title: '上下文调试',
     subtitle: '默认仅展示脱敏元数据、预算分项与前缀摘要；正文调试默认关闭不落盘',
-    child: ListView(
-      padding: const EdgeInsets.fromLTRB(0, AppSpacing.xs, 0, AppSpacing.xl),
-      children: [ContextDebugPanel(conversationId: conversationId)],
+    contentPadding: EdgeInsets.zero,
+    // 面板内独立 ScaffoldMessenger，确保导出/复制提示条浮于底板之上而非被遮罩遮挡。
+    child: ScaffoldMessenger(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: false,
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.l,
+            AppSpacing.xs,
+            AppSpacing.l,
+            AppSpacing.xl,
+          ),
+          children: [ContextDebugPanel(conversationId: conversationId)],
+        ),
+      ),
     ),
   ),
 );

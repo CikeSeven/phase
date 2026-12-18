@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/widgets/icons/icons.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
@@ -26,12 +29,17 @@ import 'package:phase/features/chat/context/context_preview.dart';
 import 'package:phase/features/chat/context/request_debug_snapshot.dart';
 import 'package:phase/features/chat/context/request_debug_store.dart';
 import 'package:phase/features/chat/conversation_action_menu.dart';
+import 'package:phase/features/chat/conversation_export.dart';
+import 'package:phase/features/execution/execution_api.g.dart';
+import 'package:phase/features/execution/execution_setup_controller.dart';
 import 'package:phase/providers/anthropic_messages/anthropic_messages_provider.dart';
 import 'package:phase/providers/google_generative_ai/google_generative_ai_provider.dart';
 import 'package:phase/providers/openai_completions/openai_completions_provider.dart';
 import 'package:phase/providers/openai_responses/openai_responses_provider.dart';
 import 'package:phase/providers/request_dispatch_observer.dart';
 import 'package:phase/providers/request_plan.dart';
+
+import '../../../support/qiaoyue_icon_finders.dart';
 
 /// 捕获底层 Dio 真正写出的原始请求体字节，用于与 `RequestDispatchObserver` 逐字节对比。
 class _WireCaptureAdapter implements HttpClientAdapter {
@@ -1412,4 +1420,351 @@ void main() {
       },
     );
   });
+
+  group('单次正文调试 JSON 导出与按钮排布', () {
+    test('exportFileName 规范化模型名并生成 .json 文件名', () {
+      RedactedRequestPayloadRecord buildRecord(String modelId) =>
+          RedactedRequestPayloadRecord(
+            requestId: 'req-1',
+            conversationId: 'c1',
+            protocol: ApiProtocol.openaiResponses,
+            modelId: modelId,
+            uri: 'https://api.example.com/v1/responses',
+            dispatchedAt: DateTime(2026, 12, 19, 1, 5, 9),
+            redactedHeaders: const {},
+            redactedPayload: const {'model': 'gpt-5'},
+            estimatedBytes: 128,
+            rawPayloadSha256: 'abc',
+          );
+
+      expect(
+        buildRecord('gpt-5').exportFileName(),
+        'context-openaiResponses-gpt-5-20261219-010509.json',
+      );
+      expect(
+        buildRecord('anthropic/claude:sonnet*4?').exportFileName(),
+        'context-openaiResponses-anthropic_claude_sonnet_4-20261219-010509.json',
+      );
+      expect(
+        buildRecord('///...').exportFileName(),
+        'context-openaiResponses-20261219-010509.json',
+      );
+      final longName = buildRecord(
+        'provider/very-long-model-name-that-exceeds-forty-characters-easily',
+      ).exportFileName();
+      expect(longName, startsWith('context-openaiResponses-'));
+      expect(longName, endsWith('-20261219-010509.json'));
+      expect(longName.length, lessThanOrEqualTo(90));
+    });
+
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      testWidgets(
+        '${brightness.name} 主题 320dp 2x 极值宽度：导出图标位于复制按钮左侧，点击导出脱敏 JSON 无溢出',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 800);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+
+          final storage = _StubExportStorage();
+          final setupApi = _RecordingExecutionSetupApi();
+          const emptyStats = MemoryConsolidationStats(
+            completedJobs: 0,
+            failedJobs: 0,
+            pendingCandidateOps: 0,
+            todayPromptTokens: 0,
+            todayOutputTokens: 0,
+            todayEstimatedCostUsd: 0,
+            totalEstimatedCostUsd: 0,
+          );
+          final container = ProviderContainer(
+            overrides: [
+              conversationRequestsProvider(
+                'c1',
+              ).overrideWith((_) => Stream.value(const <ModelRequestRecord>[])),
+              memoryConsolidationStatsProvider.overrideWith(
+                (_) async => emptyStats,
+              ),
+              nextTurnContextPreviewProvider('c1')
+                  .overrideWith((_) async => null),
+              conversationExportStorageProvider.overrideWith(
+                (_) async => storage,
+              ),
+              executionSetupApiProvider.overrideWithValue(setupApi),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          const longModelId =
+              'anthropic/claude-opus-4-6-enterprise-preview-20261219-variant';
+          final debugStore = container.read(requestDebugStoreProvider.notifier);
+          debugStore.setBodyCaptureEnabled(true);
+          debugStore.recordDispatched(
+            requestId: 'req-export-1',
+            conversationId: 'c1',
+            modelId: longModelId,
+            isTemporarySession: false,
+            event: DispatchedRequestEvent(
+              protocol: ApiProtocol.openaiResponses,
+              uri: Uri.parse(
+                'https://api.example.com/v1/responses?api_key=sk-query-secret-999999999999',
+              ),
+              headers: const {
+                'Authorization': 'Bearer sk-header-secret-999999999999',
+                'Content-Type': 'application/json',
+              },
+              payload: {
+                'model': longModelId,
+                'input': [
+                  {
+                    'role': 'user',
+                    // 构造 4 位数 KiB（> 1000 KiB）正文，检验窄屏大字号极值宽度不溢出
+                    'content': '上下文内容 ' * 105000,
+                  },
+                ],
+              },
+              dispatchedAt: DateTime(2026, 12, 19, 1, 41, 10),
+            ),
+            breakdown: const ContextTokenBreakdown(
+              historyAndSummaryTokens: 120,
+            ),
+          );
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: brightness == Brightness.light
+                    ? AppTheme.light()
+                    : AppTheme.dark(),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: const TextScaler.linear(2.0),
+                    disableAnimations: true,
+                  ),
+                  child: child!,
+                ),
+                home: Scaffold(
+                  body: Builder(
+                    builder: (context) => ElevatedButton(
+                      onPressed: () =>
+                          showContextDebugSheet(context, conversationId: 'c1'),
+                      child: const Text('打开调试'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          await tester.tap(find.text('打开调试'));
+          await tester.pumpAndSettle();
+
+          final bodyTab = find.text('单次正文调试');
+          await tester.ensureVisible(bodyTab);
+          await tester.tap(bodyTab);
+          await tester.pumpAndSettle();
+
+          final exportButton = find.byKey(
+            const ValueKey('export-debug-payload-req-export-1'),
+          );
+          final copyButton = find.byKey(
+            const ValueKey('copy-debug-payload-req-export-1'),
+          );
+          await tester.ensureVisible(exportButton);
+          await tester.pumpAndSettle();
+          expect(exportButton, findsOneWidget);
+          expect(copyButton, findsOneWidget);
+          expect(
+            find.descendant(
+              of: exportButton,
+              matching: find.byQiaoyueIcon(QiaoyueIcons.exportOut),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: copyButton,
+              matching: find.byQiaoyueIcon(QiaoyueIcons.copy),
+            ),
+            findsOneWidget,
+          );
+
+          final exportRect = tester.getRect(exportButton);
+          final copyRect = tester.getRect(copyButton);
+          expect(exportRect.right, lessThanOrEqualTo(copyRect.left));
+          expect(
+            (exportRect.center.dy - copyRect.center.dy).abs(),
+            lessThan(2),
+          );
+
+          await tester.tap(exportButton);
+          await tester.pumpAndSettle();
+
+          expect(storage.calls, hasLength(1));
+          final call = storage.calls.single;
+          expect(call.mimeType, 'application/json');
+          expect(call.fileName, endsWith('.json'));
+          expect(call.fileName, startsWith('context-openaiResponses-'));
+          expect(call.content, isNot(contains('sk-header-secret')));
+          expect(call.content, isNot(contains('sk-query-secret')));
+          final decoded = jsonDecode(call.content) as Map<String, dynamic>;
+          expect(decoded['protocol'], 'openaiResponses');
+          expect(
+            (decoded['headers'] as Map<String, dynamic>)['Authorization'],
+            '[REDACTED]',
+          );
+          expect(
+            find.text('已导出 JSON：Download/${call.fileName}'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets('导出中禁止重复触发，失败提示错误且权限永久拒绝时可跳转设置', (tester) async {
+      final firstCompleter = Completer<SavedConversationExport>();
+      var attempt = 0;
+      final storage = _StubExportStorage(
+        onSave: (fileName, mimeType, content) {
+          attempt += 1;
+          if (attempt == 1) return firstCompleter.future;
+          if (attempt == 2) {
+            return Future<SavedConversationExport>.error(
+              const OperationFailure('导出到下载文件夹失败，请检查存储空间后重试'),
+            );
+          }
+          return Future<SavedConversationExport>.error(
+            const ExecutionFailure(
+              ExecutionFailureCode.permissionRequired,
+              detail: '存储权限已关闭，请前往系统设置开启后再导出',
+            ),
+          );
+        },
+      );
+      final setupApi = _RecordingExecutionSetupApi();
+      final container = ProviderContainer(
+        overrides: [
+          conversationExportStorageProvider.overrideWith((_) async => storage),
+          executionSetupApiProvider.overrideWithValue(setupApi),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final debugStore = container.read(requestDebugStoreProvider.notifier);
+      debugStore.setBodyCaptureEnabled(true);
+      debugStore.recordDispatched(
+        requestId: 'req-err-1',
+        conversationId: 'c1',
+        modelId: 'gpt-5',
+        isTemporarySession: false,
+        event: DispatchedRequestEvent(
+          protocol: ApiProtocol.openaiCompletions,
+          uri: Uri.parse('https://api.example.com/v1/chat/completions'),
+          headers: const {},
+          payload: const {'model': 'gpt-5', 'messages': []},
+          dispatchedAt: DateTime(2026, 12, 19, 1, 41, 10),
+        ),
+        breakdown: const ContextTokenBreakdown(historyAndSummaryTokens: 10),
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(12),
+                child: BodyInspectionTab(conversationId: 'c1'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final exportButton = find.byKey(
+        const ValueKey('export-debug-payload-req-err-1'),
+      );
+
+      // 1. 导出进行中连点两次只触发一次落盘
+      await tester.tap(exportButton);
+      await tester.pump();
+      await tester.tap(exportButton);
+      await tester.pump();
+      expect(storage.calls, hasLength(1));
+      expect(find.bySemanticsLabel('正在导出'), findsOneWidget);
+
+      firstCompleter.complete(
+        SavedConversationExport(
+          path: '/tmp/${storage.calls.single.fileName}',
+          displayPath: 'Download/${storage.calls.single.fileName}',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('已导出 JSON：Download/${storage.calls.single.fileName}'),
+        findsOneWidget,
+      );
+
+      // 2. 普通失败展示错误原因并恢复可点击状态
+      await tester.tap(exportButton);
+      await tester.pumpAndSettle();
+      expect(find.text('导出到下载文件夹失败，请检查存储空间后重试'), findsOneWidget);
+
+      // 3. 权限永久拒绝时提供「前往设置」按钮
+      await tester.tap(exportButton);
+      await tester.pumpAndSettle();
+      expect(find.text('存储权限已关闭，请前往系统设置开启后再导出'), findsOneWidget);
+      await tester.tap(find.text('前往设置'));
+      await tester.pumpAndSettle();
+      expect(setupApi.openedScreens, [PermissionScreen.appSettings]);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
+
+class _StubExportStorage implements ConversationExportStorage {
+  _StubExportStorage({this.onSave});
+
+  final Future<SavedConversationExport> Function(
+    String fileName,
+    String mimeType,
+    String content,
+  )?
+  onSave;
+
+  final List<({String fileName, String mimeType, String content})> calls = [];
+
+  @override
+  Future<SavedConversationExport> save({
+    required String fileName,
+    required String mimeType,
+    required String content,
+  }) {
+    calls.add((fileName: fileName, mimeType: mimeType, content: content));
+    if (onSave != null) {
+      return onSave!(fileName, mimeType, content);
+    }
+    return Future.value(
+      SavedConversationExport(
+        path: '/storage/emulated/0/Download/$fileName',
+        displayPath: 'Download/$fileName',
+      ),
+    );
+  }
+}
+
+class _RecordingExecutionSetupApi extends ExecutionSetupApi {
+  final List<PermissionScreen> openedScreens = [];
+
+  @override
+  Future<void> openPermissionSettings(PermissionScreen screen) async {
+    openedScreens.add(screen);
+  }
 }
