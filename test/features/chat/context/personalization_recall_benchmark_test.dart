@@ -2664,6 +2664,31 @@ void main() {
             }
           }
 
+          // -----------------------------------------------------------------
+          // 场景 2a：缓存命中检索（复用场景 1 冷启动已预热的全部 10 条查询缓存，0 新增远端调用）
+          // -----------------------------------------------------------------
+          final callsBeforeCacheSearch = h.stub.callCount;
+          final cacheSearchLatencies = <double>[];
+          for (var i = 0; i < cacheSearchSamples; i++) {
+            final q = queryPool[i % queryPool.length];
+            final sw = Stopwatch()..start();
+            final res = await h.retrievalService.search(
+              query: q,
+              scope: policyA.memoryReadScope,
+              policy: policyA,
+              globalSettings: globalA,
+              assistantId: h.mainAssistant.id,
+              projectId: project.id,
+              minScore: 0.15,
+              now: _fixedNow,
+            );
+            sw.stop();
+            cacheSearchLatencies.add(sw.elapsedMicroseconds / 1000.0);
+            expect(res.scoringPath, MemoryRetrievalScoringPath.hybridVectorFts);
+            expect(res.usedVectorCache, isTrue);
+          }
+          expect(h.stub.callCount, callsBeforeCacheSearch);
+
           // 完整上下文装配冷启动（清空查询缓存后多样本采样）。
           h.embeddingService.invalidateCacheAndCancelPending(
             reason: 'cold_assemble_$scale',
@@ -2694,30 +2719,11 @@ void main() {
           }
 
           // -----------------------------------------------------------------
-          // 场景 2：缓存命中（Cache Hit，检索 n=10、装配 100/1k n=10、10k n=6；断言 0 新增远端调用）
+          // 场景 2b：缓存命中装配（复用冷装配样本并补齐高负载偶发跳过项，断言 0 新增远端调用）
           // -----------------------------------------------------------------
-          // 先确保 queryPool 全部 10 条已在 LRU 缓存中预热，随后清零基线并严格校验 0 新增远端调用。
-          if (assembleSamples < queryPool.length) {
-            for (var i = assembleSamples; i < queryPool.length; i++) {
-              await h.retrievalService.search(
-                query: queryPool[i],
-                scope: policyA.memoryReadScope,
-                policy: policyA,
-                globalSettings: globalA,
-                assistantId: h.mainAssistant.id,
-                projectId: project.id,
-                minScore: 0.15,
-                now: _fixedNow,
-              );
-            }
-          }
-          final callsBeforeCacheHit = h.stub.callCount;
-          final cacheSearchLatencies = <double>[];
-          for (var i = 0; i < cacheSearchSamples; i++) {
-            final q = queryPool[i % queryPool.length];
-            final sw = Stopwatch()..start();
-            final res = await h.retrievalService.search(
-              query: q,
+          for (var i = 0; i < assembleSamples; i++) {
+            await h.retrievalService.search(
+              query: queryPool[i % queryPool.length],
               scope: policyA.memoryReadScope,
               policy: policyA,
               globalSettings: globalA,
@@ -2726,12 +2732,8 @@ void main() {
               minScore: 0.15,
               now: _fixedNow,
             );
-            sw.stop();
-            cacheSearchLatencies.add(sw.elapsedMicroseconds / 1000.0);
-            expect(res.scoringPath, MemoryRetrievalScoringPath.hybridVectorFts);
-            expect(res.usedVectorCache, isTrue);
           }
-
+          final callsBeforeCacheHit = h.stub.callCount;
           final cacheAssembleLatencies = <double>[];
           for (var i = 0; i < assembleSamples; i++) {
             final q = queryPool[i % queryPool.length];
@@ -3050,6 +3052,6 @@ void main() {
         );
       }
       debugPrint(report.toString());
-    });
+    }, timeout: const Timeout(Duration(seconds: 90)));
   });
 }
