@@ -11,6 +11,7 @@ import 'dart:math' as math;
 
 import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_source.dart';
 import '../tools/ask_question_tool.dart';
@@ -407,6 +408,48 @@ class IncompleteToolChoreographyRow extends ChoreographyRow {
   );
 }
 
+/// 服务端协议级原生搜索步骤行（Responses / Codex、Anthropic / DeepSeek、Gemini、OpenRouter 等）。
+class NativeWebSearchChoreographyRow extends ChoreographyRow {
+  const NativeWebSearchChoreographyRow({
+    required super.index,
+    required super.sectionIndex,
+    required super.stableId,
+    required super.isActive,
+    required super.folded,
+    required super.stitches,
+    required this.part,
+    required this.snapshot,
+    super.windowCollapsed,
+    super.topLine,
+    super.bottomLine,
+  }) : super(stepCount: 1);
+
+  final ProviderPart part;
+  final NativeWebSearchSnapshot snapshot;
+
+  bool get isFailed => snapshot.isFailed;
+
+  @override
+  NativeWebSearchChoreographyRow withState({
+    required bool folded,
+    bool windowCollapsed = false,
+    required QiaoyueLineTone topLine,
+    required QiaoyueLineTone bottomLine,
+  }) => NativeWebSearchChoreographyRow(
+    index: index,
+    sectionIndex: sectionIndex,
+    stableId: stableId,
+    isActive: isActive,
+    folded: folded,
+    windowCollapsed: windowCollapsed,
+    stitches: stitches,
+    part: part,
+    snapshot: snapshot,
+    topLine: topLine,
+    bottomLine: bottomLine,
+  );
+}
+
 /// 纯问答路径（无工具调用）的独立思考行。
 class StandaloneThinkingRow {
   const StandaloneThinkingRow({
@@ -692,6 +735,7 @@ StitchKind stitchKindForTool(
   }
   if (_inspectKindFor(toolName) != null ||
       toolName == 'web_search' ||
+      toolName == r'$web_search' ||
       toolName == 'web_fetch' ||
       toolName == 'inspect_ui') {
     return StitchKind.read;
@@ -728,7 +772,10 @@ TurnChoreography compileTurnChoreography({
 }) {
   final raw = _tokenizeParts(message);
   final lastToolIdx = raw.lastIndexWhere(
-    (item) => item is _RawTool || item is _RawIncompleteTool,
+    (item) =>
+        item is _RawTool ||
+        item is _RawIncompleteTool ||
+        item is _RawNativeSearch,
   );
   final streaming = isRunning || message.status == MessageStatus.streaming;
   final effectiveAwaitingBg =
@@ -1426,6 +1473,22 @@ _buildStagedAndGlobalSteps({
             ),
           );
 
+        case _RawNativeSearch(:final part, :final snapshot, :final ordinal):
+          flushCluster();
+          prepareNonThinkingProcessSection();
+          addProcessRow(
+            NativeWebSearchChoreographyRow(
+              index: globalRows.length,
+              sectionIndex: currentSec(),
+              stableId: 'native-search-${message.id}-${part.partId ?? ordinal}',
+              isActive: snapshot.isSearching,
+              folded: false,
+              stitches: [snapshot.isFailed ? StitchKind.fail : StitchKind.read],
+              part: part,
+              snapshot: snapshot,
+            ),
+          );
+
         case _RawText():
           break;
       }
@@ -1542,7 +1605,9 @@ Duration? _resolveStageDuration({
         }
       case ToolChoreographyRow(:final toolCallId, :final record):
         recordToolSpan(record ?? records[toolCallId]);
-      case NarrationChoreographyRow() || IncompleteToolChoreographyRow():
+      case NarrationChoreographyRow() ||
+          IncompleteToolChoreographyRow() ||
+          NativeWebSearchChoreographyRow():
         break;
     }
   }
@@ -1578,6 +1643,8 @@ bool _hasCompletedWork(
             st == ToolCallStatus.rejected) {
           return true;
         }
+      case NativeWebSearchChoreographyRow(:final snapshot):
+        if (!snapshot.isSearching) return true;
       case ThinkingChoreographyRow() ||
           NarrationChoreographyRow() ||
           IncompleteToolChoreographyRow():
@@ -1675,7 +1742,8 @@ _wireVisibleRails({
     final confirming = row is ToolChoreographyRow && row.isAwaitingConfirmation;
     final failed =
         (row is ToolChoreographyRow && row.isFailed) ||
-        (row is IncompleteToolChoreographyRow && row.isInterrupted);
+        (row is IncompleteToolChoreographyRow && row.isInterrupted) ||
+        (row is NativeWebSearchChoreographyRow && row.isFailed);
     final node = _RailNode(
       active: streaming && row.isActive,
       confirming: confirming,
@@ -1764,7 +1832,8 @@ _wireVisibleRails({
           row is ToolChoreographyRow && row.isAwaitingConfirmation;
       final failed =
           (row is ToolChoreographyRow && row.isFailed) ||
-          (row is IncompleteToolChoreographyRow && row.isInterrupted);
+          (row is IncompleteToolChoreographyRow && row.isInterrupted) ||
+          (row is NativeWebSearchChoreographyRow && row.isFailed);
       final node = _RailNode(
         active: streaming && row.isActive,
         confirming: confirming,
@@ -2267,6 +2336,15 @@ String buildClusterSummary(List<InspectClusterItem> items) {
       failedOthers++;
       continue;
     }
+    if (item is _RawNativeSearch) {
+      if (item.snapshot.isSearching) continue;
+      if (item.snapshot.isFailed) {
+        failedOthers++;
+      } else {
+        searches++;
+      }
+      continue;
+    }
     if (item is! _RawTool) continue;
     final rec = records[item.toolCallId];
     if (rec == null) continue;
@@ -2294,7 +2372,12 @@ String buildClusterSummary(List<InspectClusterItem> items) {
         dirsListed++;
       case 'read_file':
         filesRead++;
-      case 'grep' || 'find' || 'web_search' || 'mcp_search' || 'tool_search':
+      case 'grep' ||
+          'find' ||
+          'web_search' ||
+          r'$web_search' ||
+          'mcp_search' ||
+          'tool_search':
         searches++;
       case 'shell' || 'android_shell' || 'root_device':
         commands++;
@@ -2437,6 +2520,7 @@ List<_RawItem> _tokenizeParts(ChatMessage message) {
   final thinkParts = <ReasoningPart>[];
   var pending = _RawPending.none;
   var incompleteOrdinal = 0;
+  var nativeSearchOrdinal = 0;
 
   void flush() {
     if (pending == _RawPending.text && textBuf.isNotEmpty) {
@@ -2470,6 +2554,12 @@ List<_RawItem> _tokenizeParts(ChatMessage message) {
       case IncompleteToolCallPart():
         flush();
         items.add(_RawIncompleteTool(part, incompleteOrdinal++));
+      case ProviderPart():
+        final snapshot = NativeWebSearchSnapshot.tryParse(part.data);
+        if (snapshot != null) {
+          flush();
+          items.add(_RawNativeSearch(part, snapshot, nativeSearchOrdinal++));
+        }
       default:
         break;
     }
@@ -2503,5 +2593,12 @@ class _RawTool extends _RawItem {
 class _RawIncompleteTool extends _RawItem {
   const _RawIncompleteTool(this.part, this.ordinal);
   final IncompleteToolCallPart part;
+  final int ordinal;
+}
+
+class _RawNativeSearch extends _RawItem {
+  const _RawNativeSearch(this.part, this.snapshot, this.ordinal);
+  final ProviderPart part;
+  final NativeWebSearchSnapshot snapshot;
   final int ordinal;
 }

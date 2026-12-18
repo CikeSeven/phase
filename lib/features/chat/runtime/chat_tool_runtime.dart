@@ -5,6 +5,7 @@ import '../../../core/error/failure.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
 import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
+import '../../../data/models/api_protocol.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/command_channel.dart';
 import '../../../data/models/command_task.dart';
@@ -15,6 +16,7 @@ import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_selection.dart';
 import '../../../data/models/permission_mode.dart';
 import '../../../data/models/personalization.dart';
+import '../../../data/models/provider_gateway.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/models/tool_call_record.dart';
@@ -535,8 +537,21 @@ class ChatToolRuntimeFactory {
     ToolDiscoveryStrategy? discoveryStrategyOverride,
     ToolPromotionContext promotion = const ToolPromotionContext(),
     bool allowTaskRecovery = true,
+    ProviderProfile? providerProfile,
+    String? modelId,
   }) async {
     final webSettings = supportsTools ? web?.read() : null;
+    final nativeSearch = providerProfile == null
+        ? null
+        : resolveNativeSearch(
+            protocol: providerProfile.protocol,
+            presetId: providerProfile.presetId,
+            baseUrl: providerProfile.baseUrl,
+            config: providerProfile.gatewayConfig.nativeSearch,
+          );
+    final resolvedCredentials =
+        credentials ??
+        (keys != null ? ProviderCredentialResolver(keys!) : null);
     final generationTools = supportsTools
         ? await _generationTools(const {
             ImageGenerationTool.toolName,
@@ -593,7 +608,17 @@ class ChatToolRuntimeFactory {
         ),
       if (supportsTools) ..._channelTools(channels, workspace: workspace),
       ...generationTools,
-      if (webSettings != null) ...buildWebTools(web!, webSettings),
+      if (webSettings != null)
+        ...buildWebTools(
+          web!,
+          webSettings,
+          nativeSearch: nativeSearch,
+          providerProfile: providerProfile,
+          modelId: modelId,
+          credentials: resolvedCredentials,
+        )
+      else if (supportsTools && nativeSearch?.usesClientPassthroughTool == true)
+        const MoonshotBuiltinWebSearchTool(),
       for (final tool in builtIns.tools)
         if (tool is ShellTool)
           ShellTool(workspace: workspace)
@@ -904,6 +929,7 @@ class ChatToolRuntimeFactory {
       Map<String, dynamic> arguments,
     ) async {
       if (tool is WebSearchTool &&
+              tool is! ProviderDirectWebSearchTool &&
               !tool.repository.allowed(tool.settings, fetch: false) ||
           tool is WebFetchTool &&
               !tool.repository.allowed(tool.settings, fetch: true)) {
@@ -978,6 +1004,33 @@ class ChatToolRuntimeFactory {
           )
         : null;
 
+    final runProfile =
+        selection?.profile ??
+        ProviderProfile(
+          id: config.connection.profileId,
+          name: '',
+          protocol:
+              ApiProtocol.values
+                  .where((p) => p.name == config.connection.protocol)
+                  .firstOrNull ??
+              ApiProtocol.openaiCompletions,
+          baseUrl: config.connection.baseUrl,
+          requiresKey: config.connection.requiresKey,
+          presetId: config.connection.presetId,
+          compatOverrides: config.compatOverrides,
+          gatewayConfig: config.connection.gatewayConfig,
+          createdAt: run.createdAt,
+        );
+    final runNativeSearch = resolveNativeSearch(
+      protocol: runProfile.protocol,
+      presetId: runProfile.presetId,
+      baseUrl: runProfile.baseUrl,
+      config: runProfile.gatewayConfig.nativeSearch,
+    );
+    final resolvedCredentials =
+        credentials ??
+        (keys != null ? ProviderCredentialResolver(keys!) : null);
+
     final baseTools = <Tool>[
       if (config.supportsTools)
         ...await _agentTools(
@@ -1002,7 +1055,17 @@ class ChatToolRuntimeFactory {
         if (tool.source.definitionRevision == generationRevisions[tool.name])
           tool,
       if (web != null && config.webSearch != null)
-        ...buildWebTools(web!, config.webSearch!),
+        ...buildWebTools(
+          web!,
+          config.webSearch!,
+          nativeSearch: runNativeSearch,
+          providerProfile: runProfile,
+          modelId: config.modelSelection.modelId,
+          credentials: resolvedCredentials,
+        )
+      else if (config.supportsTools &&
+          runNativeSearch?.usesClientPassthroughTool == true)
+        const MoonshotBuiltinWebSearchTool(),
       for (final tool in builtIns.tools)
         if (!_environmentTools.contains(tool.name))
           if (tool is WaitForUserTool)

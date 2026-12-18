@@ -112,6 +112,11 @@ String presentToolOutput(ToolCallRecord record, String result) {
         if (decoded['message'] case final String msg when msg.isNotEmpty) {
           return msg;
         }
+      case r'$web_search':
+        if (decoded['error'] case final String error when error.isNotEmpty) {
+          return error;
+        }
+        return '已交由服务端执行联网搜索并返回结果';
       case 'read_memory' ||
           'write_memory' ||
           'update_memory' ||

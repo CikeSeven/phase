@@ -126,6 +126,8 @@ class ChatRunFactory {
       generativeUiEnabled: generativeUiEnabled,
       contextWindow: limits.contextWindow,
       allowTaskRecovery: allowTaskRecovery,
+      providerProfile: selection.profile,
+      modelId: selection.model,
     );
     return ChatRunPreview(
       RunConfiguration(

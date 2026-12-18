@@ -3,9 +3,12 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::{Map, Value};
 
 use crate::error::map_protocol_error;
+use crate::proto::native_search::NativeSearchBlockState;
 use crate::proto::part_assembler::PartAssembler;
 use crate::proto::{ApiProtocol, PartKind, ProtoEvent, ProtocolStreamDecoder};
 use crate::usage::UsageDecoder;
+
+const CITATION_KEY: u64 = u64::MAX - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ResponseChannel {
@@ -109,6 +112,7 @@ struct ResponseItem {
     complete: bool,
     parts: BTreeMap<(ResponseChannel, usize), ResponsePart>,
     tool_call: ResponseToolCall,
+    web_search: Option<NativeSearchBlockState>,
 }
 
 impl ResponseItem {
@@ -122,6 +126,7 @@ impl ResponseItem {
             complete: false,
             parts: BTreeMap::new(),
             tool_call: ResponseToolCall::default(),
+            web_search: None,
         }
     }
 
@@ -165,6 +170,8 @@ pub struct OpenAiResponsesDecoder {
     anonymous_item: Option<u64>,
     last_reasoning_part_uid: Option<u64>,
     last_content_part_uid: Option<u64>,
+    last_web_search_uid: Option<u64>,
+    citation_search: Option<NativeSearchBlockState>,
     next_uid: u64,
     next_item_order: usize,
     terminated: bool,
@@ -189,6 +196,8 @@ impl OpenAiResponsesDecoder {
             anonymous_item: None,
             last_reasoning_part_uid: None,
             last_content_part_uid: None,
+            last_web_search_uid: None,
+            citation_search: None,
             next_uid: 1,
             next_item_order: 0,
             terminated: false,
@@ -247,6 +256,16 @@ impl OpenAiResponsesDecoder {
                     target.metadata.extend(source.metadata);
                     target.complete |= source.complete;
                     target.separate_parts |= source.separate_parts;
+                    if let Some(ws) = source.web_search {
+                        if let Some(ref mut existing_ws) = target.web_search {
+                            existing_ws.merge_from(&ws);
+                        } else {
+                            target.web_search = Some(ws);
+                        }
+                    }
+                    if self.last_web_search_uid == Some(source_uid) {
+                        self.last_web_search_uid = Some(target_uid);
+                    }
                     for v in self.by_id.values_mut() {
                         if *v == source_uid {
                             *v = target_uid;
@@ -324,8 +343,8 @@ impl OpenAiResponsesDecoder {
         };
         match obj.get("type").and_then(Value::as_str) {
             Some("reasoning") => {
-                self.read_parts(uid, obj.get("summary"), ResponseChannel::Summary);
-                self.read_parts(uid, obj.get("content"), ResponseChannel::Reasoning);
+                self.read_parts(uid, obj.get("summary"), ResponseChannel::Summary, out);
+                self.read_parts(uid, obj.get("content"), ResponseChannel::Reasoning, out);
                 let mut next_uid = self.next_uid;
                 if let Some(item) = self.items.get_mut(&uid) {
                     item.update(
@@ -345,15 +364,157 @@ impl OpenAiResponsesDecoder {
                 }
             }
             Some("message") => {
-                self.read_parts(uid, obj.get("content"), ResponseChannel::Content);
+                self.read_parts(uid, obj.get("content"), ResponseChannel::Content, out);
             }
             Some("function_call") => {
                 self.read_tool_call(uid, obj, true, out);
+            }
+            Some("web_search_call") => {
+                self.read_web_search_call(uid, obj, "completed", out);
             }
             _ => {}
         }
         if let Some(item) = self.items.get_mut(&uid) {
             item.complete = true;
+        }
+    }
+
+    fn read_web_search_call(
+        &mut self,
+        uid: u64,
+        value: &Map<String, Value>,
+        default_status: &str,
+        out: &mut Vec<ProtoEvent>,
+    ) {
+        let snapshot = {
+            let Some(item) = self.items.get_mut(&uid) else {
+                return;
+            };
+            let state = item
+                .web_search
+                .get_or_insert_with(|| NativeSearchBlockState::new(None, default_status));
+            state.set_call_id(value.get("id").and_then(Value::as_str));
+            let status = value
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or(default_status);
+            state.set_status(status);
+            if let Some(action) = value.get("action").and_then(Value::as_object) {
+                state.set_action(action.get("type").and_then(Value::as_str));
+                state.add_query(action.get("query").and_then(Value::as_str));
+                if let Some(queries) = action.get("queries").and_then(Value::as_array) {
+                    for q in queries {
+                        state.add_query(q.as_str());
+                    }
+                }
+                state.set_url(action.get("url").and_then(Value::as_str));
+                state.set_pattern(action.get("pattern").and_then(Value::as_str));
+                if let Some(sources) = action.get("sources").and_then(Value::as_array) {
+                    for entry in sources {
+                        let Some(obj) = entry.as_object() else {
+                            continue;
+                        };
+                        let published_at = obj
+                            .get("published_at")
+                            .and_then(Value::as_str)
+                            .or_else(|| obj.get("publishedAt").and_then(Value::as_str));
+                        state.add_source(
+                            obj.get("url").and_then(Value::as_str),
+                            obj.get("title").and_then(Value::as_str),
+                            obj.get("snippet").and_then(Value::as_str),
+                            published_at,
+                        );
+                    }
+                }
+            }
+            if let Some(err) = value.get("error") {
+                if let Some(msg) = err.as_str() {
+                    state.set_error(Some(msg));
+                } else if let Some(msg) = err
+                    .as_object()
+                    .and_then(|o| o.get("message"))
+                    .and_then(Value::as_str)
+                {
+                    state.set_error(Some(msg));
+                }
+            }
+            if state.should_emit() {
+                Some(state.take_snapshot())
+            } else {
+                None
+            }
+        };
+        self.last_web_search_uid = Some(uid);
+        if let Some(data) = snapshot {
+            self.parts
+                .provider(uid, "openai_responses", data, true, out);
+        }
+    }
+
+    fn update_web_search_status(
+        &mut self,
+        uid: u64,
+        call_id: Option<&str>,
+        status: &str,
+        out: &mut Vec<ProtoEvent>,
+    ) {
+        let snapshot = {
+            let Some(item) = self.items.get_mut(&uid) else {
+                return;
+            };
+            let state = item
+                .web_search
+                .get_or_insert_with(|| NativeSearchBlockState::new(None, status));
+            state.set_call_id(call_id);
+            state.set_status(status);
+            if state.should_emit() {
+                Some(state.take_snapshot())
+            } else {
+                None
+            }
+        };
+        self.last_web_search_uid = Some(uid);
+        if let Some(data) = snapshot {
+            self.parts
+                .provider(uid, "openai_responses", data, true, out);
+        }
+    }
+
+    fn read_url_citation(&mut self, annotation: Option<&Value>, out: &mut Vec<ProtoEvent>) {
+        let Some(obj) = annotation.and_then(Value::as_object) else {
+            return;
+        };
+        if obj.get("type").and_then(Value::as_str) != Some("url_citation") {
+            return;
+        }
+        let Some(url) = obj.get("url").and_then(Value::as_str) else {
+            return;
+        };
+        if url.trim().is_empty() {
+            return;
+        }
+        let title = obj.get("title").and_then(Value::as_str);
+        if let Some(ws_uid) = self.last_web_search_uid {
+            if let Some(item) = self.items.get_mut(&ws_uid) {
+                if let Some(ref mut state) = item.web_search {
+                    state.add_source(Some(url), title, None, None);
+                    if state.should_emit() {
+                        let data = state.take_snapshot();
+                        self.parts
+                            .provider(ws_uid, "openai_responses", data, true, out);
+                    }
+                    return;
+                }
+            }
+        }
+        let state = self
+            .citation_search
+            .get_or_insert_with(|| NativeSearchBlockState::new(None, "completed"));
+        state.add_source(Some(url), title, None, None);
+        if state.should_emit() {
+            let data = state.take_snapshot();
+            self.parts
+                .provider(CITATION_KEY, "openai_responses", data, true, out);
         }
     }
 
@@ -413,12 +574,18 @@ impl OpenAiResponsesDecoder {
             .tool_call(uid, call_id, tool_name, Some(fragment), None, out);
     }
 
-    fn read_parts(&mut self, uid: u64, parts: Option<&Value>, channel: ResponseChannel) {
+    fn read_parts(
+        &mut self,
+        uid: u64,
+        parts: Option<&Value>,
+        channel: ResponseChannel,
+        out: &mut Vec<ProtoEvent>,
+    ) {
         let Some(list) = parts.and_then(Value::as_array) else {
             return;
         };
         for (idx, part) in list.iter().enumerate() {
-            self.read_part(uid, Some(part), channel, idx, true);
+            self.read_part(uid, Some(part), channel, idx, true, out);
         }
     }
 
@@ -429,6 +596,7 @@ impl OpenAiResponsesDecoder {
         channel: ResponseChannel,
         index: usize,
         authoritative: bool,
+        out: &mut Vec<ProtoEvent>,
     ) {
         let Some(obj) = part.and_then(Value::as_object) else {
             return;
@@ -454,6 +622,13 @@ impl OpenAiResponsesDecoder {
                 );
             }
             self.next_uid = next_uid;
+            if channel == ResponseChannel::Content {
+                if let Some(annotations) = obj.get("annotations").and_then(Value::as_array) {
+                    for annotation in annotations {
+                        self.read_url_citation(Some(annotation), out);
+                    }
+                }
+            }
         }
     }
 
@@ -661,7 +836,14 @@ impl ProtocolStreamDecoder for OpenAiResponsesDecoder {
             "response.reasoning_summary_part.done" => {
                 let uid = self.resolve_item(obj);
                 let idx = parse_index(obj.get("summary_index")).unwrap_or(0);
-                self.read_part(uid, obj.get("part"), ResponseChannel::Summary, idx, false);
+                self.read_part(
+                    uid,
+                    obj.get("part"),
+                    ResponseChannel::Summary,
+                    idx,
+                    false,
+                    &mut out,
+                );
             }
             "response.content_part.done" => {
                 let uid = self.resolve_item(obj);
@@ -677,13 +859,38 @@ impl ProtocolStreamDecoder for OpenAiResponsesDecoder {
                     ResponseChannel::Content
                 };
                 let idx = parse_index(obj.get("content_index")).unwrap_or(0);
-                self.read_part(uid, part, channel, idx, false);
+                self.read_part(uid, part, channel, idx, false, &mut out);
             }
             "response.output_item.added" => {
                 let uid = self.resolve_item(obj);
                 if let Some(item_val) = obj.get("item").and_then(Value::as_object) {
-                    self.read_tool_call(uid, item_val, false, &mut out);
+                    if item_val.get("type").and_then(Value::as_str) == Some("web_search_call") {
+                        self.read_web_search_call(uid, item_val, "searching", &mut out);
+                    } else {
+                        self.read_tool_call(uid, item_val, false, &mut out);
+                    }
                 }
+                return out;
+            }
+            "response.web_search_call.in_progress"
+            | "response.web_search_call.searching"
+            | "response.web_search_call.completed" => {
+                let uid = self.resolve_item(obj);
+                let status = if event_type == "response.web_search_call.completed" {
+                    "completed"
+                } else {
+                    "searching"
+                };
+                self.update_web_search_status(
+                    uid,
+                    obj.get("item_id").and_then(Value::as_str),
+                    status,
+                    &mut out,
+                );
+                return out;
+            }
+            "response.output_text.annotation.added" => {
+                self.read_url_citation(obj.get("annotation"), &mut out);
                 return out;
             }
             "response.function_call_arguments.delta" => {

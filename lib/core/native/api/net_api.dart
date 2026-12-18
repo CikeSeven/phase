@@ -232,7 +232,7 @@ enum FfiNetErrorCategory {
   emptyResponse,
 }
 
-enum FfiPartKind { text, reasoning, toolCall }
+enum FfiPartKind { text, reasoning, toolCall, provider }
 
 class FfiPoolStats {
   final BigInt poolGeneration;
@@ -341,6 +341,7 @@ enum FfiProtoEventKind {
   textDelta,
   reasoningDelta,
   toolCallDelta,
+  providerDelta,
   partEnd,
   usage,
   responseEnd,

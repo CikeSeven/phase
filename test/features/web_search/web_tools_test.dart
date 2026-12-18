@@ -1,19 +1,53 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
+import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/data/datasources/local/key_store.dart';
+import 'package:phase/data/datasources/local/secure_key_storage.dart';
+import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/attachment.dart';
+import 'package:phase/data/models/chat_message.dart';
+import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/provider_gateway.dart';
+import 'package:phase/data/models/provider_profile.dart';
+import 'package:phase/data/models/tool_call_record.dart';
+import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/models/web_search_result.dart';
 import 'package:phase/data/models/web_search_settings.dart';
+import 'package:phase/data/repositories/provider_credential_resolver.dart';
 import 'package:phase/data/repositories/web_search_repository.dart';
+import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/tools/tool.dart';
+import 'package:phase/features/tools/tool_call_display.dart';
+import 'package:phase/features/web_search/native_web_search_card.dart';
 import 'package:phase/features/web_search/web_tools.dart';
 
+class _MemoryKeyStore implements KeyStore {
+  final Map<String, String> _values = {};
+
+  @override
+  Future<void> delete(String key) async => _values.remove(key);
+
+  @override
+  Future<String?> read(String key) async => _values[key];
+
+  @override
+  Future<void> write(String key, String value) async => _values[key] = value;
+}
+
 class _StubWebSearchRepository implements WebSearchRepository {
-  _StubWebSearchRepository({this.onSearch, this.onFetch});
+  _StubWebSearchRepository({this.onSearch, this.onDirectSearch, this.onFetch});
 
   final Future<WebSearchResult> Function(List<String> queries, int? maxResults)?
   onSearch;
+  final Future<WebSearchResult> Function(
+    String providerBaseUrl,
+    NativeSearchStrategy strategy,
+    List<String> queries,
+  )?
+  onDirectSearch;
   final Future<WebFetchResult> Function(String url)? onFetch;
 
   @override
@@ -23,6 +57,18 @@ class _StubWebSearchRepository implements WebSearchRepository {
     int? maxResults,
     Future<void>? cancellation,
   }) => onSearch!(queries, maxResults);
+
+  @override
+  Future<WebSearchResult> searchWithDirectProvider({
+    required WebSearchSettings snapshot,
+    required ResolvedNativeSearch nativeSearch,
+    required String providerBaseUrl,
+    required String modelId,
+    required ProviderRuntimeCredentials credentials,
+    required List<String> queries,
+    int? maxResults,
+    Future<void>? cancellation,
+  }) => onDirectSearch!(providerBaseUrl, nativeSearch.strategy, queries);
 
   @override
   Future<WebFetchResult> fetch(
@@ -214,5 +260,204 @@ void main() {
     );
     expect(notFound.ok, isFalse);
     expect(notFound.errorCode, 'http404');
+  });
+
+  test('buildWebTools 按原生搜索策略替换内置 web_search（保留 web_fetch）', () async {
+    final store = _MemoryKeyStore();
+    final keyStorage = SecureKeyStorage(store);
+    await keyStorage.write('p-ds', 'ds-key');
+    final resolver = ProviderCredentialResolver(keyStorage);
+    final dsProfile = ProviderProfile(
+      id: 'p-ds',
+      name: 'DeepSeek',
+      presetId: 'deepseek',
+      protocol: ApiProtocol.openaiCompletions,
+      baseUrl: 'https://api.deepseek.com/v1',
+      requiresKey: true,
+      createdAt: DateTime(2026),
+    );
+    NativeSearchStrategy? seenStrategy;
+    final repo = _StubWebSearchRepository(
+      onDirectSearch: (profile, strategy, queries) async {
+        seenStrategy = strategy;
+        return WebSearchResult(
+          queries: queries,
+          sources: const [
+            WebSearchSource(url: 'https://deepseek.com', title: 'DeepSeek'),
+          ],
+          answers: const [],
+          retrievedAt: DateTime.utc(2026, 12, 18),
+          truncated: false,
+        );
+      },
+    );
+
+    // 1. 回合内原生搜索（Codex Responses）：移除 web_search，保留 web_fetch。
+    final inTurnTools = buildWebTools(
+      repo,
+      const WebSearchSettings(searchEnabled: true, fetchEnabled: true),
+      nativeSearch: const ResolvedNativeSearch(
+        strategy: NativeSearchStrategy.openaiResponses,
+      ),
+    );
+    expect(inTurnTools.map((t) => t.name), ['web_fetch']);
+
+    // 2. 供应商直连搜索（DeepSeek Search API）：即使全局 searchEnabled=false 也替换提供 web_search。
+    final directTools = buildWebTools(
+      repo,
+      const WebSearchSettings(searchEnabled: false, fetchEnabled: true),
+      nativeSearch: const ResolvedNativeSearch(
+        strategy: NativeSearchStrategy.deepseekSearchApi,
+      ),
+      providerProfile: dsProfile,
+      modelId: 'deepseek-chat',
+      credentials: resolver,
+    );
+    expect(directTools.map((t) => t.name), ['web_search', 'web_fetch']);
+    expect(directTools.first, isA<ProviderDirectWebSearchTool>());
+    final directOutcome = await directTools.first.execute(
+      const {
+        'queries': ['deepseek search'],
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(directOutcome.ok, isTrue);
+    expect(seenStrategy, NativeSearchStrategy.deepseekSearchApi);
+
+    // 3. Moonshot $web_search：替换为透传工具并原样回传参数 JSON，展示层不落入原始 JSON。
+    final moonshotTools = buildWebTools(
+      repo,
+      const WebSearchSettings(searchEnabled: true, fetchEnabled: false),
+      nativeSearch: const ResolvedNativeSearch(
+        strategy: NativeSearchStrategy.moonshotBuiltinSearch,
+      ),
+    );
+    expect(moonshotTools.map((t) => t.name), [r'$web_search']);
+    final passthrough = await moonshotTools.single.execute(
+      const {'query': 'kimi'},
+      ctx,
+      RunCancellation(),
+    );
+    expect(passthrough.ok, isTrue);
+    expect(jsonDecode(passthrough.content), {'query': 'kimi'});
+    final record = ToolCallRecord(
+      id: 'tc-ms',
+      runId: 'r1',
+      assistantMessageId: 'm1',
+      providerCallId: 'call_1',
+      toolName: r'$web_search',
+      arguments: const {'query': 'kimi'},
+      channel: ExecutionChannel.app,
+      defaultPolicy: ToolPolicy.allow,
+      status: ToolCallStatus.succeeded,
+      result: passthrough.content,
+      createdAt: DateTime(2026),
+    );
+    expect(ToolCallDisplay.detail(record), 'kimi');
+    expect(ToolCallDisplay.fromRecord(record).output, '已交由服务端执行联网搜索并返回结果');
+  });
+
+  testWidgets('NativeWebSearchCard 在浅色与深色主题下覆盖搜索中、展开来源、失败与 open_page 态', (
+    tester,
+  ) async {
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(theme.brightness),
+          theme: theme,
+          home: Scaffold(
+            body: ListView(
+              children: [
+                NativeWebSearchCard(
+                  snapshot: const NativeWebSearchSnapshot(
+                    status: 'searching',
+                    queries: ['codex web search'],
+                  ),
+                  retrievedAt: DateTime(2026, 12, 18),
+                ),
+                NativeWebSearchCard(
+                  snapshot: const NativeWebSearchSnapshot(
+                    status: 'completed',
+                    queries: ['flutter 3.32'],
+                    sources: [
+                      WebSearchSource(
+                        url: 'https://docs.flutter.dev',
+                        title: 'Flutter Docs',
+                        snippet: 'Release notes',
+                      ),
+                    ],
+                  ),
+                  retrievedAt: DateTime(2026, 12, 18),
+                ),
+                NativeWebSearchCard(
+                  snapshot: const NativeWebSearchSnapshot(
+                    status: 'failed',
+                    error: 'rate_limit_exceeded',
+                  ),
+                  retrievedAt: DateTime(2026, 12, 18),
+                  initiallyExpanded: true,
+                ),
+                NativeWebSearchCard(
+                  snapshot: const NativeWebSearchSnapshot(
+                    status: 'completed',
+                    action: 'open_page',
+                    url: 'https://openai.com/codex',
+                  ),
+                  retrievedAt: DateTime(2026, 12, 18),
+                  initiallyExpanded: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('搜索中…'), findsOneWidget);
+      expect(find.text('1 个来源'), findsOneWidget);
+      expect(find.text('rate_limit_exceeded'), findsOneWidget);
+      expect(find.text('https://openai.com/codex'), findsNWidgets(2));
+
+      await tester.tap(find.text('1 个来源'));
+      // 第一张卡片处于 searching 循环动效态，直接推进展开时长而不使用 pumpAndSettle。
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Flutter Docs'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    // 编排层将原生搜索计入步骤与针脚总结。
+    final message = ChatMessage(
+      id: 'm-ns',
+      conversationId: 'c1',
+      role: ChatRole.assistant,
+      status: MessageStatus.completed,
+      createdAt: DateTime(2026, 12, 18),
+      parts: const [
+        ProviderPart(
+          partId: 'provider_0',
+          protocol: 'openai_responses',
+          modelId: 'gpt-5.4',
+          data: {
+            'kind': 'native_web_search',
+            'status': 'completed',
+            'action': 'search',
+            'queries': ['codex'],
+            'sources': [
+              {'url': 'https://openai.com', 'title': 'OpenAI'},
+            ],
+          },
+        ),
+        TextPart(text: '搜索结果总结'),
+      ],
+    );
+    final compiled = compileTurnChoreography(
+      message: message,
+      isRunning: false,
+      isError: false,
+      showEndActions: false,
+    );
+    expect(compiled.steps, hasLength(1));
+    expect(compiled.steps.single, isA<NativeWebSearchChoreographyRow>());
+    expect(compiled.summaryText, contains('搜索'));
   });
 }

@@ -189,6 +189,7 @@ pub enum FfiPartKind {
     Text,
     Reasoning,
     ToolCall,
+    Provider,
 }
 
 impl From<PartKind> for FfiPartKind {
@@ -197,6 +198,7 @@ impl From<PartKind> for FfiPartKind {
             PartKind::Text => Self::Text,
             PartKind::Reasoning => Self::Reasoning,
             PartKind::ToolCall => Self::ToolCall,
+            PartKind::Provider => Self::Provider,
         }
     }
 }
@@ -207,6 +209,7 @@ pub enum FfiProtoEventKind {
     TextDelta,
     ReasoningDelta,
     ToolCallDelta,
+    ProviderDelta,
     PartEnd,
     Usage,
     ResponseEnd,
@@ -331,6 +334,17 @@ impl From<ProtoEvent> for FfiProtoEvent {
                 base.provider_data_json = provider_data
                     .and_then(|m| serde_json::to_string(&m).ok());
             }
+            ProtoEvent::ProviderDelta {
+                part_id,
+                protocol,
+                data,
+            } => {
+                base.kind = FfiProtoEventKind::ProviderDelta;
+                base.part_id = part_id;
+                base.part_kind = FfiPartKind::Provider;
+                base.text = protocol;
+                base.provider_data_json = serde_json::to_string(&data).ok();
+            }
             ProtoEvent::PartEnd { part_id, part } => {
                 base.kind = FfiProtoEventKind::PartEnd;
                 base.part_id = part_id;
@@ -359,6 +373,11 @@ impl From<ProtoEvent> for FfiProtoEvent {
                         base.call_id = Some(tool_call_id);
                         base.provider_data_json = provider_data
                             .and_then(|m| serde_json::to_string(&m).ok());
+                    }
+                    CompletedPart::Provider { protocol, data, .. } => {
+                        base.part_kind = FfiPartKind::Provider;
+                        base.text = protocol;
+                        base.provider_data_json = serde_json::to_string(&data).ok();
                     }
                 }
             }

@@ -8,6 +8,7 @@ import '../../../core/error/provider_error.dart';
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_bottom_bar.dart';
+import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_scaffold.dart';
@@ -16,10 +17,12 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/datasources/remote/models_dev_client.dart';
 import '../../../data/models/model_catalog.dart';
+import '../../../data/models/provider_gateway.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/presets/provider_preset.dart';
 import 'provider_logo.dart';
+import 'provider_native_search_section.dart';
 import 'provider_ui.dart';
 import '../../core/widgets/icons/icons.dart';
 
@@ -35,6 +38,7 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
   final _searchController = TextEditingController();
   bool _refreshingCatalog = false;
   CancelToken? _catalogCancellation;
+  final Set<String> _togglingNativeSearchIds = {};
 
   @override
   void dispose() {
@@ -44,6 +48,51 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
   }
 
   void _addProvider() => context.push('/settings/providers/new');
+
+  Future<void> _toggleNativeSearch(ProviderProfile profile, bool next) async {
+    if (_togglingNativeSearchIds.contains(profile.id)) return;
+    var nextConfig = profile.gatewayConfig.nativeSearch.copyWith(enabled: next);
+    if (next) {
+      final resolved = resolveNativeSearch(
+        protocol: profile.protocol,
+        presetId: profile.presetId,
+        baseUrl: profile.baseUrl,
+        config: nextConfig,
+      );
+      if (resolved == null) {
+        final chosen = await showNativeSearchStrategySheet(
+          context: context,
+          protocol: profile.protocol,
+        );
+        if (!mounted || chosen == null) return;
+        nextConfig = nextConfig.copyWith(enabled: true, strategy: chosen);
+      }
+    }
+    setState(() => _togglingNativeSearchIds.add(profile.id));
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final repo = await ref.read(providerProfileRepositoryProvider.future);
+      await repo.saveProfile(
+        profile.copyWith(
+          gatewayConfig: profile.gatewayConfig.copyWith(
+            nativeSearch: nextConfig,
+          ),
+        ),
+      );
+    } on Failure catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        buildAppSnackBar(content: Text(error.userMessage)),
+      );
+    } on Object {
+      if (!mounted) return;
+      messenger.showSnackBar(buildAppSnackBar(content: const Text('更新原生搜索失败')));
+    } finally {
+      if (mounted) {
+        setState(() => _togglingNativeSearchIds.remove(profile.id));
+      }
+    }
+  }
 
   Future<void> _refreshCatalog() async {
     if (_refreshingCatalog) return;
@@ -252,8 +301,13 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
               for (final profile in filtered)
                 _ProfileRow(
                   profile: profile,
+                  togglingNativeSearch: _togglingNativeSearchIds.contains(
+                    profile.id,
+                  ),
                   onTap: () =>
                       context.push('/settings/providers/${profile.id}'),
+                  onToggleNativeSearch: (value) =>
+                      _toggleNativeSearch(profile, value),
                 ),
             ],
           ),
@@ -337,13 +391,21 @@ String _catalogStatus(AsyncValue<ModelCatalog> catalog) {
 }
 
 class _ProfileRow extends StatelessWidget {
-  const _ProfileRow({required this.profile, required this.onTap});
+  const _ProfileRow({
+    required this.profile,
+    required this.togglingNativeSearch,
+    required this.onTap,
+    required this.onToggleNativeSearch,
+  });
 
   final ProviderProfile profile;
+  final bool togglingNativeSearch;
   final VoidCallback onTap;
+  final ValueChanged<bool> onToggleNativeSearch;
 
   @override
   Widget build(BuildContext context) {
+    final qy = context.qy;
     final totalCount =
         profile.models.map((model) => model.id).toSet().length +
         (profile.defaultModel != null &&
@@ -358,7 +420,23 @@ class _ProfileRow extends StatelessWidget {
         ? '$protocol · 启用 $enabledCount / $totalCount 个模型'
         : '$protocol · 无需 API Key · $totalCount 个模型';
 
-    return QiaoyueSettingsRow(
+    final nativeSearch = profile.gatewayConfig.nativeSearch;
+    final showNativeToggle =
+        profile.presetId != 'ollama' || nativeSearch.enabled;
+    final resolved = resolveNativeSearch(
+      protocol: profile.protocol,
+      presetId: profile.presetId,
+      baseUrl: profile.baseUrl,
+      config: nativeSearch,
+    );
+    final inferred = inferNativeSearchStrategy(
+      protocol: profile.protocol,
+      presetId: profile.presetId,
+      baseUrl: profile.baseUrl,
+    );
+    final strategyLabel = resolved?.strategy.shortLabel ?? inferred?.shortLabel;
+
+    final row = QiaoyueSettingsRow(
       key: ValueKey('provider-${profile.id}'),
       leading: ProviderLogo(presetId: profile.presetId, size: 36, logoSize: 20),
       title: profile.name,
@@ -371,6 +449,47 @@ class _ProfileRow extends StatelessWidget {
             )
           : const QiaoyueStatusPill(label: '已就绪', tone: QiaoyuePillTone.ready),
       onTap: onTap,
+    );
+
+    if (!showNativeToggle) return row;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 12, 8),
+          child: Row(
+            children: [
+              QiaoyueIcon(
+                QiaoyueIcons.webSearch,
+                size: 14,
+                color: nativeSearch.enabled ? qy.accent : qy.ink2,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  strategyLabel != null ? '原生搜索 · $strategyLabel' : '原生搜索',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 18 / 13,
+                    color: nativeSearch.enabled ? qy.ink : qy.ink2,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              AppElasticSwitch(
+                key: ValueKey('provider-native-search-${profile.id}'),
+                value: nativeSearch.enabled,
+                onChanged: togglingNativeSearch ? null : onToggleNativeSearch,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

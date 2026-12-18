@@ -101,6 +101,12 @@ class ToolCallDisplay {
       'http_request' =>
         '${(args['method'] as String? ?? 'GET').toUpperCase()} ${sanitizeHttpUrlForDisplay('${args['url'] ?? ''}')}',
       'web_search' => (args['queries'] as List? ?? const []).join('；'),
+      r'$web_search' =>
+        args['query'] is String && (args['query'] as String).trim().isNotEmpty
+            ? (args['query'] as String).trim()
+            : (args['queries'] as List? ?? const []).isNotEmpty
+            ? (args['queries'] as List).join('；')
+            : '服务端联网搜索',
       'web_fetch' =>
         args['url'] is String
             ? sanitizeHttpUrlForDisplay(args['url'] as String)
@@ -159,6 +165,8 @@ class ToolCallDisplay {
             output: output,
             webSearch: WebSearchResult.tryParse(record.result),
           );
+        case r'$web_search':
+          return ToolCallDisplay(output: output);
         case 'web_fetch':
           return ToolCallDisplay(
             output: output,

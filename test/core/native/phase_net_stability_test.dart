@@ -62,6 +62,8 @@ List<String> _summarizeChunks(List<ChatChunk> chunks) {
             out.add(
               'end:$partId:tool:$toolCallId:${_canonicalJson(providerData)}',
             );
+          case ProviderPart(:final protocol, :final data):
+            out.add('end:$partId:provider:$protocol:${_canonicalJson(data)}');
           default:
             break;
         }
@@ -77,7 +79,10 @@ List<String> _summarizeChunks(List<ChatChunk> chunks) {
         out.add('err:${error.category.name}:${error.message}');
       case ResponseModel(:final modelId):
         out.add('model:$modelId');
-      case TextDelta() || ReasoningDelta() || ToolCallDelta():
+      case TextDelta() ||
+          ReasoningDelta() ||
+          ToolCallDelta() ||
+          ProviderDelta():
         // Deltas are coalesced by frame; final content verified via PartEnd.
         break;
     }
@@ -180,6 +185,81 @@ void main() {
           await GoogleSseDecoder.decode(Stream.value(googleBytes)).toList(),
         ),
       );
+    });
+
+    test('all 4 protocols native web search SSE streams match Dart 100%', () async {
+      const responsesSearchRaw =
+          'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"ws_1","type":"web_search_call","status":"in_progress"}}\n\n'
+          'data: {"type":"response.web_search_call.searching","output_index":0,"item_id":"ws_1"}\n\n'
+          'data: {"type":"response.output_item.done","output_index":0,"item":{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"flutter 3.32","sources":[{"url":"https://docs.flutter.dev","title":"Flutter Docs"}]}}}\n\n'
+          'data: {"type":"response.output_text.delta","output_index":1,"item_id":"msg_1","content_index":0,"delta":"最新信息"}\n\n'
+          'data: {"type":"response.output_text.annotation.added","output_index":1,"item_id":"msg_1","content_index":0,"annotation":{"type":"url_citation","url":"https://dart.dev","title":"Dart"}}\n\n'
+          'data: {"type":"response.completed","response":{"id":"resp_1","output":[{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"flutter 3.32","sources":[{"url":"https://docs.flutter.dev","title":"Flutter Docs"}]}},{"id":"msg_1","type":"message","content":[{"type":"output_text","text":"最新信息","annotations":[{"type":"url_citation","url":"https://dart.dev","title":"Dart"}]}]}]}}\n\n';
+      final responsesBytes = utf8.encode(responsesSearchRaw);
+      final dartResp = await ResponsesSseDecoder.decode(
+        Stream.value(responsesBytes),
+      ).toList();
+      final rustResp = PhaseNetClient.decodeSseBytes(
+        ApiProtocol.openaiResponses,
+        responsesBytes,
+      );
+      expect(_summarizeChunks(rustResp), _summarizeChunks(dartResp));
+      expect(
+        rustResp
+            .whereType<PartEnd>()
+            .map((e) => e.part)
+            .whereType<ProviderPart>(),
+        hasLength(1),
+      );
+
+      const anthropicSearchRaw =
+          'data: {"type":"message_start","message":{"model":"claude-sonnet-4","usage":{"input_tokens":50}}}\n\n'
+          'data: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}}\n\n'
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"query\\":\\"deepseek search\\"}"}}\n\n'
+          'data: {"type":"content_block_stop","index":0}\n\n'
+          'data: {"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"https://api-docs.deepseek.com","title":"DeepSeek Docs","snippet":"Search API","page_age":"2026-12-01"}]}}\n\n'
+          'data: {"type":"content_block_stop","index":1}\n\n'
+          'data: {"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}\n\n'
+          'data: {"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"已检索"}}\n\n'
+          'data: {"type":"content_block_delta","index":2,"delta":{"type":"citations_delta","citation":{"type":"web_search_result_location","url":"https://api-docs.deepseek.com","title":"DeepSeek Docs","cited_text":"quoted"}}}\n\n'
+          'data: {"type":"content_block_stop","index":2}\n\n'
+          'data: {"type":"message_delta","delta":{"stop_reason":"pause_turn"},"usage":{"output_tokens":12}}\n\n'
+          'data: {"type":"message_stop"}\n\n';
+      final anthropicBytes = utf8.encode(anthropicSearchRaw);
+      final dartAnth = await AnthropicSseDecoder.decode(
+        Stream.value(anthropicBytes),
+      ).toList();
+      final rustAnth = PhaseNetClient.decodeSseBytes(
+        ApiProtocol.anthropicMessages,
+        anthropicBytes,
+      );
+      expect(_summarizeChunks(rustAnth), _summarizeChunks(dartAnth));
+      expect(rustAnth.whereType<ResponseEnd>().single.complete, isTrue);
+
+      const googleGroundingRaw =
+          'data: {"modelVersion":"gemini-2.5-pro","candidates":[{"content":{"parts":[{"text":"根据搜索结果"}]},"groundingMetadata":{"webSearchQueries":["gemini grounding"],"groundingChunks":[{"web":{"uri":"https://ai.google.dev","title":"Google AI"}}]},"finishReason":"STOP"}]}\n\n';
+      final googleBytes = utf8.encode(googleGroundingRaw);
+      final dartGoogle = await GoogleSseDecoder.decode(
+        Stream.value(googleBytes),
+      ).toList();
+      final rustGoogle = PhaseNetClient.decodeSseBytes(
+        ApiProtocol.googleGenerativeAi,
+        googleBytes,
+      );
+      expect(_summarizeChunks(rustGoogle), _summarizeChunks(dartGoogle));
+
+      const completionsSearchRaw =
+          'data: {"model":"qwen-plus","search_info":{"search_results":[{"url":"https://qwen.example","title":"Qwen","site_name":"Aliyun"}]},"choices":[{"delta":{"content":"答案","annotations":[{"type":"url_citation","url_citation":{"url":"https://openrouter.example","title":"OpenRouter","content":"摘录"}}]}}]}\n\n'
+          'data: {"web_search":[{"link":"https://zhipu.example","title":"GLM","content":"智谱摘录","publish_date":"2026-12-10"}],"search_results":[{"url":"https://pplx.example","title":"Perplexity","snippet":"摘要","date":"2026-12-11"}],"citations":["https://pplx.example","https://xai.example"],"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+          'data: [DONE]\n\n';
+      final compBytes = utf8.encode(completionsSearchRaw);
+      final dartComp = await OpenAiSseDecoder.decode(Stream.value(compBytes))
+          .toList();
+      final rustComp = PhaseNetClient.decodeSseBytes(
+        ApiProtocol.openaiCompletions,
+        compBytes,
+      );
+      expect(_summarizeChunks(rustComp), _summarizeChunks(dartComp));
     });
   });
 

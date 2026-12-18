@@ -10,6 +10,7 @@ import '../../data/models/model_catalog.dart';
 import '../../data/models/model_routing.dart';
 import '../../data/models/model_selection.dart' as model;
 import '../../data/models/permission_mode.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/provider_profile.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_policy.dart';
@@ -26,6 +27,7 @@ import '../tools/agent_loop.dart';
 import '../tools/search_tools.dart';
 import '../tools/tool.dart';
 import '../tools/tool_executor.dart';
+import '../web_search/native_web_search_tools.dart';
 import '../workspace/process_driver.dart';
 import '../workspace/shell_tool.dart';
 import 'subagent_definition.dart';
@@ -290,6 +292,17 @@ class SubAgentRunner {
 
       // 3. 工具与权限单调交集：基于父运行时工具池过滤，禁止嵌套委派与越权。
       final parentConfig = parentRun.configuration;
+      final childNativeSearch = resolveNativeSearch(
+        protocol: childSelection.profile.protocol,
+        presetId: childSelection.profile.presetId,
+        baseUrl: childSelection.profile.baseUrl,
+        config: childSelection.profile.gatewayConfig.nativeSearch,
+      );
+      final childUsesInTurnNativeSearch =
+          childNativeSearch?.isInTurnServerSearch == true;
+      final childUsesMoonshotSearch =
+          childNativeSearch?.usesClientPassthroughTool == true &&
+          childSelection.supportsTools;
       final intersectedNames = intersectSubagentTools(
         profile: request.profile,
         parentEnabledTools: parentConfig.enabledTools,
@@ -299,6 +312,10 @@ class SubAgentRunner {
       final childToolList = <Tool>[];
       for (final tool in parentTools()) {
         if (!intersectedNames.contains(tool.name)) continue;
+        if ((childUsesInTurnNativeSearch || childUsesMoonshotSearch) &&
+            tool.name == 'web_search') {
+          continue;
+        }
         if (tool is ShellTool) {
           // 子代理命令禁止脱离父运行转入后台自动续答任务队列。
           childToolList.add(
@@ -322,6 +339,16 @@ class SubAgentRunner {
           childToolList.add(tool);
         }
       }
+      if (childUsesMoonshotSearch &&
+          !childToolList.any(
+            (t) => t.name == MoonshotBuiltinWebSearchTool.toolName,
+          )) {
+        childToolList.add(const MoonshotBuiltinWebSearchTool());
+      }
+      final hostNativeSearch =
+          (childUsesInTurnNativeSearch || childUsesMoonshotSearch)
+          ? childNativeSearch
+          : null;
       final childRegistry = ToolRegistry(childToolList);
       final childEnabledTools = {for (final tool in childToolList) tool.name};
       final childPolicies = intersectSubagentPolicies(
@@ -493,6 +520,7 @@ class SubAgentRunner {
         topP: childModelConfig?.topP,
         maxOutputTokens: childModelConfig?.maxOutputTokens,
         extraBody: childModelConfig?.extraBody,
+        nativeSearch: hostNativeSearch,
         liveTracker: liveTracker,
         onProgress: onProgress,
       );

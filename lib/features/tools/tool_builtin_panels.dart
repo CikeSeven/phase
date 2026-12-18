@@ -309,11 +309,15 @@ class ToolWebPreviewPanel extends StatelessWidget {
     final failed = record.status == ToolCallStatus.failed;
     final awaiting = record.status == ToolCallStatus.awaitingConfirmation;
     final inFlight = ToolPresentation.isInFlight(record.status);
-    final isSearch = record.toolName == 'web_search';
-    final queries = (record.arguments['queries'] as List? ?? const [])
-        .whereType<String>()
-        .where((q) => q.trim().isNotEmpty)
-        .toList();
+    final isSearch =
+        record.toolName == 'web_search' || record.toolName == r'$web_search';
+    final rawQuery = record.arguments['query'];
+    final queries = [
+      if (rawQuery is String && rawQuery.trim().isNotEmpty) rawQuery.trim(),
+      ...(record.arguments['queries'] as List? ?? const [])
+          .whereType<String>()
+          .where((q) => q.trim().isNotEmpty),
+    ];
     final rawUrl = record.arguments['url'] as String? ?? '';
     final safeUrl = sanitizeHttpUrlForDisplay(rawUrl);
 

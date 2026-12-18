@@ -13,11 +13,13 @@ import '../../core/widgets/content_expansion_notification.dart';
 import '../../data/models/attachment.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/repositories/tool_call_repository.dart';
 import '../content/content_toolbox.dart';
 import '../tools/ask_question_tool.dart';
 import '../tools/tool_card.dart';
+import '../web_search/native_web_search_card.dart';
 import 'activity_card_group.dart';
 import 'branch_switcher.dart';
 import 'chat_controller.dart';
@@ -118,6 +120,13 @@ class MessageIncompleteToolSegment extends MessageContentSegment {
   final IncompleteToolCallPart part;
 }
 
+class MessageNativeSearchSegment extends MessageContentSegment {
+  const MessageNativeSearchSegment(this.part, this.snapshot);
+
+  final ProviderPart part;
+  final NativeWebSearchSnapshot snapshot;
+}
+
 class MessageGeneratedUiSegment extends MessageContentSegment {
   const MessageGeneratedUiSegment(this.part);
 
@@ -183,6 +192,20 @@ class MessageIncompleteToolItemSpec extends MessageActivityItemSpec {
   final IncompleteToolCallPart part;
 }
 
+class MessageNativeSearchItemSpec extends MessageActivityItemSpec {
+  const MessageNativeSearchItemSpec({
+    required this.key,
+    required this.part,
+    required this.snapshot,
+    required this.retrievedAt,
+  });
+
+  final Key key;
+  final ProviderPart part;
+  final NativeWebSearchSnapshot snapshot;
+  final DateTime retrievedAt;
+}
+
 /// 正文、思考与工具卡片按 Part 顺序分段。
 List<MessageContentSegment> splitMessageContentSegments(ChatMessage message) {
   final segments = <MessageContentSegment>[];
@@ -238,6 +261,12 @@ List<MessageContentSegment> splitMessageContentSegments(ChatMessage message) {
       case IncompleteToolCallPart():
         flush();
         segments.add(MessageIncompleteToolSegment(part));
+      case ProviderPart():
+        final snapshot = NativeWebSearchSnapshot.tryParse(part.data);
+        if (snapshot != null) {
+          flush();
+          segments.add(MessageNativeSearchSegment(part, snapshot));
+        }
       case GeneratedUiPart():
         flush();
         segments.add(MessageGeneratedUiSegment(part));
@@ -277,6 +306,7 @@ List<Object> groupMessageRenderBlocks({
   final onlyThinking = thinkingCount == 1;
   var thinkingOrdinal = 0;
   var incompleteToolOrdinal = 0;
+  var nativeSearchOrdinal = 0;
 
   void flushGroup() {
     if (items.isEmpty) return;
@@ -284,6 +314,7 @@ List<Object> groupMessageRenderBlocks({
       MessageThinkingItemSpec(:final key) => key,
       MessageToolItemSpec(:final key) => key,
       MessageIncompleteToolItemSpec(:final key) => key,
+      MessageNativeSearchItemSpec(:final key) => key,
     };
     blocks.add(
       MessageActivityGroupSpec(
@@ -353,6 +384,18 @@ List<Object> groupMessageRenderBlocks({
             part: part,
           ),
         );
+      case MessageNativeSearchSegment(:final part, :final snapshot):
+        final id =
+            'native-search-${message.id}-${part.partId ?? nativeSearchOrdinal++}';
+        toolCallIds.add(id);
+        items.add(
+          MessageNativeSearchItemSpec(
+            key: ValueKey(id),
+            part: part,
+            snapshot: snapshot,
+            retrievedAt: message.createdAt,
+          ),
+        );
     }
   }
   flushGroup();
@@ -419,6 +462,27 @@ Widget _buildActivityGroupWidget({
             topLine: QiaoyueLineTone.thread,
             bottomLine: bottomLine,
             activeTurn: activeTurn,
+          ),
+        );
+      case MessageNativeSearchItemSpec():
+        cards.add(
+          QiaoyueThreadRow(
+            topLine: item.snapshot.isSearching
+                ? QiaoyueLineTone.accent
+                : QiaoyueLineTone.thread,
+            bottomLine: bottomLine,
+            knot: item.snapshot.isSearching
+                ? QiaoyueKnotKind.toolRunning
+                : item.snapshot.isFailed
+                ? QiaoyueKnotKind.toolFailed
+                : QiaoyueKnotKind.toolDone,
+            knotY: 18,
+            animateEntrance: activeTurn,
+            child: NativeWebSearchCard(
+              key: item.key,
+              snapshot: item.snapshot,
+              retrievedAt: item.retrievedAt,
+            ),
           ),
         );
     }
@@ -2643,6 +2707,25 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         bottomLine: row.bottomLine,
         activeTurn: animateRow,
         hideKnot: hideKnot,
+      ),
+      NativeWebSearchChoreographyRow() => QiaoyueThreadRow(
+        key: ValueKey(row.stableId),
+        topLine: row.topLine,
+        bottomLine: row.bottomLine,
+        knot: row.snapshot.isSearching
+            ? QiaoyueKnotKind.toolRunning
+            : row.snapshot.isFailed
+            ? QiaoyueKnotKind.toolFailed
+            : isPinned
+            ? QiaoyueKnotKind.toolDoneActive
+            : QiaoyueKnotKind.toolDone,
+        knotY: 18,
+        hideKnot: hideKnot,
+        animateEntrance: animateRow,
+        child: NativeWebSearchCard(
+          snapshot: row.snapshot,
+          retrievedAt: widget.message.createdAt,
+        ),
       ),
     };
   }

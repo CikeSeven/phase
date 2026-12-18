@@ -10,6 +10,7 @@ struct BlockState {
     part_id: String,
     kind: PartKind,
     text: String,
+    protocol: Option<String>,
     provider_data: Option<Map<String, Value>>,
     call_id: Option<String>,
     started: bool,
@@ -24,6 +25,7 @@ pub struct PartAssembler {
     next_text: usize,
     next_reasoning: usize,
     next_tool: usize,
+    next_provider: usize,
     visible: bool,
     finished: bool,
 }
@@ -42,6 +44,7 @@ impl PartAssembler {
             next_text: 0,
             next_reasoning: 0,
             next_tool: 0,
+            next_provider: 0,
             visible: false,
             finished: false,
         }
@@ -169,8 +172,39 @@ impl PartAssembler {
         });
     }
 
+    pub fn provider(
+        &mut self,
+        key: u64,
+        protocol: &str,
+        data: Map<String, Value>,
+        visible: bool,
+        out: &mut Vec<ProtoEvent>,
+    ) {
+        let idx = self.get_or_create(key, PartKind::Provider);
+        if self.order[idx].ended {
+            return;
+        }
+        self.start(idx, out);
+        let b = &mut self.order[idx];
+        b.protocol = Some(protocol.to_string());
+        b.provider_data = Some(data.clone());
+        if visible {
+            self.visible = true;
+        }
+        out.push(ProtoEvent::ProviderDelta {
+            part_id: b.part_id.clone(),
+            protocol: protocol.to_string(),
+            data,
+        });
+    }
+
     pub fn close(&mut self, key: u64, out: &mut Vec<ProtoEvent>) {
-        for kind in [PartKind::Text, PartKind::Reasoning, PartKind::ToolCall] {
+        for kind in [
+            PartKind::Text,
+            PartKind::Reasoning,
+            PartKind::ToolCall,
+            PartKind::Provider,
+        ] {
             if let Some(&idx) = self.blocks.get(&(kind, key)) {
                 self.end(idx, out);
             }
@@ -221,12 +255,18 @@ impl PartAssembler {
                 self.next_tool += 1;
                 id
             }
+            PartKind::Provider => {
+                let id = format!("provider_{}", self.next_provider);
+                self.next_provider += 1;
+                id
+            }
         };
         let idx = self.order.len();
         self.order.push(BlockState {
             part_id,
             kind,
             text: String::new(),
+            protocol: None,
             provider_data: None,
             call_id: None,
             started: false,
@@ -272,6 +312,11 @@ impl PartAssembler {
             PartKind::ToolCall => CompletedPart::ToolCall {
                 tool_call_id: b.call_id.clone().unwrap_or_else(|| b.part_id.clone()),
                 provider_data: b.provider_data.clone(),
+            },
+            PartKind::Provider => CompletedPart::Provider {
+                part_id: b.part_id.clone(),
+                protocol: b.protocol.clone().unwrap_or_default(),
+                data: b.provider_data.clone().unwrap_or_default(),
             },
         };
         out.push(ProtoEvent::PartEnd {

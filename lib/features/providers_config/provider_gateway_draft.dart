@@ -65,6 +65,10 @@ class ProviderGatewayDraft {
     config = config.copyWith(anthropicCacheRetention: retention);
   }
 
+  void setNativeSearch(ProviderNativeSearchConfig nativeSearch) {
+    config = config.copyWith(nativeSearch: nativeSearch);
+  }
+
   /// 组装测试连接所需的运行时凭据（已保存密文 + 当前未保存表单草稿）。
   Future<ProviderRuntimeCredentials> buildTestCredentials({
     required ProviderProfile profile,

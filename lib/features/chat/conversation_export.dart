@@ -12,6 +12,7 @@ import '../../data/models/attachment.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/conversation.dart';
 import '../../data/models/message_part.dart';
+import '../../data/models/provider_gateway.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../execution/execution_setup_controller.dart';
@@ -301,7 +302,23 @@ String conversationMarkdown(
               ..writeln(summary.trim())
               ..writeln();
           }
-        case ToolResultPart() || ProviderPart() || RuntimeContextPart():
+        case ProviderPart():
+          final search = NativeWebSearchSnapshot.tryParse(part.data);
+          if (search == null) break;
+          final target = search.summaryTarget;
+          buffer.writeln(
+            target.isEmpty
+                ? '> **${search.titleLabel}**'
+                : '> **${search.titleLabel}**：$target',
+          );
+          for (final source in search.sources) {
+            final label = source.title?.isNotEmpty == true
+                ? source.title!
+                : source.url;
+            buffer.writeln('> - [$label](${source.url})');
+          }
+          buffer.writeln();
+        case ToolResultPart() || RuntimeContextPart():
           break;
       }
     }
@@ -389,9 +406,11 @@ Map<String, dynamic> _messageJson(ChatMessage message) {
   };
 }
 
-/// 内容块：协议回传状态不进导出，其余按业务模型的结构写出。
+/// 内容块：协议回传状态不进导出，原生搜索块与业务模型结构正常写出。
 Map<String, dynamic>? _partJson(MessagePart part) {
-  if (part is ProviderPart) return null;
+  if (part is ProviderPart) {
+    return part.isNativeWebSearch ? part.toJson() : null;
+  }
   return part.toJson()..remove('providerData');
 }
 

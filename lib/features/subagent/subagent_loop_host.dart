@@ -88,6 +88,7 @@ class SubAgentLoopHost implements AgentLoopHost {
     this.topP,
     this.maxOutputTokens,
     this.extraBody,
+    this.nativeSearch,
     this.liveTracker,
     this.onProgress,
   }) : _history = [
@@ -121,6 +122,7 @@ class SubAgentLoopHost implements AgentLoopHost {
   final double? topP;
   final int? maxOutputTokens;
   final Map<String, dynamic>? extraBody;
+  final ResolvedNativeSearch? nativeSearch;
   final SubAgentLiveTracker? liveTracker;
   final ToolProgress? onProgress;
 
@@ -537,6 +539,7 @@ class SubAgentLoopHost implements AgentLoopHost {
           systemPrompt: systemPrompt,
           messages: List<ResolvedMessage>.unmodifiable(_history),
           tools: tools,
+          nativeSearch: allowToolCalls ? nativeSearch : null,
           reasoningEffort: selection.supportsReasoning
               ? selection.effort
               : ReasoningEffort.off,
@@ -740,6 +743,14 @@ class SubAgentLoopHost implements AgentLoopHost {
                     buf.text.write(argumentsFragment);
                   }
                   if (providerData != null) buf.providerData = providerData;
+                case ProviderDelta(:final data):
+                  if (data['kind'] == 'native_web_search' &&
+                      data['status'] == 'searching') {
+                    liveTracker?.updateStage(
+                      parentToolCallId,
+                      stage: '第 $_turns 轮 · 原生搜索中',
+                    );
+                  }
                 case PartEnd(:final partId, :final part):
                   final buf = buffers.putIfAbsent(partId, () {
                     partsOrder.add(partId);

@@ -339,6 +339,7 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         output: '',
       ),
       'web_search' ||
+      r'$web_search' ||
       'web_fetch' => ToolWebPreviewPanel(record: record, output: ''),
       'browser' => ToolBrowserPanel(
         record: record,

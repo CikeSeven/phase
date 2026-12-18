@@ -105,6 +105,7 @@ ToolPermissionRequest permissionRequestFor(
     ImageGenerationTool() ||
     VideoGenerationTool() ||
     WebSearchTool() ||
+    MoonshotBuiltinWebSearchTool() ||
     WebFetchTool() => ToolEffect.networkRequest,
     SystemInfoTool() ||
     ReadHistoryTool() ||

@@ -12,6 +12,7 @@ import '../../data/models/reasoning_effort.dart';
 import '../attachment_encoder.dart';
 import '../tool_result_images.dart';
 import '../dio_failure_mapper.dart';
+import '../native_search_block.dart';
 import '../part_assembler.dart';
 import '../sse_transport.dart';
 
@@ -83,6 +84,22 @@ Future<Map<String, dynamic>> buildGooglePayload(
     });
   }
 
+  final tools = <Map<String, dynamic>>[
+    if (request.tools.isNotEmpty)
+      {
+        'functionDeclarations': [
+          for (final tool in request.tools)
+            {
+              'name': tool.name,
+              'description': tool.description,
+              'parameters': tool.inputSchema,
+            },
+        ],
+      },
+    if (request.nativeSearch?.strategy == NativeSearchStrategy.googleSearch)
+      {'google_search': <String, dynamic>{}},
+  ];
+
   final system = _systemText(request);
   final payload = <String, dynamic>{
     'contents': contents,
@@ -109,20 +126,8 @@ Future<Map<String, dynamic>> buildGooglePayload(
       if (request.maxOutputTokens != null)
         'maxOutputTokens': request.maxOutputTokens,
     },
-    // 未开放工具时不下发工具定义。
-    if (request.tools.isNotEmpty)
-      'tools': [
-        {
-          'functionDeclarations': [
-            for (final tool in request.tools)
-              {
-                'name': tool.name,
-                'description': tool.description,
-                'parameters': tool.inputSchema,
-              },
-          ],
-        },
-      ],
+    // 未开放工具且未启用原生搜索时不下发 tools 字段。
+    if (tools.isNotEmpty) 'tools': tools,
   };
   return mergeExtraBody(payload, request.extraBody);
 }
@@ -252,6 +257,8 @@ class _GoogleStreamDecoder {
   /// functionCall 在响应内的序号；Gemini 不给块编号，按出现顺序编号。
   var _toolIndex = 0;
   final _usageDecoder = UsageDecoder(ApiProtocol.googleGenerativeAi);
+  NativeSearchBlockState? _grounding;
+  static const _groundingKey = 'grounding';
   var _terminated = false;
   var _sawEvent = false;
   var _finished = false;
@@ -312,8 +319,50 @@ class _GoogleStreamDecoder {
         }
       }
     }
+    _parseGrounding(candidate['groundingMetadata']);
     if (candidate['finishReason'] case final String reason) {
       _normalFinish = reason == 'STOP';
+    }
+  }
+
+  void _parseGrounding(Object? value) {
+    if (value is! Map<String, dynamic>) return;
+    final queries = <String>[];
+    final rawQueries = value['webSearchQueries'];
+    if (rawQueries is List) {
+      for (final q in rawQueries) {
+        if (q is String && q.trim().isNotEmpty) queries.add(q);
+      }
+    }
+    final chunks = <(String, String?)>[];
+    final rawChunks = value['groundingChunks'];
+    if (rawChunks is List) {
+      for (final chunk in rawChunks) {
+        if (chunk is! Map) continue;
+        final web = chunk['web'];
+        if (web is! Map) continue;
+        final uri = web['uri'] is String
+            ? web['uri'] as String
+            : (web['url'] is String ? web['url'] as String : null);
+        if (uri == null || uri.trim().isEmpty) continue;
+        final title = web['title'] is String ? web['title'] as String : null;
+        chunks.add((uri, title));
+      }
+    }
+    if (queries.isEmpty && chunks.isEmpty) return;
+    final state = _grounding ??= NativeSearchBlockState(status: 'completed');
+    for (final q in queries) {
+      state.addQuery(q);
+    }
+    for (final (uri, title) in chunks) {
+      state.addSource(url: uri, title: title);
+    }
+    if (state.hasContent && state.shouldEmit) {
+      _parts.provider(
+        _groundingKey,
+        protocol: 'google_generative_ai',
+        data: state.takeSnapshot(),
+      );
     }
   }
 

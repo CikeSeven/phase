@@ -1,15 +1,19 @@
 use serde_json::{Map, Value};
 
 use crate::error::map_protocol_error;
+use crate::proto::native_search::NativeSearchBlockState;
 use crate::proto::part_assembler::PartAssembler;
 use crate::proto::{ApiProtocol, ProtoEvent, ProtocolStreamDecoder};
 use crate::usage::UsageDecoder;
+
+const GROUNDING_KEY: u64 = u64::MAX - 1;
 
 /// Google Generative AI SSE stream decoder with exact parity to
 /// `lib/providers/google_generative_ai/google_decoder.dart`.
 pub struct GoogleDecoder {
     parts: PartAssembler,
     usage_decoder: UsageDecoder,
+    grounding: Option<NativeSearchBlockState>,
     tool_index: u64,
     terminated: bool,
     finished: bool,
@@ -27,6 +31,7 @@ impl GoogleDecoder {
         Self {
             parts: PartAssembler::new(),
             usage_decoder: UsageDecoder::new(ApiProtocol::GoogleGenerativeAi),
+            grounding: None,
             tool_index: 0,
             terminated: false,
             finished: false,
@@ -47,8 +52,66 @@ impl GoogleDecoder {
                 }
             }
         }
+        self.parse_grounding(candidate.get("groundingMetadata"), out);
         if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str) {
             self.normal_finish = reason == "STOP";
+        }
+    }
+
+    fn parse_grounding(&mut self, value: Option<&Value>, out: &mut Vec<ProtoEvent>) {
+        let Some(obj) = value.and_then(Value::as_object) else {
+            return;
+        };
+        let mut queries: Vec<&str> = Vec::new();
+        if let Some(raw_queries) = obj.get("webSearchQueries").and_then(Value::as_array) {
+            for q in raw_queries {
+                if let Some(s) = q.as_str() {
+                    if !s.trim().is_empty() {
+                        queries.push(s);
+                    }
+                }
+            }
+        }
+        let mut chunks: Vec<(&str, Option<&str>)> = Vec::new();
+        if let Some(raw_chunks) = obj.get("groundingChunks").and_then(Value::as_array) {
+            for chunk in raw_chunks {
+                let Some(web) = chunk
+                    .as_object()
+                    .and_then(|c| c.get("web"))
+                    .and_then(Value::as_object)
+                else {
+                    continue;
+                };
+                let uri = web
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .or_else(|| web.get("url").and_then(Value::as_str));
+                let Some(uri) = uri else {
+                    continue;
+                };
+                if uri.trim().is_empty() {
+                    continue;
+                }
+                let title = web.get("title").and_then(Value::as_str);
+                chunks.push((uri, title));
+            }
+        }
+        if queries.is_empty() && chunks.is_empty() {
+            return;
+        }
+        let state = self
+            .grounding
+            .get_or_insert_with(|| NativeSearchBlockState::new(None, "completed"));
+        for q in queries {
+            state.add_query(Some(q));
+        }
+        for (uri, title) in chunks {
+            state.add_source(Some(uri), title, None, None);
+        }
+        if state.has_content() && state.should_emit() {
+            let data = state.take_snapshot();
+            self.parts
+                .provider(GROUNDING_KEY, "google_generative_ai", data, true, out);
         }
     }
 

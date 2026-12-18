@@ -51,8 +51,14 @@ Future<Map<String, dynamic>> buildCompletionsPayload(
       'content': request.systemPrompt,
     });
   }
+  final toolNames = <String, String>{};
   for (final message in expandToolResultImages(request.messages)) {
-    messages.addAll(await _completionsMessages(message, compat, attachments));
+    for (final call in message.parts.whereType<ResolvedToolCall>()) {
+      toolNames[call.callId] = call.toolName;
+    }
+    messages.addAll(
+      await _completionsMessages(message, compat, attachments, toolNames),
+    );
   }
 
   final payload = <String, dynamic>{
@@ -68,19 +74,35 @@ Future<Map<String, dynamic>> buildCompletionsPayload(
   if (maxTokens != null) {
     payload[compat.maxTokensField] = maxTokens;
   }
-  // 未开放工具时不下发工具定义。
-  if (request.tools.isNotEmpty) {
-    payload['tools'] = [
-      for (final tool in request.tools)
-        {
-          'type': 'function',
-          'function': {
-            'name': tool.name,
-            'description': tool.description,
-            'parameters': tool.inputSchema,
-          },
+  final tools = <Map<String, dynamic>>[];
+  var hasMoonshotBuiltin = false;
+  for (final tool in request.tools) {
+    if (tool.name == r'$web_search') {
+      hasMoonshotBuiltin = true;
+      tools.add({
+        'type': 'builtin_function',
+        'function': {'name': r'$web_search'},
+      });
+    } else {
+      tools.add({
+        'type': 'function',
+        'function': {
+          'name': tool.name,
+          'description': tool.description,
+          'parameters': tool.inputSchema,
         },
-    ];
+      });
+    }
+  }
+  _applyCompletionsNativeSearch(
+    payload,
+    tools,
+    request.nativeSearch,
+    hasMoonshotBuiltin: hasMoonshotBuiltin,
+  );
+  // 未开放工具且未注入服务端搜索工具时不下发 tools 字段。
+  if (tools.isNotEmpty) {
+    payload['tools'] = tools;
   }
   _applyReasoningEffort(
     payload,
@@ -91,10 +113,65 @@ Future<Map<String, dynamic>> buildCompletionsPayload(
   return mergeExtraBody(payload, request.extraBody);
 }
 
+void _applyCompletionsNativeSearch(
+  Map<String, dynamic> payload,
+  List<Map<String, dynamic>> tools,
+  ResolvedNativeSearch? nativeSearch, {
+  required bool hasMoonshotBuiltin,
+}) {
+  if (nativeSearch == null) return;
+  switch (nativeSearch.strategy) {
+    case NativeSearchStrategy.moonshotBuiltinSearch:
+      if (!hasMoonshotBuiltin) {
+        tools.add({
+          'type': 'builtin_function',
+          'function': {'name': r'$web_search'},
+        });
+      }
+    case NativeSearchStrategy.zhipuWebSearch:
+      tools.add({
+        'type': 'web_search',
+        'web_search': {'enable': true, 'search_result': true},
+      });
+    case NativeSearchStrategy.openaiChatWebSearch:
+      payload['web_search_options'] = <String, dynamic>{
+        if (nativeSearch.contextSize != NativeSearchContextSize.unspecified)
+          'search_context_size': nativeSearch.contextSize.name,
+      };
+    case NativeSearchStrategy.openRouterWeb:
+      payload['plugins'] = [
+        {'id': 'web', 'max_results': nativeSearch.maxUses},
+      ];
+    case NativeSearchStrategy.qwenEnableSearch:
+      payload['enable_search'] = true;
+      payload['search_options'] = <String, dynamic>{
+        'enable_source': true,
+        if (nativeSearch.qwenStrategy != QwenSearchStrategy.unspecified)
+          'search_strategy': nativeSearch.qwenStrategy.name,
+      };
+    case NativeSearchStrategy.xaiLiveSearch:
+      payload['search_parameters'] = const {
+        'mode': 'auto',
+        'return_citations': true,
+      };
+    case NativeSearchStrategy.volcengineWebSearch:
+      payload['web_search_options'] = const {'enable': true};
+    case NativeSearchStrategy.providerBuiltin:
+    case NativeSearchStrategy.auto:
+    case NativeSearchStrategy.openaiResponses:
+    case NativeSearchStrategy.codexStandaloneSearch:
+    case NativeSearchStrategy.anthropicWebSearch:
+    case NativeSearchStrategy.googleSearch:
+    case NativeSearchStrategy.deepseekSearchApi:
+      break;
+  }
+}
+
 Future<List<Map<String, dynamic>>> _completionsMessages(
   ResolvedMessage message,
   OpenAiCompat compat,
   RequestAttachmentEncoder attachments,
+  Map<String, String> toolNames,
 ) async {
   // 正文与附件按 part 顺序收集，保持「文字-图片-文字」的相对位置。
   final blocks = <Object>[];
@@ -148,9 +225,12 @@ Future<List<Map<String, dynamic>>> _completionsMessages(
     });
   }
   for (final result in results) {
+    final toolName = toolNames[result.callId];
     messages.add({
       'role': 'tool',
       'tool_call_id': result.callId,
+      // Moonshot `$web_search` 要求 role=tool 消息显式携带 name="$web_search"。
+      if (toolName == r'$web_search') 'name': toolName,
       'content': toolResultTextWithOmittedImages(result),
     });
   }

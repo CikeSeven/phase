@@ -561,7 +561,8 @@ class ModelTurnRunner {
             GeneratedUiPart() ||
             WritingBlockPart() ||
             UiEventPart() => true,
-            ProviderPart() || RuntimeContextPart() => false,
+            ProviderPart() => part.isNativeWebSearch,
+            RuntimeContextPart() => false,
           },
         );
         _turnFailure = null;
@@ -678,6 +679,8 @@ class ModelTurnRunner {
                 toolCallId: records[callIndex++].id,
                 providerData: part.providerData,
               )
+            else if (part.isVisibleProvider)
+              part.toFinalProviderPart()
             else if (part.kind != PartKind.provider &&
                 (part.buffer.isNotEmpty || part.providerData != null))
               part.toPart(),
@@ -872,6 +875,19 @@ class ModelTurnRunner {
           steered: true,
         );
       }
+      final fallbackNativeSearch = resolveNativeSearch(
+        protocol: selection.profile.protocol,
+        presetId: selection.profile.presetId,
+        baseUrl: selection.profile.baseUrl,
+        config: selection.profile.gatewayConfig.nativeSearch,
+      );
+      final effectiveFallbackNativeSearch =
+          fallbackNativeSearch == null ||
+              fallbackNativeSearch.usesProviderDirectApi ||
+              (fallbackNativeSearch.usesClientPassthroughTool &&
+                  !selection.supportsTools)
+          ? null
+          : fallbackNativeSearch;
       var request = _withDispatchObserver(
         context.preparedRequest ??
             ChatRequest(
@@ -880,6 +896,7 @@ class ModelTurnRunner {
               systemPrompt: systemPrompt,
               messages: context.messages,
               tools: tools,
+              nativeSearch: effectiveFallbackNativeSearch,
               // 模型不支持推理时不下发任何推理字段。
               reasoningEffort: selection.supportsReasoning
                   ? selection.effort
@@ -1350,6 +1367,12 @@ class ModelTurnRunner {
           part.buffer.write(fragment);
           part.scanner?.addFragment(fragment);
         }
+      case ProviderDelta(:final partId, :final protocol, :final data):
+        if (data['kind'] == 'native_web_search') _finishThinking();
+        final part = _livePart(partId, PartKind.provider);
+        part.protocol = protocol;
+        part.providerData = Map<String, dynamic>.of(data);
+        _displayPartsRevision++;
       case PartEnd():
         final part = _liveParts.where((entry) => entry.partId == chunk.partId);
         if (part.isEmpty) break;
@@ -1375,6 +1398,10 @@ class ModelTurnRunner {
             part.first.callId = toolCallId;
             part.first.providerData = providerData ?? part.first.providerData;
             part.first.toolEnded = true;
+          case ProviderPart(:final protocol, :final data):
+            part.first.protocol = protocol;
+            part.first.providerData = Map<String, dynamic>.of(data);
+            _displayPartsRevision++;
           default:
             break;
         }
@@ -1484,6 +1511,8 @@ class ModelTurnRunner {
     final visible = _liveParts.where(
       (part) => part.kind == PartKind.toolCall
           ? (part.toolName?.isNotEmpty == true)
+          : part.kind == PartKind.provider
+          ? part.isVisibleProvider
           : part.buffer.isNotEmpty,
     );
     final last = visible.lastOrNull;
@@ -1491,6 +1520,10 @@ class ModelTurnRunner {
       PartKind.reasoning => TaskPanelPhase.thinking,
       PartKind.text => TaskPanelPhase.responding,
       PartKind.toolCall => TaskPanelPhase.preparingTool,
+      PartKind.provider =>
+        last?.providerData?['status'] == 'searching'
+            ? TaskPanelPhase.executingTool
+            : TaskPanelPhase.waitingModel,
       _ => TaskPanelPhase.waitingModel,
     };
     final now = DateTime.now();
@@ -1576,6 +1609,7 @@ class ModelTurnRunner {
           TaskPanelPhase.preparingTool => _preparingToolStatus(
             activeStreamingTool,
           ),
+          TaskPanelPhase.executingTool => '正在原生搜索',
           _ => activity.waitingStatus,
         },
         observingCapture: phase == TaskPanelPhase.preparingTool
@@ -1720,10 +1754,14 @@ class _LivePart {
   String? callId;
   String? toolName;
   String? displayLabel;
+  String? protocol;
   bool isMcp = false;
   bool toolEnded = false;
   DateTime? thinkingStartedAt;
   int? thinkingDurationMs;
+
+  bool get isVisibleProvider =>
+      kind == PartKind.provider && providerData?['kind'] == 'native_web_search';
 
   int? get currentThinkingDurationMs {
     final started = thinkingStartedAt;
@@ -1784,10 +1822,42 @@ class _LivePart {
         startedAt: thinkingStartedAt,
         durationMs: thinkingDurationMs,
       ),
-      // 工具调用以 ToolCallPart（引用记录 id）补进消息，协议块不落库。
-      PartKind.toolCall ||
-      PartKind.provider => TextPart(text: '', partId: partId),
+      // 工具调用以 ToolCallPart（引用记录 id）补进消息。
+      PartKind.toolCall => TextPart(text: '', partId: partId),
+      PartKind.provider => ProviderPart(
+        partId: partId,
+        protocol: protocol ?? '',
+        modelId: '',
+        data: providerData == null
+            ? const {}
+            : Map<String, dynamic>.of(providerData!),
+      ),
     };
+  }
+
+  /// 终态收口时把仍停留在 `searching` 的原生搜索块归一化为 `completed`（中断/取消时为 `failed`）。
+  ProviderPart toFinalProviderPart({
+    IncompleteToolCallReason? incompleteReason,
+  }) {
+    final data = providerData == null
+        ? <String, dynamic>{}
+        : Map<String, dynamic>.of(providerData!);
+    if (data['status'] == 'searching') {
+      if (incompleteReason != null) {
+        data['status'] = 'failed';
+        data['error'] ??= incompleteReason == IncompleteToolCallReason.cancelled
+            ? '搜索已取消'
+            : '搜索在完成前中断';
+      } else {
+        data['status'] = 'completed';
+      }
+    }
+    return ProviderPart(
+      partId: partId,
+      protocol: protocol ?? '',
+      modelId: '',
+      data: data,
+    );
   }
 }
 
@@ -1795,7 +1865,9 @@ class _LivePart {
 List<MessagePart> _persistablePartsFromLive(List<_LivePart> liveParts) {
   return [
     for (final part in liveParts)
-      if (part.kind != PartKind.toolCall &&
+      if (part.isVisibleProvider)
+        part.toPart()
+      else if (part.kind != PartKind.toolCall &&
           part.kind != PartKind.provider &&
           (part.buffer.isNotEmpty || part.providerData != null))
         part.toPart(),
@@ -1813,6 +1885,8 @@ List<MessagePart> _displayPartsFromLive(List<_LivePart> liveParts) {
           toolCallId: part.recordId!,
           providerData: part.providerData,
         )
+      else if (part.isVisibleProvider)
+        part.toPart()
       else if (part.kind != PartKind.toolCall &&
           part.kind != PartKind.provider &&
           (part.buffer.isNotEmpty || part.providerData != null))
@@ -1830,7 +1904,7 @@ Map<String, StreamingToolCall> _streamingToolCallsFromLive(
     final hasContent = switch (part.kind) {
       PartKind.toolCall => part.toolName?.isNotEmpty == true,
       PartKind.text || PartKind.reasoning => part.buffer.isNotEmpty,
-      PartKind.provider => false,
+      PartKind.provider => part.isVisibleProvider,
     };
     if (hasContent) lastVisibleIndex = i;
   }
@@ -1860,6 +1934,8 @@ List<MessagePart> _incompletePartsFromLive(
       if (snapshot != null) {
         result.add(snapshot.toIncompletePart(reason));
       }
+    } else if (part.isVisibleProvider) {
+      result.add(part.toFinalProviderPart(incompleteReason: reason));
     } else if (part.kind != PartKind.provider &&
         (part.buffer.isNotEmpty || part.providerData != null)) {
       result.add(part.toPart());
