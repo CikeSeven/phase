@@ -186,6 +186,9 @@ class AgentRunRepository {
                     ..where((t) => t.runId.equals(row.id))
                     ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
                   .get();
+          final recoveredRun = agentRunFromRow(row);
+          final isRemoteSsh =
+              recoveredRun.configuration.workspace?.sshProfileId != null;
           final calls = <ToolCallRecord>[];
           for (final value in callRows) {
             var call = toolCallFromRow(value);
@@ -194,6 +197,7 @@ class AgentRunRepository {
                 call.toolName,
                 call.arguments,
                 source: call.source,
+                isRemoteSshWorkspace: isRemoteSsh,
               );
               call = call.copyWith(
                 status: ToolCallStatus.failed,

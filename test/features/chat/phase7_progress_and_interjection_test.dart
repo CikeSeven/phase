@@ -427,10 +427,16 @@ void main() {
         isTrue,
       );
       expect(
-        ToolCallRecord.isIrreversibleExternalTool('ssh_exec', const {
+        ToolCallRecord.isIrreversibleExternalTool('shell', const {
           'command': 'ls',
-        }),
+        }, isRemoteSshWorkspace: true),
         isTrue,
+      );
+      expect(
+        ToolCallRecord.isIrreversibleExternalTool('shell', const {
+          'command': 'ls',
+        }, isRemoteSshWorkspace: false),
+        isFalse,
       );
       expect(
         ToolCallRecord.isIrreversibleExternalTool('read_file', const {

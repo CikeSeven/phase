@@ -66,6 +66,7 @@ class HistoryResolver {
             ToolCallStatus.awaitingConfirmation,
             ToolCallStatus.executing,
           }.contains(record.status),
+          isUncertainOutcome: record.hasUncertainOutcome,
           callId: callId,
           visualImageTurnId:
               record.source?.kind != ToolSourceKind.mcp &&
@@ -302,6 +303,7 @@ class HistoryResolver {
                     ToolCallStatus.awaitingConfirmation,
                     ToolCallStatus.executing,
                   }.contains(entry.value.status),
+                  isUncertainOutcome: entry.value.hasUncertainOutcome,
                   callId: entry.key.callId,
                   artifactIds: entry.value.artifacts,
                   content: toolResultText(entry.value, fallback: _noResultText),

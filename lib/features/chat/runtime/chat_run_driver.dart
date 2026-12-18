@@ -62,6 +62,7 @@ class ChatRunDriver implements AgentLoopHost {
     this.darkTheme,
     this._hasPendingSteering,
     this._takePendingSteers,
+    this._onSteersSettled,
     this._queuedMessages,
   }) : _permissionMode = _run.configuration.mode,
        _repository = conversations,
@@ -89,6 +90,11 @@ class ChatRunDriver implements AgentLoopHost {
   final bool? darkTheme;
   final bool Function()? _hasPendingSteering;
   final List<QueuedChatMessage> Function()? _takePendingSteers;
+  final void Function(
+    List<QueuedChatMessage> consumed,
+    List<QueuedChatMessage> failed,
+  )?
+  _onSteersSettled;
   final QueuedMessageRepository? _queuedMessages;
   ChatToolRuntime? _tools;
   ModelTurnRunner? _models;
@@ -563,64 +569,81 @@ class ChatRunDriver implements AgentLoopHost {
     var parentId = currentTailId;
     var attachmentsChanged = false;
     var delivered = false;
-    for (final steer in steers) {
-      final trimmed = steer.text.trim();
-      if (trimmed.isEmpty && steer.attachments.isEmpty) continue;
-      final claimed = [
-        for (final attachment in steer.attachments)
-          attachment.withConversation(_run.conversationId),
-      ];
-      for (final attachment in claimed) {
-        await _repository.saveAttachment(attachment);
-        if (attachment.isDocument) {
-          await _repository.updateAttachmentExtraction(
-            attachment.id,
-            extractedTextPath: attachment.extractedTextPath,
-            error: attachment.extractionError,
-          );
+    final consumedSteers = <QueuedChatMessage>[];
+    final failedSteers = <QueuedChatMessage>[];
+    try {
+      for (final steer in steers) {
+        final trimmed = steer.text.trim();
+        if (trimmed.isEmpty && steer.attachments.isEmpty) {
+          consumedSteers.add(steer);
+          continue;
         }
-        attachmentsChanged = true;
-      }
-      final parts = <MessagePart>[
-        for (final attachment in claimed)
-          if (attachment.isImage)
-            ImagePart(attachmentId: attachment.id)
-          else
-            DocumentPart(attachmentId: attachment.id),
-        if (trimmed.isNotEmpty) TextPart(text: trimmed),
-        if (steer.frozenDraftSnapshot != null)
-          WritingBlockSessionController.buildSnapshotEventPart(
-            steer.frozenDraftSnapshot!,
-          ),
-      ];
-      if (_queuedMessages != null) {
-        final consumed = await _queuedMessages.consumeAndPersistMessageTx(
-          queued: steer,
-          parentId: parentId,
-          parts: parts,
-          runId: _run.id,
-        );
-        parentId = consumed.message.id;
-        _turnTailId = consumed.message.id;
-        if (consumed.inserted) {
-          delivered = true;
+        try {
+          final claimed = [
+            for (final attachment in steer.attachments)
+              attachment.withConversation(_run.conversationId),
+          ];
+          for (final attachment in claimed) {
+            await _repository.saveAttachment(attachment);
+            if (attachment.isDocument) {
+              await _repository.updateAttachmentExtraction(
+                attachment.id,
+                extractedTextPath: attachment.extractedTextPath,
+                error: attachment.extractionError,
+              );
+            }
+            attachmentsChanged = true;
+          }
+          final parts = <MessagePart>[
+            for (final attachment in claimed)
+              if (attachment.isImage)
+                ImagePart(attachmentId: attachment.id)
+              else
+                DocumentPart(attachmentId: attachment.id),
+            if (trimmed.isNotEmpty) TextPart(text: trimmed),
+            if (steer.frozenDraftSnapshot != null)
+              WritingBlockSessionController.buildSnapshotEventPart(
+                steer.frozenDraftSnapshot!,
+              ),
+          ];
+          if (_queuedMessages != null) {
+            final consumed = await _queuedMessages.consumeAndPersistMessageTx(
+              queued: steer,
+              parentId: parentId,
+              parts: parts,
+              runId: _run.id,
+            );
+            parentId = consumed.message.id;
+            _turnTailId = consumed.message.id;
+            consumedSteers.add(steer);
+            if (consumed.inserted) {
+              delivered = true;
+            }
+          } else {
+            final userMessage = ChatMessage(
+              id: steer.id,
+              conversationId: _run.conversationId,
+              parentId: parentId,
+              role: ChatRole.user,
+              status: MessageStatus.completed,
+              parts: parts,
+              createdAt: DateTime.now(),
+            );
+            await _repository.appendMessage(userMessage);
+            await _runs.updateCurrentMessage(_run.id, userMessage.id);
+            parentId = userMessage.id;
+            _turnTailId = userMessage.id;
+            consumedSteers.add(steer);
+            delivered = true;
+          }
+        } on Object {
+          // 消费失败（例如分支不匹配或存储异常）时不丢弃未投递条目，交由上层恢复并暂停队列。
+          failedSteers.add(steer);
+          AppLogger.warning('运行中引导消息消费失败，已退回队列保留');
         }
-      } else {
-        final userMessage = ChatMessage(
-          id: steer.id,
-          conversationId: _run.conversationId,
-          parentId: parentId,
-          role: ChatRole.user,
-          status: MessageStatus.completed,
-          parts: parts,
-          createdAt: DateTime.now(),
-        );
-        await _repository.appendMessage(userMessage);
-        await _runs.updateCurrentMessage(_run.id, userMessage.id);
-        parentId = userMessage.id;
-        _turnTailId = userMessage.id;
-        delivered = true;
       }
+    } finally {
+      _onSteersSettled?.call(consumedSteers, failedSteers);
     }
     if (delivered) {
       // 附带一次性轻量插话上下文标记，协助模型在执行边界自然承接补充/修改/临时插话/换目标。
@@ -785,6 +808,7 @@ class ChatRunDriver implements AgentLoopHost {
         providerData: call.providerData,
         recordId: call.recordId,
         remainingContextBudgetBytes: _models?.lastRemainingContextBudgetBytes,
+        isRemoteSshWorkspace: run.configuration.workspace?.sshProfileId != null,
       ),
       cancellation,
       onProgress: (message) {

@@ -26,6 +26,7 @@ import '../models/model_selection.dart';
 import '../models/tool_call_record.dart';
 import '../models/agent_run.dart';
 import '../models/workspace.dart';
+import '../models/writing_block.dart';
 import '../../features/chat/branch_lineage.dart';
 import 'conversation_search_queries.dart';
 import 'generated_ui_repository.dart';
@@ -736,6 +737,7 @@ class ConversationRepository {
         title: newTitle,
         assistantId: source.conversation.assistantId,
         permissions: source.conversation.permissions,
+        conversationMode: source.conversation.conversationMode,
         workspaceId: workspace.id,
         workingDirectory: source.conversation.workingDirectory,
         projectId: projectId,
@@ -829,6 +831,10 @@ class ConversationRepository {
               message.parts,
               attachmentIds,
               callIds,
+              targetConversationId: copy.id,
+              messageIdMap: idMap,
+              branchIdMap: branchIdMap,
+              isFork: isFork,
             );
             final newId = idMap[message.id]!;
             final targetBranchId = isFork
@@ -1244,8 +1250,12 @@ class ConversationRepository {
   List<MessagePart> _copyMessageParts(
     List<MessagePart> parts,
     Map<String, String> attachmentIds,
-    Map<String, String> callIds,
-  ) {
+    Map<String, String> callIds, {
+    required String targetConversationId,
+    required Map<String, String> messageIdMap,
+    required Map<String, String> branchIdMap,
+    required bool isFork,
+  }) {
     return [
       for (final part in parts)
         switch (part) {
@@ -1270,9 +1280,72 @@ class ConversationRepository {
                 callIds[toolCallId] ??
                 (throw const OperationFailure('工具结果引用不完整，无法复制')),
           ),
+          UiEventPart() => _remapUiEventPart(
+            part,
+            targetConversationId: targetConversationId,
+            messageIdMap: messageIdMap,
+            branchIdMap: branchIdMap,
+            isFork: isFork,
+          ),
           _ => part,
         },
     ];
+  }
+
+  UiEventPart _remapUiEventPart(
+    UiEventPart part, {
+    required String targetConversationId,
+    required Map<String, String> messageIdMap,
+    required Map<String, String> branchIdMap,
+    required bool isFork,
+  }) {
+    final rawSnapshot = part.meta?['frozenDraftSnapshot'];
+    if (rawSnapshot is! Map) return part;
+    final decoded = FrozenWritingDraftSnapshot.fromJson(
+      Map<String, dynamic>.from(rawSnapshot),
+    );
+    if (decoded == null) return part;
+    final mappedMessageId = messageIdMap[decoded.target.messageId];
+    final nextMeta = Map<String, dynamic>.of(part.meta!);
+    if (mappedMessageId == null) {
+      // 目标消息未被纳入副本时移除快照引用，避免副本对账回写原会话草稿。
+      nextMeta.remove('frozenDraftSnapshot');
+    } else {
+      final mappedBranchId = isFork
+          ? kRootBranchId
+          : (branchIdMap[decoded.target.branchId] ?? kRootBranchId);
+      final remapped = FrozenWritingDraftSnapshot(
+        target: WritingBlockTargetRef(
+          conversationId: targetConversationId,
+          branchId: mappedBranchId,
+          messageId: mappedMessageId,
+          blockId: decoded.target.blockId,
+          draftId: decoded.target.draftId,
+          title: decoded.target.title,
+          selectedVersionId: decoded.target.selectedVersionId,
+        ),
+        baseVersionId: decoded.baseVersionId,
+        contentDigest: decoded.contentDigest,
+        frozenContent: decoded.frozenContent,
+        frozenAt: decoded.frozenAt,
+      );
+      nextMeta['frozenDraftSnapshot'] = remapped.toJson();
+    }
+    return UiEventPart(
+      kind: part.kind,
+      uiId: part.uiId,
+      blockId: part.blockId,
+      title: part.title,
+      revision: part.revision,
+      actionId: part.actionId,
+      summary: part.summary,
+      fields: part.fields,
+      observationText: part.observationText,
+      frozenAt: part.frozenAt,
+      uiCount: part.uiCount,
+      fieldCount: part.fieldCount,
+      meta: nextMeta.isEmpty ? null : nextMeta,
+    );
   }
 
   // --- 分支血缘 ---

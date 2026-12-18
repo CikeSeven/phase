@@ -58,15 +58,23 @@ class QueuedMessageRepository {
   }
 
   /// 全量同步某会话在内存中的最新队列快照到 SQLite（保持顺序与 `paused` 标记一致）。
+  ///
+  /// [preserveIds] 为当前已出队但尚未提交消费事务的在途条目 ID，同步时严禁提前删除，
+  /// 保证应用在落库提交前崩溃也能通过重启恢复找回。
   Future<void> syncConversation(
     String conversationId,
-    ConversationMessageQueueState state,
-  ) {
+    ConversationMessageQueueState state, {
+    Set<String> preserveIds = const {},
+  }) {
     return _guard('同步会话队列失败', () async {
       await _db.transaction(() async {
-        await (_db.delete(
-          _db.queuedChatMessages,
-        )..where((t) => t.conversationId.equals(conversationId))).go();
+        await (_db.delete(_db.queuedChatMessages)..where(
+              (t) => preserveIds.isEmpty
+                  ? t.conversationId.equals(conversationId)
+                  : t.conversationId.equals(conversationId) &
+                        t.id.isNotIn(preserveIds),
+            ))
+            .go();
         var pos = 0;
         for (final item in state.pendingSteers) {
           await _db
@@ -90,6 +98,7 @@ class QueuedMessageRepository {
                   paused: Value(state.paused),
                   createdAt: Value(item.createdAt),
                 ),
+                mode: InsertMode.insertOrReplace,
               );
         }
         for (final item in state.queuedMessages) {
@@ -114,6 +123,7 @@ class QueuedMessageRepository {
                   paused: Value(state.paused),
                   createdAt: Value(item.createdAt),
                 ),
+                mode: InsertMode.insertOrReplace,
               );
         }
       });
@@ -128,11 +138,18 @@ class QueuedMessageRepository {
     });
   }
 
-  Future<void> deleteConversation(String conversationId) {
+  Future<void> deleteConversation(
+    String conversationId, {
+    Set<String> preserveIds = const {},
+  }) {
     return _guard('清理会话排队消息失败', () async {
-      await (_db.delete(
-        _db.queuedChatMessages,
-      )..where((t) => t.conversationId.equals(conversationId))).go();
+      await (_db.delete(_db.queuedChatMessages)..where(
+            (t) => preserveIds.isEmpty
+                ? t.conversationId.equals(conversationId)
+                : t.conversationId.equals(conversationId) &
+                      t.id.isNotIn(preserveIds),
+          ))
+          .go();
     });
   }
 

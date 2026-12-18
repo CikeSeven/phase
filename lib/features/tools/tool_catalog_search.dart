@@ -310,7 +310,28 @@ abstract final class ToolCatalogSearchEngine {
         ..['propertyRequired'] = resolved.required
         ..['propertySchema'] = resolved.schema;
       final itemBytes = _utf8Bytes(item);
-      if (items.isNotEmpty && usedBytes + itemBytes > softPageCapBytes) {
+      // 完整序列化条目（含包装）及累计结果同时受软分页上限与当前剩余上下文预算双重约束。
+      final effectivePageCap = remainingContextBudgetBytes == null
+          ? softPageCapBytes
+          : math.min(softPageCapBytes, remainingContextBudgetBytes);
+      final singleItemCap = remainingContextBudgetBytes == null
+          ? math.max(maxSingleAllowed, softPageCapBytes)
+          : math.min(
+              math.max(maxSingleAllowed, softPageCapBytes),
+              remainingContextBudgetBytes,
+            );
+      if (items.isEmpty && itemBytes > singleItemCap) {
+        return ToolCatalogSearchResult(
+          totalMatches: total,
+          offset: offset,
+          items: const [],
+          hasMore: false,
+          errorCode: 'schemaExceedsContextBudget',
+          errorMessage:
+              '工具「${entry.toolName}」的属性「$propertyPath」完整回执体积为 $itemBytes B，超出当前剩余上下文预算。',
+        );
+      }
+      if (items.isNotEmpty && usedBytes + itemBytes > effectivePageCap) {
         break;
       }
       items.add(item);

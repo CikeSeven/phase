@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../chat/context/request_debug_snapshot.dart';
 import '../mcp/mcp_config_import.dart';
 import 'extension_tool_presentation.dart';
 
@@ -181,7 +182,8 @@ String presentMcpSearchText(
         stringOrNull(map['sourceName']) ??
         '';
     final tool = stringOrNull(map['toolName']) ?? '';
-    final desc = stringOrNull(map['description']) ?? '';
+    final rawDesc = stringOrNull(map['description']) ?? '';
+    final desc = rawDesc.isEmpty ? '' : RequestRedactor.redactString(rawDesc);
     final params = _extractCatalogItemParams(map);
     final paramSuffix = params.isEmpty ? '' : '（参数：${params.join(', ')}）';
     lines.add('- [$server] $tool${desc.isEmpty ? '' : '：$desc'}$paramSuffix');
@@ -784,7 +786,9 @@ class McpSearchViewData {
                       stringOrNull(m['sourceName']) ??
                       'MCP'),
             toolName: stringOrNull(m['toolName']) ?? '',
-            description: stringOrNull(m['description']) ?? '',
+            description: RequestRedactor.redactString(
+              stringOrNull(m['description']) ?? '',
+            ),
             params: _extractCatalogItemParams(m),
             schemaTag: schemaTag,
             activationLabel: activationLabel,
@@ -793,10 +797,11 @@ class McpSearchViewData {
         );
       }
     }
+    final rawQuery = stringOrNull(args['query']);
     return McpSearchViewData(
       isUnifiedToolSearch: isUnified,
       categoryLabel: categoryLabel,
-      query: stringOrNull(args['query']),
+      query: rawQuery == null ? null : RequestRedactor.redactString(rawQuery),
       exactTool: stringOrNull(args['tool']),
       serverFilter: stringOrNull(args['server']),
       propertyPath: stringOrNull(args['propertyPath']),

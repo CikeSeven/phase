@@ -129,7 +129,8 @@ class ContextBuild {
 /// 统一归类工具回执终态，供摘要证据与 `facts` 投影区分已完成、已取消、失败与结果不明的外部操作。
 String toolResultTerminalCategory(ResolvedToolResult result) {
   final status = result.status;
-  if (!result.closed ||
+  if (result.isUncertainOutcome ||
+      !result.closed ||
       status == 'executing' ||
       status == 'prepared' ||
       status == 'unknown' ||

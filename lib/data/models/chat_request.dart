@@ -106,6 +106,7 @@ class ResolvedToolResult extends ResolvedPart {
     this.recordId,
     this.status,
     this.closed = true,
+    this.isUncertainOutcome = false,
   });
 
   final String callId;
@@ -114,6 +115,9 @@ class ResolvedToolResult extends ResolvedPart {
   final String? recordId;
   final String? status;
   final bool closed;
+
+  /// 工具调用在不可逆外部动作派发后被取消或中断，结果状态不明确（用于压缩证据归入 `unknownOutcome`）。
+  final bool isUncertainOutcome;
 
   /// Tool-produced images; persisted attachments remain the source of truth.
   final List<Attachment> images;

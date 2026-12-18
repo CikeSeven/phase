@@ -144,50 +144,52 @@ class WritingBlockRepository {
     String? baseVersionId,
   }) {
     return _guard('保存本地草稿失败', () async {
-      final existing = await getByBlock(
-        conversationId: conversationId,
-        messageId: messageId,
-        blockId: blockId,
-        branchId: branchId,
-      );
-      final now = DateTime.now();
-      final base =
-          existing ??
-          WritingBlockStateRecord(
-            id: WritingBlockStateRecord.recordId(
-              conversationId: conversationId,
-              branchId: branchId,
-              messageId: messageId,
-              blockId: blockId,
-            ),
-            conversationId: conversationId,
-            messageId: messageId,
-            branchId: branchId,
-            draftId: draftId,
-            blockId: blockId,
-            versions: [
-              WritingBlockVersion(
-                versionId: 'v1',
-                source: WritingBlockVersionSource.assistant,
-                content: originalContent,
-                createdAt: now,
+      return _db.transaction(() async {
+        final existing = await getByBlock(
+          conversationId: conversationId,
+          messageId: messageId,
+          blockId: blockId,
+          branchId: branchId,
+        );
+        final now = DateTime.now();
+        final base =
+            existing ??
+            WritingBlockStateRecord(
+              id: WritingBlockStateRecord.recordId(
+                conversationId: conversationId,
+                branchId: branchId,
+                messageId: messageId,
+                blockId: blockId,
               ),
-            ],
-            activeVersionId: 'v1',
-            updatedAt: now,
-          );
-      final activeContent = base.activeVersion?.content ?? originalContent;
-      final isSameAsActive = localDraftText == activeContent;
-      final updated = base.copyWith(
-        localDraftText: isSameAsActive ? null : localDraftText,
-        clearLocalDraft: isSameAsActive,
-        localDraftBaseVersionId: isSameAsActive
-            ? null
-            : (baseVersionId ?? base.activeVersionId),
-        clearLocalDraftBase: isSameAsActive,
-        updatedAt: now,
-      );
-      return upsertOnBranch(updated, targetBranchId: branchId);
+              conversationId: conversationId,
+              messageId: messageId,
+              branchId: branchId,
+              draftId: draftId,
+              blockId: blockId,
+              versions: [
+                WritingBlockVersion(
+                  versionId: 'v1',
+                  source: WritingBlockVersionSource.assistant,
+                  content: originalContent,
+                  createdAt: now,
+                ),
+              ],
+              activeVersionId: 'v1',
+              updatedAt: now,
+            );
+        final activeContent = base.activeVersion?.content ?? originalContent;
+        final isSameAsActive = localDraftText == activeContent;
+        final updated = base.copyWith(
+          localDraftText: isSameAsActive ? null : localDraftText,
+          clearLocalDraft: isSameAsActive,
+          localDraftBaseVersionId: isSameAsActive
+              ? null
+              : (baseVersionId ?? base.activeVersionId),
+          clearLocalDraftBase: isSameAsActive,
+          updatedAt: now,
+        );
+        return upsertOnBranch(updated, targetBranchId: branchId);
+      });
     });
   }
 
@@ -201,24 +203,26 @@ class WritingBlockRepository {
     bool clearLocalDraft = true,
   }) {
     return _guard('切换文案版本失败', () async {
-      final existing = await getByBlock(
-        conversationId: conversationId,
-        messageId: messageId,
-        blockId: blockId,
-        branchId: branchId,
-      );
-      if (existing == null) return null;
-      if (!existing.versions.any((v) => v.versionId == versionId)) {
-        return existing;
-      }
-      final updated = existing.copyWith(
-        activeVersionId: versionId,
-        clearLocalDraft: clearLocalDraft,
-        clearLocalDraftBase: clearLocalDraft,
-        clearConflictPending: existing.conflictPendingVersionId == versionId,
-        updatedAt: DateTime.now(),
-      );
-      return upsertOnBranch(updated, targetBranchId: branchId);
+      return _db.transaction(() async {
+        final existing = await getByBlock(
+          conversationId: conversationId,
+          messageId: messageId,
+          blockId: blockId,
+          branchId: branchId,
+        );
+        if (existing == null) return null;
+        if (!existing.versions.any((v) => v.versionId == versionId)) {
+          return existing;
+        }
+        final updated = existing.copyWith(
+          activeVersionId: versionId,
+          clearLocalDraft: clearLocalDraft,
+          clearLocalDraftBase: clearLocalDraft,
+          clearConflictPending: existing.conflictPendingVersionId == versionId,
+          updatedAt: DateTime.now(),
+        );
+        return upsertOnBranch(updated, targetBranchId: branchId);
+      });
     });
   }
 
@@ -237,75 +241,77 @@ class WritingBlockRepository {
     String? note,
   }) {
     return _guard('记录文案新版本失败', () async {
-      final existing = await getByBlock(
-        conversationId: conversationId,
-        messageId: messageId,
-        blockId: blockId,
-        branchId: branchId,
-      );
-      final now = DateTime.now();
-      final base =
-          existing ??
-          WritingBlockStateRecord(
-            id: WritingBlockStateRecord.recordId(
-              conversationId: conversationId,
-              branchId: branchId,
-              messageId: messageId,
-              blockId: blockId,
-            ),
-            conversationId: conversationId,
-            messageId: messageId,
-            branchId: branchId,
-            draftId: draftId,
-            blockId: blockId,
-            versions: [
-              WritingBlockVersion(
-                versionId: 'v1',
-                source: WritingBlockVersionSource.assistant,
-                content: originalContent,
-                createdAt: now,
+      return _db.transaction(() async {
+        final existing = await getByBlock(
+          conversationId: conversationId,
+          messageId: messageId,
+          blockId: blockId,
+          branchId: branchId,
+        );
+        final now = DateTime.now();
+        final base =
+            existing ??
+            WritingBlockStateRecord(
+              id: WritingBlockStateRecord.recordId(
+                conversationId: conversationId,
+                branchId: branchId,
+                messageId: messageId,
+                blockId: blockId,
               ),
-            ],
-            activeVersionId: 'v1',
-            updatedAt: now,
-          );
-
-      final nextNum = base.versions.length + 1;
-      final newVersionId = 'v$nextNum';
-      final nextVersions = [
-        ...base.versions,
-        WritingBlockVersion(
-          versionId: newVersionId,
-          parentVersionId: parentVersionId ?? base.activeVersionId,
-          source: source,
-          content: newContent,
-          note: note,
-          createdAt: now,
-        ),
-      ];
-
-      final currentDraft = base.localDraftText;
-      final hasConcurrentUserEdit =
-          currentDraft != null &&
-          (frozenBaseContent == null || currentDraft != frozenBaseContent) &&
-          currentDraft != newContent;
-
-      final updated = hasConcurrentUserEdit
-          // 并发手改保护：主体继续停留在用户手改稿，挂起新版本供用户对比抉择
-          ? base.copyWith(
-              versions: nextVersions,
-              conflictPendingVersionId: newVersionId,
-              updatedAt: now,
-            )
-          : base.copyWith(
-              versions: nextVersions,
-              activeVersionId: newVersionId,
-              clearLocalDraft: true,
-              clearLocalDraftBase: true,
-              clearConflictPending: true,
+              conversationId: conversationId,
+              messageId: messageId,
+              branchId: branchId,
+              draftId: draftId,
+              blockId: blockId,
+              versions: [
+                WritingBlockVersion(
+                  versionId: 'v1',
+                  source: WritingBlockVersionSource.assistant,
+                  content: originalContent,
+                  createdAt: now,
+                ),
+              ],
+              activeVersionId: 'v1',
               updatedAt: now,
             );
-      return upsertOnBranch(updated, targetBranchId: branchId);
+
+        final nextNum = base.versions.length + 1;
+        final newVersionId = 'v$nextNum';
+        final nextVersions = [
+          ...base.versions,
+          WritingBlockVersion(
+            versionId: newVersionId,
+            parentVersionId: parentVersionId ?? base.activeVersionId,
+            source: source,
+            content: newContent,
+            note: note,
+            createdAt: now,
+          ),
+        ];
+
+        final currentDraft = base.localDraftText;
+        final hasConcurrentUserEdit =
+            currentDraft != null &&
+            (frozenBaseContent == null || currentDraft != frozenBaseContent) &&
+            currentDraft != newContent;
+
+        final updated = hasConcurrentUserEdit
+            // 并发手改保护：主体继续停留在用户手改稿，挂起新版本供用户对比抉择
+            ? base.copyWith(
+                versions: nextVersions,
+                conflictPendingVersionId: newVersionId,
+                updatedAt: now,
+              )
+            : base.copyWith(
+                versions: nextVersions,
+                activeVersionId: newVersionId,
+                clearLocalDraft: true,
+                clearLocalDraftBase: true,
+                clearConflictPending: true,
+                updatedAt: now,
+              );
+        return upsertOnBranch(updated, targetBranchId: branchId);
+      });
     });
   }
 
@@ -318,28 +324,30 @@ class WritingBlockRepository {
     required bool adoptNewVersion,
   }) {
     return _guard('处理文案版本冲突失败', () async {
-      final existing = await getByBlock(
-        conversationId: conversationId,
-        messageId: messageId,
-        blockId: blockId,
-        branchId: branchId,
-      );
-      if (existing == null) return null;
-      final pendingId = existing.conflictPendingVersionId;
-      if (pendingId == null) return existing;
-      final updated = adoptNewVersion
-          ? existing.copyWith(
-              activeVersionId: pendingId,
-              clearLocalDraft: true,
-              clearLocalDraftBase: true,
-              clearConflictPending: true,
-              updatedAt: DateTime.now(),
-            )
-          : existing.copyWith(
-              clearConflictPending: true,
-              updatedAt: DateTime.now(),
-            );
-      return upsertOnBranch(updated, targetBranchId: branchId);
+      return _db.transaction(() async {
+        final existing = await getByBlock(
+          conversationId: conversationId,
+          messageId: messageId,
+          blockId: blockId,
+          branchId: branchId,
+        );
+        if (existing == null) return null;
+        final pendingId = existing.conflictPendingVersionId;
+        if (pendingId == null) return existing;
+        final updated = adoptNewVersion
+            ? existing.copyWith(
+                activeVersionId: pendingId,
+                clearLocalDraft: true,
+                clearLocalDraftBase: true,
+                clearConflictPending: true,
+                updatedAt: DateTime.now(),
+              )
+            : existing.copyWith(
+                clearConflictPending: true,
+                updatedAt: DateTime.now(),
+              );
+        return upsertOnBranch(updated, targetBranchId: branchId);
+      });
     });
   }
 

@@ -41,6 +41,7 @@ class ToolExecutionRequest {
     this.originUiTitle,
     this.forceSingleUseConfirmation = false,
     this.remainingContextBudgetBytes,
+    this.isRemoteSshWorkspace = false,
   });
 
   final String runId;
@@ -75,6 +76,9 @@ class ToolExecutionRequest {
 
   /// 当前子轮剩余可用上下文预算（字节）；供工具目录按预算裁剪超大 Schema。
   final int? remainingContextBudgetBytes;
+
+  /// 当前工作区是否为远程 SSH 环境（用于将 `shell` 取消标记为外部结果不明）。
+  final bool isRemoteSshWorkspace;
 }
 
 /// 等待用户确认的请求：界面据此展示确认面板。
@@ -621,6 +625,7 @@ class ToolExecutor {
           tool.name,
           arguments,
           source: tool.source,
+          isRemoteSshWorkspace: request.isRemoteSshWorkspace,
         );
 
     final uncertainCancelText = _formatUncertainCancelledResult(

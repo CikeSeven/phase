@@ -461,6 +461,9 @@ class WritingBlockSessionController extends _$WritingBlockSessionController {
         ? source
         : (pending?.source ?? source);
     final target = snapshot.target;
+    if (target.conversationId != conversationId) {
+      return;
+    }
     if (incomingPart.draftId != target.draftId &&
         incomingPart.title.trim() != target.title.trim()) {
       return;

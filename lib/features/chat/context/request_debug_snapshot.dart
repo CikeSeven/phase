@@ -64,18 +64,27 @@ abstract final class RequestRedactor {
   }
 
   static Uri redactUri(Uri uri, {Iterable<String> extraSecrets = const []}) {
-    if (uri.queryParameters.isEmpty) return uri;
-    final nextQuery = <String, dynamic>{};
-    for (final entry in uri.queryParametersAll.entries) {
-      if (_sensitiveQueryParams.contains(entry.key.toLowerCase())) {
-        nextQuery[entry.key] = '[REDACTED]';
-      } else {
-        nextQuery[entry.key] = entry.value
-            .map((v) => redactString(v, extraSecrets: extraSecrets))
-            .toList();
+    final normalizedSecrets = _normalizeSecrets(extraSecrets);
+    final hasUserInfo = uri.userInfo.isNotEmpty;
+    final hasQuery = uri.queryParameters.isNotEmpty;
+    if (!hasUserInfo && !hasQuery) return uri;
+    Map<String, dynamic>? nextQuery;
+    if (hasQuery) {
+      nextQuery = <String, dynamic>{};
+      for (final entry in uri.queryParametersAll.entries) {
+        if (_sensitiveQueryParams.contains(entry.key.toLowerCase())) {
+          nextQuery[entry.key] = '[REDACTED]';
+        } else {
+          nextQuery[entry.key] = entry.value
+              .map((v) => _redactStringNormalized(v, normalizedSecrets))
+              .toList();
+        }
       }
     }
-    return uri.replace(queryParameters: nextQuery);
+    return uri.replace(
+      userInfo: hasUserInfo ? '' : null,
+      queryParameters: hasQuery ? nextQuery : null,
+    );
   }
 
   static Map<String, dynamic> redactPayload(
@@ -100,6 +109,9 @@ abstract final class RequestRedactor {
     if (value is String) {
       if (parentKey != null && _isSensitiveKey(parentKey)) {
         return '[REDACTED]';
+      }
+      if (parentKey == 'arguments') {
+        return _redactJsonArgumentsString(value, normalizedSecrets);
       }
       if (_looksLikeLargeBase64(value)) {
         return '[REDACTED_BINARY:${value.length}B]';
@@ -158,6 +170,38 @@ abstract final class RequestRedactor {
     return sorted;
   }
 
+  /// OpenAI Completions / Responses 的 `function.arguments` 为 JSON 字符串：
+  /// 先递归按敏感键与已知凭据脱敏再重新编码；若为截断/非合法 JSON 且疑似含敏感字段则整体遮蔽。
+  static String _redactJsonArgumentsString(
+    String raw,
+    List<String> normalizedSecrets,
+  ) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return raw;
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        final redacted = _redactValue(
+          decoded,
+          parentKey: null,
+          normalizedSecrets: normalizedSecrets,
+        );
+        return jsonEncode(redacted);
+      } on FormatException {
+        // 无法安全解析 JSON 时，若包含敏感键词或已知凭据则整体遮蔽，避免半截凭据泄漏。
+      }
+    }
+    final lower = trimmed.toLowerCase();
+    for (final token in _sensitiveHeaderOrKeyTokens) {
+      if (lower.contains(token)) return '[REDACTED_ARGUMENTS]';
+    }
+    for (final secret in normalizedSecrets) {
+      if (trimmed.contains(secret)) return '[REDACTED_ARGUMENTS]';
+    }
+    return _redactStringNormalized(raw, normalizedSecrets);
+  }
+
   static String _redactStringNormalized(
     String input,
     List<String> normalizedSecrets,
@@ -173,7 +217,10 @@ abstract final class RequestRedactor {
       out = out.replaceAllMapped(RegExp(r'https?://[^\s"\x27<>]+'), (m) {
         final raw = m.group(0)!;
         final uri = Uri.tryParse(raw);
-        if (uri == null || uri.queryParameters.isEmpty) return raw;
+        if (uri == null ||
+            (uri.userInfo.isEmpty && uri.queryParameters.isEmpty)) {
+          return raw;
+        }
         return redactUri(uri, extraSecrets: normalizedSecrets).toString();
       });
     }

@@ -60,4 +60,110 @@ Future<void> upgradeChatModeSchema(AppDatabase db, Migrator migrator) async {
   if (!existingTables.contains('queued_chat_messages')) {
     await migrator.createTable(db.queuedChatMessages);
   }
+
+  // 5. 为升级前已存在兄弟分叉的消息树回填独立的持久 branch_id 与 conversation_branches 血缘记录，
+  // 保持首条主干分支留在根分支 '' 以无缝对齐既有 generated_ui_states。
+  await _backfillLegacySiblingBranches(db);
+}
+
+Future<void> _backfillLegacySiblingBranches(AppDatabase db) async {
+  final branchRows = await db.select(db.conversationBranches).get();
+  final existingBranchIds = {for (final b in branchRows) b.id};
+  final existingConvBranches = {for (final b in branchRows) b.conversationId};
+
+  final allMessages =
+      await (db.select(db.messages)..orderBy([
+            (t) => OrderingTerm.asc(t.conversationId),
+            (t) => OrderingTerm.asc(t.createdAt),
+            (t) => OrderingTerm.asc(t.id),
+          ]))
+          .get();
+  if (allMessages.isEmpty) return;
+
+  final byConversation = <String, List<MessageRow>>{};
+  for (final row in allMessages) {
+    (byConversation[row.conversationId] ??= []).add(row);
+  }
+
+  for (final entry in byConversation.entries) {
+    final convId = entry.key;
+    final rows = entry.value;
+    // 若该会话已存在分支血缘或已有非空 branch_id，视为已迁移完毕，跳过避免改写现网身份。
+    if (existingConvBranches.contains(convId) ||
+        rows.any((r) => r.branchId.isNotEmpty)) {
+      continue;
+    }
+    final childrenByParent = <String?, List<MessageRow>>{};
+    for (final row in rows) {
+      (childrenByParent[row.parentId] ??= []).add(row);
+    }
+    final hasFork = childrenByParent.values.any((list) => list.length > 1);
+    if (!hasFork) continue;
+
+    final assignedBranch = <String, String>{};
+    final newBranches = <ConversationBranchesCompanion>[];
+
+    void assignSubtree(MessageRow node, String branchId) {
+      assignedBranch[node.id] = branchId;
+      final children = childrenByParent[node.id];
+      if (children == null || children.isEmpty) return;
+      // 首个子节点延续父分支；第 2 个起为分叉兄弟分配稳定独立的持久分支 ID。
+      assignSubtree(children.first, branchId);
+      for (var i = 1; i < children.length; i++) {
+        final sibling = children[i];
+        final nextBranchId = 'br_legacy_${sibling.id}';
+        if (existingBranchIds.add(nextBranchId)) {
+          newBranches.add(
+            ConversationBranchesCompanion.insert(
+              id: nextBranchId,
+              conversationId: convId,
+              parentBranchId: Value(branchId),
+              forkAfterMessageId: Value(node.id),
+              rootMessageId: Value(sibling.id),
+              createdAt: sibling.createdAt,
+            ),
+          );
+        }
+        assignSubtree(sibling, nextBranchId);
+      }
+    }
+
+    final roots = childrenByParent[null] ?? const <MessageRow>[];
+    if (roots.isNotEmpty) {
+      assignSubtree(roots.first, '');
+      for (var i = 1; i < roots.length; i++) {
+        final siblingRoot = roots[i];
+        final nextBranchId = 'br_legacy_${siblingRoot.id}';
+        if (existingBranchIds.add(nextBranchId)) {
+          newBranches.add(
+            ConversationBranchesCompanion.insert(
+              id: nextBranchId,
+              conversationId: convId,
+              parentBranchId: const Value(''),
+              forkAfterMessageId: const Value(null),
+              rootMessageId: Value(siblingRoot.id),
+              createdAt: siblingRoot.createdAt,
+            ),
+          );
+        }
+        assignSubtree(siblingRoot, nextBranchId);
+      }
+    }
+
+    if (newBranches.isEmpty) continue;
+    await db.transaction(() async {
+      for (final branch in newBranches) {
+        await db
+            .into(db.conversationBranches)
+            .insert(branch, mode: InsertMode.insertOrIgnore);
+      }
+      for (final row in rows) {
+        final next = assignedBranch[row.id];
+        if (next != null && next != row.branchId) {
+          await (db.update(db.messages)..where((t) => t.id.equals(row.id)))
+              .write(MessagesCompanion(branchId: Value(next)));
+        }
+      }
+    });
+  }
 }

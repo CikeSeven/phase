@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../data/models/tool_call_record.dart';
+import '../chat/context/request_debug_snapshot.dart';
 import '../skills/skill_package.dart';
 import 'mcp_tool_presentation.dart';
 
@@ -167,7 +168,10 @@ String? _manageSkillDetail(ToolCallRecord record) {
 
 String? _toolSearchDetail(Map<String, dynamic> args) {
   final tool = stringOrNull(args['tool']);
-  final query = stringOrNull(args['query']);
+  final rawQuery = stringOrNull(args['query']);
+  final query = rawQuery == null
+      ? null
+      : RequestRedactor.redactString(rawQuery);
   final server = stringOrNull(args['server']);
   final category = switch (stringOrNull(args['category'])?.toLowerCase()) {
     'builtin' => '内置工具',
@@ -182,7 +186,10 @@ String? _toolSearchDetail(Map<String, dynamic> args) {
 
 String? _mcpSearchDetail(Map<String, dynamic> args) {
   final tool = stringOrNull(args['tool']);
-  final query = stringOrNull(args['query']);
+  final rawQuery = stringOrNull(args['query']);
+  final query = rawQuery == null
+      ? null
+      : RequestRedactor.redactString(rawQuery);
   final server = stringOrNull(args['server']);
   final target = tool ?? query;
   if (server != null && target != null) return '$server · $target';

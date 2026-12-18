@@ -705,10 +705,16 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           );
         return;
       }
-      _controller.clearInstant();
+      // 仅清理本次实际提交且未被用户在异步冻结期间修改的内容与附件，避免覆盖新输入。
+      if (_controller.text == text) _controller.clearInstant();
+      final sentIds = attachments.map((attachment) => attachment.id).toSet();
       setState(() {
-        _attachments = const [];
-        _canSend = false;
+        _attachments = [
+          for (final attachment in _attachments)
+            if (!sentIds.contains(attachment.id)) attachment,
+        ];
+        _canSend =
+            hasNonWhitespaceText(_controller.text) || _attachments.isNotEmpty;
       });
       try {
         final notifier = ref.read(chatControllerProvider.notifier);

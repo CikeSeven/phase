@@ -1622,9 +1622,10 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
             branchToolCalls: branchToolCalls,
             isToolDataLoading: isToolDataLoading,
             attachments: state.$2,
-            onRegenerate: state.$5 || state.$3
+            onRegenerateMessage: state.$5 || state.$3
                 ? null
-                : () => unawaited(_handleRegenerate()),
+                : (messageId) =>
+                      unawaited(_handleRegenerate(targetMessageId: messageId)),
             onPersistState: (record) async {
               final repo = await ref.read(generatedUiRepositoryProvider.future);
               await repo.upsert(record);

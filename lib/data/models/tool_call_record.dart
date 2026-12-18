@@ -112,11 +112,12 @@ class ToolCallRecord {
   bool get hasUncertainOutcome =>
       executionCertainty == ToolExecutionCertainty.uncertain;
 
-  /// 判定一次已派发工具调用是否属于不可安全假设回滚的外部操作（非 GET HTTP、MCP 写调用、SSH/设备操控等）。
+  /// 判定一次已派发工具调用是否属于不可安全假设回滚的外部操作（非 GET HTTP、MCP 写调用、远程 SSH 命令、设备操控等）。
   static bool isIrreversibleExternalTool(
     String toolName,
     Map<String, dynamic> arguments, {
     ToolSource? source,
+    bool isRemoteSshWorkspace = false,
   }) {
     if (toolName == 'http_request') {
       final method = (arguments['method'] as String? ?? 'GET')
@@ -127,8 +128,10 @@ class ToolCallRecord {
     if (source?.kind == ToolSourceKind.mcp || toolName == 'mcp_call') {
       return true;
     }
+    if (toolName == 'shell' && isRemoteSshWorkspace) {
+      return true;
+    }
     return const {
-      'ssh_exec',
       'android_shell',
       'install_packages',
       'tap',

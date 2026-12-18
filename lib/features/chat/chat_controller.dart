@@ -109,6 +109,7 @@ class ChatController extends _$ChatController {
   final _completionTimers = <String, Timer>{};
   final _queueDrainTimers = <String, Timer>{};
   final _queuePersistChains = <String, Future<void>>{};
+  final _inFlightQueuedIds = <String, Set<String>>{};
   final _messageQueues = ChatMessageQueueStore();
   final _blockedCompletions = <String>{};
   final _pausedCompletions = <String>{};
@@ -1574,10 +1575,35 @@ class ChatController extends _$ChatController {
         if (!ref.mounted) return const [];
         final drained = _messageQueues.drainPendingSteers(run.conversationId);
         if (drained.isNotEmpty) {
-          // 保留数据库行直至 ChatRunDriver 事务内幂等写入 messages 并删除队列行。
+          // 将在途插话登记进保护集合，防止并发队列同步提前删库；保留至消费事务提交或失败回退。
+          (_inFlightQueuedIds[run.conversationId] ??= <String>{}).addAll(
+            drained.map((e) => e.id),
+          );
           _syncMessageQueue(run.conversationId, persist: false);
         }
         return drained;
+      },
+      onSteersSettled: (consumed, failed) {
+        final inFlight = _inFlightQueuedIds[run.conversationId];
+        if (inFlight != null) {
+          for (final item in consumed) {
+            inFlight.remove(item.id);
+          }
+          for (final item in failed) {
+            inFlight.remove(item.id);
+          }
+          if (inFlight.isEmpty) _inFlightQueuedIds.remove(run.conversationId);
+        }
+        if (failed.isNotEmpty && ref.mounted) {
+          for (final item in failed.reversed) {
+            _messageQueues.restore(
+              item.copyWith(kind: QueuedMessageKind.queue),
+              index: 0,
+            );
+          }
+          _messageQueues.pauseAfterInterruption(run.conversationId);
+          _syncMessageQueue(run.conversationId);
+        }
       },
       queuedMessages: queuedMessages,
     );
@@ -1932,6 +1958,18 @@ class ChatController extends _$ChatController {
     if (_deletingConversations.contains(conversationId)) {
       throw const OperationFailure('会话正在删除，请稍候');
     }
+    final queueState = _messageQueues.stateFor(conversationId);
+    final candidate = [
+      ...queueState.queuedMessages,
+      ...queueState.pendingSteers,
+    ].where((e) => e.id == messageId).firstOrNull;
+    if (candidate == null) return;
+    // 提升为引导发送或直接消费前先核对当前持久分支，禁止将其他分支的暂停条目打断并误投到当前分支。
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    final thread = await repository.getThread(conversationId);
+    if (thread != null && thread.activeBranchId != candidate.branchId) {
+      throw const OperationFailure('该排队消息属于其他分支，请先切回对应分支后再引导发送');
+    }
     if (_busyFor(conversationId)) {
       final promoted = _messageQueues.promoteQueuedToSteer(
         conversationId,
@@ -1944,6 +1982,7 @@ class ChatController extends _$ChatController {
     }
     final removed = _messageQueues.remove(conversationId, messageId);
     if (removed == null) return;
+    (_inFlightQueuedIds[conversationId] ??= <String>{}).add(removed.message.id);
     _messageQueues.resume(conversationId);
     _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
@@ -1968,6 +2007,12 @@ class ChatController extends _$ChatController {
         _syncMessageQueue(conversationId);
       }
       rethrow;
+    } finally {
+      final inFlight = _inFlightQueuedIds[conversationId];
+      inFlight?.remove(removed.message.id);
+      if (inFlight != null && inFlight.isEmpty) {
+        _inFlightQueuedIds.remove(conversationId);
+      }
     }
   }
 
@@ -2036,10 +2081,20 @@ class ChatController extends _$ChatController {
           if (!ref.mounted || _deletingConversations.contains(conversationId)) {
             return;
           }
+          final preserveIds = Set<String>.of(
+            _inFlightQueuedIds[conversationId] ?? const {},
+          );
           if (snapshot.isEmpty) {
-            await repo.deleteConversation(conversationId);
+            await repo.deleteConversation(
+              conversationId,
+              preserveIds: preserveIds,
+            );
           } else {
-            await repo.syncConversation(conversationId, snapshot);
+            await repo.syncConversation(
+              conversationId,
+              snapshot,
+              preserveIds: preserveIds,
+            );
           }
         })
         .catchError((Object _) {
@@ -2104,6 +2159,7 @@ class ChatController extends _$ChatController {
     } on Object {
       // 读取分支异常时交由消费事务内的 verifyBranch 兜底拦截。
     }
+    (_inFlightQueuedIds[conversationId] ??= <String>{}).add(next.id);
     _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
     try {
@@ -2128,6 +2184,12 @@ class ChatController extends _$ChatController {
         _syncMessageQueue(conversationId);
       }
       AppLogger.warning('待发送队列出队发送失败，已暂停自动出队');
+    } finally {
+      final inFlight = _inFlightQueuedIds[conversationId];
+      inFlight?.remove(next.id);
+      if (inFlight != null && inFlight.isEmpty) {
+        _inFlightQueuedIds.remove(conversationId);
+      }
     }
   }
 
@@ -2349,6 +2411,7 @@ class ChatController extends _$ChatController {
           .deleteConversation(conversationId);
       _queueDrainTimers.remove(conversationId)?.cancel();
       _queuePersistChains.remove(conversationId);
+      _inFlightQueuedIds.remove(conversationId);
       _messageQueues.clearConversation(conversationId);
       _tailAnswerToolCallIds.remove(conversationId);
       _tailRefreshInFlight.remove(conversationId);
