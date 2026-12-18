@@ -176,29 +176,16 @@ abstract final class PredictiveBackKinematics {
 
   static PageTransitionVisuals resolveNormalSlide({
     required Size screenSize,
-    required double routeAnim,
-    required bool isReverse,
+    required double curvedProgress,
+    bool showScrim = true,
   }) {
-    if (isReverse) {
-      final raw = clampDouble(1.0 - routeAnim, 0, 1);
-      final t = AppMotion.pageExitCurve.transform(raw);
-      return PageTransitionVisuals(
-        scale: 1,
-        dx: t * screenSize.width,
-        radius: BorderRadius.zero,
-        borderAlpha: 0,
-        scrimFactor: 0.22 * (1.0 - Curves.easeOut.transform(raw)),
-        active: true,
-      );
-    }
-    final raw = clampDouble(routeAnim, 0, 1);
-    final t = AppMotion.pageEnterCurve.transform(raw);
+    final t = clampDouble(curvedProgress, 0, 1);
     return PageTransitionVisuals(
       scale: 1,
       dx: (1.0 - t) * screenSize.width,
       radius: BorderRadius.zero,
       borderAlpha: 0,
-      scrimFactor: 0.22 * raw,
+      scrimFactor: showScrim ? 0.22 * t : 0,
       active: true,
     );
   }

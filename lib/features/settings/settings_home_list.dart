@@ -41,6 +41,7 @@ import 'generating_send_mode_controller.dart';
 import 'generating_send_mode_sheet.dart';
 import 'input_text_animation_controller.dart';
 import 'model_routing_controller.dart';
+import 'predictive_back_controller.dart';
 import 'theme_mode_controller.dart';
 import 'theme_mode_dialog.dart';
 import '../../core/widgets/icons/icons.dart';
@@ -59,6 +60,7 @@ class SettingsHomeList extends ConsumerStatefulWidget {
 class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     with WidgetsBindingObserver {
   bool _savingInputTextAnimation = false;
+  bool _savingPredictiveBack = false;
 
   @override
   void initState() {
@@ -126,11 +128,37 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     }
   }
 
+  Future<void> _togglePredictiveBack(bool next) async {
+    if (_savingPredictiveBack) return;
+    setState(() => _savingPredictiveBack = true);
+    try {
+      await ref
+          .read(settingsPredictiveBackControllerProvider.notifier)
+          .setEnabled(next);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '返回手势预测设置保存失败',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _savingPredictiveBack = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeControllerProvider);
     final inputTextAnimationEnabled = ref.watch(
       inputTextAnimationControllerProvider,
+    );
+    final settingsPredictiveBackEnabled = ref.watch(
+      settingsPredictiveBackControllerProvider,
     );
     final generatingSendMode = ref.watch(generatingSendModeControllerProvider);
     final systemReducedMotion = AppMotion.reduce(context);
@@ -500,6 +528,29 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
                   ? null
                   : () => unawaited(
                       _toggleInputTextAnimation(!inputTextAnimationEnabled),
+                    ),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-predictive-back'),
+              icon: QiaoyueIcons.gesture,
+              title: '返回手势预测',
+              subtitle: systemReducedMotion
+                  ? '系统已开启减少动态效果'
+                  : (settingsPredictiveBackEnabled
+                        ? '设置与助手页 · 拖动缩略预览'
+                        : '设置与助手页 · 松手水平退出'),
+              showChevron: false,
+              trailing: AppElasticSwitch(
+                key: const ValueKey('settings-predictive-back-switch'),
+                value: settingsPredictiveBackEnabled,
+                onChanged: _savingPredictiveBack
+                    ? null
+                    : (next) => unawaited(_togglePredictiveBack(next)),
+              ),
+              onTap: _savingPredictiveBack
+                  ? null
+                  : () => unawaited(
+                      _togglePredictiveBack(!settingsPredictiveBackEnabled),
                     ),
             ),
             QiaoyueSettingsRow(

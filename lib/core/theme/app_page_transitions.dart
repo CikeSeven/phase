@@ -32,7 +32,7 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    return _PredictiveBackPageTransition(
+    return PredictiveBackPageTransition(
       route: route,
       animation: animation,
       child: child,
@@ -42,30 +42,49 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
 
 enum _PredictiveBackPhase { idle, start, update, cancel, commit }
 
-class _PredictiveBackPageTransition extends StatefulWidget {
-  const _PredictiveBackPageTransition({
+/// 统一页面水平转场与 Android 预测性返回过渡壳。
+///
+/// [predictivePreview] 为 `true` 时拖动实时缩略并偏移预览底层页面；
+/// 为 `false` 时拖动与取消期间保持原位不动、不提前唤醒底页，仅在松手提交后水平滑出。
+/// 两种模式共用同一组件树拓扑，运行时切换不重建页面子树。
+class PredictiveBackPageTransition extends StatefulWidget {
+  const PredictiveBackPageTransition({
     required this.route,
     required this.animation,
     required this.child,
+    this.predictivePreview = true,
+    this.showNormalSlideScrim = true,
+    super.key,
   });
 
   final PageRoute<dynamic> route;
   final Animation<double> animation;
   final Widget child;
+  final bool predictivePreview;
+  final bool showNormalSlideScrim;
 
   @override
-  State<_PredictiveBackPageTransition> createState() =>
+  State<PredictiveBackPageTransition> createState() =>
       _PredictiveBackPageTransitionState();
 }
 
 class _PredictiveBackPageTransitionState
-    extends State<_PredictiveBackPageTransition>
+    extends State<PredictiveBackPageTransition>
     with WidgetsBindingObserver {
   _PredictiveBackPhase _phase = _PredictiveBackPhase.idle;
   SwipeEdge _swipeEdge = SwipeEdge.left;
+  bool _deferredGesture = false;
 
   PredictiveBackSnapshot? _releaseSnapshot;
   double _cancelStartRouteAnim = PredictiveBackKinematics.maxRouteAnim;
+  late CurvedAnimation _normalSlideCurve;
+
+  CurvedAnimation _createNormalSlideCurve(Animation<double> animation) =>
+      CurvedAnimation(
+        parent: animation,
+        curve: AppMotion.pageEnterCurve,
+        reverseCurve: AppMotion.pageReverseCurve,
+      );
 
   bool get _canStartGesture {
     if (!mounted) return false;
@@ -76,22 +95,36 @@ class _PredictiveBackPageTransitionState
   @override
   void initState() {
     super.initState();
+    _normalSlideCurve = _createNormalSlideCurve(widget.animation);
     WidgetsBinding.instance.addObserver(this);
     widget.animation.addStatusListener(_handleAnimationStatus);
   }
 
   @override
-  void didUpdateWidget(_PredictiveBackPageTransition oldWidget) {
+  void didUpdateWidget(PredictiveBackPageTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.animation != widget.animation) {
       oldWidget.animation.removeStatusListener(_handleAnimationStatus);
+      _normalSlideCurve.dispose();
+      _normalSlideCurve = _createNormalSlideCurve(widget.animation);
       widget.animation.addStatusListener(_handleAnimationStatus);
+    }
+    if (oldWidget.predictivePreview != widget.predictivePreview) {
+      _deferredGesture = false;
+      if (!widget.predictivePreview &&
+          (_phase == _PredictiveBackPhase.start ||
+              _phase == _PredictiveBackPhase.update)) {
+        widget.route.handleCancelBackGesture();
+        _phase = _PredictiveBackPhase.idle;
+        _releaseSnapshot = null;
+      }
     }
   }
 
   @override
   void dispose() {
     widget.animation.removeStatusListener(_handleAnimationStatus);
+    _normalSlideCurve.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -133,6 +166,12 @@ class _PredictiveBackPageTransitionState
     if (backEvent.isButtonEvent || !_canStartGesture) {
       return false;
     }
+    if (!widget.predictivePreview) {
+      // 关闭拖动预览时仅接管手势，不在拖动与取消期间驱动路由控制器，
+      // 也不提前唤醒底层页面；松手提交时由 maybePop 触发水平退场。
+      _deferredGesture = true;
+      return true;
+    }
     setState(() {
       _phase = _PredictiveBackPhase.start;
       _swipeEdge = backEvent.swipeEdge;
@@ -146,6 +185,7 @@ class _PredictiveBackPageTransitionState
 
   @override
   void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
+    if (_deferredGesture || !widget.predictivePreview) return;
     if (!mounted ||
         !widget.route.isCurrent ||
         _phase == _PredictiveBackPhase.idle ||
@@ -162,6 +202,10 @@ class _PredictiveBackPageTransitionState
 
   @override
   void handleCancelBackGesture() {
+    if (_deferredGesture) {
+      _deferredGesture = false;
+      return;
+    }
     if (!mounted ||
         _phase == _PredictiveBackPhase.idle ||
         _phase == _PredictiveBackPhase.commit) {
@@ -189,6 +233,13 @@ class _PredictiveBackPageTransitionState
 
   @override
   void handleCommitBackGesture() {
+    if (_deferredGesture) {
+      _deferredGesture = false;
+      if (mounted && widget.route.isCurrent) {
+        widget.route.navigator?.maybePop();
+      }
+      return;
+    }
     if (!mounted || _phase == _PredictiveBackPhase.idle) return;
     if (!widget.route.isCurrent) {
       widget.route.handleCancelBackGesture();
@@ -236,8 +287,8 @@ class _PredictiveBackPageTransitionState
             ? PageTransitionVisuals.idle
             : PredictiveBackKinematics.resolveNormalSlide(
                 screenSize: screenSize,
-                routeAnim: widget.animation.value,
-                isReverse: widget.animation.status == AnimationStatus.reverse,
+                curvedProgress: _normalSlideCurve.value,
+                showScrim: widget.showNormalSlideScrim,
               ),
     };
   }

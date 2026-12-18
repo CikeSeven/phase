@@ -335,6 +335,24 @@ class SettingsStorage {
     }
   }
 
+  static const _settingsPredictiveBackKey = 'settings_predictive_back_v1';
+
+  /// 设置与助手页预测性返回预览开关；默认关闭（松手后水平退出）。
+  bool readSettingsPredictiveBackEnabled() =>
+      _prefs.getBool(_settingsPredictiveBackKey) ?? false;
+
+  Future<void> writeSettingsPredictiveBackEnabled(bool enabled) async {
+    try {
+      if (!await _prefs.setBool(_settingsPredictiveBackKey, enabled)) {
+        throw const StorageFailure('返回手势预测设置保存失败');
+      }
+    } on Failure {
+      rethrow;
+    } on Object {
+      throw const StorageFailure('返回手势预测设置保存失败');
+    }
+  }
+
   static const _generatingSendModeKey = 'generating_send_mode_v1';
 
   /// 消息生成期间单击/长按发送按钮的模式；默认单击排队、长按引导。

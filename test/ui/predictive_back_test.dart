@@ -24,7 +24,9 @@ import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/channel_driver.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
 import 'package:phase/features/execution/execution_setup_controller.dart';
+import 'package:phase/features/settings/predictive_back_controller.dart';
 import 'package:phase/features/settings/settings_appearance_page.dart';
+import 'package:phase/features/settings/settings_home_list.dart';
 import 'package:phase/features/settings/settings_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -347,6 +349,198 @@ void main() {
     expect(midRect.size, screenSize);
     expect(tester.getRect(find.byType(SettingsPage)), Offset.zero & screenSize);
 
+    await tester.pumpAndSettle();
+    expect(find.byType(AssistantsPage), findsNothing);
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('开启返回手势预测后在当前设置页即时生效，保持滚动位置并恢复缩略拖动预览', (tester) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final router = await _pumpPhaseApp(tester);
+    router.push('/settings');
+    await tester.pumpAndSettle();
+
+    final listScroll = find.descendant(
+      of: find.byType(SettingsHomeList),
+      matching: find.byType(Scrollable),
+    );
+    final row = find.byKey(const ValueKey('settings-predictive-back'));
+    await tester.scrollUntilVisible(
+      row,
+      240,
+      scrollable: listScroll,
+      maxScrolls: 30,
+    );
+    await tester.pumpAndSettle();
+
+    final scrollBeforeToggle = tester
+        .state<ScrollableState>(listScroll)
+        .position
+        .pixels;
+    expect(scrollBeforeToggle, greaterThan(0));
+
+    // 原地开启开关：不重建设置页，滚动位置保持不变，且立刻启用跟手预测返回。
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(
+      tester.state<ScrollableState>(listScroll).position.pixels,
+      closeTo(scrollBeforeToggle, 0.5),
+    );
+
+    final route =
+        ModalRoute.of(tester.element(find.byType(SettingsPage)))!
+            as PageRoute<void>;
+
+    expect(
+      await _backEvent(
+        tester,
+        'startBackGesture',
+        progress: 0,
+        swipeEdge: 0,
+        touchY: 320,
+      ),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.6,
+      swipeEdge: 0,
+      touchY: 540,
+    );
+    await tester.pump();
+
+    expect(route.popGestureInProgress, isTrue);
+    final draggedRect = tester.getRect(find.byType(SettingsPage));
+    expect(draggedRect.width, lessThan(screenSize.width * 0.95));
+    expect(draggedRect.center.dx, greaterThan(screenSize.width / 2 + 4));
+    expect(draggedRect.center.dy, closeTo(screenSize.height / 2, 0.5));
+
+    // 取消手势平滑复原。
+    await _backEvent(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(route.popGestureInProgress, isFalse);
+    expect(tester.getRect(find.byType(SettingsPage)), Offset.zero & screenSize);
+
+    // 再次拖动并提交：从当前缩略位置丝滑向右滑出。
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 0),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.7,
+      swipeEdge: 0,
+    );
+    await tester.pump();
+    final beforeCommit = tester.getRect(find.byType(SettingsPage));
+
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pump();
+    await tester.pump(AppMotion.pageClose ~/ 5);
+    final midCommit = tester.getRect(find.byType(SettingsPage));
+    expect(midCommit.left, greaterThan(beforeCommit.left + 80));
+
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(find.text('向相月提问'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('开启返回手势预测后设置子页与助手页均恢复缩略预览，且快退与拖动中切关无异常', (tester) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final router = await _pumpPhaseApp(
+      tester,
+      initialPrefs: const {'settings_predictive_back_v1': true},
+    );
+    router.push('/settings');
+    await tester.pumpAndSettle();
+
+    // 开启态下普通推入中途打断返回，位置依然连续不跳变。
+    final appearance = find.byType(SettingsAppearancePage);
+    router.push('/settings/appearance');
+    await tester.pump();
+    await tester.pump(AppMotion.pageOpen ~/ 4);
+    final midEnter = tester.getRect(appearance);
+    expect(midEnter.left, inExclusiveRange(0, screenSize.width));
+    router.pop();
+    await tester.pump();
+    expect(tester.getRect(appearance), midEnter);
+    await tester.pumpAndSettle();
+
+    // 进入助手页：右缘拖动缩略并向左侧偏移，底页保持全尺寸静止，提交向右滑出。
+    await tester.tap(find.text('助手'));
+    await tester.pumpAndSettle();
+    final assistants = find.byType(AssistantsPage);
+    expect(assistants, findsOneWidget);
+
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 1),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.65,
+      swipeEdge: 1,
+    );
+    await tester.pump();
+
+    final dragged = tester.getRect(assistants);
+    expect(dragged.width, lessThan(screenSize.width * 0.95));
+    expect(dragged.center.dx, lessThan(screenSize.width / 2 - 4));
+    expect(screenSize.width - dragged.right, greaterThan(dragged.left));
+    expect(dragged.left, greaterThan(0));
+    expect(tester.getRect(find.byType(SettingsPage)), Offset.zero & screenSize);
+
+    // 边界：拖动进行中突然关闭开关，自动释放预测手势状态并复原。
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AssistantsPage)),
+    );
+    await container
+        .read(settingsPredictiveBackControllerProvider.notifier)
+        .setEnabled(false);
+    await tester.pumpAndSettle();
+    final route =
+        ModalRoute.of(tester.element(find.byType(AssistantsPage)))!
+            as PageRoute<void>;
+    expect(route.popGestureInProgress, isFalse);
+    expect(tester.getRect(assistants), Offset.zero & screenSize);
+
+    // 重新开启后完整提交返回到设置页。
+    await container
+        .read(settingsPredictiveBackControllerProvider.notifier)
+        .setEnabled(true);
+    await tester.pumpAndSettle();
+    expect(
+      await _backEvent(tester, 'startBackGesture', progress: 0, swipeEdge: 1),
+      isTrue,
+    );
+    await _backEvent(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.7,
+      swipeEdge: 1,
+    );
+    await tester.pump();
+    final beforeCommit = tester.getRect(assistants);
+    await _backEvent(tester, 'commitBackGesture');
+    await tester.pump();
+    await tester.pump(AppMotion.pageClose ~/ 5);
+    expect(
+      tester.getRect(assistants).left,
+      greaterThan(beforeCommit.left + 80),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(AssistantsPage), findsNothing);
     expect(find.byType(SettingsPage), findsOneWidget);
@@ -796,8 +990,11 @@ void main() {
   });
 }
 
-Future<GoRouter> _pumpPhaseApp(WidgetTester tester) async {
-  SharedPreferences.setMockInitialValues({});
+Future<GoRouter> _pumpPhaseApp(
+  WidgetTester tester, {
+  Map<String, Object> initialPrefs = const {},
+}) async {
+  SharedPreferences.setMockInitialValues(initialPrefs);
   final preferences = await SharedPreferences.getInstance();
   final driver = FakeChannelDriver();
   final commandDriver = FakeCommandChannelDriver();

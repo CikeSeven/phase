@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router/app_router.dart';
+import 'core/router/settings_material_page.dart';
 import 'core/theme/app_motion.dart';
 import 'core/theme/app_theme.dart';
 import 'data/repositories/personalization_repository.dart';
+import 'features/settings/predictive_back_controller.dart';
 import 'features/settings/theme_mode_controller.dart';
 import 'features/tools/run_recovery_controller.dart';
 import 'features/chat/tool_confirmation_host.dart';
@@ -95,6 +97,9 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
     });
     final router = ref.watch(appRouterProvider);
     final themeMode = ref.watch(themeModeControllerProvider);
+    final settingsPredictiveBack = ref.watch(
+      settingsPredictiveBackControllerProvider,
+    );
     return MaterialApp.router(
       title: '相月',
       debugShowCheckedModeBanner: false,
@@ -108,9 +113,12 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
         // 顶栏推压缩卡或页面不含 AppBar 时兜底维持与当前主题一致的系统栏字标对比度。
         value: AppTheme.systemOverlayStyleFor(Theme.of(context).brightness),
         child: AppMotionTheme(
-          child: ToolConfirmationHost(
-            navigatorKey: router.routerDelegate.navigatorKey,
-            child: child!,
+          child: SettingsPredictiveBackScope(
+            enabled: settingsPredictiveBack,
+            child: ToolConfirmationHost(
+              navigatorKey: router.routerDelegate.navigatorKey,
+              child: child!,
+            ),
           ),
         ),
       ),
