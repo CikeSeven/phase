@@ -85,7 +85,6 @@ class _AssistantContextPolicySectionState
                                   memoryReadScope: MemoryAccessScope.none,
                                   memoryWriteScope: MemoryAccessScope.none,
                                   proactiveInjectionEnabled: false,
-                                  autoConsolidationEnabled: false,
                                 )
                               : AssistantContextPolicy(
                                   memoryReadScope: selectedAccessScope,

@@ -1,28 +1,78 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/data/datasources/local/app_database.dart';
+import 'package:phase/data/datasources/local/secure_key_storage.dart';
+import 'package:phase/data/models/agent_run.dart';
+import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/assistant.dart';
+import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
+import 'package:phase/data/models/context_policy.dart';
+import 'package:phase/data/models/context_summary.dart';
 import 'package:phase/data/models/memory_entry.dart';
+import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/openai_compat.dart';
 import 'package:phase/data/models/personalization.dart';
+import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/data/models/provider_profile.dart';
+import 'package:phase/data/models/reasoning_effort.dart';
+import 'package:phase/data/repositories/agent_context_repository.dart';
+import 'package:phase/data/repositories/agent_run_repository.dart';
+import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
+import 'package:phase/data/repositories/generated_ui_repository.dart';
 import 'package:phase/data/repositories/memory_governance.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
+import 'package:phase/data/repositories/model_request_repository.dart';
+import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/project_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
+import 'package:phase/features/chat/chat_model_selection.dart';
 import 'package:phase/features/chat/context/awareness/context_awareness_models.dart';
 import 'package:phase/features/chat/context/awareness/context_orchestrator.dart';
 import 'package:phase/features/chat/context/awareness/context_sources.dart';
 import 'package:phase/features/chat/context/awareness/ui_perception_port.dart';
+import 'package:phase/features/chat/context/chat_context_coordinator.dart';
+import 'package:phase/features/chat/context/context_builder.dart';
+import 'package:phase/features/generative_ui/models/ui_state_record.dart';
+import 'package:phase/features/tools/tool.dart';
+import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/anthropic_messages/anthropic_decoder.dart';
 import 'package:phase/providers/google_generative_ai/google_decoder.dart';
 import 'package:phase/providers/openai_completions/openai_completions_provider.dart';
 import 'package:phase/providers/openai_responses/responses_decoder.dart';
+
+import '../../../support/fake_secure_storage.dart';
+
+class _TestSummaryProvider implements AiProvider {
+  _TestSummaryProvider(this.onSummary);
+
+  final Future<String> Function(ChatRequest request) onSummary;
+
+  @override
+  ApiProtocol get protocol => ApiProtocol.openaiCompletions;
+
+  @override
+  Future<List<ProfileModel>> listModels() async => const [];
+
+  @override
+  Stream<ChatChunk> streamChat(ChatRequest request) async* {
+    final text = await onSummary(request);
+    yield const PartStart(partId: 't0', kind: PartKind.text);
+    yield TextDelta(partId: 't0', text: text);
+    yield PartEnd(
+      partId: 't0',
+      part: TextPart(text: text),
+    );
+    yield const ResponseEnd(complete: true);
+  }
+}
 
 class _FakeUiPerception implements UiPerceptionContextProvider {
   const _FakeUiPerception(this.fields);
@@ -410,4 +460,474 @@ void main() {
     expect(normalTimeItems.single.content, contains('UTC'));
     expect(normalTimeItems.single.content, contains('用户常用时区：America/New_York'));
   });
+
+  test('DatabaseUiPerceptionContextProvider 接通真实生成式界面状态且不与冻结事件重复注入', () async {
+    const mortgageXml = '''
+<phase-ui version="1" id="loan" form="card" title="房贷试算">
+  <state name="principal" type="number" initial="100" min="10" max="500" perceive="贷款本金" unit="万"/>
+  <state name="mode" type="string" initial="等额本息" options="等额本息,等额本金" perceive="方式"/>
+  <computed name="monthly" label="月供" unit="元" perceive="月供" expr="pmt(0.036 / 12, 360, principal * 10000)"/>
+  <Column gap="3">
+    <Stat label="月供" value={formatNumber(monthly, 0)} unit="元"/>
+    <Slider bind="principal" label="贷款本金" min={10} max={500} step={10} unit="万"/>
+  </Column>
+</phase-ui>''';
+
+    final conv = await conversations.createConversation(title: '房贷试算会话');
+    final u1 = ChatMessage(
+      id: 'ui-u1',
+      conversationId: conv.id,
+      role: ChatRole.user,
+      status: MessageStatus.completed,
+      parts: const [TextPart(text: '帮我做个房贷试算')],
+      createdAt: DateTime(2026, 12, 18, 10, 0),
+    );
+    await conversations.appendMessage(u1);
+    final a1 = ChatMessage(
+      id: 'ui-a1',
+      conversationId: conv.id,
+      parentId: u1.id,
+      role: ChatRole.assistant,
+      status: MessageStatus.completed,
+      parts: const [
+        GeneratedUiPart(
+          uiId: 'loan',
+          blockId: 'blk-loan-1',
+          revision: 1,
+          form: 'card',
+          title: '房贷试算',
+          rawSource: mortgageXml,
+          status: GeneratedUiStatus.ready,
+        ),
+      ],
+      createdAt: DateTime(2026, 12, 18, 10, 1),
+    );
+    await conversations.appendMessage(a1);
+    final u2 = ChatMessage(
+      id: 'ui-u2',
+      conversationId: conv.id,
+      parentId: a1.id,
+      role: ChatRole.user,
+      status: MessageStatus.completed,
+      parts: const [TextPart(text: '按现在的房贷试算本金，月供高不高？')],
+      createdAt: DateTime(2026, 12, 18, 10, 2),
+    );
+    await conversations.appendMessage(u2);
+
+    final uiRepo = GeneratedUiRepository(db);
+    await uiRepo.upsert(
+      GeneratedUiStateRecord(
+        id: GeneratedUiRepository.recordId(
+          conversationId: conv.id,
+          branchScopeKey: '',
+          blockId: 'blk-loan-1',
+        ),
+        conversationId: conv.id,
+        messageId: a1.id,
+        branchScopeKey: '',
+        uiId: 'loan',
+        blockId: 'blk-loan-1',
+        revision: 1,
+        values: const {'principal': 240, 'mode': '等额本息'},
+        updatedAt: DateTime(2026, 12, 18, 10, 1, 30),
+      ),
+    );
+
+    final provider = DatabaseUiPerceptionContextProvider(
+      loadConversations: () async => conversations,
+      loadUiStates: () async => uiRepo,
+    );
+
+    final fields = await provider.snapshotFor(
+      conversationId: conv.id,
+      query: '按现在的房贷试算本金，月供高不高？',
+    );
+    expect(fields, hasLength(1));
+    expect(fields.single.label, '房贷试算');
+    expect(fields.single.summaryText, contains('240'));
+
+    // 经 ContextOrchestrator 组装：开启时注入，关闭时不注入。
+    final orchestrator = ContextOrchestrator(
+      sources: [GenerativeUiStateSource(provider)],
+    );
+    final onSnap = await orchestrator.assemble(
+      conversationId: conv.id,
+      policy: resolveEffectiveContextPolicy(
+        global: const GlobalPersonalizationSettings(uiPerceptionEnabled: true),
+      ),
+      globalSettings: const GlobalPersonalizationSettings(
+        uiPerceptionEnabled: true,
+      ),
+      currentInput: '按现在的房贷试算本金，月供高不高？',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+    );
+    expect(
+      (onSnap.dynamicMessage!.parts.first as ResolvedText).text,
+      contains('房贷试算'),
+    );
+
+    final offSnap = await orchestrator.assemble(
+      conversationId: conv.id,
+      policy: resolveEffectiveContextPolicy(
+        global: const GlobalPersonalizationSettings(uiPerceptionEnabled: false),
+      ),
+      globalSettings: const GlobalPersonalizationSettings(
+        uiPerceptionEnabled: false,
+      ),
+      currentInput: '按现在的房贷试算本金，月供高不高？',
+      effectiveInputWindow: 32000,
+      availableRemainingTokens: 16000,
+    );
+    expect(offSnap.dynamicMessage, isNull);
+
+    // 若最新用户消息已附带同一 uiId 的冻结快照，适配器避免重复注入。
+    final u3 = ChatMessage(
+      id: 'ui-u3',
+      conversationId: conv.id,
+      parentId: u2.id,
+      role: ChatRole.user,
+      status: MessageStatus.completed,
+      parts: const [
+        TextPart(text: '按房贷试算再评估一下'),
+        UiEventPart(
+          kind: UiEventKind.stateSnapshot,
+          uiId: 'loan',
+          title: '房贷试算 · 1 项',
+          observationText: '<host_observation>loan</host_observation>',
+        ),
+      ],
+      createdAt: DateTime(2026, 12, 18, 10, 3),
+    );
+    await conversations.appendMessage(u3);
+    final deduped = await provider.snapshotFor(
+      conversationId: conv.id,
+      query: '按房贷试算再评估一下',
+    );
+    expect(deduped, isEmpty);
+  });
+
+  test(
+    'ChatContextCoordinator 压缩期间授权收紧会重装请求，且按已压缩窗口真实 Token 计算个性化预算',
+    () async {
+      final personalization = PersonalizationRepository(db);
+      final assistants = AssistantRepository(db);
+      final runs = AgentRunRepository(db);
+      final summaries = AgentContextRepository(db);
+      final requests = ModelRequestRepository(db);
+
+      await assistants.save(
+        Assistant(
+          id: 'a-coord',
+          name: '架构助手',
+          systemPrompt: '基础系统提示',
+          memoryScope: MemoryScope.assistantAndGlobal,
+          contextPolicy: const AssistantContextPolicy(
+            memoryReadScope: MemoryAccessScope.assistantAndGlobal,
+            memoryWriteScope: MemoryAccessScope.assistantAndGlobal,
+            proactiveInjectionEnabled: true,
+          ),
+          createdAt: DateTime(2026, 12, 18),
+        ),
+      );
+      await personalization.save(
+        const GlobalPersonalizationSettings(
+          personalizationEnabled: true,
+          memoryEnabled: true,
+          proactiveInjectionEnabled: true,
+          preferences: UserPreferences(customInstructions: '绝密个人自定义指令_ALPHA'),
+        ),
+      );
+      await memories.add(content: '长期架构记忆：核心总线使用事件驱动架构');
+
+      final profile = ProviderProfile(
+        id: 'p-test',
+        name: 'Test',
+        protocol: ApiProtocol.openaiCompletions,
+        baseUrl: 'https://example.com/v1',
+        defaultModel: 'm-test',
+        models: const [ProfileModel(id: 'm-test', enabled: true)],
+        createdAt: DateTime(2026, 12, 18),
+      );
+      final selection = ChatModelSelection(
+        profile: profile,
+        model: 'm-test',
+        supportsReasoning: false,
+        supportsImages: false,
+        supportsTools: false,
+        effort: ReasoningEffort.off,
+      );
+      final keys = SecureKeyStorage(FakeSecureStorage());
+
+      // 1. 压缩等待期间用户关闭个性化：buildForRun 必须重新组装，剥离自定义指令、动态快照与已撤销记忆回执。
+      final conv1 = await conversations.createConversation(
+        title: '压缩期间收紧授权',
+        assistantId: 'a-coord',
+      );
+      final m1 = ChatMessage(
+        id: 'c1-u1',
+        conversationId: conv1.id,
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '帮我规划事件驱动架构')],
+        createdAt: DateTime(2026, 12, 18, 10, 0),
+      );
+      await conversations.appendMessage(m1);
+      final m2 = ChatMessage(
+        id: 'c1-a1',
+        conversationId: conv1.id,
+        parentId: m1.id,
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        parts: [TextPart(text: '这是一段需要压缩的旧助手回复。' * 120)],
+        createdAt: DateTime(2026, 12, 18, 10, 1),
+      );
+      await conversations.appendMessage(m2);
+      final m2b = ChatMessage(
+        id: 'c1-a2',
+        conversationId: conv1.id,
+        parentId: m2.id,
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '这是最新一条被保护的助手回复。')],
+        createdAt: DateTime(2026, 12, 18, 10, 1, 30),
+      );
+      await conversations.appendMessage(m2b);
+      final m3 = ChatMessage(
+        id: 'c1-u2',
+        conversationId: conv1.id,
+        parentId: m2b.id,
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '结合长期架构记忆继续设计事件驱动架构')],
+        createdAt: DateTime(2026, 12, 18, 10, 2),
+      );
+      await conversations.appendMessage(m3);
+
+      final initialPolicy = resolveEffectiveContextPolicy(
+        global: await personalization.load(),
+        assistantPolicy: (await assistants.getById('a-coord'))!.contextPolicy,
+      );
+      final initialSystem = buildStablePersonalizationPrefix(
+        assistant: await assistants.getById('a-coord'),
+        globalSettings: await personalization.load(),
+        policy: initialPolicy,
+      );
+      expect(initialSystem, contains('绝密个人自定义指令_ALPHA'));
+
+      final run1 = AgentRun(
+        id: 'run-compact-revoke',
+        conversationId: conv1.id,
+        assistantId: 'a-coord',
+        inputMessageId: m3.id,
+        createdAt: DateTime(2026, 12, 18, 10, 2),
+        status: RunStatus.running,
+        configuration: RunConfiguration(
+          connection: const RunConnection(
+            profileId: 'p-test',
+            protocol: 'openaiCompletions',
+            baseUrl: 'https://example.com/v1',
+            requiresKey: false,
+          ),
+          modelSelection: const ModelSelection(
+            profileId: 'p-test',
+            modelId: 'm-test',
+            maxOutputTokens: 512,
+          ),
+          systemPrompt: initialSystem,
+          memoryScope: MemoryScope.assistantAndGlobal,
+          effectiveContextPolicy: initialPolicy,
+          contextWindow: 12000,
+          catalogMaxOutputTokens: 512,
+        ),
+      );
+      await runs.create(run1);
+
+      var summaryCalls = 0;
+      final providerDuringCompaction = _TestSummaryProvider((_) async {
+        summaryCalls++;
+        // 模拟摘要请求发出后，用户在设置中关闭个性化并把当前会话切换为临时会话。
+        await personalization.save(
+          const GlobalPersonalizationSettings(
+            personalizationEnabled: false,
+            memoryEnabled: false,
+            preferences: UserPreferences(customInstructions: '绝密个人自定义指令_ALPHA'),
+          ),
+        );
+        await conversations.setTemporary(conv1.id, isTemporary: true);
+        return '目标：架构设计\n已完成：初稿';
+      });
+      final coordinator = ChatContextCoordinator(
+        conversations: conversations,
+        runs: runs,
+        summaries: summaries,
+        requests: requests,
+        keys: keys,
+        buildProvider: (_, _) => providerDuringCompaction,
+        personalization: personalization,
+        assistants: assistants,
+        memories: memories,
+      );
+      final resolved1 = await coordinator.resolve(
+        messages: (await conversations.getThread(conv1.id))!.branch,
+        attachments: const {},
+        selection: selection,
+        registry: ToolRegistry(const []),
+      );
+      final builtAfterRevoke = await coordinator.buildForRun(
+        run: run1,
+        selection: selection,
+        registry: ToolRegistry(const []),
+        tools: const [],
+        provider: providerDuringCompaction,
+        messages: resolved1,
+        attachments: const {},
+        cancellation: RunCancellation(),
+        force: true,
+      );
+      expect(summaryCalls, 1);
+      final finalReq = builtAfterRevoke.preparedRequest!;
+      expect(finalReq.systemPrompt, isNot(contains('绝密个人自定义指令_ALPHA')));
+      expect(finalReq.messages.any((m) => m.isDynamicContext), isFalse);
+      expect(
+        jsonEncode(
+          finalReq.messages
+              .expand((m) => m.parts.whereType<ResolvedText>())
+              .map((p) => p.text)
+              .toList(),
+        ),
+        isNot(contains('核心总线使用事件驱动架构')),
+      );
+
+      // 2. 长会话已激活滚动摘要时，个性化预算按压缩后实际窗口 Token（而非原始历史 UTF-8 字节）计算。
+      await personalization.save(
+        const GlobalPersonalizationSettings(
+          personalizationEnabled: true,
+          memoryEnabled: true,
+          proactiveInjectionEnabled: true,
+        ),
+      );
+      final conv2 = await conversations.createConversation(
+        title: '已压缩长会话预算',
+        assistantId: 'a-coord',
+      );
+      final oldU = ChatMessage(
+        id: 'c2-u1',
+        conversationId: conv2.id,
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '开始长任务')],
+        createdAt: DateTime(2026, 12, 18, 11, 0),
+      );
+      await conversations.appendMessage(oldU);
+      // 约 18,000 字节 UTF-8（旧算法按字节扣除会直接把 12,000 Token 窗口扣成负数），但已被滚动摘要替代。
+      final hugeAssistant = ChatMessage(
+        id: 'c2-a1',
+        conversationId: conv2.id,
+        parentId: oldU.id,
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        parts: [TextPart(text: '很长的历史中文实现细节说明。' * 500)],
+        createdAt: DateTime(2026, 12, 18, 11, 1),
+      );
+      await conversations.appendMessage(hugeAssistant);
+      final latestU = ChatMessage(
+        id: 'c2-u2',
+        conversationId: conv2.id,
+        parentId: hugeAssistant.id,
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '请结合核心总线架构记忆给出下一步')],
+        createdAt: DateTime(2026, 12, 18, 11, 2),
+      );
+      await conversations.appendMessage(latestU);
+
+      final activeFp = const ContextBuilder().fingerprint([
+        ResolvedMessage(
+          role: ChatRole.assistant,
+          sourceMessageId: hugeAssistant.id,
+          parts: [ResolvedText(hugeAssistant.text)],
+        ),
+      ]);
+      await summaries.save(
+        ContextSummary(
+          id: 'sum-c2',
+          conversationId: conv2.id,
+          runId: 'run-prev',
+          branchEndId: latestU.id,
+          coveredMessageIds: [hugeAssistant.id],
+          fingerprint: activeFp,
+          sourceModel: 'p-test/m-test',
+          status: SummaryStatus.completed,
+          adoption: SummaryAdoption.applied,
+          text: '目标：架构迭代；已完成：初版模块。',
+          createdAt: DateTime(2026, 12, 18, 11, 1, 30),
+        ),
+      );
+      final policy2 = resolveEffectiveContextPolicy(
+        global: await personalization.load(),
+        assistantPolicy: (await assistants.getById('a-coord'))!.contextPolicy,
+      );
+      final run2 = AgentRun(
+        id: 'run-post-summary-budget',
+        conversationId: conv2.id,
+        assistantId: 'a-coord',
+        inputMessageId: latestU.id,
+        createdAt: DateTime(2026, 12, 18, 11, 2),
+        status: RunStatus.running,
+        configuration: RunConfiguration(
+          connection: const RunConnection(
+            profileId: 'p-test',
+            protocol: 'openaiCompletions',
+            baseUrl: 'https://example.com/v1',
+            requiresKey: false,
+          ),
+          modelSelection: const ModelSelection(
+            profileId: 'p-test',
+            modelId: 'm-test',
+            maxOutputTokens: 1024,
+          ),
+          systemPrompt: '基础系统提示',
+          memoryScope: MemoryScope.assistantAndGlobal,
+          effectiveContextPolicy: policy2,
+          contextWindow: 12000,
+          catalogMaxOutputTokens: 1024,
+          contextPolicy: const ContextPolicy(),
+        ),
+      );
+      await runs.create(run2);
+      final resolved2 = await coordinator.resolve(
+        messages: (await conversations.getThread(conv2.id))!.branch,
+        attachments: const {},
+        selection: selection,
+        registry: ToolRegistry(const []),
+      );
+      final builtPostSummary = await coordinator.buildForRun(
+        run: run2,
+        selection: selection,
+        registry: ToolRegistry(const []),
+        tools: const [],
+        provider: providerDuringCompaction,
+        messages: resolved2,
+        attachments: const {},
+        cancellation: RunCancellation(),
+        measureOnly: true,
+      );
+      expect(builtPostSummary.summaryId, 'sum-c2');
+      expect(
+        builtPostSummary.personalizationDiagnostics?.budget.totalBudgetTokens,
+        greaterThan(0),
+      );
+      expect(
+        builtPostSummary.messages.any(
+          (m) =>
+              m.isDynamicContext &&
+              m.parts.whereType<ResolvedText>().any(
+                (p) => p.text.contains('核心总线使用事件驱动架构'),
+              ),
+        ),
+        isTrue,
+      );
+    },
+  );
 }

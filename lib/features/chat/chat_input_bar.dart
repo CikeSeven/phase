@@ -18,8 +18,11 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/generating_send_mode.dart';
 import '../../../data/models/message_part.dart';
+import '../../../data/models/personalization.dart';
+import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/generated_ui_repository.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
 import '../generative_ui/engine/ui_branch_topology.dart';
 import '../generative_ui/state/ui_perception_controller.dart';
 import '../generative_ui/widgets/ui_perception_chip.dart';
@@ -961,6 +964,29 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     return ref.read(modelSelectionProvider).value?.supportsImages ?? true;
   }
 
+  bool _isUiPerceptionEnabled(
+    ConversationThread thread, {
+    required bool watch,
+  }) {
+    final global = watch
+        ? ref.watch(personalizationSettingsProvider).value
+        : ref.read(personalizationSettingsProvider).value;
+    final active = watch
+        ? ref.watch(activeConversationProvider)
+        : ref.read(activeConversationProvider);
+    final assistant = watch
+        ? ref.watch(currentAssistantProvider(active))
+        : ref.read(currentAssistantProvider(active));
+    return resolveEffectiveContextPolicy(
+      global: global ?? const GlobalPersonalizationSettings(),
+      assistantPolicy: assistant?.contextPolicy,
+      legacyAssistantMemoryScope: assistant?.memoryScope,
+      isTemporarySession: thread.conversation.isTemporary,
+      sessionPolicy: thread.conversation.sessionContextPolicy,
+      hasProject: thread.conversation.projectId != null,
+    ).uiPerceptionEnabled;
+  }
+
   Widget _buildPerceptionChip(String conversationId) {
     final thread = ref.watch(conversationThreadProvider(conversationId)).value;
     if (thread == null) return const SizedBox.shrink();
@@ -968,6 +994,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       (m) => m.parts.any((p) => p is GeneratedUiPart),
     );
     if (!hasAnyUi) return const SizedBox.shrink();
+    if (!_isUiPerceptionEnabled(thread, watch: true)) {
+      return const SizedBox.shrink();
+    }
 
     final uiStates =
         ref.watch(conversationUiStatesProvider(conversationId)).value ??
@@ -998,6 +1027,11 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   List<UiEventPart> _freezePerceptionForSend(String conversationId) {
     final thread = ref.read(conversationThreadProvider(conversationId)).value;
     if (thread == null) return const [];
+    final hasAnyUi = thread.branch.any(
+      (m) => m.parts.any((p) => p is GeneratedUiPart),
+    );
+    if (!hasAnyUi) return const [];
+    if (!_isUiPerceptionEnabled(thread, watch: false)) return const [];
     final uiStates =
         ref.read(conversationUiStatesProvider(conversationId)).value ??
         const {};

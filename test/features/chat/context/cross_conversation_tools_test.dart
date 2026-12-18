@@ -27,6 +27,7 @@ import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/project_repository.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
+import 'package:phase/features/chat/context/context_builder.dart';
 import 'package:phase/features/chat/context/cross_conversation_tools.dart';
 import 'package:phase/features/chat/context/read_history_tool.dart';
 import 'package:phase/features/chat/context/tool_history_authorization.dart';
@@ -454,7 +455,45 @@ void main() {
     expect(digestsFallback.single.summaryText, isNot(contains('旧分支摘要')));
     expect(digestsFallback.single.summaryText, isNot(contains('已取消的半截摘要')));
 
-    // 保存一条针对当前分支且 completed + applied 的有效摘要后，优先采信该摘要。
+    // 指纹篡改或失效的摘要不得采用，必须回退到普通活跃分支消息。
+    await summaryRepo.save(
+      ContextSummary(
+        id: 'sum-bad-fp',
+        conversationId: branchedConv.id,
+        runId: 'run-bad-fp',
+        branchEndId: activeBranchLeaf,
+        coveredMessageIds: [rootId, activeBranchLeaf],
+        fingerprint: 'tampered-invalid-fp',
+        sourceModel: 'm',
+        status: SummaryStatus.completed,
+        adoption: SummaryAdoption.applied,
+        text: '被篡改指纹的伪造摘要内容',
+        createdAt: DateTime(2026, 12, 18, 10, 30),
+      ),
+    );
+    final digestsBadFp = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: currentConv.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      query: '量子拓扑编译器',
+    );
+    expect(digestsBadFp.single.summaryText, isNot(contains('被篡改指纹的伪造摘要')));
+
+    // 保存一条针对当前分支、completed + applied 且 SHA-256 指纹完全匹配的摘要后，优先采信该摘要。
+    final validFp = const ContextBuilder().fingerprint([
+      ResolvedMessage(
+        role: ChatRole.user,
+        sourceMessageId: rootId,
+        parts: const [ResolvedText('初始讨论节点')],
+      ),
+      ResolvedMessage(
+        role: ChatRole.user,
+        sourceMessageId: activeBranchLeaf,
+        parts: const [ResolvedText('量子拓扑编译器：当前活跃分支确定的最终方案')],
+      ),
+    ]);
     await summaryRepo.save(
       ContextSummary(
         id: 'sum-valid',
@@ -462,7 +501,7 @@ void main() {
         runId: 'run-valid',
         branchEndId: activeBranchLeaf,
         coveredMessageIds: [rootId, activeBranchLeaf],
-        fingerprint: 'fp-valid',
+        fingerprint: validFp,
         sourceModel: 'm',
         status: SummaryStatus.completed,
         adoption: SummaryAdoption.applied,
@@ -782,5 +821,496 @@ void main() {
     );
     expect(msgRead.ok, isTrue);
     expect(msgRead.content, isNot(contains('绝密个人记忆内容')));
+  });
+
+  test('近期会话引用摘要前复核涵盖工具来源授权，且 80+ 未授权会话不遮蔽有效候选', () async {
+    final convB = await conversations.createConversation(
+      title: '源会话 B',
+      assistantId: 'a1',
+    );
+    await seedMessage(convB.id, '源会话 B 的核心架构秘密');
+
+    final convA = await conversations.createConversation(
+      title: '汇总会话 A',
+      assistantId: 'a1',
+    );
+    final uA = await seedMessage(convA.id, '读取一下源会话 B');
+    await AgentRunRepository(db).create(
+      AgentRun(
+        id: 'run-convA',
+        conversationId: convA.id,
+        assistantId: 'a1',
+        inputMessageId: uA,
+        createdAt: DateTime(2026, 12, 18, 10),
+        status: RunStatus.completed,
+        configuration: const RunConfiguration(
+          connection: RunConnection(
+            profileId: 'p1',
+            protocol: 'openaiCompletions',
+            baseUrl: 'https://example.com',
+            requiresKey: false,
+          ),
+          modelSelection: ModelSelection(profileId: 'p1', modelId: 'm1'),
+          systemPrompt: '',
+        ),
+      ),
+    );
+    final aMsg = ChatMessage(
+      id: 'msg-a-call',
+      conversationId: convA.id,
+      parentId: uA,
+      runId: 'run-convA',
+      role: ChatRole.assistant,
+      status: MessageStatus.completed,
+      parts: const [ToolCallPart(toolCallId: 'tc-read-b')],
+      createdAt: DateTime(2026, 12, 18, 10, 1),
+    );
+    await conversations.appendMessage(aMsg);
+    final readConvResult = jsonEncode({
+      'sourceId': 'conversation:${convB.id}',
+      'historicalData': true,
+      'conversationId': convB.id,
+      'conversationTitle': '源会话 B',
+      'messages': [
+        {'messageId': 'm1', 'role': 'user', 'text': '源会话 B 的核心架构秘密'},
+      ],
+      'complete': true,
+    });
+    await ToolCallRepository(db).create(
+      ToolCallRecord(
+        id: 'tc-read-b',
+        runId: 'run-convA',
+        assistantMessageId: aMsg.id,
+        providerCallId: 'call_read_b',
+        toolName: 'read_conversation',
+        arguments: {'conversationId': convB.id},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: readConvResult,
+        createdAt: DateTime(2026, 12, 18, 10, 1),
+        finishedAt: DateTime(2026, 12, 18, 10, 1),
+      ),
+    );
+    final tMsg = ChatMessage(
+      id: 'msg-a-res',
+      conversationId: convA.id,
+      parentId: aMsg.id,
+      runId: 'run-convA',
+      role: ChatRole.tool,
+      status: MessageStatus.completed,
+      parts: const [ToolResultPart(toolCallId: 'tc-read-b')],
+      createdAt: DateTime(2026, 12, 18, 10, 2),
+    );
+    await conversations.appendMessage(tMsg);
+    await seedMessage(
+      convA.id,
+      '已完成对普通主题的整理',
+      parentId: tMsg.id,
+      role: ChatRole.assistant,
+    );
+
+    final fpA = const ContextBuilder().fingerprint([
+      ResolvedMessage(
+        role: ChatRole.user,
+        sourceMessageId: uA,
+        parts: const [ResolvedText('读取一下源会话 B')],
+      ),
+      ResolvedMessage(
+        role: ChatRole.assistant,
+        sourceMessageId: aMsg.id,
+        parts: [
+          ResolvedToolCall(
+            recordId: 'tc-read-b',
+            callId: 'call_read_b',
+            toolName: 'read_conversation',
+            arguments: {'conversationId': convB.id},
+          ),
+        ],
+      ),
+      ResolvedMessage(
+        role: ChatRole.tool,
+        sourceMessageId: tMsg.id,
+        parts: [
+          ResolvedToolResult(
+            recordId: 'tc-read-b',
+            callId: 'call_read_b',
+            status: 'succeeded',
+            closed: true,
+            content: readConvResult,
+          ),
+        ],
+      ),
+    ]);
+    await AgentContextRepository(db).save(
+      ContextSummary(
+        id: 'sum-a-reads-b',
+        conversationId: convA.id,
+        runId: 'run-convA',
+        branchEndId: tMsg.id,
+        coveredMessageIds: [uA, aMsg.id, tMsg.id],
+        fingerprint: fpA,
+        sourceModel: 'm1',
+        status: SummaryStatus.completed,
+        adoption: SummaryAdoption.applied,
+        text: '汇总摘要包含：源会话 B 的核心架构秘密',
+        createdAt: DateTime(2026, 12, 18, 10, 3),
+      ),
+    );
+
+    final convC = await conversations.createConversation(
+      title: '当前查询会话 C',
+      assistantId: 'a1',
+    );
+    await seedMessage(convC.id, '核心架构秘密');
+
+    // 当 B 仍授权时，A 的有效摘要可被采用。
+    final beforeRevoke = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: convC.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      query: '核心架构秘密',
+    );
+    final aDigestBefore = beforeRevoke.firstWhere(
+      (d) => d.conversation.id == convA.id,
+    );
+    expect(aDigestBefore.summaryText, contains('汇总摘要包含：源会话 B 的核心架构秘密'));
+
+    // 将 B 设为临时会话后，A 涵盖 read_conversation(B) 的旧摘要必须失效，回退为普通消息。
+    await conversations.setTemporary(convB.id, isTemporary: true);
+    final afterTemp = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: convC.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      query: '汇总会话',
+    );
+    final aDigestAfter = afterTemp.firstWhere(
+      (d) => d.conversation.id == convA.id,
+    );
+    expect(aDigestAfter.summaryText, isNot(contains('核心架构秘密')));
+    expect(aDigestAfter.summaryText, contains('已完成对普通主题的整理'));
+
+    // 插入 85 个更新的禁止回读会话，旧的授权会话仍应通过分批扫描被召回。
+    final baseTime = DateTime.now();
+    for (var i = 0; i < 85; i++) {
+      final blocked = await conversations.createConversation(
+        title: '禁用回读会话-$i',
+        assistantId: 'a1',
+      );
+      await seedMessage(blocked.id, '禁止回读内容 $i');
+      await conversations.setSessionContextPolicy(
+        blocked.id,
+        const SessionContextPolicy(disableConversationRecall: true),
+      );
+      await (db.update(
+        db.conversations,
+      )..where((t) => t.id.equals(blocked.id))).write(
+        ConversationsCompanion(
+          updatedAt: Value(baseTime.add(Duration(seconds: i + 10))),
+        ),
+      );
+    }
+    final after85Blocked = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: convC.id,
+      currentAssistantId: 'a1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantAndGlobal,
+      query: '汇总会话',
+    );
+    expect(after85Blocked.any((d) => d.conversation.id == convA.id), isTrue);
+  });
+
+  test('回放过滤校验记忆修改/冲突回执作用域归属与 read_history 间接副本', () async {
+    final conv = await conversations.createConversation(
+      title: '回放过滤测试',
+      assistantId: 'a1',
+    );
+    final u1 = await seedMessage(conv.id, '操作记忆与回读历史');
+    await AgentRunRepository(db).create(
+      AgentRun(
+        id: 'run-r3',
+        conversationId: conv.id,
+        assistantId: 'a1',
+        inputMessageId: u1,
+        createdAt: DateTime(2026, 6, 1, 10),
+        status: RunStatus.completed,
+        configuration: const RunConfiguration(
+          connection: RunConnection(
+            profileId: 'p1',
+            protocol: 'openaiCompletions',
+            baseUrl: 'https://example.com',
+            requiresKey: false,
+          ),
+          modelSelection: ModelSelection(profileId: 'p1', modelId: 'm1'),
+          systemPrompt: '',
+        ),
+      ),
+    );
+    final a1Msg = ChatMessage(
+      id: 'msg-r3-a1',
+      conversationId: conv.id,
+      parentId: u1,
+      runId: 'run-r3',
+      role: ChatRole.assistant,
+      status: MessageStatus.completed,
+      parts: const [
+        ToolCallPart(toolCallId: 'tc-mem-orig'),
+        ToolCallPart(toolCallId: 'tc-file-orig'),
+        ToolCallPart(toolCallId: 'tc-rh-mem'),
+        ToolCallPart(toolCallId: 'tc-rh-file'),
+      ],
+      createdAt: DateTime(2026, 6, 1, 10, 1),
+    );
+    await conversations.appendMessage(a1Msg);
+
+    final callRepo = ToolCallRepository(db);
+    await callRepo.create(
+      ToolCallRecord(
+        id: 'tc-mem-orig',
+        runId: 'run-r3',
+        assistantMessageId: a1Msg.id,
+        providerCallId: 'c_mem',
+        toolName: 'read_memory',
+        arguments: const {'query': '全局秘密'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: '[记忆 m1 v1；范围 全局；来源消息 u1；运行 r1]\n全局绝密记忆正文',
+        createdAt: DateTime(2026, 6, 1, 10, 1),
+        finishedAt: DateTime(2026, 6, 1, 10, 1),
+      ),
+    );
+    await callRepo.create(
+      ToolCallRecord(
+        id: 'tc-file-orig',
+        runId: 'run-r3',
+        assistantMessageId: a1Msg.id,
+        providerCallId: 'c_file',
+        toolName: 'read_file',
+        arguments: const {'path': 'README.md'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: '普通文件内容',
+        createdAt: DateTime(2026, 6, 1, 10, 1),
+        finishedAt: DateTime(2026, 6, 1, 10, 1),
+      ),
+    );
+    final rhMemPayload = jsonEncode({
+      'sourceId': 'tc-mem-orig',
+      'historicalData': true,
+      'offset': 0,
+      'content': jsonEncode({
+        'tool': 'read_memory',
+        'result': '[记忆 m1 v1；范围 全局；来源消息 u1；运行 r1]\n全局绝密记忆正文',
+      }),
+      'complete': true,
+    });
+    final rhFilePayload = jsonEncode({
+      'sourceId': 'tc-file-orig',
+      'historicalData': true,
+      'offset': 0,
+      'content': jsonEncode({'tool': 'read_file', 'result': '普通文件内容'}),
+      'complete': true,
+    });
+    await callRepo.create(
+      ToolCallRecord(
+        id: 'tc-rh-mem',
+        runId: 'run-r3',
+        assistantMessageId: a1Msg.id,
+        providerCallId: 'c_rh_mem',
+        toolName: 'read_history',
+        arguments: const {'sourceId': 'tc-mem-orig'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: rhMemPayload,
+        createdAt: DateTime(2026, 6, 1, 10, 2),
+        finishedAt: DateTime(2026, 6, 1, 10, 2),
+      ),
+    );
+    await callRepo.create(
+      ToolCallRecord(
+        id: 'tc-rh-file',
+        runId: 'run-r3',
+        assistantMessageId: a1Msg.id,
+        providerCallId: 'c_rh_file',
+        toolName: 'read_history',
+        arguments: const {'sourceId': 'tc-file-orig'},
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: rhFilePayload,
+        createdAt: DateTime(2026, 6, 1, 10, 2),
+        finishedAt: DateTime(2026, 6, 1, 10, 2),
+      ),
+    );
+
+    // 权限收紧为「仅当前助手 a2」：
+    // - write_memory 相似冲突中的全局记忆正文（以及无 scope 旧冲突）必须隐藏；
+    // - write_memory 归属助手 a1 的结果切换到 a2 时必须隐藏；
+    // - read_history 回读 read_memory（含分页截断页）必须隐藏，而 read_file 仍放行。
+    final assistantA2Only = resolveEffectiveContextPolicy(
+      global: const GlobalPersonalizationSettings(
+        memoryReadScope: MemoryAccessScope.assistantOnly,
+      ),
+      legacyAssistantMemoryScope: MemoryScope.assistant,
+    );
+    final messages = [
+      const ResolvedMessage(
+        role: ChatRole.assistant,
+        parts: [
+          ResolvedToolCall(
+            callId: 'c_conflict_global',
+            toolName: 'write_memory',
+            arguments: {'scope': 'global', 'content': '新写入'},
+          ),
+          ResolvedToolCall(
+            callId: 'c_conflict_legacy',
+            toolName: 'write_memory',
+            arguments: {'scope': 'global', 'content': '新写入'},
+          ),
+          ResolvedToolCall(
+            callId: 'c_other_assistant',
+            toolName: 'update_memory',
+            arguments: {'id': 'm-a1', 'expectedRevision': 1},
+          ),
+          ResolvedToolCall(
+            recordId: 'tc-rh-mem',
+            callId: 'c_rh_mem',
+            toolName: 'read_history',
+            arguments: {'sourceId': 'tc-mem-orig'},
+          ),
+          ResolvedToolCall(
+            callId: 'c_rh_mem_page2',
+            toolName: 'read_history',
+            arguments: {'sourceId': 'tc-mem-orig'},
+          ),
+          ResolvedToolCall(
+            recordId: 'tc-rh-file',
+            callId: 'c_rh_file',
+            toolName: 'read_history',
+            arguments: {'sourceId': 'tc-file-orig'},
+          ),
+        ],
+      ),
+      ResolvedMessage(
+        role: ChatRole.tool,
+        parts: [
+          ResolvedToolResult(
+            callId: 'c_conflict_global',
+            isError: true,
+            content: jsonEncode({
+              'action': 'conflict',
+              'scope': 'global',
+              'conflicts': [
+                {
+                  'id': 'm-g1',
+                  'revision': 1,
+                  'scope': 'global',
+                  'content': '已有全局冲突正文',
+                },
+              ],
+            }),
+          ),
+          ResolvedToolResult(
+            callId: 'c_conflict_legacy',
+            isError: true,
+            content: jsonEncode({
+              'action': 'conflict',
+              'conflicts': [
+                {'id': 'm-old', 'revision': 1, 'content': '无作用域旧冲突正文'},
+              ],
+            }),
+          ),
+          ResolvedToolResult(
+            callId: 'c_other_assistant',
+            content: jsonEncode({
+              'action': 'update',
+              'id': 'm-a1',
+              'revision': 2,
+              'scope': 'assistant',
+              'ownerId': 'a1',
+              'content': '助手 a1 专属隐私记忆',
+            }),
+          ),
+          ResolvedToolResult(
+            recordId: 'tc-rh-mem',
+            callId: 'c_rh_mem',
+            content: rhMemPayload,
+          ),
+          ResolvedToolResult(
+            callId: 'c_rh_mem_page2',
+            content: jsonEncode({
+              'sourceId': 'tc-mem-orig',
+              'historicalData': true,
+              'offset': 40,
+              'content': '...截断片段中的全局绝密记忆正文...',
+              'complete': true,
+            }),
+          ),
+          ResolvedToolResult(
+            recordId: 'tc-rh-file',
+            callId: 'c_rh_file',
+            content: rhFilePayload,
+          ),
+        ],
+      ),
+    ];
+
+    final filtered = await filterRevokedToolHistory(
+      messages,
+      policy: assistantA2Only,
+      conversationId: conv.id,
+      assistantId: 'a2',
+      projectId: null,
+      db: db,
+    );
+    final results = filtered[1].parts.whereType<ResolvedToolResult>().toList();
+    expect(results[0].content, isNot(contains('已有全局冲突正文')));
+    expect(results[1].content, isNot(contains('无作用域旧冲突正文')));
+    expect(results[2].content, isNot(contains('助手 a1 专属隐私记忆')));
+    expect(results[3].content, isNot(contains('全局绝密记忆正文')));
+    expect(results[4].content, isNot(contains('全局绝密记忆正文')));
+    expect(results[5].content, contains('普通文件内容'));
+
+    // 链式 read_history 尝试再读 tc-rh-mem 也必须被阻止。
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryReadScope: MemoryAccessScope.assistantOnly,
+      ),
+    );
+    final readHistory = ReadHistoryTool(
+      conversations,
+      callRepo,
+      auth: MemoryToolAuth(
+        assistants: assistants,
+        personalization: personalization,
+        conversations: conversations,
+        conversationId: conv.id,
+        assistantId: 'a1',
+        scope: MemoryScope.assistant,
+      ),
+      db: db,
+    );
+    final chainedRead = await readHistory.execute(
+      {'sourceId': 'tc-rh-mem'},
+      ToolContext(
+        conversationId: conv.id,
+        runId: 'run-r3',
+        toolCallId: 'tc-rh-chain',
+        storage: storage,
+        attachments: const [],
+        workspaceDirectory: dir.path,
+      ),
+      RunCancellation(),
+    );
+    expect(chainedRead.ok, isFalse);
+    expect(chainedRead.errorCode, 'historyScope');
   });
 }

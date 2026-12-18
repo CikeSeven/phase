@@ -112,15 +112,16 @@ class ContextBuild {
   final ContextAssemblyDiagnostics? personalizationDiagnostics;
 
   ContextBuild withPersonalizationDiagnostics(
-    ContextAssemblyDiagnostics? diagnostics,
-  ) => ContextBuild(
+    ContextAssemblyDiagnostics? diagnostics, {
+    String? compactionNoticeOverride,
+  }) => ContextBuild(
     messages,
     estimatedTokens,
     budget,
     summaryId: summaryId,
     measurement: measurement,
     preparedRequest: preparedRequest,
-    compactionNotice: compactionNotice,
+    compactionNotice: compactionNoticeOverride ?? compactionNotice,
     personalizationDiagnostics: diagnostics,
   );
 }

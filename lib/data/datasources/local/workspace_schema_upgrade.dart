@@ -15,6 +15,7 @@ Future<void> upgradeWorkspaceSchema(AppDatabase db, Migrator migrator) async {
       row.read<String>('name'),
   };
   final retainedColumns = <String, List<String>>{};
+  final missingColumns = <String, List<GeneratedColumn<Object>>>{};
   for (final table in <TableInfo<Table, Object?>>[
     db.conversations,
     db.workspaces,
@@ -30,6 +31,10 @@ Future<void> upgradeWorkspaceSchema(AppDatabase db, Migrator migrator) async {
     retainedColumns[table.actualTableName] = [
       for (final column in table.$columns)
         if (existingColumns.contains(column.name)) column.name,
+    ];
+    missingColumns[table.actualTableName] = [
+      for (final column in table.$columns)
+        if (!existingColumns.contains(column.name)) column,
     ];
   }
   Future<Map<String, int>> rowCounts() async => {
@@ -126,12 +131,23 @@ Future<void> upgradeWorkspaceSchema(AppDatabase db, Migrator migrator) async {
   await db.customStatement(
     "DELETE FROM workspace_copies WHERE environment != 'ubuntu'",
   );
-  await migrator.alterTable(TableMigration(db.workspaceCopies));
   await migrator.alterTable(
-    TableMigration(db.workspaces, newColumns: [db.workspaces.kind]),
+    TableMigration(
+      db.workspaceCopies,
+      newColumns: missingColumns[db.workspaceCopies.actualTableName]!,
+    ),
   );
   await migrator.alterTable(
-    TableMigration(db.conversations, newColumns: [db.conversations.projectId]),
+    TableMigration(
+      db.workspaces,
+      newColumns: missingColumns[db.workspaces.actualTableName]!,
+    ),
+  );
+  await migrator.alterTable(
+    TableMigration(
+      db.conversations,
+      newColumns: missingColumns[db.conversations.actualTableName]!,
+    ),
   );
 
   final migratedCounts = await rowCounts();

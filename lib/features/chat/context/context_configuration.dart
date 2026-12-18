@@ -134,6 +134,8 @@ class PreparedContext {
     required this.request,
     required this.protectedIds,
     required this.reloadMessages,
+    this.reloadRequest,
+    this.authorizationFingerprint,
     this.assistantId,
   });
   final String conversationId;
@@ -143,6 +145,16 @@ class PreparedContext {
   final ChatRequest request;
   final Set<String> protectedIds;
   final Future<List<ResolvedMessage>> Function() reloadMessages;
+  final Future<
+    ({
+      ChatRequest request,
+      String? authorizationFingerprint,
+      String branchHeadId,
+    })?
+  >
+  Function()?
+  reloadRequest;
+  final String? authorizationFingerprint;
   final String? assistantId;
   bool get canReadHistory => request.tools.any((t) => t.name == 'read_history');
 }

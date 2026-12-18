@@ -228,10 +228,17 @@ class MemoryConsolidationJob {
   final DateTime? startedAt;
   final DateTime? finishedAt;
 
+  static const claimTokenKey = '_claimToken';
+
+  String? get claimToken => scopeSnapshot[claimTokenKey] as String?;
+
   List<ConsolidationCandidateOp> get pendingOps =>
       candidateOps.where((op) => op.approved == null).toList();
 
   MemoryConsolidationJob copyWith({
+    Map<String, dynamic>? scopeSnapshot,
+    List<String>? messageIds,
+    String? sourceVersionHash,
     ConsolidationJobStatus? status,
     List<ConsolidationCandidateOp>? candidateOps,
     String? modelProfileId,
@@ -249,9 +256,9 @@ class MemoryConsolidationJob {
     conversationId: conversationId,
     assistantId: assistantId,
     projectId: projectId,
-    scopeSnapshot: scopeSnapshot,
-    messageIds: messageIds,
-    sourceVersionHash: sourceVersionHash,
+    scopeSnapshot: scopeSnapshot ?? this.scopeSnapshot,
+    messageIds: messageIds ?? this.messageIds,
+    sourceVersionHash: sourceVersionHash ?? this.sourceVersionHash,
     status: status ?? this.status,
     candidateOps: candidateOps ?? this.candidateOps,
     modelProfileId: modelProfileId ?? this.modelProfileId,

@@ -3,7 +3,9 @@ import 'dart:convert';
 import '../../../data/datasources/local/app_database.dart';
 import '../../../data/models/assistant.dart';
 import '../../../data/models/chat_request.dart';
+import '../../../data/models/message_part.dart';
 import '../../../data/models/personalization.dart';
+import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/cross_conversation_queries.dart';
 import '../../../data/repositories/row_mappers.dart';
 
@@ -27,11 +29,19 @@ const crossConversationHistoryToolNames = {
   'read_conversation',
 };
 
+const replayHistoryToolNames = {'read_history'};
+
 bool isPersonalizationHistoryTool(String toolName) =>
     memoryHistoryToolNames.contains(toolName) ||
     crossConversationHistoryToolNames.contains(toolName);
 
-/// 核验已落库的记忆或跨会话工具回执在当前实时权限下是否仍允许暴露；允许时返回 null，否则返回隐藏说明。
+bool isReplayHistoryTool(String toolName) =>
+    replayHistoryToolNames.contains(toolName);
+
+bool requiresToolHistoryAuthorization(String toolName) =>
+    isPersonalizationHistoryTool(toolName) || isReplayHistoryTool(toolName);
+
+/// 核验已落库的记忆、跨会话或历史回读工具回执在当前实时权限下是否仍允许暴露；允许时返回 null，否则返回隐藏说明。
 Future<String?> revokedToolHistoryNotice({
   required String toolName,
   required String? resultContent,
@@ -39,8 +49,23 @@ Future<String?> revokedToolHistoryNotice({
   required String conversationId,
   required String? assistantId,
   required String? projectId,
+  Map<String, dynamic>? callArguments,
   AppDatabase? db,
+  Set<String>? visitedSourceIds,
 }) async {
+  if (isReplayHistoryTool(toolName)) {
+    return _revokedReadHistoryNotice(
+      resultContent: resultContent,
+      callArguments: callArguments,
+      policy: policy,
+      conversationId: conversationId,
+      assistantId: assistantId,
+      projectId: projectId,
+      db: db,
+      visitedSourceIds: visitedSourceIds ?? <String>{},
+    );
+  }
+
   if (memoryHistoryToolNames.contains(toolName)) {
     if (!policy.personalizationEnabled ||
         policy.isTemporarySession ||
@@ -61,8 +86,10 @@ Future<String?> revokedToolHistoryNotice({
           _memoryMutationResultExceedsScope(
             resultContent,
             policy.memoryReadScope,
+            assistantId: assistantId,
+            projectId: projectId,
           )) {
-        return '该历史记忆工具结果超出当前读取范围，已被隐藏。';
+        return '该历史记忆工具结果超出当前读取范围或无法验证归属，已被隐藏。';
       }
     }
     return null;
@@ -74,14 +101,18 @@ Future<String?> revokedToolHistoryNotice({
         !policy.crossConversationSearchEnabled) {
       return '该历史跨会话工具结果因当前会话已停用跨会话历史访问权限而被隐藏。';
     }
-    if (db != null && resultContent != null && resultContent.isNotEmpty) {
-      final targetIds = _extractReferencedConversationIds(
+    if (resultContent != null && resultContent.isNotEmpty) {
+      final extracted = _extractReferencedConversationIds(
         toolName,
         resultContent,
+        callArguments: callArguments,
       );
-      if (targetIds.isNotEmpty) {
+      if (extracted.unverifiablePayload) {
+        return '该历史跨会话工具结果无法验证目标会话授权，已被隐藏。';
+      }
+      if (db != null && extracted.conversationIds.isNotEmpty) {
         final assistantCache = <String, Assistant>{};
-        for (final targetId in targetIds) {
+        for (final targetId in extracted.conversationIds) {
           final row = await (db.select(
             db.conversations,
           )..where((t) => t.id.equals(targetId))).getSingleOrNull();
@@ -112,7 +143,143 @@ Future<String?> revokedToolHistoryNotice({
   return null;
 }
 
-/// 在请求投影阶段过滤已撤销授权的记忆与跨会话工具回执，严格保持 `tool_call` 与 `tool_result` 配对。
+Future<String?> _revokedReadHistoryNotice({
+  required String? resultContent,
+  required Map<String, dynamic>? callArguments,
+  required EffectiveContextPolicy policy,
+  required String conversationId,
+  required String? assistantId,
+  required String? projectId,
+  required AppDatabase? db,
+  required Set<String> visitedSourceIds,
+}) async {
+  if (resultContent == null || resultContent.isEmpty) return null;
+  final decoded = _tryDecodeJsonMap(resultContent);
+  if (decoded == null || decoded['historicalData'] != true) {
+    return null;
+  }
+
+  final rawSourceFromResult = decoded['sourceId'];
+  final rawSourceFromArgs = callArguments?['sourceId'];
+  final sourceId =
+      rawSourceFromResult is String && rawSourceFromResult.trim().isNotEmpty
+      ? rawSourceFromResult.trim()
+      : (rawSourceFromArgs is String && rawSourceFromArgs.trim().isNotEmpty
+            ? rawSourceFromArgs.trim()
+            : null);
+
+  final inner = decoded['content'] is String
+      ? _tryDecodeJsonMap(decoded['content'] as String)
+      : null;
+
+  if (sourceId != null) {
+    if (!visitedSourceIds.add(sourceId)) {
+      return '该历史回读结果存在循环引用，已被隐藏。';
+    }
+    if (db != null) {
+      final toolRow = await (db.select(
+        db.toolCalls,
+      )..where((t) => t.id.equals(sourceId))).getSingleOrNull();
+      if (toolRow != null) {
+        final record = toolCallFromRow(toolRow);
+        if (record.source?.kind != ToolSourceKind.mcp &&
+            requiresToolHistoryAuthorization(record.toolName)) {
+          return revokedToolHistoryNotice(
+            toolName: record.toolName,
+            resultContent: record.result,
+            callArguments: record.arguments,
+            policy: policy,
+            conversationId: conversationId,
+            assistantId: assistantId,
+            projectId: projectId,
+            db: db,
+            visitedSourceIds: visitedSourceIds,
+          );
+        }
+        return null;
+      }
+
+      final msgRow = await (db.select(
+        db.messages,
+      )..where((t) => t.id.equals(sourceId))).getSingleOrNull();
+      if (msgRow != null) {
+        final message = messageFromRow(msgRow);
+        final toolResultIds = {
+          for (final p in message.parts.whereType<ToolResultPart>())
+            p.toolCallId,
+        };
+        if (toolResultIds.isNotEmpty) {
+          final rows = await (db.select(
+            db.toolCalls,
+          )..where((t) => t.id.isIn(toolResultIds))).get();
+          for (final row in rows) {
+            final record = toolCallFromRow(row);
+            if (record.source?.kind == ToolSourceKind.mcp ||
+                !requiresToolHistoryAuthorization(record.toolName)) {
+              continue;
+            }
+            final notice = await revokedToolHistoryNotice(
+              toolName: record.toolName,
+              resultContent: record.result ?? message.text,
+              callArguments: record.arguments,
+              policy: policy,
+              conversationId: conversationId,
+              assistantId: assistantId,
+              projectId: projectId,
+              db: db,
+              visitedSourceIds: visitedSourceIds,
+            );
+            if (notice != null) return notice;
+          }
+        }
+        return null;
+      }
+
+      if (inner != null && inner['type'] == 'generated_ui') {
+        return null;
+      }
+      if (inner == null) {
+        return '该历史回读结果关联的原始来源已不存在或无法验证权限，已被隐藏。';
+      }
+    }
+  }
+
+  if (inner != null) {
+    if (inner['type'] == 'generated_ui') return null;
+    if (inner['tool'] is String) {
+      final innerTool = inner['tool'] as String;
+      if (requiresToolHistoryAuthorization(innerTool)) {
+        return revokedToolHistoryNotice(
+          toolName: innerTool,
+          resultContent: inner['result'] as String?,
+          callArguments: inner['arguments'] is Map
+              ? Map<String, dynamic>.from(inner['arguments'] as Map)
+              : null,
+          policy: policy,
+          conversationId: conversationId,
+          assistantId: assistantId,
+          projectId: projectId,
+          db: db,
+          visitedSourceIds: visitedSourceIds,
+        );
+      }
+      return null;
+    }
+    if (inner['role'] == 'tool') {
+      if (!policy.personalizationEnabled ||
+          policy.isTemporarySession ||
+          !policy.canReadMemory ||
+          !policy.crossConversationSearchEnabled) {
+        return '该历史回读结果关联的工具消息无法验证当前授权，已被隐藏。';
+      }
+    }
+    return null;
+  }
+
+  return '该历史回读结果无法验证原始来源权限，已被隐藏。';
+}
+
+/// 在请求投影阶段过滤已撤销授权的记忆、跨会话与历史回读工具回执，严格保持 `tool_call` 与 `tool_result` 配对。
 Future<List<ResolvedMessage>> filterRevokedToolHistory(
   List<ResolvedMessage> messages, {
   required EffectiveContextPolicy policy,
@@ -123,18 +290,22 @@ Future<List<ResolvedMessage>> filterRevokedToolHistory(
 }) async {
   final toolByRecordId = <String, String>{};
   final toolByCallId = <String, String>{};
+  final argsByRecordId = <String, Map<String, dynamic>>{};
+  final argsByCallId = <String, Map<String, dynamic>>{};
   var hasRelevantCall = false;
 
   for (final message in messages) {
     for (final part in message.parts) {
       if (part is ResolvedToolCall &&
           !part.isMcp &&
-          isPersonalizationHistoryTool(part.toolName)) {
+          requiresToolHistoryAuthorization(part.toolName)) {
         hasRelevantCall = true;
         if (part.recordId != null) {
           toolByRecordId[part.recordId!] = part.toolName;
+          argsByRecordId[part.recordId!] = part.arguments;
         }
         toolByCallId[part.callId] = part.toolName;
+        argsByCallId[part.callId] = part.arguments;
       }
     }
   }
@@ -151,9 +322,13 @@ Future<List<ResolvedMessage>> filterRevokedToolHistory(
             (part.recordId != null ? toolByRecordId[part.recordId!] : null) ??
             toolByCallId[part.callId];
         if (toolName != null) {
+          final callArgs =
+              (part.recordId != null ? argsByRecordId[part.recordId!] : null) ??
+              argsByCallId[part.callId];
           final notice = await revokedToolHistoryNotice(
             toolName: toolName,
             resultContent: part.content,
+            callArguments: callArgs,
             policy: policy,
             conversationId: conversationId,
             assistantId: assistantId,
@@ -204,95 +379,197 @@ bool _readMemoryResultExceedsScope(
 }) {
   // 1. 解析文本格式：`[记忆 <id> v<rev>；范围 <scopeLabel>...]`
   final headerPattern = RegExp(r'\[记忆 [^\]]+；范围 ([^；\]]+)');
-  for (final match in headerPattern.allMatches(raw)) {
+  final matches = headerPattern.allMatches(raw).toList();
+  for (final match in matches) {
     final label = match.group(1)?.trim() ?? '';
     if (label == '全局') {
       if (!allowed.allowsGlobal) return true;
     } else if (label.startsWith('项目:')) {
       final owner = label.substring('项目:'.length).trim();
       if (!allowed.allowsProject ||
+          owner.isEmpty ||
           projectId == null ||
-          (owner.isNotEmpty && owner != projectId)) {
+          owner != projectId) {
         return true;
       }
     } else if (label.isNotEmpty) {
       if (!allowed.allowsAssistant ||
-          (label != '助手' && (assistantId == null || label != assistantId))) {
+          label == '助手' ||
+          assistantId == null ||
+          label != assistantId) {
         return true;
       }
+    } else {
+      return true;
     }
   }
+  if (matches.isNotEmpty) return false;
   // 2. 兼容 JSON 列表格式
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is Map<String, dynamic>) {
-      final items = decoded['memories'] ?? decoded['items'];
-      if (items is List) {
-        for (final item in items) {
-          if (item is! Map) continue;
-          final scope = (item['scopeType'] ?? item['scope']) as String?;
-          if (!_scopeNameAllowed(scope, allowed)) return true;
+  final decoded = _tryDecodeJsonMap(raw);
+  if (decoded != null) {
+    final items = decoded['memories'] ?? decoded['items'];
+    if (items is List) {
+      for (final item in items) {
+        if (item is! Map) return true;
+        final scope = (item['scopeType'] ?? item['scope']) as String?;
+        final ownerId = (item['ownerId'] ?? item['assistantId']) as String?;
+        if (!_scopeAndOwnerAllowed(
+          scope,
+          ownerId,
+          allowed,
+          assistantId: assistantId,
+          projectId: projectId,
+        )) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+  // 含记忆条目头部但无法解析范围时默认保守隐藏。
+  if (raw.contains('[记忆 ') || raw.startsWith('匹配的记忆')) {
+    return true;
+  }
+  return false;
+}
+
+bool _memoryMutationResultExceedsScope(
+  String raw,
+  MemoryAccessScope allowed, {
+  required String? assistantId,
+  required String? projectId,
+}) {
+  final decoded = _tryDecodeJsonMap(raw);
+  if (decoded == null) return false;
+
+  final scope = (decoded['scope'] ?? decoded['scopeType']) as String?;
+  final ownerId = (decoded['ownerId'] ?? decoded['assistantId']) as String?;
+
+  final conflicts = decoded['conflicts'];
+  if (conflicts is List) {
+    for (final item in conflicts) {
+      if (item is! Map) continue;
+      final hasConflictContent =
+          item['content'] is String &&
+          (item['content'] as String).trim().isNotEmpty;
+      final itemScope =
+          (item['scope'] ?? item['scopeType'] ?? scope) as String?;
+      final itemOwner =
+          (item['ownerId'] ?? item['assistantId'] ?? ownerId) as String?;
+      if (hasConflictContent || itemScope != null) {
+        if (!_scopeAndOwnerAllowed(
+          itemScope,
+          itemOwner,
+          allowed,
+          assistantId: assistantId,
+          projectId: projectId,
+        )) {
+          return true;
         }
       }
     }
-  } on FormatException {
-    // 非 JSON 回执按上方文本格式判断即可。
+  }
+
+  final hasTopContent =
+      decoded['content'] is String &&
+      (decoded['content'] as String).trim().isNotEmpty;
+  if (hasTopContent || scope != null) {
+    if (!_scopeAndOwnerAllowed(
+      scope,
+      ownerId,
+      allowed,
+      assistantId: assistantId,
+      projectId: projectId,
+    )) {
+      return true;
+    }
   }
   return false;
 }
 
-bool _memoryMutationResultExceedsScope(String raw, MemoryAccessScope allowed) {
+bool _scopeAndOwnerAllowed(
+  String? scope,
+  String? ownerId,
+  MemoryAccessScope allowed, {
+  required String? assistantId,
+  required String? projectId,
+}) => switch (scope) {
+  'global' => allowed.allowsGlobal && (ownerId == null || ownerId.isEmpty),
+  'assistant' =>
+    allowed.allowsAssistant &&
+        assistantId != null &&
+        ownerId != null &&
+        ownerId == assistantId,
+  'project' =>
+    allowed.allowsProject &&
+        projectId != null &&
+        ownerId != null &&
+        ownerId == projectId,
+  _ => false,
+};
+
+Map<String, dynamic>? _tryDecodeJsonMap(String raw) {
   try {
     final decoded = jsonDecode(raw);
-    if (decoded is Map<String, dynamic>) {
-      final scope = (decoded['scope'] ?? decoded['scopeType']) as String?;
-      if (scope != null && !_scopeNameAllowed(scope, allowed)) return true;
-    }
+    return decoded is Map<String, dynamic> ? decoded : null;
   } on FormatException {
-    return false;
+    return null;
   }
-  return false;
 }
 
-bool _scopeNameAllowed(String? scope, MemoryAccessScope allowed) =>
-    switch (scope) {
-      'global' => allowed.allowsGlobal,
-      'project' => allowed.allowsProject,
-      'assistant' => allowed.allowsAssistant,
-      _ => true,
-    };
-
-Set<String> _extractReferencedConversationIds(String toolName, String raw) {
+({Set<String> conversationIds, bool unverifiablePayload})
+_extractReferencedConversationIds(
+  String toolName,
+  String raw, {
+  Map<String, dynamic>? callArguments,
+}) {
   final ids = <String>{};
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, dynamic>) return ids;
-    if (toolName == 'read_conversation') {
-      final direct = decoded['conversationId'];
-      if (direct is String && direct.trim().isNotEmpty) {
-        ids.add(direct.trim());
-      } else if (decoded['content'] is String) {
-        final inner = jsonDecode(decoded['content'] as String);
-        if (inner is Map<String, dynamic> &&
-            inner['conversationId'] is String &&
-            (inner['conversationId'] as String).trim().isNotEmpty) {
-          ids.add((inner['conversationId'] as String).trim());
-        }
+  final argConvId = callArguments?['conversationId'];
+  if (toolName == 'read_conversation' &&
+      argConvId is String &&
+      argConvId.trim().isNotEmpty) {
+    ids.add(argConvId.trim());
+  }
+  final decoded = _tryDecodeJsonMap(raw);
+  if (decoded == null) {
+    return (conversationIds: ids, unverifiablePayload: false);
+  }
+  if (toolName == 'read_conversation') {
+    final direct = decoded['conversationId'];
+    if (direct is String && direct.trim().isNotEmpty) {
+      ids.add(direct.trim());
+    } else if (decoded['content'] is String) {
+      final inner = _tryDecodeJsonMap(decoded['content'] as String);
+      if (inner != null &&
+          inner['conversationId'] is String &&
+          (inner['conversationId'] as String).trim().isNotEmpty) {
+        ids.add((inner['conversationId'] as String).trim());
       }
-    } else if (toolName == 'search_history') {
-      final hits = decoded['hits'];
-      if (hits is List) {
-        for (final hit in hits) {
-          if (hit is Map &&
-              hit['conversationId'] is String &&
-              (hit['conversationId'] as String).trim().isNotEmpty) {
-            ids.add((hit['conversationId'] as String).trim());
-          }
+    }
+    final hasHistoricalData =
+        decoded['historicalData'] == true ||
+        decoded['messages'] is List ||
+        decoded['content'] is String;
+    return (
+      conversationIds: ids,
+      unverifiablePayload: hasHistoricalData && ids.isEmpty,
+    );
+  }
+  if (toolName == 'search_history') {
+    final hits = decoded['hits'];
+    if (hits is List) {
+      for (final hit in hits) {
+        if (hit is! Map) {
+          return (conversationIds: ids, unverifiablePayload: true);
+        }
+        final convId = hit['conversationId'];
+        if (convId is String && convId.trim().isNotEmpty) {
+          ids.add(convId.trim());
+        } else {
+          return (conversationIds: ids, unverifiablePayload: true);
         }
       }
     }
-  } on FormatException {
-    return ids;
   }
-  return ids;
+  return (conversationIds: ids, unverifiablePayload: false);
 }

@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/error/failure.dart';
+import '../../core/utils/id.dart';
 import '../datasources/local/app_database.dart';
 import '../models/memory_consolidation.dart';
 import '../models/token_usage.dart';
@@ -153,6 +154,11 @@ class MemoryConsolidationRepository {
       if (activeForConversation != null) return null;
 
       final now = startedAt ?? DateTime.now();
+      final claimToken = generateId();
+      final nextScope = <String, dynamic>{
+        ..._jobFromRow(candidate).scopeSnapshot,
+        MemoryConsolidationJob.claimTokenKey: claimToken,
+      };
       final updated =
           await (db.update(db.memoryConsolidationJobs)..where(
                 (t) =>
@@ -162,6 +168,7 @@ class MemoryConsolidationRepository {
               .write(
                 MemoryConsolidationJobsCompanion(
                   status: Value(ConsolidationJobStatus.running.name),
+                  scopeSnapshotJson: Value(jsonEncode(nextScope)),
                   startedAt: Value(now),
                   errorMessage: const Value(null),
                   finishedAt: const Value(null),
@@ -174,6 +181,46 @@ class MemoryConsolidationRepository {
       return row == null ? null : _jobFromRow(row);
     }),
   );
+
+  /// 校验任务在当前事务或数据库中仍归指定 [claimToken] 所有且处于 `running` 状态。
+  Future<bool> isRunningJobOwned(String id, {required String claimToken}) =>
+      _guard(() async {
+        final row = await (db.select(
+          db.memoryConsolidationJobs,
+        )..where((t) => t.id.equals(id))).getSingleOrNull();
+        if (row == null || row.status != ConsolidationJobStatus.running.name) {
+          return false;
+        }
+        return _jobFromRow(row).claimToken == claimToken;
+      });
+
+  /// 仅当任务仍处于 `running` 且归当前 [claimToken] 所有时原子更新，防止已取消或被重新领取的旧执行回写状态。
+  Future<bool> updateRunningJobIfOwned(
+    MemoryConsolidationJob job, {
+    required String claimToken,
+  }) => _guard(() async {
+    final row = await (db.select(
+      db.memoryConsolidationJobs,
+    )..where((t) => t.id.equals(job.id))).getSingleOrNull();
+    if (row == null || row.status != ConsolidationJobStatus.running.name) {
+      return false;
+    }
+    if (_jobFromRow(row).claimToken != claimToken) {
+      return false;
+    }
+    final nextScope = <String, dynamic>{
+      ...job.scopeSnapshot,
+      MemoryConsolidationJob.claimTokenKey: claimToken,
+    };
+    final updated =
+        await (db.update(db.memoryConsolidationJobs)..where(
+              (t) =>
+                  t.id.equals(job.id) &
+                  t.status.equals(ConsolidationJobStatus.running.name),
+            ))
+            .write(_jobCompanion(job.copyWith(scopeSnapshot: nextScope)));
+    return updated > 0;
+  });
 
   /// 在数据库事务中读取最新任务并更新单条候选的审批结果，避免覆盖同任务其他候选的最新决定。
   Future<bool> recordCandidateOpDecision({
@@ -370,8 +417,9 @@ class MemoryConsolidationRepository {
 
         for (final row in rows) {
           final job = _jobFromRow(row);
-          if (lastRunAt == null || job.createdAt.isAfter(lastRunAt)) {
-            lastRunAt = job.createdAt;
+          final lastActivity = job.finishedAt ?? job.startedAt ?? job.createdAt;
+          if (lastRunAt == null || lastActivity.isAfter(lastRunAt)) {
+            lastRunAt = lastActivity;
           }
           if (job.status == ConsolidationJobStatus.completed) completed++;
           if (job.status == ConsolidationJobStatus.failed) failed++;
@@ -385,7 +433,9 @@ class MemoryConsolidationRepository {
           }
           final cost = job.estimatedCostUsd ?? 0.0;
           totalCost += cost;
-          if (!job.createdAt.isBefore(startOfDay)) {
+          // 按实际请求执行开始时间（回退至完成/入队时间）归集每日用量，避免跨天排队启动的请求漏计。
+          final usageAt = job.startedAt ?? job.finishedAt ?? job.createdAt;
+          if (!usageAt.isBefore(startOfDay)) {
             todayCost += cost;
             todayPrompt += job.usage?.promptTokens ?? 0;
             todayOutput += job.usage?.outputTokens ?? 0;

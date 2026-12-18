@@ -141,7 +141,7 @@ class _PendingConsolidationSheetState
       ref.invalidate(memoryConsolidationStatsProvider);
       if (!mounted) return;
       final feedback = approve
-          ? (committed ? '已写入长期记忆' : '未写入长期记忆：目标版本已变化、已删除或命中遗忘抑制，请检查目标或重新整理')
+          ? (committed ? '已写入长期记忆' : '未写入长期记忆：来源分支或目标已变化、已删除或命中遗忘抑制，请检查后重新整理')
           : (suppress ? '已忽略并加入遗忘抑制' : '已忽略该候选');
       ScaffoldMessenger.of(context)
           .showSnackBar(buildAppSnackBar(content: Text(feedback)));

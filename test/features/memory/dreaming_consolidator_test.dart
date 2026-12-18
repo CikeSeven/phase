@@ -1364,4 +1364,216 @@ void main() {
     final awaitingAll = await consolidation.watchAwaitingApprovalJobs().first;
     expect(awaitingAll.any((j) => j.id == oldPending.id), isTrue);
   });
+
+  test(
+    '已取消后重开自动整理不复活迟到提交，审批前复核来源分支，approvalRequired 遵循 allow 且按执行日计费',
+    () async {
+      // 1. 请求进行中被取消（关闭自动整理），随后重新开启自动整理：迟到响应不得写库、不得推进检查点、不得覆盖 cancelled。
+      await personalization.save(
+        const GlobalPersonalizationSettings(
+          memoryWriteApproval: ToolPolicy.allow,
+          dreaming: DreamingConfig(
+            enabled: true,
+            messageThreshold: 2,
+            writePolicy: DreamingWritePolicy.autoWrite,
+          ),
+        ),
+      );
+      final cancelConv = await seedConversation(
+        isTemporary: false,
+        messageCount: 3,
+      );
+      final cancelMsgIds = [
+        for (final m in (await conversations.getThread(
+          cancelConv.convId,
+        ))!.branch)
+          m.id,
+      ];
+      final started = Completer<void>();
+      final release = Completer<void>();
+      final slowProvider = _ScriptedProvider((_) async {
+        started.complete();
+        await release.future;
+        return jsonEncode({
+          'operations': [
+            {
+              'kind': 'create',
+              'scopeType': 'global',
+              'content': '已取消任务的迟到记忆不应落库',
+              'sourceMessageIds': cancelMsgIds,
+            },
+          ],
+        });
+      });
+      final cancelConsolidator = makeConsolidator(slowProvider);
+      final cancelJob = (await cancelConsolidator.enqueueConversationIfEligible(
+        cancelConv.convId,
+        ignoreThreshold: true,
+      ))!;
+      final runFuture = cancelConsolidator.runJob(cancelJob.id);
+      await started.future;
+
+      // 模拟关闭自动整理触发取消，再迅速重新开启自动整理。
+      await personalization.save(
+        const GlobalPersonalizationSettings(
+          memoryWriteApproval: ToolPolicy.allow,
+          dreaming: DreamingConfig(
+            enabled: false,
+            messageThreshold: 2,
+            writePolicy: DreamingWritePolicy.autoWrite,
+          ),
+        ),
+      );
+      await consolidation.cancelPendingJobs(reason: '已关闭自动整理');
+      await personalization.save(
+        const GlobalPersonalizationSettings(
+          memoryWriteApproval: ToolPolicy.allow,
+          dreaming: DreamingConfig(
+            enabled: true,
+            messageThreshold: 2,
+            writePolicy: DreamingWritePolicy.autoWrite,
+          ),
+        ),
+      );
+      release.complete();
+      final settledCancelled = await runFuture;
+      expect(settledCancelled?.status, ConsolidationJobStatus.cancelled);
+      expect(
+        (await consolidation.getJob(cancelJob.id))?.status,
+        ConsolidationJobStatus.cancelled,
+      );
+      expect(await consolidation.getCheckpoint(cancelConv.convId), isNull);
+      expect(
+        (await memories.listAll()).where(
+          (m) => m.content.contains('已取消任务的迟到记忆'),
+        ),
+        isEmpty,
+      );
+
+      // 2. approvalRequired + allow：普通新建自动提交，修改用户已确认条目仍进入待审批。
+      await personalization.save(
+        const GlobalPersonalizationSettings(
+          memoryWriteApproval: ToolPolicy.allow,
+          dreaming: DreamingConfig(
+            enabled: true,
+            messageThreshold: 2,
+            writePolicy: DreamingWritePolicy.approvalRequired,
+          ),
+        ),
+      );
+      final confirmedEntry = await memories.add(
+        content: '用户确认的核心习惯：提交前跑完整检查',
+        sourceType: MemorySourceType.userEdited,
+        confirmedAt: DateTime.now(),
+      );
+      final policyConv = await seedConversation(
+        isTemporary: false,
+        messageCount: 3,
+      );
+      final policyMsgIds = [
+        for (final m in (await conversations.getThread(
+          policyConv.convId,
+        ))!.branch)
+          m.id,
+      ];
+      final policyProvider = _ScriptedProvider(
+        (_) async => jsonEncode({
+          'operations': [
+            {
+              'kind': 'create',
+              'scopeType': 'global',
+              'content': 'approvalRequired 在 allow 策略下自动提交的新记忆',
+              'sourceMessageIds': [policyMsgIds.first],
+            },
+            {
+              'kind': 'replace',
+              'scopeType': 'global',
+              'targetId': confirmedEntry.id,
+              'expectedRevision': confirmedEntry.revision,
+              'content': '尝试修改用户已确认记忆',
+              'sourceMessageIds': [policyMsgIds.last],
+            },
+          ],
+        }),
+      );
+      final policyConsolidator = makeConsolidator(policyProvider);
+      final policyJob = (await policyConsolidator.enqueueConversationIfEligible(
+        policyConv.convId,
+        ignoreThreshold: true,
+      ))!;
+      final policyResult = (await policyConsolidator.runJob(policyJob.id))!;
+      expect(policyResult.status, ConsolidationJobStatus.awaitingApproval);
+      expect(
+        (await memories.listAll()).any(
+          (m) => m.content == 'approvalRequired 在 allow 策略下自动提交的新记忆',
+        ),
+        isTrue,
+      );
+      expect(policyResult.pendingOps, hasLength(1));
+      expect(policyResult.pendingOps.single.targetId, confirmedEntry.id);
+
+      // 3. 候选生成后用户切换到兄弟分支，approveCandidateOp 必须拒绝已失效候选并标记为未通过。
+      await conversations.setCurrentMessage(
+        policyConv.convId,
+        policyMsgIds.first,
+      );
+      final altLeaf = await appendText(
+        policyConv.convId,
+        '改写后的新分支回复',
+        role: ChatRole.assistant,
+        parentId: policyMsgIds.first,
+      );
+      await conversations.setCurrentMessage(policyConv.convId, altLeaf);
+
+      final pendingOpId = policyResult.pendingOps.single.id;
+      final approvedStale = await policyConsolidator.approveCandidateOp(
+        policyJob.id,
+        pendingOpId,
+      );
+      expect(approvedStale, isFalse);
+      expect(
+        (await memories.getById(confirmedEntry.id))?.content,
+        '用户确认的核心习惯：提交前跑完整检查',
+      );
+      final refreshedPolicyJob = (await consolidation.getJob(policyJob.id))!;
+      expect(refreshedPolicyJob.pendingOps, isEmpty);
+
+      // 4. 昨晚入队、今天执行的任务必须计入今日用量；昨天执行、今天审批完成的任务仍归属昨天。
+      final today = DateTime(2026, 12, 18, 10, 0);
+      final yesterday = DateTime(2026, 12, 17, 23, 30);
+      await consolidation.enqueueIfAbsent(
+        MemoryConsolidationJob(
+          id: 'queued-yesterday-ran-today',
+          idempotencyKey: 'qy-rt',
+          conversationId: policyConv.convId,
+          sourceVersionHash: 'vh-qy-rt',
+          status: ConsolidationJobStatus.completed,
+          usage: const TokenUsage(promptTokens: 1200, outputTokens: 300),
+          estimatedCostUsd: 0.12,
+          createdAt: yesterday,
+          startedAt: today.subtract(const Duration(minutes: 30)),
+          finishedAt: today.subtract(const Duration(minutes: 29)),
+        ),
+      );
+      await consolidation.enqueueIfAbsent(
+        MemoryConsolidationJob(
+          id: 'ran-yesterday-approved-today',
+          idempotencyKey: 'ry-at',
+          conversationId: policyConv.convId,
+          sourceVersionHash: 'vh-ry-at',
+          status: ConsolidationJobStatus.completed,
+          usage: const TokenUsage(promptTokens: 5000, outputTokens: 1000),
+          estimatedCostUsd: 0.99,
+          createdAt: yesterday.subtract(const Duration(hours: 2)),
+          startedAt: yesterday,
+          finishedAt: today.subtract(const Duration(minutes: 5)),
+        ),
+      );
+      final stats = await consolidation.loadStats(now: today);
+      expect(stats.todayPromptTokens, greaterThanOrEqualTo(1200));
+      expect(stats.todayPromptTokens, lessThan(5000));
+      expect(stats.todayEstimatedCostUsd, greaterThanOrEqualTo(0.12));
+      expect(stats.todayEstimatedCostUsd, lessThan(0.99));
+    },
+  );
 }

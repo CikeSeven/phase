@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 
 import '../datasources/local/app_database.dart';
@@ -12,6 +13,8 @@ import '../models/conversation.dart';
 import '../models/memory_entry.dart';
 import '../models/message_part.dart';
 import '../models/personalization.dart';
+import '../models/tool_call_record.dart';
+import '../models/tool_source.dart';
 import 'agent_context_repository.dart';
 import 'row_mappers.dart';
 
@@ -188,7 +191,7 @@ Future<List<CrossConversationSearchHit>> searchAuthorizedConversations(
     requireCrossConversationSearch: true,
     cutoff: cutoff,
     assistantCache: assistantCache,
-    maxConversations: null,
+    maxAuthorized: null,
   );
   if (authorizedConvs.isEmpty) return const [];
 
@@ -353,6 +356,8 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
     requireCrossConversationSearch: false,
     cutoff: cutoff,
     assistantCache: assistantCache,
+    maxAuthorized: 24,
+    requireNonEmptyBranch: true,
   );
   if (authorizedConvs.isEmpty) return const [];
 
@@ -364,11 +369,21 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
   for (final conv in authorizedConvs.take(24)) {
     final branchRows = await _loadActiveBranchRows(db, conv);
     if (branchRows.isEmpty) continue;
-    final branchIds = [for (final r in branchRows) r.id];
 
-    // 仅采信状态完成、已采用且覆盖集合仍完整匹配当前活跃分支的会话摘要。
+    // 仅采信状态完成、已采用、覆盖集合匹配活跃分支、内容指纹一致且所涵盖工具来源仍获实时授权的会话摘要。
     final summaries = await contextRepo.list(conv.id);
-    final activeSummary = _findValidActiveBranchSummary(summaries, branchIds);
+    final activeSummary = await _findValidActiveBranchSummary(
+      db,
+      summaries: summaries,
+      branchRows: branchRows,
+      currentConversationId: currentConversationId,
+      currentAssistantId: currentAssistantId,
+      currentProjectId: currentProjectId,
+      accessScope: accessScope,
+      lookbackDays: lookbackDays > 0 ? lookbackDays : null,
+      now: current,
+      assistantCache: assistantCache,
+    );
 
     final visibleRows = [
       for (final r in branchRows)
@@ -432,44 +447,90 @@ Future<List<Conversation>> _loadAuthorizedConversations(
   required bool requireCrossConversationSearch,
   required DateTime? cutoff,
   required Map<String, Assistant> assistantCache,
-  int? maxConversations = 80,
+  int? maxAuthorized = 24,
+  bool requireNonEmptyBranch = false,
 }) async {
-  final query = db.select(db.conversations)
-    ..where((t) {
-      var expr =
-          t.id.equals(currentConversationId).not() &
-          t.isTemporary.equals(false);
-      if (cutoff != null) {
-        expr = expr & t.updatedAt.isBiggerOrEqualValue(cutoff);
-      }
-      if (currentProjectId == null) {
-        expr = expr & t.projectId.isNull();
-      } else {
-        expr =
-            expr &
-            (t.projectId.equals(currentProjectId) | t.projectId.isNull());
-      }
-      return expr;
-    })
-    ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
-  if (maxConversations != null) {
-    query.limit(maxConversations);
+  SimpleSelectStatement<$ConversationsTable, ConversationRow> buildQuery() {
+    return db.select(db.conversations)
+      ..where((t) {
+        var expr =
+            t.id.equals(currentConversationId).not() &
+            t.isTemporary.equals(false);
+        if (requireNonEmptyBranch) {
+          expr = expr & t.currentMessageId.isNotNull();
+        }
+        if (cutoff != null) {
+          expr = expr & t.updatedAt.isBiggerOrEqualValue(cutoff);
+        }
+        if (currentProjectId == null) {
+          expr = expr & t.projectId.isNull();
+        } else {
+          expr =
+              expr &
+              (t.projectId.equals(currentProjectId) | t.projectId.isNull());
+        }
+        // 不允许跨助手访问时，直接下推助手过滤，避免无关助手会话占满扫描批次。
+        if (!accessScope.allowsGlobal) {
+          expr =
+              expr &
+              (currentAssistantId == null
+                  ? t.assistantId.isNull()
+                  : (t.assistantId.isNull() |
+                        t.assistantId.equals(currentAssistantId)));
+        }
+        return expr;
+      })
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.updatedAt),
+        (t) => OrderingTerm.desc(t.id),
+      ]);
   }
-  final rows = await query.get();
+
   final result = <Conversation>[];
-  for (final row in rows) {
-    final conv = conversationFromRow(row);
-    final allowed = await isConversationAuthorizedForRecall(
-      db,
-      target: conv,
-      currentConversationId: currentConversationId,
-      currentAssistantId: currentAssistantId,
-      currentProjectId: currentProjectId,
-      accessScope: accessScope,
-      requireCrossConversationSearch: requireCrossConversationSearch,
-      assistantCache: assistantCache,
-    );
-    if (allowed) result.add(conv);
+  if (maxAuthorized == null) {
+    final rows = await buildQuery().get();
+    for (final row in rows) {
+      final conv = conversationFromRow(row);
+      final allowed = await isConversationAuthorizedForRecall(
+        db,
+        target: conv,
+        currentConversationId: currentConversationId,
+        currentAssistantId: currentAssistantId,
+        currentProjectId: currentProjectId,
+        accessScope: accessScope,
+        requireCrossConversationSearch: requireCrossConversationSearch,
+        assistantCache: assistantCache,
+      );
+      if (allowed) result.add(conv);
+    }
+    return result;
+  }
+
+  // 分批扫描直到收集到足够的授权候选，防止前 80 条未授权会话遮蔽期限内的有效会话。
+  const batchSize = 80;
+  var offset = 0;
+  while (result.length < maxAuthorized) {
+    final rows = await (buildQuery()..limit(batchSize, offset: offset)).get();
+    if (rows.isEmpty) break;
+    for (final row in rows) {
+      final conv = conversationFromRow(row);
+      final allowed = await isConversationAuthorizedForRecall(
+        db,
+        target: conv,
+        currentConversationId: currentConversationId,
+        currentAssistantId: currentAssistantId,
+        currentProjectId: currentProjectId,
+        accessScope: accessScope,
+        requireCrossConversationSearch: requireCrossConversationSearch,
+        assistantCache: assistantCache,
+      );
+      if (allowed) {
+        result.add(conv);
+        if (result.length >= maxAuthorized) break;
+      }
+    }
+    if (rows.length < batchSize) break;
+    offset += rows.length;
   }
   return result;
 }
@@ -498,17 +559,260 @@ Future<List<MessageRow>> _loadActiveBranchRows(
   return reversed.reversed.toList();
 }
 
-/// 复用与 ContextBuilder 一致的摘要有效性校验：状态完成、已采用、v2 且覆盖集合（含父摘要链）严格位于当前分支。
-ContextSummary? _findValidActiveBranchSummary(
-  List<ContextSummary> summaries,
-  List<String> branchIds,
-) {
-  Set<String>? validate(ContextSummary summary, Set<String> visited) {
+const _summaryMemoryToolNames = {
+  'read_memory',
+  'write_memory',
+  'update_memory',
+  'delete_memory',
+};
+
+const _summaryCrossConvToolNames = {'search_history', 'read_conversation'};
+
+/// 复用与 ContextBuilder 一致的摘要有效性校验：状态完成、已采用、v2、覆盖集合严格位于当前分支、
+/// 实时权限投影后的内容 SHA-256 指纹与落库 `summary.fingerprint` 完全匹配，且所含跨会话/记忆来源仍获实时授权。
+Future<ContextSummary?> _findValidActiveBranchSummary(
+  AppDatabase db, {
+  required List<ContextSummary> summaries,
+  required List<MessageRow> branchRows,
+  required String currentConversationId,
+  required String? currentAssistantId,
+  required String? currentProjectId,
+  required MemoryAccessScope accessScope,
+  required int? lookbackDays,
+  required DateTime now,
+  required Map<String, Assistant> assistantCache,
+}) async {
+  final appliedCandidates = [
+    for (final s in summaries)
+      if (s.adoption == SummaryAdoption.applied) s,
+  ];
+  if (appliedCandidates.isEmpty) return null;
+
+  final branchMessages = [for (final r in branchRows) messageFromRow(r)];
+  final branchIds = [for (final m in branchMessages) m.id];
+  final branchById = {for (final m in branchMessages) m.id: m};
+  final toolCallCache = <String, ToolCallRecord?>{};
+
+  Future<ToolCallRecord?> loadToolCall(String id) async {
+    if (toolCallCache.containsKey(id)) return toolCallCache[id];
+    final row = await (db.select(
+      db.toolCalls,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    final record = row == null ? null : toolCallFromRow(row);
+    toolCallCache[id] = record;
+    return record;
+  }
+
+  Future<bool> isToolRecordStillAuthorized(
+    ToolCallRecord record, {
+    String? fallbackText,
+    required Set<String> visitedSources,
+  }) async {
+    if (record.source?.kind == ToolSourceKind.mcp) return true;
+    final name = record.toolName;
+    final content = record.result ?? fallbackText;
+    if (_summaryMemoryToolNames.contains(name)) {
+      if (accessScope == MemoryAccessScope.none) return false;
+      if (content == null || content.isEmpty) return true;
+      if (name == 'read_memory') {
+        return !_summaryReadMemoryExceedsScope(
+          content,
+          accessScope,
+          assistantId: currentAssistantId,
+          projectId: currentProjectId,
+        );
+      }
+      return !_summaryMemoryMutationExceedsScope(
+        content,
+        accessScope,
+        assistantId: currentAssistantId,
+        projectId: currentProjectId,
+      );
+    }
+    if (_summaryCrossConvToolNames.contains(name)) {
+      final extracted = _extractSummaryReferencedConversations(
+        name,
+        content ?? '',
+        record.arguments,
+      );
+      if (extracted.unverifiable) return false;
+      for (final targetId in extracted.ids) {
+        final row = await (db.select(
+          db.conversations,
+        )..where((t) => t.id.equals(targetId))).getSingleOrNull();
+        if (row == null) return false;
+        final conv = conversationFromRow(row);
+        if (targetId == currentConversationId) {
+          if (conv.isTemporary) return false;
+          continue;
+        }
+        final allowed = await isConversationAuthorizedForRecall(
+          db,
+          target: conv,
+          currentConversationId: currentConversationId,
+          currentAssistantId: currentAssistantId,
+          currentProjectId: currentProjectId,
+          accessScope: accessScope,
+          requireCrossConversationSearch: false,
+          lookbackDays: lookbackDays,
+          now: now,
+          assistantCache: assistantCache,
+        );
+        if (!allowed) return false;
+      }
+      return true;
+    }
+    if (name == 'read_history') {
+      final decoded = _tryDecodeSummaryMap(content);
+      if (decoded == null || decoded['historicalData'] != true) return true;
+      final sourceId =
+          decoded['sourceId'] is String &&
+              (decoded['sourceId'] as String).trim().isNotEmpty
+          ? (decoded['sourceId'] as String).trim()
+          : (record.arguments['sourceId'] is String &&
+                    (record.arguments['sourceId'] as String).trim().isNotEmpty
+                ? (record.arguments['sourceId'] as String).trim()
+                : null);
+      if (sourceId == null || !visitedSources.add(sourceId)) return false;
+      final underlyingTool = await loadToolCall(sourceId);
+      if (underlyingTool != null) {
+        return isToolRecordStillAuthorized(
+          underlyingTool,
+          visitedSources: visitedSources,
+        );
+      }
+      final msgRow = await (db.select(
+        db.messages,
+      )..where((t) => t.id.equals(sourceId))).getSingleOrNull();
+      if (msgRow != null) {
+        final msg = messageFromRow(msgRow);
+        for (final part in msg.parts.whereType<ToolResultPart>()) {
+          final tr = await loadToolCall(part.toolCallId);
+          if (tr == null) return false;
+          if (!await isToolRecordStillAuthorized(
+            tr,
+            fallbackText: msg.text,
+            visitedSources: visitedSources,
+          )) {
+            return false;
+          }
+        }
+        return true;
+      }
+      final inner = decoded['content'] is String
+          ? _tryDecodeSummaryMap(decoded['content'] as String)
+          : null;
+      return inner != null && inner['type'] == 'generated_ui';
+    }
+    return true;
+  }
+
+  Future<String?> computeVerifiedFingerprint(List<String> orderedIds) async {
+    final evidence = <Map<String, dynamic>>[];
+    for (final id in orderedIds) {
+      final msg = branchById[id];
+      if (msg == null) return null;
+      final interrupted =
+          msg.role == ChatRole.assistant &&
+          (msg.status == MessageStatus.failed ||
+              msg.status == MessageStatus.cancelled);
+      final parts = <Map<String, dynamic>>[];
+      final runtimeSections = <String>{};
+      for (final part in msg.parts) {
+        switch (part) {
+          case TextPart(:final text):
+            if (msg.role != ChatRole.tool && text.isNotEmpty) {
+              parts.add({'text': text});
+            }
+          case RuntimeContextPart(:final section, :final text):
+            if (msg.role == ChatRole.system) {
+              runtimeSections.add(section);
+              parts.add({'text': text});
+            }
+          case ReasoningPart(:final publicText, :final providerData):
+            if (interrupted) break;
+            if (publicText.isNotEmpty || providerData != null) {
+              parts.add({'reasoning': publicText});
+            }
+          case ToolCallPart(:final toolCallId):
+            final record = await loadToolCall(toolCallId);
+            if (record == null || record.providerCallId == null) return null;
+            if (!await isToolRecordStillAuthorized(
+              record,
+              visitedSources: <String>{},
+            )) {
+              return null;
+            }
+            parts.add({
+              'call': record.providerCallId,
+              'sourceId': record.id,
+              'tool': record.toolName,
+              'arguments': record.arguments,
+            });
+          case ToolResultPart(:final toolCallId):
+            final record = await loadToolCall(toolCallId);
+            if (record == null || record.providerCallId == null) return null;
+            if (!await isToolRecordStillAuthorized(
+              record,
+              fallbackText: msg.text.isNotEmpty ? msg.text : null,
+              visitedSources: <String>{},
+            )) {
+              return null;
+            }
+            final closed = !const {
+              ToolCallStatus.prepared,
+              ToolCallStatus.awaitingConfirmation,
+              ToolCallStatus.executing,
+            }.contains(record.status);
+            if (!closed || record.status != ToolCallStatus.succeeded) {
+              return null;
+            }
+            final rawContent =
+                record.result ??
+                (msg.text.isNotEmpty ? msg.text : '工具执行完成，但没有返回内容。');
+            parts.add({
+              'result': record.providerCallId,
+              'sourceId': record.id,
+              'status': record.status.name,
+              'closed': closed,
+              'content': rawContent,
+              'isError': false,
+              'images': const <String>[],
+              'artifacts': record.artifacts,
+            });
+          case IncompleteToolCallPart():
+          case ProviderPart():
+            break;
+          case ImagePart():
+          case DocumentPart():
+          case GeneratedUiPart():
+          case UiEventPart():
+            // 需要文件系统或 UI 投影器的内容无法在本层复算精确指纹，保守回退至普通消息片段。
+            return null;
+        }
+      }
+      if (parts.isEmpty) continue;
+      evidence.add({
+        'messageId': msg.id,
+        'role': msg.role.name,
+        if (runtimeSections.isNotEmpty)
+          'runtimeContextSections': runtimeSections.toList()..sort(),
+        'parts': parts,
+      });
+    }
+    return sha256.convert(utf8.encode(jsonEncode(evidence))).toString();
+  }
+
+  Future<Set<String>?> validate(
+    ContextSummary summary,
+    Set<String> visited,
+  ) async {
     if (!visited.add(summary.id) ||
         summary.version != 2 ||
         summary.status != SummaryStatus.completed ||
         summary.text.trim().isEmpty ||
-        summary.coveredMessageIds.isEmpty) {
+        summary.coveredMessageIds.isEmpty ||
+        summary.fingerprint.trim().isEmpty) {
       return null;
     }
     final coveredSet = summary.coveredMessageIds.toSet();
@@ -522,6 +826,10 @@ ContextSummary? _findValidActiveBranchSummary(
     for (var i = 0; i < matchedInOrder.length; i++) {
       if (matchedInOrder[i] != summary.coveredMessageIds[i]) return null;
     }
+    final computed = await computeVerifiedFingerprint(matchedInOrder);
+    if (computed == null || computed != summary.fingerprint) {
+      return null;
+    }
     final parentId = summary.parentSummaryId;
     if (parentId != null) {
       ContextSummary? parent;
@@ -532,7 +840,7 @@ ContextSummary? _findValidActiveBranchSummary(
         }
       }
       if (parent == null) return null;
-      final parentIds = validate(parent, visited);
+      final parentIds = await validate(parent, visited);
       if (parentIds == null || parentIds.any(coveredSet.contains)) {
         return null;
       }
@@ -541,13 +849,195 @@ ContextSummary? _findValidActiveBranchSummary(
     return coveredSet;
   }
 
-  for (final summary in summaries) {
-    if (summary.adoption != SummaryAdoption.applied) continue;
-    if (validate(summary, <String>{}) != null) {
+  for (final summary in appliedCandidates) {
+    if (await validate(summary, <String>{}) != null) {
       return summary;
     }
   }
   return null;
+}
+
+Map<String, dynamic>? _tryDecodeSummaryMap(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    return decoded is Map<String, dynamic> ? decoded : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+bool _summaryScopeOwnerAllowed(
+  String? scope,
+  String? ownerId,
+  MemoryAccessScope allowed, {
+  required String? assistantId,
+  required String? projectId,
+}) => switch (scope) {
+  'global' => allowed.allowsGlobal && (ownerId == null || ownerId.isEmpty),
+  'assistant' =>
+    allowed.allowsAssistant &&
+        assistantId != null &&
+        ownerId != null &&
+        ownerId == assistantId,
+  'project' =>
+    allowed.allowsProject &&
+        projectId != null &&
+        ownerId != null &&
+        ownerId == projectId,
+  _ => false,
+};
+
+bool _summaryReadMemoryExceedsScope(
+  String raw,
+  MemoryAccessScope allowed, {
+  required String? assistantId,
+  required String? projectId,
+}) {
+  final headerPattern = RegExp(r'\[记忆 [^\]]+；范围 ([^；\]]+)');
+  final matches = headerPattern.allMatches(raw).toList();
+  for (final match in matches) {
+    final label = match.group(1)?.trim() ?? '';
+    if (label == '全局') {
+      if (!allowed.allowsGlobal) return true;
+    } else if (label.startsWith('项目:')) {
+      final owner = label.substring('项目:'.length).trim();
+      if (!allowed.allowsProject ||
+          owner.isEmpty ||
+          projectId == null ||
+          owner != projectId) {
+        return true;
+      }
+    } else if (label.isNotEmpty) {
+      if (!allowed.allowsAssistant ||
+          label == '助手' ||
+          assistantId == null ||
+          label != assistantId) {
+        return true;
+      }
+    } else {
+      return true;
+    }
+  }
+  if (matches.isNotEmpty) return false;
+  final decoded = _tryDecodeSummaryMap(raw);
+  if (decoded != null) {
+    final items = decoded['memories'] ?? decoded['items'];
+    if (items is List) {
+      for (final item in items) {
+        if (item is! Map) return true;
+        final scope = (item['scopeType'] ?? item['scope']) as String?;
+        final ownerId = (item['ownerId'] ?? item['assistantId']) as String?;
+        if (!_summaryScopeOwnerAllowed(
+          scope,
+          ownerId,
+          allowed,
+          assistantId: assistantId,
+          projectId: projectId,
+        )) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+  return raw.contains('[记忆 ') || raw.startsWith('匹配的记忆');
+}
+
+bool _summaryMemoryMutationExceedsScope(
+  String raw,
+  MemoryAccessScope allowed, {
+  required String? assistantId,
+  required String? projectId,
+}) {
+  final decoded = _tryDecodeSummaryMap(raw);
+  if (decoded == null) return false;
+  final scope = (decoded['scope'] ?? decoded['scopeType']) as String?;
+  final ownerId = (decoded['ownerId'] ?? decoded['assistantId']) as String?;
+  final conflicts = decoded['conflicts'];
+  if (conflicts is List) {
+    for (final item in conflicts) {
+      if (item is! Map) continue;
+      final hasContent =
+          item['content'] is String &&
+          (item['content'] as String).trim().isNotEmpty;
+      final cScope = (item['scope'] ?? item['scopeType'] ?? scope) as String?;
+      final cOwner =
+          (item['ownerId'] ?? item['assistantId'] ?? ownerId) as String?;
+      if ((hasContent || cScope != null) &&
+          !_summaryScopeOwnerAllowed(
+            cScope,
+            cOwner,
+            allowed,
+            assistantId: assistantId,
+            projectId: projectId,
+          )) {
+        return true;
+      }
+    }
+  }
+  final hasTopContent =
+      decoded['content'] is String &&
+      (decoded['content'] as String).trim().isNotEmpty;
+  if ((hasTopContent || scope != null) &&
+      !_summaryScopeOwnerAllowed(
+        scope,
+        ownerId,
+        allowed,
+        assistantId: assistantId,
+        projectId: projectId,
+      )) {
+    return true;
+  }
+  return false;
+}
+
+({Set<String> ids, bool unverifiable}) _extractSummaryReferencedConversations(
+  String toolName,
+  String raw,
+  Map<String, dynamic> arguments,
+) {
+  final ids = <String>{};
+  final argConv = arguments['conversationId'];
+  if (toolName == 'read_conversation' &&
+      argConv is String &&
+      argConv.trim().isNotEmpty) {
+    ids.add(argConv.trim());
+  }
+  final decoded = _tryDecodeSummaryMap(raw);
+  if (decoded == null) return (ids: ids, unverifiable: false);
+  if (toolName == 'read_conversation') {
+    final direct = decoded['conversationId'];
+    if (direct is String && direct.trim().isNotEmpty) {
+      ids.add(direct.trim());
+    } else if (decoded['content'] is String) {
+      final inner = _tryDecodeSummaryMap(decoded['content'] as String);
+      final nested = inner?['conversationId'];
+      if (nested is String && nested.trim().isNotEmpty) {
+        ids.add(nested.trim());
+      }
+    }
+    final hasData =
+        decoded['historicalData'] == true ||
+        decoded['messages'] is List ||
+        decoded['content'] is String;
+    return (ids: ids, unverifiable: hasData && ids.isEmpty);
+  }
+  if (toolName == 'search_history') {
+    final hits = decoded['hits'];
+    if (hits is List) {
+      for (final hit in hits) {
+        if (hit is! Map) return (ids: ids, unverifiable: true);
+        final cid = hit['conversationId'];
+        if (cid is String && cid.trim().isNotEmpty) {
+          ids.add(cid.trim());
+        } else {
+          return (ids: ids, unverifiable: true);
+        }
+      }
+    }
+  }
+  return (ids: ids, unverifiable: false);
 }
 
 Future<ChatMessage?> _latestVisibleMessageOnActiveBranch(

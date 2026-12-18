@@ -239,6 +239,18 @@ class MemoryConsolidator {
       return null;
     }
     var job = claimed;
+    final claimToken = claimed.claimToken ?? '';
+
+    Future<MemoryConsolidationJob?> finishIfOwned(
+      MemoryConsolidationJob next,
+    ) async {
+      final owned = await consolidation.updateRunningJobIfOwned(
+        next,
+        claimToken: claimToken,
+      );
+      if (owned) return next;
+      return consolidation.getJob(job.id);
+    }
 
     final GlobalPersonalizationSettings global;
     final EffectiveContextPolicy policy;
@@ -257,8 +269,7 @@ class MemoryConsolidator {
           errorMessage: liveCheck.cancelReason,
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(cancelled);
-        return cancelled;
+        return await finishIfOwned(cancelled);
       }
 
       global = liveCheck.global!;
@@ -279,8 +290,7 @@ class MemoryConsolidator {
           status: ConsolidationJobStatus.completed,
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(done);
-        return done;
+        return await finishIfOwned(done);
       }
       effectiveVersionHash = _messagesVersionHash(validMessages);
 
@@ -294,8 +304,7 @@ class MemoryConsolidator {
               '已达到今日自动整理费用上限（\$${global.dreaming.dailyCostLimitUsd.toStringAsFixed(2)}）',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(blocked);
-        return blocked;
+        return await finishIfOwned(blocked);
       }
       if (global.dreaming.dailyTokenLimit > 0 &&
           stats.todayTotalTokens >= global.dreaming.dailyTokenLimit) {
@@ -305,8 +314,7 @@ class MemoryConsolidator {
               '已达到今日自动整理 Token 上限（${global.dreaming.dailyTokenLimit}）',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(blocked);
-        return blocked;
+        return await finishIfOwned(blocked);
       }
 
       // 解析整理模型并对本批消息的全部来源服务商执行跨服务商授权校验。
@@ -322,8 +330,7 @@ class MemoryConsolidator {
           errorMessage: resolvedModel.error,
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(failedJob);
-        return failedJob;
+        return await finishIfOwned(failedJob);
       }
 
       targetProfile = resolvedModel.profile!;
@@ -336,7 +343,13 @@ class MemoryConsolidator {
         startedAt: startedAt,
         clearErrorMessage: true,
       );
-      await consolidation.updateJob(job);
+      final stillOwned = await consolidation.updateRunningJobIfOwned(
+        job,
+        claimToken: claimToken,
+      );
+      if (!stillOwned) {
+        return await consolidation.getJob(job.id);
+      }
 
       // 仅向整理模型发送同时获准读取与写入的已有长期记忆，防止只写不读策略泄漏原记忆正文。
       readableWritableScope = MemoryAccessScope.restrict(
@@ -356,7 +369,7 @@ class MemoryConsolidator {
         finishedAt: DateTime.now(),
       );
       try {
-        await consolidation.updateJob(failedJob);
+        return await finishIfOwned(failedJob);
       } catch (_) {}
       return failedJob;
     }
@@ -375,10 +388,11 @@ class MemoryConsolidator {
         creds,
       );
 
-      // 发送前再次复核任务状态、实时会话/跨服务商授权、活跃分支与读取范围，避免凭据解析期间权限撤销仍发包。
+      // 发送前再次复核任务状态、领取标识、实时会话/跨服务商授权、活跃分支与读取范围，避免凭据解析期间权限撤销仍发包。
       final latestRow = await consolidation.getJob(job.id);
       if (latestRow == null ||
-          latestRow.status != ConsolidationJobStatus.running) {
+          latestRow.status != ConsolidationJobStatus.running ||
+          latestRow.claimToken != claimToken) {
         return latestRow;
       }
       final preSendCheck = await _checkLiveAuthorization(job);
@@ -388,8 +402,7 @@ class MemoryConsolidator {
           errorMessage: '发送前授权已收紧：${preSendCheck.cancelReason}',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(cancelled);
-        return cancelled;
+        return await finishIfOwned(cancelled);
       }
       final preSendGlobal = preSendCheck.global!;
       final preSendPolicy = preSendCheck.policy!;
@@ -407,8 +420,7 @@ class MemoryConsolidator {
           status: ConsolidationJobStatus.completed,
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(done);
-        return done;
+        return await finishIfOwned(done);
       }
       if (!_sameMessageBatch(preSendValid, validMessages)) {
         final cancelled = job.copyWith(
@@ -416,12 +428,12 @@ class MemoryConsolidator {
           errorMessage: '发送前对话分支或消息已变化，已取消旧批次并重新排队',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(cancelled);
+        final settled = await finishIfOwned(cancelled);
         await enqueueConversationIfEligible(
           job.conversationId,
           ignoreThreshold: true,
         );
-        return cancelled;
+        return settled;
       }
       final crossProviderError = await _verifyTargetProfileAuthorization(
         global: preSendGlobal,
@@ -436,8 +448,7 @@ class MemoryConsolidator {
           errorMessage: '发送前授权已收紧：$crossProviderError',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(blocked);
-        return blocked;
+        return await finishIfOwned(blocked);
       }
       final liveReadableWritableScope = MemoryAccessScope.restrict(
         preSendPolicy.memoryReadScope,
@@ -546,8 +557,7 @@ class MemoryConsolidator {
           errorMessage: '整理模型输出未正常结束，稍后将重试',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(incompleteJob);
-        return incompleteJob;
+        return await finishIfOwned(incompleteJob);
       }
 
       await requests.settle(
@@ -559,7 +569,15 @@ class MemoryConsolidator {
         responseModelId: responseModel ?? targetModelId,
       );
 
-      // 迟到提交拦截：模型响应返回后再复核一次实时授权（关闭自动整理或切换临时会话立即拒绝提交）。
+      // 迟到提交拦截：先确认持久化任务仍处于 running 且归本次领取标识所有，防止取消后重开导致旧响应复活。
+      final postRow = await consolidation.getJob(job.id);
+      if (postRow == null ||
+          postRow.status != ConsolidationJobStatus.running ||
+          postRow.claimToken != claimToken) {
+        return postRow;
+      }
+
+      // 模型响应返回后再复核一次实时授权（关闭自动整理或切换临时会话立即拒绝提交）。
       final postCheck = await _checkLiveAuthorization(job);
       if (postCheck.cancelReason != null) {
         final rejectedLate = job.copyWith(
@@ -570,8 +588,7 @@ class MemoryConsolidator {
           errorMessage: '迟到提交已拒绝：${postCheck.cancelReason}',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(rejectedLate);
-        return rejectedLate;
+        return await finishIfOwned(rejectedLate);
       }
 
       // 核验本批来源消息仍完整位于当前活跃分支且正文未变化，避免用旧分支内容写入记忆或推进检查点。
@@ -593,22 +610,23 @@ class MemoryConsolidator {
           errorMessage: '整理期间对话分支或消息内容已变化，已取消提交并重新排队',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(staleBranchJob);
+        final settled = await finishIfOwned(staleBranchJob);
         await enqueueConversationIfEligible(
           job.conversationId,
           ignoreThreshold: true,
         );
-        return staleBranchJob;
+        return settled;
       }
 
       final liveGlobal = postCheck.global!;
       final livePolicy = postCheck.policy!;
+      final processedMessageIds = [for (final m in postValidMessages) m.id];
       final responseText = texts.values.join('\n');
       final parsed = parseConsolidationResponse(
         responseText,
         defaultAssistantId: job.assistantId,
         defaultProjectId: job.projectId,
-        fallbackMessageIds: [for (final m in postValidMessages) m.id],
+        fallbackMessageIds: processedMessageIds,
       );
       if (!parsed.valid) {
         final invalidJob = job.copyWith(
@@ -619,92 +637,123 @@ class MemoryConsolidator {
           errorMessage: parsed.error ?? '整理模型返回内容格式无效或被截断，稍后将重试',
           finishedAt: DateTime.now(),
         );
-        await consolidation.updateJob(invalidJob);
-        return invalidJob;
+        return await finishIfOwned(invalidJob);
       }
 
       final validatedOps = await _validateCandidateOps(
         parsed.ops,
         job: job,
         policy: livePolicy,
-        validMessageIds: {for (final m in postValidMessages) m.id},
+        validMessageIds: processedMessageIds.toSet(),
       );
-
-      if (validatedOps.isEmpty) {
-        final completed = job.copyWith(
-          status: ConsolidationJobStatus.completed,
-          candidateOps: const [],
-          usage: usage,
-          latencyMs: latencyMs,
-          estimatedCostUsd: estimatedCost,
-          finishedAt: DateTime.now(),
-        );
-        await consolidation.updateJob(completed);
-        await _advanceCheckpoint(
-          conversationId: job.conversationId,
-          messages: postValidMessages,
-          versionHash: effectiveVersionHash,
-        );
-        return completed;
-      }
 
       final canAutoCommit =
-          liveGlobal.dreaming.writePolicy == DreamingWritePolicy.autoWrite &&
+          liveGlobal.dreaming.writePolicy != DreamingWritePolicy.reviewOnly &&
           livePolicy.memoryWriteApproval == ToolPolicy.allow;
 
-      if (!canAutoCommit) {
-        final awaitingJob = job.copyWith(
-          status: ConsolidationJobStatus.awaitingApproval,
-          candidateOps: validatedOps,
-          usage: usage,
-          latencyMs: latencyMs,
-          estimatedCostUsd: estimatedCost,
-        );
-        await consolidation.updateJob(awaitingJob);
-        await _advanceCheckpoint(
-          conversationId: job.conversationId,
-          messages: postValidMessages,
-          versionHash: effectiveVersionHash,
-        );
-        return awaitingJob;
-      }
+      try {
+        return await memories.db.transaction(() async {
+          final ownedBeforeCommit = await consolidation.isRunningJobOwned(
+            job.id,
+            claimToken: claimToken,
+          );
+          if (!ownedBeforeCommit) {
+            throw const _ConsolidationOwnershipLost();
+          }
 
-      // 自动提交模式（仍不越权覆盖或移除用户已确认条目：此类高冲突操作转待审批）。
-      final nextOps = <ConsolidationCandidateOp>[];
-      var hasPendingReview = false;
-      for (final op in validatedOps) {
-        final requiresManualReview = await _conflictsWithUserConfirmed(op);
-        if (requiresManualReview) {
-          hasPendingReview = true;
-          nextOps.add(op);
-          continue;
-        }
-        final ok = await _commitValidatedOp(
-          op,
-          job: job,
-          policy: livePolicy,
-          modelId: targetModelId,
-        );
-        nextOps.add(op.copyWith(approved: ok));
-      }
+          if (validatedOps.isEmpty) {
+            final completed = job.copyWith(
+              messageIds: processedMessageIds,
+              sourceVersionHash: effectiveVersionHash,
+              status: ConsolidationJobStatus.completed,
+              candidateOps: const [],
+              usage: usage,
+              latencyMs: latencyMs,
+              estimatedCostUsd: estimatedCost,
+              finishedAt: DateTime.now(),
+            );
+            final updated = await consolidation.updateRunningJobIfOwned(
+              completed,
+              claimToken: claimToken,
+            );
+            if (!updated) throw const _ConsolidationOwnershipLost();
+            await _advanceCheckpoint(
+              conversationId: job.conversationId,
+              messages: postValidMessages,
+              versionHash: effectiveVersionHash,
+            );
+            return completed;
+          }
 
-      final finalJob = job.copyWith(
-        status: hasPendingReview
-            ? ConsolidationJobStatus.awaitingApproval
-            : ConsolidationJobStatus.completed,
-        candidateOps: nextOps,
-        usage: usage,
-        latencyMs: latencyMs,
-        estimatedCostUsd: estimatedCost,
-        finishedAt: hasPendingReview ? null : DateTime.now(),
-      );
-      await consolidation.updateJob(finalJob);
-      await _advanceCheckpoint(
-        conversationId: job.conversationId,
-        messages: postValidMessages,
-        versionHash: effectiveVersionHash,
-      );
-      return finalJob;
+          if (!canAutoCommit) {
+            final awaitingJob = job.copyWith(
+              messageIds: processedMessageIds,
+              sourceVersionHash: effectiveVersionHash,
+              status: ConsolidationJobStatus.awaitingApproval,
+              candidateOps: validatedOps,
+              usage: usage,
+              latencyMs: latencyMs,
+              estimatedCostUsd: estimatedCost,
+            );
+            final updated = await consolidation.updateRunningJobIfOwned(
+              awaitingJob,
+              claimToken: claimToken,
+            );
+            if (!updated) throw const _ConsolidationOwnershipLost();
+            await _advanceCheckpoint(
+              conversationId: job.conversationId,
+              messages: postValidMessages,
+              versionHash: effectiveVersionHash,
+            );
+            return awaitingJob;
+          }
+
+          // 自动提交模式（仍不越权覆盖或移除用户已确认条目：此类高冲突操作转待审批）。
+          final nextOps = <ConsolidationCandidateOp>[];
+          var hasPendingReview = false;
+          for (final op in validatedOps) {
+            final requiresManualReview = await _conflictsWithUserConfirmed(op);
+            if (requiresManualReview) {
+              hasPendingReview = true;
+              nextOps.add(op);
+              continue;
+            }
+            final ok = await _commitValidatedOp(
+              op,
+              job: job,
+              policy: livePolicy,
+              modelId: targetModelId,
+            );
+            nextOps.add(op.copyWith(approved: ok));
+          }
+
+          final finalJob = job.copyWith(
+            messageIds: processedMessageIds,
+            sourceVersionHash: effectiveVersionHash,
+            status: hasPendingReview
+                ? ConsolidationJobStatus.awaitingApproval
+                : ConsolidationJobStatus.completed,
+            candidateOps: nextOps,
+            usage: usage,
+            latencyMs: latencyMs,
+            estimatedCostUsd: estimatedCost,
+            finishedAt: hasPendingReview ? null : DateTime.now(),
+          );
+          final updated = await consolidation.updateRunningJobIfOwned(
+            finalJob,
+            claimToken: claimToken,
+          );
+          if (!updated) throw const _ConsolidationOwnershipLost();
+          await _advanceCheckpoint(
+            conversationId: job.conversationId,
+            messages: postValidMessages,
+            versionHash: effectiveVersionHash,
+          );
+          return finalJob;
+        });
+      } on _ConsolidationOwnershipLost {
+        return await consolidation.getJob(job.id);
+      }
     } catch (error) {
       stopwatch.stop();
       AppLogger.warning('自动记忆整理任务失败 (${error.runtimeType})');
@@ -729,8 +778,7 @@ class MemoryConsolidator {
         errorMessage: error is Failure ? error.userMessage : '自动整理请求失败',
         finishedAt: DateTime.now(),
       );
-      await consolidation.updateJob(failedJob);
-      return failedJob;
+      return finishIfOwned(failedJob);
     } finally {
       closeAiProvider(provider);
     }
@@ -758,6 +806,31 @@ class MemoryConsolidator {
         final op = job.candidateOps[idx];
         if (!_isCandidateScopeAllowed(op, policy: check.policy!, job: job)) {
           throw const OperationFailure('目标记忆作用域已超出当前允许写入范围，无法提交该候选');
+        }
+
+        // 审批提交前复核来源消息仍完整位于当前活跃分支且正文未变化，拒绝基于旧分支或已改写消息的候选。
+        final currentBranch = check.thread!.branch;
+        final resolvedJobMessages = _resolveJobMessages(
+          currentBranch,
+          job.messageIds,
+        );
+        final batchIntact =
+            job.messageIds.isNotEmpty &&
+            resolvedJobMessages.length == job.messageIds.length &&
+            _messagesVersionHash(resolvedJobMessages) == job.sourceVersionHash;
+        final activeIds = {for (final m in resolvedJobMessages) m.id};
+        final opSourcesIntact =
+            op.kind == ConsolidationCandidateOpKind.rebuildSummary ||
+            (op.sourceMessageIds.isNotEmpty &&
+                op.sourceMessageIds.every(activeIds.contains));
+        if (!batchIntact || !opSourcesIntact) {
+          await consolidation.recordCandidateOpDecision(
+            jobId: jobId,
+            opId: opId,
+            approved: false,
+            allowRejectedStatus: true,
+          );
+          return false;
         }
 
         return memories.db.transaction(() async {
@@ -1670,4 +1743,8 @@ double estimateConsolidationCostUsd(TokenUsage? usage) {
   final output = usage.outputTokens ?? 0;
   // 按参考均值输入 $0.50 / 1M、输出 $1.50 / 1M 估算，用于本地预算保护展示。
   return (prompt * 0.50 + output * 1.50) / 1000000.0;
+}
+
+class _ConsolidationOwnershipLost implements Exception {
+  const _ConsolidationOwnershipLost();
 }

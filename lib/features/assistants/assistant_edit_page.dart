@@ -64,6 +64,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
   MemoryScope _initialMemoryScope = MemoryScope.disabled;
   AssistantContextPolicy _initialContextPolicy =
       AssistantContextPolicy.fromLegacyScope(MemoryScope.disabled);
+  bool _initialAutoConsolidationIsLegacyDefault = true;
   bool _initialGenerativeUiEnabled = true;
 
   ModelSelection? _defaultModel;
@@ -72,6 +73,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
   MemoryScope _memoryScope = MemoryScope.disabled;
   AssistantContextPolicy _contextPolicy =
       AssistantContextPolicy.fromLegacyScope(MemoryScope.disabled);
+  bool _autoConsolidationIsLegacyDefault = true;
   bool _generativeUiEnabled = true;
   bool _clearDefaultModel = false;
   bool _loading = true;
@@ -154,6 +156,9 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         _initialSkillIds = {...assistant.skillIds};
         _initialMemoryScope = assistant.memoryScope;
         _initialContextPolicy = assistant.resolvedContextPolicy;
+        _initialAutoConsolidationIsLegacyDefault =
+            assistant.contextPolicy == null &&
+            assistant.memoryScope == MemoryScope.disabled;
         _initialGenerativeUiEnabled = assistant.generativeUiEnabled;
 
         _nameController.text = _initialName;
@@ -168,6 +173,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         _skillIds = {..._initialSkillIds};
         _memoryScope = _initialMemoryScope;
         _contextPolicy = _initialContextPolicy;
+        _autoConsolidationIsLegacyDefault =
+            _initialAutoConsolidationIsLegacyDefault;
         _generativeUiEnabled = _initialGenerativeUiEnabled;
         _clearDefaultModel = false;
         _loading = false;
@@ -195,6 +202,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       _skillIds = {..._initialSkillIds};
       _memoryScope = _initialMemoryScope;
       _contextPolicy = _initialContextPolicy;
+      _autoConsolidationIsLegacyDefault =
+          _initialAutoConsolidationIsLegacyDefault;
       _generativeUiEnabled = _initialGenerativeUiEnabled;
       _clearDefaultModel = false;
     });
@@ -209,16 +218,22 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         : (previous == MemoryAccessScope.none
               ? true
               : _contextPolicy.proactiveInjectionEnabled);
+    // 仅在由旧版单列 disabled 兼容默认切换至开启时解除默认关闭，绝不覆盖用户显式设置的关闭覆盖。
+    final clearLegacyAutoConsolidation =
+        _autoConsolidationIsLegacyDefault &&
+        previous == MemoryAccessScope.none &&
+        access != MemoryAccessScope.none &&
+        _contextPolicy.autoConsolidationEnabled == false;
     setState(() {
       _memoryScope = access.toLegacy();
+      if (clearLegacyAutoConsolidation) {
+        _autoConsolidationIsLegacyDefault = false;
+      }
       _contextPolicy = _contextPolicy.copyWith(
         memoryReadScope: access,
         memoryWriteScope: access,
         proactiveInjectionEnabled: nextProactive,
-        clearAutoConsolidationEnabled:
-            previous == MemoryAccessScope.none &&
-            access != MemoryAccessScope.none &&
-            _contextPolicy.autoConsolidationEnabled == false,
+        clearAutoConsolidationEnabled: clearLegacyAutoConsolidation,
       );
     });
   }
@@ -577,6 +592,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                         onAccessScopeChanged: _onMemoryAccessScopeChanged,
                         onPolicyChanged: (next) => setState(() {
                           _contextPolicy = next;
+                          _autoConsolidationIsLegacyDefault = false;
                           if (next.memoryReadScope != null) {
                             _memoryScope = next.memoryReadScope!.toLegacy();
                           }

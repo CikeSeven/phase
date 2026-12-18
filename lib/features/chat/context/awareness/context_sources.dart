@@ -69,6 +69,23 @@ String buildStablePersonalizationPrefix({
   return sections.join('\n\n');
 }
 
+/// 剥离先前由 [buildStablePersonalizationPrefix] 拼入的全局用户指令与风格段，避免收紧权限后残留在回退提示词中。
+String stripUserPersonalizationSections(String prompt) {
+  final trimmed = prompt.trim();
+  final idxInstructions = trimmed.indexOf('\n\n[用户自定义指令]\n');
+  final idxStyle = trimmed.indexOf('\n\n[用户交流风格偏好]\n');
+  var cut = trimmed.length;
+  if (idxInstructions >= 0 && idxInstructions < cut) cut = idxInstructions;
+  if (idxStyle >= 0 && idxStyle < cut) cut = idxStyle;
+  if (cut < trimmed.length) {
+    return trimmed.substring(0, cut).trim();
+  }
+  if (trimmed.startsWith('[用户自定义指令]\n') || trimmed.startsWith('[用户交流风格偏好]\n')) {
+    return '';
+  }
+  return trimmed;
+}
+
 /// 来源 3：用户资料与经版本校验的派生记忆摘要（25% 软预算桶）。
 class UserProfileAndSummarySource implements ContextSource {
   const UserProfileAndSummarySource(this.memories);

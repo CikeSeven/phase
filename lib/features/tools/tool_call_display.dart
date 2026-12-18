@@ -47,8 +47,16 @@ class ToolCallDisplay {
       record.source?.kind != ToolSourceKind.mcp;
 
   /// 内置工具调用时模型提供的简短目的；MCP 工具不解释其业务参数。
-  static String? description(ToolCallRecord record) =>
-      isBuiltIn(record) ? readToolDescription(record.arguments) : null;
+  static String? description(ToolCallRecord record) {
+    if (!isBuiltIn(record)) return null;
+    final raw = readToolDescription(record.arguments);
+    if (raw == null) return null;
+    if (isMemoryHistoryToolName(record.toolName)) {
+      final redacted = redactMemoryHistoryText(raw);
+      return redacted.isEmpty ? null : redacted;
+    }
+    return raw;
+  }
 
   static String title(ToolCallRecord record) =>
       ApplicationToolDisplay.supports(record)

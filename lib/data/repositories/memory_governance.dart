@@ -499,9 +499,13 @@ extension MemoryGovernanceX on MemoryRepository {
           continue;
         }
       }
+      final rawSources = map['sources'];
+      if (rawSources != null && rawSources is! List) {
+        errors.add('第 ${i + 1} 条的 sources 格式无效，已跳过');
+        continue;
+      }
       final sources = <MemorySourceRef>[
-        for (final s
-            in map['sources'] is List ? map['sources'] as List : const [])
+        for (final s in rawSources as List? ?? const [])
           if (s is Map) MemorySourceRef.fromJson(Map<String, dynamic>.from(s)),
       ];
       await add(
@@ -572,12 +576,22 @@ extension MemoryGovernanceX on MemoryRepository {
           skippedSuppressions++;
           continue;
         }
+        final rawKeywords = map['keywords'];
+        if (rawKeywords != null && rawKeywords is! List) {
+          errors.add('第 ${i + 1} 条遗忘抑制的 keywords 格式无效，已跳过');
+          continue;
+        }
+        final rawSourceMessageIds = map['sourceMessageIds'];
+        if (rawSourceMessageIds != null && rawSourceMessageIds is! List) {
+          errors.add('第 ${i + 1} 条遗忘抑制的 sourceMessageIds 格式无效，已跳过');
+          continue;
+        }
         final keywords = {
-          for (final k in map['keywords'] as List? ?? const [])
+          for (final k in rawKeywords as List? ?? const [])
             if (k is String && k.trim().isNotEmpty) k.trim(),
         }.take(12).toList();
         final sourceMessageIds = {
-          for (final id in map['sourceMessageIds'] as List? ?? const [])
+          for (final id in rawSourceMessageIds as List? ?? const [])
             if (id is String && id.trim().isNotEmpty) id.trim(),
         }.toList();
         await db

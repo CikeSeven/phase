@@ -446,8 +446,9 @@ void main() {
     expect(staleRev.ok, isFalse);
     expect((await memories.getById(secondary.id))?.content, '用户刚更新的次要记忆');
 
-    // 提供最新版本号后合并成功。
+    // 提供最新版本号后合并成功，且同步应用同时提交的 enabled、expiresAt / clearExpiresAt 字段。
     final latestSecondary = (await memories.getById(secondary.id))!;
+    final expiryTarget = DateTime.utc(2027, 3, 15, 12, 0);
     final okMerge = await updateTool.execute(
       {
         'id': primary.id,
@@ -455,12 +456,83 @@ void main() {
         'content': '融合最新次要内容后的合并正文',
         'mergeIds': [secondary.id],
         'expectedMergeRevisions': {secondary.id: latestSecondary.revision},
+        'enabled': false,
+        'expiresAt': expiryTarget.toIso8601String(),
       },
       toolCtx(conv.id),
       RunCancellation(),
     );
     expect(okMerge.ok, isTrue);
     expect(await memories.getById(secondary.id), isNull);
-    expect((await memories.getById(primary.id))?.content, '融合最新次要内容后的合并正文');
+    final afterMerge = (await memories.getById(primary.id))!;
+    expect(afterMerge.content, '融合最新次要内容后的合并正文');
+    expect(afterMerge.enabled, isFalse);
+    expect(afterMerge.expiresAt?.toUtc(), expiryTarget);
+
+    // 再次合并并传 clearExpiresAt=true 与 enabled=true，应清空有效期并重新启用。
+    final third = await memories.add(content: '第三条待吸收记忆');
+    final clearMerge = await updateTool.execute(
+      {
+        'id': primary.id,
+        'expectedRevision': afterMerge.revision,
+        'content': '融合三条内容后的长期有效记忆',
+        'mergeIds': [third.id],
+        'expectedMergeRevisions': {third.id: third.revision},
+        'enabled': true,
+        'clearExpiresAt': true,
+      },
+      toolCtx(conv.id),
+      RunCancellation(),
+    );
+    expect(clearMerge.ok, isTrue);
+    final afterClear = (await memories.getById(primary.id))!;
+    expect(afterClear.enabled, isTrue);
+    expect(afterClear.expiresAt, isNull);
+
+    // write_memory mode=merge 同样应用 expiresAt，且 describeAction 不暴露原始凭据内容。
+    final writeTool = MemoryTool(
+      repository: memories,
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: conv.id,
+      assistantId: 'a1',
+      scope: MemoryScope.assistantAndGlobal,
+      sourceMessageId: 'msg-w-merge',
+      write: true,
+      effectivePolicy: effective,
+    );
+    final writeMergeExpiry = DateTime.utc(2027, 6, 1, 8, 30);
+    final wMergeRes = await writeTool.execute(
+      {
+        'scope': 'global',
+        'mode': 'merge',
+        'targetId': primary.id,
+        'expectedRevision': afterClear.revision,
+        'content': '通过 write_memory 合并并设置有效期',
+        'expiresAt': writeMergeExpiry.toIso8601String(),
+      },
+      toolCtx(conv.id),
+      RunCancellation(),
+    );
+    expect(wMergeRes.ok, isTrue);
+    expect(
+      (await memories.getById(primary.id))?.expiresAt?.toUtc(),
+      writeMergeExpiry,
+    );
+    expect(
+      writeTool.describeAction({
+        'scope': 'global',
+        'content': '秘密 https://u:pass@host/x?token=top_secret_999',
+      }),
+      isNot(contains('top_secret_999')),
+    );
+    expect(
+      updateTool.describeAction({
+        'id': primary.id,
+        'content': '秘密 Bearer secret_bearer_999',
+      }),
+      isNot(contains('secret_bearer_999')),
+    );
   });
 }

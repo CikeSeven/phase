@@ -109,12 +109,13 @@ class ReadHistoryTool extends Tool {
           final records = await conversations.toolCallsByIds(toolResultIds);
           for (final record in records.values) {
             if (record.source?.kind == ToolSourceKind.mcp ||
-                !isPersonalizationHistoryTool(record.toolName)) {
+                !requiresToolHistoryAuthorization(record.toolName)) {
               continue;
             }
             final notice = await revokedToolHistoryNotice(
               toolName: record.toolName,
               resultContent: record.result ?? message.text,
+              callArguments: record.arguments,
               policy: livePolicy,
               conversationId: context.conversationId,
               assistantId: auth?.assistantId ?? thread.conversation.assistantId,
@@ -233,12 +234,13 @@ class ReadHistoryTool extends Tool {
           return const ToolOutcome.failure('来源归属不匹配');
         }
         if (record.source?.kind != ToolSourceKind.mcp &&
-            isPersonalizationHistoryTool(record.toolName)) {
+            requiresToolHistoryAuthorization(record.toolName)) {
           final livePolicy = await _resolveLivePolicy(thread.conversation);
           if (livePolicy != null) {
             final notice = await revokedToolHistoryNotice(
               toolName: record.toolName,
               resultContent: record.result,
+              callArguments: record.arguments,
               policy: livePolicy,
               conversationId: context.conversationId,
               assistantId: auth?.assistantId ?? thread.conversation.assistantId,

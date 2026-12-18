@@ -10,6 +10,7 @@ import '../../../data/repositories/cross_conversation_queries.dart';
 import '../../../data/repositories/personalization_repository.dart';
 import '../../../providers/request_plan.dart';
 import '../../memory/memory_tools.dart';
+import '../../tools/memory_history_redaction.dart';
 import '../../tools/tool.dart';
 
 /// 跨会话历史全文搜索工具（`search_history`）。
@@ -61,8 +62,10 @@ class SearchHistoryTool extends Tool {
   ToolPolicy get defaultPolicy => ToolPolicy.allow;
 
   @override
-  String describeAction(Map<String, dynamic> arguments) =>
-      '搜索历史会话：${arguments['query'] ?? ''}';
+  String describeAction(Map<String, dynamic> arguments) {
+    final query = redactMemoryHistoryText('${arguments['query'] ?? ''}'.trim());
+    return query.isEmpty ? '搜索历史会话' : '搜索历史会话：$query';
+  }
 
   @override
   String? validateArguments(Map<String, dynamic> arguments) {

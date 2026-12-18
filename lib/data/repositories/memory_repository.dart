@@ -344,7 +344,10 @@ class MemoryRepository {
     int? expectedTargetRevision,
     Map<String, int> expectedMergeRevisions = const {},
     MemoryCategory? category,
+    bool? enabled,
     bool? pinned,
+    DateTime? expiresAt,
+    bool clearExpiresAt = false,
     List<MemorySourceRef> extraSources = const [],
     MemoryScopeType? expectedScopeType,
     String? expectedOwnerId,
@@ -420,6 +423,10 @@ class MemoryRepository {
       final trimmed = mergedContent.trim();
       final nextRevision = target.revision + 1;
       final nextCategory = category ?? target.category;
+      final nextEnabled = enabled ?? target.enabled;
+      final nextExpiresAt = clearExpiresAt
+          ? null
+          : (expiresAt ?? target.expiresAt);
       final updated =
           await (db.update(db.memoryEntries)..where(
                 (t) =>
@@ -428,8 +435,10 @@ class MemoryRepository {
               .write(
                 MemoryEntriesCompanion(
                   content: Value(trimmed),
+                  enabled: Value(nextEnabled),
                   category: Value(nextCategory.name),
                   pinned: Value(anyPinned),
+                  expiresAt: Value(nextExpiresAt),
                   confirmedAt: Value(confirmedAt),
                   sourcesJson: Value(
                     jsonEncode([for (final s in combinedSources) s.toJson()]),
@@ -445,7 +454,7 @@ class MemoryRepository {
         db,
         memoryId: targetId,
         content: trimmed,
-        enabled: target.enabled,
+        enabled: nextEnabled,
       );
       await invalidateSummariesTx(target.scopeType, target.ownerId);
       await recordChangeLogTx(
@@ -461,8 +470,11 @@ class MemoryRepository {
       );
       return target.copyWith(
         content: trimmed,
+        enabled: nextEnabled,
         category: nextCategory,
         pinned: anyPinned,
+        expiresAt: nextExpiresAt,
+        clearExpiresAt: clearExpiresAt,
         confirmedAt: confirmedAt,
         sources: combinedSources,
         revision: nextRevision,

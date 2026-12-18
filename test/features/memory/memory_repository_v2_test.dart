@@ -254,4 +254,30 @@ void main() {
     expect(await repo.listAll(), isEmpty);
     expect(await repo.listSuppressions(), isEmpty);
   });
+
+  test(
+    'JSON 导入遇到非数组类型的 keywords、sourceMessageIds 或 sources 时逐项报错并继续导入有效项',
+    () async {
+      const payload = '''
+{
+  "schema": "phase.memories.v1",
+  "entries": [
+    {"scopeType": "global", "content": "有效记忆一"},
+    {"scopeType": "global", "content": "无效 sources 记忆", "sources": "not-a-list"}
+  ],
+  "suppressions": [
+    {"scopeType": "global", "topicLabel": "格式错误的关键词抑制", "keywords": "single-string"},
+    {"scopeType": "global", "topicLabel": "格式错误的来源消息抑制", "sourceMessageIds": "m-1"},
+    {"scopeType": "global", "topicLabel": "有效遗忘抑制", "keywords": ["测试"], "sourceMessageIds": ["m-2"]}
+  ]
+}
+''';
+      final result = await repo.importMemoriesJson(payload);
+      expect(result.importedCount, 1);
+      expect(result.importedSuppressionsCount, 1);
+      expect(result.errors, hasLength(3));
+      expect((await repo.listAll()).single.content, '有效记忆一');
+      expect((await repo.listSuppressions()).single.topicLabel, '有效遗忘抑制');
+    },
+  );
 }

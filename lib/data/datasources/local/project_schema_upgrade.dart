@@ -30,8 +30,12 @@ Future<void> upgradeProjectSchema(AppDatabase db, Migrator migrator) async {
       jsonEncode(row.data),
   };
   final original = await retainedAttachments();
+  final missingAttachmentColumns = [
+    for (final column in db.attachments.$columns)
+      if (!attachmentColumns.contains(column.name)) column,
+  ];
   await migrator.alterTable(
-    TableMigration(db.attachments, newColumns: [db.attachments.projectId]),
+    TableMigration(db.attachments, newColumns: missingAttachmentColumns),
   );
   final migrated = await retainedAttachments();
   if (original.length != migrated.length || !original.containsAll(migrated)) {

@@ -11,7 +11,10 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/repositories/memory_repository.dart';
+import 'memory_history_redaction.dart';
 import 'tool_panel_scroll_box.dart';
+
+export 'memory_history_redaction.dart';
 
 /// 记忆与跨会话历史工具的统一展示辅助与巧月结构化面板。
 ///
@@ -87,6 +90,18 @@ String? memoryHistoryToolDetail(ToolCallRecord record) {
       }
       if (args['pinned'] == false && content.isEmpty) {
         return id.isEmpty ? '取消置顶' : '取消置顶 $id';
+      }
+      final rawExpires = _asString(args['expiresAt']);
+      if (content.isEmpty &&
+          (args['clearExpiresAt'] == true ||
+              (rawExpires != null && rawExpires.trim().isEmpty))) {
+        return id.isEmpty ? '取消有效期（长期有效）' : '$id · 取消有效期';
+      }
+      if (content.isEmpty &&
+          rawExpires != null &&
+          rawExpires.trim().isNotEmpty) {
+        final expiry = _formatExpiryDisplay(rawExpires);
+        return id.isEmpty ? '有效期至 $expiry' : '$id · 有效期至 $expiry';
       }
       if (content.isEmpty) return id.isEmpty ? '更新记忆' : '更新记忆 $id';
       return id.isEmpty
@@ -262,6 +277,27 @@ class ToolMemoryPanel extends StatelessWidget {
     }
     if (record.toolName == 'update_memory' && args['enabled'] == false) {
       tags.add('停用条目');
+    } else if (record.toolName == 'update_memory' && args['enabled'] == true) {
+      tags.add('启用条目');
+    }
+    if (record.toolName == 'update_memory' && args['pinned'] == false) {
+      tags.add('取消置顶');
+    }
+    final rawArgExpires = _asString(args['expiresAt']);
+    final clearingExpiry =
+        args['clearExpiresAt'] == true ||
+        (rawArgExpires != null && rawArgExpires.trim().isEmpty);
+    final resolvedExpiryRaw = clearingExpiry
+        ? null
+        : (_asString(decoded?['expiresAt']) ??
+              (rawArgExpires != null && rawArgExpires.trim().isNotEmpty
+                  ? rawArgExpires
+                  : null));
+    final formattedExpiry = _formatExpiryDisplay(resolvedExpiryRaw);
+    if (clearingExpiry) {
+      tags.add('取消有效期（长期有效）');
+    } else if (formattedExpiry.isNotEmpty) {
+      tags.add('有效期至 $formattedExpiry');
     }
     final writeMode = _asString(args['mode']);
     if (record.toolName == 'write_memory' && writeMode == 'replace') {
@@ -352,6 +388,13 @@ class ToolMemoryPanel extends StatelessWidget {
     final decodedMessage = redactMemoryHistoryText(
       _asTrimmed(decoded?['message']),
     );
+    final updateMetaSummary = record.toolName == 'update_memory'
+        ? _buildUpdateMetadataSummary(
+            args,
+            clearingExpiry: clearingExpiry,
+            formattedExpiry: formattedExpiry,
+          )
+        : '';
     final bodyText = argContent.isNotEmpty
         ? argContent
         : decodedContent.isNotEmpty
@@ -362,7 +405,9 @@ class ToolMemoryPanel extends StatelessWidget {
               ? (args['suppress'] == true
                     ? '删除该长期记忆，并建立遗忘抑制记录以防止自动整理重新提取。'
                     : '删除该长期记忆，并同步失效关联摘要与检索索引。')
-              : safeOutput);
+              : (updateMetaSummary.isNotEmpty
+                    ? updateMetaSummary
+                    : safeOutput));
 
     final rawStatusNote = record.status == ToolCallStatus.succeeded
         ? _asString(decoded?['message'])
@@ -1011,58 +1056,37 @@ class _MemoryTargetPreviewState extends State<_MemoryTargetPreview> {
   }
 }
 
-/// 统一脱敏记忆与跨会话工具的展示和复制正文：剥离 URL 用户凭据、查询参数与常见令牌/密钥。
-String redactMemoryHistoryText(String raw) {
-  if (raw.isEmpty) return raw;
-  var out = raw.replaceAllMapped(_urlWithSecretsPattern, (match) {
-    final rawUrl = match.group(0)!;
-    final parsed = Uri.tryParse(rawUrl);
-    if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
-      final clean = Uri(
-        scheme: parsed.scheme,
-        host: parsed.host,
-        port: parsed.hasPort ? parsed.port : null,
-        path: parsed.path,
-      ).toString();
-      return parsed.hasQuery ? '$clean?…' : clean;
-    }
-    return rawUrl
-        .replaceAll(RegExp(r'://[^/\s@]+@'), '://')
-        .replaceAll(RegExp(r'[?#]\S*'), '');
-  });
-  out = out
-      .replaceAll(
-        RegExp(
-          r'(?:sk-|ghp_|gho_|AIza|xox[baprs]-)[A-Za-z0-9_\-]{10,}',
-          caseSensitive: false,
-        ),
-        '***',
-      )
-      .replaceAll(
-        RegExp(
-          r'\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}',
-          caseSensitive: false,
-        ),
-        r'$1***',
-      )
-      .replaceAll(
-        RegExp(
-          r'\b((?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret)\s*[:=]\s*)[^\s,;，。；]+',
-          caseSensitive: false,
-        ),
-        r'$1***',
-      )
-      .replaceAll(
-        RegExp(
-          r'(--(?:api[_-]?key|token|password|secret)\s+)[^\s]+',
-          caseSensitive: false,
-        ),
-        r'$1***',
-      );
-  return out.trim();
+String _buildUpdateMetadataSummary(
+  Map<String, dynamic> args, {
+  required bool clearingExpiry,
+  required String formattedExpiry,
+}) {
+  final changes = <String>[
+    if (args['enabled'] == false) '停用该长期记忆条目',
+    if (args['enabled'] == true) '重新启用该长期记忆条目',
+    if (args['pinned'] == true) '置顶该长期记忆条目',
+    if (args['pinned'] == false) '取消置顶该长期记忆条目',
+    if (_asString(args['category']) case final String cat when cat.isNotEmpty)
+      '将分类调整为「${memoryCategoryDisplayLabel(cat)}」',
+    if (clearingExpiry) '取消有效期（改为长期有效）',
+    if (!clearingExpiry && formattedExpiry.isNotEmpty)
+      '将有效期调整为 $formattedExpiry',
+  ];
+  if (changes.isEmpty) return '';
+  return '${changes.join('；')}。';
 }
 
-final _urlWithSecretsPattern = RegExp(r'https?://[^\s<>)"\]}，。；：！？、“”‘’（）【】]+');
+String _formatExpiryDisplay(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return '';
+  final dt = DateTime.tryParse(raw.trim())?.toLocal();
+  if (dt == null) return redactMemoryHistoryText(raw.trim());
+  final y = dt.year.toString().padLeft(4, '0');
+  final m = dt.month.toString().padLeft(2, '0');
+  final d = dt.day.toString().padLeft(2, '0');
+  final hh = dt.hour.toString().padLeft(2, '0');
+  final mm = dt.minute.toString().padLeft(2, '0');
+  return '$y-$m-$d $hh:$mm';
+}
 
 class _SearchHistoryHitTile extends StatelessWidget {
   const _SearchHistoryHitTile({required this.hit});

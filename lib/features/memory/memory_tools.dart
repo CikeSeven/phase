@@ -285,7 +285,11 @@ class MemoryTool extends Tool {
       'project' => '项目',
       _ => '助手',
     };
-    return '保存$scopeLabel记忆：${arguments['content']}';
+    return switch (arguments['mode']) {
+      'replace' => '替换$scopeLabel记忆',
+      'merge' => '合并$scopeLabel记忆',
+      _ => '保存$scopeLabel记忆',
+    };
   }
 
   @override
@@ -416,10 +420,10 @@ class MemoryTool extends Tool {
               ? MemoryCategory.project
               : MemoryCategory.fact);
     final pinned = arguments['pinned'] as bool? ?? false;
-    final expiresAt =
-        arguments['expiresAt'] is String &&
-            (arguments['expiresAt'] as String).isNotEmpty
-        ? DateTime.tryParse(arguments['expiresAt'] as String)
+    final rawExpires = arguments['expiresAt'] as String?;
+    final clearExpires = rawExpires != null && rawExpires.isEmpty;
+    final expiresAt = rawExpires != null && rawExpires.isNotEmpty
+        ? DateTime.tryParse(rawExpires)
         : null;
     final mode = arguments['mode'] as String? ?? 'add';
     final force = arguments['force'] as bool? ?? false;
@@ -441,6 +445,7 @@ class MemoryTool extends Tool {
               category: category,
               pinned: arguments.containsKey('pinned') ? pinned : null,
               expiresAt: expiresAt,
+              clearExpiresAt: clearExpires,
               appendSources: [sourceRef],
               sourceType: MemorySourceType.modelExplicitTool,
               expectedScopeType: scopeType,
@@ -454,6 +459,8 @@ class MemoryTool extends Tool {
               expectedTargetRevision: expectedRevision,
               category: category,
               pinned: arguments.containsKey('pinned') ? pinned : null,
+              expiresAt: expiresAt,
+              clearExpiresAt: clearExpires,
               extraSources: [sourceRef],
               expectedScopeType: scopeType,
               expectedOwnerId: ownerId,
@@ -465,8 +472,11 @@ class MemoryTool extends Tool {
           'id': updated.id,
           'revision': updated.revision,
           'scope': updated.scopeType.name,
+          if (updated.ownerId != null) 'ownerId': updated.ownerId,
           'category': updated.category.name,
           'pinned': updated.pinned,
+          if (updated.expiresAt != null)
+            'expiresAt': updated.expiresAt!.toIso8601String(),
           'content': updated.content,
           'message':
               '已${mode == 'replace' ? '替换' : '合并'}${_scopeName(updated.scopeType)}记忆 ${updated.id}（v${updated.revision}）',
@@ -497,6 +507,7 @@ class MemoryTool extends Tool {
               'id': top.entry.id,
               'revision': top.entry.revision,
               'scope': top.entry.scopeType.name,
+              if (top.entry.ownerId != null) 'ownerId': top.entry.ownerId,
               'category': top.entry.category.name,
               if (canReadScope) 'content': top.entry.content,
               'message':
@@ -507,12 +518,17 @@ class MemoryTool extends Tool {
         return ToolOutcome.failure(
           jsonEncode({
             'action': 'conflict',
+            'scope': scopeType.name,
+            'ownerId': ?ownerId,
             'message': '检测到同作用域内已有高度相似的记忆条目，可使用 update_memory 或 mode=replace/merge 更新，或传 force=true 另建条目',
             'conflicts': [
               for (final match in conflicts.take(3))
                 {
                   'id': match.entry.id,
                   'revision': match.entry.revision,
+                  'scope': match.entry.scopeType.name,
+                  if (match.entry.ownerId != null)
+                    'ownerId': match.entry.ownerId,
                   'category': match.entry.category.name,
                   'similarity': double.parse(
                     match.similarity.toStringAsFixed(2),
@@ -547,8 +563,11 @@ class MemoryTool extends Tool {
         'id': entry.id,
         'revision': entry.revision,
         'scope': entry.scopeType.name,
+        if (entry.ownerId != null) 'ownerId': entry.ownerId,
         'category': entry.category.name,
         'pinned': entry.pinned,
+        if (entry.expiresAt != null)
+          'expiresAt': entry.expiresAt!.toIso8601String(),
         'content': entry.content,
         'message':
             '已保存${_scopeName(entry.scopeType)}记忆 ${entry.id}（v${entry.revision}）',
@@ -622,9 +641,20 @@ class UpdateMemoryTool extends Tool {
       return '合并记忆 $id';
     }
     if (arguments['enabled'] == false) return '停用记忆 $id';
+    if (arguments['enabled'] == true) return '启用记忆 $id';
+    final rawExpires = arguments['expiresAt'];
+    if (arguments['clearExpiresAt'] == true ||
+        (rawExpires is String && rawExpires.trim().isEmpty)) {
+      return '取消记忆 $id 有效期';
+    }
+    if (rawExpires is String &&
+        rawExpires.trim().isNotEmpty &&
+        arguments['content'] == null) {
+      return '调整记忆 $id 有效期';
+    }
     if (arguments['content'] case final String content
         when content.isNotEmpty) {
-      return '更新记忆 $id：$content';
+      return '更新记忆 $id';
     }
     return '修改记忆 $id';
   }
@@ -747,6 +777,13 @@ class UpdateMemoryTool extends Tool {
     }.toList();
 
     try {
+      final rawExpires = arguments['expiresAt'] as String?;
+      final clearExpires =
+          arguments['clearExpiresAt'] == true ||
+          (rawExpires != null && rawExpires.isEmpty);
+      final parsedExpires = rawExpires != null && rawExpires.isNotEmpty
+          ? DateTime.tryParse(rawExpires)
+          : null;
       final MemoryEntry updated;
       if (mergeIds.isNotEmpty) {
         final rawRevMap = arguments['expectedMergeRevisions'];
@@ -772,26 +809,23 @@ class UpdateMemoryTool extends Tool {
           expectedTargetRevision: expectedRevision,
           expectedMergeRevisions: mergeRevs,
           category: category,
+          enabled: arguments['enabled'] as bool?,
           pinned: arguments['pinned'] as bool?,
+          expiresAt: parsedExpires,
+          clearExpiresAt: clearExpires,
           extraSources: [sourceRef],
           expectedScopeType: existing.scopeType,
           expectedOwnerId: existing.ownerId,
           actor: 'mainModel',
         );
       } else {
-        final rawExpires = arguments['expiresAt'] as String?;
-        final clearExpires =
-            arguments['clearExpiresAt'] == true ||
-            (rawExpires != null && rawExpires.isEmpty);
         updated = await repository.update(
           id,
           content: arguments['content'] as String?,
           enabled: arguments['enabled'] as bool?,
           category: category,
           pinned: arguments['pinned'] as bool?,
-          expiresAt: rawExpires != null && rawExpires.isNotEmpty
-              ? DateTime.tryParse(rawExpires)
-              : null,
+          expiresAt: parsedExpires,
           clearExpiresAt: clearExpires,
           appendSources: [sourceRef],
           sourceType: arguments['content'] != null
@@ -818,9 +852,12 @@ class UpdateMemoryTool extends Tool {
           'id': updated.id,
           'revision': updated.revision,
           'scope': updated.scopeType.name,
+          if (updated.ownerId != null) 'ownerId': updated.ownerId,
           'category': updated.category.name,
           'enabled': updated.enabled,
           'pinned': updated.pinned,
+          if (updated.expiresAt != null)
+            'expiresAt': updated.expiresAt!.toIso8601String(),
           if (includeContent) 'content': updated.content,
           'message':
               '已更新${_scopeName(updated.scopeType)}记忆 ${updated.id}（v${updated.revision}）',
@@ -942,6 +979,7 @@ class DeleteMemoryTool extends Tool {
           'action': 'delete',
           'id': id,
           'scope': existing.scopeType.name,
+          if (existing.ownerId != null) 'ownerId': existing.ownerId,
           'suppressed': suppress,
           'message': suppress
               ? '已删除${_scopeName(existing.scopeType)}记忆 $id，并记录遗忘抑制'

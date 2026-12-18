@@ -453,4 +453,72 @@ void main() {
     expect(find.textContaining('conversationId'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('确认底板副标题统一脱敏，且仅调整或取消记忆有效期时展示明确中文变更摘要', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 1200);
+    addTearDown(tester.view.reset);
+
+    // 1. 即使确认摘要或 description 含凭据与查询参数，确认底板副标题仍严格脱敏。
+    final secretUpdate = record(
+      toolName: 'update_memory',
+      args: {
+        'id': 'mem-exp-1',
+        'expectedRevision': 2,
+        'expiresAt': '2027-04-20T09:30:00.000Z',
+        'description':
+            '同步 https://bob:my_pwd@api.test/v2?key=secret_q_999 的过期时间',
+      },
+      status: ToolCallStatus.awaitingConfirmation,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ToolConfirmationSheet(
+            request: ToolConfirmationRequest(
+              record: secretUpdate,
+              summary: '更新记忆 mem-exp-1：Bearer super_secret_bearer_token',
+              policy: ToolPolicy.ask,
+              expiresAt: DateTime.now().add(const Duration(minutes: 2)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('my_pwd'), findsNothing);
+    expect(find.textContaining('secret_q_999'), findsNothing);
+    expect(find.textContaining('super_secret_bearer_token'), findsNothing);
+    expect(find.textContaining('有效期至 2027-04-20'), findsWidgets);
+    expect(find.textContaining('将有效期调整为 2027-04-20'), findsOneWidget);
+    expect(find.text('（无内容）'), findsNothing);
+
+    // 2. clearExpiresAt=true 时明确展示取消有效期（长期有效）。
+    final clearExpiryUpdate = record(
+      toolName: 'update_memory',
+      args: {'id': 'mem-exp-2', 'expectedRevision': 3, 'clearExpiresAt': true},
+      status: ToolCallStatus.awaitingConfirmation,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: ToolConfirmationSheet(
+            request: ToolConfirmationRequest(
+              record: clearExpiryUpdate,
+              summary: '修改记忆 mem-exp-2',
+              policy: ToolPolicy.ask,
+              expiresAt: DateTime.now().add(const Duration(minutes: 2)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('取消有效期（长期有效）'), findsOneWidget);
+    expect(find.textContaining('取消有效期（改为长期有效）'), findsOneWidget);
+    expect(find.text('（无内容）'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
