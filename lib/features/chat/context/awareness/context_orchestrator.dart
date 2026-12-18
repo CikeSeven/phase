@@ -457,20 +457,33 @@ List<ResolvedMessage> attachDynamicContextSnapshot(
   return attached;
 }
 
-/// 按会话缓存最近一次请求的脱敏上下文装配诊断（供「上下文调试」面板展示，不落日志）。
+/// 按会话缓存最近一次请求的脱敏上下文装配诊断（供「上下文调试」面板展示，不落日志，带容量上限）。
 @Riverpod(keepAlive: true)
 class ContextDiagnosticsStore extends _$ContextDiagnosticsStore {
+  static const int maxEntries = 24;
+
   @override
   Map<String, ContextAssemblyDiagnostics> build() => const {};
 
   void record(String conversationId, ContextAssemblyDiagnostics diagnostics) {
-    state = {...state, conversationId: diagnostics};
+    final next = Map<String, ContextAssemblyDiagnostics>.of(state)
+      ..remove(conversationId)
+      ..[conversationId] = diagnostics;
+    while (next.length > maxEntries) {
+      next.remove(next.keys.first);
+    }
+    state = Map.unmodifiable(next);
   }
 
   void clear(String conversationId) {
     if (!state.containsKey(conversationId)) return;
     final next = Map<String, ContextAssemblyDiagnostics>.of(state)
       ..remove(conversationId);
-    state = next;
+    state = Map.unmodifiable(next);
+  }
+
+  void clearAll() {
+    if (state.isEmpty) return;
+    state = const {};
   }
 }

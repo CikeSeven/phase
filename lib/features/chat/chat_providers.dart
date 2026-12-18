@@ -27,6 +27,7 @@ import '../tasks/command_task_controller.dart';
 import 'context/awareness/context_orchestrator.dart';
 import 'context/awareness/ui_perception_port.dart';
 import 'context/chat_context_coordinator.dart';
+import 'context/request_debug_store.dart';
 import 'runtime/chat_run_factory.dart';
 import 'runtime/chat_tool_runtime.dart';
 import 'runtime/model_turn_runner.dart';
@@ -270,6 +271,32 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
     buildProvider: ref.watch(aiProviderFactoryProvider),
     retryPolicy: ref.watch(modelRetryPolicyProvider),
     contexts: await ref.watch(chatContextCoordinatorProvider.future),
+    onRequestDispatched:
+        ({
+          required requestId,
+          required conversationId,
+          required modelId,
+          required isTemporarySession,
+          required event,
+          required breakdown,
+        }) => ref
+            .read(requestDebugStoreProvider.notifier)
+            .recordDispatched(
+              requestId: requestId,
+              conversationId: conversationId,
+              modelId: modelId,
+              isTemporarySession: isTemporarySession,
+              event: event,
+              breakdown: breakdown,
+            ),
+    onRequestUsageRecorded:
+        ({required conversationId, required requestId, required usage}) => ref
+            .read(requestDebugStoreProvider.notifier)
+            .attachServerUsage(
+              conversationId: conversationId,
+              requestId: requestId,
+              usage: usage,
+            ),
   );
 }
 

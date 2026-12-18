@@ -50,7 +50,9 @@ import 'chat_operation.dart';
 import 'chat_providers.dart';
 import 'chat_retry_message.dart';
 import 'chat_state.dart';
+import 'context/awareness/context_orchestrator.dart';
 import 'context/context_configuration.dart';
+import 'context/request_debug_store.dart';
 import 'conversation_providers.dart';
 import 'conversation_status.dart';
 import 'message_branch_tree.dart';
@@ -225,6 +227,9 @@ class ChatController extends _$ChatController {
     final repository = await ref.read(conversationRepositoryProvider.future);
     await repository.setWorkingDirectory(active.conversationId!, normalized);
     if (ref.mounted) {
+      ref
+          .read(requestDebugStoreProvider.notifier)
+          .onPermissionOrPrivacyRevoked(conversationId: active.conversationId!);
       ref.invalidate(conversationThreadProvider(active.conversationId!));
     }
   }
@@ -256,6 +261,9 @@ class ChatController extends _$ChatController {
       isTemporary: isTemporary,
     );
     if (ref.mounted) {
+      ref
+          .read(requestDebugStoreProvider.notifier)
+          .onPermissionOrPrivacyRevoked(conversationId: active.conversationId!);
       ref.invalidate(conversationThreadProvider(active.conversationId!));
     }
   }
@@ -272,6 +280,9 @@ class ChatController extends _$ChatController {
     final repository = await ref.read(conversationRepositoryProvider.future);
     await repository.setSessionContextPolicy(active.conversationId!, policy);
     if (ref.mounted) {
+      ref
+          .read(requestDebugStoreProvider.notifier)
+          .onPermissionOrPrivacyRevoked(conversationId: active.conversationId!);
       ref.invalidate(conversationThreadProvider(active.conversationId!));
     }
   }
@@ -2156,6 +2167,12 @@ class ChatController extends _$ChatController {
       );
       unawaited(ref.read(browserDriverProvider).releaseOwner(conversationId));
       if (ref.mounted) {
+        ref
+            .read(requestDebugStoreProvider.notifier)
+            .onDataDeleted(conversationId);
+        ref
+            .read(contextDiagnosticsStoreProvider.notifier)
+            .clear(conversationId);
         ref
             .read(workbenchControllerProvider.notifier)
             .releaseOwner(conversationId);

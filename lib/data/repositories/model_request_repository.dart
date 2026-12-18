@@ -67,6 +67,16 @@ class ModelRequestRepository {
         );
   });
 
+  /// 更新普通会话已准备请求的脱敏元数据快照（临时会话不得调用本方法落盘调试字段）。
+  Future<void> updateContextSnapshot(
+    String id,
+    Map<String, dynamic> snapshot,
+  ) => _guard(() async {
+    await (db.update(db.modelRequests)..where((t) => t.id.equals(id))).write(
+      ModelRequestsCompanion(contextJson: Value(jsonEncode(snapshot))),
+    );
+  });
+
   Future<void> start(String id, {Future<void> Function()? onStart}) => _guard(
     () => db.transaction(() async {
       final changed =

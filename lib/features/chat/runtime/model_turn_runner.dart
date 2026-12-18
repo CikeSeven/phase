@@ -29,6 +29,7 @@ import '../../../providers/ai_provider.dart';
 import '../../../providers/openai_responses/cache_diagnostics.dart';
 import '../../../providers/dio_failure_mapper.dart';
 import '../../../providers/provider_factory.dart';
+import '../../../providers/request_dispatch_observer.dart';
 import '../../../providers/tool_result_images.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
@@ -42,7 +43,9 @@ import '../chat_operation.dart';
 import '../context/chat_context_coordinator.dart';
 import '../context/context_builder.dart';
 import '../context/context_configuration.dart';
+import '../context/context_budget_governance.dart';
 import '../context/context_meter.dart';
+import '../context/request_debug_snapshot.dart';
 import '../context/run_dynamic_context_session.dart';
 import '../model_retry.dart';
 import '../streaming_tool_argument_scanner.dart';
@@ -67,6 +70,8 @@ class ModelTurnRunnerFactory {
     required this.retryPolicy,
     required this.contexts,
     this.credentials,
+    this.onRequestDispatched,
+    this.onRequestUsageRecorded,
   });
   final ConversationRepository conversations;
   final AgentRunRepository runs;
@@ -76,6 +81,21 @@ class ModelTurnRunnerFactory {
   final AiProvider Function(ProviderProfile, String) buildProvider;
   final ModelRetryPolicy retryPolicy;
   final ChatContextCoordinator contexts;
+  final DispatchedRequestMetadataView? Function({
+    required String requestId,
+    required String conversationId,
+    required String modelId,
+    required bool isTemporarySession,
+    required DispatchedRequestEvent event,
+    required ContextTokenBreakdown breakdown,
+  })?
+  onRequestDispatched;
+  final void Function({
+    required String conversationId,
+    required String requestId,
+    required TokenUsage usage,
+  })?
+  onRequestUsageRecorded;
 
   ModelTurnRunner create({
     required AgentRun run,
@@ -103,6 +123,8 @@ class ModelTurnRunnerFactory {
     buildProvider: buildProvider,
     retryPolicy: retryPolicy,
     contexts: contexts,
+    onRequestDispatched: onRequestDispatched,
+    onRequestUsageRecorded: onRequestUsageRecorded,
   );
 }
 
@@ -125,6 +147,8 @@ class ModelTurnRunner {
     required this._buildProvider,
     required this._retryPolicy,
     required this._contexts,
+    this._onRequestDispatched,
+    this._onRequestUsageRecorded,
   }) : _repository = conversations,
        _credentials = credentials ?? ProviderCredentialResolver(keys) {
     unawaited(
@@ -153,6 +177,21 @@ class ModelTurnRunner {
   final AiProvider Function(ProviderProfile, String) _buildProvider;
   final ModelRetryPolicy _retryPolicy;
   final ChatContextCoordinator _contexts;
+  final DispatchedRequestMetadataView? Function({
+    required String requestId,
+    required String conversationId,
+    required String modelId,
+    required bool isTemporarySession,
+    required DispatchedRequestEvent event,
+    required ContextTokenBreakdown breakdown,
+  })?
+  _onRequestDispatched;
+  final void Function({
+    required String conversationId,
+    required String requestId,
+    required TokenUsage usage,
+  })?
+  _onRequestUsageRecorded;
   // 落库降频至 500ms（终态立即落盘），降低流式期 SQLite 加密序列化写入压力；
   // 界面发布对齐 Rust 16ms 帧合批，悬浮窗活动状态按 120ms 节流推送。
   static const _flushInterval = Duration(milliseconds: 500);
@@ -179,6 +218,9 @@ class ModelTurnRunner {
   List<MessagePart> _turnParts = const [];
   TokenUsage? _turnUsage;
   String? _requestId;
+  ContextMeasurement? _currentInputMeasurement;
+  bool _currentIsTemporarySession = false;
+  Map<String, dynamic> _currentContextSnapshot = const {};
   int _usageRevision = 0;
   String? _responseModelId;
   int? _turnThinkingDurationMs;
@@ -333,6 +375,17 @@ class ModelTurnRunner {
     _requestId = generateId();
     _usageRevision = 0;
     _responseModelId = null;
+    final isTemporarySession =
+        personalizationSnapshot?['isTemporarySession'] == true;
+    final initialContextSnapshot = isTemporarySession
+        ? const <String, dynamic>{}
+        : <String, dynamic>{
+            ...?inputMeasurement?.toSnapshot(),
+            'personalization': ?personalizationSnapshot,
+          };
+    _currentInputMeasurement = inputMeasurement;
+    _currentIsTemporarySession = isTemporarySession;
+    _currentContextSnapshot = initialContextSnapshot;
     await _requests.prepare(
       ModelRequestRecord(
         id: _requestId!,
@@ -344,10 +397,7 @@ class ModelTurnRunner {
         protocol: run.configuration.connection.protocol,
         requestedModelId: selection.model,
         assistantMessageId: assistantMessage.id,
-        contextSnapshot: {
-          ...?inputMeasurement?.toSnapshot(),
-          'personalization': ?personalizationSnapshot,
-        },
+        contextSnapshot: initialContextSnapshot,
         createdAt: DateTime.now(),
       ),
     );
@@ -694,6 +744,13 @@ class ModelTurnRunner {
           (status == ModelRequestStatus.failed ? _turnFailure?.name : null),
       persistResult: persist,
     );
+    if (_turnUsage != null && _requestId != null) {
+      _onRequestUsageRecorded?.call(
+        conversationId: _run.conversationId,
+        requestId: _requestId!,
+        usage: _turnUsage!,
+      );
+    }
     _turnTailId = tailId ?? _turnTailId;
     await _contexts.refreshForRun(
       run: _run,
@@ -1077,9 +1134,44 @@ class ModelTurnRunner {
     StreamSubscription<ChatChunk>? subscription;
     _doneCompleter = done;
     _acceptingChunks = true;
+    final effectiveRequest = _onRequestDispatched == null
+        ? request
+        : request.copyWith(
+            onDispatch: (event) {
+              final reqId = _requestId;
+              if (reqId == null) return;
+              final breakdown =
+                  _currentInputMeasurement?.breakdown ??
+                  ContextBudgetGovernance.analyze(
+                    request: request,
+                    outputReserveTokens:
+                        _currentInputMeasurement?.outputReserveTokens ?? 4096,
+                    marginTokens:
+                        _currentInputMeasurement?.marginTokens ?? 1024,
+                  );
+              final meta = _onRequestDispatched(
+                requestId: reqId,
+                conversationId: _run.conversationId,
+                modelId: _selection.model,
+                isTemporarySession: _currentIsTemporarySession,
+                event: event,
+                breakdown: breakdown,
+              );
+              if (meta != null && !_currentIsTemporarySession) {
+                unawaited(
+                  _requests
+                      .updateContextSnapshot(reqId, {
+                        ..._currentContextSnapshot,
+                        'dispatchedDebug': meta.toPersistedJson(),
+                      })
+                      .catchError((Object _) {}),
+                );
+              }
+            },
+          );
     try {
       subscription = provider
-          .streamChat(request)
+          .streamChat(effectiveRequest)
           .listen(
             (chunk) {
               if (identical(_doneCompleter, done)) _onChunk(chunk);

@@ -1,3 +1,4 @@
+import '../../providers/request_dispatch_observer.dart';
 import 'attachment.dart';
 import 'chat_message.dart';
 import 'reasoning_effort.dart';
@@ -143,10 +144,14 @@ class ChatRequest {
     this.extraBody,
     this.preparedPayload,
     this.cacheScope,
+    this.onDispatch,
   });
 
   /// 仅驻留内存的本地作用域；协议层不得将原始标识发送给服务商。
   final String? cacheScope;
+
+  /// 仅驻留内存的发包边界观测器（供调试面板采集最终网络体，不序列化）。
+  final RequestDispatchObserver? onDispatch;
   final String modelId;
   final List<ResolvedMessage> messages;
   final String systemPrompt;
@@ -168,6 +173,7 @@ class ChatRequest {
   ChatRequest copyWith({
     List<ResolvedMessage>? messages,
     Map<String, dynamic>? preparedPayload,
+    RequestDispatchObserver? onDispatch,
   }) => ChatRequest(
     modelId: modelId,
     messages: messages ?? this.messages,
@@ -180,6 +186,7 @@ class ChatRequest {
     extraBody: extraBody,
     preparedPayload: preparedPayload,
     cacheScope: cacheScope,
+    onDispatch: onDispatch ?? this.onDispatch,
   );
 }
 

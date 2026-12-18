@@ -13,6 +13,7 @@ import '../ai_provider.dart';
 import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
 import '../provider_headers.dart';
+import '../request_dispatch_observer.dart';
 import '../sse_transport.dart';
 import 'google_decoder.dart';
 
@@ -84,12 +85,23 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
       _profile.baseUrl,
       'v1beta/models/${request.modelId}:streamGenerateContent?alt=sse',
     );
+    final headers = _headers;
+    request.onDispatch?.call(
+      DispatchedRequestEvent(
+        protocol: protocol,
+        uri: uri,
+        headers: headers,
+        payload: payload,
+        dispatchedAt: DateTime.now(),
+        cacheScope: request.cacheScope,
+      ),
+    );
     if (_useRustDirect) {
       yield* PhaseNetClient.streamChat(
         protocol: protocol,
         uri: uri,
         payload: payload,
-        headers: _headers,
+        headers: headers,
         proxy: _proxy,
       );
       return;
@@ -98,7 +110,7 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
       dio: _dio,
       uri: uri,
       payload: payload,
-      headers: _headers,
+      headers: headers,
       // 协议状态块写入当次模型 id，与后续请求绑定。
       decode: GoogleSseDecoder.decode,
     );

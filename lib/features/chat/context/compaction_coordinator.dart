@@ -18,6 +18,7 @@ import '../../../providers/request_plan.dart';
 import '../../tools/tool.dart';
 import 'context_builder.dart';
 import 'context_meter.dart';
+import 'prompt_assembly.dart';
 import 'summary_request.dart';
 
 /// 独立分派的摘要模型目标；为 null 时复用主对话模型与连接。
@@ -83,6 +84,8 @@ class CompactionCoordinator {
     ContextPolicy policy = const ContextPolicy(),
     bool force = false,
     bool measureOnly = false,
+    bool allowInvalidBudget = false,
+    AssembledSystemPrompt? assembledPrompt,
     SummaryModelTarget? summaryTarget,
     String? summaryUnavailableNotice,
     void Function(bool)? onSummarizing,
@@ -122,6 +125,7 @@ class CompactionCoordinator {
       windowSource: windowSource,
       catalogMaxOutputTokens: catalogMaxOutputTokens,
       policy: policy,
+      assembledPrompt: assembledPrompt,
     );
     void checkBudget() {
       if (measurement.inputBudget <= 0 ||
@@ -133,7 +137,9 @@ class CompactionCoordinator {
       }
     }
 
-    if (measurement.inputBudget <= 0 || measurement.outputReserveTokens <= 0) {
+    if (!allowInvalidBudget &&
+        (measurement.inputBudget <= 0 ||
+            measurement.outputReserveTokens <= 0)) {
       throw OperationFailure(
         '上下文预算配置不可用：窗口 ${measurement.windowTokens}，输出预留 '
         '${measurement.outputReserveTokens}，协议余量 ${measurement.marginTokens}。'

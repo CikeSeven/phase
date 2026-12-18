@@ -6,6 +6,8 @@ import '../../../data/models/model_request_record.dart';
 import '../../../data/models/token_usage.dart';
 import '../../../providers/request_plan.dart';
 import '../../../providers/tool_result_images.dart';
+import 'context_budget_governance.dart';
+import 'prompt_assembly.dart';
 
 enum ContextMeasurementSource { estimated, usageAnchored }
 
@@ -33,8 +35,9 @@ class ContextMeasurement {
     required this.triggerTokens,
     required this.targetTokens,
     this.anchorRequestId,
+    this.breakdown,
   });
-  static const algorithmVersion = 1;
+  static const algorithmVersion = 2;
   final String conversationId;
   final String? branchHeadId;
   final String generation;
@@ -57,6 +60,7 @@ class ContextMeasurement {
   final int triggerTokens;
   final int targetTokens;
   final String? anchorRequestId;
+  final ContextTokenBreakdown? breakdown;
   int get inputBudget => windowTokens - outputReserveTokens - marginTokens;
   ContextMeasurementSource get source => anchorRequestId == null
       ? ContextMeasurementSource.estimated
@@ -75,6 +79,7 @@ class ContextMeasurement {
     'marginTokens': marginTokens,
     'windowSource': windowSource.name,
     'outputReserveSource': outputReserveSource.name,
+    if (breakdown != null) 'breakdown': breakdown!.toJson(),
   };
 }
 
@@ -96,6 +101,7 @@ class ContextMeter {
     ContextWindowSource? windowSource,
     int? catalogMaxOutputTokens,
     ContextPolicy policy = const ContextPolicy(),
+    AssembledSystemPrompt? assembledPrompt,
   }) async {
     final messages = plan.request.messages;
     final ids = [for (final m in messages) m.sourceMessageId];
@@ -167,6 +173,12 @@ class ContextMeter {
         : catalogMaxOutputTokens != null
         ? OutputReserveSource.catalog
         : OutputReserveSource.localDefault;
+    final breakdown = ContextBudgetGovernance.analyze(
+      request: plan.request,
+      assembledPrompt: assembledPrompt,
+      outputReserveTokens: reserve,
+      marginTokens: policy.margin,
+    );
     return ContextMeasurement(
       conversationId: conversationId,
       branchHeadId: ids.lastOrNull,
@@ -192,6 +204,7 @@ class ContextMeter {
       targetTokens: ((window - reserve - policy.margin) * policy.target)
           .floor(),
       anchorRequestId: anchorId,
+      breakdown: breakdown,
     );
   }
 

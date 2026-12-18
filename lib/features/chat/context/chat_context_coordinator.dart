@@ -33,12 +33,37 @@ import 'awareness/context_orchestrator.dart';
 import 'awareness/context_sources.dart';
 import 'awareness/ui_perception_port.dart';
 import 'compaction_coordinator.dart';
+import 'context_budget_governance.dart';
 import 'context_builder.dart';
 import 'context_configuration.dart';
+import 'context_meter.dart';
 import 'history_resolver.dart';
 import 'prompt_assembly.dart';
 import 'run_dynamic_context_session.dart';
 import 'tool_history_authorization.dart';
+
+/// 真正只读的下一轮上下文预览结果（零模型调用、零记忆写入、零写 DB、零触发压缩）。
+class NextTurnContextPreview {
+  const NextTurnContextPreview({
+    required this.conversationId,
+    required this.assembledPrompt,
+    required this.moduleOrder,
+    required this.breakdown,
+    required this.personalizationDiagnostics,
+    this.measurement,
+    this.contextBuild,
+    this.budgetWarning,
+  });
+
+  final String conversationId;
+  final AssembledSystemPrompt? assembledPrompt;
+  final List<String> moduleOrder;
+  final ContextTokenBreakdown breakdown;
+  final ContextAssemblyDiagnostics? personalizationDiagnostics;
+  final ContextMeasurement? measurement;
+  final ContextBuild? contextBuild;
+  final String? budgetWarning;
+}
 
 /// 上下文接线不持有页面状态，也不另建计量、摘要或历史事实来源。
 class ChatContextCoordinator {
@@ -658,6 +683,7 @@ class ChatContextCoordinator {
     RunCancellation cancellation,
     AiProvider provider, {
     required bool measureOnly,
+    bool allowInvalidBudget = false,
     SummaryModelTarget? summaryTarget,
     String? summaryUnavailableNotice,
   }) => CompactionCoordinator(summaries: summaries, requests: requests).build(
@@ -678,6 +704,8 @@ class ChatContextCoordinator {
     policy: prepared.configuration.contextPolicy,
     force: !measureOnly,
     measureOnly: measureOnly,
+    allowInvalidBudget: allowInvalidBudget,
+    assembledPrompt: prepared.assembledPrompt,
     summaryTarget: summaryTarget,
     summaryUnavailableNotice: summaryUnavailableNotice,
   );
@@ -693,6 +721,77 @@ class ChatContextCoordinator {
         cancellation,
         provider,
         measureOnly: true,
+      );
+    } finally {
+      closeAiProvider(provider);
+    }
+  }
+
+  /// 显式只读的下一轮预览接口：与真实 `buildForRun` 共享 100% 装配逻辑，但保证
+  /// 零模型调用、零记忆写入、零写 DB、零写 `ContextDiagnosticsStore`、零触发压缩，
+  /// 并在 `inputBudget <= 0` 时返回非致命 `budgetWarning` 而不抛异常。
+  Future<NextTurnContextPreview> previewNextTurn(
+    PreparedContext prepared,
+    RunCancellation cancellation,
+  ) async {
+    final provider = buildProvider(prepared.profile, '');
+    try {
+      final built = await _preparedBuild(
+        prepared,
+        cancellation,
+        provider,
+        measureOnly: true,
+        allowInvalidBudget: true,
+      );
+      final measurement = built.measurement;
+      String? budgetWarning;
+      if (measurement != null) {
+        if (measurement.inputBudget <= 0 ||
+            measurement.outputReserveTokens <= 0) {
+          budgetWarning =
+              '当前模型窗口配置异常：窗口 ${measurement.windowTokens}，输出预留 '
+              '${measurement.outputReserveTokens}，协议余量 ${measurement.marginTokens}。';
+        } else if (measurement.estimatedInputTokens > measurement.inputBudget) {
+          budgetWarning =
+              '预计输入（${measurement.estimatedInputTokens}）已超过可用输入预算'
+              '（${measurement.inputBudget}），发送时将自动触发降级或压缩。';
+        }
+      }
+      final breakdown =
+          measurement?.breakdown ??
+          ContextBudgetGovernance.analyze(
+            request: prepared.request,
+            assembledPrompt: prepared.assembledPrompt,
+            outputReserveTokens:
+                measurement?.outputReserveTokens ??
+                prepared.configuration.modelSelection.maxOutputTokens ??
+                prepared.configuration.catalogMaxOutputTokens ??
+                ModelCatalog.localDefaultOutputReserve,
+            marginTokens: prepared.configuration.contextPolicy.margin,
+          );
+      final moduleOrder = <String>[
+        if (prepared.assembledPrompt != null)
+          for (final t in prepared.assembledPrompt!.traces)
+            if (t.status == PromptModuleStatus.active) t.label,
+        if (prepared.request.tools.isNotEmpty)
+          'tools (${prepared.request.tools.length})',
+        if (prepared.request.messages.any((m) => m.isRuntimeContext))
+          'runtime_context',
+        if (prepared.request.messages.any((m) => m.isDynamicContext))
+          'personalization_snapshot',
+        'history (${prepared.request.messages.where((m) => !m.isRuntimeContext && !m.isDynamicContext).length})',
+      ];
+      return NextTurnContextPreview(
+        conversationId: prepared.conversationId,
+        assembledPrompt: prepared.assembledPrompt,
+        moduleOrder: List.unmodifiable(moduleOrder),
+        breakdown: breakdown,
+        personalizationDiagnostics: prepared.personalizationDiagnostics,
+        measurement: measurement,
+        contextBuild: built.withPersonalizationDiagnostics(
+          prepared.personalizationDiagnostics,
+        ),
+        budgetWarning: budgetWarning,
       );
     } finally {
       closeAiProvider(provider);
@@ -879,6 +978,7 @@ class ChatContextCoordinator {
             policy: config.contextPolicy,
             force: force,
             measureOnly: measureOnly,
+            assembledPrompt: assembled.assembledPrompt,
             summaryTarget: summary.target,
             summaryUnavailableNotice: summary.unavailableNotice,
             onSummarizing: onSummarizing,
@@ -949,6 +1049,7 @@ class ChatContextCoordinator {
                 policy: config.contextPolicy,
                 force: false,
                 measureOnly: true,
+                assembledPrompt: refreshed.assembledPrompt,
               );
           final measurement = rebuilt.measurement;
           if (measurement != null &&

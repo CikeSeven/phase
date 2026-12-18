@@ -14,6 +14,7 @@ import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
 import '../provider_headers.dart';
 import '../openai_cache_routing.dart';
+import '../request_dispatch_observer.dart';
 import '../sse_transport.dart';
 import 'responses_decoder.dart';
 
@@ -87,6 +88,16 @@ class OpenAiResponsesProvider implements CloseableAiProvider {
       uri,
       payload,
       _headers,
+    );
+    request.onDispatch?.call(
+      DispatchedRequestEvent(
+        protocol: protocol,
+        uri: uri,
+        headers: routed.headers,
+        payload: routed.payload,
+        dispatchedAt: DateTime.now(),
+        cacheScope: request.cacheScope,
+      ),
     );
     final stream = _useRustDirect
         ? PhaseNetClient.streamChat(

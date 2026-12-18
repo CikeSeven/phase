@@ -20,6 +20,7 @@ import '../tool_result_images.dart';
 import '../dio_failure_mapper.dart';
 import '../provider_headers.dart';
 import '../openai_cache_routing.dart';
+import '../request_dispatch_observer.dart';
 import '../sse_transport.dart';
 import 'sse_decoder.dart';
 
@@ -357,6 +358,16 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
       Map<String, dynamic> body,
       Map<String, String> headers,
     ) {
+      request.onDispatch?.call(
+        DispatchedRequestEvent(
+          protocol: protocol,
+          uri: uri,
+          headers: headers,
+          payload: body,
+          dispatchedAt: DateTime.now(),
+          cacheScope: request.cacheScope,
+        ),
+      );
       final raw = _useRustDirect
           ? PhaseNetClient.streamChat(
               protocol: protocol,
