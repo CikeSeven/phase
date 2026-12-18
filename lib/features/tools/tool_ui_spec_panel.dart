@@ -23,6 +23,7 @@ String uiSpecTopicLabel(String? topic) => switch (topic?.trim().toLowerCase()) {
   'composite' || 'extended' => '扩展组件',
   'data' || 'binding' || 'table' => '数据绑定',
   'actions' || 'tool' || 'toolcall' => '交互动作',
+  'core' => '基础组件',
   _ => '完整目录',
 };
 

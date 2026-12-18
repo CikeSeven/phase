@@ -168,6 +168,14 @@ void main() {
       );
       expect(preview.target, '矢量画布');
 
+      final coreRecord = makeRecord(
+        id: 'spec-core',
+        arguments: const {'topic': 'core'},
+        result: jsonEncode(UiPromptSpec.specPayload('core')),
+      );
+      expect(ToolPresentation.outputText(coreRecord), contains('主题：基础组件'));
+      expect(ToolPresentation.outputText(coreRecord), contains('Slider'));
+
       // 编排查阅归类与针脚语义
       expect(stitchKindForTool(ReadUiSpecTool.toolName), StitchKind.read);
       final msg = ChatMessage(

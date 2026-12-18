@@ -122,12 +122,16 @@ List<RuntimeContextPart> contextRuntimeParts(
     parts.add(section('skills', '当前已停用所有 Skill。'));
   }
 
-  // 5. generative_ui 分区（仅常驻必要触发说明；无工具时不提及 read_ui_spec）
+  // 5. generative_ui 分区（常驻精简基础规范作为稳定前缀复用；仅当 read_ui_spec 已暴露时附带按需读取提示）
   if (config.generativeUiEnabled) {
-    final uiPrompt = hasTools
-        ? UiPromptSpec.corePrompt
-        : '支持 `<phase-ui version="1" id="..." form="inline|panel|card" title="...">` 生成交互界面（计算器、表单、图表、矢量图）；纯问答用文字。';
-    parts.add(section('generative_ui', uiPrompt));
+    final hasSpecTool =
+        hasTools && config.exposedTools.contains(ReadUiSpecTool.toolName);
+    parts.add(
+      section(
+        'generative_ui',
+        UiPromptSpec.corePromptFor(includeSpecToolHint: hasSpecTool),
+      ),
+    );
   } else if (previouslyEmittedSections.contains('generative_ui')) {
     parts.add(section('generative_ui', '当前已停用生成式 UI，仅以纯文本回答。'));
   }

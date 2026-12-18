@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/message_part.dart';
+import 'package:phase/features/chat/context/context_budget_governance.dart';
+import 'package:phase/features/generative_ui/engine/ui_component_registry.dart';
 import 'package:phase/features/generative_ui/engine/ui_parser.dart';
 import 'package:phase/features/generative_ui/engine/ui_prompt_spec.dart';
 import 'package:phase/features/generative_ui/engine/ui_validator.dart';
@@ -197,36 +199,78 @@ void main() {
       expect(col.children[2].nodeError, isNull);
     });
 
-    test('read_ui_spec 全部内置示例通过解析与校验且零未知属性警告', () {
+    test('标签属性表达式包含反引号模板与 > 符号时不被截断并通过校验', () {
+      const tplDoc = r'''
+<phase-ui version="1" id="tpl" form="card" title="模板测试">
+  <state name="a1" type="number" initial="120"/>
+  <Column gap="2">
+    <Action kind="copy" label="复制" value={`角度=${a1 > 90 ? "大" : "小"} (${a1}°)`} footer/>
+  </Column>
+</phase-ui>''';
+      final validated = UiValidator().validate(UiParser.parseDocument(tplDoc));
+      expect(validated.hasFatalError, isFalse);
+      expect(validated.diagnostics, isEmpty);
+      expect(validated.children.single.children.single.nodeError, isNull);
+    });
+
+    test('常驻基础规范与 read_ui_spec 全主题示例均出自注册表、Token 控预算且零诊断通过', () {
+      // 1. 统一规范来源：每个组件的 primaryAttrs 必须严格属于 allowedAttrs
+      for (final spec in UiComponentRegistry.allSpecs) {
+        for (final attr in spec.primaryAttrs) {
+          expect(
+            spec.allowedAttrs.contains(attr),
+            isTrue,
+            reason: '${spec.name}.primaryAttrs 包含未登记属性 $attr',
+          );
+        }
+      }
+
+      // 2. 常驻基础规范 Token 落在 Issue #53 设定的 800–1500 预算区间内
+      final promptWithTool = UiPromptSpec.corePromptFor(
+        includeSpecToolHint: true,
+      );
+      final promptNoTool = UiPromptSpec.corePromptFor(
+        includeSpecToolHint: false,
+      );
+      final tokensWithTool = ContextBudgetGovernance.estimateTextTokens(
+        promptWithTool,
+      );
+      final tokensNoTool = ContextBudgetGovernance.estimateTextTokens(
+        promptNoTool,
+      );
+      expect(tokensWithTool, inInclusiveRange(800, 1500));
+      expect(tokensNoTool, inInclusiveRange(700, 1500));
+      expect(promptWithTool, contains('read_ui_spec'));
+      expect(promptNoTool, isNot(contains('read_ui_spec')));
+      expect(promptNoTool, contains('Slider('));
+      expect(promptNoTool, contains('Segmented('));
+      expect(promptNoTool, contains('<phase-ui'));
+
+      // 3. 常驻示例与 read_ui_spec 全部主题示例均零错误、零未知属性警告
       final validator = UiValidator();
-
-      final allExample = UiPromptSpec.specPayload('all')['example']! as String;
-      final allDoc = validator.validate(UiParser.parseDocument(allExample));
-      expect(allDoc.hasFatalError, isFalse);
-      expect(allDoc.diagnostics, isEmpty);
-
-      final canvasExample =
-          UiPromptSpec.specPayload('canvas')['example']! as String;
-      final canvasDoc = validator.validate(
-        UiParser.parseDocument(
-          '<phase-ui version="1" id="spec_canvas" form="card" title="画布示例">$canvasExample</phase-ui>',
-        ),
-      );
-      expect(canvasDoc.hasFatalError, isFalse);
-      expect(canvasDoc.diagnostics, isEmpty);
-
-      final actionsExample =
-          UiPromptSpec.specPayload('actions')['example']! as String;
-      final actionsDoc = validator.validate(
-        UiParser.parseDocument(
-          '<phase-ui version="1" id="spec_actions" form="card" title="动作示例">'
-          '<state name="t" type="number" initial="0" min="0" max="360"/>'
-          '<state name="selected" type="list" initial="a"/>'
-          '<Row gap="2">$actionsExample</Row></phase-ui>',
-        ),
-      );
-      expect(actionsDoc.hasFatalError, isFalse);
-      expect(actionsDoc.diagnostics, isEmpty);
+      for (final topic in const [
+        'all',
+        'core',
+        'canvas',
+        'composite',
+        'data',
+        'actions',
+      ]) {
+        final payload = UiPromptSpec.specPayload(topic);
+        final example = payload['example']! as String;
+        final wrapped = example.trimLeft().startsWith('<phase-ui')
+            ? example
+            : '<phase-ui version="1" id="spec_$topic" form="card" title="示例">'
+                  '<state name="angle" type="number" initial="30" min="0" max="360"/>'
+                  '<state name="t" type="number" initial="0" min="0" max="360"/>'
+                  '<state name="selected" type="list" initial="a"/>'
+                  '<state name="startDate" type="string" initial="2026-12-19"/>'
+                  '<state name="tier" type="string" initial="std"/>'
+                  '<Column gap="2">$example</Column></phase-ui>';
+        final doc = validator.validate(UiParser.parseDocument(wrapped));
+        expect(doc.hasFatalError, isFalse, reason: 'topic=$topic');
+        expect(doc.diagnostics, isEmpty, reason: 'topic=$topic');
+      }
     });
 
     test('未闭合流式块解析 allowIncomplete: true 保留已完成子节点', () {

@@ -1,10 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/conversation_mode.dart';
+import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/data/models/workspace.dart';
 import 'package:phase/features/chat/context/context_configuration.dart';
+import 'package:phase/features/generative_ui/engine/ui_prompt_spec.dart';
 
 void main() {
   RunConfiguration makeConfig({
@@ -147,5 +149,54 @@ void main() {
     final bySection = {for (final p in parts) p.section: p.text};
     expect(bySection['environment'], isNotNull);
     expect(bySection['environment'], isNot(contains('未开放虚拟屏控制')));
+  });
+
+  test('生成式 UI 常驻基础规范兼容无工具模型，且作为稳定前缀在后续轮次不重复发射', () {
+    // 1. 启用 UI 且暴露 read_ui_spec：注入常驻基础规范 + 进阶按需提示
+    final withToolParts = contextRuntimeParts(
+      makeConfig(
+        supportsTools: true,
+        enabledTools: const {'web_search', ReadUiSpecTool.toolName},
+        generativeUiEnabled: true,
+      ),
+    );
+    final withToolUi = withToolParts
+        .firstWhere((p) => p.section == 'generative_ui')
+        .text;
+    expect(withToolUi, contains('Slider('));
+    expect(withToolUi, contains('Segmented('));
+    expect(withToolUi, contains('read_ui_spec'));
+
+    // 2. 启用 UI 但不支持工具：仍注入完整基础规范，不提及 read_ui_spec
+    final noToolParts = contextRuntimeParts(
+      makeConfig(
+        supportsTools: false,
+        enabledTools: const {},
+        generativeUiEnabled: true,
+      ),
+    );
+    final noToolUi = noToolParts
+        .firstWhere((p) => p.section == 'generative_ui')
+        .text;
+    expect(noToolUi, contains('Slider('));
+    expect(noToolUi, contains('Segmented('));
+    expect(noToolUi, contains('<phase-ui'));
+    expect(noToolUi, isNot(contains('read_ui_spec')));
+
+    // 3. 稳定前缀：第二轮配置未变时，RuntimeContextPart.changes 不重复发射 generative_ui
+    final secondTurnChanges = RuntimeContextPart.changes(
+      withToolParts,
+      contextRuntimeParts(
+        makeConfig(
+          supportsTools: true,
+          enabledTools: const {'web_search', ReadUiSpecTool.toolName},
+          generativeUiEnabled: true,
+        ),
+      ),
+    );
+    expect(
+      secondTurnChanges.where((p) => p.section == 'generative_ui'),
+      isEmpty,
+    );
   });
 }
