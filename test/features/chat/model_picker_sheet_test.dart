@@ -878,6 +878,15 @@ void main() {
         const ValueKey('model-picker-conversation-mode'),
       );
       expect(modeSegment, findsOneWidget);
+      expect(find.text('对话模式'), findsNothing);
+      expect(find.text(ConversationMode.chat.description), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('model-picker-footer')),
+          matching: modeSegment,
+        ),
+        findsNothing,
+      );
       expect(
         tester
             .widget<QiaoyueSegmentedControl<ConversationMode>>(modeSegment)

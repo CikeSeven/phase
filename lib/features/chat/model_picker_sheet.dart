@@ -61,7 +61,7 @@ Future<void> showModelPickerSheet(BuildContext context) async {
   }
 }
 
-/// 巧月「选择助手和模型」底板：横向助手选择片、搜索框、服务商分组模型行、底部对话模式 / 上下文上限 / 推理等级。
+/// 巧月「选择助手和模型」底板：标题右侧 `Chat / Agent` 滑块、横向助手选择片、搜索框、服务商分组模型行、底部上下文上限与推理等级五档分段器。
 class ModelPickerSheet extends ConsumerStatefulWidget {
   const ModelPickerSheet({super.key});
 
@@ -123,23 +123,34 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
         ref.watch(assistantsProvider).value ?? const <Assistant>[];
     final currentAssistant = ref.watch(currentAssistantProvider(active));
     final conversationMode = ref.watch(conversationModeProvider).value;
-    final hasProfiles = profiles.value?.isNotEmpty ?? false;
     final entries = _entriesFor(profiles.value ?? const []);
     final selected = _selectedEntry(entries);
 
     return AppSheet(
       title: '选择助手和模型',
+      titleTrailing: conversationMode == null
+          ? null
+          : ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 128),
+              child: QiaoyueSegmentedControl<ConversationMode>(
+                key: const ValueKey('model-picker-conversation-mode'),
+                height: 36,
+                value: conversationMode,
+                options: [
+                  for (final mode in ConversationMode.values)
+                    (value: mode, label: mode.label),
+                ],
+                onChanged: _savingMode ? null : _selectConversationMode,
+              ),
+            ),
       contentPadding: EdgeInsets.zero,
       footer:
           _initialized &&
               !profiles.hasError &&
-              hasProfiles &&
-              (selected != null ||
-                  _saveError != null ||
-                  conversationMode != null)
-          ? _buildFooter(selected, conversationMode)
+              (selected != null || _saveError != null)
+          ? _buildFooter(selected)
           : null,
-      footerMaxHeightFactor: 0.45,
+      footerMaxHeightFactor: 0.42,
       child: profiles.when(
         data: (profiles) {
           if (profiles.isEmpty) {
@@ -506,10 +517,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     );
   }
 
-  Widget _buildFooter(
-    _PickerEntry? selected,
-    ConversationMode? conversationMode,
-  ) {
+  Widget _buildFooter(_PickerEntry? selected) {
     final qy = context.qy;
     final m = selected?.model;
     return Column(
@@ -517,42 +525,6 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (conversationMode != null) ...[
-          Row(
-            children: [
-              Text(
-                '对话模式',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: qy.ink2,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  conversationMode.description,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                  style: TextStyle(fontSize: 12, color: qy.ink3),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          QiaoyueSegmentedControl<ConversationMode>(
-            key: const ValueKey('model-picker-conversation-mode'),
-            height: 40,
-            value: conversationMode,
-            options: [
-              for (final mode in ConversationMode.values)
-                (value: mode, label: mode.label),
-            ],
-            onChanged: _savingMode ? null : _selectConversationMode,
-          ),
-          if (selected != null && m != null) const SizedBox(height: 8),
-        ],
         if (selected != null && m != null)
           InkWell(
             key: const ValueKey('model-picker-limits'),
