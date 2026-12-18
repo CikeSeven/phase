@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,19 +8,19 @@ import '../../core/theme/app_radius.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/icons/icons.dart';
 import '../../data/models/attachment.dart';
 import 'content_file_saver.dart';
-import '../../core/widgets/icons/icons.dart';
 
-Future<void> copyContentText(BuildContext context, String text) async {
-  String result;
+/// 复制正文到剪贴板；成功时不弹 Toast（由按钮原位复制动效回执），仅失败时提示。
+Future<bool> copyContentText(BuildContext context, String text) async {
   try {
     await Clipboard.setData(ClipboardData(text: text));
-    result = '已复制';
+    return true;
   } on PlatformException {
-    result = '复制失败，请重试';
+    if (context.mounted) _showFeedback(context, '复制失败，请重试');
+    return false;
   }
-  if (context.mounted) _showFeedback(context, result);
 }
 
 void _showFeedback(BuildContext context, String message) {
@@ -81,12 +83,10 @@ class ContentToolbox extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (text case final content? when content.trim().isNotEmpty)
-          IconButton(
-            key: const ValueKey('copy-message'),
-            tooltip: '复制文本',
+          ContentCopyButton(
+            buttonKey: const ValueKey('copy-message'),
+            text: content,
             style: buttonStyle,
-            onPressed: () => copyContentText(context, content),
-            icon: const QiaoyueIcon(QiaoyueIcons.copy, size: iconSize),
           ),
         if (attachment case final file?) _SaveButton(attachment: file),
         if (onFork != null)
@@ -117,6 +117,111 @@ class ContentToolbox extends StatelessWidget {
             child: tail,
           ),
       ],
+    );
+  }
+}
+
+/// 紧凑消息复制图标按钮：写入剪贴板后在原位播放 `QiaoyueMotions.copy` 丝线动效，
+/// 成功时不弹 Toast，仅在剪贴板写入失败时提示。
+class ContentCopyButton extends StatefulWidget {
+  const ContentCopyButton({
+    required this.text,
+    this.buttonKey,
+    this.tooltip = '复制文本',
+    this.copiedTooltip = '已复制',
+    this.style,
+    this.iconSize = ContentToolbox.iconSize,
+    this.active = true,
+    this.onFeedbackFinished,
+    super.key,
+  });
+
+  final String text;
+  final Key? buttonKey;
+  final String tooltip;
+  final String copiedTooltip;
+  final ButtonStyle? style;
+  final double iconSize;
+
+  /// 外层容器是否处于可见交互态；收起或切走时取消回执计时，避免滞后触发 [onFeedbackFinished]。
+  final bool active;
+  final VoidCallback? onFeedbackFinished;
+
+  @override
+  State<ContentCopyButton> createState() => _ContentCopyButtonState();
+}
+
+class _ContentCopyButtonState extends State<ContentCopyButton> {
+  Timer? _feedbackTimer;
+  bool _copying = false;
+  bool _copied = false;
+  int _copyRevision = 0;
+
+  void _resetFeedback() {
+    _feedbackTimer?.cancel();
+    _feedbackTimer = null;
+    _copied = false;
+  }
+
+  @override
+  void didUpdateWidget(covariant ContentCopyButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text || (oldWidget.active && !widget.active)) {
+      _resetFeedback();
+    }
+  }
+
+  @override
+  void dispose() {
+    _feedbackTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _handleCopy() async {
+    if (_copying || !widget.active) return;
+    _copying = true;
+    final snapshot = widget.text;
+    try {
+      final copied = await copyContentText(context, snapshot);
+      if (!mounted || !widget.active || widget.text != snapshot) return;
+      _feedbackTimer?.cancel();
+      if (!copied) {
+        if (_copied) setState(() => _copied = false);
+        return;
+      }
+      setState(() {
+        _copied = true;
+        _copyRevision++;
+      });
+      _feedbackTimer = Timer(QiaoyueMotions.copy.duration, () {
+        _feedbackTimer = null;
+        if (!mounted || !widget.active) return;
+        setState(() => _copied = false);
+        widget.onFeedbackFinished?.call();
+      });
+    } finally {
+      _copying = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Semantics(
+      liveRegion: _copied,
+      child: IconButton(
+        key: widget.buttonKey,
+        tooltip: _copied ? widget.copiedTooltip : widget.tooltip,
+        style: widget.style ?? ContentToolbox.compactButtonStyle(context),
+        onPressed: _handleCopy,
+        icon: QiaoyueAnimatedIcon.trigger(
+          QiaoyueMotions.copy,
+          trigger: _copied ? _copyRevision : null,
+          icon: _copied ? QiaoyueIcons.confirm : QiaoyueIcons.copy,
+          size: widget.iconSize,
+          color: _copied ? qy.ready : qy.ink2,
+        ),
+      ),
     );
   }
 }

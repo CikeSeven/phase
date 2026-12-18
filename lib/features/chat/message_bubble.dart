@@ -64,7 +64,7 @@ int messageTextLength(ChatMessage message) {
   return total;
 }
 
-/// 复制整条消息正文并展示统一提示。
+/// 复制整条消息正文到剪贴板（失败时弹出统一错误提示）。
 Future<void> copyMessageText(BuildContext context, ChatMessage message) =>
     copyContentText(context, message.text);
 

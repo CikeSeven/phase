@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
@@ -5,6 +7,7 @@ import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/icons/icons.dart';
 import '../../data/models/attachment.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/message_part.dart';
@@ -14,12 +17,13 @@ import 'attachment_chips.dart';
 import 'branch_switcher.dart';
 import 'chat_selection_area.dart';
 import 'message_branch_tree.dart';
-import '../../core/widgets/icons/icons.dart';
+import 'user_message_text.dart';
 
 /// 巧月用户消息气泡：
 /// - 输入：用户消息、解析后的附件、错误态、入场动画开关、同级分支元信息及左侧操作栏受控状态。
-/// - 输出：右对齐最大 78% 宽色块，支持长按选中文本（与助手消息一致）、点按左侧展开编辑/复制，
-///   存在同级编辑分支时在气泡下方右对齐展示 `< 1/2 >` 分支切换器。
+/// - 输出：右对齐最大 78% 宽色块，支持长按选中文本（与助手消息一致）、超 6 行默认折叠并末行渐隐
+///   且底部靠左提供展开/收起、点按正文在气泡左上角顶对齐展开编辑/复制，存在同级编辑分支时在气泡下方
+///   右对齐展示 `< 1/2 >` 分支切换器。
 /// - 副作用：触发剪贴板复制、编辑重发、分支切换回调或清理页面文本选区。
 class UserMessageBubble extends StatefulWidget {
   const UserMessageBubble({
@@ -148,9 +152,9 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
     widget.onEdit?.call();
   }
 
-  void _handleCopy() {
+  void _handleSemanticsCopy() {
     _dismissActions();
-    copyContentText(context, widget.message.text);
+    unawaited(copyContentText(context, widget.message.text));
   }
 
   @override
@@ -186,7 +190,7 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
       if (widget.onEdit != null)
         const CustomSemanticsAction(label: '编辑消息'): _handleEdit,
       if (hasCopyableText)
-        const CustomSemanticsAction(label: '复制消息'): _handleCopy,
+        const CustomSemanticsAction(label: '复制消息'): _handleSemanticsCopy,
     };
 
     Widget bubbleMaterial = Material(
@@ -208,37 +212,61 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
         key: ValueKey('user-message-bubble-${widget.message.id}'),
         borderRadius: AppRadius.controlAll,
         onTap: _hasAnyAction ? _handleBubbleTap : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (widget.attachments.isNotEmpty) ...[
-                SelectionContainer.disabled(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.attachments.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  10,
+                  14,
+                  userText.isNotEmpty || bubbleEvents.isNotEmpty
+                      ? AppSpacing.s
+                      : 10,
+                ),
+                child: SelectionContainer.disabled(
                   child: MessageAttachments(attachments: widget.attachments),
                 ),
-                if (userText.isNotEmpty || bubbleEvents.isNotEmpty)
-                  const SizedBox(height: AppSpacing.s),
-              ],
-              if (userText.isNotEmpty)
-                Text(
-                  userText,
-                  style: TextStyle(
-                    fontSize: 15,
-                    height: 24 / 15,
-                    color: widget.isError ? qy.err : qy.ink,
-                  ),
+              ),
+            if (userText.isNotEmpty)
+              UserMessageText(
+                messageId: widget.message.id,
+                text: userText,
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 24 / 15,
+                  color: widget.isError ? qy.err : qy.ink,
                 ),
-              for (var i = 0; i < bubbleEvents.length; i++) ...[
-                if (userText.isNotEmpty || i > 0)
-                  const SizedBox(height: AppSpacing.xs),
-                SelectionContainer.disabled(
-                  child: UiEventPartView(part: bubbleEvents[i]),
+                toggleColor: widget.isError ? qy.err : qy.ink2,
+                topPadding: widget.attachments.isNotEmpty ? 0 : 10,
+                bottomPadding: bubbleEvents.isNotEmpty ? 0 : 10,
+              ),
+            if (bubbleEvents.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  userText.isNotEmpty
+                      ? AppSpacing.xs
+                      : (widget.attachments.isNotEmpty ? 0 : 10),
+                  14,
+                  10,
                 ),
-              ],
-            ],
-          ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < bubbleEvents.length; i++) ...[
+                      if (i > 0) const SizedBox(height: AppSpacing.xs),
+                      SelectionContainer.disabled(
+                        child: UiEventPartView(part: bubbleEvents[i]),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -265,15 +293,15 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
             LayoutBuilder(
               builder: (context, constraints) => Row(
                 mainAxisAlignment: MainAxisAlignment.end,
-                crossAxisAlignment: CrossAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _UserMessageActionCluster(
                     messageId: widget.message.id,
                     visible: showActions,
                     canEdit: widget.onEdit != null,
-                    canCopy: hasCopyableText,
+                    copyText: hasCopyableText ? widget.message.text : null,
                     onEdit: _handleEdit,
-                    onCopy: _handleCopy,
+                    onCopyFeedbackFinished: _dismissActions,
                   ),
                   Flexible(
                     child: ConstrainedBox(
@@ -325,23 +353,23 @@ class _UserMessageBubbleState extends State<UserMessageBubble>
   }
 }
 
-/// 用户消息左侧的编辑/复制操作按钮组，沿临界弹簧自气泡左缘滑出。
+/// 用户消息左侧顶对齐的编辑/复制操作按钮组，沿临界弹簧自气泡左缘滑出。
 class _UserMessageActionCluster extends StatefulWidget {
   const _UserMessageActionCluster({
     required this.messageId,
     required this.visible,
     required this.canEdit,
-    required this.canCopy,
+    required this.copyText,
     required this.onEdit,
-    required this.onCopy,
+    required this.onCopyFeedbackFinished,
   });
 
   final String messageId;
   final bool visible;
   final bool canEdit;
-  final bool canCopy;
+  final String? copyText;
   final VoidCallback onEdit;
-  final VoidCallback onCopy;
+  final VoidCallback onCopyFeedbackFinished;
 
   @override
   State<_UserMessageActionCluster> createState() =>
@@ -420,7 +448,8 @@ class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
     }
     final buttonStyle = ContentToolbox.compactButtonStyle(context);
     final buttons = Padding(
-      padding: const EdgeInsets.only(right: AppSpacing.xs),
+      // 40dp 按钮搭配 2dp 顶边距：单行 44dp 气泡下恰好居中，多行气泡下紧贴气泡顶缘。
+      padding: const EdgeInsets.only(right: AppSpacing.xs, top: 2),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -435,16 +464,13 @@ class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
                 size: ContentToolbox.iconSize,
               ),
             ),
-          if (widget.canCopy)
-            IconButton(
-              key: ValueKey('copy-user-message-${widget.messageId}'),
-              tooltip: '复制文本',
+          if (widget.copyText case final text?)
+            ContentCopyButton(
+              buttonKey: ValueKey('copy-user-message-${widget.messageId}'),
+              text: text,
               style: buttonStyle,
-              onPressed: widget.onCopy,
-              icon: const QiaoyueIcon(
-                QiaoyueIcons.copy,
-                size: ContentToolbox.iconSize,
-              ),
+              active: widget.visible,
+              onFeedbackFinished: widget.onCopyFeedbackFinished,
             ),
         ],
       ),
@@ -468,7 +494,7 @@ class _UserMessageActionClusterState extends State<_UserMessageActionCluster>
               final opacity = _fade.value;
               return ClipRect(
                 child: Align(
-                  alignment: Alignment.centerRight,
+                  alignment: Alignment.topRight,
                   widthFactor: t,
                   child: Opacity(
                     opacity: opacity,
