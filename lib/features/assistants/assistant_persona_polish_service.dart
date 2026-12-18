@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/error/failure.dart';
+import '../../core/utils/id.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/chat_request.dart';
 import '../../data/models/model_selection.dart' as model;
@@ -81,6 +82,7 @@ abstract final class AssistantPersonaPolishService {
         reasoningEffort: ReasoningEffort.off,
         temperature: 0.4,
         maxOutputTokens: 512,
+        cacheScope: 'polish:${generateId()}',
       );
       final response = await requestSummary(provider, request, cancellation);
       if (response.cancelled || cancellation.isCancelled) return null;

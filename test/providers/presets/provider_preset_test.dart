@@ -25,6 +25,54 @@ void main() {
     expect(presetById('google').protocol, ApiProtocol.googleGenerativeAi);
     expect(presetById('deepseek').protocol, ApiProtocol.openaiCompletions);
     expect(presetById('xai').protocol, ApiProtocol.openaiResponses);
+    expect(presetById('opencode').protocol, ApiProtocol.openaiCompletions);
+    expect(
+      presetById('opencode').baseUrl,
+      'https://opencode.ai/inference/openai/v1',
+    );
+    expect(presetById('opencode-go').protocol, ApiProtocol.openaiCompletions);
+    expect(
+      presetById('opencode-go').baseUrl,
+      'https://opencode.ai/inference/go/openai/v1',
+    );
+  });
+
+  test('OpenCode 预设多协议基础地址解析与官方地址判定', () {
+    final opencode = presetById('opencode');
+    expect(
+      opencode.baseUrlForProtocol(ApiProtocol.openaiCompletions),
+      'https://opencode.ai/inference/openai/v1',
+    );
+    expect(
+      opencode.baseUrlForProtocol(ApiProtocol.openaiResponses),
+      'https://opencode.ai/inference/openai/v1',
+    );
+    expect(
+      opencode.baseUrlForProtocol(ApiProtocol.anthropicMessages),
+      'https://opencode.ai/inference/anthropic',
+    );
+    expect(
+      opencode.baseUrlForProtocol(ApiProtocol.googleGenerativeAi),
+      'https://opencode.ai/inference/google',
+    );
+    expect(
+      opencode.isDefaultBaseUrl('https://opencode.ai/inference/anthropic/'),
+      isTrue,
+    );
+    expect(
+      opencode.isDefaultBaseUrl('https://proxy.example/inference/openai/v1'),
+      isFalse,
+    );
+
+    final go = presetById('opencode-go');
+    expect(
+      go.baseUrlForProtocol(ApiProtocol.anthropicMessages),
+      'https://opencode.ai/inference/go/anthropic',
+    );
+    expect(
+      go.baseUrlForProtocol(ApiProtocol.googleGenerativeAi),
+      'https://opencode.ai/inference/go/google',
+    );
   });
 
   test('ollama 不需要 API Key', () {

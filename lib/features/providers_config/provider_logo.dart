@@ -32,6 +32,8 @@ class ProviderLogo extends StatelessWidget {
     'siliconflow': 'siliconflow',
     'minimax': 'minimax',
     'minimax-cn': 'minimax',
+    'opencode': 'opencode',
+    'opencode-go': 'opencode',
     'openrouter': 'openrouter',
     'groq': 'groq',
     'xai': 'xai',

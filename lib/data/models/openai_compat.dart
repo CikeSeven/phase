@@ -57,6 +57,12 @@ class OpenAiCompat {
         thinkingFormat: ThinkingFormat.openrouter,
       );
     }
+    if (url.contains('opencode.ai')) {
+      return const OpenAiCompat(
+        maxTokensField: 'max_tokens',
+        supportsDeveloperRole: false,
+      );
+    }
     if (url.contains('api.moonshot')) {
       return const OpenAiCompat(maxTokensField: 'max_tokens');
     }

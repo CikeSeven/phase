@@ -554,6 +554,7 @@ extension _MemoryConsolidatorBatchX on MemoryConsolidator {
         reasoningEffort: ReasoningEffort.off,
         maxOutputTokens: effectiveMaxOutput,
         extraBody: targetModelConfig?.extraBody,
+        cacheScope: 'memory-batch:${leader.job.id}',
       );
 
       requestId = generateId();

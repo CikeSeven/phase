@@ -17,12 +17,12 @@ class PromptCacheKey {
   Future<Hmac>? _pending;
 
   /// 同一进程内的并发首请求共用一次初始化。读取失败不覆盖原值。
-  Future<String> derive(String input) async {
+  Future<String> derive(String input, {String prefix = 'pc_'}) async {
     final pending = _pending ??= _load();
     try {
       final mac = await pending;
       final digest = mac.convert(utf8.encode(input)).toString();
-      return 'pc_${digest.substring(0, 48)}';
+      return '$prefix${digest.substring(0, 48)}';
     } on Object {
       if (identical(pending, _pending)) _pending = null;
       throw const StorageFailure('提示缓存路由密钥不可用');

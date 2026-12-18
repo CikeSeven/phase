@@ -10,6 +10,7 @@ class ProviderPreset {
     required this.name,
     required this.protocol,
     required this.baseUrl,
+    this.protocolBaseUrls = const {},
     this.requiresApiKey = true,
     this.note,
   });
@@ -19,9 +20,34 @@ class ProviderPreset {
   final ApiProtocol protocol;
   final String baseUrl;
 
+  /// 多协议网关按协议区分的官方基础地址（如 OpenCode 的 OpenAI / Anthropic / Gemini 路径）。
+  final Map<ApiProtocol, String> protocolBaseUrls;
+
   /// 本地服务（如 Ollama）不需要 API Key，表单隐藏 Key 输入。
   final bool requiresApiKey;
   final String? note;
+
+  /// 返回指定协议对应的预设基础地址；未单独声明时回退 [baseUrl]。
+  String baseUrlForProtocol(ApiProtocol target) =>
+      protocolBaseUrls[target] ?? baseUrl;
+
+  /// 判断给定地址是否为本预设声明的官方基础地址（忽略末尾斜杠）。
+  bool isDefaultBaseUrl(String rawUrl) {
+    final normalized = _trimTrailingSlashes(rawUrl.trim());
+    if (normalized.isEmpty) return false;
+    if (_trimTrailingSlashes(baseUrl) == normalized) return true;
+    return protocolBaseUrls.values.any(
+      (candidate) => _trimTrailingSlashes(candidate) == normalized,
+    );
+  }
+}
+
+String _trimTrailingSlashes(String value) {
+  var end = value.length;
+  while (end > 0 && value.codeUnitAt(end - 1) == 0x2F) {
+    end--;
+  }
+  return value.substring(0, end);
 }
 
 /// 内置服务商预设。id 必须唯一。
@@ -97,6 +123,32 @@ const providerPresets = <ProviderPreset>[
     name: 'MiniMax 国内版',
     protocol: ApiProtocol.openaiCompletions,
     baseUrl: 'https://api.minimaxi.com/v1',
+  ),
+  ProviderPreset(
+    id: 'opencode',
+    name: 'OpenCode',
+    protocol: ApiProtocol.openaiCompletions,
+    baseUrl: 'https://opencode.ai/inference/openai/v1',
+    protocolBaseUrls: {
+      ApiProtocol.openaiCompletions: 'https://opencode.ai/inference/openai/v1',
+      ApiProtocol.openaiResponses: 'https://opencode.ai/inference/openai/v1',
+      ApiProtocol.anthropicMessages: 'https://opencode.ai/inference/anthropic',
+      ApiProtocol.googleGenerativeAi: 'https://opencode.ai/inference/google',
+    },
+  ),
+  ProviderPreset(
+    id: 'opencode-go',
+    name: 'OpenCode Go',
+    protocol: ApiProtocol.openaiCompletions,
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    protocolBaseUrls: {
+      ApiProtocol.openaiCompletions:
+          'https://opencode.ai/inference/go/openai/v1',
+      ApiProtocol.openaiResponses: 'https://opencode.ai/inference/go/openai/v1',
+      ApiProtocol.anthropicMessages:
+          'https://opencode.ai/inference/go/anthropic',
+      ApiProtocol.googleGenerativeAi: 'https://opencode.ai/inference/go/google',
+    },
   ),
   ProviderPreset(
     id: 'openrouter',

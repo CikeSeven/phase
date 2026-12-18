@@ -9,6 +9,8 @@ import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/provider_gateway.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/providers/ai_provider.dart';
+import 'package:phase/providers/anthropic_messages/anthropic_messages_provider.dart';
+import 'package:phase/providers/google_generative_ai/google_generative_ai_provider.dart';
 import 'package:phase/providers/openai_completions/openai_completions_provider.dart';
 import 'package:phase/providers/openai_responses/openai_responses_provider.dart';
 import 'package:phase/providers/request_plan.dart';
@@ -96,5 +98,76 @@ void main() {
         },
       );
     }
+  }
+
+  for (final protocol in const [
+    ApiProtocol.anthropicMessages,
+    ApiProtocol.googleGenerativeAi,
+  ]) {
+    test(
+      '${protocol.name} 在 opencodeSessionHeader 下仅对聊天请求发送 x-opencode-session',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final sessions = <String?>[];
+        final paths = <String>[];
+        server.listen((req) async {
+          sessions.add(req.headers.value('x-opencode-session'));
+          paths.add(req.uri.path);
+          await utf8.decoder.bind(req).join();
+          if (req.uri.path.endsWith('/models')) {
+            req.response.headers.contentType = ContentType.json;
+            req.response.write(
+              protocol == ApiProtocol.googleGenerativeAi
+                  ? '{"models":[]}'
+                  : '{"data":[]}',
+            );
+          } else {
+            req.response.headers.set('Content-Type', 'text/event-stream');
+            req.response.write(
+              protocol == ApiProtocol.anthropicMessages
+                  ? 'data: {"type":"message_stop"}\n\n'
+                  : 'data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}\n\n',
+            );
+          }
+          await req.response.close();
+        });
+
+        final profile = ProviderProfile(
+          id: 'p-oc',
+          name: 'opencode',
+          baseUrl: 'http://127.0.0.1:${server.port}',
+          protocol: protocol,
+          gatewayConfig: const ProviderGatewayConfig(
+            promptCacheRouting: PromptCacheRouting.opencodeSessionHeader,
+          ),
+          createdAt: DateTime(2026),
+        );
+        final dio = Dio();
+        addTearDown(() => dio.close(force: true));
+        final AiProvider provider = protocol == ApiProtocol.anthropicMessages
+            ? AnthropicMessagesProvider(profile: profile, apiKey: 'k', dio: dio)
+            : GoogleGenerativeAiProvider(
+                profile: profile,
+                apiKey: 'k',
+                dio: dio,
+              );
+        addTearDown(() => closeAiProvider(provider));
+
+        const request = ChatRequest(
+          modelId: 'claude-haiku-5-5',
+          messages: [],
+          cacheScope: 'chat:opencode-session',
+        );
+        await provider.streamChat(request).drain<void>();
+        await provider.streamChat(request).drain<void>();
+        await provider.listModels();
+        expect(paths, hasLength(3));
+        expect(sessions, hasLength(3));
+        expect(sessions[0], matches(RegExp(r'^ses_[a-f0-9]{48}$')));
+        expect(sessions[1], sessions[0]);
+        expect(sessions[2], isNull);
+      },
+    );
   }
 }

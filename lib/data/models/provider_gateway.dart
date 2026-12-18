@@ -24,7 +24,13 @@ enum AnthropicCacheRetention {
 }
 
 /// 仅控制 Phase 自动注入的路由信息，不更改服务端缓存时长。
-enum PromptCacheRouting { auto, bodyKey, sessionHeader, omit }
+enum PromptCacheRouting {
+  auto,
+  bodyKey,
+  sessionHeader,
+  opencodeSessionHeader,
+  omit,
+}
 
 /// 多 API Key 模式下的选钥策略。
 enum ApiKeyRotationMode {

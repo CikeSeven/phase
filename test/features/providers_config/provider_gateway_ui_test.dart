@@ -97,6 +97,70 @@ void main() {
       );
     });
 
+    testWidgets(
+      '$themeLabel 320dp 窄屏大字号下选择 OpenCode Go 预设、切换协议自动同步端点并配置会话头无溢出',
+      (tester) async {
+        final harness = ProviderTestHarness();
+        addTearDown(harness.dispose);
+        await harness.pump(
+          tester,
+          theme: dark ? AppTheme.dark() : AppTheme.light(),
+          size: const Size(320, 760),
+          scale: 1.5,
+        );
+        await tapProviderControl(tester, keyed('add-provider'));
+        await choosePreset(tester, 'opencode-go');
+        expect(
+          tester.widget<TextFormField>(baseUrlField).controller!.text,
+          'https://opencode.ai/inference/go/openai/v1',
+        );
+
+        // 切换协议自动同步对应 OpenCode Go 官方基础地址。
+        await chooseProtocol(tester, ApiProtocol.anthropicMessages);
+        expect(
+          tester.widget<TextFormField>(baseUrlField).controller!.text,
+          'https://opencode.ai/inference/go/anthropic',
+        );
+        await chooseProtocol(tester, ApiProtocol.googleGenerativeAi);
+        expect(
+          tester.widget<TextFormField>(baseUrlField).controller!.text,
+          'https://opencode.ai/inference/go/google',
+        );
+
+        // 在非 OpenAI 协议下可选择会话头 · x-opencode-session 并保存。
+        await tapProviderControl(
+          tester,
+          keyed('provider-cache-routing-dropdown'),
+        );
+        expect(find.text('会话键 · prompt_cache_key'), findsNothing);
+        await tester.tap(find.text('会话头 · x-opencode-session').last);
+        await settleProviderUi(tester);
+
+        // 手动改为自定义代理后切换协议不覆盖用户输入。
+        await fillProviderField(
+          tester,
+          baseUrlField,
+          'https://my-proxy.example/opencode',
+        );
+        await chooseProtocol(tester, ApiProtocol.openaiCompletions);
+        expect(
+          tester.widget<TextFormField>(baseUrlField).controller!.text,
+          'https://my-proxy.example/opencode',
+        );
+
+        await tapProviderControl(tester, keyed('save-provider'));
+        final saved = (await tester.runAsync(harness.repository.listProfiles))!
+            .single;
+        expect(saved.presetId, 'opencode-go');
+        expect(saved.baseUrl, 'https://my-proxy.example/opencode');
+        expect(
+          saved.gatewayConfig.promptCacheRouting,
+          PromptCacheRouting.opencodeSessionHeader,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('$themeLabel 320dp 宽下完成多 Key、加密请求头、SOCKS5 代理与 Anthropic 缓存配置', (
       tester,
     ) async {

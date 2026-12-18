@@ -303,6 +303,7 @@ class CompactionCoordinator {
             topP: summaryTopP,
             extraBody: summaryExtraBody,
             reasoningEffort: summaryEffort,
+            cacheScope: 'compact:$conversationId',
           );
           final planned = await planRequest(summaryProfile, summaryRequest);
           final available =

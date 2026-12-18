@@ -839,6 +839,7 @@ class MemoryConsolidator {
         reasoningEffort: ReasoningEffort.off,
         maxOutputTokens: effectiveMaxOutput,
         extraBody: targetModelConfig?.extraBody,
+        cacheScope: 'memory:${job.id}',
       );
 
       requestId = generateId();
