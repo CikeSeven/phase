@@ -145,7 +145,7 @@ class GenerationSpeedTracker {
         _onUsageChunk(usage);
       case ResponseModel(:final modelId):
         if (modelId.isNotEmpty) _modelId = modelId;
-      case ResponseEnd() || ResponseError():
+      case ProviderDelta() || ResponseEnd() || ResponseError():
         break;
     }
   }
