@@ -4,6 +4,7 @@ import '../../../data/models/agent_run.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../data/models/assistant.dart';
 import '../../../data/models/command_channel.dart';
+import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_selection.dart' as model;
@@ -19,7 +20,7 @@ import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
-import '../context/awareness/context_sources.dart';
+import '../context/prompt_assembly.dart';
 import 'chat_tool_runtime.dart';
 
 /// 创建成功后租约交给调用者，覆盖整个驱动及其完整收尾。
@@ -65,6 +66,7 @@ class ChatRunFactory {
     required ChatModelSelection selection,
     required Assistant? assistant,
     required PermissionMode mode,
+    required ConversationMode conversationMode,
     required WorkspaceSnapshot? workspace,
     required List<SkillSnapshot> skillSnapshots,
     String? conversationId,
@@ -93,20 +95,24 @@ class ChatRunFactory {
       sessionPolicy: sessionContextPolicy,
       hasProject: projectId != null,
     );
-    final stableSystemPrompt = buildStablePersonalizationPrefix(
+    final assembledPrompt = PromptAssembler.assemble(
+      conversationMode: conversationMode,
       assistant: assistant,
       globalSettings: globalSettings,
       policy: effectivePolicy,
     );
+    final stableSystemPrompt = assembledPrompt.text;
     final channels = selection.supportsTools
         ? await tools.commandSnapshots()
         : const <CommandChannelSnapshot>[];
     final generativeUiEnabled = assistant?.generativeUiEnabled ?? true;
+    final writingBlockEnabled = assistant?.writingBlockEnabled ?? true;
     final catalog = await tools.catalog(
       assistantId: assistant?.id,
       inputMessageId: inputMessageId,
       memoryScope: assistant?.memoryScope ?? MemoryScope.disabled,
       mode: mode,
+      conversationMode: conversationMode,
       supportsTools: selection.supportsTools,
       supportsImages: selection.supportsImages,
       mcpServerIds: assistant?.mcpServerIds ?? const {},
@@ -121,6 +127,7 @@ class ChatRunFactory {
     return ChatRunPreview(
       RunConfiguration(
         mode: mode,
+        conversationMode: conversationMode,
         contextWindow: limits.contextWindow,
         contextWindowSource: limits.source.name,
         catalogMaxOutputTokens: limits.catalogMaxOutputTokens,
@@ -159,6 +166,8 @@ class ChatRunFactory {
         supportsImages: selection.supportsImages,
         supportsTools: selection.supportsTools,
         generativeUiEnabled: generativeUiEnabled,
+        writingBlockEnabled: writingBlockEnabled,
+        promptAssemblyMetadata: assembledPrompt.toMetadataJson(),
         compatOverrides: selection.profile.compatOverrides,
       ),
       catalog,
@@ -201,6 +210,7 @@ class ChatRunFactory {
         selection: selection,
         assistant: assistant,
         mode: mode,
+        conversationMode: thread.conversation.conversationMode,
         workspace: workspaceLease?.snapshot,
         skillSnapshots: skillSnapshots,
         conversationId: conversationId,
@@ -249,6 +259,7 @@ class ChatRunFactory {
       selection: selection,
       assistant: assistant,
       mode: thread.conversation.permissions.mode,
+      conversationMode: thread.conversation.conversationMode,
       workspace: workspace,
       skillSnapshots: [
         for (final item in installed)

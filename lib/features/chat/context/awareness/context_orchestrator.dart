@@ -9,6 +9,7 @@ import '../../../../data/datasources/local/memory_search_fts.dart';
 import '../../../../data/models/assistant.dart';
 import '../../../../data/models/chat_message.dart';
 import '../../../../data/models/chat_request.dart';
+import '../../../../data/models/conversation_mode.dart';
 import '../../../../data/models/personalization.dart';
 import '../../../../data/models/workspace.dart';
 import '../context_builder.dart';
@@ -45,18 +46,23 @@ class ContextOrchestrator {
     String? projectName,
     WorkspaceSnapshot? workspace,
     List<ChatMessage> recentMessages = const [],
+    ConversationMode conversationMode = ConversationMode.agent,
+    String? precomputedStablePrompt,
     String fallbackSystemPrompt = '',
     DateTime? now,
   }) async {
     final stopwatch = Stopwatch()..start();
     final current = now ?? DateTime.now();
 
-    final stableSystemPrompt = buildStablePersonalizationPrefix(
-      assistant: assistant,
-      globalSettings: globalSettings,
-      policy: policy,
-      fallbackSystemPrompt: fallbackSystemPrompt,
-    );
+    final stableSystemPrompt =
+        precomputedStablePrompt ??
+        buildStablePersonalizationPrefix(
+          assistant: assistant,
+          globalSettings: globalSettings,
+          policy: policy,
+          conversationMode: conversationMode,
+          fallbackSystemPrompt: fallbackSystemPrompt,
+        );
 
     final queryPlan = buildContextQueryPlan(
       currentInput: currentInput,

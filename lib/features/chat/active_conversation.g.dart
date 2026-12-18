@@ -42,7 +42,7 @@ final class ActiveConversationProvider
 }
 
 String _$activeConversationHash() =>
-    r'7bcabe2b66712300117ec110d8b2370723833f79';
+    r'170719a7de7860d72949d24869ca520fa542a2bd';
 
 abstract class _$ActiveConversation extends $Notifier<ActiveConversationState> {
   ActiveConversationState build();
@@ -199,3 +199,74 @@ final class ConversationPermissionsProvider
 
 String _$conversationPermissionsHash() =>
     r'74e6e0647ae983a5834869ec6aee9991b339b713';
+
+/// UI 的单一对话模式来源（Chat / Agent）；与权限模式完全独立。
+
+@ProviderFor(conversationMode)
+final conversationModeProvider = ConversationModeProvider._();
+
+/// UI 的单一对话模式来源（Chat / Agent）；与权限模式完全独立。
+
+final class ConversationModeProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<ConversationMode>,
+          AsyncValue<ConversationMode>,
+          AsyncValue<ConversationMode>
+        >
+    with $Provider<AsyncValue<ConversationMode>> {
+  /// UI 的单一对话模式来源（Chat / Agent）；与权限模式完全独立。
+  ConversationModeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'conversationModeProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[
+          activeConversationProvider,
+          conversationThreadProvider,
+          defaultConversationModeControllerProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
+          ConversationModeProvider.$allTransitiveDependencies0,
+          ConversationModeProvider.$allTransitiveDependencies1,
+          ConversationModeProvider.$allTransitiveDependencies2,
+          ConversationModeProvider.$allTransitiveDependencies3,
+          ConversationModeProvider.$allTransitiveDependencies4,
+        },
+      );
+
+  static final $allTransitiveDependencies0 = activeConversationProvider;
+  static final $allTransitiveDependencies1 = conversationThreadProvider;
+  static final $allTransitiveDependencies2 =
+      defaultConversationModeControllerProvider;
+  static final $allTransitiveDependencies3 =
+      DefaultConversationModeControllerProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies4 =
+      DefaultConversationModeControllerProvider.$allTransitiveDependencies1;
+
+  @override
+  String debugGetCreateSourceHash() => _$conversationModeHash();
+
+  @$internal
+  @override
+  $ProviderElement<AsyncValue<ConversationMode>> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  AsyncValue<ConversationMode> create(Ref ref) {
+    return conversationMode(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(AsyncValue<ConversationMode> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<AsyncValue<ConversationMode>>(value),
+    );
+  }
+}
+
+String _$conversationModeHash() => r'91f716a62473a2feceed8af410df68e3fec4db9c';

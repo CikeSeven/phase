@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../../data/datasources/local/model_catalog_cache.dart';
 import '../../data/datasources/local/secure_key_storage.dart';
 import '../../data/datasources/local/settings_storage.dart';
@@ -60,7 +62,7 @@ ToolRegistry toolRegistry(Ref ref) {
   final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 15)));
   ref.onDispose(() => dio.close(force: true));
   return buildBuiltInRegistry(
-    platform: () => ref.read(channelDriverProvider),
+    platform: Platform.isAndroid ? () => ref.read(channelDriverProvider) : null,
     browser: () => ref.read(browserDriverProvider),
     browserObserver: () => ref.read(workbenchControllerProvider.notifier),
     httpFetch: (request) => fetchToolHttp(dio, request),

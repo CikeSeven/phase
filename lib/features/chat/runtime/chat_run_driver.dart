@@ -296,11 +296,15 @@ class ChatRunDriver implements AgentLoopHost {
         await _modeSync.catchError((Object _) {});
         final thread = await _repository.getThread(run.conversationId);
         if (thread == null) throw const OperationFailure('会话已不存在');
+        final emitted = emittedRuntimeSections(thread.branch);
         final changed = RuntimeContextPart.changes(
           thread.branch
               .where((message) => message.role == ChatRole.system)
               .expand((message) => message.parts),
-          contextRuntimeParts(_run.configuration),
+          contextRuntimeParts(
+            _run.configuration,
+            previouslyEmittedSections: emitted,
+          ),
         );
         if (changed.isNotEmpty && !isCancelled) {
           final message = ChatMessage(
@@ -432,7 +436,10 @@ class ChatRunDriver implements AgentLoopHost {
       thread = await _repository.getThread(_run.conversationId);
       if (thread == null) throw const OperationFailure('会话已不存在');
     }
-    final tasks = await _tools!.taskContext();
+    final emittedBeforeTasks = emittedRuntimeSections(thread.branch);
+    final tasks = await _tools!.taskContext(
+      includeEmpty: emittedBeforeTasks.contains('tasks'),
+    );
     if (tasks != null) {
       final changed = RuntimeContextPart.changes(
         thread.branch
@@ -476,15 +483,26 @@ class ChatRunDriver implements AgentLoopHost {
       _models?.updateRun(_run);
       _tools?.subagentRunner?.syncParentRun(_run);
     }
+    final emittedNow = emittedRuntimeSections(thread.branch);
+    final hasTools =
+        _run.configuration.supportsTools &&
+        _run.configuration.enabledTools.isNotEmpty;
     final runtimeChanges = RuntimeContextPart.changes(
       thread.branch
           .where((message) => message.role == ChatRole.system)
           .expand((message) => message.parts),
       [
-        permissionRuntimeContextPart(_permissionMode),
+        if (hasTools) permissionRuntimeContextPart(_permissionMode),
         if (refreshedRun != null)
-          ...contextRuntimeParts(_run.configuration)
-              .where((part) => part.section == 'skills'),
+          ...contextRuntimeParts(
+            _run.configuration,
+            previouslyEmittedSections: emittedNow,
+          ).where(
+            (part) =>
+                part.section == 'skills' ||
+                part.section == 'tools' ||
+                part.section == 'environment',
+          ),
       ],
     );
     if (runtimeChanges.isNotEmpty) {

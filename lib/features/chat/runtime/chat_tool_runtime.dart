@@ -7,6 +7,7 @@ import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/command_channel.dart';
+import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_catalog.dart';
@@ -86,6 +87,8 @@ import '../context/cross_conversation_tools.dart';
 import '../context/read_history_tool.dart';
 
 const _environmentTools = {'shell', 'install_packages', 'grep', 'find'};
+const _taskTools = {'task_list', 'task_output', 'task_stop'};
+const _visualImageTools = {'capture_screen', 'perform_gestures'};
 
 bool workspaceToolAvailable(String name, WorkspaceSnapshot? workspace) =>
     name == 'install_packages'
@@ -492,6 +495,7 @@ class ChatToolRuntimeFactory {
     required String inputMessageId,
     required MemoryScope memoryScope,
     required PermissionMode mode,
+    ConversationMode conversationMode = ConversationMode.agent,
     required bool supportsTools,
     required bool supportsImages,
     required Set<String> mcpServerIds,
@@ -611,13 +615,24 @@ class ChatToolRuntimeFactory {
             for (final snapshot in directMcpSnapshots) snapshot.name,
           }
         : <String>{};
-    preEnabled.removeWhere(
-      (name) =>
-          (_environmentTools.contains(name) &&
-              !workspaceToolAvailable(name, workspace)) ||
-          (!supportsImages &&
-              (name == 'capture_screen' || virtualDisplayTools.contains(name))),
-    );
+    var hasActiveConversationTasks = false;
+    final taskController = tasks?.call();
+    if (taskController != null && conversationId != null) {
+      await taskController.initialize();
+      hasActiveConversationTasks = taskController.tasks.any(
+        (task) => task.conversationId == conversationId,
+      );
+    }
+    bool shouldExcludeTool(String name) =>
+        (_environmentTools.contains(name) &&
+            !workspaceToolAvailable(name, workspace)) ||
+        (_taskTools.contains(name) &&
+            workspace?.executable != true &&
+            !hasActiveConversationTasks) ||
+        (!supportsImages &&
+            (_visualImageTools.contains(name) ||
+                virtualDisplayTools.contains(name)));
+    preEnabled.removeWhere(shouldExcludeTool);
     final delegateTool =
         _includeExtensionManagement &&
             supportsTools &&
@@ -631,13 +646,7 @@ class ChatToolRuntimeFactory {
     final enabled = supportsTools
         ? {for (final tool in registry.tools) tool.name}
         : <String>{};
-    enabled.removeWhere(
-      (name) =>
-          (_environmentTools.contains(name) &&
-              !workspaceToolAvailable(name, workspace)) ||
-          (!supportsImages &&
-              (name == 'capture_screen' || virtualDisplayTools.contains(name))),
-    );
+    enabled.removeWhere(shouldExcludeTool);
     final snapshots = <ToolSnapshot>[
       for (final tool in registry.tools)
         if (enabled.contains(tool.name)) tool.snapshot,
@@ -1162,7 +1171,7 @@ class ChatToolRuntime {
     return updated;
   }
 
-  Future<String?> taskContext() async {
+  Future<String?> taskContext({bool includeEmpty = false}) async {
     final controller = tasks;
     if (controller == null ||
         !run.configuration.enabledTools.contains('task_list')) {
@@ -1172,6 +1181,7 @@ class ChatToolRuntime {
     final owned = controller.tasks
         .where((task) => task.conversationId == run.conversationId)
         .toList();
+    if (owned.isEmpty && !includeEmpty) return null;
     final visible = [
       ...owned.where((task) => task.status.active),
       ...owned.where((task) => !task.status.active).take(10),

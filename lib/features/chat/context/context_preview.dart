@@ -23,6 +23,7 @@ part 'context_preview.g.dart';
     ActiveConversation,
     conversationThread,
     conversationPermissions,
+    conversationMode,
     modelCatalog,
     WebSearchController,
     chatContextCoordinator,
@@ -31,6 +32,7 @@ part 'context_preview.g.dart';
 Future<ContextBuild?> contextPreview(Ref ref, String conversationId) async {
   final active = ref.watch(activeConversationProvider);
   ref.watch(conversationPermissionsProvider);
+  ref.watch(conversationModeProvider);
   if (active.conversationId != conversationId) return null;
   final running = ref.watch(
     chatControllerProvider.select(

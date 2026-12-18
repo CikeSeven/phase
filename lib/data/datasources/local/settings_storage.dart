@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dart:convert';
 
+import '../../models/conversation_mode.dart';
 import '../../models/execution_scope.dart';
 import '../../models/generating_send_mode.dart';
 import '../../models/command_channel.dart';
@@ -284,6 +285,20 @@ class SettingsStorage {
   Future<void> writeDefaultPermissionMode(PermissionMode mode) async {
     if (!await _prefs.setString(_defaultPermissionModeKey, mode.name)) {
       throw const OperationFailure('默认权限保存失败，请重试');
+    }
+  }
+
+  static const _defaultConversationModeKey = 'default_conversation_mode_v1';
+
+  /// 普通新会话的默认对话模式；未设置时默认 Chat（项目会话独立默认 Agent）。
+  ConversationMode readDefaultConversationMode() => conversationModeFromName(
+    _prefs.getString(_defaultConversationModeKey),
+    fallback: ConversationMode.chat,
+  );
+
+  Future<void> writeDefaultConversationMode(ConversationMode mode) async {
+    if (!await _prefs.setString(_defaultConversationModeKey, mode.name)) {
+      throw const OperationFailure('默认对话模式保存失败，请重试');
     }
   }
 

@@ -19,6 +19,7 @@ import '../../data/models/model_selection.dart' as model;
 import '../../data/models/permission_mode.dart';
 import '../../data/models/personalization.dart';
 import '../../data/models/conversation.dart';
+import '../../data/models/conversation_mode.dart';
 import '../../data/models/command_task.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../../data/models/storage_mount.dart';
@@ -33,6 +34,7 @@ import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../execution/execution_controller.dart';
 import '../memory/dreaming/dreaming_scheduler.dart';
+import '../settings/default_conversation_mode_controller.dart';
 import '../settings/default_permission_mode_controller.dart';
 import '../tools/run_recovery_controller.dart';
 import '../tools/tool.dart';
@@ -72,6 +74,7 @@ part 'chat_controller.g.dart';
     ModelSelection,
     currentAssistant,
     ActiveConversation,
+    DefaultConversationModeController,
     DefaultPermissionModeController,
     settingsStorage,
     secureKeyStorage,
@@ -127,6 +130,30 @@ class ChatController extends _$ChatController {
       }
     });
     return const ChatState();
+  }
+
+  /// 切换会话级 Chat / Agent 对话模式；返回当前是否处于运行中（运行中不热改当前快照，从下次回复生效）。
+  Future<bool> setConversationMode(ConversationMode mode) async {
+    final active = ref.read(activeConversationProvider);
+    final conversationId = active.conversationId;
+    if (conversationId == null) {
+      if ((state.activeConversationId == null && state.isGenerating) ||
+          _operations.any((operation) => operation.conversationId == null)) {
+        throw const OperationFailure('正在创建会话，请稍后再切换对话模式');
+      }
+      ref.read(activeConversationProvider.notifier).draftConversationMode(mode);
+      return false;
+    }
+    if (_deletingConversations.contains(conversationId)) {
+      throw const OperationFailure('会话正在删除，请稍候');
+    }
+    final runningNow = _busyFor(conversationId);
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    await repository.setConversationMode(conversationId, mode);
+    if (ref.mounted) {
+      ref.invalidate(conversationThreadProvider(conversationId));
+    }
+    return runningNow;
   }
 
   Future<void> setPermissionMode(PermissionMode mode) async {
@@ -820,6 +847,15 @@ class ChatController extends _$ChatController {
         existing?.conversation.permissions ??
         active.draftPermissions ??
         PermissionSelection(mode: defaultMode);
+    final defaultConversationMode = ref.read(
+      defaultConversationModeControllerProvider,
+    );
+    final conversationMode =
+        existing?.conversation.conversationMode ??
+        active.draftConversationMode ??
+        (active.projectId != null
+            ? ConversationMode.agent
+            : defaultConversationMode);
     if (revision != _viewRevision) throw const OperationFailure('会话已切换，请重新发送');
     if (conversationId == null) {
       final modelSelectionOverride = active.draftModelSelection;
@@ -827,6 +863,7 @@ class ChatController extends _$ChatController {
       final conversation = active.projectId == null
           ? await repository.createConversation(
               permissions: permissions,
+              conversationMode: conversationMode,
               assistantId: assistant?.id,
               modelSelectionOverride: modelSelectionOverride,
               isTemporary: active.draftTemporary,
@@ -836,6 +873,7 @@ class ChatController extends _$ChatController {
           : await repository.createProjectConversation(
               active.projectId!,
               permissions: permissions,
+              conversationMode: conversationMode,
               assistantId: assistant?.id,
               modelSelectionOverride: modelSelectionOverride,
               isTemporary: active.draftTemporary,

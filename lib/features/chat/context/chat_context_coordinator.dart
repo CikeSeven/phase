@@ -36,6 +36,7 @@ import 'compaction_coordinator.dart';
 import 'context_builder.dart';
 import 'context_configuration.dart';
 import 'history_resolver.dart';
+import 'prompt_assembly.dart';
 import 'tool_history_authorization.dart';
 
 /// 上下文接线不持有页面状态，也不另建计量、摘要或历史事实来源。
@@ -83,6 +84,7 @@ class ChatContextCoordinator {
   Future<
     ({
       String systemPrompt,
+      AssembledSystemPrompt? assembledPrompt,
       List<ResolvedMessage> messages,
       ContextAssemblyDiagnostics? diagnostics,
       EffectiveContextPolicy? policy,
@@ -119,6 +121,7 @@ class ChatContextCoordinator {
             );
       return (
         systemPrompt: fallbackPrompt,
+        assembledPrompt: null,
         messages: sanitized,
         diagnostics: null,
         policy: frozenOnly,
@@ -154,19 +157,25 @@ class ChatContextCoordinator {
         ? frozen.intersect(livePolicy)
         : livePolicy;
 
-    // 权限在运行中途收紧时立即重建稳定前缀，剥离不再授权的指令与偏好；未收紧则保持原稳定前缀利于缓存命中。
+    // 权限在运行中途收紧、或旧快照仍夹带用户全局个性化段时才重建稳定前缀；
+    // 临时会话或本来就不含用户段的冻结运行快照不再每轮从 DB 重读覆写，保证快照稳定与前缀缓存命中。
     final tightened =
         frozen != null && livePolicy.isTightenedComparedTo(frozen);
+    final needsStripUserSections =
+        !effectivePolicy.userInstructionsEnabled &&
+        containsUserPersonalizationSections(configuration.systemPrompt);
     final sanitizedFallback = stripUserPersonalizationSections(
       configuration.systemPrompt,
     );
-    final stablePrompt = (tightened || !effectivePolicy.userInstructionsEnabled)
-        ? buildStablePersonalizationPrefix(
-            assistant: assistant,
-            globalSettings: globalSettings,
-            policy: effectivePolicy,
-            fallbackSystemPrompt: sanitizedFallback,
-          )
+    final assembledPrompt = PromptAssembler.assemble(
+      conversationMode: configuration.conversationMode,
+      assistant: assistant,
+      globalSettings: globalSettings,
+      policy: effectivePolicy,
+      fallbackSystemPrompt: sanitizedFallback,
+    );
+    final stablePrompt = (tightened || needsStripUserSections)
+        ? assembledPrompt.text
         : fallbackPrompt;
 
     // 权限撤销或收紧时在请求投影前过滤旧的记忆与跨会话工具回执，保持 tool_call/tool_result 配对完整。
@@ -284,6 +293,8 @@ class ChatContextCoordinator {
       projectName: project?.name,
       workspace: configuration.workspace,
       recentMessages: thread?.branch ?? const [],
+      conversationMode: configuration.conversationMode,
+      precomputedStablePrompt: stablePrompt,
       fallbackSystemPrompt: stablePrompt,
     );
 
@@ -292,6 +303,7 @@ class ChatContextCoordinator {
     }
     return (
       systemPrompt: stablePrompt,
+      assembledPrompt: assembledPrompt,
       messages: attachDynamicContextSnapshot(
         authorizedMessages,
         snapshot.dynamicMessage,
@@ -524,6 +536,8 @@ class ChatContextCoordinator {
       configuration: configuration,
       protectedIds: protectedIds,
       authorizationFingerprint: assembled.policy?.authorizationFingerprint,
+      assembledPrompt: assembled.assembledPrompt,
+      personalizationDiagnostics: assembled.diagnostics,
       reloadMessages: () async {
         final latest = await conversations.getThread(thread.conversation.id);
         if (latest == null) return const [];
