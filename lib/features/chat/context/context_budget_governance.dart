@@ -535,7 +535,13 @@ abstract final class ContextBudgetGovernance {
     int total,
     Set<String> protectedIds,
   ) {
-    if (_isProtected(msg, index, total, protectedIds)) return msg;
+    // 仅收缩历史助手输出的结构化块，不误伤宿主运行态规范（如 generative_ui / writing_block）或用户输入。
+    if (msg.role != ChatRole.assistant ||
+        msg.isRuntimeContext ||
+        msg.isDynamicContext ||
+        _isProtected(msg, index, total, protectedIds)) {
+      return msg;
+    }
     var changed = false;
     final nextParts = <ResolvedPart>[];
     for (final part in msg.parts) {

@@ -261,6 +261,71 @@ void main() {
       expect(callIds, resultIds);
     });
 
+    test('超限裁剪不误伤宿主运行态 generative_ui 规范与用户消息中的标签文本', () {
+      final runtimeSpec =
+          '<phase_runtime_context section="generative_ui">\n'
+          '生成式 UI 基础规范示例：<phase-ui version="1" id="demo">${'a' * 400}</phase-ui>\n'
+          '</phase_runtime_context>';
+      final userQuote =
+          '请帮我排查下面这段模板为何无法渲染：<phase-ui version="1" id="u">${'b' * 320}</phase-ui>';
+      final messages = [
+        ResolvedMessage(
+          sourceMessageId: 'rt-1',
+          role: ChatRole.system,
+          runtimeContextSections: const {'generative_ui'},
+          parts: [ResolvedText(runtimeSpec)],
+        ),
+        ResolvedMessage(
+          sourceMessageId: 'u-1',
+          role: ChatRole.user,
+          parts: [ResolvedText(userQuote)],
+        ),
+        ResolvedMessage(
+          sourceMessageId: 'a-old',
+          role: ChatRole.assistant,
+          parts: [
+            ResolvedText(
+              '<phase-ui version="1" id="old">${'c' * 400}</phase-ui>',
+            ),
+          ],
+        ),
+        const ResolvedMessage(
+          sourceMessageId: 'u-2',
+          role: ChatRole.user,
+          parts: [ResolvedText('继续')],
+        ),
+        const ResolvedMessage(
+          sourceMessageId: 'a-2',
+          role: ChatRole.assistant,
+          parts: [ResolvedText('好的')],
+        ),
+      ];
+
+      final trimmed = ContextBudgetGovernance.applyOverflowTrimming(
+        messages: messages,
+        fixedPrefixTokens: 50,
+        inputBudget: 200,
+        protectedMessageIds: const {'a-2'},
+      );
+
+      expect(
+        trimmed.appliedActions,
+        contains(ContextTrimAction.summarizeOlderStructuredBlocks),
+      );
+      expect(
+        (trimmed.messages[0].parts.single as ResolvedText).text,
+        runtimeSpec,
+      );
+      expect(
+        (trimmed.messages[1].parts.single as ResolvedText).text,
+        userQuote,
+      );
+      expect(
+        (trimmed.messages[2].parts.single as ResolvedText).text,
+        contains('"trimmed":true'),
+      );
+    });
+
     test('inputBudget <= 0 时明确拒绝并说明原因', () {
       final res = ContextBudgetGovernance.applyOverflowTrimming(
         messages: const [],

@@ -116,7 +116,7 @@ void main() {
       models: const [
         ProfileModel(
           id: 'model-a',
-          contextWindow: 26000,
+          contextWindow: 36000,
           maxOutputTokens: 1000,
         ),
       ],
@@ -126,7 +126,7 @@ void main() {
       final directory = await h.workspaceDir(h.conversationId()!);
       await directory.create(recursive: true);
       await File('${directory.path}/source.txt')
-          .writeAsString('reference content\n' * 250);
+          .writeAsString('reference content\n' * 350);
     };
     await h.controller().send('持续阅读并汇总，不写文件，不重放外部动作');
     expect((await h.latestRun()).status, RunStatus.completed);

@@ -32,7 +32,7 @@ void main() {
             'text',
             'event-stream',
           );
-          final body = requests == 1 ? 'old ' * 1900 : 'recent ' * 320;
+          final body = requests == 1 ? 'old ' * 2500 : 'recent ' * 1000;
           request.response.write(
             'data: ${jsonEncode({
               'choices': [
@@ -83,7 +83,7 @@ void main() {
         models: const [
           ProfileModel(
             id: 'model-a',
-            contextWindow: 26000,
+            contextWindow: 35000,
             maxOutputTokens: 1000,
           ),
         ],
