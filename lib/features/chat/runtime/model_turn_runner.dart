@@ -12,6 +12,7 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_chunk.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
+import '../../../data/models/generation_speed.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/models/provider_gateway.dart';
@@ -52,6 +53,7 @@ import '../streaming_tool_argument_scanner.dart';
 import '../streaming_tool_call.dart';
 import 'chat_run_update.dart';
 import 'chat_tool_runtime.dart';
+import 'generation_speed_tracker.dart';
 
 class ModelTurnResult {
   const ModelTurnResult(this.turn, this.failure, this.tailId);
@@ -201,11 +203,21 @@ class ModelTurnRunner {
   static const _flushInterval = Duration(milliseconds: 500);
   static const _publishInterval = Duration(milliseconds: 16);
   static const _activityPushInterval = Duration(milliseconds: 120);
+  static const _speedTickInterval = Duration(milliseconds: 250);
   static const _silentFastRetryDelay = Duration(milliseconds: 500);
   StreamSubscription<ChatChunk>? _subscription;
   Completer<void>? _doneCompleter;
   Timer? _flushTimer;
   Timer? _publishTimer;
+  Timer? _speedTickTimer;
+  GenerationSpeedTracker? _speedTracker;
+  ModelRequestTiming? _turnTiming;
+  bool _emittedLiveSpeedForAttempt = false;
+  bool _settledAttemptSpeed = false;
+  GenerationSpeedSnapshot? _lastSettledSpeed;
+  int _runTimedRequests = 0;
+  int _runTotalOutputTokens = 0;
+  int _runTotalDurationMs = 0;
   DateTime? _lastActivityPushAt;
   TaskPanelPhase? _lastActivityPhase;
   String? _streamingMessageId;
@@ -345,6 +357,11 @@ class ModelTurnRunner {
     _acceptingChunks = false;
     _flushTimer?.cancel();
     _publishTimer?.cancel();
+    _stopSpeedTick();
+    _speedTracker = null;
+    _turnTiming = null;
+    _emittedLiveSpeedForAttempt = false;
+    _settledAttemptSpeed = false;
     _streamingMessageId = null;
     await operation.cleanup(
       () async => _subscription?.cancel(),
@@ -434,6 +451,9 @@ class ModelTurnRunner {
     _turnThinkingDurationMs = null;
     _turnParts = const [];
     _turnUsage = null;
+    _turnTiming = null;
+    _emittedLiveSpeedForAttempt = false;
+    _settledAttemptSpeed = false;
     _turnFailure = null;
     _turnTailId = assistantMessage.id;
     _observe(
@@ -716,6 +736,16 @@ class ModelTurnRunner {
         toolCalls: toolCalls,
       );
     } finally {
+      _stopSpeedTick();
+      if (_emittedLiveSpeedForAttempt && !_settledAttemptSpeed) {
+        _observe(
+          ChatGenerationSpeedChanged(
+            _run.id,
+            _run.conversationId,
+            _lastSettledSpeed,
+          ),
+        );
+      }
       // 在落库事务提交后再撤掉流式投影，避免流式工具卡片与正式卡片切换时出现空窗闪烁。
       _observe(ChatStreamingFinished(_run.id, _run.conversationId));
       _streamingMessageId = null;
@@ -768,12 +798,14 @@ class ModelTurnRunner {
       usage: _turnUsage,
       revision: _usageRevision,
       usageComplete: _responseComplete && _turnUsage != null,
+      timing: _turnTiming,
       responseModelId: _responseModelId,
       errorCode:
           _streamError?.category.name ??
           (status == ModelRequestStatus.failed ? _turnFailure?.name : null),
       persistResult: persist,
     );
+    _publishSettledSpeed();
     if (_turnUsage != null && _requestId != null) {
       _onRequestUsageRecorded?.call(
         conversationId: _run.conversationId,
@@ -1206,6 +1238,14 @@ class ModelTurnRunner {
     StreamSubscription<ChatChunk>? subscription;
     _doneCompleter = done;
     _acceptingChunks = true;
+    _stopSpeedTick();
+    _turnTiming = null;
+    _speedTracker = GenerationSpeedTracker(
+      protocol: provider.protocol,
+      requestId: _requestId,
+      runId: _run.id,
+      initialModelId: _selection.model,
+    )..start();
     try {
       subscription = provider
           .streamChat(request)
@@ -1238,6 +1278,11 @@ class ModelTurnRunner {
       _streamError = mapProviderException(error);
     } finally {
       _acceptingChunks = false;
+      _stopSpeedTick();
+      _turnTiming = _speedTracker?.finish(
+        finalUsage: _turnUsage,
+        responseComplete: _responseComplete,
+      );
       _finishThinking();
       try {
         await subscription?.cancel();
@@ -1300,6 +1345,16 @@ class ModelTurnRunner {
 
   void _onChunk(ChatChunk chunk) {
     if (!_acceptingChunks || isCancelled) return;
+    final speedTracker = _speedTracker;
+    if (speedTracker != null) {
+      speedTracker.onChunk(chunk);
+      if (speedTracker.hasFirstOutput && _speedTickTimer == null) {
+        _speedTickTimer = Timer.periodic(
+          _speedTickInterval,
+          (_) => _emitLiveSpeed(),
+        );
+      }
+    }
     switch (chunk) {
       case PartStart():
         if (chunk.kind == PartKind.toolCall) {
@@ -1450,6 +1505,74 @@ class ModelTurnRunner {
       if (duration != null) total = (total ?? 0) + duration;
     }
     return total;
+  }
+
+  void _stopSpeedTick() {
+    _speedTickTimer?.cancel();
+    _speedTickTimer = null;
+  }
+
+  void _emitLiveSpeed() {
+    if (!_acceptingChunks || isCancelled) return;
+    final tracker = _speedTracker;
+    if (tracker == null) return;
+    var snapshot = tracker.liveSnapshot();
+    if (snapshot == null) return;
+    if (_runTimedRequests > 0 && snapshot.effectiveDurationMs != null) {
+      final totalOutput = _runTotalOutputTokens + snapshot.outputTokens;
+      final totalDuration = _runTotalDurationMs + snapshot.effectiveDurationMs!;
+      if (totalOutput > 0 && totalDuration > 0) {
+        snapshot = snapshot.copyWith(
+          runRequestCount: _runTimedRequests + 1,
+          runAverageTokensPerSecond: (totalOutput * 1000.0) / totalDuration,
+          runTotalOutputTokens: totalOutput,
+          runTotalDurationMs: totalDuration,
+        );
+      }
+    }
+    _emittedLiveSpeedForAttempt = true;
+    _observe(
+      ChatGenerationSpeedChanged(_run.id, _run.conversationId, snapshot),
+    );
+  }
+
+  void _publishSettledSpeed() {
+    _settledAttemptSpeed = true;
+    final timing = _turnTiming;
+    if (timing != null && timing.tokensPerSecond != null) {
+      _runTimedRequests++;
+      _runTotalOutputTokens += timing.outputTokens;
+      _runTotalDurationMs += timing.effectiveDurationMs;
+      var snapshot = _speedTracker?.settledSnapshotFrom(timing);
+      if (snapshot != null &&
+          _runTimedRequests > 1 &&
+          _runTotalOutputTokens > 0 &&
+          _runTotalDurationMs > 0) {
+        snapshot = snapshot.copyWith(
+          runRequestCount: _runTimedRequests,
+          runAverageTokensPerSecond:
+              (_runTotalOutputTokens * 1000.0) / _runTotalDurationMs,
+          runTotalOutputTokens: _runTotalOutputTokens,
+          runTotalDurationMs: _runTotalDurationMs,
+        );
+      }
+      if (snapshot != null) {
+        _lastSettledSpeed = snapshot;
+        _observe(
+          ChatGenerationSpeedChanged(_run.id, _run.conversationId, snapshot),
+        );
+        return;
+      }
+    }
+    if (_emittedLiveSpeedForAttempt) {
+      _observe(
+        ChatGenerationSpeedChanged(
+          _run.id,
+          _run.conversationId,
+          _lastSettledSpeed,
+        ),
+      );
+    }
   }
 
   void _scheduleFlush() {
