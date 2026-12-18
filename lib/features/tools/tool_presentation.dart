@@ -16,6 +16,7 @@ import 'extension_tool_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_output_presentation.dart';
+import 'tool_ui_spec_panel.dart';
 import '../../core/widgets/icons/icons.dart';
 
 /// 权限模式对应的语义图标：输入栏按钮、浮层菜单与设置项共用同一映射。
@@ -68,6 +69,7 @@ class ToolPresentation {
     'task_stop' => QiaoyueIcons.stop,
     'install_packages' => QiaoyueIcons.install,
     'read_skill' => QiaoyueIcons.skillOpen,
+    'read_ui_spec' => QiaoyueIcons.widget,
     'manage_skill' => QiaoyueIcons.skill,
     'manage_mcp' => QiaoyueIcons.mcp,
     'mcp_search' => QiaoyueIcons.mcpSearch,
@@ -136,6 +138,7 @@ class ToolPresentation {
     'system_info' => '时间与时区',
     'read_file' => '读取文件',
     'read_skill' => '读取 Skill',
+    'read_ui_spec' => '读取界面规范',
     'manage_skill' => '管理 Skill',
     'manage_mcp' => '管理 MCP',
     'mcp_search' => '搜索 MCP 工具',
@@ -286,6 +289,11 @@ class ToolPresentation {
         }
         return raw;
       }
+      if (record.toolName == 'read_ui_spec' &&
+          key == 'topic' &&
+          raw is String) {
+        return uiSpecTopicLabel(raw);
+      }
       if (browserView == null) return raw;
       if (key == 'url' && raw is String) {
         final safe = sanitizeBrowserUrlForDisplay(raw);
@@ -397,6 +405,7 @@ class ToolPresentation {
       'relativePath': '文件',
       'offset': '读取位置',
     },
+    'read_ui_spec': {'topic': '规范主题'},
     'manage_skill': {
       'action': '操作',
       'name': 'Skill',

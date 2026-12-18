@@ -118,7 +118,7 @@ final class ChatControllerProvider
   }
 }
 
-String _$chatControllerHash() => r'5d268e67a32fcd48aca4417c278bca484dea811a';
+String _$chatControllerHash() => r'5f141c44daa74879fca95c971aee3f7265541f23';
 
 /// 页面操作入口和展示投影；循环、流缓冲及资源生命周期由本次驱动持有。
 

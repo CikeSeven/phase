@@ -56,8 +56,21 @@ String extractIndexableMessageText({
   if (role != ChatRole.user && role != ChatRole.assistant) return '';
   final buffer = StringBuffer();
   for (final part in parts) {
-    if (part is! TextPart) continue;
-    final text = part.text.trim();
+    final String text;
+    switch (part) {
+      case TextPart():
+        text = part.text.trim();
+      case GeneratedUiPart():
+        text = [
+          if (part.title != null && part.title!.trim().isNotEmpty)
+            part.title!.trim(),
+          if (part.summary.trim().isNotEmpty) part.summary.trim(),
+        ].join(' ');
+      case UiEventPart():
+        text = part.summary.trim();
+      default:
+        continue;
+    }
     if (text.isEmpty) continue;
     if (buffer.isNotEmpty) buffer.write('\n');
     buffer.write(text);

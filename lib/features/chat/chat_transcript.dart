@@ -16,6 +16,7 @@ import '../../../data/datasources/local/conversation_search_fts.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/message_part.dart';
+import '../generative_ui/widgets/generative_ui_chat_scope.dart';
 import 'chat_jump_target.dart';
 import 'chat_markdown_media.dart';
 import 'chat_retry_message.dart';
@@ -1864,6 +1865,24 @@ class _ChatTranscriptState extends State<ChatTranscript>
             isFirstMarkdown = false;
           }
           textSegIndex++;
+        } else if (item case final MessageGeneratedUiSegment segment) {
+          final uiKey = ValueKey('${message.id}#ui-${segment.part.blockId}');
+          slices.add(
+            _TranscriptEntry(
+              key: uiKey,
+              widget: Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.page),
+                child: GenerativeUiRailRow(
+                  key: uiKey,
+                  part: segment.part,
+                  conversationId: message.conversationId,
+                  messageId: message.id,
+                  topLine: QiaoyueLineTone.thread,
+                  bottomLine: QiaoyueLineTone.thread,
+                ),
+              ),
+            ),
+          );
         }
       }
 

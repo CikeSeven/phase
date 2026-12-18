@@ -16,6 +16,7 @@ class Assistant {
     this.mcpServerIds = const {},
     this.skillIds = const {},
     this.memoryScope = MemoryScope.disabled,
+    this.generativeUiEnabled = true,
     required this.createdAt,
   });
 
@@ -26,6 +27,7 @@ class Assistant {
   final Set<String> mcpServerIds;
   final Set<String> skillIds;
   final MemoryScope memoryScope;
+  final bool generativeUiEnabled;
   final DateTime createdAt;
 
   Assistant copyWith({
@@ -35,6 +37,7 @@ class Assistant {
     Set<String>? mcpServerIds,
     Set<String>? skillIds,
     MemoryScope? memoryScope,
+    bool? generativeUiEnabled,
   }) {
     return Assistant(
       id: id,
@@ -45,6 +48,7 @@ class Assistant {
       mcpServerIds: mcpServerIds ?? this.mcpServerIds,
       skillIds: skillIds ?? this.skillIds,
       memoryScope: memoryScope ?? this.memoryScope,
+      generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
       createdAt: createdAt,
     );
   }

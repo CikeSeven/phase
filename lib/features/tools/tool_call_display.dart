@@ -16,6 +16,7 @@ import 'tool.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_diff.dart';
 import 'tool_presentation.dart';
+import 'tool_ui_spec_panel.dart';
 
 /// 各工具按自身语义展示调用，不把内置工具渲染成参数表单。
 class ToolCallDisplay {
@@ -86,6 +87,7 @@ class ToolCallDisplay {
       'mcp_call' ||
       'mcp_resource' ||
       'mcp_prompt' => extensionToolDetail(record),
+      'read_ui_spec' => uiSpecToolDetail(record),
       'http_request' =>
         '${(args['method'] as String? ?? 'GET').toUpperCase()} ${sanitizeHttpUrlForDisplay('${args['url'] ?? ''}')}',
       'web_search' => (args['queries'] as List? ?? const []).join('；'),
@@ -249,6 +251,7 @@ class ToolCallDisplay {
         case 'list_files':
           return ToolCallDisplay(output: output);
         case 'read_skill' ||
+            'read_ui_spec' ||
             'manage_skill' ||
             'manage_mcp' ||
             'mcp_search' ||

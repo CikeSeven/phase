@@ -31,6 +31,7 @@ import '../tools/tool_presentation.dart';
 import '../tools/tool_question_panel.dart';
 import '../tools/tool_skill_panel.dart';
 import '../tools/tool_subagent_panel.dart';
+import '../tools/tool_ui_spec_panel.dart';
 import 'chat_code_highlighter.dart';
 import '../../core/widgets/icons/icons.dart';
 
@@ -48,6 +49,7 @@ Future<ToolConfirmationOutcome> showToolConfirmationSheet(
   ToolConfirmationRequest request, {
   bool isChildRun = false,
   String? childTaskTitle,
+  String? originUiTitle,
 }) async {
   FocusManager.instance.primaryFocus?.unfocus();
   final outcome = await showAppOptionSheet<ToolConfirmationOutcome>(
@@ -57,6 +59,7 @@ Future<ToolConfirmationOutcome> showToolConfirmationSheet(
       request: request,
       isChildRun: isChildRun,
       childTaskTitle: childTaskTitle,
+      originUiTitle: originUiTitle,
     ),
   );
   return outcome ?? ToolConfirmationOutcome.expired;
@@ -68,12 +71,16 @@ class ToolConfirmationSheet extends StatefulWidget {
     required this.request,
     this.isChildRun = false,
     this.childTaskTitle,
+    this.originUiTitle,
     super.key,
   });
 
   final ToolConfirmationRequest request;
   final bool isChildRun;
   final String? childTaskTitle;
+
+  /// 若由生成式 UI 界面内动作触发，展示来源行并锁定为单次授权（规范 07）。
+  final String? originUiTitle;
 
   @override
   State<ToolConfirmationSheet> createState() => _ToolConfirmationSheetState();
@@ -87,10 +94,23 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
   bool _decided = false;
   late PermissionGrantScope _grantScope;
 
+  String? get _effectiveOriginUiTitle {
+    final explicit = widget.originUiTitle?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    final fromRequest = widget.request.originUiTitle?.trim();
+    if (fromRequest != null && fromRequest.isNotEmpty) return fromRequest;
+    return null;
+  }
+
+  bool get _isFromGeneratedUi => _effectiveOriginUiTitle != null;
+
+  bool get _forceSingleUse =>
+      _isFromGeneratedUi || widget.request.forceSingleUse;
+
   @override
   void initState() {
     super.initState();
-    _grantScope = widget.request.applicationOperationsForRun
+    _grantScope = !_forceSingleUse && widget.request.applicationOperationsForRun
         ? PermissionGrantScope.run
         : PermissionGrantScope.once;
     _remaining = _timeLeft();
@@ -178,6 +198,37 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_isFromGeneratedUi) ...[
+            Container(
+              key: const ValueKey('tool-confirmation-ui-origin-badge'),
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: qy.code,
+                borderRadius: AppRadius.innerAll,
+                border: Border.all(color: qy.line),
+              ),
+              child: Row(
+                children: [
+                  QiaoyueIcon(QiaoyueIcons.widget, size: 14, color: qy.ink2),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '来自「$_effectiveOriginUiTitle」界面 · 仅本次授权',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 17 / 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: qy.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (widget.isChildRun) ...[
             Container(
               key: const ValueKey('tool-confirmation-child-badge'),
@@ -232,7 +283,8 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
               ),
             ],
           _buildToolBody(record),
-          if (widget.request.applicationOperationsForRun) ...[
+          if (!_forceSingleUse &&
+              widget.request.applicationOperationsForRun) ...[
             const SizedBox(height: 14),
             Text(
               '授权范围',
@@ -306,6 +358,11 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         record: record,
         readOnlyPreview: true,
         reportVisibility: false,
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'read_ui_spec' => ToolReadUiSpecPanel(
+        record: record,
+        output: '',
         onCopy: (text, label) => _copyText(context, text, label),
       ),
       _ => _GenericParameterList(record: record),

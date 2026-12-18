@@ -37,6 +37,8 @@ class ToolExecutionRequest {
     this.providerData,
     this.target,
     this.recordId,
+    this.originUiTitle,
+    this.forceSingleUseConfirmation = false,
   });
 
   final String runId;
@@ -62,6 +64,12 @@ class ToolExecutionRequest {
   final Map<String, dynamic>? providerData;
   final String? target;
   final String? recordId;
+
+  /// 若由生成式 UI 界面内动作触发，记录来源界面标题供确认底板展示。
+  final String? originUiTitle;
+
+  /// 强制经由用户单次确认执行（不得被 fullAccess 自动放行，也不得复用或签发本轮授权）。
+  final bool forceSingleUseConfirmation;
 }
 
 /// 等待用户确认的请求：界面据此展示确认面板。
@@ -73,6 +81,8 @@ class ToolConfirmationRequest {
     this.expiresAt,
     this.applicationOperationsForRun = false,
     this.permission,
+    this.originUiTitle,
+    this.forceSingleUse = false,
   });
 
   final ToolCallRecord record;
@@ -89,6 +99,12 @@ class ToolConfirmationRequest {
 
   /// 期限；为 null 时表示不限时，直到用户操作或取消任务；有值时到点按过期处理。
   final DateTime? expiresAt;
+
+  /// 若由生成式 UI 触发，供确认面板展示「来自『X』界面」。
+  final String? originUiTitle;
+
+  /// 强制锁定仅本次授权，禁止切换为本轮授权。
+  final bool forceSingleUse;
 }
 
 /// 执行结束后的结果：记录与工具返回内容。
@@ -116,6 +132,7 @@ class ToolExecutor {
     this.onConfirmationRelaxed,
     this.prepareChannel,
     this.currentPolicy,
+    this.currentMode,
     this.permissionMode = PermissionMode.basic,
     this.permissionRules = const [],
     this.currentRules,
@@ -125,6 +142,9 @@ class ToolExecutor {
 
   /// 动态来源的最新撤权检查；只能收紧固定快照。
   final Future<ToolPolicy> Function(Tool tool)? currentPolicy;
+
+  /// 动态会话权限模式读取器（可选）；用于确认后复检期间感知模式收紧。
+  final FutureOr<PermissionMode> Function()? currentMode;
   PermissionMode permissionMode;
   final List<ToolPermissionRule> permissionRules;
   final List<ToolPermissionRule> Function()? currentRules;
@@ -180,7 +200,9 @@ class ToolExecutor {
     for (final pending in List<_PendingConfirmation>.of(
       _pendingConfirmations,
     )) {
-      if (pending.cancellation.isCancelled || pending.relaxed.isCompleted) {
+      if (pending.forceSingleUseConfirmation ||
+          pending.cancellation.isCancelled ||
+          pending.relaxed.isCompleted) {
         continue;
       }
       final ToolPermissionDecision latest;
@@ -264,10 +286,10 @@ class ToolExecutor {
       request.enabledTools,
       request.toolPolicies,
     );
-    late ToolPermissionDecision permission;
+    late ToolPermissionDecision rawPermission;
     late String rulesRevision;
     try {
-      (permission, rulesRevision) = await _permissionFor(
+      (rawPermission, rulesRevision) = await _permissionFor(
         tool,
         arguments,
         snapshotPolicy,
@@ -282,15 +304,25 @@ class ToolExecutor {
         policy: ToolPolicy.deny,
       );
     }
-    if (permission.policy == ToolPolicy.deny) {
+    if (rawPermission.policy == ToolPolicy.deny) {
       return _rejected(
         request,
-        reason: permission.reason,
+        reason: rawPermission.reason,
         errorCode: 'policyDenied',
-        policy: permission.policy,
-        permission: permission,
+        policy: rawPermission.policy,
+        permission: rawPermission,
       );
     }
+    var permission =
+        request.forceSingleUseConfirmation &&
+            rawPermission.policy == ToolPolicy.allow
+        ? ToolPermissionDecision(
+            policy: ToolPolicy.ask,
+            request: rawPermission.request,
+            reason: '来自界面动作，需本次确认',
+            ruleKey: rawPermission.ruleKey,
+          )
+        : rawPermission;
 
     // 参数校验在派发前完成：缺参数属于模型响应问题，不进确认与执行。
     final validation = _validate(tool, arguments);
@@ -348,7 +380,8 @@ class ToolExecutor {
         outcome: null,
       );
     }
-    if (permission.policy == ToolPolicy.ask &&
+    if (!request.forceSingleUseConfirmation &&
+        permission.policy == ToolPolicy.ask &&
         permissionMode == PermissionMode.fullAccess) {
       // 准备通道期间用户可能已切到放行：重检避免弹出无意义的确认卡片。
       try {
@@ -359,6 +392,7 @@ class ToolExecutor {
         );
         if (rechecked.policy == ToolPolicy.allow) {
           permission = rechecked;
+          rawPermission = rechecked;
           rulesRevision = recheckedRevision;
         }
       } on StorageFailure {
@@ -367,7 +401,9 @@ class ToolExecutor {
         // 后续派发前复检会统一按最新策略处理。
       }
     }
-    PermissionGrant? grant = permission.policy == ToolPolicy.ask
+    PermissionGrant? grant =
+        !request.forceSingleUseConfirmation &&
+            permission.policy == ToolPolicy.ask
         ? _permissionGrants.find(
             record: record,
             tool: tool,
@@ -382,6 +418,8 @@ class ToolExecutor {
         cancellation,
         permission: permission,
         snapshotPolicy: snapshotPolicy,
+        originUiTitle: request.originUiTitle,
+        forceSingleUseConfirmation: request.forceSingleUseConfirmation,
       );
       if (decision == null) {
         // 等待确认期间用户停止：结束等待，本次确认不再生效。
@@ -400,7 +438,8 @@ class ToolExecutor {
         );
       }
       if (decision == ToolDecision.approvedForRun &&
-          !permission.canApproveForRun) {
+          (request.forceSingleUseConfirmation ||
+              !permission.canApproveForRun)) {
         return _rejectRecord(
           record.id,
           reason: '此操作不支持本轮授权',
@@ -411,7 +450,9 @@ class ToolExecutor {
         record: record,
         tool: tool,
         decision: permission,
-        scope: decision == ToolDecision.approvedForRun
+        scope:
+            !request.forceSingleUseConfirmation &&
+                decision == ToolDecision.approvedForRun
             ? PermissionGrantScope.run
             : PermissionGrantScope.once,
         rulesRevision: rulesRevision,
@@ -433,7 +474,11 @@ class ToolExecutor {
         arguments,
         snapshotPolicy,
       );
+      final tightened =
+          latest.policy.index > rawPermission.policy.index ||
+          (request.forceSingleUseConfirmation && revision != rulesRevision);
       if (latest.policy == ToolPolicy.deny ||
+          tightened ||
           (latest.policy == ToolPolicy.ask &&
               (grant == null ||
                   !_permissionGrants.covers(
@@ -471,7 +516,9 @@ class ToolExecutor {
     // 先记录 executing 再派发：外部动作可能已经开始。
     await toolCalls.recordPermission(
       record.id,
-      grant == null || permission.policy == ToolPolicy.allow
+      grant == null ||
+              (!request.forceSingleUseConfirmation &&
+                  permission.policy == ToolPolicy.allow)
           ? permission
           : permission.withGrant(grant),
     );
@@ -494,7 +541,11 @@ class ToolExecutor {
           arguments,
           snapshotPolicy,
         );
+        final tightened =
+            latest.policy.index > rawPermission.policy.index ||
+            (request.forceSingleUseConfirmation && revision != rulesRevision);
         if (latest.policy == ToolPolicy.deny ||
+            tightened ||
             (latest.policy == ToolPolicy.ask &&
                 (grant == null ||
                     !_permissionGrants.covers(
@@ -579,13 +630,19 @@ class ToolExecutor {
     return ToolExecutionResult(record: updated, outcome: outcome);
   }
 
+  Future<PermissionMode> _resolvePermissionMode() async {
+    final live = currentMode;
+    if (live == null) return permissionMode;
+    return await live();
+  }
+
   Future<(ToolPermissionDecision, String)> _permissionFor(
     Tool tool,
     Map<String, dynamic> arguments,
     ToolPolicy snapshotPolicy,
   ) async {
     var latestRules = currentRules?.call() ?? permissionRules;
-    var mode = permissionMode;
+    var mode = await _resolvePermissionMode();
     var decision = evaluateToolPermission(
       mode: mode,
       tool: tool,
@@ -610,7 +667,7 @@ class ToolExecutor {
       final livePolicy = await currentPolicy?.call(tool);
       // 来源检查可能等待数据库或连接状态；规则和当前模式读取放在这些异步等待之后。
       latestRules = currentRules?.call() ?? permissionRules;
-      mode = permissionMode;
+      mode = await _resolvePermissionMode();
       final refreshed = evaluateToolPermission(
         mode: mode,
         tool: tool,
@@ -706,8 +763,12 @@ class ToolExecutor {
     RunCancellation cancellation, {
     required ToolPermissionDecision permission,
     required ToolPolicy snapshotPolicy,
+    String? originUiTitle,
+    bool forceSingleUseConfirmation = false,
   }) async {
-    final hasTimeout = _hasConfirmationTimeout(record, permission);
+    final hasTimeout =
+        forceSingleUseConfirmation ||
+        _hasConfirmationTimeout(record, permission);
     final awaiting = await toolCalls.requestConfirmation(
       record.id,
       hasTimeout: hasTimeout,
@@ -722,7 +783,8 @@ class ToolExecutor {
       return ToolDecision.expired;
     }
 
-    if (permissionMode == PermissionMode.fullAccess) {
+    if (!forceSingleUseConfirmation &&
+        permissionMode == PermissionMode.fullAccess) {
       final (latest, _) = await _permissionFor(
         tool,
         record.arguments,
@@ -757,6 +819,7 @@ class ToolExecutor {
       tool: tool,
       snapshotPolicy: snapshotPolicy,
       cancellation: cancellation,
+      forceSingleUseConfirmation: forceSingleUseConfirmation,
     );
     _pendingConfirmations.add(pending);
     try {
@@ -768,8 +831,11 @@ class ToolExecutor {
               summary: tool.describeAction(record.arguments),
               policy: ToolPolicy.ask,
               expiresAt: expiresAt,
-              applicationOperationsForRun: permission.canApproveForRun,
+              applicationOperationsForRun:
+                  !forceSingleUseConfirmation && permission.canApproveForRun,
               permission: permission,
+              originUiTitle: originUiTitle,
+              forceSingleUse: forceSingleUseConfirmation,
             ),
           ),
         if (expired != null) expired.future,
@@ -914,11 +980,13 @@ class _PendingConfirmation {
     required this.tool,
     required this.snapshotPolicy,
     required this.cancellation,
+    this.forceSingleUseConfirmation = false,
   });
 
   final ToolCallRecord record;
   final Tool tool;
   final ToolPolicy snapshotPolicy;
   final RunCancellation cancellation;
+  final bool forceSingleUseConfirmation;
   final relaxed = Completer<ToolDecision>();
 }

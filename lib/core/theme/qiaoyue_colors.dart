@@ -48,6 +48,11 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
     required this.shadow,
     required this.snackBg,
     required this.snackFg,
+    required this.chart1,
+    required this.chart2,
+    required this.chart3,
+    required this.chart4,
+    required this.chart5,
   });
 
   /// 画布底色（素绢 / 墨纸）。
@@ -182,6 +187,24 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
   /// SnackBar 文字与关闭图标色。
   final Color snackFg;
 
+  /// 数据色序 1（黛）：图形主系列。
+  final Color chart1;
+
+  /// 数据色序 2（琥）：图形次系列。
+  final Color chart2;
+
+  /// 数据色序 3（碧）：图形第三系列。
+  final Color chart3;
+
+  /// 数据色序 4（藤）：图形第四系列。
+  final Color chart4;
+
+  /// 数据色序 5（竹）：图形第五系列。
+  final Color chart5;
+
+  /// 按序分配的五色数据色序（第 6 类并入「其他」使用 ink2）。
+  List<Color> get chartColors => [chart1, chart2, chart3, chart4, chart5];
+
   static const light = QiaoyueColors(
     bg: Color(0xFFF6F1E7),
     surface: Color(0xFFFFFCF6),
@@ -227,6 +250,11 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
     shadow: Color(0x1F1F2328),
     snackBg: Color(0xFF1F2328),
     snackFg: Color(0xFFFFFCF6),
+    chart1: Color(0xFF3C61A7),
+    chart2: Color(0xFFAF711F),
+    chart3: Color(0xFF008879),
+    chart4: Color(0xFF854F9C),
+    chart5: Color(0xFF5A8A3D),
   );
 
   static const dark = QiaoyueColors(
@@ -274,6 +302,11 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
     shadow: Color(0x59000000),
     snackBg: Color(0xFFEFE8DA),
     snackFg: Color(0xFF17140F),
+    chart1: Color(0xFF6D92D6),
+    chart2: Color(0xFFC68B39),
+    chart3: Color(0xFF23A28C),
+    chart4: Color(0xFFA66BB9),
+    chart5: Color(0xFF74A658),
   );
 
   @override
@@ -322,6 +355,11 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
     Color? shadow,
     Color? snackBg,
     Color? snackFg,
+    Color? chart1,
+    Color? chart2,
+    Color? chart3,
+    Color? chart4,
+    Color? chart5,
   }) {
     return QiaoyueColors(
       bg: bg ?? this.bg,
@@ -368,6 +406,11 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
       shadow: shadow ?? this.shadow,
       snackBg: snackBg ?? this.snackBg,
       snackFg: snackFg ?? this.snackFg,
+      chart1: chart1 ?? this.chart1,
+      chart2: chart2 ?? this.chart2,
+      chart3: chart3 ?? this.chart3,
+      chart4: chart4 ?? this.chart4,
+      chart5: chart5 ?? this.chart5,
     );
   }
 
@@ -423,6 +466,11 @@ class QiaoyueColors extends ThemeExtension<QiaoyueColors> {
       shadow: Color.lerp(shadow, other.shadow, t)!,
       snackBg: Color.lerp(snackBg, other.snackBg, t)!,
       snackFg: Color.lerp(snackFg, other.snackFg, t)!,
+      chart1: Color.lerp(chart1, other.chart1, t)!,
+      chart2: Color.lerp(chart2, other.chart2, t)!,
+      chart3: Color.lerp(chart3, other.chart3, t)!,
+      chart4: Color.lerp(chart4, other.chart4, t)!,
+      chart5: Color.lerp(chart5, other.chart5, t)!,
     );
   }
 }

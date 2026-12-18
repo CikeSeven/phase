@@ -4,6 +4,7 @@ import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
 import '../browser/browser_tool.dart';
 import '../chat/context/read_history_tool.dart';
+import '../generative_ui/engine/ui_prompt_spec.dart';
 import '../commands/android_shell_tool.dart';
 import '../execution/platform_tools.dart';
 import '../execution/shizuku_display_tool.dart';
@@ -105,6 +106,7 @@ ToolPermissionRequest permissionRequestFor(
     WebFetchTool() => ToolEffect.networkRequest,
     SystemInfoTool() ||
     ReadHistoryTool() ||
+    ReadUiSpecTool() ||
     DelegateTaskTool() => ToolEffect.informationRead,
     MemoryTool(:final write) =>
       write ? ToolEffect.stateWrite : ToolEffect.informationRead,

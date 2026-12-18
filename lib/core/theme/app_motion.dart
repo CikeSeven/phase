@@ -102,6 +102,16 @@ abstract final class AppMotion {
   static const shimmer = Duration(milliseconds: 1600);
   static const skeleton = Duration(milliseconds: 1300);
 
+  // 生成式 UI 专用时长（对齐生成式 UI 规范 04）。
+  static const uiNodeWeave = Duration(milliseconds: 420);
+  static const uiNodeFade = Duration(milliseconds: 200);
+  static const uiSkeletonCrossfade = Duration(milliseconds: 180);
+  static const uiSliderKnob = Duration(milliseconds: 240);
+  static const uiSubmitFreeze = Duration(milliseconds: 280);
+  static const uiSupersede = Duration(milliseconds: 440);
+  static const uiChipEnter = Duration(milliseconds: 420);
+  static const uiChipExit = Duration(milliseconds: 240);
+
   /// 标准弹簧（ζ=0.70, ω=28，超调 ~4.6%）：侧栏、底板打开、内容入场。
   static const standardSpring = SpringDescription(
     mass: 1,
@@ -200,6 +210,10 @@ abstract final class AppMotion {
   static final Curve stitchInCurve = QiaoyueSpringCurve(
     bounceSpring,
     durationSeconds: 0.36,
+  );
+  static final Curve uiSliderKnobCurve = QiaoyueSpringCurve(
+    bounceSpring,
+    durationSeconds: 0.24,
   );
 
   /// 线生长与丝线路径绘制缓出曲线（Prototype `--out`: cubic-bezier(.2,.9,.25,1)）。

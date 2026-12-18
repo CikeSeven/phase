@@ -76,6 +76,7 @@ class ChatRunFactory {
     final channels = selection.supportsTools
         ? await tools.commandSnapshots()
         : const <CommandChannelSnapshot>[];
+    final generativeUiEnabled = assistant?.generativeUiEnabled ?? true;
     final catalog = await tools.catalog(
       assistantId: assistant?.id,
       inputMessageId: inputMessageId,
@@ -87,6 +88,7 @@ class ChatRunFactory {
       skillSnapshots: skillSnapshots,
       workspace: workspace,
       channels: channels,
+      generativeUiEnabled: generativeUiEnabled,
     );
     return ChatRunPreview(
       RunConfiguration(
@@ -126,6 +128,7 @@ class ChatRunFactory {
         supportsReasoning: selection.supportsReasoning,
         supportsImages: selection.supportsImages,
         supportsTools: selection.supportsTools,
+        generativeUiEnabled: generativeUiEnabled,
         compatOverrides: selection.profile.compatOverrides,
       ),
       catalog,

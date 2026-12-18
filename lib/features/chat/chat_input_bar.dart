@@ -17,7 +17,12 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/generating_send_mode.dart';
+import '../../../data/models/message_part.dart';
+import '../../../data/repositories/generated_ui_repository.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
+import '../generative_ui/engine/ui_branch_topology.dart';
+import '../generative_ui/state/ui_perception_controller.dart';
+import '../generative_ui/widgets/ui_perception_chip.dart';
 import '../mcp/mcp_prompt_picker_sheet.dart';
 import '../settings/generating_send_mode_controller.dart';
 import '../settings/input_text_animation_controller.dart';
@@ -226,6 +231,12 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         hasNonWhitespaceText(_controller.text) || _attachments.isNotEmpty;
     if (canSend != _canSend) {
       setState(() => _canSend = canSend);
+    }
+    final activeId = ref.read(activeConversationProvider).conversationId;
+    if (activeId != null) {
+      ref
+          .read(uiPerceptionControllerProvider(activeId).notifier)
+          .setDraftText(_controller.text);
     }
   }
 
@@ -515,6 +526,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                     onTap: _openWorkspacePicker,
                     onReset: _resetWorkspace,
                   ),
+                if (conversationId != null && !isEditingHistory)
+                  _buildPerceptionChip(conversationId),
                 if (_attachments.isNotEmpty)
                   AttachmentChips(
                     attachments: _attachments,
@@ -822,11 +835,15 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
             );
       } else {
         if (editingTarget != null) _cancelEditing();
+        final uiEvents = activeId == null
+            ? const <UiEventPart>[]
+            : _freezePerceptionForSend(activeId);
         await ref
             .read(chatControllerProvider.notifier)
             .send(
               text,
               attachments: attachments,
+              uiEvents: uiEvents,
               onAccepted: () => handleAccepted(clearEdit: false),
             );
       }
@@ -942,6 +959,87 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
 
   bool _modelSupportsImages() {
     return ref.read(modelSelectionProvider).value?.supportsImages ?? true;
+  }
+
+  Widget _buildPerceptionChip(String conversationId) {
+    final thread = ref.watch(conversationThreadProvider(conversationId)).value;
+    if (thread == null) return const SizedBox.shrink();
+    final hasAnyUi = thread.branch.any(
+      (m) => m.parts.any((p) => p is GeneratedUiPart),
+    );
+    if (!hasAnyUi) return const SizedBox.shrink();
+
+    final uiStates =
+        ref.watch(conversationUiStatesProvider(conversationId)).value ??
+        const {};
+    // 监听草稿手动覆盖态触发芯片与相关性重算
+    ref.watch(uiPerceptionControllerProvider(conversationId));
+    final topology = UiBranchTopology.build(
+      branchMessages: thread.branch,
+      stateRecords: uiStates,
+    );
+    if (topology.perceptionCandidates.isEmpty) return const SizedBox.shrink();
+
+    final notifier = ref.read(
+      uiPerceptionControllerProvider(conversationId).notifier,
+    );
+    final evaluated = notifier.evaluate(topology.perceptionCandidates);
+    if (evaluated.isEmpty) return const SizedBox.shrink();
+
+    return UiPerceptionChip(
+      blocks: evaluated,
+      onToggleUi: notifier.setUiIncluded,
+      onToggleField: notifier.toggleFieldExcluded,
+      onDropAll: notifier.dropAll,
+      onUndoDropAll: notifier.undoDropAll,
+    );
+  }
+
+  List<UiEventPart> _freezePerceptionForSend(String conversationId) {
+    final thread = ref.read(conversationThreadProvider(conversationId)).value;
+    if (thread == null) return const [];
+    final uiStates =
+        ref.read(conversationUiStatesProvider(conversationId)).value ??
+        const {};
+    final topology = UiBranchTopology.build(
+      branchMessages: thread.branch,
+      stateRecords: uiStates,
+    );
+    if (topology.perceptionCandidates.isEmpty) return const [];
+    final frozen = ref
+        .read(uiPerceptionControllerProvider(conversationId).notifier)
+        .freezeAndReset(topology.perceptionCandidates);
+    if (frozen.isEmpty) return const [];
+    final label = frozen.uiCount == 1
+        ? '${frozen.blocks.first.title} · ${frozen.fieldCount} 项'
+        : '${frozen.uiCount} 个界面 · ${frozen.fieldCount} 项';
+    return [
+      UiEventPart(
+        kind: UiEventKind.stateSnapshot,
+        uiId: frozen.blocks.first.uiId,
+        title: label,
+        fields: [
+          for (final b in frozen.blocks)
+            for (final f in b.fields)
+              if (!f.excluded)
+                UiEventField(
+                  label: frozen.uiCount > 1
+                      ? '${b.title} · ${f.label}'
+                      : f.label,
+                  value: f.currentText,
+                  initialValue: f.initialText,
+                  uiTitle: b.title,
+                  uiId: b.uiId,
+                  revision: b.revision,
+                  derived: f.derived,
+                ),
+        ],
+        observationText: frozen.observationText,
+        frozenAt: frozen.frozenAt,
+        uiCount: frozen.uiCount,
+        fieldCount: frozen.fieldCount,
+      ),
+    ];
   }
 
   static String _shortWorkspaceLabel(String path) {

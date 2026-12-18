@@ -37,6 +37,7 @@ import 'tool_call_card.dart';
 import 'turn_bead_flight.dart';
 import 'turn_choreography.dart';
 import 'turn_choreography_providers.dart';
+import '../generative_ui/widgets/generative_ui_chat_scope.dart';
 import 'turn_choreography_scope.dart';
 import 'turn_section_widgets.dart';
 import 'turn_stage_state.dart';
@@ -114,6 +115,12 @@ class MessageIncompleteToolSegment extends MessageContentSegment {
   const MessageIncompleteToolSegment(this.part);
 
   final IncompleteToolCallPart part;
+}
+
+class MessageGeneratedUiSegment extends MessageContentSegment {
+  const MessageGeneratedUiSegment(this.part);
+
+  final GeneratedUiPart part;
 }
 
 /// 一组连续的活动卡片（思考与工具调用）描述，供纯问答或超长消息虚拟化切片共用。
@@ -224,6 +231,9 @@ List<MessageContentSegment> splitMessageContentSegments(ChatMessage message) {
       case IncompleteToolCallPart():
         flush();
         segments.add(MessageIncompleteToolSegment(part));
+      case GeneratedUiPart():
+        flush();
+        segments.add(MessageGeneratedUiSegment(part));
       default:
         break;
     }
@@ -287,6 +297,9 @@ List<Object> groupMessageRenderBlocks({
     final segment = segments[index];
     switch (segment) {
       case MessageTextSegment():
+        flushGroup();
+        blocks.add(segment);
+      case MessageGeneratedUiSegment():
         flushGroup();
         blocks.add(segment);
       case MessageThinkingSegment(:final reasoning, :final parts):
@@ -2258,45 +2271,15 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   processSection,
-                  if (choreography.hasFinalAnswer)
-                    KeyedSubtree(
-                      key: _finalAnswerAnchorKey,
-                      child: QiaoyueThreadRow(
-                        key: const ValueKey('turn-final-answer-row'),
-                        topLine: choreography.finalAnswerTopLine,
-                        bottomLine:
-                            (hasBelowFinalAnswer ||
-                                (activeTurn &&
-                                    choreography.finalAnswerStreaming))
-                            ? (isError
-                                  ? QiaoyueLineTone.dashed
-                                  : (activeTurn &&
-                                            choreography
-                                                .finalAnswerStreaming) ||
-                                        showAwaitingBgRow
-                                  ? QiaoyueLineTone.accent
-                                  : choreography.finalAnswerBottomLine)
-                            : QiaoyueLineTone.none,
-                        knot: QiaoyueKnotKind.none,
-                        animateEntrance: activeTurn,
-                        growHeightOnEntrance: false,
-                        slideContentOnEntrance: false,
-                        child: ChatSelectionArea(
-                          child: KeyedSubtree(
-                            key: const ValueKey('message-body'),
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 6, bottom: 4),
-                              child: ChatMarkdown(
-                                key: const ValueKey('message-markdown'),
-                                text: choreography.finalAnswer!,
-                                textColor: qy.ink,
-                                streaming: choreography.finalAnswerStreaming,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ..._buildChoreographedFinalRows(
+                    message: message,
+                    choreography: choreography,
+                    qy: qy,
+                    activeTurn: activeTurn,
+                    isError: isError,
+                    hasBelowFinalAnswer: hasBelowFinalAnswer,
+                    showAwaitingBgRow: showAwaitingBgRow,
+                  ),
                   if (activeTurn && choreography.finalAnswerStreaming)
                     QiaoyueThreadRow(
                       key: const ValueKey('turn-streaming-tail-row'),
@@ -2756,6 +2739,117 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     );
   }
 
+  List<Widget> _buildChoreographedFinalRows({
+    required ChatMessage message,
+    required TurnChoreography choreography,
+    required QiaoyueColors qy,
+    required bool activeTurn,
+    required bool isError,
+    required bool hasBelowFinalAnswer,
+    required bool showAwaitingBgRow,
+  }) {
+    final segments = splitMessageContentSegments(message);
+    final lastNonFinalIdx = segments.lastIndexWhere(
+      (s) => s is! MessageTextSegment && s is! MessageGeneratedUiSegment,
+    );
+    final trailing = lastNonFinalIdx < 0
+        ? segments
+        : segments.sublist(lastNonFinalIdx + 1);
+    final hasUiInTrailing = trailing.any((s) => s is MessageGeneratedUiSegment);
+
+    final tailBottomLine =
+        (hasBelowFinalAnswer ||
+            (activeTurn && choreography.finalAnswerStreaming))
+        ? (isError
+              ? QiaoyueLineTone.dashed
+              : (activeTurn && choreography.finalAnswerStreaming) ||
+                    showAwaitingBgRow
+              ? QiaoyueLineTone.accent
+              : choreography.finalAnswerBottomLine)
+        : QiaoyueLineTone.none;
+
+    if (!hasUiInTrailing) {
+      if (!choreography.hasFinalAnswer) return const [];
+      return [
+        KeyedSubtree(
+          key: _finalAnswerAnchorKey,
+          child: QiaoyueThreadRow(
+            key: const ValueKey('turn-final-answer-row'),
+            topLine: choreography.finalAnswerTopLine,
+            bottomLine: tailBottomLine,
+            knot: QiaoyueKnotKind.none,
+            animateEntrance: activeTurn,
+            growHeightOnEntrance: false,
+            slideContentOnEntrance: false,
+            child: ChatSelectionArea(
+              child: KeyedSubtree(
+                key: const ValueKey('message-body'),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 4),
+                  child: ChatMarkdown(
+                    key: const ValueKey('message-markdown'),
+                    text: choreography.finalAnswer!,
+                    textColor: qy.ink,
+                    streaming: choreography.finalAnswerStreaming,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+
+    final rows = <Widget>[];
+    for (var i = 0; i < trailing.length; i++) {
+      final seg = trailing[i];
+      final isFirst = i == 0;
+      final isLast = i == trailing.length - 1;
+      final topLine = isFirst
+          ? choreography.finalAnswerTopLine
+          : QiaoyueLineTone.thread;
+      final bottomLine = isLast ? tailBottomLine : QiaoyueLineTone.thread;
+      Widget row;
+      if (seg is MessageGeneratedUiSegment) {
+        row = GenerativeUiRailRow(
+          part: seg.part,
+          conversationId: message.conversationId,
+          messageId: message.id,
+          topLine: topLine,
+          bottomLine: bottomLine,
+          animateEntrance: activeTurn,
+        );
+      } else if (seg is MessageTextSegment) {
+        row = QiaoyueThreadRow(
+          key: ValueKey('turn-final-text-$i'),
+          topLine: topLine,
+          bottomLine: bottomLine,
+          knot: QiaoyueKnotKind.none,
+          animateEntrance: activeTurn,
+          growHeightOnEntrance: false,
+          slideContentOnEntrance: false,
+          child: ChatSelectionArea(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              child: ChatMarkdown(
+                text: seg.text,
+                textColor: qy.ink,
+                streaming: choreography.finalAnswerStreaming && isLast,
+              ),
+            ),
+          ),
+        );
+      } else {
+        continue;
+      }
+      if (isFirst) {
+        row = KeyedSubtree(key: _finalAnswerAnchorKey, child: row);
+      }
+      rows.add(row);
+    }
+    return rows;
+  }
+
   Widget _buildPureAnswerBody(
     BuildContext context, {
     required QiaoyueColors qy,
@@ -2822,6 +2916,22 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
               streaming: streaming,
             ),
           ),
+        );
+      }
+      if (block case final MessageGeneratedUiSegment segment) {
+        return GenerativeUiRailRow(
+          part: segment.part,
+          conversationId: message.conversationId,
+          messageId: message.id,
+          topLine: QiaoyueLineTone.thread,
+          bottomLine: _lineAfterBlock(
+            index: i,
+            total: blocks.length,
+            isError: isError,
+            streaming: showStreamingTail,
+            showEndActions: showEndActions,
+          ),
+          animateEntrance: activeTurn,
         );
       }
       final group = block as MessageActivityGroupSpec;

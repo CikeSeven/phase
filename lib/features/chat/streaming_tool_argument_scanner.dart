@@ -5,6 +5,7 @@ import '../browser/browser_tool.dart';
 import '../tools/browser_tool_presentation.dart';
 import '../tools/extension_tool_presentation.dart';
 import '../tools/subagent_tool_presentation.dart';
+import '../tools/tool_ui_spec_panel.dart';
 import 'streaming_tool_call.dart';
 
 /// 增量式工具 JSON 参数扫描器：在流式接收期间均摊 O(1) 提取展示所需的轻量信息。
@@ -43,6 +44,7 @@ class StreamingToolArgumentScanner {
   final StringBuffer _firstQuery = StringBuffer();
   final StringBuffer _firstQuestion = StringBuffer();
   final StringBuffer _profile = StringBuffer();
+  final StringBuffer _topic = StringBuffer();
 
   int _contentLines = 0;
   int _contentChars = 0;
@@ -143,6 +145,7 @@ class StreamingToolArgumentScanner {
     final firstQuery = _normalizeSingleLine(_firstQuery);
     final firstQuestion = _normalizeSingleLine(_firstQuestion);
     final profile = _normalizeSingleLine(_profile);
+    final topic = _normalizeSingleLine(_topic);
     final skillTarget = name ?? skillId;
     return switch (toolName) {
       'write_file' || 'edit_file' || 'read_file' || 'list_files' => path,
@@ -172,6 +175,7 @@ class StreamingToolArgumentScanner {
         (final String id, _) => id,
         _ => null,
       },
+      'read_ui_spec' => topic == null ? null : uiSpecTopicLabel(topic),
       'manage_skill' => _formatStreamingActionTarget(
         action == null ? null : manageSkillActionShortLabel(action),
         name ?? (url == null ? null : shortenGitHubUrl(url)) ?? path,
@@ -279,6 +283,7 @@ class StreamingToolArgumentScanner {
         'query' => _TrackedField.query,
         'relativePath' => _TrackedField.relativePath,
         'profile' => _TrackedField.profile,
+        'topic' => _TrackedField.topic,
         'content' => _TrackedField.content,
         'prompt' => _TrackedField.prompt,
         _ => _TrackedField.none,
@@ -442,6 +447,10 @@ class StreamingToolArgumentScanner {
         if (_profile.length < 32) {
           _profile.writeCharCode(codeUnit);
         }
+      case _TrackedField.topic:
+        if (_topic.length < 32) {
+          _topic.writeCharCode(codeUnit);
+        }
       case _TrackedField.content:
         if (_contentLines == 0) _contentLines = 1;
         if (codeUnit == 0x0A) _contentLines++;
@@ -527,6 +536,7 @@ enum _TrackedField {
   firstQuery,
   firstQuestion,
   profile,
+  topic,
   content,
   prompt,
   editNewText,

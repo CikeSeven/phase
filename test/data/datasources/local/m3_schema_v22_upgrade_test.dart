@@ -111,7 +111,7 @@ void main() {
                   .data
                   .values
                   .single,
-              22,
+              db.schemaVersion,
             );
             final tables = {
               for (final row
